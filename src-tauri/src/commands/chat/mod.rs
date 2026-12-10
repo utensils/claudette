@@ -9,6 +9,7 @@ mod naming;
 pub mod remote_control;
 pub mod send;
 pub mod session;
+pub(crate) mod session_end;
 pub(crate) mod subagents;
 
 use std::sync::Arc;
@@ -24,6 +25,7 @@ use crate::agent_mcp_sink::ChatBridgeSink;
 use claudette::agent::AgentEvent;
 use claudette::agent_backend::AgentBackendRuntimeHarness;
 use claudette::agent_mcp::bridge::{BridgeHandle, McpBridgeSession};
+use claudette::agent_mcp::launch::{self, ServerFeatures};
 
 /// Frontend-facing input for a file attachment (base64-encoded).
 #[derive(Clone, Deserialize)]
@@ -97,7 +99,16 @@ pub(crate) async fn start_bridge_and_inject_mcp(
 ) -> Result<(Arc<McpBridgeSession>, Option<String>, i64), String> {
     let (bridge, generation) =
         start_chat_bridge(app, db_path, workspace_id, chat_session_id, harness).await?;
-    let merged = inject_claudette_mcp_entry(base_mcp_config, bridge.handle(), interaction_enabled)?;
+    // The doc tools are listed only when documents are enabled now (D18
+    // availability included); the sink re-checks on every call.
+    let documents = Database::open(db_path)
+        .map(|db| claudette::documents::settings::documents_enabled(&db))
+        .unwrap_or(false);
+    let features = ServerFeatures {
+        interaction: interaction_enabled,
+        documents,
+    };
+    let merged = inject_claudette_mcp_entry(base_mcp_config, bridge.handle(), features)?;
     Ok((bridge, merged, generation))
 }
 
@@ -178,40 +189,21 @@ fn windows_command_arg_quote(value: &str) -> String {
     quoted
 }
 
+/// Merge the `claudette` stdio entry (socket, token and the feature gates
+/// the grandchild reads from its env, since it has no DB access) into the
+/// `--mcp-config` JSON. The entry shape lives in `claudette::agent_mcp::launch`
+/// so the per-harness tests launch exactly what the app hands over.
 fn inject_claudette_mcp_entry(
     base: Option<String>,
     handle: &BridgeHandle,
-    interaction_enabled: bool,
+    features: ServerFeatures,
 ) -> Result<Option<String>, String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("current_exe: {e}"))?
         .to_string_lossy()
         .to_string();
-
-    let entry = serde_json::json!({
-        "type": "stdio",
-        "command": exe,
-        "args": ["--agent-mcp"],
-        "env": {
-            claudette::agent_mcp::server::ENV_SOCKET_ADDR: handle.socket_addr,
-            claudette::agent_mcp::server::ENV_TOKEN: handle.token,
-            // Tells the grandchild whether to advertise + accept the
-            // experimental interaction tools (it has no DB access of its own).
-            claudette::agent_mcp::server::ENV_INTERACTION_ENABLED:
-                if interaction_enabled { "true" } else { "false" },
-        }
-    });
-
-    let mut wrapper: serde_json::Value = match base.as_deref() {
-        Some(s) => serde_json::from_str(s).map_err(|e| format!("parse mcp_config: {e}"))?,
-        None => serde_json::json!({"mcpServers": {}}),
-    };
-    let servers = wrapper
-        .get_mut("mcpServers")
-        .and_then(|v| v.as_object_mut())
-        .ok_or_else(|| "mcp_config missing `mcpServers` object".to_string())?;
-    servers.insert(claudette::agent_mcp::server::SERVER_NAME.to_string(), entry);
-    Ok(Some(wrapper.to_string()))
+    let entry = launch::server_entry(&exe, handle, features);
+    launch::merge_into_mcp_config(base.as_deref(), entry).map(Some)
 }
 
 pub(crate) async fn fire_completion_notification(
@@ -270,6 +262,14 @@ mod mcp_inject_tests {
     use claudette::agent_mcp::bridge::{BridgeHandle, McpBridgeSession, Sink};
     use claudette::agent_mcp::protocol::{BridgePayload, BridgeResponse};
 
+    /// Interaction on or off; documents on.
+    fn features(interaction: bool) -> claudette::agent_mcp::launch::ServerFeatures {
+        claudette::agent_mcp::launch::ServerFeatures {
+            interaction,
+            documents: true,
+        }
+    }
+
     fn handle() -> BridgeHandle {
         BridgeHandle {
             socket_addr: "/tmp/cmcp/abc.sock".into(),
@@ -301,7 +301,7 @@ mod mcp_inject_tests {
         let handle = session.handle();
         assert_ne!(handle.token, handle.hook_token);
 
-        let config = inject_claudette_mcp_entry(None, handle, true)
+        let config = inject_claudette_mcp_entry(None, handle, features(true))
             .unwrap()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&config).unwrap();
@@ -322,16 +322,29 @@ mod mcp_inject_tests {
             claudette::agent::build_claude_args("s", "hi", false, &[], None, &settings, false);
         let at = args.iter().position(|a| a == "--settings").unwrap();
         let json: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
+        // Both report tools are pre-approved (D33 for report_submit), and
+        // documents are on in this config, so the doc tools are granted too.
         assert_eq!(
             json["permissions"]["allow"],
-            serde_json::json!(["mcp__claudette__report_agent_progress"])
+            serde_json::json!([
+                "mcp__claudette__report_agent_progress",
+                "mcp__claudette__report_submit",
+                "mcp__claudette__doc_search",
+                "mcp__claudette__doc_guide",
+                "mcp__claudette__doc_create",
+                "mcp__claudette__doc_edit",
+                "mcp__claudette__doc_replace",
+                "mcp__claudette__doc_get",
+                "mcp__claudette__doc_versions",
+                "mcp__claudette__doc_update_meta",
+            ])
         );
         assert!(!args.iter().any(|a| a.contains(&handle.hook_token)));
     }
 
     #[test]
     fn inject_into_empty_config_creates_wrapper() {
-        let merged = inject_claudette_mcp_entry(None, &handle(), true)
+        let merged = inject_claudette_mcp_entry(None, &handle(), features(true))
             .unwrap()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
@@ -343,13 +356,31 @@ mod mcp_inject_tests {
         assert_eq!(env["CLAUDETTE_MCP_TOKEN"], "secret");
         assert!(!merged.contains("hook-only"));
         assert_eq!(env["CLAUDETTE_MCP_INTERACTION"], "true");
+        assert_eq!(env["CLAUDETTE_MCP_DOCUMENTS"], "true");
+    }
+
+    #[test]
+    fn inject_marks_documents_disabled_when_off() {
+        // The grandchild hides the doc tools unless this reads "true".
+        let off = claudette::agent_mcp::launch::ServerFeatures {
+            interaction: true,
+            documents: false,
+        };
+        let merged = inject_claudette_mcp_entry(None, &handle(), off)
+            .unwrap()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(
+            v["mcpServers"]["claudette"]["env"]["CLAUDETTE_MCP_DOCUMENTS"],
+            "false"
+        );
     }
 
     #[test]
     fn inject_marks_interaction_disabled_when_off() {
         // The experimental flag flows to the grandchild via env. Off => "false",
         // which the server reads to hide the interaction tools.
-        let merged = inject_claudette_mcp_entry(None, &handle(), false)
+        let merged = inject_claudette_mcp_entry(None, &handle(), features(false))
             .unwrap()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
@@ -367,7 +398,7 @@ mod mcp_inject_tests {
             }
         })
         .to_string();
-        let merged = inject_claudette_mcp_entry(Some(base), &handle(), true)
+        let merged = inject_claudette_mcp_entry(Some(base), &handle(), features(true))
             .unwrap()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
@@ -389,7 +420,7 @@ mod mcp_inject_tests {
             }
         })
         .to_string();
-        let merged = inject_claudette_mcp_entry(Some(base), &handle(), true)
+        let merged = inject_claudette_mcp_entry(Some(base), &handle(), features(true))
             .unwrap()
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
@@ -399,7 +430,7 @@ mod mcp_inject_tests {
 
     #[test]
     fn inject_rejects_malformed_base_json() {
-        let res = inject_claudette_mcp_entry(Some("not-json".into()), &handle(), true);
+        let res = inject_claudette_mcp_entry(Some("not-json".into()), &handle(), features(true));
         assert!(res.is_err());
     }
 

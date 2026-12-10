@@ -16,8 +16,8 @@ export function toolCallRowStatus(
 }
 
 /** A numbered source line in Claude Code's Read output (`   12→text`,
- *  or a tab after the number). */
-const READ_LINE = /^\s*\d+(?:→|\t)/;
+ *  or a tab after the number) or Antigravity's read_file output (`12: text`). */
+const READ_LINE = /^\s*\d+(?:→|\t|: )/;
 
 /**
  * Lines a Read call returned, for the row's meta column: the numbered

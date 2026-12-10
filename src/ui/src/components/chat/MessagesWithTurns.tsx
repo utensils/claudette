@@ -52,6 +52,9 @@ import {
   type RollbackModalData,
 } from "./chatConstants";
 import { ConclusionCard } from "./ConclusionCard";
+import { FactoryProposalCard } from "./FactoryProposalCard";
+import { placeProposals } from "./proposalPlacement";
+import { useFactoryProposals } from "./useFactoryProposals";
 
 /**
  * Renders all messages interleaved with completed turn summaries at the correct
@@ -141,6 +144,12 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
   );
   const chatConclusions = useAppStore(
     (s) => s.chatConclusions[sessionId] ?? EMPTY_CONCLUSIONS,
+  );
+  const factoryProposals = useAppStore((s) => s.factoryProposals[sessionId]);
+  useFactoryProposals(sessionId);
+  const proposalPlacement = useMemo(
+    () => placeProposals(messages, factoryProposals ?? []),
+    [messages, factoryProposals],
   );
   // Conclusions only render when the experimental "Claudette MCP" flag is on.
   // History load already skips fetching them when off, but a session that had
@@ -591,6 +600,7 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
               return (
                 <ToolActivityRow
                   key={`${turn.id}:${position}:${kind}:${activities[0].toolUseId}`}
+                  sessionId={sessionId}
                   activity={activities[0]}
                   searchQuery={searchQuery}
                   worktreePath={worktreePath}
@@ -787,6 +797,9 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
                     workspaceId={workspaceId}
                   />
                 ))}
+            {proposalPlacement.byMessage.get(msg.id)?.map((p) => (
+              <FactoryProposalCard key={p.id} proposal={p} />
+            ))}
             {renderPlainTurnFooter(idx + 1)}
           </React.Fragment>
         );
@@ -798,6 +811,9 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
           jump from below the text to above it when streaming ends. */}
       {renderLiveToolActivity(globalOffset + messages.length)}
       {renderStreamingTail(globalOffset + messages.length)}
+      {proposalPlacement.tail.map((p) => (
+        <FactoryProposalCard key={p.id} proposal={p} />
+      ))}
       {liveTaskProgressNode}
     </>
   );

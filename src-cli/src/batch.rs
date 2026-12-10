@@ -264,7 +264,12 @@ async fn dispatch(
     if let Some(p) = permission {
         send_params["permission_level"] = serde_json::json!(p);
     }
-    ipc::call(info, "send_chat_message", send_params).await?;
+    ipc::call(
+        info,
+        "send_chat_message",
+        crate::commands::chat::agent_hint(send_params),
+    )
+    .await?;
     Ok(workspace_id)
 }
 

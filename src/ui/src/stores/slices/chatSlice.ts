@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import type { FactoryProposal } from "../../types/factory";
 import type {
   ChatMessage,
   ChatAttachment,
@@ -130,6 +131,13 @@ export interface ChatSlice {
   chatConclusions: Record<string, AgentConclusion[]>;
   setChatConclusions: (sessionId: string, conclusions: AgentConclusion[]) => void;
   addChatConclusions: (sessionId: string, conclusions: AgentConclusion[]) => void;
+  /** Agent proposals to start a factory (`propose_factory`), keyed by chat
+   *  session id, oldest first. Loaded on session open and kept current by the
+   *  `factory-proposal-created` / `-updated` events. */
+  factoryProposals: Record<string, FactoryProposal[]>;
+  setFactoryProposals: (sessionId: string, proposals: FactoryProposal[]) => void;
+  /** Insert a proposal, or replace the one with the same id (its status changes). */
+  upsertFactoryProposal: (proposal: FactoryProposal) => void;
   streamingContent: Record<string, string>;
   streamingThinking: Record<string, string>;
   pendingTypewriter: Record<string, { messageId: string; text: string } | null>;
@@ -322,6 +330,17 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (
           [sessionId]: [...existing, ...fresh],
         },
       };
+    }),
+  factoryProposals: {},
+  setFactoryProposals: (sessionId, proposals) =>
+    set((s) => ({ factoryProposals: { ...s.factoryProposals, [sessionId]: proposals } })),
+  upsertFactoryProposal: (proposal) =>
+    set((s) => {
+      const existing = s.factoryProposals[proposal.chat_session_id] ?? [];
+      const at = existing.findIndex((p) => p.id === proposal.id);
+      const next =
+        at < 0 ? [...existing, proposal] : existing.map((p, i) => (i === at ? proposal : p));
+      return { factoryProposals: { ...s.factoryProposals, [proposal.chat_session_id]: next } };
     }),
   chatPagination: {},
   setChatPagination: (sessionId, state) =>

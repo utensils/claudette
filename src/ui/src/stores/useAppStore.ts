@@ -3,6 +3,11 @@ import { createSubagentRunsSlice, type SubagentRunsSlice } from "./slices/subage
 import { createLiveAgentTasksSlice, type LiveAgentTasksSlice } from "./slices/liveAgentTasksSlice";
 import { createChildProcessesSlice, type ChildProcessesSlice } from "./slices/childProcessesSlice";
 import { createChildRunsSlice, type ChildRunsSlice } from "./slices/childRunsSlice";
+import { createDocumentsSlice, type DocumentsSlice } from "./slices/documentsSlice";
+import {
+  createComposerDocRefsSlice,
+  type ComposerDocRefsSlice,
+} from "./slices/composerDocRefsSlice";
 import { create } from "zustand";
 import { setRemoteRoutingResolver } from "../services/tauri/remoteRouting";
 import {
@@ -34,6 +39,7 @@ import {
   type CheckpointsSlice,
 } from "./slices/checkpointsSlice";
 import { createDiffSlice, type DiffSlice } from "./slices/diffSlice";
+import { createFactorySlice, type FactorySlice } from "./slices/factorySlice";
 import {
   createFileTreeSlice,
   type FileTreeSlice,
@@ -119,6 +125,8 @@ export type AppState = RepositoriesSlice &
   LiveAgentTasksSlice &
   ChildProcessesSlice &
   ChildRunsSlice &
+  DocumentsSlice &
+  ComposerDocRefsSlice &
   AgentInteractionSlice &
   CheckpointsSlice &
   NotificationsSlice &
@@ -132,6 +140,7 @@ export type AppState = RepositoriesSlice &
   PinnedPromptsSlice &
   PendingChatPromptsSlice &
   SchedulingSlice &
+  FactorySlice &
   SessionDirsSlice &
   SettingsSlice &
   RemoteSlice &
@@ -150,6 +159,8 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createLiveAgentTasksSlice(...a),
   ...createChildProcessesSlice(...a),
   ...createChildRunsSlice(...a),
+  ...createDocumentsSlice(...a),
+  ...createComposerDocRefsSlice(...a),
   ...createAgentInteractionSlice(...a),
   ...createCheckpointsSlice(...a),
   ...createNotificationsSlice(...a),
@@ -163,6 +174,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createPinnedPromptsSlice(...a),
   ...createPendingChatPromptsSlice(...a),
   ...createSchedulingSlice(...a),
+  ...createFactorySlice(...a),
   ...createSessionDirsSlice(...a),
   ...createSettingsSlice(...a),
   ...createRemoteSlice(...a),

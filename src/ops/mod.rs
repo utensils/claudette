@@ -37,6 +37,8 @@ pub enum OpsError {
     Repo(String),
     /// Catch-all for unexpected errors that don't fit the categories above.
     Other(String),
+    /// A factory rule refused the operation; keeps its stable `code()`.
+    Factory(crate::factory::FactoryError),
 }
 
 impl fmt::Display for OpsError {
@@ -48,6 +50,7 @@ impl fmt::Display for OpsError {
             Self::Db(err) => write!(f, "{err}"),
             Self::Repo(msg) => write!(f, "{msg}"),
             Self::Other(msg) => write!(f, "{msg}"),
+            Self::Factory(err) => write!(f, "{err}"),
         }
     }
 }

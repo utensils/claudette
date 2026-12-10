@@ -1,0 +1,532 @@
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.dim {
+  color: var(--text-muted);
+}
+
+.faint {
+  color: var(--text-dim);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.errorText {
+  margin: 0;
+  color: var(--accent-error);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  overflow-wrap: anywhere;
+}
+
+.note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+/* ── Sections ───────────────────────────────────────────────────── */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--divider);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-muted);
+}
+
+.disclosure {
+  border-bottom: 1px solid var(--divider);
+  padding-bottom: var(--space-3);
+}
+
+.disclosure > summary {
+  cursor: pointer;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-muted);
+  padding: var(--space-1) 0;
+}
+
+.disclosureBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding-top: var(--space-3);
+}
+
+/* ── Header ─────────────────────────────────────────────────────── */
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--divider);
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.metaItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.risky {
+  color: var(--accent-warning);
+}
+
+.blocked {
+  color: var(--accent-error);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-primary);
+  font-size: var(--type-caption-size);
+}
+
+/* ── Right now ──────────────────────────────────────────────────── */
+
+.nowList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nowCard {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.nowBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1;
+}
+
+.nowTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.reviewers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.stallRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--accent-warning-bg);
+  color: var(--accent-warning);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.stallLine {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* ── Acceptance ─────────────────────────────────────────────────── */
+
+.checklist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.criterion {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.criterionUnmet {
+  color: var(--text-muted);
+}
+
+.box {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin: 4px 1px 0;
+  border: 1.5px solid var(--text-faint);
+  border-radius: var(--radius-xs);
+}
+
+.tick {
+  flex: none;
+  margin-top: 3px;
+  color: var(--accent-success);
+}
+
+/* ── Story ──────────────────────────────────────────────────────── */
+
+.story {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.storyRow {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.storyRow:first-child {
+  border-top: 0;
+}
+
+.glyph {
+  padding-top: 3px;
+  color: var(--text-dim);
+  display: inline-flex;
+  justify-content: center;
+}
+
+.storyText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.storyDetail {
+  margin-top: 2px;
+  color: var(--text-dim);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.storyNext {
+  color: var(--text-muted);
+}
+
+.storyTime {
+  color: var(--text-dim);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  white-space: nowrap;
+}
+
+.finding {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.priority {
+  color: var(--accent-error);
+}
+
+.runDetails > summary {
+  cursor: pointer;
+  color: var(--text-dim);
+  font-size: var(--type-caption-size);
+}
+
+/* ── Cost ───────────────────────────────────────────────────────── */
+
+.costs {
+  display: grid;
+  grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+}
+
+.costRow {
+  display: contents;
+}
+
+.costAmount {
+  text-align: right;
+}
+
+/* ── Review rounds ──────────────────────────────────────────────── */
+
+.rounds {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  overflow-x: hidden;
+}
+
+/* Past four reviewers the table scrolls sideways instead of squeezing. */
+.roundsWide {
+  overflow-x: auto;
+}
+
+.roundsWide .roundRow {
+  min-width: calc(280px + var(--reviewer-count, 1) * 112px);
+}
+
+.roundRow {
+  display: grid;
+  grid-template-columns: 14px 64px repeat(var(--reviewer-count, 1), minmax(0, 1fr)) minmax(0, 1.6fr);
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.roundCell {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.roundHead {
+  border-top: 0;
+  color: var(--text-dim);
+}
+
+.roundToggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.roundToggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.verdictOk {
+  color: var(--diff-added-text);
+}
+
+.verdictBad {
+  color: var(--diff-removed-text);
+}
+
+.ledger {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+}
+
+.ledgerList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ledgerItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ledgerHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: baseline;
+  color: var(--text-primary);
+}
+
+.outcome {
+  color: var(--text-muted);
+}
+
+.notBlocking {
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+}
+
+.numbers {
+  display: grid;
+  grid-template-columns: auto auto auto auto;
+  gap: var(--space-1) var(--space-4);
+  justify-content: start;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+}
+
+.numbers > :nth-child(odd) {
+  color: var(--text-dim);
+}
+
+/* ── The ask card ───────────────────────────────────────────────── */
+
+.ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--accent-warning-border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.askHead {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  font-weight: var(--type-body-strong-weight);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  color: var(--text-primary);
+}
+
+.askFinding {
+  color: var(--diff-removed-text);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  overflow-wrap: anywhere;
+}
+
+.askActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* ── The loop override modal ────────────────────────────────────── */
+
+.modalBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.modalActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.loopRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.chip {
+  display: inline-flex;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+/* A line that stays one line; the full text is in its title. */
+.oneLine {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

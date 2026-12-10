@@ -54,6 +54,78 @@ impl SlashCommand {
     }
 }
 
+/// Built-in Antigravity slash commands surfaced before an ACP subprocess has
+/// spawned and sent its live `available_commands_update`.
+pub fn antigravity_builtin_slash_commands() -> Vec<crate::agent::AcpSlashCommand> {
+    const BUILTINS: &[(&str, &str)] = &[
+        (
+            "goal",
+            "Run until the specified goal is completely finished.",
+        ),
+        (
+            "schedule",
+            "Run an instruction on a recurring schedule or as a one-time timer.",
+        ),
+        ("browser", "Invoke a browser agent for web tasks."),
+        ("grill-me", "Interview me to align on a plan."),
+        (
+            "teamwork",
+            "Invoke a team of agents to autonomously tackle large projects.",
+        ),
+        (
+            "learn",
+            "Reflect on recent successes or corrections to capture reusable skills or rules.",
+        ),
+        (
+            "boost",
+            "Invoke the Boost multi-agent orchestrator for complex tasks.",
+        ),
+        (
+            "swarm",
+            "Run parallel agents collaborating through a shared message board.",
+        ),
+    ];
+    BUILTINS
+        .iter()
+        .map(|(name, desc)| crate::agent::AcpSlashCommand {
+            name: (*name).to_string(),
+            description: (*desc).to_string(),
+            input_hint: None,
+        })
+        .collect()
+}
+
+/// Merge dynamically advertised ACP slash commands into `commands`, skipping
+/// any command name or alias already registered (so native Claudette commands
+/// like `/compact` and `/plan` keep their local handlers without duplicates).
+pub fn merge_acp_slash_commands(
+    commands: &mut Vec<SlashCommand>,
+    acp_commands: &[crate::agent::AcpSlashCommand],
+    source_label: &str,
+) {
+    let mut existing: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for cmd in commands.iter() {
+        existing.insert(cmd.name.to_ascii_lowercase());
+        for alias in &cmd.aliases {
+            existing.insert(alias.to_ascii_lowercase());
+        }
+    }
+    for acp in acp_commands {
+        let name = acp.name.trim().trim_start_matches('/');
+        if name.is_empty() || !existing.insert(name.to_ascii_lowercase()) {
+            continue;
+        }
+        commands.push(SlashCommand {
+            name: name.to_string(),
+            description: acp.description.clone(),
+            source: source_label.to_string(),
+            aliases: Vec::new(),
+            argument_hint: acp.input_hint.clone(),
+            kind: None,
+        });
+    }
+}
+
 /// Build the registry of native slash commands.
 ///
 /// Each entry is fully described here (canonical name, aliases, argument hint, kind).
@@ -242,6 +314,15 @@ pub fn native_command_registry() -> Vec<SlashCommand> {
         argument_hint: Some("[<path>|list|remove <path>|clear]".to_string()),
         kind: Some(NativeKind::LocalAction),
     });
+    commands.push(SlashCommand {
+        name: "factory".to_string(),
+        description: "Set up a factory with this goal. The chat comes along as context."
+            .to_string(),
+        source: "builtin".to_string(),
+        aliases: Vec::new(),
+        argument_hint: Some("[goal | status]".to_string()),
+        kind: Some(NativeKind::LocalAction),
+    });
     commands
 }
 
@@ -261,30 +342,55 @@ pub fn resolve_native<'a>(token: &str, natives: &'a [SlashCommand]) -> Option<&'
     })
 }
 
+/// Project skill directories, lowest priority first: a skill in
+/// `.claude/skills` replaces one of the same name in `.agents/skills`.
+const PROJECT_SKILL_DIRS: [&str; 2] = [".agents/skills", ".claude/skills"];
+
 /// Discover all available slash commands by scanning known Claude Code directories.
 ///
 /// Commands are deduplicated by name with priority: builtin > project > user > plugin.
 pub fn discover_slash_commands(project_path: Option<&Path>) -> Vec<SlashCommand> {
-    let mut commands: Vec<SlashCommand> = Vec::new();
-
     let home = match dirs::home_dir() {
         Some(h) => h,
-        None => return commands,
+        None => return Vec::new(),
     };
+    let plugin_paths = crate::plugin::enabled_plugin_install_paths(project_path);
+    discover_slash_commands_in(&home.join(".claude"), &plugin_paths, project_path)
+}
 
-    let claude_dir = home.join(".claude");
+/// [`discover_slash_commands`] with the user's `~/.claude` directory and the
+/// enabled plugins' install paths supplied, so tests need not touch the real
+/// home directory.
+fn discover_slash_commands_in(
+    claude_dir: &Path,
+    plugin_paths: &[std::path::PathBuf],
+    project_path: Option<&Path>,
+) -> Vec<SlashCommand> {
+    let mut commands: Vec<SlashCommand> = Vec::new();
 
     // Plugin commands and skills (lowest priority — collected first, deduped later).
-    for install_path in crate::plugin::enabled_plugin_install_paths(project_path) {
-        collect_plugin_commands(&install_path, &mut commands);
+    for install_path in plugin_paths {
+        collect_plugin_commands(install_path, &mut commands);
     }
 
     // User-level commands and skills (medium priority).
     collect_commands_from_dir(&claude_dir.join("commands"), "user", &mut commands);
     collect_skills_from_dir(&claude_dir.join("skills"), "user", &mut commands);
 
-    // Project-level commands (highest priority).
+    // Project-level skills, then commands (highest priority). A project
+    // command beats a project skill of the same name, and `.claude/skills`
+    // beats `.agents/skills`. A project skill never takes a native command's
+    // name or alias (project commands still may, as before).
     if let Some(project) = project_path {
+        let mut skills = Vec::new();
+        for dir in PROJECT_SKILL_DIRS {
+            collect_skills_from_dir(&project.join(dir), "project", &mut skills);
+        }
+        let natives = native_command_registry();
+        skills.retain(|skill| resolve_native(&skill.name, &natives).is_none());
+        for skill in skills {
+            upsert_command(&mut commands, skill);
+        }
         collect_commands_from_dir(&project.join(".claude/commands"), "project", &mut commands);
     }
 
@@ -319,11 +425,16 @@ struct PluginCommandSpec {
 ///
 /// `plugin`/`marketplace` control plugin management and cannot be shadowed —
 /// their aliases are also reserved so the picker never exposes an unreachable
-/// duplicate. Other native commands (`config`, `usage`, `version`, `review`, …)
+/// duplicate. `factory` is reserved too: the owner's `/factory` is how a
+/// person starts a factory from a chat (and clears a declined proposal),
+/// so no file-based command may take it. Other native commands (`config`, `usage`, `version`, `review`, …)
 /// use plausible names that users may already have defined as local markdown
 /// commands, so they yield to file-based entries when a collision exists.
 fn is_reserved_native_name(name: &str) -> bool {
-    matches!(name, "plugin" | "plugins" | "marketplace" | "login")
+    matches!(
+        name,
+        "plugin" | "plugins" | "marketplace" | "login" | "factory"
+    )
 }
 
 fn collect_native_commands(commands: &mut Vec<SlashCommand>) {
@@ -916,6 +1027,31 @@ mod tests {
     }
 
     #[test]
+    fn test_factory_is_a_reserved_local_action() {
+        let natives = native_command_registry();
+        let factory = natives.iter().find(|c| c.name == "factory").unwrap();
+        assert_eq!(factory.source, "builtin");
+        assert_eq!(factory.kind, Some(NativeKind::LocalAction));
+        assert_eq!(factory.argument_hint.as_deref(), Some("[goal | status]"));
+        assert_eq!(
+            factory.description,
+            "Set up a factory with this goal. The chat comes along as context."
+        );
+        assert!(factory.aliases.is_empty());
+        assert!(is_reserved_native_name("factory"));
+
+        // A user or project `factory.md` cannot displace it.
+        let mut commands = vec![
+            SlashCommand::file_based("factory".into(), "My factory".into(), "user"),
+            SlashCommand::file_based("factory".into(), "Project factory".into(), "project"),
+        ];
+        collect_native_commands(&mut commands);
+        let rows: Vec<_> = commands.iter().filter(|c| c.name == "factory").collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].source, "builtin");
+    }
+
+    #[test]
     fn test_native_command_registry_includes_review_workflow_entries() {
         let natives = native_command_registry();
         for name in ["review", "security-review", "pr-comments"] {
@@ -1271,5 +1407,259 @@ mod tests {
         assert_eq!(commands[0].name, "deploy");
         assert_eq!(commands[0].description, "Deploy the app to production.");
         assert_eq!(commands[0].source, "project");
+    }
+
+    #[test]
+    fn test_merge_acp_slash_commands_deduplicates_and_strips_leading_slash() {
+        let mut commands = vec![SlashCommand::file_based(
+            "plan".into(),
+            "Local plan command".into(),
+            "builtin",
+        )];
+        merge_acp_slash_commands(
+            &mut commands,
+            &[
+                crate::agent::AcpSlashCommand {
+                    name: "/plan".into(),
+                    description: "Duplicate should be skipped".into(),
+                    input_hint: None,
+                },
+                crate::agent::AcpSlashCommand {
+                    name: "/goal".into(),
+                    description: "Run until goal is met".into(),
+                    input_hint: Some("<goal>".into()),
+                },
+            ],
+            "antigravity",
+        );
+
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[0].description, "Local plan command");
+        assert_eq!(commands[1].name, "goal");
+        assert_eq!(commands[1].source, "antigravity");
+        assert_eq!(commands[1].argument_hint.as_deref(), Some("<goal>"));
+    }
+
+    // --- project skill discovery (`.claude/skills`, `.agents/skills`) ---
+
+    fn write_skill(dir: &Path, name: &str, description: &str) {
+        let skill = dir.join(name);
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(
+            skill.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {description}\n---\n"),
+        )
+        .unwrap();
+    }
+
+    fn write_command(dir: &Path, name: &str, description: &str) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            dir.join(format!("{name}.md")),
+            format!("---\ndescription: {description}\n---\n"),
+        )
+        .unwrap();
+    }
+
+    fn find<'a>(commands: &'a [SlashCommand], name: &str) -> &'a SlashCommand {
+        commands
+            .iter()
+            .find(|c| c.name == name)
+            .unwrap_or_else(|| panic!("{name} not discovered"))
+    }
+
+    /// A `~/.claude` with a user command, a user skill and a user command
+    /// that shadows a non-reserved native, plus one plugin with a skill.
+    fn fixture_home() -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        Vec<std::path::PathBuf>,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let claude_dir = root.path().join(".claude");
+        write_command(&claude_dir.join("commands"), "deploy", "User deploy");
+        write_command(&claude_dir.join("commands"), "review", "User review");
+        write_skill(&claude_dir.join("skills"), "lint", "User lint");
+        write_skill(&claude_dir.join("skills"), "shared", "User shared");
+        let plugin = root.path().join("plugins/acme");
+        write_skill(&plugin.join("skills"), "audit", "Plugin audit");
+        (root, claude_dir, vec![plugin])
+    }
+
+    /// `discover_slash_commands_in` exactly as it was before project skill
+    /// directories were scanned. Pins that repositories without those
+    /// directories see byte-for-byte the same list.
+    fn discover_before_project_skills(
+        claude_dir: &Path,
+        plugin_paths: &[std::path::PathBuf],
+        project_path: Option<&Path>,
+    ) -> Vec<SlashCommand> {
+        let mut commands = Vec::new();
+        for install_path in plugin_paths {
+            collect_plugin_commands(install_path, &mut commands);
+        }
+        collect_commands_from_dir(&claude_dir.join("commands"), "user", &mut commands);
+        collect_skills_from_dir(&claude_dir.join("skills"), "user", &mut commands);
+        if let Some(project) = project_path {
+            collect_commands_from_dir(&project.join(".claude/commands"), "project", &mut commands);
+        }
+        collect_native_commands(&mut commands);
+        commands.sort_by(|a, b| a.name.cmp(&b.name));
+        commands
+    }
+
+    #[test]
+    fn test_discovery_unchanged_for_repos_without_project_skill_dirs() {
+        let (_root, claude_dir, plugins) = fixture_home();
+        let project = tempfile::tempdir().unwrap();
+        let p = project.path();
+        write_command(&p.join(".claude/commands"), "deploy", "Project deploy");
+        // Look-alikes that are not the scanned directories must stay invisible.
+        write_command(&p.join(".claude/agents"), "helper", "Agent definition");
+        write_skill(&p.join(".agents"), "notes", "Not under skills/");
+        write_skill(&p.join(".claude"), "loose", "Not under skills/");
+
+        for project_path in [None, Some(p)] {
+            let now = discover_slash_commands_in(&claude_dir, &plugins, project_path);
+            let before = discover_before_project_skills(&claude_dir, &plugins, project_path);
+            assert_eq!(
+                serde_json::to_string(&now).unwrap(),
+                serde_json::to_string(&before).unwrap(),
+                "{project_path:?}"
+            );
+        }
+        // Sanity: the fixture exercises every source.
+        let now = discover_slash_commands_in(&claude_dir, &plugins, Some(p));
+        assert_eq!(find(&now, "deploy").source, "project");
+        assert_eq!(find(&now, "review").source, "user");
+        assert_eq!(find(&now, "lint").source, "user");
+        assert_eq!(find(&now, "acme:audit").source, "plugin");
+        assert_eq!(find(&now, "login").source, "builtin");
+    }
+
+    #[test]
+    fn test_project_claude_skills_are_discovered_and_override_user_skills() {
+        let (_root, claude_dir, plugins) = fixture_home();
+        let project = tempfile::tempdir().unwrap();
+        let skills = project.path().join(".claude/skills");
+        write_skill(&skills, "shared", "Project shared");
+        write_skill(&skills, "only-here", "Project only");
+
+        let commands = discover_slash_commands_in(&claude_dir, &plugins, Some(project.path()));
+        let shared = find(&commands, "shared");
+        assert_eq!(shared.source, "project");
+        assert_eq!(shared.description, "Project shared");
+        let only = find(&commands, "only-here");
+        assert_eq!(only.source, "project");
+        assert_eq!(only.description, "Project only");
+        assert_eq!(commands.iter().filter(|c| c.name == "shared").count(), 1);
+    }
+
+    #[test]
+    fn test_project_agents_skills_are_discovered_and_override_user_skills() {
+        let (_root, claude_dir, plugins) = fixture_home();
+        let project = tempfile::tempdir().unwrap();
+        let skills = project.path().join(".agents/skills");
+        write_skill(&skills, "shared", "Agents shared");
+        write_skill(&skills, "agents-only", "Agents only");
+
+        let commands = discover_slash_commands_in(&claude_dir, &plugins, Some(project.path()));
+        let shared = find(&commands, "shared");
+        assert_eq!(shared.source, "project");
+        assert_eq!(shared.description, "Agents shared");
+        assert_eq!(find(&commands, "agents-only").source, "project");
+        // A project skill is not visible without a project.
+        let none = discover_slash_commands_in(&claude_dir, &plugins, None);
+        assert_eq!(find(&none, "shared").source, "user");
+        assert!(none.iter().all(|c| c.name != "agents-only"));
+    }
+
+    #[test]
+    fn test_claude_skills_beat_agents_skills_and_project_commands_beat_both() {
+        let (_root, claude_dir, plugins) = fixture_home();
+        let project = tempfile::tempdir().unwrap();
+        let p = project.path();
+        write_skill(&p.join(".agents/skills"), "both", "From .agents");
+        write_skill(&p.join(".claude/skills"), "both", "From .claude");
+        write_skill(&p.join(".agents/skills"), "cmd", "Skill cmd");
+        write_command(&p.join(".claude/commands"), "cmd", "Command cmd");
+
+        let commands = discover_slash_commands_in(&claude_dir, &plugins, Some(p));
+        assert_eq!(find(&commands, "both").description, "From .claude");
+        assert_eq!(find(&commands, "cmd").description, "Command cmd");
+        assert_eq!(commands.iter().filter(|c| c.name == "both").count(), 1);
+    }
+
+    #[test]
+    fn test_project_skills_never_take_a_native_name() {
+        let (_root, claude_dir, plugins) = fixture_home();
+        let project = tempfile::tempdir().unwrap();
+        let p = project.path();
+        // Canonical names (reserved or not) and an alias, in both directories.
+        write_skill(&p.join(".claude/skills"), "plan", "Project plan");
+        write_skill(&p.join(".claude/skills"), "login", "Project login");
+        write_skill(&p.join(".agents/skills"), "config", "Project config");
+        write_skill(
+            &p.join(".agents/skills"),
+            "configure",
+            "Project configure alias",
+        );
+        write_skill(&p.join(".claude/skills"), "ship-it", "Project ship");
+
+        let commands = discover_slash_commands_in(&claude_dir, &plugins, Some(p));
+        for native in ["plan", "login", "config"] {
+            let cmd = find(&commands, native);
+            assert_eq!(cmd.source, "builtin", "{native}");
+            assert_eq!(commands.iter().filter(|c| c.name == native).count(), 1);
+        }
+        assert!(commands.iter().all(|c| c.name != "configure"));
+        assert!(
+            commands
+                .iter()
+                .all(|c| c.source != "project" || c.name == "ship-it"),
+            "only the non-native skill is listed as project"
+        );
+        assert_eq!(find(&commands, "ship-it").description, "Project ship");
+
+        // A user-level entry with a native name keeps its existing precedence;
+        // a project skill of that name does not displace it.
+        write_skill(&p.join(".claude/skills"), "review", "Project review");
+        let commands = discover_slash_commands_in(&claude_dir, &plugins, Some(p));
+        let review = find(&commands, "review");
+        assert_eq!(
+            (review.source.as_str(), review.description.as_str()),
+            ("user", "User review")
+        );
+    }
+
+    #[test]
+    fn test_project_commands_keep_overriding_non_reserved_natives() {
+        let (_root, claude_dir, plugins) = fixture_home();
+        let project = tempfile::tempdir().unwrap();
+        let p = project.path();
+        write_command(&p.join(".claude/commands"), "plan", "Project plan command");
+        write_command(
+            &p.join(".claude/commands"),
+            "login",
+            "Project login command",
+        );
+        write_skill(&p.join(".claude/skills"), "plan", "Project plan skill");
+
+        let now = discover_slash_commands_in(&claude_dir, &plugins, Some(p));
+        let plan = find(&now, "plan");
+        assert_eq!(
+            (plan.source.as_str(), plan.description.as_str()),
+            ("project", "Project plan command")
+        );
+        assert_eq!(find(&now, "login").source, "builtin");
+
+        // Identical to discovery before project skills, minus nothing: the
+        // skill named `plan` contributes no entry.
+        fs::remove_dir_all(p.join(".claude/skills")).unwrap();
+        let before = discover_before_project_skills(&claude_dir, &plugins, Some(p));
+        assert_eq!(
+            serde_json::to_string(&now).unwrap(),
+            serde_json::to_string(&before).unwrap()
+        );
     }
 }

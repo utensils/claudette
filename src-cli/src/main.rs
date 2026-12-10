@@ -22,8 +22,8 @@ mod output;
 use clap::{CommandFactory, Parser, Subcommand};
 
 use crate::commands::{
-    agent, batch as batch_cmd, capabilities, chat, plugin, pr, repo, routine, rpc, version,
-    workspace,
+    agent, batch as batch_cmd, capabilities, chat, doc, factory, plugin, pr, repo, routine, rpc,
+    version, workspace,
 };
 
 #[derive(Parser)]
@@ -119,11 +119,25 @@ enum Command {
         action: routine::Action,
     },
 
+    /// Factory operations: a lead agent working a backlog through worker
+    /// and reviewer agents. `<factory>` takes an id or an unambiguous name.
+    Factory {
+        #[command(subcommand)]
+        action: factory::Action,
+    },
+
     /// Track commands an agent runs (reviewers, sub-agents, long
     /// scripts) as child runs of its chat.
     Agent {
         #[command(subcommand)]
         action: agent::Action,
+    },
+
+    /// Publish and search HTML documents (reports, plans, dashboards) in
+    /// the running app.
+    Doc {
+        #[command(subcommand)]
+        action: doc::Action,
     },
 
     /// Generate shell completion script for the named shell.
@@ -149,6 +163,8 @@ async fn main() {
         Command::Plugin { action } => plugin::run(action, cli.json).await,
         Command::Pr { action } => pr::run(action, cli.json).await,
         Command::Routine { action } => routine::run(action, cli.json).await,
+        Command::Doc { action } => doc::run(action, cli.json).await,
+        Command::Factory { action } => factory::run(action, cli.json).await,
         // Exits with the wrapped command's code, never the `error:` path.
         Command::Agent { action } => std::process::exit(agent::run(action).await),
         Command::Completion { shell } => {

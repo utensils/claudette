@@ -226,8 +226,12 @@ impl LogicalSession {
     /// least `min_role`, over the whole machine, since the chats may now
     /// be outside its scope. Host-internal cleanup only; never for a
     /// request the guest sent.
+    /// It is marked [`CallerContext::host_cleanup`], so it never acts as the
+    /// owner (a stop here must not hold a factory lead's wakes).
     pub fn cleanup_caller(&self, min_role: Role) -> CallerContext {
-        self.caller_with(self.role().max(min_role), Arc::new(Scope::Machine))
+        let mut caller = self.caller_with(self.role().max(min_role), Arc::new(Scope::Machine));
+        caller.host_cleanup = true;
+        caller
     }
 
     fn caller_with(&self, role: Role, scope: Arc<Scope>) -> CallerContext {

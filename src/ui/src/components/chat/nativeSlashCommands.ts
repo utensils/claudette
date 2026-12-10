@@ -15,6 +15,7 @@ import { parsePluginSlashCommand } from "./pluginSlashCommand";
 import { buildModelRegistry, resolveModelSelection } from "./modelRegistry";
 import { useAppStore } from "../../stores/useAppStore";
 import { ADD_DIR_COMMAND_NAME, executeAddDirCommand } from "./addDirCommand";
+import { FACTORY_COMMAND_NAME, executeFactoryCommand } from "./factoryCommand";
 
 export type { NativeSlashKind };
 
@@ -1151,6 +1152,20 @@ const addDirHandler: NativeHandler = {
   },
 };
 
+const factoryHandler: NativeHandler = {
+  name: FACTORY_COMMAND_NAME,
+  aliases: [],
+  kind: "local_action",
+  execute: async (ctx, args) => {
+    await executeFactoryCommand(args, {
+      sessionId: ctx.sessionId,
+      workspaceId: ctx.workspaceId,
+      addLocalMessage: ctx.addLocalMessage,
+    });
+    return { kind: "handled" as const, canonicalName: FACTORY_COMMAND_NAME };
+  },
+};
+
 export const NATIVE_HANDLERS: NativeHandler[] = [
   pluginHandler("plugin"),
   pluginHandler("marketplace"),
@@ -1174,6 +1189,7 @@ export const NATIVE_HANDLERS: NativeHandler[] = [
   loopHandler,
   scheduleHandler,
   addDirHandler,
+  factoryHandler,
 ];
 
 /** Resolve a slash command token (no leading `/`) against the native handler table. */

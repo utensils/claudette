@@ -14,7 +14,7 @@ use crate::process::sanitize_claude_subprocess_env;
 use super::AgentSettings;
 use super::args::{
     build_settings_json, build_stdin_message_with_uuid, build_steering_stdin_message,
-    native_scheduling_disallow, permission_mode,
+    is_review_session, native_scheduling_disallow, permission_mode,
 };
 use super::binary::resolve_claude_path;
 use super::detached_turn::{DetachedTurnSignal, TurnOwnership};
@@ -177,7 +177,7 @@ impl PersistentSession {
         }
         apply_hook_bridge_env(&mut cmd, settings.hook_bridge.as_ref());
 
-        apply_artifact_opt_in(&mut cmd);
+        apply_artifact_opt_in(&mut cmd, settings.claude_artifact_opt_in);
 
         apply_teammate_command_override(&mut cmd, settings.team_agent_session_tabs_enabled);
 
@@ -677,7 +677,9 @@ fn build_persistent_args(
         "stdio".to_string(),
     ];
 
-    let bypass_permissions = crate::permissions::is_bypass_tools(allowed_tools);
+    let review_session = is_review_session(settings, allowed_tools);
+    // A review session never runs in bypass mode, whatever its tool list.
+    let bypass_permissions = !review_session && crate::permissions::is_bypass_tools(allowed_tools);
 
     if is_resume {
         args.push("--resume".to_string());
@@ -730,7 +732,9 @@ fn build_persistent_args(
         args.push(effort.clone());
     }
 
-    if !bypass_permissions && !allowed_tools.is_empty() {
+    // Never pass the `*` sentinel as an allowlist (a review session with it
+    // gets default mode and no pre-approved tools).
+    if !crate::permissions::is_bypass_tools(allowed_tools) && !allowed_tools.is_empty() {
         args.push("--allowedTools".to_string());
         args.push(allowed_tools.join(","));
     }
@@ -760,7 +764,10 @@ fn build_persistent_args(
     // Append user-toggled extra flags (Settings → Claude flags).
     // Mirrors the loop in `build_claude_args` so persistent sessions and
     // one-shot turns deliver the same argv shape.
-    for (name, value) in &settings.extra_claude_flags {
+    // A review session takes no user extra flags (fail closed).
+    for (name, value) in
+        crate::permissions::extra_flags_for_session(review_session, &settings.extra_claude_flags)
+    {
         args.push(name.clone());
         if let Some(v) = value {
             args.push(v.clone());
@@ -824,6 +831,37 @@ mod tests {
             hosted.last(),
             Some(AgentEvent::Stream(StreamEvent::Result { .. }))
         ));
+    }
+
+    /// The doc tools reach Claude Code through `--mcp-config` (#1089): the
+    /// one-shot and persistent launch paths hand over the same value.
+    #[test]
+    fn both_claude_launch_paths_pass_the_same_mcp_config() {
+        use crate::agent_mcp::bridge::BridgeHandle;
+        use crate::agent_mcp::launch::{ServerFeatures, merge_into_mcp_config, server_entry};
+        let handle = BridgeHandle {
+            socket_addr: "/tmp/s.sock".into(),
+            token: "t".into(),
+            hook_token: "h".into(),
+        };
+        let features = ServerFeatures {
+            interaction: false,
+            documents: true,
+        };
+        let config = merge_into_mcp_config(None, server_entry("/app", &handle, features)).unwrap();
+        let settings = AgentSettings {
+            mcp_config: Some(config.clone()),
+            ..Default::default()
+        };
+        let value_after = |args: Vec<String>| {
+            let at = args.iter().position(|a| a == "--mcp-config").unwrap();
+            args[at + 1].clone()
+        };
+        let one_shot =
+            crate::agent::build_claude_args("s", "hi", false, &[], None, &settings, false);
+        let persistent = build_persistent_args("s", false, &[], None, &settings);
+        assert_eq!(value_after(one_shot), config);
+        assert_eq!(value_after(persistent), config);
     }
 
     #[test]
@@ -1220,6 +1258,168 @@ mod tests {
             .position(|a| a == "--permission-prompt-tool")
             .expect("--permission-prompt-tool missing in persistent args");
         assert_eq!(args.get(idx + 1).map(String::as_str), Some("stdio"));
+    }
+
+    fn persistent_level_args(level: &str) -> String {
+        let settings = AgentSettings {
+            review_session: level == "review",
+            ..AgentSettings::default()
+        };
+        build_persistent_args(
+            "sid",
+            false,
+            &crate::permissions::tools_for_level(level),
+            None,
+            &settings,
+        )
+        .join(" ")
+    }
+
+    const PERSISTENT_PREFIX: &str = "--print --output-format stream-json --input-format \
+        stream-json --replay-user-messages --verbose --include-partial-messages \
+        --permission-prompt-tool stdio --session-id sid";
+
+    /// `--settings` of a spawn that asks for every gated tool (readonly,
+    /// review) and of `standard`, which pre-approves Write and Edit.
+    const ASK_ALL: &str = r#"{"permissions":{"ask":["Bash","PowerShell","Write","Edit","MultiEdit","NotebookEdit"]}}"#;
+    const ASK_STANDARD: &str =
+        r#"{"permissions":{"ask":["Bash","PowerShell","MultiEdit","NotebookEdit"]}}"#;
+
+    /// Pins the persistent argv of the three shipped levels: the pre-`review`
+    /// argv plus the factory report tool (D33), an explicit permission mode
+    /// for every level (#1049) and the ask rules of restricted levels (#1050).
+    #[test]
+    fn existing_levels_persistent_argv_is_unchanged() {
+        assert_eq!(
+            persistent_level_args("readonly"),
+            format!(
+                "{PERSISTENT_PREFIX} --permission-mode default --settings {ASK_ALL} \
+                 --allowedTools Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
+                 mcp__claudette__report_submit"
+            )
+        );
+        assert_eq!(
+            persistent_level_args("standard"),
+            format!(
+                "{PERSISTENT_PREFIX} --permission-mode default --settings {ASK_STANDARD} \
+                 --allowedTools Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,\
+                 ExitPlanMode,mcp__claudette__report_submit"
+            )
+        );
+        assert_eq!(
+            persistent_level_args("full"),
+            format!("{PERSISTENT_PREFIX} --permission-mode bypassPermissions")
+        );
+    }
+
+    /// End to end from the level name to the argv a `review` session spawns
+    /// with: an explicit allowlist, the stdio prompt (so off-list tools reach
+    /// Claudette's deny), and never bypass mode.
+    #[test]
+    fn review_level_spawns_with_allowlist_and_without_bypass() {
+        let tools = crate::permissions::tools_for_level("review");
+        let args = build_persistent_args("sid", false, &tools, None, &AgentSettings::default());
+        let idx = args
+            .iter()
+            .position(|a| a == "--allowedTools")
+            .expect("review must pass --allowedTools");
+        assert_eq!(
+            args[idx + 1],
+            "Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
+             Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),\
+             Bash(gh issue view:*),mcp__claudette__report_submit"
+        );
+        assert!(!args.iter().any(|a| a == "bypassPermissions"));
+        assert!(args.iter().any(|a| a == "--permission-prompt-tool"));
+        let mode = args
+            .iter()
+            .position(|a| a == "--permission-mode")
+            .expect("review must pin --permission-mode");
+        assert_eq!(args[mode + 1], "default");
+    }
+
+    /// Mirror of the one-shot test: the explicit `review_session` flag alone
+    /// protects the persistent argv when the tool list is not the review list.
+    #[test]
+    fn review_session_flag_alone_keeps_persistent_protections() {
+        for tools in [
+            vec!["Read".to_string(), "mcp__claudette__extra".to_string()],
+            vec!["*".to_string()],
+        ] {
+            let settings = AgentSettings {
+                extra_claude_flags: vec![
+                    (
+                        "--debug".into(),
+                        Some(crate::permissions::SKIP_PERMISSIONS_FLAG.into()),
+                    ),
+                    ("--add-dir".into(), Some("/x".into())),
+                ],
+                review_session: true,
+                ..AgentSettings::default()
+            };
+            let argv = build_persistent_args("sid", false, &tools, None, &settings);
+            let joined = argv.join(" ");
+            assert!(joined.contains("--permission-mode default"), "{joined}");
+            assert_eq!(joined.matches("--permission-mode").count(), 1, "{joined}");
+            assert!(!joined.contains("bypassPermissions"), "{joined}");
+            assert!(!argv.iter().any(|a| a == "*"), "{joined}");
+            assert!(
+                !argv.iter().any(|a| a == "--debug" || a == "--add-dir"),
+                "{joined}"
+            );
+            // Every gated tool asks, even with the bypass sentinel.
+            assert!(
+                joined.contains(&format!("--settings {ASK_ALL}")),
+                "{joined}"
+            );
+        }
+    }
+
+    /// A review session takes no user extra flags, including a blocked flag
+    /// smuggled in as another flag's value; `full` keeps them all.
+    #[test]
+    fn review_persistent_argv_takes_no_extra_flags() {
+        let flags: Vec<(String, Option<String>)> = vec![
+            (
+                "--debug".into(),
+                Some(crate::permissions::SKIP_PERMISSIONS_FLAG.into()),
+            ),
+            ("--permission-mode".into(), Some("bypassPermissions".into())),
+            ("--add-dir".into(), Some("/x".into())),
+        ];
+        let build = |level: &str| {
+            let settings = AgentSettings {
+                extra_claude_flags: flags.clone(),
+                review_session: level == "review",
+                ..AgentSettings::default()
+            };
+            build_persistent_args(
+                "sid",
+                false,
+                &crate::permissions::tools_for_level(level),
+                None,
+                &settings,
+            )
+        };
+        assert_eq!(
+            build("review").join(" "),
+            format!(
+                "{PERSISTENT_PREFIX} --permission-mode default --settings {ASK_ALL} \
+                 --allowedTools Read,Glob,Grep,WebSearch,WebFetch,AskUserQuestion,ExitPlanMode,\
+                 Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),\
+                 Bash(gh issue view:*),mcp__claudette__report_submit"
+            )
+        );
+        let full = build("full");
+        for kept in [
+            "--debug",
+            crate::permissions::SKIP_PERMISSIONS_FLAG,
+            "bypassPermissions",
+            "--add-dir",
+            "/x",
+        ] {
+            assert!(full.iter().any(|a| a == kept), "{kept} missing in {full:?}");
+        }
     }
 
     #[test]

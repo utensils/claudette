@@ -1,0 +1,9 @@
+{
+  "silence": {
+    "label": "Schwellwert für Stille (Sekunden)",
+    "description": "Wie lange ein Lauf der Factory nichts melden darf, bevor er als still gilt und angestoßen wird. Standard {{default}}, Minimum {{min}}.",
+    "too_low": "Der Schwellwert muss mindestens {{min}} Sekunden betragen. Der gespeicherte Wert bleibt unverändert.",
+    "invalid": "Geben Sie eine ganze Zahl in Sekunden ein. Der gespeicherte Wert bleibt unverändert.",
+    "too_high": "Der Schwellwert darf höchstens {{max}} Sekunden (ein Tag) betragen. Der gespeicherte Wert bleibt unverändert."
+  }
+}

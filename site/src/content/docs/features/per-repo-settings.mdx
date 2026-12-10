@@ -153,6 +153,103 @@ You can also configure these settings via a `.claudette.json` file in your repos
 | `scripts.setup` | string | Shell command to run on workspace creation |
 | `scripts.archive` | string | Shell command to run before a workspace is archived |
 | `instructions` | string | Custom instructions for the agent |
+| `factory.recipe` | object | Default recipe for new [factories](/claudette/features/factories/) in this repository |
+| `factory.review` | object | Reviewers, merge step and [review loop](/claudette/features/factory-review-loops/) for the review role of new factories in this repository |
+| `factory.max_workers` | integer | Default worker limit for new factories (at least 1) |
+| `factory.delivery_mode` | string | Default delivery mode for new factories: `per_task_pr` (default) or `integration_branch` |
+
+### `factory`
+
+The optional `factory` key gives every new factory created in this repository a shared starting point, so a team agrees on one set of roles. A factory copies the recipe when it is created; editing the file later does not change factories that already exist. To produce this key from a recipe you edited in the app, use **Copy as .claudette.json** in the [recipe editor](/claudette/features/factories/#editing-a-recipe); `claudette factory settings --recipe-file` sets an existing factory's recipe from a file.
+
+```json
+{
+  "factory": {
+    "max_workers": 3,
+    "delivery_mode": "per_task_pr",
+    "recipe": {
+      "guidance": "Pick the implement role by risk. Review every change once.",
+      "roles": [
+        { "id": "lead", "kind": "lead", "agents": [{}], "prompt": { "builtin": "lead" } },
+        {
+          "id": "implement",
+          "kind": "implement",
+          "agents": [{ "backend_id": "anthropic", "model": "sonnet" }],
+          "prompt": { "skill": "implement-issue", "append": "builtin:worker-brief" },
+          "permission": "full",
+          "timeout_minutes": 45,
+          "use_when": "Routine changes: pages, copy, tests, tooling."
+        },
+        {
+          "id": "review",
+          "kind": "review",
+          "agents": [{ "backend_id": "codex_native" }, { "backend_id": "antigravity" }],
+          "merge": { "agent": {}, "prompt": { "builtin": "merge-reviews" } },
+          "prompt": { "builtin": "reviewer" },
+          "permission": "review",
+          "timeout_minutes": 20,
+          "use_when": "Every change, once."
+        }
+      ]
+    }
+  }
+}
+```
+
+Each role has:
+
+| Field | Description |
+|-------|-------------|
+| `id` | Unique name the lead uses to pick the role |
+| `kind` | `lead`, `implement`, `review`, `merge_review`, or `fix` (default `implement`). A recipe needs at least one `lead` role. |
+| `agents` | Who runs the role: `backend_id` (or `backend`), `model`, `effort`. Leave a field out to use the app default; `{}` means the app's default agent entirely. Only `review` roles may list more than one agent; they then fan out and need a `merge` entry, and each of them may carry its own `prompt` (see [Factory review loops](/claudette/features/factory-review-loops/#a-prompt-for-each-reviewer)). A `review` role can also have a `review_loop`. |
+| `prompt` | Where the brief comes from: `inline` text, a `skill`, a slash `command`, or a `builtin` brief (`lead`, `worker`, `reviewer`, `resume`, `merge-reviews`), tried in that order. `append` adds a built-in brief (`builtin:reviewer-brief`) or literal text after it. Leave it out to use the kind's built-in brief. |
+| `permission` | `readonly`, `standard`, `full`, or `review`. Leave it out for the kind's default (`review` for reviewers, `full` otherwise). |
+| `timeout_minutes` | Deadline for a run (default 45 for workers, 20 for reviewers). Must be at least 1. |
+| `fallback` | Agents to use if the first choice is unavailable |
+| `use_when` | Plain-language guidance the lead reads when choosing a role |
+
+Prompts can use `{{task_title}}`, `{{task_spec}}`, `{{acceptance}}`, `{{out_of_scope}}`, `{{worktree_path}}`, `{{branch}}`, `{{base_branch}}`, `{{hot_files}}`, `{{factory_name}}`, `{{blocking_findings}}`, `{{risks}}`, `{{decided}}`, and `{{standing_permissions}}`. Unknown `{{names}}` are left as written. The task's title, spec, acceptance bullets, worktree, branch, and the factory's standing permissions are always appended to the prompt, so a role works even when its prompt uses no variables. A worker, fixer, reviewer, or merger whose prompt never mentions `report_submit` also gets the built-in instructions for submitting its report. A `skill` or `command` must exist in the repository or your user configuration (see [Slash Commands](/claudette/features/slash-commands/#skills)); a run whose prompt names one that does not exist is not started.
+
+A mistake in `factory` never stops the rest of the file from loading. If the value has the wrong shape (including an unknown `delivery_mode`), Claudette ignores the whole `factory` key; if the recipe fails validation (a duplicate role id, no `lead` role, an unknown permission or built-in brief, a timeout of 0, and so on) or `max_workers` is 0, only that field is ignored. Each case is written to the Claudette log as a warning. New factories then fall back to the first recipe template in app settings, or to the built-in default recipe.
+
+#### `factory.review`
+
+`factory.review` is a shorthand for the review role of a recipe: who reviews, how their reports are merged, and the review loop. It works on its own or beside `factory.recipe`, and produces the same role as **Describe it** and the loop controls in the recipe editor (see [Factory review loops](/claudette/features/factory-review-loops/)). This is the full shape:
+
+```json
+{
+  "factory": {
+    "review": {
+      "reviewers": [
+        { "agent": "codex", "model": "gpt-6-sol", "prompt": { "builtin": "review" } },
+        { "agent": "antigravity", "model": "gemini-4-neon", "prompt": { "builtin": "review" } },
+        { "agent": "claude-code", "model": "opus", "prompt": { "command": "/security-review" } }
+      ],
+      "merge": { "agent": "claude-code", "model": "opus" },
+      "fix": "same_session",
+      "loop": {
+        "auto_rounds": 3,
+        "then": "ask_each_round",
+        "blocking": ["P0", "P1"],
+        "rereview": "delta",
+        "stop_early": ["fix_outgrows_change", "findings_on_fix_code", "preexisting_p0"]
+      }
+    }
+  }
+}
+```
+
+| Key | Description |
+|-----|-------------|
+| `reviewers` | The review agents, in order: `agent` (or `backend`, `backend_id`; `claude-code` and `claude` mean `anthropic`), `model`, `effort`, and an optional `prompt` (`skill`, `command`, `inline`, `builtin`, `append`). A leading `/` on a command is dropped, and `review` names the built-in `reviewer` brief. |
+| `merge` | The agent that merges several reviewers' reports (`agent`, `model`, `effort`) and its `prompt`. |
+| `fix` | `same_session` or `fresh`. The same as `loop.fix`, which wins if both are set. Without a `loop` it is ignored. |
+| `loop` | `auto_rounds` (1 to 10, default 1), `then` (`ask`, `stop` or `continue`; default `ask`), `blocking` (priorities from `P0` to `P3`; default `P0` and `P1`), `rereview` (`delta` or `full`; default `delta`), `stop_early` (`fix_outgrows_change`, `findings_on_fix_code`, `preexisting_p0`; default all three), `applies_to` (`every_task` or `risky_only`; default `every_task`), and `described_as`. Fields you leave out take the defaults. |
+
+Only the keys you write change anything. With no `factory.recipe` in the file, the section is applied to the first review role of the recipe a new factory starts from (your first recipe template, or the built-in default), and every other role stays as it is. With a `factory.recipe`, it is folded into that recipe's review role and replaces the parts it sets. Spellings such as `ask_each_round` and `claude-code` are the same as `ask` and `anthropic`.
+
+A mistake in the section ignores the whole `review` key and writes a warning to the Claudette log, as a sentence rather than a code: an unknown loop value, `auto_rounds` out of range, an empty `blocking` list, an unknown built-in brief. Three conditions only warn, and the section still applies. Their names are issue codes, which the recipe editor and setup sheet show and the log words as prose: `unknown_key` (a key this version does not know, which was ignored), `review_overrides_recipe` (the file sets a review role in `factory.recipe` as well, and `review` replaced its `reviewers`, `merge` or `loop`) and `fix_without_loop` (`fix` without a `loop`). The recipe editor's **Copy as .claudette.json** in the review loop section writes this block.
 
 :::note
 `.claudette.json` settings take precedence over settings configured in the UI. If both are present, the file wins.

@@ -77,6 +77,24 @@ A line under the title counts the agents running now and the workspaces waiting 
 | Cost | Spend in the range, with a 30-day sparkline and today's figure. |
 | Tokens | Input, output and cached tokens. |
 
+#### Tile details
+
+Each tile opens a detail view: click it, or focus it and press **Enter** or **Space**. A small arrow at the end of the tile's caption marks it as clickable. The detail view shows:
+
+- the tile's number, with a line or two of context;
+- its own range picker (**Today**, **7 days**, **30 days** or **All**), which starts at the dashboard's range. Changing it inside the detail view leaves the dashboard's range alone;
+- a **Split by** control (model, backend, repository and so on, depending on the tile) and a daily chart stacked by that split, with a legend of totals. Click a day to filter the list below it;
+- a list of sessions. Click a row to open that session. Columns that have no values for any session are left out;
+- **Copy CSV**, which copies the rows shown in the list.
+
+Press **Escape** or the close button to return to the tile you opened it from. A row whose workspace or chat no longer exists stays in the list but can't be opened; it says why under its name. If a row's chat was archived, opening it restores the chat first. Lists show at most 200 sessions; when more match, the count shows the full total and a note says the day and reason filters cover only the sessions listed.
+
+**Success** shows the share of ended sessions that finished cleanly, with how many ended and how many are still running (running sessions aren't counted). The chart shows each day's rate, with the range's average as a dashed line; split by **Repository**, each repository's part of the bar is its share of that day's clean finishes. A day where sessions ended but none finished cleanly gets a short mark on the baseline, so it doesn't look like a day with no sessions. Below the chart are the sessions that didn't finish cleanly, with when each started and ended (clicking a day lists the sessions that started that day), and each repository's rate. Repositories that have since been removed are counted together as one "Removed repository", in the chart and the list. Once Claudette records why a session ended, a **Why** column, reason filters and a "Why sessions didn't finish" breakdown appear; until then they are left out rather than shown empty.
+
+**Cost** will show spend per day split by model, backend, repository or effort, the most expensive sessions, each repository's share, and a note on how much was reported by the backend or estimated. It needs the model and cost of each turn, which Claudette doesn't record yet, so for now the Cost detail view shows the tile's number and says the breakdown isn't available. Once it is, spend from before per-turn recording started (or from deleted workspaces) appears as **No model recorded**, with a dashed line on the chart where per-turn recording begins.
+
+The Sessions, Commits, Churn and Tokens detail views still show the tile's number with an empty chart and list.
+
 **New workspace** creates a workspace in the project you used most recently.
 
 ### Needs you
@@ -94,6 +112,10 @@ Above the cards:
 - **Group by** arranges cards by **Project**, **Status** or **None**. Each group header shows a per-status summary and the group's total cost, and collapses on click.
 
 When no card matches, **Clear filters** resets the search and chips. Filters, grouping and collapsed groups last until you restart Claudette. Costs are hidden if the backend can't report them.
+
+### Factories tile
+
+When at least one [factory](/claudette/features/factories/) is active or paused, the dashboard shows a **Factories** tile under the metrics strip: how many factories are running, agents running now, tasks awaiting your approval, and spend today (since local midnight, "est." when part of it is estimated, a dash when nothing is priced). Each factory has a row that opens its board. With no active or paused factory the tile is not shown. Each factory's own dashboard is on its **Dashboard** tab.
 
 ### Per-workspace metrics
 
@@ -113,8 +135,29 @@ The collapsible analytics section exposes:
 - **Heatmap**: sessions per day over the last 13 weeks, like GitHub's contribution graph, with today highlighted.
 - **Turn histogram**: distribution of turn counts per session, with the median bucket.
 - **Top slash commands**: the commands you use most. Under a range it lists commands used in that period, with their all-time counts.
+- **Usage by model**: where tokens and money went, grouped by harness, backend and model (see below).
 
 These are designed to surface your *own* patterns. There's no telemetry; the queries run against your local database and never leave the machine.
+
+### Usage by model
+
+The **Usage by model** panel in Analytics reads the per-turn usage records below and shows one bar per harness and model, scaled by total tokens (input, output, cache and subagent). Each row lists its cost, token total and turn count. Use the range switch to look at the last 24 hours, 7 days or 30 days.
+
+- **Estimated costs** are prefixed with "est." when any part of a row's cost was estimated from public list prices rather than reported by the provider. Hover the cost to see the explanation.
+- **Unpriced turns:** a row whose turns have no known cost (local backends, models Claudette has no price for) shows "—" instead of a dollar figure. When only some of a row's turns are unpriced, the cost covers the priced turns and a note shows how many turns are unpriced.
+- **Unknown models:** turns that recorded no model are grouped under "unknown".
+- **Live updates:** the panel refreshes shortly after each turn finishes (at most once every two seconds), in addition to the dashboard's 30-second refresh.
+- Only turns recorded since per-turn usage records were introduced appear. Older turns are not backfilled.
+
+### Per-turn usage records
+
+Each completed assistant turn also records which backend, harness, model and effort did the work, with its token counts, cost and duration. The dollar figure is labelled by where it came from:
+
+- **Reported:** Claude Code turns carry the cost the `claude` CLI reports.
+- **Estimated:** Codex and Antigravity turns report no cost. When Claudette knows the model's public list price (OpenAI and Anthropic models, including Claude models served through Antigravity), it estimates one from the turn's tokens and marks it as estimated.
+- **None:** models Claudette has no price for (such as Antigravity's Gemini models), turns that ended without reporting token usage, and local backends such as Ollama record no cost rather than a guess.
+
+Turns you send from the composer, the follow-up turn Claudette sends when a background task finishes, and turns typed in Claude Remote Control are all recorded; the last two are attributed to the backend and model the session's agent was started with. Turns on a standalone `claudette-server` are recorded with their reported cost but no backend or model, so they show under "unknown" in **Usage by model**. Turns that produce no assistant text, and turns stopped before they finish, record nothing.
 
 ## Deleted-workspace summaries
 

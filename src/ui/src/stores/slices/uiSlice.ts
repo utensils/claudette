@@ -31,6 +31,29 @@ function readTool(payload: Record<string, unknown> | null | undefined): string |
   return typeof v === "string" && v.length > 0 ? v : null;
 }
 
+/** A document open beside the chat. */
+export interface DocumentPaneState {
+  documentId: string;
+  /** `null` is the current version. */
+  version: number | null;
+  /** A version to compare `version` against, or `null` for none. */
+  compareTo: number | null;
+}
+
+/** Starting width of the document pane beside the chat. */
+export const DEFAULT_DOCUMENT_PANE_WIDTH = 520;
+
+/** The document pane for the selected workspace, or `null`. A pane opened in
+ *  one workspace is never shown in another; switching back shows it again. */
+export function selectVisibleDocumentPane(s: {
+  documentPane: DocumentPaneState | null;
+  documentPaneWorkspaceId: string | null;
+  selectedWorkspaceId: string | null;
+}): DocumentPaneState | null {
+  if (s.documentPane === null || s.selectedWorkspaceId === null) return null;
+  return s.documentPaneWorkspaceId === s.selectedWorkspaceId ? s.documentPane : null;
+}
+
 export interface UiSlice {
   metaKeyHeld: boolean;
   setMetaKeyHeld: (held: boolean) => void;
@@ -59,6 +82,11 @@ export interface UiSlice {
   manualWorkspaceOrderByRepo: Record<string, "manual">;
   repoCollapsed: Record<string, boolean>;
   statusGroupCollapsed: Record<string, boolean>;
+  /** Factory groups the user has expanded in the sidebar, keyed by factory
+   *  id. Inverse of `repoCollapsed`: a factory is collapsed unless its key is
+   *  present, and the key is deleted (never `false`) when it collapses again.
+   *  UI-only, never persisted, and never set by workspace creation. */
+  factoryExpanded: Record<string, boolean>;
   fuzzyFinderOpen: boolean;
   commandPaletteOpen: boolean;
   commandPaletteInitialMode: "file" | null;
@@ -88,6 +116,9 @@ export interface UiSlice {
    *  freshly minted workspace is never hidden inside a collapsed parent. */
   expandRepo: (id: string) => void;
   toggleStatusGroupCollapsed: (id: string) => void;
+  toggleFactoryExpanded: (id: string) => void;
+  /** Expand a factory group; used when the user jumps to a worker inside it. */
+  expandFactory: (id: string) => void;
   toggleFuzzyFinder: () => void;
   toggleCommandPalette: () => void;
   openCommandPaletteFileMode: () => void;
@@ -121,6 +152,33 @@ export interface UiSlice {
     mode?: "wakeup" | "cron";
   }) => void;
   closeScheduler: () => void;
+
+  // Documents library. Like the scheduler it replaces the center view, and
+  // opening it closes Settings and the scheduler (and the reverse). Never
+  // persisted.
+  documentsOpen: boolean;
+  openDocuments: () => void;
+  closeDocuments: () => void;
+  /** The document shown beside the chat. `version: null` is the current
+   *  version; `compareTo` is a version to compare it against. */
+  documentPane: DocumentPaneState | null;
+  openDocumentPane: (
+    documentId: string,
+    version?: number | null,
+    compareTo?: number | null,
+  ) => void;
+  closeDocumentPane: () => void;
+  /** The workspace that was selected when `documentPane` was opened. The
+   *  pane shows only in that workspace (see `selectVisibleDocumentPane`). */
+  documentPaneWorkspaceId: string | null;
+  /** Width of the pane beside the chat, in pixels. UI-only, never persisted. */
+  documentPaneWidth: number;
+  setDocumentPaneWidth: (width: number) => void;
+  /** UI-only, never persisted: the repository whose all-factories page is
+   *  showing in place of the Dashboard (a click on a project's factory group
+   *  header). Any navigation to a workspace, project or the Dashboard clears it. */
+  factoryPortfolioRepoId: string | null;
+  openFactoryPortfolio: (repositoryId: string) => void;
   pushSettingsOverlay: () => void;
   popSettingsOverlay: () => void;
   claudeAuthFailure: ClaudeAuthFailureState | null;
@@ -224,6 +282,7 @@ export interface UiSlice {
 
 export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   set,
+  get,
 ) => ({
   metaKeyHeld: false,
   setMetaKeyHeld: (held) => set({ metaKeyHeld: held }),
@@ -246,6 +305,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   manualWorkspaceOrderByRepo: {},
   repoCollapsed: {},
   statusGroupCollapsed: {},
+  factoryExpanded: {},
   fuzzyFinderOpen: false,
   toggleSidebar: () => set((s) => ({ sidebarVisible: !s.sidebarVisible })),
   toggleRightSidebar: () =>
@@ -316,6 +376,21 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
         [id]: !s.statusGroupCollapsed[id],
       },
     })),
+  toggleFactoryExpanded: (id) =>
+    set((s) => {
+      if (s.factoryExpanded[id]) {
+        const next = { ...s.factoryExpanded };
+        delete next[id];
+        return { factoryExpanded: next };
+      }
+      return { factoryExpanded: { ...s.factoryExpanded, [id]: true } };
+    }),
+  expandFactory: (id) =>
+    set((s) =>
+      s.factoryExpanded[id]
+        ? s
+        : { factoryExpanded: { ...s.factoryExpanded, [id]: true } },
+    ),
   toggleFuzzyFinder: () =>
     set((s) => ({ fuzzyFinderOpen: !s.fuzzyFinderOpen })),
   commandPaletteOpen: false,
@@ -353,6 +428,7 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
       return {
         settingsOpen: true,
         schedulerOpen: false,
+        documentsOpen: false,
         settingsSection: nextSection,
         settingsFocus: focus,
         pluginSettingsIntent: resetMarketplaceIntent
@@ -376,12 +452,35 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
     set({
       schedulerOpen: true,
       settingsOpen: false,
+      documentsOpen: false,
       ...(prefill !== undefined
         ? { activeModal: "createScheduledTask", modalData: { ...prefill } }
         : {}),
     });
   },
   closeScheduler: () => set({ schedulerOpen: false }),
+
+  // Documents library
+  documentsOpen: false,
+  openDocuments: () =>
+    set({ documentsOpen: true, settingsOpen: false, schedulerOpen: false }),
+  closeDocuments: () => set({ documentsOpen: false }),
+  documentPane: null,
+  openDocumentPane: (documentId, version = null, compareTo = null) =>
+    set((s) => ({
+      documentPane: { documentId, version, compareTo },
+      documentPaneWorkspaceId: s.selectedWorkspaceId,
+    })),
+  closeDocumentPane: () => set({ documentPane: null, documentPaneWorkspaceId: null }),
+  documentPaneWorkspaceId: null,
+  documentPaneWidth: DEFAULT_DOCUMENT_PANE_WIDTH,
+  setDocumentPaneWidth: (width) => set({ documentPaneWidth: width }),
+  factoryPortfolioRepoId: null,
+  openFactoryPortfolio: (repositoryId) => {
+    // Leaves the open workspace the way the Dashboard does, then marks the page.
+    get().selectWorkspace(null);
+    set({ factoryPortfolioRepoId: repositoryId, selectedRepositoryId: null, schedulerOpen: false });
+  },
   closeSettings: () =>
     set({
       settingsOpen: false,

@@ -7,6 +7,7 @@ import { PanelHeader } from "../shared/PanelHeader";
 import { RightSidebarToggle } from "../shared/PanelToggles";
 import { BoundedScrollPane } from "../shared/BoundedScrollPane";
 import { StatsStrip, AnalyticsSection } from "../metrics";
+import { FactoriesTile } from "../factory/dashboard/FactoriesTile";
 import { WelcomeEmptyState } from "./WelcomeEmptyState";
 import { UsageLeftCard } from "../usage/UsageLeftCard";
 import { useCreateWorkspace } from "../../hooks/useCreateWorkspace";
@@ -401,6 +402,7 @@ export function Dashboard() {
             {/* No button here: the welcome card below holds the primary. */}
             <DashboardHeader runningCount={0} needYouCount={0} />
             <StatsStrip range={range} loading={!metricsReady} />
+            <FactoriesTile />
             <UsageLeftCard />
             <WelcomeEmptyState
               repositories={localRepositories}
@@ -434,6 +436,7 @@ export function Dashboard() {
             newWorkspaceDisabled={creating}
           />
           <StatsStrip range={range} loading={!metricsReady} />
+          <FactoriesTile />
           <NeedsYouQueue
             items={needsYouItems}
             workspaceName={workspaceName}

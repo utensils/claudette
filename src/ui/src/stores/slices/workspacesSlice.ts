@@ -581,8 +581,10 @@ export const createWorkspacesSlice: StateCreator<
       const newDiffSelection = { ...s.diffSelectionByWorkspace };
       delete newDiffSelection[id];
       const newChatDrafts = { ...s.chatDrafts };
+      const newDocRefs = { ...s.composerDocRefs };
       for (const session of s.sessionsByWorkspace[id] ?? []) {
         delete newChatDrafts[session.id];
+        delete newDocRefs[session.id];
       }
       // Drop the unified workspace-tab order so a workspace id reused
       // later (e.g. restore-from-archive collision) starts from default
@@ -619,6 +621,7 @@ export const createWorkspacesSlice: StateCreator<
         diffTabsByWorkspace: newDiffTabs,
         diffSelectionByWorkspace: newDiffSelection,
         chatDrafts: newChatDrafts,
+        composerDocRefs: newDocRefs,
         tabOrderByWorkspace: newTabOrder,
         workspaceEnvironment: newWorkspaceEnvironment,
         scmSummary: newScmSummary,
@@ -628,7 +631,13 @@ export const createWorkspacesSlice: StateCreator<
     }),
   selectWorkspace: (id) =>
     set((s) => {
-      if (id === s.selectedWorkspaceId && !s.schedulerOpen) return s;
+      if (
+        id === s.selectedWorkspaceId &&
+        !s.schedulerOpen &&
+        !s.documentsOpen &&
+        !s.factoryPortfolioRepoId
+      )
+        return s;
       notifyBackendSelection(id);
       prewarmWorkspaceSelection(
         id,
@@ -671,6 +680,8 @@ export const createWorkspacesSlice: StateCreator<
         // Navigating to a workspace leaves the Loops-and-Schedules view, the
         // same way it leaves the Dashboard.
         schedulerOpen: false,
+        documentsOpen: false,
+        factoryPortfolioRepoId: null,
         // Selecting a workspace always wins over a project-scoped view.
         // We only clear when a workspace is being selected so explicit
         // `selectWorkspace(null)` (Back-to-Dashboard) preserves any
@@ -723,7 +734,9 @@ export const createWorkspacesSlice: StateCreator<
       if (
         id === s.selectedRepositoryId &&
         (id === null || !s.selectedWorkspaceId) &&
-        !s.schedulerOpen
+        !s.schedulerOpen &&
+        !s.documentsOpen &&
+        !s.factoryPortfolioRepoId
       ) {
         // No-op when we're already in this exact state — avoids a needless
         // store mutation that would re-render every subscriber.
@@ -735,6 +748,8 @@ export const createWorkspacesSlice: StateCreator<
       return {
         selectedRepositoryId: id,
         schedulerOpen: false,
+        documentsOpen: false,
+        factoryPortfolioRepoId: null,
         // Picking a project clears any open workspace so the project-scoped
         // view actually surfaces. Clearing the selection (id === null) leaves
         // the workspace alone — that's just "exit project view" semantics.
@@ -746,7 +761,9 @@ export const createWorkspacesSlice: StateCreator<
       if (
         s.selectedWorkspaceId === null &&
         s.selectedRepositoryId === null &&
-        !s.schedulerOpen
+        !s.schedulerOpen &&
+        !s.documentsOpen &&
+        !s.factoryPortfolioRepoId
       ) {
         return s;
       }
@@ -755,6 +772,8 @@ export const createWorkspacesSlice: StateCreator<
         selectedWorkspaceId: null,
         selectedRepositoryId: null,
         schedulerOpen: false,
+        documentsOpen: false,
+        factoryPortfolioRepoId: null,
       };
     }),
   setWorkspaceEnvironment: (id, status, error) =>

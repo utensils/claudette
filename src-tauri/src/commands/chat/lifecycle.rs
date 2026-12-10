@@ -4,17 +4,17 @@ use tauri::{AppHandle, State};
 
 use claudette::agent::{self, AgentSession};
 use claudette::db::Database;
-use claudette::model::{ChatMessage, ChatRole};
+use claudette::model::{ChatMessage, ChatRole, EndReason};
 
-use crate::state::{AgentSessionState, AppState, PendingPermission};
+use crate::state::{AgentSessionState, AppState};
 
-use super::interaction::{deny_drained_permissions, drain_pending_permissions};
+use super::interaction::{DrainedPermissions, deny_drained_permissions, drain_pending_permissions};
 use super::now_iso;
 
 /// What `take_stop_snapshot` hands back: permissions to deny, optional harness
 /// interrupt handle, pid fallback, and the session id to mark ended in the DB.
-type StopSnapshot = (
-    Option<(Arc<AgentSession>, Vec<PendingPermission>)>,
+pub(super) type StopSnapshot = (
+    Option<DrainedPermissions>,
     Option<Arc<AgentSession>>,
     Option<u32>,
     Option<String>,
@@ -33,7 +33,7 @@ type StopSnapshot = (
 /// continuation contract. For Claude Code specifically, the next
 /// `send_chat_message` can resume via `--resume` if the stopped process had to
 /// be respawned.
-fn take_stop_snapshot(session: &mut AgentSessionState) -> StopSnapshot {
+pub(super) fn take_stop_snapshot(session: &mut AgentSessionState) -> StopSnapshot {
     let drained = drain_pending_permissions(session);
     let ended_sid = Some(session.session_id.clone());
     let pid = session.active_pid.take();
@@ -47,6 +47,43 @@ fn take_stop_snapshot(session: &mut AgentSessionState) -> StopSnapshot {
     // `needs_attention=false`).
     session.reset_attention();
     (drained, interrupt_session, pid, ended_sid)
+}
+
+/// Halt the running turn, then close its session row (`end`). Interrupts
+/// through the harness protocol when it can, and falls back to killing the
+/// process. `end` runs only once the turn is halted: if the kill fails too,
+/// or the interrupt fails with no process to kill, that error is returned and
+/// the row stays open. Returns whether the process
+/// was killed.
+async fn halt_turn_then_end<I, K>(
+    interrupt: Option<I>,
+    kill: Option<K>,
+    end: impl FnOnce(),
+) -> Result<bool, String>
+where
+    I: std::future::Future<Output = Result<(), String>>,
+    K: std::future::Future<Output = Result<(), String>>,
+{
+    let mut killed = false;
+    if let Some(interrupt) = interrupt {
+        if let Err(err) = interrupt.await {
+            tracing::warn!(
+                target: "claudette::chat",
+                error = %err,
+                "agent protocol interrupt failed; falling back to process kill"
+            );
+            let Some(kill) = kill else {
+                return Err(err);
+            };
+            kill.await?;
+            killed = true;
+        }
+    } else if let Some(kill) = kill {
+        kill.await?;
+        killed = true;
+    }
+    end();
+    Ok(killed)
 }
 
 #[tauri::command]
@@ -68,6 +105,9 @@ pub async fn stop_agent(
         .ok_or("Chat session not found")?;
     let workspace_id = chat_session.workspace_id.clone();
 
+    // A factory send that is starting this session's agent finishes first.
+    crate::commands::factory::orchestrator::wait_for_send(&app, &chat_session_id).await;
+
     // Drain pending permissions and snapshot the cleanup state synchronously
     // under the lock; deny sends, the kill, and the DB session-end happen
     // after we release it.
@@ -79,43 +119,42 @@ pub async fn stop_agent(
         }
     };
 
-    if let Some((ref ps, drained)) = to_deny_stop {
-        deny_drained_permissions(drained, ps, "Session stopped by user.").await;
+    // Settle a factory run `stopped` before the interrupt ends its turn.
+    crate::commands::factory::orchestrator::on_user_stop(&app, &chat_session_id).await;
+    if let Some(drained) = to_deny_stop {
+        deny_drained_permissions(
+            state.inner(),
+            &chat_session_id,
+            drained,
+            "Session stopped by user.",
+        )
+        .await;
     }
-    // MCP-origin interactive prompts (ask_user / request_review) reply via a
-    // oneshot, not the CLI — drop their channels so a suspended tool call gets a
-    // cancelled result instead of hanging after the user stops the session.
+    // Belt-and-suspenders sweep for any orphaned MCP reply channels for this session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
-    let mut killed = false;
-    if let Some(ps) = interrupt_session {
-        if let Err(err) = ps.interrupt_turn().await {
-            tracing::warn!(
-                target: "claudette::chat",
-                error = %err,
-                "agent protocol interrupt failed; falling back to process kill"
-            );
-            if let Some(pid) = pid_to_kill {
-                agent::stop_agent(pid).await?;
-                killed = true;
+    let killed = halt_turn_then_end(
+        interrupt_session.as_ref().map(|ps| ps.interrupt_turn()),
+        pid_to_kill.map(agent::stop_agent),
+        || {
+            // Stop aborts an in-flight turn but deliberately preserves the
+            // persisted Claude resume UUID and turn count so the next turn can
+            // continue the conversation via `--resume`. Only the
+            // agent_sessions audit row is closed out as a failure.
+            // A fresh connection: `Database` is not `Sync`, so the closure
+            // cannot borrow `db` across the awaits before it runs.
+            if let Some(sid) = ended_sid.as_deref().filter(|s| !s.is_empty())
+                && let Ok(db) = Database::open(&state.db_path)
+            {
+                let _ = db.end_agent_session(sid, EndReason::Stopped);
             }
-        }
-    } else if let Some(pid) = pid_to_kill {
-        agent::stop_agent(pid).await?;
-        killed = true;
-    }
+        },
+    )
+    .await?;
     // An interrupt leaves background tasks running; a kill ends them, and
     // `take_stop_snapshot` already cleared `active_pid`, so the exit handler
     // won't recognise the process to forget them itself.
     if killed && let Some(session) = state.agents.write().await.get_mut(&chat_session_id) {
         session.forget_background_tasks();
-    }
-
-    // Stop aborts an in-flight turn but deliberately preserves the persisted
-    // Claude resume UUID and turn count so the next turn can continue the
-    // conversation via `--resume`. Only the agent_sessions audit row is closed
-    // out as a failure.
-    if let Some(sid) = ended_sid.as_deref().filter(|s| !s.is_empty()) {
-        let _ = db.end_agent_session(sid, false);
     }
 
     crate::tray::rebuild_tray(&app);
@@ -168,16 +207,17 @@ pub async fn reset_agent_session(
         let drained = agents
             .get_mut(&chat_session_id)
             .and_then(drain_pending_permissions);
+        crate::commands::chat::send::turn_usage::forget([&chat_session_id]);
         let removed = agents.remove(&chat_session_id);
         let ended_sid = removed.as_ref().map(|s| s.session_id.clone());
         let pid_to_kill = removed.and_then(|s| s.active_pid);
         (drained, ended_sid, pid_to_kill)
     };
 
-    if let Some((ref ps, drained)) = to_deny_reset {
-        deny_drained_permissions(drained, ps, "Session reset.").await;
+    if let Some(drained) = to_deny_reset {
+        deny_drained_permissions(state.inner(), &chat_session_id, drained, "Session reset.").await;
     }
-    // Cancel any in-flight MCP-origin prompts for this session (see stop_agent).
+    // Belt-and-suspenders sweep for any orphaned MCP reply channels for this session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
     if let Some(pid) = pid_to_kill {
         let _ = agent::stop_agent(pid).await;
@@ -189,7 +229,7 @@ pub async fn reset_agent_session(
         .map_err(|e| e.to_string())?;
     let cleanup_sid = ended_sid.or(persisted_sid);
     if let Some(sid) = cleanup_sid.as_deref().filter(|s| !s.is_empty()) {
-        let _ = db.end_agent_session(sid, false);
+        let _ = db.end_agent_session(sid, EndReason::Stopped);
     }
 
     crate::tray::rebuild_tray(&app);
@@ -216,9 +256,9 @@ pub(super) struct MigrationSnapshot {
     /// Caller terminates it after releasing the lock.
     pub pid_to_kill: Option<u32>,
     /// Pending permission requests draining the prior harness, paired
-    /// with the harness handle they belong to. Caller denies them
+    /// with the optional harness handle they belong to. Caller denies them
     /// with a "session migrated" reason.
-    pub drained_permissions: Option<(Arc<AgentSession>, Vec<PendingPermission>)>,
+    pub drained_permissions: Option<DrainedPermissions>,
 }
 
 /// Mutate `session` so the next turn flows through a new harness
@@ -232,7 +272,6 @@ pub(super) fn apply_migration_to_session(
     prelude: Option<String>,
 ) -> MigrationSnapshot {
     let drained_permissions = drain_pending_permissions(session);
-    let prior_persistent = session.persistent_session.clone();
     let pid_to_kill = session.active_pid.take();
     let prior_session_id = std::mem::take(&mut session.session_id);
 
@@ -258,16 +297,6 @@ pub(super) fn apply_migration_to_session(
     session.claude_remote_control = crate::state::ClaudeRemoteControlStatus::disabled();
     // The old process is killed, so its background tasks never report back.
     session.forget_background_tasks();
-
-    // `prior_persistent` is needed both for `agent::stop_agent`
-    // (handled via `pid_to_kill`) and for `deny_drained_permissions`
-    // (handled via `drained_permissions` below). We surface the
-    // `Arc<AgentSession>` only for the permission-deny path; the
-    // process kill path uses pid alone.
-    let drained_permissions = match (drained_permissions, prior_persistent) {
-        (Some((_, drained)), Some(ps)) => Some((ps, drained)),
-        _ => None,
-    };
 
     MigrationSnapshot {
         prior_session_id,
@@ -394,10 +423,16 @@ pub async fn prepare_cross_harness_migration(
         apply_migration_to_session(session, prelude)
     };
 
-    if let Some((ps, drained)) = snapshot.drained_permissions {
-        deny_drained_permissions(drained, &ps, "Session migrated to a different runtime.").await;
+    if let Some(drained) = snapshot.drained_permissions {
+        deny_drained_permissions(
+            state.inner(),
+            &chat_session_id,
+            drained,
+            "Session migrated to a different runtime.",
+        )
+        .await;
     }
-    // Cancel any in-flight MCP-origin prompts for this session (see stop_agent).
+    // Belt-and-suspenders sweep for any orphaned MCP reply channels for this session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
     if let Some(pid) = snapshot.pid_to_kill {
         let _ = agent::stop_agent(pid).await;
@@ -422,7 +457,7 @@ pub async fn prepare_cross_harness_migration(
         snapshot.prior_session_id.clone()
     };
     if !prior_sid_for_cleanup.is_empty() {
-        let _ = db.end_agent_session(&prior_sid_for_cleanup, false);
+        let _ = db.end_agent_session(&prior_sid_for_cleanup, EndReason::Stopped);
     }
 
     crate::tray::rebuild_tray(&app);
@@ -431,7 +466,7 @@ pub async fn prepare_cross_harness_migration(
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_migration_to_session, take_stop_snapshot};
+    use super::{apply_migration_to_session, halt_turn_then_end, take_stop_snapshot};
     use crate::state::AgentSessionState;
     use claudette::agent::{AgentHarnessKind, AgentSession, CodexAppServerSession};
     use std::collections::HashMap;
@@ -707,5 +742,64 @@ mod tests {
             session.claude_remote_control.session_url.is_none(),
             "stale session_url must be cleared so it does not appear next to the new sid"
         );
+    }
+
+    // --- Stop writes `stopped` only once the turn is halted ---
+
+    type Step = std::future::Ready<Result<(), String>>;
+
+    fn ok() -> Option<Step> {
+        Some(std::future::ready(Ok(())))
+    }
+
+    fn fail(what: &str) -> Option<Step> {
+        Some(std::future::ready(Err(format!("{what} failed"))))
+    }
+
+    /// Run the helper and report (its result, whether the row was ended).
+    async fn halt(interrupt: Option<Step>, kill: Option<Step>) -> (Result<bool, String>, bool) {
+        let ended = std::cell::Cell::new(false);
+        let result = halt_turn_then_end(interrupt, kill, || ended.set(true)).await;
+        (result, ended.get())
+    }
+
+    #[tokio::test]
+    async fn stop_leaves_row_open_when_interrupt_and_kill_both_fail() {
+        let (result, ended) = halt(fail("interrupt"), fail("kill")).await;
+        assert_eq!(result, Err("kill failed".to_string()));
+        assert!(!ended, "a turn Stop could not halt keeps its row open");
+    }
+
+    #[tokio::test]
+    async fn stop_leaves_row_open_when_kill_fails_without_interrupt() {
+        let (result, ended) = halt(None, fail("kill")).await;
+        assert_eq!(result, Err("kill failed".to_string()));
+        assert!(!ended);
+    }
+
+    #[tokio::test]
+    async fn stop_leaves_row_open_when_interrupt_fails_without_kill() {
+        let (result, ended) = halt(fail("interrupt"), None).await;
+        assert_eq!(result, Err("interrupt failed".to_string()));
+        assert!(
+            !ended,
+            "an interrupt failure with nothing to kill keeps the row open"
+        );
+    }
+
+    #[tokio::test]
+    async fn stop_ends_row_after_successful_interrupt() {
+        assert_eq!(halt(ok(), fail("kill")).await, (Ok(false), true));
+    }
+
+    #[tokio::test]
+    async fn stop_ends_row_after_fallback_kill() {
+        assert_eq!(halt(fail("interrupt"), ok()).await, (Ok(true), true));
+        assert_eq!(halt(None, ok()).await, (Ok(true), true));
+    }
+
+    #[tokio::test]
+    async fn stop_of_idle_session_ends_row() {
+        assert_eq!(halt(None, None).await, (Ok(false), true));
     }
 }

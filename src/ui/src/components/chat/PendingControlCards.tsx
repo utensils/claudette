@@ -109,12 +109,12 @@ export function PendingControlCards({
       {pendingApproval && (
         <AgentApprovalCard
           approval={pendingApproval}
-          onRespond={async (approved, reason) => {
+          onRespond={async (approved, reason, optionId) => {
             if (!activeSessionId) return;
             const sid = activeSessionId;
             const toolUseId = pendingApproval.toolUseId;
             try {
-              await submitAgentApproval(sid, toolUseId, approved, reason);
+              await submitAgentApproval(sid, toolUseId, approved, reason, undefined, optionId);
               clearAgentApproval(sid);
             } catch (e) {
               console.error("Failed to submit agent approval:", e);

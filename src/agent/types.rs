@@ -281,6 +281,13 @@ pub enum StreamEvent {
             skip_serializing_if = "Option::is_none"
         )]
         model_usage: Option<std::collections::BTreeMap<String, ModelUsageEntry>>,
+        /// Claude Code's flag for a failed turn. A usage- or context-limit
+        /// failure arrives as `subtype: "success"` with `is_error: true`, so
+        /// the subtype alone cannot tell it apart from a real answer. Other
+        /// harnesses report failure through `subtype` and leave this `None`.
+        /// Skipped when `None` so their re-emitted payload is unchanged.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is_error: Option<bool>,
     },
 
     #[serde(rename = "user")]

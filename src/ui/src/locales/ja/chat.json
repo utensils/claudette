@@ -53,6 +53,7 @@
   "missing_worktree_recreate_failed": "ワークツリーの再作成に失敗しました: {{error}}",
   "missing_worktree_archive_failed": "ワークスペースのアーカイブに失敗しました: {{error}}",
   "agent_question_next": "次へ",
+  "agent_question_skip": "スキップ",
   "change_model": "モデルを変更",
   "change_model_extra_usage": "モデルを変更（追加利用: 1M コンテキストは API 料金で課金されます）",
   "fast_mode_enable": "Fast モードを有効化（出力が高速化、モデルは同じ）",

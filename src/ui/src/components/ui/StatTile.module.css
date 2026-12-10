@@ -41,3 +41,49 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ── Interactive tile (onOpen): the whole tile is one button ── */
+
+.interactive {
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+}
+
+.interactive:hover {
+  background-image: linear-gradient(var(--hover-bg), var(--hover-bg));
+}
+
+.interactive:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* The arrow takes its own space: the caption truncates before it and
+   never runs under it, at any tile width. */
+.captionRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.captionText {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.openIcon {
+  flex: none;
+  color: var(--text-faint);
+  transition: color var(--transition-fast);
+}
+
+.interactive:hover .openIcon,
+.interactive:focus-visible .openIcon {
+  color: var(--text-primary);
+}

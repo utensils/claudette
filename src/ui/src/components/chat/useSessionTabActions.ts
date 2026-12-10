@@ -198,7 +198,8 @@ export function useSessionTabActions({
     const storeNow = useAppStore.getState();
     const draft = storeNow.chatDrafts[session.id] ?? null;
     const pendingAttachmentsCount =
-      (storeNow.pendingAttachmentsBySession[session.id] ?? []).length;
+      (storeNow.pendingAttachmentsBySession[session.id] ?? []).length +
+      (storeNow.composerDocRefs[session.id] ?? []).length;
     const kind = chatCloseConfirmKind({
       session,
       activeSessions,

@@ -1,0 +1,259 @@
+---
+title: Factory review loops
+description: Per-reviewer prompts and the review loop a factory recipe's review role can carry, and the three ways to write them.
+---
+
+A review role in a [factory](/claudette/features/factories/) recipe says who reviews a change and how their findings are merged (see [Reviews with several agents](/claudette/features/factories/#reviews-with-several-agents)). Two settings on that role shape the review itself:
+
+- a **prompt for each reviewer**, so Codex can read the change with the built-in reviewer brief while Claude Code runs `/security-review`;
+- a **review loop**: how many review rounds run without asking you, what happens after that, which findings make another round needed, and who fixes them.
+
+A review role without a loop behaves as it did before loops existed: one review round and one fix round, as the lead's brief describes. This page covers the configuration. You can write it three ways, and all three produce the same recipe: [Describe it](#describe-it), the [structured editor](#the-structured-editor) in the recipe modal, and the [`factory.review` shorthand](#factoryreview-in-claudettejson) in `.claudette.json`.
+
+## A prompt for each reviewer
+
+Every agent of a review role can carry its own `prompt`, with the same fields as a role's prompt (see [Recipes](/claudette/features/factories/#recipes)):
+
+| Field | Meaning |
+|---|---|
+| `skill` | A skill of the project or your user configuration. |
+| `command` | A slash command, such as `/security-review`. A leading `/` is dropped when it is saved. |
+| `inline` | Prompt text you write. It can use the same `{{variables}}` as a role's prompt. |
+| `builtin` | A built-in brief, such as `reviewer`. In the `.claudette.json` shorthand only, `review` and `review-brief` are read as `reviewer`. |
+| `append` | Text, or `builtin:name`, added after the prompt. |
+
+The first of `inline`, `skill`, `command` and `builtin` that is set is the prompt, in that order. A reviewer with no prompt of its own uses the role's prompt. A reviewer whose prompt sets only `append` uses the role's prompt with its own text appended instead of the role's.
+
+In the recipe editor each reviewer row has a prompt control next to its model, set to **Same as role** by default.
+
+A prompt is checked like a role's own: a `skill` or `command` the project does not have is an error, and so is an unknown built-in brief. Two limits apply:
+
+- Only reviewers can have their own prompt. A fallback agent takes the prompt of the reviewer it replaces, and the merge run uses the merge step's `prompt`. A prompt on a fallback or merge agent is an error.
+- A role that is not a review role cannot give an agent its own prompt, or a loop.
+
+## The review loop
+
+The loop is the `review_loop` of a review role. Every field is optional; a field left out takes its default.
+
+| Field | Values | Default | What it sets |
+|---|---|---|---|
+| `auto_rounds` | A whole number from 1 to 10 | `1` | How many review rounds run without asking you. |
+| `then` | `ask`, `stop`, `continue` | `ask` | What happens once those rounds have run and blocking findings are still open. See below. |
+| `blocking` | A list of `P0`, `P1`, `P2`, `P3` | `["P0", "P1"]` | The finding priorities that make another round needed. At least one is required. A finding with no priority always counts. |
+| `rereview` | `delta`, `full` | `delta` | What a round after the first reviews: `delta` only what the fix rounds changed, `full` the whole branch again. |
+| `stop_early` | A list of growth stops | All three | Reasons to stop the loop early and ask you. See below. |
+| `fix` | `same_session`, `fresh` | `same_session` | Who addresses a round's findings: the implementing session, or a fresh run of the recipe's fix role. |
+| `applies_to` | `every_task`, `risky_only` | `every_task` | Which tasks the loop applies to. With `risky_only`, routine tasks keep one review round. |
+| `described_as` | Text | None | Your own words, when the loop came from [Describe it](#describe-it). It is kept so the editor can show it, and has no other effect. |
+
+**`then`.** `ask` asks you what to do, and each further round needs its own yes. `stop` stops and asks you once, and offers one more round only once. `continue` accepts the change with the findings still open and moves on; the engine then refuses further review rounds unless you request changes (see [How a loop runs](#how-a-loop-runs)). `ask_each_round`, `stop_and_ask` and `accept` are read as `ask`, `stop` and `continue`.
+
+**Growth stops.** `stop_early` lists the reasons to stop early and ask you instead of running another round on its own. Leave one out of the list to turn it off, or give an empty list to turn them all off. What each one measures is under [Growth stops](#growth-stops) below.
+
+**Checks.** `auto_rounds` outside 1 to 10, an empty `blocking` list, and a value this version does not know for `then`, `rereview`, `stop_early`, `fix` or `applies_to` are errors. A value written by a newer app is kept as written, so a recipe saved by a newer version still loads and saves back unchanged, and the editor says which values it kept.
+
+## How a loop runs
+
+The engine keeps its state in the factory's event log, so it needs no setting and no migration, and it reads a factory that was started before loops existed as one with no loop.
+
+**Which loop governs a task.** The task's own loop, if you gave it one (see [A loop for one task](#a-loop-for-one-task)). Otherwise the loop of the first review role in the recipe whose `applies_to` fits the task. The role the lead names when it starts a review does not change this: the loop belongs to the task, not to the role that happened to run. A recipe with no review loop, and a `risky_only` loop on a routine task, leave everything below switched off: one review round and one fix round, as the lead's brief describes.
+
+**What counts as a round.** A round starts when the lead starts a review and ends when every reviewer and the merge run have settled. It counts when at least one reviewer filed a valid report. A round where nobody did does not count against `auto_rounds`, so a failed reviewer does not use up a round. After two such rounds in a row the loop stops retrying and asks you, instead of leaving the lead to start the same review again. Starting a task over (`claudette factory task restart`) starts the count from round 1 again.
+
+**After each round that counts**, in this order:
+
+1. No open blocking finding: the loop has converged and the review is done.
+2. A [growth stop](#growth-stops) tripped: the loop asks you.
+3. Fewer rounds have run than `auto_rounds` plus the rounds you have granted: the lead has the findings fixed and starts the next review. You are not asked.
+4. Otherwise `then` decides: `ask` asks you, `stop` stops and asks you once, and `continue` accepts the change with its findings still open. A `then` this version does not know asks.
+
+`continue` records a decision saying the change was accepted with findings open. It is a ceiling, not a switch: from then on a further review is refused (`review_round_cap`) unless you request changes on the task, because the loop was told to move on.
+
+### When the loop asks you
+
+A loop asks you once per round that needs it, as one owner action on the task. It reads, for example, `Review loop on “Add the form” needs your call: 3 round(s) done, 2 blocking finding(s) open (…)`, then the open findings (at most 20, each cut to one line), the growth numbers if a stop tripped, and what the task has cost. You answer it one of three ways, and can also change the loop for the task:
+
+| Answer | What it does |
+|---|---|
+| **Run one more round** | Grants exactly one round: the findings are fixed and the change is reviewed once more, and, when you say yes at the round cap, the loop asks again if blocking findings remain. A yes to a growth stop below the cap just lets the loop carry on: it asks again at the cap or at another stop. One yes never buys two rounds. With `then: stop`, this is offered once: after a round you granted, only accept or take over are left. |
+| **Accept with the findings open** | The loop closes. The findings still open are recorded as deferred and no further round runs. |
+| **Stop, and take it over** | The loop closes and the task is blocked with the reason `owner took over`. No further review or fix runs. |
+| **Change the loop** | Give the task its own loop (see below). This is not one of the three answers: it changes the rules but does not close the ask, so you still answer it. |
+
+You answer with `claudette factory review-loop <factory> <task>` and one of `--run-round`, `--accept` or `--take-over` (see [From the command line](#from-the-command-line)), or in the task drawer.
+
+The ask is not the generic **Done** of an owner action. Marking it done without an answer is refused with `review_loop_ask_needs_answer`, and answering a round that is not waiting, or was answered already, with `review_loop_not_waiting`.
+
+**While the ask waits**, the engine refuses anything that would carry on without you: a new review run, a fix run or an implement run on the task, the lead moving the task back to in flight, and the lead restarting the task. The first of these is refused with `review_round_cap`, and the restart with `task_restart_refused`. The message names the round and why the loop asked. Answering lifts it.
+
+### A loop for one task
+
+You can give one task its own loop, which wins over the recipe's. Only you can set it: it is refused for an agent, as the other owner-only commands are. Write the loop as the JSON of `review.loop` (the same fields as in the table above, in a file) and run:
+
+```sh
+claudette factory review-loop Login t-12 --loop-file loop.json
+claudette factory review-loop Login t-12 --clear-loop   # The recipe's loop applies again
+```
+
+The newest setting wins, and clearing it takes the recipe's loop back. The loop is checked as a recipe's is, so a value out of range is refused. Without a flag, the command prints the task's rounds as JSON. Against an older running app the CLI refuses the flags instead of sending them.
+
+### Growth stops
+
+`stop_early` lists the reasons a loop asks you instead of running another round by itself. A stop is measured after each round, from the branch's own changes:
+
+| Stop | Trips when | Measured |
+|---|---|---|
+| `fix_outgrows_change` | The lines the fix rounds changed are more than the lines the original change had. Tests and documentation files are not counted, on either side. | From round 2. |
+| `findings_on_fix_code` | More than half of the round's blocking findings are on code a fix round wrote. | From round 2. |
+| `preexisting_p0` | A P0 finding is about code that predates the change. | Every round. |
+
+A stop that is switched off in `stop_early` never trips. When one does, the ask says which, with the numbers: `fixes 420 lines against 120 original, 3 of 4 blocking on fix code, 0 pre-existing P0`.
+
+### The findings ledger
+
+The loop keeps one list of findings for the task, so a finding is not lost between rounds and a round is not asked to rediscover what it already knows.
+
+- Each finding gets an id, `F<round>-<n>`, the round that first raised it and who raised it. The id stays the same in every later round. A finding a later round raises again, matched by id or by file, line and category, is marked **carried** and keeps its id.
+- Each finding has an outcome: **open**, **fixed**, **declined** (the fixer did not change the code, and says why), **deferred** (you accepted the change with it open), or **carried** (raised again by the latest round). A finding below the loop's blocking priorities (a P2 under a P0/P1 loop) does not hold the loop: the round can converge with it still open. Once you approve the task, whatever is still open shows as deferred; only a fix run's report marks a finding fixed.
+- When a reviewer filed a finding at a different priority, or dropped it, the merged review keeps that dissent next to the finding, with the reviewer and any reason, instead of losing it.
+- A fix run is given the blocking findings with their ids and lists each in its report as `fixed` or `declined`, with a reason when it declines.
+
+**What the next review is given.** A later round starts with a **prior findings** section: the ledger, open ones first, then what the last round settled, at most 30 findings and about 6,000 characters, each cut to one line. With `rereview: delta` (the default) the reviewers are told to review what the fix rounds changed, and with `full` the whole branch again. Either way they can see what was already found, so they confirm a fix instead of raising the same finding under a new name.
+
+### A reviewer on a harness without slash commands
+
+A reviewer's prompt is sent as written to a Claude Code agent. A Codex or Antigravity agent cannot run a slash command, so a `command` prompt would reach it as a bare `/security-review` line. For such an agent, when it starts:
+
+- if the project has `.claude/commands/<name>.md`, or you have `~/.claude/commands/<name>.md`, the agent is sent the text of that file instead (without its front matter, and with `$ARGUMENTS` left empty);
+- otherwise it is sent the built-in reviewer brief (or the merge brief, for a merge run), opened with a line that names the command as its focus.
+
+A reviewer on Codex or Antigravity may read and search files, run the read-only `git` and `gh` commands, and submit its report, and nothing else, so it cannot change files (a read-only command such as `gh pr view` may still reach the network); Claudette answers its approval requests itself, so it never waits for you.
+
+A fallback agent gets the prompt of the reviewer it replaces, in the form its own harness can run. The recipe editor, the setup sheet and **Describe it** show the `command_prompt_not_native` warning (see [Warnings](#warnings)) when a `command` is given to a reviewer on such a harness, so you know it is not run as a command there.
+
+
+## Three ways to write it
+
+All three go through the same checks and produce the same recipe, so a sentence, the editor and the `.claudette.json` shorthand agree.
+
+### Describe it
+
+In the review role of the recipe editor, **Describe it** takes a sentence in your own words, for example:
+
+> After implementation, use Codex and Claude to review. Loop 3 times without asking, then ask me.
+
+**Read it** reads the sentence without calling a model, and nothing is saved. It shows:
+
+- **Read as**: what it understood, such as the agents that review, a command or skill each runs, the number of rounds, whether to ask, and what happens after.
+- **Questions** about what the sentence left open, each with a default already chosen. Change an answer if you like.
+- Lines **added** for what the sentence did not say: a merge step when several agents review, who fixes, and the growth stops.
+- Problems. The sentence names an agent Claudette does not know (`unknown_agent_name`), names a command or skill but no agent to run it (`command_without_agent`), or describes no review at all (`nothing_understood`). A sentence that describes nothing gives an error, never a default loop.
+
+It never sets models: pick them in the reviewer rows. **Apply** puts the result into the recipe you are editing, through the same function the structured controls use; **Save recipe** then keeps it. Your sentence is stored as `described_as` and shown above the controls.
+
+### The structured editor
+
+The review role in the recipe modal (the factory's **Recipe** drawer, **Customize recipe** in the setup sheet, and a template in **Settings → Factories**) has a **Review loop** section:
+
+- **Use a review loop** switches the loop on. Off, the role keeps one review and one fix round, and its controls are read-only.
+- **Fix with**: the implementing session, or a fresh run of the fix role (`fix`).
+- **Rounds without asking**: a stepper from 1 to 10 (`auto_rounds`).
+- **After that**: ask me each round, stop and ask once, or accept and move on (`then`).
+- **A round is needed for**: P0 and P1, or any finding (`blocking`). A list the editor cannot show as one of those two is shown as written and cannot be changed here.
+- **Later rounds review**: only the fixes, or the whole branch (`rereview`).
+- **Stop early and ask when**: one checkbox for each growth stop (`stop_early`).
+- **Applies to**: every task, or risky tasks only (`applies_to`).
+
+Under it, **Copy as .claudette.json** copies only the `factory.review` block, ready to commit (see below). It is not the same button as **Copy as .claudette.json** under **Templates and sharing**, which copies the whole recipe as the `factory` key.
+
+The recipe editor also lists notes that do not block saving, such as the warnings below.
+
+### `factory.review` in `.claudette.json`
+
+The `review` key under `factory` in a project's `.claudette.json` is a shorthand for the same thing. It can be used on its own, or beside `factory.recipe`. This is the full shape, written the way **Copy as .claudette.json** would write it:
+
+```json
+{
+  "factory": {
+    "review": {
+      "reviewers": [
+        { "agent": "codex", "model": "gpt-6-sol", "prompt": { "builtin": "review" } },
+        { "agent": "antigravity", "model": "gemini-4-neon", "prompt": { "builtin": "review" } },
+        { "agent": "claude-code", "model": "opus", "prompt": { "command": "/security-review" } }
+      ],
+      "merge": { "agent": "claude-code", "model": "opus" },
+      "fix": "same_session",
+      "loop": {
+        "auto_rounds": 3,
+        "then": "ask_each_round",
+        "blocking": ["P0", "P1"],
+        "rereview": "delta",
+        "stop_early": ["fix_outgrows_change", "findings_on_fix_code", "preexisting_p0"]
+      }
+    }
+  }
+}
+```
+
+The keys:
+
+| Key | Meaning |
+|---|---|
+| `reviewers` | The review agents, in order. Each has `agent` (also written `backend` or `backend_id`), `model`, `effort` and `prompt` as in [A prompt for each reviewer](#a-prompt-for-each-reviewer). `claude-code`, `claude_code` and `claude` mean the `anthropic` backend. |
+| `merge` | The agent that merges several reviewers' reports, with `agent`, `model`, `effort`, and the merge run's `prompt`. |
+| `fix` | `same_session` or `fresh`. The same as `loop.fix`, which wins when both are set. |
+| `loop` | The fields of [the review loop](#the-review-loop). |
+
+**How it combines with a recipe.** Only the keys you write change anything.
+
+- With no `factory.recipe` in the file, the shorthand is applied to the recipe a new factory starts from (your first recipe template, or the built-in default), in its first review role. A review role is added if there is none. Every other role stays as it was.
+- With a `factory.recipe` in the file, the shorthand is folded into that recipe's first review role the same way, and the shorthand wins for the parts it sets.
+
+A mistake never stops the rest of the file from loading. If the `review` section cannot be read, or has an error (an unknown loop value, `auto_rounds` out of range, an unknown built-in brief), the whole section is ignored and a warning is written to the Claudette log. If the shorthand would leave the recipe invalid, it is ignored the same way when there is no `factory.recipe`; with one, the file's recipe is ignored with a warning, as for any invalid recipe (see [`factory`](/claudette/features/per-repo-settings/#factory)).
+
+## Warnings
+
+Warnings are shown in the recipe editor and the setup sheet, with the names below as their issue codes. When `.claudette.json` is read, the log prints the others as sentences instead of codes, and never reports `command_prompt_not_native`. They never block saving or starting a factory.
+
+| Warning | Meaning |
+|---|---|
+| `unknown_key` | A key in the `review` section, in `review.loop`, `review.merge` or one of `review.reviewers[n]`, is not one this version knows. It was ignored, which may leave a reviewer on a default. |
+| `review_overrides_recipe` | `.claudette.json` sets both a review role in `factory.recipe` and `factory.review`. The shorthand replaced these parts of the role: `reviewers`, `merge`, `loop`, as they apply. |
+| `command_prompt_not_native` | A reviewer or merge agent has a `command` prompt but its harness (Codex, Antigravity) cannot run slash commands. It is sent the command file's text, or the built-in brief with the command as its focus (see [A reviewer on a harness without slash commands](#a-reviewer-on-a-harness-without-slash-commands)). |
+| `fix_without_loop` | The section sets `fix` but has no `loop`, so `fix` has nothing to apply to and was ignored. The role keeps one review and one fix round. Add a `loop`, or put `fix` inside it. |
+
+## An example from start to finish
+
+A project wants Codex and Antigravity to review what Claude Code writes, Claude to run `/security-review` as well, the merged findings fixed by the session that wrote the change, three rounds without asking, and then a question. That is the `.claudette.json` shown above, committed to the repository. With it:
+
+1. A new factory in the project starts from that recipe. The setup sheet lists the review role as three reviewers and a merge step, and `/security-review` is checked against the project's commands.
+2. The lead finishes a task and starts a review. Three reviewers run side by side. Codex and Antigravity are sent the built-in reviewer brief. Claude Code runs `/security-review`. If Codex or Antigravity were given the command instead, they would be sent its file's text, with a `command_prompt_not_native` warning in the setup sheet.
+3. The merge run combines their reports into round 1: findings with ids `F1-1`, `F1-2`, and so on, and any dissent kept. Two are P1, so they are open and blocking. Round 1 is fewer than `auto_rounds` (3), no growth stop tripped, so you are not asked: the lead has the implementing session fix them, and reviews again.
+4. Round 2 reviews only what the fixes changed (`rereview: delta`), and is handed the ledger first. `F1-1` is fixed. A new finding `F2-1` is on fix code, and one earlier finding is carried. Round 3 runs the same way.
+5. After round 3 a blocking finding is still open, and `then` is `ask` (`ask_each_round` in the file). The task gets an owner action: `Review loop on “Add the form” needs your call: 3 round(s) done, 1 blocking finding(s) open (…)`, with the open finding and what the task has cost. You see it in **Needs you** and on `claudette factory owner-action list`. Nothing reviews or fixes the task until you answer. Marking the action done is refused.
+6. You answer `claudette factory review-loop Login t-12 --run-round` for one more round, `--accept` to take it with the finding deferred, or `--take-over` to fix it yourself.
+
+If the third round had converged, or a growth stop had tripped sooner (the fixes outgrew the change, say), the loop would have acted the same way at that point: end, or ask once.
+
+## From the command line
+
+| Command | What it does |
+|---|---|
+| `claudette factory review-loop <factory> <task>` | Print the task's review rounds as JSON. |
+| `... --run-round` | Answer the ask: one more round. |
+| `... --accept` | Answer the ask: accept with the findings open (they become deferred). |
+| `... --take-over` | Answer the ask: block the task for you to take over. |
+| `... --loop-file <file>` | Give the task its own loop, from a JSON file holding the `review.loop` fields. |
+| `... --clear-loop` | Drop the task's own loop. |
+
+The flags are exclusive: pass one. Answering and changing a loop are owner-only, so the lead cannot answer its own ask. The command needs a running app that has the review loop engine; against an older app the CLI refuses the call instead of sending it.
+
+## The Three-reviewer loop template
+
+The recipe editor offers a built-in template, **Three-reviewer loop**, under **Built-in templates** in **Templates and sharing**. **Apply** puts it into the recipe you are editing; **Save recipe** keeps it. It is the default recipe with this review role:
+
+- three reviewers: Codex and Antigravity, each with the built-in reviewer brief, and Claude Code with `/security-review`;
+- a merge step on Claude Code;
+- `fix` of `same_session`, and a loop of 3 rounds without asking, then `ask`, blocking priorities `P0` and `P1`, `delta` re-reviews and all three growth stops.
+
+No model is set, so each reviewer uses its backend's default. A built-in template cannot be changed or deleted, and it is never the recipe new factories start from: that is your first saved template. Skills and commands are checked against the project when the recipe is saved to a factory.

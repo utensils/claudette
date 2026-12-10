@@ -165,5 +165,21 @@
   "child_runs_log_copied": "Ruta del registro copiada",
   "child_runs_run_badge": "Ejecución",
   "child_processes_show_all": "Mostrar todos los procesos ({{count}} más)",
-  "child_processes_show_agents": "Mostrar solo agentes"
+  "child_processes_show_agents": "Mostrar solo agentes",
+  "archive_workspace_failed": "No se pudo archivar el espacio de trabajo: {{error}}",
+  "factory_collapse_aria": "Contraer la fábrica {{name}}",
+  "factory_expand_aria": "Expandir la fábrica {{name}}",
+  "factory_running_pill_one": "{{count}} en ejecución",
+  "factory_running_pill_other": "{{count}} en ejecución",
+  "factory_attention_pill_one": "{{count}} te necesita",
+  "factory_attention_pill_other": "{{count}} te necesitan",
+  "factory_attention_pill_aria": "Abrir el primer espacio de trabajo de {{name}} que requiere atención",
+  "factory_attention_pill_needs_you": "Espacios de trabajo con una sesión que requiere atención: {{attention}}. Esperando por ti en el resumen de la factory: {{needs}}.",
+  "factory_workspace_count_one": "{{count}} espacio de trabajo",
+  "factory_workspace_count_other": "{{count}} espacios de trabajo",
+  "factory_workers_aria": "Agentes de trabajo en {{name}}",
+  "context_rename_factory_lead_disabled": "Renombrar no está disponible para el líder de una fábrica",
+  "factory_unread_pill_one": "{{count}} terminado",
+  "factory_unread_pill_other": "{{count}} terminados",
+  "factory_unread_pill_aria": "Abrir el primer espacio de trabajo de {{name}} con un turno terminado sin ver"
 }

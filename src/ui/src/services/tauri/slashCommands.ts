@@ -30,10 +30,12 @@ export interface SlashCommand {
 export function listSlashCommands(
   projectPath?: string,
   workspaceId?: string,
+  sessionId?: string,
 ): Promise<SlashCommand[]> {
   return invoke("list_slash_commands", {
     projectPath: projectPath ?? null,
     workspaceId: workspaceId ?? null,
+    sessionId: sessionId ?? null,
   });
 }
 

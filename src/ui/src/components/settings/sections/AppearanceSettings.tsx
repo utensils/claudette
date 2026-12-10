@@ -12,6 +12,7 @@ import {
   TERMINAL_FONT_SIZE_MAX,
   buildFontOptions,
 } from "../../../utils/fontSettings";
+import { resolveSystemIsDark } from "../../../utils/windowTheme";
 import type { ThemeDefinition } from "../../../types/theme";
 import { FontSelect } from "../FontSelect";
 import { SettingRow, SettingToggle } from "../SettingRow";
@@ -90,7 +91,11 @@ export function AppearanceSettings() {
 
   const handleModeChange = async (mode: "light" | "dark" | "system") => {
     if (availableThemes.length === 0) return;
-    const systemIsDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+    // A forced window theme would make matchMedia echo it; read the OS value.
+    const systemIsDark =
+      mode === "system"
+        ? await resolveSystemIsDark()
+        : window.matchMedia("(prefers-color-scheme: dark)").matches;
     const effectiveId =
       mode === "system" ? (systemIsDark ? themeDark : themeLight) :
       mode === "light" ? themeLight : themeDark;

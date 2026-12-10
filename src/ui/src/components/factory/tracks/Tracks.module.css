@@ -1,0 +1,363 @@
+/* Tracks: one row per task on a shared time axis. Colours come from theme
+   tokens; every segment also carries a text label, and the legend names
+   each role, so colour never carries meaning alone. */
+
+.pane {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pane :focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+
+.toolbar {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--divider);
+}
+
+.zoom {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.zoomBtn {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.zoomBtn:hover {
+  color: var(--text-primary);
+  background: var(--hover-bg-subtle);
+}
+
+.zoomBtn[aria-pressed="true"] {
+  color: var(--text-primary);
+  border-color: var(--accent-primary);
+  font-weight: var(--fw-semibold);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: var(--space-1);
+  vertical-align: -1px;
+  border-radius: var(--radius-xs);
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-3) var(--space-5) var(--space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.notice {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--accent-error-border);
+  border-radius: var(--radius-md);
+  background: var(--accent-error-bg);
+  color: var(--accent-error-fg);
+  font-size: var(--fs-sm);
+}
+
+.axis,
+.row {
+  display: grid;
+  grid-template-columns: minmax(120px, 220px) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.axisTrack {
+  position: relative;
+  height: 18px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.tick,
+.nowLabel {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.nowLabel {
+  color: var(--accent-primary);
+  font-weight: var(--fw-semibold);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.rowLabel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowStage {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.track {
+  position: relative;
+  min-width: 0;
+  background: var(--hover-bg-subtle);
+  border-radius: var(--radius-xs);
+}
+
+.segment {
+  position: absolute;
+  height: 18px;
+  margin-top: 1px;
+  padding: 0 var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  font: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 16px;
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.segmentText {
+  display: block;
+  /* The role is in the tint, border and label. The category and warning
+     foregrounds are too light to read on their tints in light themes
+     (Rev and Merge measured about 2:1 and 1.5:1). */
+  color: var(--text-primary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Neutral: red reads as failure, and an implement run is not one. */
+.segment_implement {
+  background: var(--surface-overlay);
+  border-color: var(--divider);
+}
+
+.segment_review {
+  background: var(--category-b-bg);
+  border-color: var(--category-b-border);
+  border-style: dashed;
+}
+
+.segment_merge_review {
+  background: var(--category-c-bg);
+  border-color: var(--category-c-border);
+  border-style: dashed;
+}
+
+.segment_fix {
+  background: var(--accent-warning-bg);
+  border-color: var(--accent-warning-border);
+}
+
+.segment_lead {
+  background: var(--accent-neutral);
+  color: var(--text-primary);
+}
+
+/* Still running: the open right edge says "until now". */
+.segmentLive {
+  border-right-style: solid;
+  border-right-width: 3px;
+  border-right-color: var(--accent-primary);
+}
+
+.segmentQueued {
+  opacity: 0.6;
+}
+
+/* Its workspace is gone: hover still explains it, but it cannot open. */
+.segmentGone {
+  cursor: default;
+}
+
+.span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  border-radius: var(--radius-xs);
+  pointer-events: auto;
+  z-index: 0;
+}
+
+.spanText {
+  position: absolute;
+  right: 2px;
+  top: -1px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
+
+.spanAttention {
+  background: var(--accent-error-bg);
+  border: 1px solid var(--accent-error-border);
+  color: var(--accent-error-fg);
+}
+
+.spanWaiting {
+  background: var(--accent-warning-bg);
+  border: 1px dashed var(--accent-warning-border);
+  color: var(--accent-warning-fg);
+}
+
+.marker {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  z-index: 2;
+  pointer-events: auto;
+}
+
+.markerStage {
+  color: var(--text-dim);
+}
+
+.markerVerdict {
+  top: 2px;
+  font-weight: var(--fw-bold);
+  color: var(--text-primary);
+}
+
+.nowLine {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 0;
+  border-left: 2px solid var(--accent-primary);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.tooltip {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 160px;
+  max-width: 280px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  background: var(--chat-input-bg);
+  box-shadow: var(--shadow-md);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  pointer-events: none;
+}
+
+.more {
+  align-self: flex-start;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+@media (max-width: 560px) {
+  .axis,
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .axis > span:first-child {
+    display: none;
+  }
+}
+
+/* Legend swatches for the by-worker layout. */
+.swatchFinished {
+  background: var(--surface-overlay);
+}
+
+.swatchRunning {
+  background: var(--surface-raised);
+  box-shadow: inset -3px 0 0 var(--accent-primary);
+}
+
+.swatchStalled {
+  background: var(--surface-raised);
+  outline: 1px solid var(--accent-warning);
+}
+
+.swatchWaiting {
+  background: color-mix(in srgb, var(--badge-ask) 16%, transparent);
+  outline: 1px solid var(--badge-ask);
+}
+
+.swatchNext {
+  outline: 1px dashed var(--text-faint);
+}

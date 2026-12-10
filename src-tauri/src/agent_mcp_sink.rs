@@ -118,7 +118,32 @@ async fn handle_payload(
     generation: i64,
     payload: BridgePayload,
 ) -> BridgeResponse {
+    if let Some(refusal) = crate::commands::factory::orchestrator::scheduling_refusal(
+        &payload,
+        &db_path,
+        &chat_session_id,
+    ) {
+        return BridgeResponse::err(refusal);
+    }
     match payload {
+        payload @ (BridgePayload::DocSearch(_)
+        | BridgePayload::DocGuide
+        | BridgePayload::DocCreate(_)
+        | BridgePayload::DocEdit(_)
+        | BridgePayload::DocReplace(_)
+        | BridgePayload::DocGet(_)
+        | BridgePayload::DocVersions(_)
+        | BridgePayload::DocUpdateMeta(_)) => {
+            crate::agent_mcp_documents::handle_document_payload(
+                app,
+                db_path,
+                workspace_id,
+                chat_session_id,
+                harness,
+                payload,
+            )
+            .await
+        }
         BridgePayload::SendAttachment {
             file_path,
             media_type,
@@ -277,6 +302,25 @@ async fn handle_payload(
             )
             .await
         }
+        // The caller is this bridge's session; tool arguments never name it.
+        BridgePayload::FactoryToolList => crate::commands::factory::proposals::add_proposal_tool(
+            crate::commands::factory::agent_tools::list(&db_path, &chat_session_id),
+            &db_path,
+            &chat_session_id,
+        ),
+        BridgePayload::FactoryTool { name, arguments } => {
+            crate::commands::factory::agent_tools::call(&app, &chat_session_id, &name, arguments)
+                .await
+        }
+        // Stores a proposal and draws its card; never starts anything.
+        BridgePayload::ProposeFactory { arguments } => {
+            crate::commands::factory::proposals::propose(
+                &app,
+                &db_path,
+                &chat_session_id,
+                arguments,
+            )
+        }
     }
 }
 
@@ -411,6 +455,14 @@ async fn block_on_interactive(
     });
     let _ = app.emit("agent-permission-prompt", &payload);
 
+    let attention_prompt =
+        claudette::factory::prompts::build_attention_prompt(&tool_use_id, tool_name, &input);
+    crate::commands::factory::orchestrator::on_attention_prompt(
+        app,
+        chat_session_id,
+        attention_prompt,
+    );
+
     // One info-level line per invocation on a dedicated target. This is the
     // unambiguous "our tool ran, not the native one" signal: native controls
     // log on `claudette::chat`, never here. Tail with
@@ -441,12 +493,22 @@ async fn block_on_interactive(
             // The reply channel was dropped (stop / reset / migrate). Clear any
             // lingering pending entry so the card doesn't stick around, then
             // tell the agent the interaction was abandoned.
-            let mut agents = state.agents.write().await;
-            if let Some(session) = agents.get_mut(chat_session_id) {
-                session.pending_permissions.remove(&tool_use_id);
-                if session.pending_permissions.is_empty() {
-                    session.reset_attention();
+            let cleared = {
+                let mut agents = state.agents.write().await;
+                if let Some(session) = agents.get_mut(chat_session_id) {
+                    session.pending_permissions.remove(&tool_use_id);
+                    if session.pending_permissions.is_empty() {
+                        session.reset_attention();
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
                 }
+            };
+            if cleared {
+                crate::commands::factory::orchestrator::on_attention_cleared(app, chat_session_id);
             }
             tracing::info!(
                 target: "claudette::agent_mcp",
@@ -496,7 +558,12 @@ fn spawn_attention_notification(
                 still_pending
             }
         };
-        if should_notify {
+        if should_notify
+            && !crate::commands::factory::notifications::should_suppress_session_notification(
+                &state.db_path,
+                &chat_session_id,
+            )
+        {
             crate::tray::notify_attention(&app, &workspace_id, kind);
         }
     });

@@ -1921,10 +1921,16 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
                     if ci_auto_fix_enabled {
                         let current_status =
                             claudette::scm::types::derive_overall_ci_status(&detail.ci_checks);
-                        let mut ci_map = app_state.ci_last_status.write().await;
-                        let prev = ci_map.get(&ws_id);
-                        let prev_status = prev.and_then(|s| s.overall_status.clone());
-                        let prev_triggered = prev.and_then(|s| s.last_auto_fix_triggered);
+                        // Read without holding the guard across the factory
+                        // lookup below, which opens SQLite.
+                        let (prev_status, prev_triggered) = {
+                            let ci_map = app_state.ci_last_status.read().await;
+                            let prev = ci_map.get(&ws_id);
+                            (
+                                prev.and_then(|s| s.overall_status.clone()),
+                                prev.and_then(|s| s.last_auto_fix_triggered),
+                            )
+                        };
 
                         let is_failure_transition =
                             is_ci_failure_transition(prev_status.clone(), current_status.clone());
@@ -1932,7 +1938,11 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
                         let within_cooldown = prev_triggered
                             .is_some_and(|t| t.elapsed().as_secs() < settings.ci_auto_fix_cooldown);
 
-                        let should_create_auto_fix = is_failure_transition && !within_cooldown;
+                        let should_create_auto_fix = should_start_ci_auto_fix(
+                            is_failure_transition && !within_cooldown,
+                            &app_state.db_path,
+                            &ws_id,
+                        );
 
                         let effective_prompt = settings
                             .per_repo_ci_auto_fix_prompts
@@ -1941,7 +1951,7 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
                             .unwrap_or_else(|| settings.ci_auto_fix_prompt.clone());
 
                         if !should_create_auto_fix {
-                            ci_map.insert(
+                            app_state.ci_last_status.write().await.insert(
                                 ws_id.clone(),
                                 crate::state::CiTransitionState {
                                     overall_status: current_status.clone(),
@@ -1949,7 +1959,6 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
                                 },
                             );
                         }
-                        drop(ci_map);
 
                         if should_create_auto_fix {
                             tracing::info!(
@@ -2105,6 +2114,28 @@ fn format_ci_auto_fix_prompt(
             "{{pr_number}}",
             &pr.map(|p| p.number.to_string()).unwrap_or_default(),
         )
+}
+
+/// Whether a CI failure on `workspace_id` starts an auto-fix session.
+/// Workspaces of an active or paused factory never do: the lead decides
+/// how to fix a worker.
+fn should_start_ci_auto_fix(
+    failure_to_fix: bool,
+    db_path: &std::path::Path,
+    workspace_id: &str,
+) -> bool {
+    if !failure_to_fix {
+        return false;
+    }
+    if crate::commands::factory::manage::in_running_factory(db_path, workspace_id) {
+        tracing::debug!(
+            target: "claudette::scm",
+            workspace_id,
+            "CI auto-fix skipped for a factory workspace"
+        );
+        return false;
+    }
+    true
 }
 
 async fn auto_create_ci_fix_session(
@@ -2268,6 +2299,24 @@ async fn auto_create_ci_fix_session(
 /// When `git_delete_branch_on_archive` is enabled, also deletes the local
 /// branch and fully removes the workspace record (preserving lifetime stats)
 /// instead of moving it to Archived status.
+/// Whether PR auto-archive may remove `workspace_id`: never the lead or a
+/// worker workspace of an active or paused factory (D27, D29).
+fn auto_archive_allowed(db: &Database, workspace_id: &str) -> bool {
+    if let Err(e) = claudette::ops::workspace::check_removable(db, workspace_id) {
+        tracing::info!(target: "claudette::scm", workspace_id, error = %e, "declining auto-archive");
+        return false;
+    }
+    if crate::commands::factory::manage::in_running_factory_in(db, workspace_id) {
+        tracing::info!(
+            target: "claudette::scm",
+            workspace_id,
+            "declining auto-archive for a factory workspace"
+        );
+        return false;
+    }
+    true
+}
+
 async fn auto_archive_workspace(
     handle: &tauri::AppHandle,
     app_state: &AppState,
@@ -2305,6 +2354,9 @@ async fn auto_archive_workspace(
             Some(ws) => ws,
             None => return,
         };
+        if !auto_archive_allowed(&db, &ws.id) {
+            return;
+        }
         let repo_path = db
             .get_repository(&ws.repository_id)
             .ok()
@@ -2370,6 +2422,7 @@ async fn auto_archive_workspace(
             .filter(|(_, s)| s.workspace_id == ws_id)
             .map(|(k, _)| k.clone())
             .collect();
+        crate::commands::chat::send::turn_usage::forget(&to_remove);
         to_remove
             .into_iter()
             .filter_map(|key| agents.remove(&key).and_then(|s| s.active_pid))
@@ -2800,6 +2853,166 @@ mod tests {
             input_values: None,
             sleeping: false,
         }
+    }
+
+    #[test]
+    fn ci_auto_fix_skips_factory_workspaces_only() {
+        use claudette::factory::state::{self as fs, NewFactory, NewTask};
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("claudette.db");
+        let db = Database::open(&db_path).unwrap();
+        db.insert_repository(&fixture_repo("r1", "/tmp/repo1"))
+            .unwrap();
+        for ws in ["lead", "worker", "plain"] {
+            db.insert_workspace(&fixture_workspace(ws, "r1", ws))
+                .unwrap();
+        }
+        let factory = fs::create_factory(
+            &db,
+            NewFactory {
+                repository_id: "r1".into(),
+                lead_workspace_id: "lead".into(),
+                lead_session_id: None,
+                name: "F".into(),
+                goal: String::new(),
+                recipe: claudette::factory::recipe::default_recipe(),
+                permissions: Default::default(),
+                max_workers: 1,
+                budget_usd: None,
+                delivery_mode: None,
+                integration_branch: None,
+            },
+        )
+        .unwrap();
+        let task = fs::create_task(
+            &db,
+            NewTask {
+                factory_id: factory.id,
+                title: "t".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        fs::attach_workspace(&db, &task.id, "worker").unwrap();
+
+        assert!(!should_start_ci_auto_fix(true, &db_path, "worker"));
+        assert!(!should_start_ci_auto_fix(true, &db_path, "lead"));
+        assert!(should_start_ci_auto_fix(true, &db_path, "plain"));
+        assert!(!should_start_ci_auto_fix(false, &db_path, "plain"));
+    }
+
+    #[test]
+    fn auto_archive_never_removes_a_running_factorys_lead() {
+        use claudette::factory::state::{self as fs, NewFactory};
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("claudette.db")).unwrap();
+        db.insert_repository(&fixture_repo("r1", "/tmp/repo1"))
+            .unwrap();
+        for ws in ["lead", "plain"] {
+            db.insert_workspace(&fixture_workspace(ws, "r1", ws))
+                .unwrap();
+        }
+        let factory = fs::create_factory(
+            &db,
+            NewFactory {
+                repository_id: "r1".into(),
+                lead_workspace_id: "lead".into(),
+                lead_session_id: None,
+                name: "F".into(),
+                goal: String::new(),
+                recipe: claudette::factory::recipe::default_recipe(),
+                permissions: Default::default(),
+                max_workers: 1,
+                budget_usd: None,
+                delivery_mode: None,
+                integration_branch: None,
+            },
+        )
+        .unwrap();
+        assert!(!auto_archive_allowed(&db, "lead"));
+        assert!(auto_archive_allowed(&db, "plain"));
+        claudette::factory::lead::complete_factory_with_lead(&db, &factory.id).unwrap();
+        assert!(auto_archive_allowed(&db, "lead"));
+    }
+
+    #[test]
+    fn pr_auto_archive_skips_worker_workspace_of_active_or_paused_factory() {
+        use claudette::factory::runs::{PlanRun, mark_running, plan_run};
+        use claudette::factory::state::{self as fs, NewFactory, NewTask, create_task};
+        use claudette::model::{RecipeAgent, RoleKind};
+
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&fixture_repo("r1", "/tmp/repo1"))
+            .unwrap();
+        for ws in ["lead", "worker", "plain"] {
+            db.insert_workspace(&fixture_workspace(ws, "r1", ws))
+                .unwrap();
+        }
+        let worker_session = db
+            .default_session_id_for_workspace("worker")
+            .unwrap()
+            .unwrap();
+        let factory = fs::create_factory(
+            &db,
+            NewFactory {
+                repository_id: "r1".into(),
+                lead_workspace_id: "lead".into(),
+                lead_session_id: None,
+                name: "F".into(),
+                goal: String::new(),
+                recipe: claudette::factory::recipe::default_recipe(),
+                permissions: Default::default(),
+                max_workers: 1,
+                budget_usd: None,
+                delivery_mode: None,
+                integration_branch: None,
+            },
+        )
+        .unwrap();
+        let task = create_task(
+            &db,
+            NewTask {
+                factory_id: factory.id.clone(),
+                title: "Ship feature".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let run = plan_run(
+            &db,
+            PlanRun {
+                factory_id: factory.id.clone(),
+                task_id: Some(task.id.clone()),
+                role_kind: RoleKind::Implement,
+                role_id: "implement-routine".into(),
+                agent: RecipeAgent::default(),
+                permission: Some("full".into()),
+                deadline_at: None,
+                choice_reason: None,
+                parent_run_id: None,
+                case_insensitive_paths: false,
+            },
+        )
+        .unwrap();
+        mark_running(&db, &run.id, "worker", &worker_session).unwrap();
+
+        // Active factory: worker workspace is protected from PR auto-archive.
+        assert!(!auto_archive_allowed(&db, "worker"));
+        assert!(auto_archive_allowed(&db, "plain"));
+
+        // Paused factory: worker workspace is still protected.
+        fs::pause_factory(&db, &factory.id).unwrap();
+        assert!(!auto_archive_allowed(&db, "worker"));
+
+        // Completed factory: worker workspace behaves as ordinary again.
+        claudette::factory::runs::settle_run(
+            &db,
+            &run.id,
+            claudette::factory::runs::RunOutcome::Stopped { reason: None },
+        )
+        .unwrap();
+        claudette::factory::lead::complete_factory_with_lead(&db, &factory.id).unwrap();
+        assert!(auto_archive_allowed(&db, "worker"));
     }
 
     #[test]

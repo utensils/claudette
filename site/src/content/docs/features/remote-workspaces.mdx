@@ -87,6 +87,9 @@ Click **+ Add remote** in the sidebar footer and paste the full connection strin
 | Terminals (the shell runs on the remote machine) | Mid-turn steering (falls back to the queue) |
 | Diff file list, per-file diffs, and commit diffs | Checkpoints, rollback, and forking |
 | Create, archive, and restore workspaces | `!` shell commands and repository settings |
+| | [Factory](/claudette/features/factories/) boards and controls |
+
+A machine shared with **Share this machine** also serves its factory methods to paired clients, with the same `{code, message}` errors the CLI gets (in the error's `data`), and sends them the `factory-updated` signal. The desktop app does not show another machine's factories.
 
 Terminals opened on a remote workspace get IDs of their own on your machine, so they never collide with local terminals or with terminals from another server.
 
@@ -145,9 +148,13 @@ Each paired device has a role, and the machine being shared checks it on every r
 
 - **Existing devices are Owners.** Every device paired before roles existed keeps full access, and new devices pair as Owner unless you choose another role under **New devices pair as**. Change a device's role in **Paired devices**, or with `claudette-server set-role` on a headless server.
 - **Collaborators can't skip tool approval.** A Viewer can't send prompts. A Collaborator's prompt runs at the read-only or standard permission level: a request for full access (or a prompt from an older app that sends no level) runs at standard, which still asks before running shell commands. A Collaborator can steer or queue a message into a running turn only when that turn asks for approval. Steering a turn that runs with full access needs an Approver.
+- **An approval can cover later prompts.** Some agents (Antigravity and other ACP agents) offer "always allow" when they ask to use a tool. An Approver who picks it lets that agent use the tool for the rest of the chat session without asking again, including during later prompts from a Collaborator.
+- **Only an Owner acts as you for factories.** A message or Stop from a paired device below Owner never releases or holds a [factory](/claudette/features/factories/) lead's wakes; only an Owner's does, as your own would.
 - **Some settings are never remote.** No device, not even an Owner, can change relay settings or role grants over a pairing. Change those on the machine itself.
 - **A pull request opens once.** Asking a desktop to open a pull request for a workspace whose branch already has an open one returns that pull request instead of opening another. A headless `claudette-server` has no source-control plugins, so it offers neither pull request status nor opening one.
 - **Terminal output needs Operator.** Output from every terminal on the shared machine, including ones opened there, is sent only to Operators and Owners.
 - **Diffs stay inside shared workspaces.** A diff request must name one of the machine's workspaces and a file inside it, whatever the device's role.
 - **Requests the machine doesn't list are refused.** A method that has no role is refused for every paired device.
 - **A device is told its role.** When it connects, the machine tells the device its role (only the role, not which workspaces a person was shared), so the mobile app hides what that role can't do instead of offering it and failing. With a machine on an older version, the app learns the role from the first refusal. Hiding is a convenience: the machine still checks every request.
+- **Factories: Viewers watch, Owners run them.** A Viewer can read a [factory](/claudette/features/factories/)'s board, runs, events, usage and insights. Creating, starting, pausing or changing a factory, its tasks and runs, answering for it, and acting on factory proposals need an Owner, because a factory runs agents at its own permission level.
+- **Documents stay on the machine.** No paired or relayed device can search, read or publish [documents](/claudette/features/documents/), whatever its role. Only this machine can use them: the app, the agents it runs, and the `claudette` CLI.

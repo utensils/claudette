@@ -54,6 +54,11 @@ pub struct RpcResponse {
 pub struct RpcError {
     pub code: i32,
     pub message: String,
+    /// Structured detail for methods that have it, such as the factory
+    /// methods' `{code, message}` (a stable string `code`). Absent for
+    /// every other error, and ignored by clients that predate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
 }
 
 impl RpcResponse {
@@ -72,6 +77,24 @@ impl RpcResponse {
             error: Some(RpcError {
                 code: -1,
                 message: message.into(),
+                data: None,
+            }),
+        }
+    }
+
+    /// As [`Self::err`], with structured `data` alongside the message.
+    pub fn err_with_data(
+        id: serde_json::Value,
+        message: impl Into<String>,
+        data: serde_json::Value,
+    ) -> Self {
+        Self {
+            id,
+            result: None,
+            error: Some(RpcError {
+                code: -1,
+                message: message.into(),
+                data: Some(data),
             }),
         }
     }
@@ -119,4 +142,35 @@ pub struct Capabilities {
     /// have none (and serialize no key).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_error_has_no_data_on_the_wire_and_old_payloads_still_parse() {
+        let wire = serde_json::to_value(RpcResponse::err(serde_json::json!(1), "boom")).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!({ "id": 1, "error": { "code": -1, "message": "boom" } })
+        );
+        let old: RpcResponse = serde_json::from_value(wire).unwrap();
+        assert!(old.error.unwrap().data.is_none());
+    }
+
+    #[test]
+    fn error_data_round_trips() {
+        let data = serde_json::json!({ "code": "not_found", "message": "m" });
+        let wire = serde_json::to_string(&RpcResponse::err_with_data(
+            serde_json::json!(2),
+            "m",
+            data.clone(),
+        ))
+        .unwrap();
+        let back: RpcResponse = serde_json::from_str(&wire).unwrap();
+        let err = back.error.unwrap();
+        assert_eq!((err.code, err.message.as_str()), (-1, "m"));
+        assert_eq!(err.data, Some(data));
+    }
 }

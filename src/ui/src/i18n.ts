@@ -49,6 +49,64 @@ import dashboardJa from "./locales/ja/dashboard.json";
 import dashboardZhCn from "./locales/zh-CN/dashboard.json";
 import dashboardDe from "./locales/de/dashboard.json";
 import dashboardFr from "./locales/fr/dashboard.json";
+import documentsEn from "./locales/en/documents.json";
+import documentsFr from "./locales/fr/documents.json";
+import factoryEn from "./locales/en/factory.json";
+import factoryRecipeEn from "./locales/en/factoryRecipe.json";
+import factoryOverviewEn from "./locales/en/factoryOverview.json";
+import factoryDetailEn from "./locales/en/factoryDetail.json";
+import factoryPortfolioEn from "./locales/en/factoryPortfolio.json";
+import factoryStartEn from "./locales/en/factoryStart.json";
+import factoryLoopEn from "./locales/en/factoryLoop.json";
+import factorySettingsEn from "./locales/en/factorySettings.json";
+import factoryEs from "./locales/es/factory.json";
+import factoryRecipeEs from "./locales/es/factoryRecipe.json";
+import factoryOverviewEs from "./locales/es/factoryOverview.json";
+import factoryDetailEs from "./locales/es/factoryDetail.json";
+import factoryPortfolioEs from "./locales/es/factoryPortfolio.json";
+import factoryStartEs from "./locales/es/factoryStart.json";
+import factoryLoopEs from "./locales/es/factoryLoop.json";
+import factorySettingsEs from "./locales/es/factorySettings.json";
+import factoryPtBr from "./locales/pt-BR/factory.json";
+import factoryRecipePtBr from "./locales/pt-BR/factoryRecipe.json";
+import factoryOverviewPtBr from "./locales/pt-BR/factoryOverview.json";
+import factoryDetailPtBr from "./locales/pt-BR/factoryDetail.json";
+import factoryPortfolioPtBr from "./locales/pt-BR/factoryPortfolio.json";
+import factoryStartPtBr from "./locales/pt-BR/factoryStart.json";
+import factoryLoopPtBr from "./locales/pt-BR/factoryLoop.json";
+import factorySettingsPtBr from "./locales/pt-BR/factorySettings.json";
+import factoryJa from "./locales/ja/factory.json";
+import factoryRecipeJa from "./locales/ja/factoryRecipe.json";
+import factoryOverviewJa from "./locales/ja/factoryOverview.json";
+import factoryDetailJa from "./locales/ja/factoryDetail.json";
+import factoryPortfolioJa from "./locales/ja/factoryPortfolio.json";
+import factoryStartJa from "./locales/ja/factoryStart.json";
+import factoryLoopJa from "./locales/ja/factoryLoop.json";
+import factorySettingsJa from "./locales/ja/factorySettings.json";
+import factoryZhCn from "./locales/zh-CN/factory.json";
+import factoryRecipeZhCn from "./locales/zh-CN/factoryRecipe.json";
+import factoryOverviewZhCn from "./locales/zh-CN/factoryOverview.json";
+import factoryDetailZhCn from "./locales/zh-CN/factoryDetail.json";
+import factoryPortfolioZhCn from "./locales/zh-CN/factoryPortfolio.json";
+import factoryStartZhCn from "./locales/zh-CN/factoryStart.json";
+import factoryLoopZhCn from "./locales/zh-CN/factoryLoop.json";
+import factorySettingsZhCn from "./locales/zh-CN/factorySettings.json";
+import factoryDe from "./locales/de/factory.json";
+import factoryRecipeDe from "./locales/de/factoryRecipe.json";
+import factoryOverviewDe from "./locales/de/factoryOverview.json";
+import factoryDetailDe from "./locales/de/factoryDetail.json";
+import factoryPortfolioDe from "./locales/de/factoryPortfolio.json";
+import factoryStartDe from "./locales/de/factoryStart.json";
+import factoryLoopDe from "./locales/de/factoryLoop.json";
+import factorySettingsDe from "./locales/de/factorySettings.json";
+import factoryFr from "./locales/fr/factory.json";
+import factoryRecipeFr from "./locales/fr/factoryRecipe.json";
+import factoryOverviewFr from "./locales/fr/factoryOverview.json";
+import factoryDetailFr from "./locales/fr/factoryDetail.json";
+import factoryPortfolioFr from "./locales/fr/factoryPortfolio.json";
+import factoryStartFr from "./locales/fr/factoryStart.json";
+import factoryLoopFr from "./locales/fr/factoryLoop.json";
+import factorySettingsFr from "./locales/fr/factorySettings.json";
 
 export const SUPPORTED_LANGUAGES = ["en", "es", "pt-BR", "ja", "zh-CN", "de", "fr"] as const;
 export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
@@ -61,7 +119,24 @@ void i18n.use(initReactI18next).init({
   lng: "en",
   fallbackLng: "en",
   initAsync: false,
-  ns: ["common", "settings", "chat", "modals", "sidebar", "scheduler", "dashboard"],
+  ns: [
+    "common",
+    "settings",
+    "chat",
+    "modals",
+    "sidebar",
+    "scheduler",
+    "dashboard",
+    "documents",
+    "factory",
+    "factoryRecipe",
+    "factoryOverview",
+    "factoryDetail",
+    "factoryPortfolio",
+    "factoryStart",
+    "factoryLoop",
+    "factorySettings",
+  ],
   defaultNS: "common",
   resources: {
     en: {
@@ -72,6 +147,15 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarEn,
       scheduler: schedulerEn,
       dashboard: dashboardEn,
+      documents: documentsEn,
+      factory: factoryEn,
+      factoryRecipe: factoryRecipeEn,
+      factoryOverview: factoryOverviewEn,
+      factoryDetail: factoryDetailEn,
+      factoryPortfolio: factoryPortfolioEn,
+      factoryStart: factoryStartEn,
+      factoryLoop: factoryLoopEn,
+      factorySettings: factorySettingsEn,
     },
     es: {
       common: commonEs,
@@ -81,6 +165,14 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarEs,
       scheduler: schedulerEs,
       dashboard: dashboardEs,
+      factory: factoryEs,
+      factoryRecipe: factoryRecipeEs,
+      factoryOverview: factoryOverviewEs,
+      factoryDetail: factoryDetailEs,
+      factoryPortfolio: factoryPortfolioEs,
+      factoryStart: factoryStartEs,
+      factoryLoop: factoryLoopEs,
+      factorySettings: factorySettingsEs,
     },
     "pt-BR": {
       common: commonPtBr,
@@ -90,6 +182,14 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarPtBr,
       scheduler: schedulerPtBr,
       dashboard: dashboardPtBr,
+      factory: factoryPtBr,
+      factoryRecipe: factoryRecipePtBr,
+      factoryOverview: factoryOverviewPtBr,
+      factoryDetail: factoryDetailPtBr,
+      factoryPortfolio: factoryPortfolioPtBr,
+      factoryStart: factoryStartPtBr,
+      factoryLoop: factoryLoopPtBr,
+      factorySettings: factorySettingsPtBr,
     },
     ja: {
       common: commonJa,
@@ -99,6 +199,14 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarJa,
       scheduler: schedulerJa,
       dashboard: dashboardJa,
+      factory: factoryJa,
+      factoryRecipe: factoryRecipeJa,
+      factoryOverview: factoryOverviewJa,
+      factoryDetail: factoryDetailJa,
+      factoryPortfolio: factoryPortfolioJa,
+      factoryStart: factoryStartJa,
+      factoryLoop: factoryLoopJa,
+      factorySettings: factorySettingsJa,
     },
     "zh-CN": {
       common: commonZhCn,
@@ -108,6 +216,14 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarZhCn,
       scheduler: schedulerZhCn,
       dashboard: dashboardZhCn,
+      factory: factoryZhCn,
+      factoryRecipe: factoryRecipeZhCn,
+      factoryOverview: factoryOverviewZhCn,
+      factoryDetail: factoryDetailZhCn,
+      factoryPortfolio: factoryPortfolioZhCn,
+      factoryStart: factoryStartZhCn,
+      factoryLoop: factoryLoopZhCn,
+      factorySettings: factorySettingsZhCn,
     },
     de: {
       common: commonDe,
@@ -117,6 +233,14 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarDe,
       scheduler: schedulerDe,
       dashboard: dashboardDe,
+      factory: factoryDe,
+      factoryRecipe: factoryRecipeDe,
+      factoryOverview: factoryOverviewDe,
+      factoryDetail: factoryDetailDe,
+      factoryPortfolio: factoryPortfolioDe,
+      factoryStart: factoryStartDe,
+      factoryLoop: factoryLoopDe,
+      factorySettings: factorySettingsDe,
     },
     fr: {
       common: commonFr,
@@ -126,6 +250,15 @@ void i18n.use(initReactI18next).init({
       sidebar: sidebarFr,
       scheduler: schedulerFr,
       dashboard: dashboardFr,
+      documents: documentsFr,
+      factory: factoryFr,
+      factoryRecipe: factoryRecipeFr,
+      factoryOverview: factoryOverviewFr,
+      factoryDetail: factoryDetailFr,
+      factoryPortfolio: factoryPortfolioFr,
+      factoryStart: factoryStartFr,
+      factoryLoop: factoryLoopFr,
+      factorySettings: factorySettingsFr,
     },
   },
   interpolation: {

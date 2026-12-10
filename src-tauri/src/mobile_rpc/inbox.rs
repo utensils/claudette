@@ -207,7 +207,7 @@ pub(crate) fn stop(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::chat::interaction::submit_approval_response;
+    use crate::commands::chat::interaction::submit_approval_response_core;
     use crate::ipc::tests::fresh_agent_state;
     use crate::state::PendingPermission;
     use claudette::db::Database;
@@ -357,9 +357,11 @@ mod tests {
         assert!(tool_use_ids(&got).is_empty(), "{got}");
         assert_eq!(got["summary"]["needs_you"], 0);
 
-        let err = submit_approval_response(chat_id, "tu-plan".into(), true, None, &state)
-            .await
-            .unwrap_err();
+        let err = submit_approval_response_core(
+            None, &state, &chat_id, "tu-plan", true, None, None, false,
+        )
+        .await
+        .unwrap_err();
         assert!(is_no_longer_pending(&err), "not recognised: {err}");
     }
 
@@ -376,13 +378,14 @@ mod tests {
         );
         state.agents.write().await.insert(chat_id.clone(), agent);
 
-        submit_approval_response(chat_id.clone(), "tu".into(), true, None, &state)
+        submit_approval_response_core(None, &state, &chat_id, "tu", true, None, None, false)
             .await
             .unwrap();
         assert!(tool_use_ids(&feed(&state).await).is_empty());
-        let err = submit_approval_response(chat_id, "tu".into(), true, None, &state)
-            .await
-            .unwrap_err();
+        let err =
+            submit_approval_response_core(None, &state, &chat_id, "tu", true, None, None, false)
+                .await
+                .unwrap_err();
         assert!(
             err.starts_with("No pending permission request for tool_use_id tu"),
             "{err}"
@@ -412,7 +415,10 @@ mod tests {
                 (Arc::clone(&state), chat_id.clone(), Arc::clone(&barrier));
             tokio::spawn(async move {
                 barrier.wait().await;
-                submit_approval_response(chat_id, "tu".into(), approved, None, &state).await
+                submit_approval_response_core(
+                    None, &state, &chat_id, "tu", approved, None, None, false,
+                )
+                .await
             })
         };
         let (a, b) = tokio::join!(answer(true), answer(false));

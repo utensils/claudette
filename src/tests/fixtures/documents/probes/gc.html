@@ -1,0 +1,22 @@
+<!doctype html><html><body><script>
+// The hidden IPC handler must stay hidden after the engine collects garbage
+// (the property lives on a wrapper object). Checks the document and a
+// srcdoc child before and after heavy allocation.
+var CHURN = "(" + function (who, post) {
+  function look() { var mh = window.webkit && webkit.messageHandlers; return mh ? typeof mh.ipc : "none"; }
+  var before = look();
+  for (var round = 0; round < 6; round++) {
+    var junk = [];
+    for (var i = 0; i < 400; i++) junk.push(new Array(65536).fill(round + i));
+    junk = null;
+  }
+  setTimeout(function () { post({ who: who, before: before, after: look() }); }, 1500);
+} + ")";
+var got = [];
+window.addEventListener("message", function (e) { if (e.data && e.data.who) got.push(e.data); });
+var child = document.createElement("iframe");
+child.srcdoc = "<script>" + CHURN + "('srcdoc', function (r) { parent.postMessage(r, '*'); })<\/script>";
+document.body.appendChild(child);
+eval(CHURN)("document", function (r) { got.push(r); });
+setTimeout(function () { parent.postMessage({ probe: "results", results: got }, "*"); }, 5000);
+</script></body></html>

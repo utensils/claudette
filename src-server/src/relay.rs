@@ -526,7 +526,7 @@ async fn handle_request<L: SessionLink>(
             return;
         }
     };
-    let result = host.dispatch(call).await;
+    let result = host.dispatch_rpc(call).await;
     match (method, &result) {
         ("spawn_pty", Ok(v)) => {
             if let Some(pty_id) = v.get("pty_id").and_then(Value::as_u64) {
@@ -562,7 +562,8 @@ async fn handle_request<L: SessionLink>(
     let result = result
         .map(|v| scoped_result(&*host, &caller, method, v))
         .map(|v| capabilities::role::for_caller(&caller, method, v));
-    link.respond(&handler::rpc_envelope(id, result)).await;
+    link.respond(&handler::rpc_envelope_with_data(id, result))
+        .await;
 }
 
 /// Accept relayed sessions through `signaling` for `host`. The direct

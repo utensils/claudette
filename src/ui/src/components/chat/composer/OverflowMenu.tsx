@@ -77,12 +77,16 @@ export function OverflowMenu({
   const clearAgentApproval = useAppStore((s) => s.clearAgentApproval);
 
   const currentModel = useSelectedModelEntry(sessionId);
+  const isClaudeCodeHarness =
+    (currentModel?.runtimeHarness ?? "claude_code") === "claude_code";
   const showFast = currentModel?.supportsFastMode ?? isFastSupported(selectedModel);
+  const showChrome = isClaudeCodeHarness;
   const [remoteControlStatus, setRemoteControlStatus] =
     useState<ClaudeRemoteControlStatus>(DISABLED_REMOTE_STATUS);
-  const showRemoteControl = !isRemote;
+  const showRemoteControl = !isRemote && isClaudeCodeHarness;
   const remoteControlActive = showRemoteControl && remoteControlStatus.state !== "disabled";
-  const anyActive = fastMode || chromeEnabled || remoteControlActive;
+  const anyActive =
+    (showFast && fastMode) || (showChrome && chromeEnabled) || remoteControlActive;
 
   // Frontend-only "queued enable" intent. Stored as the sessionId the
   // pending belongs to (or null) — not a plain boolean — so a sessionId
@@ -296,6 +300,10 @@ export function OverflowMenu({
     clearAgentApproval(sessionId);
   }, [sessionId, chromeEnabled, setChromeEnabled, clearAgentQuestion, clearPlanApproval, clearAgentApproval]);
 
+  if (!showFast && !showChrome && !showRemoteControl) {
+    return null;
+  }
+
   return (
     <div ref={containerRef} className={styles.wrap}>
       <button
@@ -324,14 +332,16 @@ export function OverflowMenu({
               disabled={mutationDisabled}
             />
           )}
-          <MenuItem
-            icon={<Icon name="web" size={14} />}
-            label={t("overflow_chrome")}
-            active={chromeEnabled}
-            meta={chromeEnabled ? t("overflow_on") : t("overflow_off")}
-            onClick={toggleChrome}
-            disabled={mutationDisabled}
-          />
+          {showChrome && (
+            <MenuItem
+              icon={<Icon name="web" size={14} />}
+              label={t("overflow_chrome")}
+              active={chromeEnabled}
+              meta={chromeEnabled ? t("overflow_on") : t("overflow_off")}
+              onClick={toggleChrome}
+              disabled={mutationDisabled}
+            />
+          )}
           {showRemoteControl && (
             <RemoteControlMenuItem
               disabled={sendDisabled}

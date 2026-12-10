@@ -124,7 +124,9 @@ pub enum BridgePayload {
     /// List native wakeups and routines visible to this session.
     CronList,
     /// Delete a native routine by id or name.
-    CronDelete { id: String },
+    CronDelete {
+        id: String,
+    },
     /// Subscribe the current chat session to output from a background task.
     Monitor {
         task_id: String,
@@ -140,7 +142,9 @@ pub enum BridgePayload {
     /// prompt the user. `questions` is the validated question array, shaped
     /// to match the `AskUserQuestion` tool input the frontend already renders.
     /// The bridge response carries the user's answers (keyed by question text).
-    AskUser { questions: serde_json::Value },
+    AskUser {
+        questions: serde_json::Value,
+    },
     /// Ask the user to review a plan or decision and block until they return a
     /// verdict (approve / deny / suggest) with an optional note. Rendered
     /// through the existing plan-approval card. `options` is reserved for a
@@ -158,10 +162,42 @@ pub enum BridgePayload {
         summary: String,
         artifacts: Option<Vec<String>>,
     },
+    /// The `doc_*` tools (#1089). Each carries only the validated tool
+    /// arguments; the parent adds the harness, workspace, session and chat
+    /// message from its own context (D13) and handles them in
+    /// [`super::documents`].
+    DocSearch(super::tools::documents::DocSearchArgs),
+    DocGuide,
+    DocCreate(super::tools::documents::DocCreateArgs),
+    DocEdit(super::tools::documents::DocEditArgs),
+    DocReplace(super::tools::documents::DocReplaceArgs),
+    DocGet(super::tools::documents::DocGetArgs),
+    DocVersions(super::tools::documents::DocVersionsArgs),
+    DocUpdateMeta(super::tools::documents::DocUpdateMetaArgs),
     /// Forward a Claude Code hook payload to the parent UI. Tool hooks fired
     /// inside subagents include `agent_id`, which lets the frontend attach the
     /// nested tool call to the parent Agent activity.
-    HookEvent { input: serde_json::Value },
+    HookEvent {
+        input: serde_json::Value,
+    },
+    /// The factory tools this session may call, for `tools/list`. The parent
+    /// decides from the session the bridge belongs to; the data is an array
+    /// of tool entries (empty for an ordinary session).
+    FactoryToolList,
+    /// Call a factory tool. The caller is the bridge's session, never an
+    /// argument. On success `data` is the result; on failure `error` is the
+    /// JSON text `{"code", "message"}`.
+    FactoryTool {
+        name: String,
+        arguments: serde_json::Value,
+    },
+    /// `propose_factory`: store a factory proposal from this bridge's
+    /// session and draw its card. The caller is the bridge's session. On
+    /// success `data` is `{message, proposal_id}`; on failure `error` is the
+    /// JSON text `{"code", "message"}`. Never creates or starts a factory.
+    ProposeFactory {
+        arguments: serde_json::Value,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -219,6 +255,18 @@ impl BridgeResponse {
             attachment_id: None,
             message: None,
             data: None,
+            error: Some(message.into()),
+        }
+    }
+
+    /// A failure with a structured body (`{ error, message, ... }`) the child
+    /// returns to the agent as is.
+    pub fn err_data(message: impl Into<String>, data: serde_json::Value) -> Self {
+        Self {
+            ok: false,
+            attachment_id: None,
+            message: None,
+            data: Some(data),
             error: Some(message.into()),
         }
     }
@@ -377,6 +425,44 @@ mod tests {
                 assert_eq!(artifacts.unwrap().len(), 1);
             }
             _ => panic!("expected present_conclusion payload"),
+        }
+    }
+
+    #[test]
+    fn bridge_factory_payloads_round_trip() {
+        let req = BridgeRequest {
+            token: "abc".into(),
+            payload: BridgePayload::FactoryTool {
+                name: "run_stop".into(),
+                arguments: json!({ "run_id": "r1" }),
+            },
+        };
+        let s = serde_json::to_string(&req).unwrap();
+        assert!(s.contains("\"kind\":\"factory_tool\""), "{s}");
+        match serde_json::from_str::<BridgeRequest>(&s).unwrap().payload {
+            BridgePayload::FactoryTool { name, arguments } => {
+                assert_eq!(name, "run_stop");
+                assert_eq!(arguments["run_id"], "r1");
+            }
+            _ => panic!("expected factory_tool payload"),
+        }
+        let list = serde_json::to_string(&BridgePayload::FactoryToolList).unwrap();
+        assert_eq!(list, r#"{"kind":"factory_tool_list"}"#);
+    }
+
+    #[test]
+    fn bridge_propose_factory_round_trips() {
+        let req = BridgeRequest {
+            token: "abc".into(),
+            payload: BridgePayload::ProposeFactory {
+                arguments: json!({ "goal": "g" }),
+            },
+        };
+        let s = serde_json::to_string(&req).unwrap();
+        assert!(s.contains("\"kind\":\"propose_factory\""), "{s}");
+        match serde_json::from_str::<BridgeRequest>(&s).unwrap().payload {
+            BridgePayload::ProposeFactory { arguments } => assert_eq!(arguments["goal"], "g"),
+            _ => panic!("expected propose_factory payload"),
         }
     }
 

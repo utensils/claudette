@@ -76,6 +76,9 @@ export default defineConfig({
           label: 'Core features',
           items: [
             { slug: 'features/parallel-agents' },
+            { slug: 'features/factories' },
+            { slug: 'features/factory-review-loops' },
+            { slug: 'features/factory-oversight' },
             { slug: 'features/git-worktrees' },
             { slug: 'features/checkpoints-and-forking' },
             { slug: 'features/diff-viewer' },
@@ -106,6 +109,7 @@ export default defineConfig({
             { slug: 'features/plan-mode' },
             { slug: 'features/workflows' },
             { slug: 'features/agent-scheduling' },
+            { slug: 'features/documents' },
             { slug: 'features/slash-commands' },
             { slug: 'features/pinned-prompts' },
             { slug: 'features/authentication' },

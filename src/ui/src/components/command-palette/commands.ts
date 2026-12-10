@@ -497,6 +497,18 @@ export function buildCommands(ctx: CommandContext): Command[] {
     });
   }
 
+  cmds.push({
+    id: "new-factory",
+    name: i18n.t("create.menu", { ns: "factory" }),
+    category: "workspace",
+    icon: "workflow",
+    keywords: ["factory", "lead", "agents", "board", "tasks", "new"],
+    execute: () => {
+      ctx.openModal("createFactory", ctx.currentRepoId ? { repoId: ctx.currentRepoId } : {});
+      ctx.close();
+    },
+  });
+
   // -- Navigation --
   if (ctx.selectedWorkspaceId) {
     cmds.push({

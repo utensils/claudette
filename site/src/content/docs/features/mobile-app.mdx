@@ -98,6 +98,7 @@ These are tracked but intentionally out of scope for the first release:
 - **No relay on Android.** See [Over a relay](#over-a-relay).
 - **No agent runtime on the phone.** All `claude` subprocesses run on the paired desktop or server — the phone is a thin remote-control client. (This is what makes a single-codebase Tauri Mobile build feasible.)
 - **No diff viewer / terminal / file editor / voice.** These desktop features stay on the desktop; the mobile app focuses on chat.
+- **No factory views.** [Factories](/claudette/features/factories/) have no board or controls on the phone. You can still chat in a factory worker's or the lead's session.
 - **No file-mention attachments.** Sending images, screenshots, or files alongside a prompt isn't wired yet.
 - **No push notifications.** Agent-finished and `AskUserQuestion` events come in over the active WSS connection only; close the app and you'll miss prompts until you reopen.
 - **No App Store release.** Maintainers can publish builds to TestFlight testers; see [Building the iOS app](#building-the-ios-app).

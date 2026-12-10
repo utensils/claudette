@@ -348,3 +348,21 @@ async fn an_own_device_ended_as_revoked_stops_no_agents() {
     let c = next_cleanup(&mut cleanup).await;
     assert!(c.chats.is_empty(), "{:?}", c.chats);
 }
+
+/// The caller revoke cleanup stops agents as never acts as the factory
+/// owner, even for an Owner's session; the session's own requests still do.
+#[tokio::test]
+async fn revoke_cleanup_never_acts_as_the_owner() {
+    let (reg, _cleanup) = SessionRegistry::new(timings());
+    let s = reg.create(
+        guest(1, true),
+        Role::Owner,
+        crate::remote_access::scope::Scope::Machine,
+    );
+    assert!(s.caller().is_owner_acting());
+    let cleanup = s.cleanup_caller(Role::Approver);
+    assert_eq!(cleanup.role, Role::Owner);
+    assert!(cleanup.host_cleanup);
+    assert!(!cleanup.is_owner_acting());
+    assert!(!s.caller().host_cleanup);
+}

@@ -47,6 +47,7 @@ const LEGACY_SECTION_IDS = [
   "claude-code-plugins",
   "help",
   "experimental",
+  "factories",
 ];
 
 function effects(): ResetEffects {
@@ -59,6 +60,7 @@ function effects(): ResetEffects {
     setToolDisplayMode: vi.fn(),
     setExtendedToolCallOutput: vi.fn(),
     setRichBlocksEnabled: vi.fn(),
+    setFactorySubagentNotifications: vi.fn(),
     setShowSidebarRunningCommands: vi.fn(),
     setEditorGitGutterBase: vi.fn(),
     setEditorMinimapEnabled: vi.fn(),
@@ -92,10 +94,11 @@ describe("sections", () => {
       "new-chat-defaults",
       "pinned-prompts",
       "claude-flags",
+      "documents",
       "automation",
       "experimental",
     ]);
-    expect(placed("workspaces")).toEqual(["git", "storage", "environment"]);
+    expect(placed("workspaces")).toEqual(["git", "factories", "storage", "environment"]);
     expect(placed("interface")).toEqual(["appearance", "editor", "keyboard", "notifications"]);
     expect(placed("system")).toEqual([
       "general",
@@ -252,6 +255,38 @@ describe("registry defaults match the sections", () => {
 
   it("experimental (settings slice)", () => {
     expect(String(store().claudetteMcpEnabled)).toBe(defaultOf("claudette_mcp_enabled"));
+  });
+
+  it("documents (core defaults in src/documents/settings.rs)", () => {
+    expect(defaultOf("documents_enabled")).toBe("true");
+    expect(JSON.parse(defaultOf("documents_cdn_allowlist"))).toEqual([
+      "cdn.jsdelivr.net",
+      "cdnjs.cloudflare.com",
+      "unpkg.com",
+    ]);
+    // Compact, so a list saved back to the defaults reads as untouched.
+    expect(defaultOf("documents_cdn_allowlist")).toBe(
+      JSON.stringify(JSON.parse(defaultOf("documents_cdn_allowlist"))),
+    );
+    expect(defaultOf("documents_claude_artifacts_mode")).toBe("prefer_documents");
+    const allowlist = findSetting("documents-cdn-allowlist")!;
+    expect(isModified(allowlist, {})).toBe(false);
+    expect(isModified(allowlist, { documents_cdn_allowlist: '["unpkg.com"]' })).toBe(true);
+    expect(searchRegistry("jsdelivr", {}, t).flatMap((g) => g.rows.map((r) => r.def.id))).toContain(
+      "documents-cdn-allowlist",
+    );
+  });
+
+  it("documents reset writes the core defaults", async () => {
+    const write = vi.fn().mockResolvedValue(undefined);
+    await resetSetting(findSetting("documents-cdn-allowlist")!, { write, effects: effects() });
+    expect(write).toHaveBeenCalledWith(
+      "documents_cdn_allowlist",
+      '["cdn.jsdelivr.net","cdnjs.cloudflare.com","unpkg.com"]',
+    );
+    write.mockClear();
+    await resetSetting(findSetting("documents-claude-artifacts")!, { write, effects: effects() });
+    expect(write).toHaveBeenCalledWith("documents_claude_artifacts_mode", "prefer_documents");
   });
 
   it("git (GitSettings useState initial values)", () => {

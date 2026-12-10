@@ -197,11 +197,11 @@ fn track_connection_ptys(
     opened: &Mutex<std::collections::HashSet<u64>>,
     method: &str,
     closing_pty: Option<u64>,
-    result: &Result<serde_json::Value, String>,
+    result: Option<&serde_json::Value>,
 ) {
     let Ok(mut set) = opened.lock() else { return };
     match (method, result) {
-        ("spawn_pty", Ok(value)) => {
+        ("spawn_pty", Some(value)) => {
             if let Some(pty_id) = value.get("pty_id").and_then(|v| v.as_u64()) {
                 set.insert(pty_id);
             }
@@ -668,10 +668,10 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
                     return;
                 }
             };
-            let result = host.dispatch(call).await;
-            track_connection_ptys(&opened_ptys, method, closing_pty, &result);
+            let result = host.dispatch_rpc(call).await;
+            track_connection_ptys(&opened_ptys, method, closing_pty, result.as_ref().ok());
             let result = result.map(|v| capabilities::role::for_caller(&caller, method, v));
-            send_message(&writer, &handler::rpc_envelope(id, result)).await;
+            send_message(&writer, &handler::rpc_envelope_with_data(id, result)).await;
         });
     }
 

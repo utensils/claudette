@@ -1,0 +1,177 @@
+use clap::Parser;
+use claudette::rpc::RpcError;
+
+use super::*;
+
+#[derive(Parser)]
+struct Wrap {
+    #[command(subcommand)]
+    action: Action,
+}
+
+fn parse(args: &[&str]) -> Result<Action, clap::Error> {
+    Wrap::try_parse_from(std::iter::once("doc").chain(args.iter().copied())).map(|w| w.action)
+}
+
+fn file_with(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("report.html");
+    std::fs::write(&path, bytes).unwrap();
+    (dir, path)
+}
+
+#[test]
+fn a_file_at_the_limit_is_read_and_one_byte_over_is_refused() {
+    let (_d, ok) = file_with(&vec![b'a'; MAX_HTML_BYTES]);
+    assert_eq!(read_html(&ok).unwrap().len(), MAX_HTML_BYTES);
+    let (_d, big) = file_with(&vec![b'a'; MAX_HTML_BYTES + 1]);
+    let err = read_html(&big).unwrap_err();
+    assert!(
+        err.contains("5000001 bytes") && err.contains("limited to 5000000"),
+        "{err}"
+    );
+    assert!(!err.contains('\n'));
+}
+
+#[test]
+fn unreadable_input_is_a_one_line_error() {
+    let (dir, text) = file_with(b"<p>ok</p>");
+    let missing = dir.path().join("nope.html");
+    let err = read_html(&missing).unwrap_err();
+    assert!(
+        err.contains("nope.html") && err.contains("no such file"),
+        "{err}"
+    );
+    let err = read_html(dir.path()).unwrap_err();
+    assert!(err.contains("not a file"), "{err}");
+    let (_d, bad) = file_with(&[b'<', b'p', b'>', 0xff, 0xfe]);
+    let err = read_html(&bad).unwrap_err();
+    assert!(err.contains("not valid UTF-8"), "{err}");
+    for e in [err.clone(), read_html(&missing).unwrap_err()] {
+        assert!(!e.contains('\n'));
+    }
+    assert_eq!(read_html(&text).unwrap(), "<p>ok</p>");
+}
+
+#[test]
+fn published_output_names_id_version_url_then_one_warning_per_line() {
+    let value = json!({
+        "id": "d1", "version": 2, "url": "claudette-doc://d1/v2",
+        "warnings": [
+            { "code": "blocked_script_host", "message": "script from evil.example is blocked" },
+            { "code": "blocked_image_host", "message": "image from x.example is blocked" },
+        ],
+    });
+    assert_eq!(
+        render_published(&value),
+        "published d1 v2 \u{b7} claudette-doc://d1/v2\n\
+         warning: script from evil.example is blocked\n\
+         warning: image from x.example is blocked\n"
+    );
+    let clean = json!({ "id": "d1", "version": 1, "url": "claudette-doc://d1/v1", "warnings": [] });
+    assert_eq!(
+        render_published(&clean),
+        "published d1 v1 \u{b7} claudette-doc://d1/v1\n"
+    );
+}
+
+#[test]
+fn search_output_is_one_line_per_document() {
+    let value = json!({ "count": 2, "results": [
+        { "id": "a", "title": "Flakes", "current_version": 3, "tags": ["ci", "nightly"] },
+        { "id": "b", "title": "Plan", "current_version": 1, "tags": [] },
+    ]});
+    assert_eq!(
+        render_hits(&value),
+        "a  v3  Flakes  [ci, nightly]\nb  v1  Plan\n"
+    );
+    assert_eq!(
+        render_hits(&json!({ "count": 0, "results": [] })),
+        "no documents\n"
+    );
+}
+
+fn conflict_error() -> ipc::CallError {
+    let body = json!({
+        "error": "version_conflict",
+        "message": "The document moved on from version 1 to 3; nothing was saved.",
+        "base_version": 1, "current_version": 3,
+        "changes_since": [
+            { "number": 2, "source": "mcp", "author": { "harness": "claude_code" }, "change_summary": "two" },
+            { "number": 3, "source": "cli", "author": { "harness": "CLI" }, "change_summary": null },
+        ],
+        "diff": { "added": 2, "removed": 1 }, "diff_summary": "+2 \u{2212}1",
+    });
+    ipc::CallError::Server(RpcError {
+        code: -1,
+        message: body.to_string(),
+        data: None,
+    })
+}
+
+#[test]
+fn a_conflict_prints_what_changed() {
+    let text = render_error(conflict_error(), false).to_string();
+    assert_eq!(
+        text,
+        "The document moved on from version 1 to 3; nothing was saved.\n  \
+         v2 (mcp, claude_code): two\n  v3 (cli, CLI)\n  \
+         lines changed since your base: +2 \u{2212}1\n  \
+         retry without --base-version, or with --base-version 3"
+    );
+}
+
+#[test]
+fn json_mode_passes_the_error_body_through_and_other_errors_stay_plain() {
+    let text = render_error(conflict_error(), true).to_string();
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["error"],
+        "version_conflict"
+    );
+    let plain = ipc::CallError::Server(RpcError {
+        code: -1,
+        message: "doc.publish is only available to the local CLI".into(),
+        data: None,
+    });
+    assert_eq!(
+        render_error(plain, false).to_string(),
+        "doc.publish is only available to the local CLI"
+    );
+}
+
+#[test]
+fn publish_flags_parse_and_misuse_is_refused() {
+    let Ok(Action::Publish {
+        file,
+        id,
+        tags,
+        base_version,
+        ..
+    }) = parse(&[
+        "publish",
+        "r.html",
+        "--id",
+        "d1",
+        "--summary",
+        "s",
+        "--base-version",
+        "4",
+    ])
+    else {
+        panic!("should parse");
+    };
+    assert_eq!(
+        (file, id, tags, base_version),
+        ("r.html".into(), Some("d1".into()), vec![], Some(4))
+    );
+    let Ok(Action::Publish { tags, .. }) = parse(&[
+        "publish", "r.html", "--title", "T", "--tag", "ci", "--tag", "x",
+    ]) else {
+        panic!("should parse");
+    };
+    assert_eq!(tags, ["ci", "x"]);
+    // Title with --id, and --base-version without --id, are usage errors.
+    assert!(parse(&["publish", "r.html", "--id", "d", "--title", "T"]).is_err());
+    assert!(parse(&["publish", "r.html", "--base-version", "1"]).is_err());
+    assert!(parse(&["publish"]).is_err());
+}

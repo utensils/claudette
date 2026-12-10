@@ -2,6 +2,8 @@ pub mod agent;
 pub mod batch;
 pub mod capabilities;
 pub mod chat;
+pub mod doc;
+pub mod factory;
 pub mod plugin;
 pub mod pr;
 pub mod repo;

@@ -2,7 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AnalyticsMetrics,
   DashboardMetrics,
+  MetricDetail,
+  MetricKind,
+  MetricSplit,
   MetricsRange,
+  UsageBreakdown,
+  UsageRange,
   WorkspaceMetrics,
   WorkspaceUsageTotals,
 } from "../../types/metrics";
@@ -41,4 +46,25 @@ export function getWorkspaceUsageTotals(
   return range === undefined
     ? invoke("get_workspace_usage_totals", { workspaceIds })
     : invoke("get_workspace_usage_totals", { workspaceIds, range });
+}
+
+/**
+ * Drill-down for one dashboard metric. Omitting `range` means all time (not
+ * the dashboard's fixed windows); omitting `splitBy` leaves the daily series
+ * unsplit. `cost` and `tokens` currently reject with a "not available" error.
+ */
+export function getMetricDetail(
+  metric: MetricKind,
+  range?: MetricsRange,
+  splitBy?: MetricSplit,
+): Promise<MetricDetail> {
+  return invoke("get_metric_detail", {
+    metric,
+    ...(range === undefined ? {} : { range }),
+    ...(splitBy === undefined ? {} : { splitBy }),
+  });
+}
+
+export function getUsageBreakdown(range: UsageRange): Promise<UsageBreakdown> {
+  return invoke("get_usage_breakdown", { range });
 }

@@ -42,7 +42,13 @@ pub(crate) async fn dispatch(
     params: &Value,
 ) -> Result<Value, String> {
     match method {
-        "capabilities" => serde_json::to_value(capabilities_reply()).map_err(|e| e.to_string()),
+        "capabilities" => {
+            let mut reply =
+                serde_json::to_value(capabilities_reply()).map_err(|e| e.to_string())?;
+            // D14: a paired device cannot call `doc.*`, so it is not offered.
+            crate::ipc_documents::hide_from_remote(&mut reply);
+            Ok(reply)
+        }
         other => areas(app, other, params)
             .await
             .unwrap_or_else(|| Err(format!("Unknown method: {other}"))),
@@ -68,12 +74,14 @@ async fn areas(app: &AppHandle, method: &str, params: &Value) -> Option<Result<V
 /// The first four fields are exactly what this host returned before the
 /// handshake existed (the CLI prints them); the rest are additive.
 pub(crate) fn capabilities_reply() -> Capabilities {
+    let methods = crate::ipc::capability_methods();
+    let methods: Vec<&str> = methods.iter().map(String::as_str).collect();
     capabilities::reply(
         HostKind::Desktop,
         crate::ipc::PROTOCOL_NAME,
         crate::ipc::PROTOCOL_VERSION,
         env!("CARGO_PKG_VERSION"),
-        crate::ipc::METHODS,
+        &methods,
     )
 }
 
@@ -86,8 +94,7 @@ mod tests {
     /// field and value is unchanged, and the new ones are added.
     #[test]
     fn the_reply_extends_the_legacy_record_without_changing_it() {
-        let mut sorted: Vec<&str> = crate::ipc::METHODS.to_vec();
-        sorted.sort();
+        let sorted = crate::ipc::capability_methods();
         let legacy = json!({
             "protocol": "claudette-ipc",
             "version": 1,

@@ -19,7 +19,9 @@ use crate::state::{
     AgentSessionState, AppState, ClaudeRemoteControlLifecycle, ClaudeRemoteControlStatus,
 };
 
+use super::send::turn_usage::TurnUsageTracker;
 use super::{AgentStreamPayload, build_agent_hook_bridge, now_iso, start_bridge_and_inject_mcp};
+use crate::commands::factory::orchestrator::TurnObserver;
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -470,6 +472,8 @@ async fn ensure_persistent_session_for_remote_control(
         interaction_enabled,
         team_agent_session_tabs_enabled,
         rich_blocks_enabled,
+        documents_nudge,
+        claude_artifact_opt_in,
     ) = {
         let db = Database::open(db_path).map_err(|e| e.to_string())?;
         (
@@ -477,6 +481,9 @@ async fn ensure_persistent_session_for_remote_control(
             claudette::agent_mcp::claudette_mcp_enabled(&db),
             super::send::team_agent_session_tabs_enabled(&db),
             claudette::agent_mcp::rich_blocks_enabled(&db),
+            // Remote-control sessions always run the Claude Code harness.
+            claudette::agent_mcp::DocumentsNudge::from_settings(&db, true),
+            claudette::documents::settings::claude_artifact_opt_in(&db),
         )
     };
     let instructions = {
@@ -492,11 +499,12 @@ async fn ensure_persistent_session_for_remote_control(
     // Scheduling/Monitor guidance is always on (the MCP server is injected
     // unconditionally); the send_to_user and interaction sections are gated
     // on their own toggles. Mirrors the spawn path in `commands/chat/send.rs`.
-    let nudge = claudette::agent_mcp::compose_mcp_nudge(
-        send_to_user_enabled,
-        interaction_enabled,
-        rich_blocks_enabled,
-    );
+    let nudge = claudette::agent_mcp::compose_mcp_nudge(claudette::agent_mcp::McpNudgeOptions {
+        send_to_user: send_to_user_enabled,
+        interaction: interaction_enabled,
+        rich_blocks: rich_blocks_enabled,
+        documents: documents_nudge,
+    });
     // Remote-control sessions always launch through Claude CLI, so the
     // Claude-Code MCP rule block applies; it steers to our interaction tools
     // when the experimental feature is on (else the native AskUserQuestion).
@@ -506,8 +514,14 @@ async fn ensure_persistent_session_for_remote_control(
         Some(nudge.as_str()),
         Some(claude_mcp_rules.as_str()),
     );
-    let level = launch_options.permission_level.as_deref().unwrap_or("full");
-    if !matches!(level, "readonly" | "standard" | "full") {
+    // A factory review session is capped at `review` here too (D31).
+    let level = crate::commands::factory::orchestrator::session_level(
+        db_path,
+        &chat_session_id,
+        launch_options.permission_level.as_deref(),
+    )?;
+    let level = level.as_str();
+    if !claudette::permissions::is_known_level(level) {
         tracing::warn!(
             target: "claudette::remote",
             level = %level,
@@ -588,7 +602,9 @@ async fn ensure_persistent_session_for_remote_control(
         backend_runtime,
         hook_bridge: None,
         extra_claude_flags,
+        review_session: level == "review",
         additional_dirs,
+        claude_artifact_opt_in,
     };
     // Inject the Claudette MCP server unconditionally — it carries the
     // always-on scheduling tools (ScheduleWakeup / Cron*) and `Monitor`.
@@ -636,6 +652,14 @@ async fn ensure_persistent_session_for_remote_control(
     let ps = Arc::new(AgentSession::from_claude_code(ps));
     let child_events = ps.subscribe();
     let pid = ps.pid();
+    // Remote turns on this process are attributed to these settings.
+    super::send::turn_usage::remember_launch(
+        db_path,
+        &agent_settings,
+        &workspace_id,
+        &chat_session_id,
+        &workspace.repository_id,
+    );
 
     {
         let mut agents = state.agents.write().await;
@@ -910,6 +934,10 @@ async fn ensure_remote_control_monitor(
         let mut last_assistant_msg_id: Option<String> = None;
         let mut pending_thinking: Option<String> = None;
         let mut latest_usage: Option<TokenUsage> = None;
+        // Per remote turn: set when the turn starts, dropped when it ends.
+        let mut turn_usage: Option<TurnUsageTracker> = None;
+        // Per remote turn too: the factory hears when it ends.
+        let mut factory_turn: Option<TurnObserver> = None;
 
         loop {
             let event = match rx.recv().await {
@@ -938,6 +966,10 @@ async fn ensure_remote_control_monitor(
 
             if let AgentEvent::ProcessExited(_) = &event {
                 clear_monitor_on_exit(&app, &workspace_id, &chat_session_id, pid).await;
+                // A remote turn the process died in ended without a Result.
+                if let Some(turn) = factory_turn.take() {
+                    turn.finish(&app, &chat_session_id);
+                }
                 if remote_turn_active {
                     emit_agent_stream(&app, &workspace_id, &chat_session_id, event);
                 }
@@ -1035,6 +1067,11 @@ async fn ensure_remote_control_monitor(
                 super::child_processes::watch(&app, &chat_session_id, pid, None);
                 remote_turn_active = true;
                 remote_user_msg_id = Some(msg.id);
+                factory_turn = Some(TurnObserver::for_session(&chat_session_id));
+                turn_usage = Some(TurnUsageTracker::for_running_session(
+                    &workspace_id,
+                    &chat_session_id,
+                ));
             }
 
             super::send::route_turn_control_request(&app, &workspace_id, &chat_session_id, &event)
@@ -1154,8 +1191,15 @@ async fn ensure_remote_control_monitor(
                 }
             }
 
+            if let Some(turn) = factory_turn.as_mut() {
+                turn.observe(&event);
+            }
+            let usage_write = turn_usage
+                .as_mut()
+                .and_then(|usage| usage.on_event(&event, last_assistant_msg_id.as_deref()));
             let is_done = matches!(&event, AgentEvent::Stream(StreamEvent::Result { .. }));
             emit_agent_stream(&app, &workspace_id, &chat_session_id, event);
+            super::send::turn_usage::write_after_forward(usage_write, &app, &db_path);
 
             if is_done {
                 {
@@ -1168,12 +1212,22 @@ async fn ensure_remote_control_monitor(
                     }
                 }
                 crate::tray::rebuild_tray(&app);
+                // After `active_pid` is cleared, so the factory sees the
+                // session idle.
+                if let Some(turn) = factory_turn.take() {
+                    turn.finish(&app, &chat_session_id);
+                }
                 remote_turn_active = false;
                 remote_user_msg_id = None;
+                turn_usage = None;
                 last_assistant_msg_id = None;
                 pending_thinking = None;
                 latest_usage = None;
             }
+        }
+        // The stream closed mid remote turn: that turn ended too.
+        if let Some(turn) = factory_turn.take() {
+            turn.finish(&app, &chat_session_id);
         }
     });
 }

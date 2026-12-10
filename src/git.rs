@@ -582,20 +582,30 @@ pub async fn create_worktree(
     base_branch_override: Option<&str>,
     remote_override: Option<&str>,
 ) -> Result<String, GitError> {
-    let base_branch_remote = base_branch_override
-        .and_then(|b| b.split_once('/'))
-        .map(|(r, _)| r.to_string());
-    let effective_remote = remote_override
-        .map(|r| r.to_string())
-        .or_else(|| base_branch_remote.clone());
+    let base_is_local = match base_branch_override {
+        Some(b) => local_branch_exists(repo_path, b).await.unwrap_or(false),
+        None => false,
+    };
 
-    let _ = fetch_remote(repo_path, effective_remote.as_deref()).await;
-    if base_branch_remote.as_deref() != effective_remote.as_deref() {
-        let _ = fetch_remote(repo_path, base_branch_remote.as_deref()).await;
-    }
-    let base = match base_branch_override {
-        Some(b) => b.to_string(),
-        None => default_branch(repo_path, effective_remote.as_deref()).await?,
+    let base = if base_is_local {
+        let b = base_branch_override.expect("checked Some above");
+        format!("refs/heads/{b}")
+    } else {
+        let base_branch_remote = base_branch_override
+            .and_then(|b| b.split_once('/'))
+            .map(|(r, _)| r.to_string());
+        let effective_remote = remote_override
+            .map(|r| r.to_string())
+            .or_else(|| base_branch_remote.clone());
+
+        let _ = fetch_remote(repo_path, effective_remote.as_deref()).await;
+        if base_branch_remote.as_deref() != effective_remote.as_deref() {
+            let _ = fetch_remote(repo_path, base_branch_remote.as_deref()).await;
+        }
+        match base_branch_override {
+            Some(b) => b.to_string(),
+            None => default_branch(repo_path, effective_remote.as_deref()).await?,
+        }
     };
 
     // Verify the base ref points to a real commit (symbolic-ref HEAD returns
@@ -739,6 +749,17 @@ pub async fn list_branches(repo_path: &str) -> Result<Vec<String>, GitError> {
     Ok(output.lines().map(|l| l.to_string()).collect())
 }
 
+/// Whether the local branch `refs/heads/<branch>` exists. Exact: a tag or a
+/// remote branch of the same name does not count, and neither does a branch
+/// that only shares the prefix. (`list_branches` prints `heads/<branch>`
+/// when a tag has the same name, so it cannot answer this.)
+pub async fn local_branch_exists(repo_path: &str, branch: &str) -> Result<bool, GitError> {
+    let full = format!("refs/heads/{branch}");
+    // Lists nothing, successfully, for a ref that is not there.
+    let output = run_git(repo_path, &["for-each-ref", "--format=%(refname)", &full]).await?;
+    Ok(output.lines().any(|line| line == full))
+}
+
 #[allow(dead_code)]
 pub async fn has_unmerged_commits(
     repo_path: &str,
@@ -824,6 +845,67 @@ pub async fn list_remote_tracking_branches(repo_path: &str) -> Result<Vec<String
 /// names.
 pub async fn head_commit(repo_path: &str) -> Result<String, GitError> {
     run_git(repo_path, &["rev-parse", "HEAD"]).await
+}
+
+/// `(path, added, deleted)` per file changed between two commits
+/// (`git diff --numstat`, renames off). A binary file counts 0 and 0.
+pub async fn diff_numstat(
+    repo_path: &str,
+    from: &str,
+    to: &str,
+) -> Result<Vec<(String, u64, u64)>, GitError> {
+    let text = run_git(
+        repo_path,
+        &["diff", "--numstat", "--no-renames", from, to, "--"],
+    )
+    .await?;
+    Ok(text
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let added = parts.next()?.parse().unwrap_or(0);
+            let deleted = parts.next()?.parse().unwrap_or(0);
+            Some((parts.next()?.to_string(), added, deleted))
+        })
+        .collect())
+}
+
+/// `(path, added, deleted)` per file per commit of `from..to` that is not
+/// a merge and not reachable from `exclude` (`git log --no-merges
+/// --numstat`): the lines the branch's own commits changed, leaving out
+/// what a merge of the base branch brought in. A file changed by two
+/// commits is listed twice.
+pub async fn log_numstat_own_commits(
+    repo_path: &str,
+    from: &str,
+    to: &str,
+    exclude: &str,
+) -> Result<Vec<(String, u64, u64)>, GitError> {
+    let range = format!("{from}..{to}");
+    let not = format!("^{exclude}");
+    let text = run_git(
+        repo_path,
+        &[
+            "log",
+            "--no-merges",
+            "--numstat",
+            "--no-renames",
+            "--format=",
+            &range,
+            &not,
+            "--",
+        ],
+    )
+    .await?;
+    Ok(text
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\t');
+            let added = parts.next()?.parse().unwrap_or(0);
+            let deleted = parts.next()?.parse().unwrap_or(0);
+            Some((parts.next()?.to_string(), added, deleted))
+        })
+        .collect())
 }
 
 /// Get the current branch name for a worktree or repository.
@@ -1982,5 +2064,46 @@ mod blob_at_revision_tests {
             .await
             .expect_err("short sha must be rejected");
         assert!(matches!(err, GitError::CommandFailed(_)));
+    }
+
+    #[tokio::test]
+    async fn create_worktree_from_local_branch_with_slash_in_name() {
+        let tmp = tempdir().unwrap();
+        init_repo(tmp.path());
+        std::fs::write(tmp.path().join("README.md"), "# base\n").unwrap();
+        git_cmd(tmp.path(), &["add", "README.md"]);
+        git_cmd(tmp.path(), &["commit", "-q", "-m", "initial"]);
+
+        // Create a local branch whose name contains a slash (like an integration
+        // branch `feat/integration`) and add a commit on it.
+        git_cmd(tmp.path(), &["checkout", "-q", "-b", "feat/integration"]);
+        std::fs::write(tmp.path().join("integrated.txt"), "from integration\n").unwrap();
+        git_cmd(tmp.path(), &["add", "integrated.txt"]);
+        git_cmd(tmp.path(), &["commit", "-q", "-m", "integration commit"]);
+        let integration_sha = git_cmd(tmp.path(), &["rev-parse", "HEAD"])
+            .trim()
+            .to_string();
+
+        // Switch back to main so `feat/integration` is a non-HEAD local branch.
+        git_cmd(tmp.path(), &["checkout", "-q", "main"]);
+
+        let wt_parent = tempdir().unwrap();
+        let wt_path = wt_parent.path().join("worker-1");
+        let created = create_worktree(
+            tmp.path().to_str().unwrap(),
+            "worker/task-1",
+            wt_path.to_str().unwrap(),
+            Some("feat/integration"),
+            None,
+        )
+        .await
+        .expect("create_worktree from local branch with slash must succeed");
+
+        let wt_head = head_commit(&created).await.unwrap();
+        assert_eq!(wt_head, integration_sha);
+        assert_eq!(
+            std::fs::read_to_string(std::path::Path::new(&created).join("integrated.txt")).unwrap(),
+            "from integration\n"
+        );
     }
 }

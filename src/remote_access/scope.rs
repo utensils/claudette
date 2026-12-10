@@ -178,6 +178,57 @@ pub const METHOD_SCOPES: &[(&str, MethodScope)] = &[
     ("child_run.update", MethodScope::MachineOnly),
     ("child_run.finish", MethodScope::MachineOnly),
     ("child_run.poll", MethodScope::MachineOnly),
+    // A factory spans a repository's workspaces and chats (its lead, its
+    // workers, its reviewers) and is named by a factory, task, run or
+    // proposal id that no grant names, so none of its methods can be
+    // confined to a grant (D65).
+    ("factory_list", MethodScope::MachineOnly),
+    ("factory_get", MethodScope::MachineOnly),
+    ("factory_status", MethodScope::MachineOnly),
+    ("factory_runs", MethodScope::MachineOnly),
+    ("factory_roles", MethodScope::MachineOnly),
+    ("factory_events", MethodScope::MachineOnly),
+    ("factory_usage", MethodScope::MachineOnly),
+    ("factory_insights", MethodScope::MachineOnly),
+    ("factory_overview", MethodScope::MachineOnly),
+    ("factory_task_review_rounds", MethodScope::MachineOnly),
+    ("factory_get_overview", MethodScope::MachineOnly),
+    ("factory_task_story", MethodScope::MachineOnly),
+    ("factory_portfolio", MethodScope::MachineOnly),
+    ("factory_proposal_get", MethodScope::MachineOnly),
+    ("factory_proposal_list", MethodScope::MachineOnly),
+    ("factory_create", MethodScope::MachineOnly),
+    ("factory_update_settings", MethodScope::MachineOnly),
+    ("factory_pause", MethodScope::MachineOnly),
+    ("factory_resume", MethodScope::MachineOnly),
+    ("factory_complete", MethodScope::MachineOnly),
+    ("factory_archive", MethodScope::MachineOnly),
+    ("factory_task_create", MethodScope::MachineOnly),
+    ("factory_task_update", MethodScope::MachineOnly),
+    ("factory_task_move", MethodScope::MachineOnly),
+    ("factory_task_block", MethodScope::MachineOnly),
+    ("factory_task_restart", MethodScope::MachineOnly),
+    ("factory_task_link", MethodScope::MachineOnly),
+    ("factory_backlog_reorder", MethodScope::MachineOnly),
+    ("factory_run_spawn", MethodScope::MachineOnly),
+    ("factory_run_resume", MethodScope::MachineOnly),
+    ("factory_run_stop", MethodScope::MachineOnly),
+    ("factory_review_spawn", MethodScope::MachineOnly),
+    ("factory_run_report", MethodScope::MachineOnly),
+    ("factory_run_nudge", MethodScope::MachineOnly),
+    ("factory_decision_record", MethodScope::MachineOnly),
+    ("factory_owner_action_add", MethodScope::MachineOnly),
+    ("factory_owner_action_complete", MethodScope::MachineOnly),
+    ("factory_lesson_record", MethodScope::MachineOnly),
+    ("factory_task_request_changes", MethodScope::MachineOnly),
+    ("factory_describe_review_loop", MethodScope::MachineOnly),
+    ("factory_review_loop_answer", MethodScope::MachineOnly),
+    ("factory_review_loop_override", MethodScope::MachineOnly),
+    ("factory_link_pr", MethodScope::MachineOnly),
+    ("factory_validate_setup", MethodScope::MachineOnly),
+    ("factory_setup_estimate", MethodScope::MachineOnly),
+    ("factory_proposal_dismiss", MethodScope::MachineOnly),
+    ("factory_proposal_clear_refusal", MethodScope::MachineOnly),
 ];
 
 /// The scope rule of `method`, `None` when it has none (refused to a
@@ -315,6 +366,8 @@ pub const EVENT_SCOPES: &[(&str, EventScope)] = &[
     ),
     ("pty-output", EventScope::OwnTerminal),
     ("pty-exit", EventScope::OwnTerminal),
+    // Names a factory, which no grant can name (see the factory methods).
+    ("factory-updated", EventScope::MachineOnly),
 ];
 
 /// The scope rule of `event`, `None` when it has none (never sent to a

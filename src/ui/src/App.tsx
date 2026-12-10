@@ -34,6 +34,7 @@ import { autoDetectStartupAgentBackends } from "./components/settings/agentBacke
 import { findLeafByPtyId } from "./stores/terminalPaneTree";
 import type { CommandEvent } from "./types";
 import i18n, { isSupportedLanguage } from "./i18n";
+import { useWindowTheme } from "./utils/windowTheme";
 import "./styles/theme.css";
 
 function workspaceOrderModesFromRepoIds(
@@ -78,6 +79,9 @@ function App() {
   const setToolDisplayMode = useAppStore((s) => s.setToolDisplayMode);
   const setExtendedToolCallOutput = useAppStore((s) => s.setExtendedToolCallOutput);
   const setRichBlocksEnabled = useAppStore((s) => s.setRichBlocksEnabled);
+  const setFactorySubagentNotifications = useAppStore(
+    (s) => s.setFactorySubagentNotifications,
+  );
   const setEditorGitGutterBase = useAppStore((s) => s.setEditorGitGutterBase);
   const setEditorMinimapEnabled = useAppStore((s) => s.setEditorMinimapEnabled);
   const setRevealActiveFileInTree = useAppStore(
@@ -104,6 +108,8 @@ function App() {
     (s) => s.setManualWorkspaceOrderByRepo,
   );
   const [viewStateHydrated, setViewStateHydrated] = useState(false);
+  const [windowThemeReady, setWindowThemeReady] = useState(false);
+  useWindowTheme(windowThemeReady);
   // Separate flag for the boot-health heartbeat: only flips on the
   // *success* path of loadInitialData. The viewStateHydrated flag is
   // also set in the catch() branch so the UI can render a recovery
@@ -288,6 +294,7 @@ function App() {
         setThemeDark(darkId);
         setThemeLight(lightId);
 
+        // Startup: no window theme has been forced yet, so this is the real OS value.
         const systemIsDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
         const effectiveId =
           mode === "system" ? (systemIsDark ? darkId : lightId) :
@@ -296,6 +303,7 @@ function App() {
         const theme = findTheme(allThemes, effectiveId);
         setCurrentThemeId(theme.id);
         applyTheme(theme);
+        setWindowThemeReady(true);
 
         // Cache per-mode attrs for the pre-hydration script.
         cacheThemePreference(mode, getThemeDataAttr(darkTheme), getThemeDataAttr(lightTheme));
@@ -401,6 +409,11 @@ function App() {
       .then((val) => {
         // Default ON: only an explicit "false" disables.
         if (val === "false") setRichBlocksEnabled(false);
+      })
+      .catch(() => {});
+    getAppSetting("factory_subagent_notifications")
+      .then((val) => {
+        if (val === "true") setFactorySubagentNotifications(true);
       })
       .catch(() => {});
     Promise.allSettled([
@@ -1002,7 +1015,7 @@ function App() {
       unlistenMissingWorktree.then((fn) => fn());
       unlistenScheduledTasks.then((fn) => fn());
     };
-  }, [setWorktreeBaseDir, setDefaultTerminalAppId, setWorkspaceAppsMenuShown, setTerminalFontSize, setLastMessages, setDiscoveredServers, setLocalServerRunning, setLocalServerConnectionString, setCurrentThemeId, setThemeMode, setThemeDark, setThemeLight, setUiFontSize, setFontFamilySans, setFontFamilyMono, setSystemFonts, setDetectedApps, setClaudetteMcpEnabled, setProjectViewIssuesPrsEnabled, setClaudetteTerminalEnabled, setShowSidebarRunningCommands, setToolDisplayMode, setExtendedToolCallOutput, setRichBlocksEnabled, setAlternativeBackendsAvailable, setAlternativeBackendsEnabled, setCodexEnabled, setAntigravityEnabled, setAgentBackends, setDefaultAgentBackendId, setClaudeAuthMethod, setEditorGitGutterBase, setEditorMinimapEnabled, setRevealActiveFileInTree, setEditorWordWrap, setEditorLineNumbersEnabled, setEditorFontZoom, setDisable1mContext, setAppVersion, setVoiceToggleHotkey, setVoiceHoldHotkey, setKeybindings, setManualWorkspaceOrderByRepo, hydrateWorkspaceScmLinks]);
+  }, [setWorktreeBaseDir, setDefaultTerminalAppId, setWorkspaceAppsMenuShown, setTerminalFontSize, setLastMessages, setDiscoveredServers, setLocalServerRunning, setLocalServerConnectionString, setCurrentThemeId, setThemeMode, setThemeDark, setThemeLight, setUiFontSize, setFontFamilySans, setFontFamilyMono, setSystemFonts, setDetectedApps, setClaudetteMcpEnabled, setProjectViewIssuesPrsEnabled, setClaudetteTerminalEnabled, setShowSidebarRunningCommands, setToolDisplayMode, setExtendedToolCallOutput, setRichBlocksEnabled, setFactorySubagentNotifications, setAlternativeBackendsAvailable, setAlternativeBackendsEnabled, setCodexEnabled, setAntigravityEnabled, setAgentBackends, setDefaultAgentBackendId, setClaudeAuthMethod, setEditorGitGutterBase, setEditorMinimapEnabled, setRevealActiveFileInTree, setEditorWordWrap, setEditorLineNumbersEnabled, setEditorFontZoom, setDisable1mContext, setAppVersion, setVoiceToggleHotkey, setVoiceHoldHotkey, setKeybindings, setManualWorkspaceOrderByRepo, hydrateWorkspaceScmLinks]);
 
   // Listen for OS light/dark changes and switch theme when mode is "system".
   useEffect(() => {

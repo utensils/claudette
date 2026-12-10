@@ -18,7 +18,7 @@ import {
   executeNewWorkspace,
 } from "../hotkeys/contextActions";
 import type { HotkeyActionId } from "../hotkeys/actions";
-import { sidebarViewFromStore } from "../utils/sidebarView";
+import { resolveJumpTarget } from "../components/sidebar/sidebarTree";
 
 export function useKeyboardShortcuts() {
   const toggleSidebar = useAppStore((s) => s.toggleSidebar);
@@ -150,35 +150,20 @@ export function useKeyboardShortcuts() {
         const currentState = useAppStore.getState();
         const idx = parseInt(jumpMatch[1], 10) - 1;
 
-        // Cmd+N follows the rows the sidebar displays (sidebarViewFromStore
-        // runs the sidebar's own filter, grouping and sort), so the badge
-        // number on screen and the jump target can never disagree.
-        const view = sidebarViewFromStore(currentState);
-        if (currentState.sidebarGroupBy !== "project") {
-          // Grouped by PR, agent or not at all: the Nth visible workspace,
-          // skipping rows inside collapsed groups.
-          const target = view.jumpWorkspaces[idx];
-          if (target) currentState.selectWorkspace(target.id);
-          return;
-        }
-
-        // Grouped by project: the Nth displayed project.
-        const localRepos = view.displayedRepos;
-        if (idx < localRepos.length) {
-          const repo = localRepos[idx];
-          const ws = currentState.workspaces.find(
-            (w) => w.repository_id === repo.id && w.status === "Active",
-          );
-          if (ws) {
-            // Backwards-compat path: when the project has at least one
-            // active workspace, Cmd+N still lands directly on it.
-            currentState.selectWorkspace(ws.id);
-          } else {
-            // Otherwise the shortcut now opens the project-scoped view —
-            // previously it was a no-op for empty projects, which made
-            // the shortcut feel broken right after adding a repo.
-            currentState.selectRepository(repo.id);
-          }
+        // Cmd+N follows the rows the sidebar displays (the sidebar's own
+        // filter, grouping and sort, with factories nested under their
+        // leads), so the badge number on screen and the jump target can
+        // never disagree, and workers inside a collapsed factory are skipped.
+        const target = resolveJumpTarget(currentState, idx);
+        if (target?.kind === "workspace") {
+          // Grouped by project, a project with an active workspace still
+          // lands directly on it (backwards-compat).
+          currentState.selectWorkspace(target.id);
+        } else if (target?.kind === "repository") {
+          // Otherwise the shortcut opens the project-scoped view; it used
+          // to be a no-op for empty projects, which felt broken right after
+          // adding a repo.
+          currentState.selectRepository(target.id);
         }
         return;
       }

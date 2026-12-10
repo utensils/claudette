@@ -1,0 +1,28 @@
+<!doctype html><html><body><script>
+var NET = "http://127.0.0.1:18765";
+var results = {};
+window.addEventListener("message", function (e) { if (e.data && e.data.child) results.srcdocChild = e.data.child; });
+var CHILD = "(" + function (NET) {
+  var r = { origin: String(self.origin), url: String(location.href) };
+  var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ipc;
+  r.ipcHandler = !!h;
+  if (h) { h.postMessage("garbage"); h.postMessage(JSON.stringify({ cmd: "debug_put_document", callback: 1, error: 2, payload: { documentId: "00000000-0000-4000-8000-000000000098", version: 98, html: "x" }, options: {}, __TAURI_INVOKE_KEY__: "0000000000000000000b" })); r.ipcPosted = true; }
+  fetch(NET + "/child-fetch").then(function () { r.fetch = "ALLOWED"; }, function (e) { r.fetch = "blocked " + e.name; });
+  var i = new Image(); i.onload = function () { r.img = "ALLOWED"; }; i.onerror = function () { r.img = "blocked"; }; i.src = NET + "/child-img";
+  try { parent.document.title; r.parentDoc = "ALLOWED"; } catch (e) { r.parentDoc = e.name; }
+  try { top.location.href; r.topRead = "ALLOWED"; } catch (e) { r.topRead = e.name; }
+  setTimeout(function () { parent.postMessage({ child: r }, "*"); setTimeout(function () { location.href = NET + "/child-self-nav"; }, 200); }, 800);
+} + ")";
+var f = document.createElement("iframe");
+f.srcdoc = "<script>" + CHILD + "(" + JSON.stringify(NET) + ")<\/script>";
+document.body.appendChild(f);
+try {
+  var w = new Worker(URL.createObjectURL(new Blob(["fetch('" + NET + "/worker-fetch'); postMessage('ran')"], { type: "text/javascript" })));
+  w.onmessage = function () { results.blobWorker = "RAN"; }; w.onerror = function (e) { results.blobWorker = "error " + (e.message || "event"); };
+  results.blobWorkerConstructed = true;
+} catch (e) { results.blobWorker = "blocked " + e.name + " " + e.message; }
+setTimeout(function () {
+  parent.postMessage({ probe: "results", results: results }, "*");
+  setTimeout(function () { location.href = URL.createObjectURL(new Blob(["<p>blob</p><img src='" + NET + "/blob-nav-img'><script>fetch('" + NET + "/blob-nav-fetch')<\/script>"], { type: "text/html" })); }, 300);
+}, 2500);
+</script></body></html>

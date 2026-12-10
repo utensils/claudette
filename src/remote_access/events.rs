@@ -36,6 +36,9 @@ pub const REMOTE_EVENTS: &[(&str, Role)] = &[
     (crate::transport::EVENTS_DROPPED_EVENT, Role::Viewer),
     // `{"workspace_id"}` only: "refetch `get_inbox`".
     (crate::ops::inbox::INBOX_CHANGED_EVENT, Role::Viewer),
+    // The factory board's refresh signal (`{factory_id}`); the same role as
+    // the factory reads it prompts.
+    ("factory-updated", Role::Viewer),
     // Operator: terminal output, from any terminal on the machine
     // (including the local user's own).
     ("pty-output", Role::Operator),

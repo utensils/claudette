@@ -1,0 +1,106 @@
+// @vitest-environment happy-dom
+
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Repository } from "../../types";
+
+const mocks = vi.hoisted(() => ({
+  archiveWorkspace: vi.fn(),
+  getRepoConfig: vi.fn(),
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) => (opts ? `${key}${JSON.stringify(opts)}` : key),
+  }),
+  initReactI18next: { type: "3rdParty", init: () => {} },
+}));
+vi.mock("../layout/UpdateBanner", () => ({ UpdateBanner: () => null }));
+vi.mock("./HelpMenu", () => ({ HelpMenu: () => null }));
+vi.mock("./SchedulerButton", () => ({ SchedulerButton: () => null }));
+vi.mock("./RemoteSections", () => ({ RemoteSections: () => null }));
+vi.mock("./MyMachines", () => ({ MyMachines: () => null }));
+vi.mock("../shared/RepoIcon", () => ({ RepoIcon: () => null }));
+vi.mock("../../services/tauri", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/tauri")>();
+  return { ...actual, ...mocks };
+});
+
+import { useAppStore } from "../../stores/useAppStore";
+import { Sidebar } from "./Sidebar";
+import { makeWorkspace } from "./sidebarTreeFixtures";
+
+const repo = {
+  id: "repo-1",
+  name: "claudette",
+  path: "/tmp/claudette",
+  path_valid: true,
+  remote_connection_id: null,
+  icon: null,
+  archive_script: null,
+  archive_script_auto_run: false,
+} as unknown as Repository;
+
+let root: Root;
+let container: HTMLElement;
+
+describe("Sidebar archive refusal", () => {
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    mocks.getRepoConfig.mockRejectedValue(new Error("no config"));
+    mocks.archiveWorkspace.mockRejectedValue(
+      'this is the lead workspace of factory "Ship", which is active; complete or archive the factory first',
+    );
+    useAppStore.setState({
+      repositories: [repo],
+      workspaces: [makeWorkspace("lead", { name: "ship-lead" })],
+      sidebarGroupBy: "project",
+      sidebarRepoFilter: "all",
+      sidebarShowArchived: false,
+      repoCollapsed: {},
+      factoryExpanded: {},
+      factories: [],
+      tasksByFactory: {},
+      sessionsByWorkspace: {},
+      selectedWorkspaceId: null,
+      toasts: [],
+    });
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("tells the owner why, and puts the row back", async () => {
+    await act(async () => {
+      root.render(<Sidebar />);
+    });
+    const row = [...container.querySelectorAll<HTMLElement>('[class*="wsName"]')].find(
+      (el) => el.textContent === "ship-lead",
+    )!;
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    });
+    const archive = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => el.textContent === "archive_workspace",
+    )!;
+    await act(async () => {
+      archive.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mocks.archiveWorkspace).toHaveBeenCalledWith("lead");
+    const messages = useAppStore.getState().toasts.map((t) => t.message);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("archive_workspace_failed");
+    expect(messages[0]).toContain('factory \\"Ship\\"');
+    expect(useAppStore.getState().workspaces.find((w) => w.id === "lead")?.status).toBe("Active");
+  });
+});

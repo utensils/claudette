@@ -1,0 +1,136 @@
+.figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.plot {
+  position: relative;
+  height: 180px;
+  border-bottom: 1px solid var(--data-track);
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Neutral swatches built from the data tokens, like the heatmap steps.
+   Never --data-highlight / --accent-primary: series aren't highlights. */
+.series0 { fill: var(--data-base); background: var(--data-base); }
+.series1 {
+  fill: color-mix(in srgb, var(--data-base) 55%, var(--text-primary));
+  background: color-mix(in srgb, var(--data-base) 55%, var(--text-primary));
+}
+.series2 {
+  fill: color-mix(in srgb, var(--data-base) 60%, var(--data-track));
+  background: color-mix(in srgb, var(--data-base) 60%, var(--data-track));
+}
+.series3 { fill: var(--text-faint); background: var(--text-faint); }
+.series4 {
+  fill: color-mix(in srgb, var(--data-base) 30%, var(--data-track));
+  background: color-mix(in srgb, var(--data-base) 30%, var(--data-track));
+}
+
+.dimmed { opacity: 0.35; }
+
+/* A day with data that totals zero: a stub on the baseline, set apart from
+   an empty day. Muted, not a series swatch, since it is no series' value. */
+.zeroMark { fill: var(--text-muted); }
+
+.markerLine,
+.averageLine {
+  stroke: var(--text-muted);
+  stroke-width: 1px;
+  stroke-dasharray: 4 3;
+  fill: none;
+}
+
+.hit {
+  fill: transparent;
+  cursor: pointer;
+  outline: none;
+}
+
+/* Translucent over the bars: --hover-bg is opaque in some themes. */
+.hit:hover,
+.hit:focus-visible {
+  fill: var(--text-primary);
+  fill-opacity: 0.08;
+}
+
+.hit:focus-visible {
+  stroke: var(--focus-ring);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.markerLabel,
+.averageLabel {
+  position: absolute;
+  font-family: var(--font-sans);
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  color: var(--text-muted);
+  background: var(--app-bg);
+  padding: 0 var(--space-1);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.markerLabel {
+  top: 0;
+  left: var(--x);
+  margin-left: var(--space-1);
+}
+
+.averageLabel {
+  right: 0;
+  top: var(--y);
+  transform: translateY(-100%);
+}
+
+.axis {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  color: var(--text-muted);
+}
+
+.legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.legendTotal {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}

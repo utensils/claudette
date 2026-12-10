@@ -1,0 +1,95 @@
+{
+  "title": "Boucle de revue",
+  "section": {
+    "title": "Boucle de revue"
+  },
+  "switch": {
+    "label": "Utiliser une boucle de revue",
+    "on_hint": "Les relecteurs travaillent en parallèle, leurs constats sont fusionnés et les corrections sont relues, dans la limite des tours ci-dessous.",
+    "off_hint": "Désactivée : un tour de revue et un tour de correction, comme avant les boucles de revue."
+  },
+  "described_as": "Décrit comme : {{text}}",
+  "loop": {
+    "title": "Boucle"
+  },
+  "fix": {
+    "label": "Corriger avec",
+    "same_session": "La session qui implémente",
+    "fresh": "Une nouvelle exécution « Traiter les constats »",
+    "hint": "Qui traite les constats fusionnés de chaque tour."
+  },
+  "rounds": {
+    "label": "Tours sans demander",
+    "fewer": "Moins de tours",
+    "more": "Plus de tours"
+  },
+  "then": {
+    "label": "Ensuite",
+    "ask": "Me demander à chaque tour",
+    "stop": "S'arrêter et demander une fois",
+    "continue": "Accepter et continuer"
+  },
+  "blocking": {
+    "label": "Un tour est nécessaire pour",
+    "p0p1": "P0 et P1",
+    "any": "Tout constat",
+    "none": "Aucune priorité"
+  },
+  "rereview": {
+    "label": "Les tours suivants relisent",
+    "delta": "Seulement les corrections",
+    "full": "Toute la branche"
+  },
+  "stop": {
+    "label": "S'arrêter tôt et demander quand",
+    "fix_outgrows_change": "les corrections dépassent le changement",
+    "findings_on_fix_code": "la plupart des constats portent sur du code de correction",
+    "preexisting_p0": "un P0 existait avant le changement"
+  },
+  "scope": {
+    "label": "S'applique à",
+    "every_task": "Chaque tâche",
+    "risky_only": "Tâches à risque seulement",
+    "hint": "Les tâches courantes peuvent garder un seul tour de revue."
+  },
+  "unknown_value": "Conservé tel quel : {{values}}.",
+  "describe": {
+    "title": "Décrire",
+    "label": "Décrivez la revue avec vos propres mots",
+    "placeholder": "Après l'implémentation, faire relire par Codex et Claude. Boucler 3 fois sans demander, puis me demander.",
+    "read": "Lire",
+    "reading": "Lecture en cours",
+    "hint": "Claudette transforme ce texte en étapes ci-dessous. Rien ne change tant que vous n'enregistrez pas.",
+    "read_as": "Compris comme",
+    "added": "Ajouté d'après les règles de revue de votre projet",
+    "apply": "Appliquer",
+    "applied": "Appliqué au brouillon. Enregistrez la recette pour le conserver.",
+    "no_patch": "Rien n'a été appliqué. Corrigez ce qui est signalé et relisez.",
+    "error": "Lecture impossible : {{message}}"
+  },
+  "copy": {
+    "label": "Copier au format .claudette.json",
+    "hint": "Validez-le et chaque usine du projet démarre avec cette revue.",
+    "done": "Bloc de revue copié.",
+    "failed": "Copie impossible : {{message}}"
+  },
+  "issue": {
+    "review_loop_on_non_review_role": "Le rôle {{role}} a une boucle de revue mais n'est pas un rôle de revue.",
+    "auto_rounds_out_of_range": "Rôle {{role}} : les tours sans demander doivent être compris entre 1 et {{max}} (reçu {{value}}).",
+    "empty_blocking": "Rôle {{role}} : choisissez au moins une priorité qui rend un tour nécessaire.",
+    "unknown_loop_value": "Rôle {{role}} : {{value}} n'est pas une valeur connue pour {{field}}.",
+    "reviewer_prompt_on_non_review_role": "Le rôle {{role}} donne un prompt propre à un relecteur mais n'est pas un rôle de revue.",
+    "prompt_on_fallback_or_merge_agent": "Rôle {{role}} : seuls les relecteurs peuvent avoir leur propre prompt ; les agents de secours et de fusion utilisent les prompts du rôle.",
+    "unknown_reviewer_builtin": "Rôle {{role}}, relecteur {{n}} : brief intégré inconnu {{name}}.",
+    "unknown_reviewer_skill": "Rôle {{role}}, relecteur {{n}} : ce projet n'a pas de skill nommé {{name}}.",
+    "unknown_reviewer_command": "Rôle {{role}}, relecteur {{n}} : ce projet n'a pas de commande nommée {{name}}.",
+    "unknown_key": "Clé inconnue {{key}} dans {{path}} ; elle a été ignorée.",
+    "review_overrides_recipe": "Les réglages de revue du dépôt remplacent ces parties du rôle de revue de la recette : {{fields}}.",
+    "fix_without_loop": "« Corriger avec » ne s'applique qu'à une boucle de revue. Activez la boucle pour l'utiliser.",
+    "unknown_agent_name": "{{name}} n'est pas un agent connu de Claudette.",
+    "command_without_agent": "{{name}} est une commande, mais aucun agent n'a été nommé pour l'exécuter.",
+    "nothing_understood": "Rien ici ne décrit une revue. Nommez les agents et le nombre de tours.",
+    "command_prompt_not_native": "Rôle {{role}}, relecteur {{n}} exécute /{{name}}, mais son agent ne peut pas exécuter de commandes slash. Il reçoit le texte de la commande si /{{name}} est un fichier de commande, sinon les consignes de relecture avec /{{name}} comme axe.",
+    "command_prompt_not_native_merge": "Rôle {{role}} : la fusion exécute /{{name}}, mais son agent ne peut pas exécuter de commandes slash. Elle reçoit le texte de la commande si /{{name}} est un fichier de commande, sinon les consignes de fusion avec /{{name}} comme axe."
+  }
+}

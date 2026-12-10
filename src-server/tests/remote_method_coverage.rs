@@ -10,7 +10,7 @@
 //! run; they are read from here so CI still catches a missing row.
 
 use claudette::model::capabilities::{AREAS, CAPABILITIES, HostKind, mobile_methods};
-use claudette::remote_access::methods::required_role;
+use claudette::remote_access::methods::{LOCAL_CLI_ONLY_METHODS, required_role};
 
 /// The string-literal arms of the `match` that starts after `start` and
 /// ends at `end`. Only arms at the first arm's indentation count, so nested
@@ -55,8 +55,18 @@ fn assert_all_listed(surface: &str, methods: &[String], canary: &str, at_least: 
         "{surface}: scanner found only {} arms",
         methods.len()
     );
+    // Local-CLI-only methods (documents, D14) must have no row at all.
+    let leaked: Vec<&String> = methods
+        .iter()
+        .filter(|m| LOCAL_CLI_ONLY_METHODS.contains(&m.as_str()) && required_role(m).is_some())
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "{surface}: local-CLI-only methods have a remote role: {leaked:?}"
+    );
     let missing: Vec<&String> = methods
         .iter()
+        .filter(|m| !LOCAL_CLI_ONLY_METHODS.contains(&m.as_str()))
         .filter(|m| required_role(m).is_none())
         .collect();
     assert!(
@@ -91,7 +101,7 @@ fn every_desktop_ipc_method_has_a_role() {
     // The router's arms: what the desktop host falls through to.
     let arms = match_arms(
         source,
-        "pub(crate) async fn dispatch_method(",
+        "async fn dispatch_method(",
         "other => Err(format!(\"Unknown method",
     );
     assert_all_listed(
@@ -116,6 +126,137 @@ fn every_desktop_ipc_method_has_a_role() {
         "child_run.poll",
         40,
     );
+}
+
+/// The string entries of `const {name}: &[&str] = &[ ... ];` in `source`,
+/// whether the list spans lines or sits on one.
+fn const_str_list(source: &str, name: &str) -> Vec<String> {
+    let decl = format!("const {name}: &[&str] = &[");
+    let from = source
+        .find(&decl)
+        .unwrap_or_else(|| panic!("{decl} not found"))
+        + decl.len();
+    let body = &source[from..];
+    let body = &body[..body.find("];").expect("list end")];
+    body.split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect()
+}
+
+/// The desktop host answers factory methods before its own `match` and
+/// before `ipc::dispatch_method`'s (`factory::ipc::dispatch`), from lists
+/// the scans above never read. Each needs a row, and a scope rule, or it
+/// is refused for everyone.
+#[test]
+fn every_desktop_factory_method_has_a_role_and_a_scope() {
+    let factory = const_str_list(
+        include_str!("../../src-tauri/src/commands/factory/ipc.rs"),
+        "METHODS",
+    );
+    assert_all_listed(
+        "src-tauri factory/ipc.rs METHODS",
+        &factory,
+        "factory_create",
+        40,
+    );
+    let start = const_str_list(
+        include_str!("../../src-tauri/src/commands/factory/start.rs"),
+        "IPC_METHODS",
+    );
+    assert_all_listed(
+        "src-tauri factory/start.rs",
+        &start,
+        "factory_validate_setup",
+        2,
+    );
+    let proposals = const_str_list(
+        include_str!("../../src-tauri/src/commands/factory/proposals.rs"),
+        "IPC_METHODS",
+    );
+    assert_all_listed(
+        "src-tauri factory/proposals.rs",
+        &proposals,
+        "factory_proposal_dismiss",
+        4,
+    );
+    // Every factory method's role, pinned: these pure reads are Viewer,
+    // and every other factory method (writes, setup helpers, proposal
+    // actions, anything that can start or steer a factory agent) is Owner.
+    // Moving any one of them fails here.
+    const VIEWER_READS: &[&str] = &[
+        "factory_list",
+        "factory_get",
+        "factory_status",
+        "factory_runs",
+        "factory_roles",
+        "factory_events",
+        "factory_usage",
+        "factory_insights",
+        "factory_overview",
+        "factory_task_review_rounds",
+        "factory_get_overview",
+        "factory_task_story",
+        "factory_portfolio",
+        "factory_proposal_get",
+        "factory_proposal_list",
+    ];
+    let all: Vec<&String> = factory.iter().chain(&start).chain(&proposals).collect();
+    assert_eq!(
+        all.len(),
+        47,
+        "a factory method was added or removed: give it a role here"
+    );
+    for v in VIEWER_READS {
+        assert!(
+            all.iter().any(|m| m == v),
+            "{v} is no longer a factory method"
+        );
+    }
+    for m in &all {
+        let expected = if VIEWER_READS.contains(&m.as_str()) {
+            claudette::remote_access::Role::Viewer
+        } else {
+            claudette::remote_access::Role::Owner
+        };
+        assert_eq!(required_role(m), Some(expected), "{m}");
+    }
+    for m in factory.iter().chain(&start).chain(&proposals) {
+        assert_eq!(
+            claudette::remote_access::scope::method_scope(m),
+            Some(claudette::remote_access::scope::MethodScope::MachineOnly),
+            "{m}: factory data cannot be confined to a person grant"
+        );
+    }
+}
+
+#[test]
+fn the_list_scanner_reads_one_line_and_many() {
+    let src =
+        "pub(crate) const A: &[&str] = &[\"x\", \"y\"];\nconst B: &[&str] = &[\n    \"z\",\n];\n";
+    assert_eq!(const_str_list(src, "A"), ["x", "y"]);
+    assert_eq!(const_str_list(src, "B"), ["z"]);
+}
+
+/// The local-CLI-only list is exactly the desktop's `doc.*` IPC methods,
+/// so a new document method cannot slip past the coverage check above
+/// without either a row or a place on that list.
+#[test]
+fn local_cli_only_methods_are_the_desktop_document_methods() {
+    let ipc = const_str_list(include_str!("../../src-tauri/src/ipc.rs"), "METHODS");
+    let mut docs: Vec<&str> = ipc
+        .iter()
+        .map(String::as_str)
+        .filter(|m| m.starts_with("doc."))
+        .collect();
+    docs.sort_unstable();
+    let mut listed = LOCAL_CLI_ONLY_METHODS.to_vec();
+    listed.sort_unstable();
+    assert_eq!(docs, listed);
+    // And the desktop refuses them for paired callers on its own too.
+    let gate = include_str!("../../src-tauri/src/ipc_documents.rs");
+    assert!(gate.contains("caller == Caller::PairedRemote && is_document_method(method)"));
 }
 
 #[test]

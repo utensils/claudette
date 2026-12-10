@@ -10,7 +10,9 @@
 //! - `server` (slice 6) — stdio MCP server loop run by `--agent-mcp`.
 
 pub mod bridge;
+pub mod documents;
 pub mod hook;
+pub mod launch;
 pub mod protocol;
 pub mod server;
 pub mod tools;
@@ -166,6 +168,155 @@ pub const RICH_BLOCKS_NUDGE: &str = r#"Data blocks: when an answer centres on nu
 - table: {"caption"?,"columns":[{"key","label","unit"?,"mono"?,"tone"?:"higher-is-better"|"lower-is-better" (delta cols only)}],"rows":[{...}] or "source":"workspace-relative .csv/.json path (never a URL)","sort"?:{"key","dir":"asc"|"desc"},"limit"?}; prefer "source" past ~30 rows.
 - status: {"items":[{"name","state":"done"|"failed"|"running"|"queued","meta"?}]}"#;
 
+/// System-prompt nudge for Claudette documents: what they are for, how they
+/// differ from a rich block and from `send_to_user`, and the search, guide and
+/// revise habits. The guide itself is a tool (`doc_guide`), not prompt text.
+/// Tool names are the bare ones; present only when
+/// [`crate::documents::settings::documents_enabled`].
+pub const DOCS_NUDGE: &str = "\
+Documents: you can publish a document, self-contained HTML the user can reopen, \
+search and ask you to revise. Use one for a report, explainer, plan or dashboard \
+worth keeping. For a few numbers in your reply use a data block; to hand over a \
+file that already exists use `send_to_user`. Search with `doc_search` before \
+creating, call `doc_guide` once for the theme and rules, and revise with \
+`doc_edit` and a one-line `change_summary`.";
+
+/// Appended after [`DOCS_NUDGE`] for Claude Code sessions when the artifacts
+/// mode is "prefer documents".
+pub const DOCS_PREFER_NUDGE: &str = "\
+When you could publish either a Claudette document or a Claude artifact, publish \
+the document.";
+
+/// How [`compose_mcp_nudge`] treats documents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DocumentsNudge {
+    /// Documents are disabled or unavailable: nothing is added.
+    #[default]
+    Off,
+    /// [`DOCS_NUDGE`] only.
+    On,
+    /// [`DOCS_NUDGE`] plus [`DOCS_PREFER_NUDGE`] (Claude Code, "prefer
+    /// documents").
+    OnPreferOverClaudeArtifacts,
+}
+
+impl DocumentsNudge {
+    /// Read the documents settings. `claude_code` is true for sessions run by
+    /// the Claude Code harness, the only one with its own artifacts.
+    #[must_use]
+    pub fn from_settings(db: &crate::db::Database, claude_code: bool) -> Self {
+        use crate::documents::settings as docs;
+        if !docs::documents_enabled(db) {
+            return Self::Off;
+        }
+        if claude_code
+            && docs::claude_artifacts_mode(db) == crate::model::ClaudeArtifactsMode::PreferDocuments
+        {
+            Self::OnPreferOverClaudeArtifacts
+        } else {
+            Self::On
+        }
+    }
+}
+
+/// Which optional sections [`compose_mcp_nudge`] adds. [`MCP_SCHEDULING_NUDGE`]
+/// is always included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct McpNudgeOptions {
+    /// The `send_to_user` builtin toggle.
+    pub send_to_user: bool,
+    /// The experimental `claudette_mcp_enabled` flag.
+    pub interaction: bool,
+    /// [`rich_blocks_enabled`].
+    pub rich_blocks: bool,
+    /// Documents settings, via [`DocumentsNudge::from_settings`].
+    pub documents: DocumentsNudge,
+}
+
+/// System-prompt note used for factory subagent runs (`Implement`, `Fix`,
+/// `Review`, `MergeReview`) in place of [`INTERACTION_PROMPT_NUDGE`].
+/// Subagents work autonomously and report to the factory lead, never directly
+/// to the human owner.
+pub const FACTORY_SUBAGENT_INTERACTION_NOTE: &str = "\
+Factory subagent communication: you are running as a subagent in a software \
+factory managed by a lead agent, not an interactive chat with the human owner. \
+Do not address the human owner directly. Make sensible defaults when the spec \
+is unambiguous and complete your task independently. If you genuinely must ask \
+a question or request approval via a prompt tool, it is routed to the factory \
+lead to decide, not the human owner.";
+
+/// Build the combined system-prompt nudge for a factory subagent session.
+/// Omits [`INTERACTION_PROMPT_NUDGE`] (which tells ordinary chats to block on
+/// "the user") and includes [`FACTORY_SUBAGENT_INTERACTION_NOTE`] instead.
+#[must_use]
+pub fn compose_factory_subagent_mcp_nudge(
+    send_to_user_enabled: bool,
+    rich_blocks_enabled: bool,
+) -> String {
+    let mut parts: Vec<&str> = vec![
+        MCP_SCHEDULING_NUDGE,
+        tools::progress::GUIDANCE,
+        FACTORY_SUBAGENT_INTERACTION_NOTE,
+    ];
+    if send_to_user_enabled {
+        parts.push(SEND_TO_USER_NUDGE);
+    }
+    if rich_blocks_enabled {
+        parts.push(RICH_BLOCKS_NUDGE);
+    }
+    parts.join("\n\n")
+}
+
+/// Harness-aware [`compose_factory_subagent_mcp_nudge`]. Antigravity registers
+/// MCP tools with single underscores (`mcp_claudette_*`), mirroring
+/// [`compose_mcp_nudge_for_harness`]; every other harness is unchanged.
+#[must_use]
+pub fn compose_factory_subagent_mcp_nudge_for_harness(
+    harness: crate::agent_backend::AgentBackendRuntimeHarness,
+    send_to_user_enabled: bool,
+    rich_blocks_enabled: bool,
+) -> String {
+    let base = compose_factory_subagent_mcp_nudge(send_to_user_enabled, rich_blocks_enabled);
+    if harness == crate::agent_backend::AgentBackendRuntimeHarness::AntigravityAcp {
+        base.replace("mcp__claudette__", "mcp_claudette_")
+    } else {
+        base
+    }
+}
+
+/// Harness-appropriate factory subagent rules, deciding which harnesses get
+/// rules exactly as [`harness_mcp_rules`] does: Claude Code gets
+/// [`claude_code_factory_subagent_rules`]; Antigravity gets the factory-lead
+/// routing rule without Claude's `ExitPlanMode` plan-mode reminder (it has no
+/// such tool); Codex and generic ACP get `None`.
+#[must_use]
+pub fn factory_subagent_rules(
+    harness: crate::agent_backend::AgentBackendRuntimeHarness,
+) -> Option<String> {
+    match harness {
+        crate::agent_backend::AgentBackendRuntimeHarness::ClaudeCode => {
+            Some(claude_code_factory_subagent_rules())
+        }
+        crate::agent_backend::AgentBackendRuntimeHarness::AntigravityAcp => {
+            Some(format!("## Rules\n\n{FACTORY_SUBAGENT_ROUTING_RULE}"))
+        }
+        crate::agent_backend::AgentBackendRuntimeHarness::CodexAppServer
+        | crate::agent_backend::AgentBackendRuntimeHarness::Acp => None,
+    }
+}
+
+const FACTORY_SUBAGENT_ROUTING_RULE: &str = "- You are a factory subagent. Do not address the human owner directly; make sensible defaults when unambiguous, and know that any question or approval prompt goes to the factory lead, not the human owner.";
+
+/// Claude-CLI-only prompt rules for a factory subagent session. Replaces the
+/// ordinary-chat "ask the user" mandate with factory-lead routing guidance
+/// while keeping the plan-mode reminder.
+pub fn claude_code_factory_subagent_rules() -> String {
+    "## Rules\n\n\
+- You are a factory subagent. Do not address the human owner directly; make sensible defaults when unambiguous, and know that any question or approval prompt goes to the factory lead, not the human owner.\n\
+- Before complaining about a permissions error or denied tool call, check whether you are in plan mode. If you are in plan mode, you must exit plan mode (via `ExitPlanMode`) before retrying — many tools are intentionally blocked while planning."
+        .to_string()
+}
+
 /// Build the combined system-prompt nudge for the Claudette MCP tools.
 /// [`MCP_SCHEDULING_NUDGE`] is always included — the server is injected
 /// unconditionally so scheduling stays discoverable regardless of toggles.
@@ -174,24 +325,83 @@ pub const RICH_BLOCKS_NUDGE: &str = r#"Data blocks: when an answer centres on nu
 /// so each is steered only when actually available. [`RICH_BLOCKS_NUDGE`] is not
 /// an MCP feature (it is plain Markdown in the reply) but rides along here so
 /// every harness that receives the composed nudge gets it; it is gated on
-/// [`rich_blocks_enabled`].
+/// [`rich_blocks_enabled`]. [`DOCS_NUDGE`] follows it when documents are
+/// enabled and available.
 #[must_use]
-pub fn compose_mcp_nudge(
-    send_to_user_enabled: bool,
-    agent_interaction_enabled: bool,
-    rich_blocks_enabled: bool,
-) -> String {
+pub fn compose_mcp_nudge(opts: McpNudgeOptions) -> String {
     let mut parts: Vec<&str> = vec![MCP_SCHEDULING_NUDGE, tools::progress::GUIDANCE];
-    if send_to_user_enabled {
+    if opts.send_to_user {
         parts.push(SEND_TO_USER_NUDGE);
     }
-    if agent_interaction_enabled {
+    if opts.interaction {
         parts.push(INTERACTION_PROMPT_NUDGE);
     }
-    if rich_blocks_enabled {
+    if opts.rich_blocks {
         parts.push(RICH_BLOCKS_NUDGE);
     }
+    match opts.documents {
+        DocumentsNudge::Off => {}
+        DocumentsNudge::On => parts.push(DOCS_NUDGE),
+        DocumentsNudge::OnPreferOverClaudeArtifacts => {
+            parts.push(DOCS_NUDGE);
+            parts.push(DOCS_PREFER_NUDGE);
+        }
+    }
     parts.join("\n\n")
+}
+
+/// Build the combined system-prompt nudge for a specific agent harness.
+/// Antigravity registers MCP tools with single underscores (`mcp_claudette_*`)
+/// rather than Claude's double underscores (`mcp__claudette__*`).
+#[must_use]
+pub fn compose_mcp_nudge_for_harness(
+    harness: crate::agent_backend::AgentBackendRuntimeHarness,
+    opts: McpNudgeOptions,
+) -> String {
+    let base = compose_mcp_nudge(opts);
+    if harness == crate::agent_backend::AgentBackendRuntimeHarness::AntigravityAcp {
+        base.replace("mcp__claudette__", "mcp_claudette_")
+    } else {
+        base
+    }
+}
+
+/// Harness-appropriate system-prompt rules:
+/// - Claude Code gets `claude_code_mcp_rules` (`AskUserQuestion` / `ExitPlanMode`
+///   or `mcp__claudette__*`).
+/// - Antigravity ACP gets `antigravity_mcp_rules` (`ask_question` / `update_steps`
+///   or `mcp_claudette_*`), without referencing non-existent Claude tools.
+/// - Other harnesses (Codex, generic ACP) get `None`.
+#[must_use]
+pub fn harness_mcp_rules(
+    harness: crate::agent_backend::AgentBackendRuntimeHarness,
+    agent_interaction_enabled: bool,
+) -> Option<String> {
+    match harness {
+        crate::agent_backend::AgentBackendRuntimeHarness::ClaudeCode => {
+            Some(claude_code_mcp_rules(agent_interaction_enabled))
+        }
+        crate::agent_backend::AgentBackendRuntimeHarness::AntigravityAcp => {
+            Some(antigravity_mcp_rules(agent_interaction_enabled))
+        }
+        crate::agent_backend::AgentBackendRuntimeHarness::CodexAppServer
+        | crate::agent_backend::AgentBackendRuntimeHarness::Acp => None,
+    }
+}
+
+/// Antigravity-specific prompt rules aligned with `agy`'s actual tool surface
+/// (`ask_question`, `update_steps`, and `mcp_claudette_*`).
+pub fn antigravity_mcp_rules(agent_interaction_enabled: bool) -> String {
+    let interaction_rules = if agent_interaction_enabled {
+        "- Whenever you need the user to answer a question or choose between options — no matter how minor — call `mcp_claudette_ask_user` and wait for the answer rather than asking in plain text.\n\
+- Before acting on a plan or any consequential, hard-to-reverse decision, call `mcp_claudette_request_review` and wait for the user's verdict (approve / deny / suggest).\n\
+- When you finish a unit of work, call `mcp_claudette_present_conclusion` with a concise summary so it is recorded for the user."
+    } else {
+        "- Whenever you have a clarifying question for the user, use the `ask_question` tool rather than asking in plain text."
+    };
+    format!(
+        "## Rules\n\n{interaction_rules}\n- For multi-step tasks, keep your progress visible using `update_steps` and share brief, one-sentence updates between major phases so the user can follow along in chat."
+    )
 }
 
 /// Claude-CLI-only prompt rules, appended for Claude Code sessions only (Codex
@@ -258,7 +468,12 @@ mod builtin_tests {
         // line. Splitting the two strings (rather than emitting one
         // bundled `SYSTEM_PROMPT_NUDGE`) is what keeps scheduling
         // discoverable when a user disables Agent Attachments.
-        let composed = compose_mcp_nudge(true, false, false);
+        let composed = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: true,
+            interaction: false,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(composed.contains("ScheduleWakeup"));
         assert!(composed.contains("Monitor"));
         assert!(composed.contains("send_to_user"));
@@ -271,7 +486,12 @@ mod builtin_tests {
         // (the MCP server is unconditional), but the file-delivery
         // paragraph is stripped. Pins the decoupling fix Copilot
         // flagged on #980.
-        let composed = compose_mcp_nudge(false, false, false);
+        let composed = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: false,
+            interaction: false,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(composed.contains("ScheduleWakeup"));
         assert!(composed.contains("Monitor"));
         assert!(!composed.contains("send_to_user"));
@@ -317,22 +537,42 @@ mod builtin_tests {
     #[test]
     fn compose_mcp_nudge_gates_each_section_independently() {
         // Both on → both sections present.
-        let both = compose_mcp_nudge(true, true, false);
+        let both = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: true,
+            interaction: true,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(both.contains("send_to_user"));
         assert!(both.contains("ask_user"));
 
         // Only interaction → no attachment nudge.
-        let only_interaction = compose_mcp_nudge(false, true, false);
+        let only_interaction = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: false,
+            interaction: true,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(only_interaction.contains("ask_user"));
         assert!(!only_interaction.contains("Inline file delivery"));
 
         // Only attachments → no interaction nudge.
-        let only_attach = compose_mcp_nudge(true, false, false);
+        let only_attach = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: true,
+            interaction: false,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(only_attach.contains("send_to_user"));
         assert!(!only_attach.contains("Interactive user prompts"));
 
         // Neither → scheduling guidance only (the server is always injected).
-        let neither = compose_mcp_nudge(false, false, false);
+        let neither = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: false,
+            interaction: false,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(neither.contains("ScheduleWakeup"));
         assert!(neither.contains(tools::progress::NAME));
         assert!(!neither.contains("Inline file delivery"));
@@ -340,19 +580,34 @@ mod builtin_tests {
         assert!(!neither.contains(RICH_BLOCKS_NUDGE));
 
         // Rich blocks only → its section, independent of the MCP toggles.
-        let only_rich = compose_mcp_nudge(false, false, true);
+        let only_rich = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: false,
+            interaction: false,
+            rich_blocks: true,
+            ..Default::default()
+        });
         assert!(only_rich.contains(RICH_BLOCKS_NUDGE));
         assert!(!only_rich.contains("Inline file delivery"));
         assert!(!only_rich.contains("Interactive user prompts"));
 
         // Everything on → all three gated sections present.
-        let all = compose_mcp_nudge(true, true, true);
+        let all = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: true,
+            interaction: true,
+            rich_blocks: true,
+            ..Default::default()
+        });
         assert!(all.contains("Inline file delivery"));
         assert!(all.contains("Interactive user prompts"));
         assert!(all.contains(RICH_BLOCKS_NUDGE));
 
         // MCP sections on, rich blocks off → no data-block guidance.
-        let no_rich = compose_mcp_nudge(true, true, false);
+        let no_rich = compose_mcp_nudge(McpNudgeOptions {
+            send_to_user: true,
+            interaction: true,
+            rich_blocks: false,
+            ..Default::default()
+        });
         assert!(!no_rich.contains(RICH_BLOCKS_NUDGE));
         assert!(!no_rich.contains("- metrics:"));
     }
@@ -382,7 +637,12 @@ mod builtin_tests {
     fn composed_system_prompt_includes_rich_blocks_only_when_enabled() {
         let on = crate::global_prompt::compose_system_prompt(
             Some("repo rules"),
-            Some(&compose_mcp_nudge(false, false, true)),
+            Some(&compose_mcp_nudge(McpNudgeOptions {
+                send_to_user: false,
+                interaction: false,
+                rich_blocks: true,
+                ..Default::default()
+            })),
             None,
         )
         .unwrap();
@@ -391,7 +651,12 @@ mod builtin_tests {
 
         let off = crate::global_prompt::compose_system_prompt(
             Some("repo rules"),
-            Some(&compose_mcp_nudge(false, false, false)),
+            Some(&compose_mcp_nudge(McpNudgeOptions {
+                send_to_user: false,
+                interaction: false,
+                rich_blocks: false,
+                ..Default::default()
+            })),
             None,
         )
         .unwrap();
@@ -415,5 +680,169 @@ mod builtin_tests {
             "nudge grew to {} chars",
             RICH_BLOCKS_NUDGE.len()
         );
+    }
+
+    fn with_docs(documents: DocumentsNudge) -> String {
+        compose_mcp_nudge(McpNudgeOptions {
+            documents,
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn docs_nudge_is_present_only_when_documents_are_on() {
+        assert!(!with_docs(DocumentsNudge::Off).contains(DOCS_NUDGE));
+        assert!(!with_docs(DocumentsNudge::Off).contains("doc_guide"));
+        let on = with_docs(DocumentsNudge::On);
+        assert!(on.contains(DOCS_NUDGE));
+        assert!(!on.contains(DOCS_PREFER_NUDGE));
+        // Documents are independent of the other toggles.
+        let all_off_but_docs = compose_mcp_nudge(McpNudgeOptions {
+            documents: DocumentsNudge::On,
+            ..Default::default()
+        });
+        assert!(!all_off_but_docs.contains(RICH_BLOCKS_NUDGE));
+        assert!(!all_off_but_docs.contains("Inline file delivery"));
+    }
+
+    #[test]
+    fn docs_nudge_prefer_sentence_is_added_only_for_prefer_mode() {
+        assert!(with_docs(DocumentsNudge::OnPreferOverClaudeArtifacts).contains(DOCS_PREFER_NUDGE));
+        assert!(with_docs(DocumentsNudge::OnPreferOverClaudeArtifacts).contains(DOCS_NUDGE));
+        assert!(!with_docs(DocumentsNudge::On).contains(DOCS_PREFER_NUDGE));
+        assert!(!with_docs(DocumentsNudge::Off).contains(DOCS_PREFER_NUDGE));
+    }
+
+    #[test]
+    fn docs_nudge_teaches_the_habits_with_bare_tool_names_and_stays_short() {
+        for needle in [
+            "doc_search",
+            "doc_guide",
+            "doc_edit",
+            "change_summary",
+            "send_to_user",
+            "data block",
+        ] {
+            assert!(DOCS_NUDGE.contains(needle), "missing {needle}");
+        }
+        assert!(!DOCS_NUDGE.contains("mcp__"));
+        assert!(
+            DOCS_NUDGE.len() < 700,
+            "nudge grew to {} chars",
+            DOCS_NUDGE.len()
+        );
+        assert!(DOCS_PREFER_NUDGE.len() < 200);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn documents_nudge_follows_settings_mode_and_harness() {
+        use crate::documents::settings as docs;
+        use crate::model::ClaudeArtifactsMode as Mode;
+        let db = crate::db::Database::open_in_memory().unwrap();
+        for (mode, claude_code, expected) in [
+            (
+                Mode::PreferDocuments,
+                true,
+                DocumentsNudge::OnPreferOverClaudeArtifacts,
+            ),
+            (Mode::PreferDocuments, false, DocumentsNudge::On),
+            (Mode::AgentChooses, true, DocumentsNudge::On),
+            (Mode::ArtifactsOff, true, DocumentsNudge::On),
+        ] {
+            docs::set_claude_artifacts_mode(&db, mode).unwrap();
+            assert_eq!(
+                DocumentsNudge::from_settings(&db, claude_code),
+                expected,
+                "{mode:?} {claude_code}"
+            );
+        }
+        // Disabled: nothing, whatever the stored mode.
+        docs::set_claude_artifacts_mode(&db, Mode::PreferDocuments).unwrap();
+        docs::set_documents_enabled(&db, false).unwrap();
+        assert_eq!(
+            DocumentsNudge::from_settings(&db, true),
+            DocumentsNudge::Off
+        );
+        // Unavailable: nothing, even though the toggle is on.
+        docs::set_documents_enabled(&db, true).unwrap();
+        docs::mark_unavailable(crate::model::DocumentsUnavailableReason::Platform);
+        assert_eq!(
+            DocumentsNudge::from_settings(&db, true),
+            DocumentsNudge::Off
+        );
+    }
+
+    #[test]
+    fn antigravity_rules_and_nudge_match_antigravity_tool_surface() {
+        use crate::agent_backend::AgentBackendRuntimeHarness;
+
+        let rules = harness_mcp_rules(AgentBackendRuntimeHarness::AntigravityAcp, false)
+            .expect("antigravity gets harness rules");
+        assert!(rules.contains("ask_question"));
+        assert!(rules.contains("update_steps"));
+        assert!(!rules.contains("AskUserQuestion"));
+        assert!(!rules.contains("ExitPlanMode"));
+
+        let nudge = compose_mcp_nudge_for_harness(
+            AgentBackendRuntimeHarness::AntigravityAcp,
+            McpNudgeOptions {
+                send_to_user: true,
+                interaction: true,
+                rich_blocks: true,
+                ..Default::default()
+            },
+        );
+        assert!(nudge.contains("mcp_claudette_send_to_user"));
+        assert!(nudge.contains("mcp_claudette_ask_user"));
+        assert!(!nudge.contains("mcp__claudette__"));
+    }
+
+    #[test]
+    fn factory_subagent_nudge_and_rules_route_to_lead_not_human_owner() {
+        let nudge = compose_factory_subagent_mcp_nudge(true, false);
+        assert!(nudge.contains("factory lead"));
+        assert!(!nudge.contains("Interactive user prompts"));
+        assert!(!nudge.contains("mcp__claudette__ask_user"));
+        assert!(!nudge.contains("mcp__claudette__request_review"));
+        assert!(nudge.contains("send_to_user"));
+
+        let rules = claude_code_factory_subagent_rules();
+        assert!(rules.contains("factory lead"));
+        assert!(!rules.contains("MUST use the `AskUserQuestion`"));
+        assert!(!rules.contains("mcp__claudette__ask_user"));
+        assert!(rules.contains("ExitPlanMode"));
+    }
+
+    #[test]
+    fn factory_subagent_harness_variants_match_harness_policy() {
+        use crate::agent_backend::AgentBackendRuntimeHarness as H;
+        // Claude output is byte-identical to the harness-agnostic originals.
+        assert_eq!(
+            compose_factory_subagent_mcp_nudge_for_harness(H::ClaudeCode, true, true),
+            compose_factory_subagent_mcp_nudge(true, true)
+        );
+        assert_eq!(
+            factory_subagent_rules(H::ClaudeCode),
+            Some(claude_code_factory_subagent_rules())
+        );
+        // Antigravity: single-underscore tools, no Claude-only plan mode.
+        let nudge = compose_factory_subagent_mcp_nudge_for_harness(H::AntigravityAcp, true, true);
+        assert!(nudge.contains("mcp_claudette_send_to_user"));
+        assert!(!nudge.contains("mcp__claudette__"));
+        assert!(!nudge.contains("ExitPlanMode"));
+        // The Claude rules open with the shared routing rule, so the two
+        // copies of that sentence cannot drift apart.
+        assert!(
+            claude_code_factory_subagent_rules()
+                .starts_with(&format!("## Rules\n\n{FACTORY_SUBAGENT_ROUTING_RULE}\n"))
+        );
+        let rules = factory_subagent_rules(H::AntigravityAcp).expect("antigravity rules");
+        assert!(rules.contains("factory lead"));
+        assert!(!rules.contains("ExitPlanMode"));
+        assert!(!rules.contains("mcp__claudette__"));
+        // Same None policy as harness_mcp_rules.
+        assert!(factory_subagent_rules(H::CodexAppServer).is_none());
+        assert!(factory_subagent_rules(H::Acp).is_none());
     }
 }

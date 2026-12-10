@@ -1,12 +1,16 @@
 // Prevents additional console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent_mcp_documents;
 mod agent_mcp_sink;
 mod app_info;
 mod boot_probation;
 mod claude_teammate_bridge;
 mod commands;
+mod doc_protocol;
+mod document_events;
 mod ipc;
+mod ipc_documents;
 mod mdns;
 mod missing_cli;
 mod mobile_rpc;
@@ -773,6 +777,8 @@ fn main() {
         });
     }
 
+    let builder = doc_protocol::register(builder, db_path.clone());
+
     let builder = builder
         .setup(move |app| {
             let boot_state = std::sync::Arc::clone(
@@ -781,6 +787,7 @@ fn main() {
             boot_probation::show_pending_report(app.handle(), &data_dir);
             boot_probation::start_monitor(app.handle().clone(), boot_state, data_dir.clone());
             commands::chat::child_runs::reconcile_on_start(app.handle());
+            doc_protocol::init_availability(app.handle());
 
             // Start mDNS browser to discover nearby claudette-server instances.
             if let Err(e) = mdns::start_mdns_browser(app.handle()) {
@@ -991,6 +998,7 @@ fn main() {
             // wakeups/routines on boot and dispatches overdue rows through
             // the same chat-send path as user-entered prompts.
             commands::scheduling::start_scheduler(app.handle().clone());
+            commands::factory::supervisor::start(app.handle());
 
             // Build the env-provider fs watcher now that the AppHandle
             // exists. On a change: invalidate the matching cache entry
@@ -1063,6 +1071,11 @@ fn main() {
                     );
                 }
             });
+
+            commands::documents::spawn_startup_sweep(
+                app.state::<state::AppState>().db_path.clone(),
+                std::sync::Arc::clone(&app.state::<state::AppState>().boot_probation),
+            );
 
             // Start the local IPC server the `claudette` CLI talks to.
             // Spawned async on the Tauri runtime; the resulting
@@ -1195,6 +1208,11 @@ fn main() {
             commands::session_dirs::add_session_additional_dir,
             commands::session_dirs::remove_session_additional_dir,
             commands::session_dirs::clear_session_additional_dirs,
+            // Documents settings
+            commands::documents_settings::documents_settings_get,
+            commands::documents_settings::documents_set_enabled,
+            commands::documents_settings::documents_set_cdn_allowlist,
+            commands::documents_settings::documents_set_claude_artifacts_mode,
             // Pinned prompts
             commands::pinned_prompts::get_pinned_prompts,
             commands::pinned_prompts::list_pinned_prompts_in_scope,
@@ -1271,7 +1289,9 @@ fn main() {
             commands::metrics::get_dashboard_metrics,
             commands::metrics::get_workspace_metrics_batch,
             commands::metrics::get_analytics_metrics,
+            commands::metrics::get_usage_breakdown,
             commands::metrics::get_workspace_usage_totals,
+            commands::metrics::get_metric_detail,
             // Diff
             commands::diff::load_diff_files,
             commands::diff::compute_workspace_merge_base,
@@ -1303,6 +1323,55 @@ fn main() {
             commands::scheduling::pause_scheduled_routine,
             commands::scheduling::resume_scheduled_routine,
             commands::scheduling::list_scheduled_task_runs,
+            commands::factory::list_factories,
+            commands::factory::get_factory,
+            commands::factory::list_factory_tasks,
+            commands::factory::list_factory_runs,
+            commands::factory::list_factory_events,
+            commands::factory::manage::create_factory,
+            commands::factory::manage::get_recipe_for_new_factory,
+            commands::factory::manage::validate_factory_recipe,
+            commands::factory::manage::get_factory_status,
+            commands::factory::manage::get_factory_for_workspace,
+            commands::factory::manage::update_factory_settings,
+            commands::factory::manage::pause_factory,
+            commands::factory::manage::resume_factory,
+            commands::factory::manage::complete_factory,
+            commands::factory::manage::archive_factory,
+            commands::factory::manage::create_factory_task,
+            commands::factory::manage::update_factory_task,
+            commands::factory::manage::reorder_factory_backlog,
+            commands::factory::manage::complete_factory_owner_action,
+            commands::factory::manage::list_factory_events_page,
+            commands::factory::manage::get_factory_usage,
+            commands::factory::manage::link_factory_pr,
+            commands::factory::insights::get_factory_insights,
+            commands::factory::insights::get_factories_overview,
+            commands::factory::insights::get_factory_overview,
+            commands::factory::insights::get_factory_task_story,
+            commands::factory::insights::get_factories_portfolio,
+            commands::factory::insights::request_factory_task_changes,
+            commands::factory::review_loop::get_factory_task_review_rounds,
+            commands::factory::review_loop::answer_factory_review_loop,
+            commands::factory::review_loop::set_factory_task_review_loop,
+            commands::factory::recipes::get_default_factory_recipe,
+            commands::factory::recipes::list_factory_builtin_briefs,
+            commands::factory::recipes::list_factory_recipe_templates,
+            commands::factory::recipes::save_factory_recipe_template,
+            commands::factory::recipes::delete_factory_recipe_template,
+            commands::factory::recipes::preview_factory_prompt,
+            commands::factory::recipes::check_factory_recipe_prompts,
+            commands::factory::stall::factory_run_nudge,
+            commands::factory::stall::factory_run_stop,
+            commands::factory::stall::factory_run_resume,
+            commands::factory::recipes::factory_describe_review_loop,
+            commands::factory::recipes::list_factory_builtin_recipe_templates,
+            commands::factory::start::validate_factory_setup,
+            commands::factory::start::factory_setup_estimate,
+            commands::factory::proposals::get_factory_proposal,
+            commands::factory::proposals::list_factory_proposals,
+            commands::factory::proposals::dismiss_factory_proposal,
+            commands::factory::proposals::clear_factory_proposal_refusal,
             commands::scheduling::list_scheduled_calendar,
             // PTY
             pty::spawn_pty,
@@ -1511,11 +1580,28 @@ fn main() {
             commands::share::set_local_server_device_role,
             commands::share::revoke_local_server_device,
             commands::share::set_local_server_pairing_role,
+            doc_protocol::documents_availability,
+            commands::documents::documents_search,
+            commands::documents::documents_count,
+            commands::documents::documents_facets,
+            commands::documents::documents_get,
+            commands::documents::documents_get_version,
+            commands::documents::documents_versions,
+            commands::documents::documents_diff,
+            commands::documents::documents_restore,
+            commands::documents::documents_set_pinned,
+            commands::documents::documents_set_archived,
+            commands::documents::documents_update_meta,
+            commands::documents::documents_export_file_name,
+            commands::documents::documents_export_html,
+            commands::documents::documents_open_in_browser,
             // Debug (dev builds only — cfg-gated in commands/debug.rs)
             #[cfg(debug_assertions)]
             commands::debug::debug_eval_js,
             #[cfg(debug_assertions)]
             commands::debug::debug_eval_result,
+            #[cfg(debug_assertions)]
+            doc_protocol::debug_put_document,
         ]);
 
     builder

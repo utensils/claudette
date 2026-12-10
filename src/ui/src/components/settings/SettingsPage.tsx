@@ -58,8 +58,14 @@ const StorageSettings = lazy(() =>
 const GitSettings = lazy(() =>
   import("./sections/GitSettings").then((m) => ({ default: m.GitSettings })),
 );
+const FactoriesSettings = lazy(() =>
+  import("./sections/FactoriesSettings").then((m) => ({ default: m.FactoriesSettings })),
+);
 const RepoSettings = lazy(() =>
   import("./sections/RepoSettings").then((m) => ({ default: m.RepoSettings })),
+);
+const DocumentsSettings = lazy(() =>
+  import("./sections/DocumentsSettings").then((m) => ({ default: m.DocumentsSettings })),
 );
 const ExperimentalSettings = lazy(() =>
   import("./sections/ExperimentalSettings").then((m) => ({ default: m.ExperimentalSettings })),
@@ -127,6 +133,7 @@ function SectionContent({
   if (section === "diagnostics") return <DiagnosticsSettings />;
   if (section === "storage") return <StorageSettings />;
   if (section === "git") return <GitSettings />;
+  if (section === "factories") return <FactoriesSettings />;
   if (section === "keyboard") return <KeyboardSettings />;
   if (section === "cli") return <CliSettings />;
   if (section === "relay") return <RelaySettings />;
@@ -137,6 +144,7 @@ function SectionContent({
   if (section === "plugins") return <PluginsSettings />;
   if (section === "claude-code-plugins") return <ClaudeCodePluginsSettings />;
   if (section === "community") return <CommunitySettings />;
+  if (section === "documents") return <DocumentsSettings />;
   if (section === "experimental") return <ExperimentalSettings />;
   if (section.startsWith("repo:"))
     return <RepoSettings repoId={section.slice(5)} />;

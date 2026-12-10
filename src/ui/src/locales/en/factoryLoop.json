@@ -1,0 +1,95 @@
+{
+  "title": "Review loop",
+  "section": {
+    "title": "Review loop"
+  },
+  "switch": {
+    "label": "Use a review loop",
+    "on_hint": "Reviewers run in parallel, their findings are merged, and the fixes are reviewed again, up to the rounds below.",
+    "off_hint": "Off: one review round and one fix round, as before review loops existed."
+  },
+  "described_as": "Described as: {{text}}",
+  "loop": {
+    "title": "Loop"
+  },
+  "fix": {
+    "label": "Fix with",
+    "same_session": "The implementing session",
+    "fresh": "A fresh Address-findings run",
+    "hint": "Who addresses the merged findings of each round."
+  },
+  "rounds": {
+    "label": "Rounds without asking",
+    "fewer": "Fewer rounds",
+    "more": "More rounds"
+  },
+  "then": {
+    "label": "After that",
+    "ask": "Ask me each round",
+    "stop": "Stop and ask once",
+    "continue": "Accept and move on"
+  },
+  "blocking": {
+    "label": "A round is needed for",
+    "p0p1": "P0 and P1",
+    "any": "Any finding",
+    "none": "No priority"
+  },
+  "rereview": {
+    "label": "Later rounds review",
+    "delta": "Only the fixes",
+    "full": "Whole branch"
+  },
+  "stop": {
+    "label": "Stop early and ask when",
+    "fix_outgrows_change": "fixes outgrow the change",
+    "findings_on_fix_code": "most findings are on fix code",
+    "preexisting_p0": "a P0 predates the change"
+  },
+  "scope": {
+    "label": "Applies to",
+    "every_task": "Every task",
+    "risky_only": "Risky tasks only",
+    "hint": "Routine tasks can keep one review round."
+  },
+  "unknown_value": "Kept as written: {{values}}.",
+  "describe": {
+    "title": "Describe it",
+    "label": "Describe the review in your own words",
+    "placeholder": "After implementation, use Codex and Claude to review. Loop 3 times without asking, then ask me.",
+    "read": "Read it",
+    "reading": "Reading",
+    "hint": "Claudette turns this into the steps below. Nothing changes until you save.",
+    "read_as": "Read as",
+    "added": "Added from your project's review rules",
+    "apply": "Apply",
+    "applied": "Applied to the draft. Save the recipe to keep it.",
+    "no_patch": "Nothing was applied. Fix what is flagged and read it again.",
+    "error": "Could not read it: {{message}}"
+  },
+  "copy": {
+    "label": "Copy as .claudette.json",
+    "hint": "Commit it and every factory on the project starts with this review setup.",
+    "done": "Copied the review block.",
+    "failed": "Could not copy: {{message}}"
+  },
+  "issue": {
+    "review_loop_on_non_review_role": "Role {{role}} has a review loop but is not a review role.",
+    "auto_rounds_out_of_range": "Role {{role}}: rounds without asking must be between 1 and {{max}} (got {{value}}).",
+    "empty_blocking": "Role {{role}}: choose at least one priority that makes a round needed.",
+    "unknown_loop_value": "Role {{role}}: {{value}} is not a known value for {{field}}.",
+    "reviewer_prompt_on_non_review_role": "Role {{role}} gives a reviewer its own prompt but is not a review role.",
+    "prompt_on_fallback_or_merge_agent": "Role {{role}}: only reviewers can have their own prompt; fallback and merge agents use the role's prompts.",
+    "unknown_reviewer_builtin": "Role {{role}}, reviewer {{n}}: unknown built-in brief {{name}}.",
+    "unknown_reviewer_skill": "Role {{role}}, reviewer {{n}}: this project has no skill named {{name}}.",
+    "unknown_reviewer_command": "Role {{role}}, reviewer {{n}}: this project has no command named {{name}}.",
+    "unknown_key": "Unknown key {{key}} in {{path}}; it was ignored.",
+    "review_overrides_recipe": "The repository's review settings replace these parts of the recipe's review role: {{fields}}.",
+    "fix_without_loop": "Fix with only applies to a review loop. Turn the loop on to use it.",
+    "unknown_agent_name": "{{name}} is not an agent Claudette knows.",
+    "command_without_agent": "{{name}} is a command, but no agent was named to run it.",
+    "nothing_understood": "Nothing in that describes a review. Name the agents and how many rounds to run.",
+    "command_prompt_not_native": "Role {{role}}, reviewer {{n}} runs /{{name}}, but its agent cannot run slash commands. It gets the command's text if /{{name}} is a command file, otherwise the reviewer brief with /{{name}} as its focus.",
+    "command_prompt_not_native_merge": "Role {{role}}: the merge runs /{{name}}, but its agent cannot run slash commands. It gets the command's text if /{{name}} is a command file, otherwise the merge brief with /{{name}} as its focus."
+  }
+}

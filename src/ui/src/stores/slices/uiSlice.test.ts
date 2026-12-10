@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { useAppStore } from "../useAppStore";
+import { selectVisibleDocumentPane } from "./uiSlice";
 
 describe("uiSlice.manualWorkspaceOrderByRepo", () => {
   beforeEach(() => {
@@ -85,5 +86,144 @@ describe("uiSlice.toggleRepoCollapsed", () => {
 
     expect(useAppStore.getState().repoCollapsed).toEqual({ "repo-b": true });
     expect("repo-a" in useAppStore.getState().repoCollapsed).toBe(false);
+  });
+});
+
+describe("uiSlice documents library and pane", () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      documentsOpen: false,
+      documentPane: null,
+      settingsOpen: false,
+      schedulerOpen: false,
+      selectedWorkspaceId: null,
+      selectedRepositoryId: null,
+    });
+  });
+
+  it("opening the library closes Settings and the scheduler", () => {
+    useAppStore.setState({ settingsOpen: true, schedulerOpen: true });
+
+    useAppStore.getState().openDocuments();
+
+    const s = useAppStore.getState();
+    expect(s.documentsOpen).toBe(true);
+    expect(s.settingsOpen).toBe(false);
+    expect(s.schedulerOpen).toBe(false);
+  });
+
+  it("opening Settings or the scheduler closes the library", () => {
+    useAppStore.getState().openDocuments();
+    useAppStore.getState().openSettings();
+    expect(useAppStore.getState().documentsOpen).toBe(false);
+
+    useAppStore.getState().openDocuments();
+    useAppStore.getState().openScheduler();
+    expect(useAppStore.getState().documentsOpen).toBe(false);
+    expect(useAppStore.getState().schedulerOpen).toBe(true);
+  });
+
+  it("closeDocuments leaves everything else alone", () => {
+    useAppStore.getState().openDocuments();
+    useAppStore.getState().closeDocuments();
+    expect(useAppStore.getState().documentsOpen).toBe(false);
+  });
+
+  it("navigating to a workspace, project or the dashboard leaves the library", () => {
+    for (const leave of [
+      () => useAppStore.getState().selectWorkspace("w1"),
+      () => useAppStore.getState().selectRepository("r1"),
+      () => {
+        useAppStore.setState({ selectedWorkspaceId: "w1" });
+        useAppStore.getState().goToDashboard();
+      },
+    ]) {
+      useAppStore.getState().openDocuments();
+      leave();
+      expect(useAppStore.getState().documentsOpen).toBe(false);
+    }
+  });
+
+  it("opens and closes the pane beside the chat", () => {
+    useAppStore.getState().openDocumentPane("d1");
+    expect(useAppStore.getState().documentPane).toEqual({
+      documentId: "d1",
+      version: null,
+      compareTo: null,
+    });
+
+    useAppStore.getState().openDocumentPane("d1", 3, 2);
+    expect(useAppStore.getState().documentPane).toEqual({
+      documentId: "d1",
+      version: 3,
+      compareTo: 2,
+    });
+
+    useAppStore.getState().closeDocumentPane();
+    expect(useAppStore.getState().documentPane).toBeNull();
+  });
+
+  it("shows the pane only in the workspace it was opened in, and again on return", () => {
+    useAppStore.setState({ selectedWorkspaceId: "ws-a", documentPaneWorkspaceId: null });
+    useAppStore.getState().openDocumentPane("d1", 2);
+    expect(useAppStore.getState().documentPaneWorkspaceId).toBe("ws-a");
+    expect(selectVisibleDocumentPane(useAppStore.getState())).toEqual({
+      documentId: "d1",
+      version: 2,
+      compareTo: null,
+    });
+
+    useAppStore.getState().selectWorkspace("ws-b");
+    expect(selectVisibleDocumentPane(useAppStore.getState())).toBeNull();
+
+    useAppStore.getState().selectWorkspace("ws-a");
+    expect(selectVisibleDocumentPane(useAppStore.getState())?.documentId).toBe("d1");
+
+    // Opening a document in another workspace moves the one pane there.
+    useAppStore.getState().selectWorkspace("ws-b");
+    useAppStore.getState().openDocumentPane("d2");
+    expect(selectVisibleDocumentPane(useAppStore.getState())?.documentId).toBe("d2");
+    useAppStore.getState().selectWorkspace("ws-a");
+    expect(selectVisibleDocumentPane(useAppStore.getState())).toBeNull();
+
+    useAppStore.getState().closeDocumentPane();
+    expect(useAppStore.getState().documentPaneWorkspaceId).toBeNull();
+  });
+
+  it("keeps the pane width as plain UI state", () => {
+    useAppStore.getState().setDocumentPaneWidth(640);
+    expect(useAppStore.getState().documentPaneWidth).toBe(640);
+  });
+});
+
+describe("uiSlice.factoryExpanded", () => {
+  beforeEach(() => {
+    useAppStore.setState({ factoryExpanded: {}, repoCollapsed: { "repo-a": true } });
+  });
+
+  it("starts collapsed for every factory", () => {
+    expect(useAppStore.getState().factoryExpanded).toEqual({});
+  });
+
+  it("toggles by deleting the key rather than writing false", () => {
+    useAppStore.getState().toggleFactoryExpanded("f1");
+    useAppStore.getState().toggleFactoryExpanded("f2");
+    expect(useAppStore.getState().factoryExpanded).toEqual({ f1: true, f2: true });
+
+    useAppStore.getState().toggleFactoryExpanded("f1");
+    expect(useAppStore.getState().factoryExpanded).toEqual({ f2: true });
+  });
+
+  it("leaves the state object alone when expanding an already expanded factory", () => {
+    useAppStore.getState().expandFactory("f1");
+    const before = useAppStore.getState();
+    useAppStore.getState().expandFactory("f1");
+    expect(useAppStore.getState()).toBe(before);
+  });
+
+  it("is not touched by expandRepo, which new workspaces use", () => {
+    useAppStore.getState().expandRepo("repo-a");
+    expect(useAppStore.getState().repoCollapsed).toEqual({});
+    expect(useAppStore.getState().factoryExpanded).toEqual({});
   });
 });
