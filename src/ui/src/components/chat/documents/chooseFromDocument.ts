@@ -43,5 +43,7 @@ export function handleDocumentChoice(choice: DocumentChoice): void {
     state.addToast(i18n.t("documents:ask.no_chat_for_choice"));
   } else if (result === "full") {
     state.addToast(i18n.t("documents:ask.too_many"));
+  } else if (result === "invalid") {
+    console.debug("[documents] a Choose pick was not added: the composer refused it");
   }
 }

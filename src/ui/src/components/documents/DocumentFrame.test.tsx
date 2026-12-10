@@ -343,6 +343,34 @@ describe("DocumentFrame", () => {
       expect(onChoice).not.toHaveBeenCalled();
     });
 
+    it("accepts a pick where the webview has no activation API", async () => {
+      const onChoice = vi.fn();
+      const { container } = await renderUi(
+        <DocumentFrame documentId={ID} version={2} title="Report" onChoice={onChoice} />,
+      );
+      focused = frameOf(container);
+      setActivation(undefined);
+      await post(frameOf(container).contentWindow, pick);
+      setActivation(true);
+      expect(onChoice).toHaveBeenCalledWith(expected);
+    });
+
+    it("drops a pick with an inactive gesture and logs one line without the payload", async () => {
+      const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+      const onChoice = vi.fn();
+      const { container } = await renderUi(
+        <DocumentFrame documentId={ID} version={2} title="Report" onChoice={onChoice} />,
+      );
+      focused = frameOf(container);
+      setActivation(false);
+      await post(frameOf(container).contentWindow, pick);
+      setActivation(true);
+      expect(onChoice).not.toHaveBeenCalled();
+      expect(debug).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(debug.mock.calls)).not.toContain("Catch up");
+      debug.mockRestore();
+    });
+
     it("ignores a pick for another version", async () => {
       const onChoice = vi.fn();
       const { container } = await renderUi(

@@ -35,10 +35,9 @@ pub trait DocumentHtmlSource: Send + Sync {
 
     /// The stored resources sidecar of that version (#1220), or `None` when
     /// it has none. Served versions without one draw their file-backed
-    /// blocks as "not available in this document".
-    fn resources(&self, _document_id: &str, _version: u32) -> Option<String> {
-        None
-    }
+    /// blocks as "not available in this document". No default: a source
+    /// that wraps another must forward it, or every resolved file vanishes.
+    fn resources(&self, document_id: &str, version: u32) -> Option<String>;
 
     /// The CDN hosts the response policy allows, read per request so a
     /// Settings change applies to the next load.
@@ -410,6 +409,10 @@ mod tests {
                 .push((document_id.to_string(), version));
             (document_id == ID && version == 2)
                 .then(|| "<html><body><p>hi</p></body></html>".to_string())
+        }
+
+        fn resources(&self, _document_id: &str, _version: u32) -> Option<String> {
+            None
         }
     }
 
@@ -1107,6 +1110,10 @@ mod tests {
 
     impl DocumentHtmlSource for NoDocuments {
         fn html(&self, _document_id: &str, _version: u32) -> Option<String> {
+            None
+        }
+
+        fn resources(&self, _document_id: &str, _version: u32) -> Option<String> {
             None
         }
     }

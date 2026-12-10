@@ -71,4 +71,14 @@ describe("chooseFromDocument", () => {
     handleDocumentChoice(pick("B", "Catch up"));
     expect(addToast).toHaveBeenCalledTimes(1);
   });
+
+  it("logs one debug line, and no toast, when the composer refuses the pick", () => {
+    const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+    const addToast = vi.fn();
+    useAppStore.setState({ addToast, addComposerChoice: () => "invalid" });
+    handleDocumentChoice(pick("B", "Catch up"));
+    expect(addToast).not.toHaveBeenCalled();
+    expect(debug).toHaveBeenCalledTimes(1);
+    debug.mockRestore();
+  });
 });

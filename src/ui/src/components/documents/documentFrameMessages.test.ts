@@ -6,6 +6,7 @@ import {
   MAX_URL_LENGTH,
   createRateLimiter,
   documentFrameSrc,
+  choiceActivation,
   hasUserActivation,
   isOpenLinkAttempt,
   parseDocumentFrameMessage,
@@ -204,6 +205,16 @@ describe("createRateLimiter", () => {
   });
 });
 
+describe("choiceActivation", () => {
+  it("is unsupported without the API, otherwise follows isActive", () => {
+    expect(choiceActivation(undefined)).toBe("unsupported");
+    expect(choiceActivation({} as Navigator)).toBe("unsupported");
+    expect(choiceActivation({ userActivation: { isActive: true } } as unknown as Navigator)).toBe("active");
+    expect(choiceActivation({ userActivation: { isActive: false } } as unknown as Navigator)).toBe("inactive");
+    expect(choiceActivation({ userActivation: { isActive: "yes" } } as unknown as Navigator)).toBe("inactive");
+  });
+});
+
 describe("hasUserActivation", () => {
   it("follows navigator.userActivation when present", () => {
     expect(hasUserActivation({ userActivation: { isActive: false } } as unknown as Navigator)).toBe(false);
@@ -280,6 +291,15 @@ describe("parseDocumentFrameMessage: choice", () => {
     for (const fields of bad) {
       expect(parseDocumentFrameMessage(msg({ ...pick, ...fields }), frameWindow, mounted), JSON.stringify(fields)).toBeNull();
     }
+  });
+
+  it("removes bidi controls from the name and caption, and drops a field left blank", () => {
+    const rlo = { ...pick, optionName: "\u202eekaw no pu hctaC", caption: "\u2066Missed\u2069 runs\u202a\u202c" };
+    expect(parseDocumentFrameMessage(msg(rlo), frameWindow, mounted)).toMatchObject({
+      optionName: "ekaw no pu hctaC",
+      caption: "Missed runs",
+    });
+    expect(parseDocumentFrameMessage(msg({ ...pick, optionName: "\u202d\u2067 " }), frameWindow, mounted)).toBeNull();
   });
 
   it("drops a forged id, version or source", () => {

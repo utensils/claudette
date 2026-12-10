@@ -184,7 +184,7 @@ Opening a document from the library, **Versions** on a card, or **History** in t
 
 Both write the stored version with a Content-Security-Policy tag added, so a copy opened outside Claudette can still only load from the hosts on your allowlist. The stored document is not changed. **Open in browser** writes a temporary file in Claudette's data folder, which Claudette clears the next time it starts.
 
-A document that uses rich blocks gets Claudette's block kit copied into the file in place of its `<script src>`, and the workspace files stored with the version copied in as well, so the blocks still draw outside the app.
+A document that uses rich blocks gets Claudette's block kit copied into the file in place of its `<script src>`, and the workspace files stored with the version copied in as well, so the blocks still draw outside the app. Anyone you send an exported file to can read everything stored with those blocks, such as the whole file behind a table or a comparison, not only what the block shows.
 
 ## Rich blocks in a document
 

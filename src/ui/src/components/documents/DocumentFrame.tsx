@@ -8,6 +8,7 @@ import {
   MESSAGES_PER_SECOND,
   createRateLimiter,
   documentFrameSrc,
+  choiceActivation,
   hasUserActivation,
   isOpenLinkAttempt,
   parseDocumentFrameMessage,
@@ -155,8 +156,13 @@ export function DocumentFrame({
         }
         case "choice": {
           if (!interactive) return;
-          // Like a link: only for a gesture in this frame just now.
-          if (!hasUserActivation(navigator)) return;
+          // Like a link, for a gesture in this frame just now, except that a
+          // webview without the activation API accepts it (see
+          // choiceActivation).
+          if (choiceActivation(navigator) === "inactive") {
+            console.debug("[documents] dropped a Choose pick: no recent user gesture");
+            return;
+          }
           if (frameRef.current === null || document.activeElement !== frameRef.current) return;
           onChoiceRef.current?.({
             optionId: message.optionId,

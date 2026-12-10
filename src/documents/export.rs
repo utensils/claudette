@@ -170,10 +170,20 @@ impl DocumentStore<'_> {
             html = inline_kit(&html, kit);
         }
         // The version's block resources (#1220) go in as the app serves
-        // them, so file-backed blocks draw offline too.
-        if let Some(element) = self
-            .blobs
-            .read_resources(id, number)?
+        // them, so file-backed blocks draw offline too. A sidecar that cannot
+        // be read degrades as serving does: the export goes out without it
+        // and those blocks show "not available in this document".
+        let sidecar = self.blobs.read_resources(id, number).unwrap_or_else(|e| {
+            tracing::warn!(
+                target: "claudette::documents",
+                document_id = id,
+                version = number,
+                error = %e,
+                "exporting without the version's block resources, which could not be read"
+            );
+            None
+        });
+        if let Some(element) = sidecar
             .as_deref()
             .and_then(super::resources::resources_element)
         {

@@ -245,6 +245,42 @@ fn env_files_and_git_internals_are_refused() {
     }
 }
 
+/// A `cd-code` excerpt comes from git objects and never touches the
+/// canonical-path check, so the name check before reading is its only guard
+/// against a committed `.envrc`.
+#[test]
+fn a_code_block_citing_a_committed_env_file_is_refused_and_stores_nothing() {
+    let (dir, _) = repo();
+    write(dir.path(), ".envrc", "export SCHEDULER_MODE=wake\n");
+    git(dir.path(), &["add", "-f", ".envrc"]);
+    git(dir.path(), &["commit", "-qm", "envrc"]);
+    let html = page(r#"<cd-code data='{"path":".envrc","lines":[1,1]}'></cd-code>"#);
+    let r = resolve_html(&html, &ws(dir.path())).unwrap();
+    assert!(r.resources.is_none(), "{:?}", r.resources);
+    assert_eq!(codes(&r), [WarningCode::ResourceUnavailable]);
+    assert!(r.warnings[0].message.contains("which is a .env file"));
+    assert!(!r.warnings[0].message.contains("SCHEDULER_MODE"));
+}
+
+/// The name check refuses before any read; the canonical re-check (which
+/// words it "leads to a file that is") is only the second line.
+#[test]
+fn a_table_pointing_at_an_env_file_is_refused_before_reading_in_any_case() {
+    let (dir, _) = repo();
+    write(dir.path(), ".env", "day,p50\nMon,1\n");
+    write(dir.path(), "config/.ENV.local", "day,p50\nMon,1\n");
+    for path in [".env", "config/.ENV.local"] {
+        let r = resolve_html(&page(&table(path)), &ws(dir.path())).unwrap();
+        assert!(r.resources.is_none(), "{path}: {:?}", r.resources);
+        assert_eq!(codes(&r), [WarningCode::ResourceUnavailable], "{path}");
+        assert!(
+            r.warnings[0].message.contains("which is a .env file"),
+            "{path}: {}",
+            r.warnings[0].message
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_symlink_out_of_the_workspace_is_refused_and_says_nothing_about_the_target() {
@@ -876,6 +912,32 @@ fn export_inlines_the_resources() {
         .unwrap();
     assert!(out.html.contains("data-claudette-block-resources"));
     assert!(out.html.contains("Mon,120"));
+}
+
+#[test]
+fn export_with_a_corrupt_sidecar_goes_out_without_resources() {
+    let e = env();
+    let id = e
+        .store()
+        .create(
+            &new_doc(&page(&table("data/latency.csv"))),
+            &origin(Some("w1")),
+        )
+        .unwrap()
+        .document
+        .id;
+    for corrupt in [&b"\xff\xfe not utf-8"[..], b"{not json", b"[1,2]"] {
+        std::fs::write(e.sidecar(&id, 1), corrupt).unwrap();
+        let out = e
+            .store()
+            .export_html_with_kit(&id, None, Some("/* kit */"))
+            .expect("export still succeeds");
+        assert!(out.html.contains("<cd-table"));
+        assert!(
+            !out.html
+                .contains("<script type=\"application/json\" data-claudette-block-resources")
+        );
+    }
 }
 
 // ---- The kit reads what the resolver writes ----

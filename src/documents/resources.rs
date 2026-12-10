@@ -13,7 +13,9 @@
 //!   [`blocks::path_problem`] (the Rust copy of `sourcePath.ts`: no URL,
 //!   absolute path, `~` or `..`), and the file's canonical path must stay
 //!   under the worktree's canonical path, so a symlink cannot lead out;
-//! - only regular files (a FIFO would hang the write);
+//! - only regular files, checked on the open handle of the canonical path
+//!   (opened non-blocking on unix), so the file checked is the file read
+//!   and a FIFO cannot hang the write;
 //! - never a `.env*` file ([`secrets::is_env_file_name`], by the name the
 //!   block wrote and by the name the link resolves to) or anything inside
 //!   `.git`;
@@ -380,8 +382,8 @@ async fn fetch_all(root: &Path, wants: &[Want]) -> Vec<Result<Fetched, String>> 
     let mut out = Vec::with_capacity(wants.len());
     for want in wants {
         out.push(match want {
-            Want::Text(p) => read_text(root, p).await,
-            Want::Image(p) => read_image(root, p).await,
+            Want::Text(p) => read_text(root, p),
+            Want::Image(p) => read_image(root, p),
             Want::Excerpt {
                 path,
                 commit,
@@ -406,9 +408,16 @@ async fn fetch_all(root: &Path, wants: &[Want]) -> Vec<Result<Fetched, String>> 
     out
 }
 
-/// The size of `rel` when it is a regular file inside `root`, following
-/// links only as far as they stay inside it.
-fn regular_file_inside(root: &Path, rel: &str) -> Result<u64, String> {
+/// The bytes of `rel` when it is a regular file inside `root` of at most
+/// `cap` bytes, following links only as far as they stay inside it.
+///
+/// The path is canonicalised and checked (inside the root, not `.git`, not a
+/// `.env*` file), then that canonical path is opened once and the type and
+/// size checks run on the open handle (`fstat`), so the file checked is the
+/// file read. On unix the open is non-blocking, so a FIFO swapped in after
+/// the check cannot hang the write; it fails the regular-file check instead.
+fn read_regular_file_inside(root: &Path, rel: &str, cap: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
     let root = std::fs::canonicalize(root)
         .map_err(|_| "could not be read because the workspace folder could not be".to_string())?;
     let full = std::fs::canonicalize(root.join(rel))
@@ -423,11 +432,33 @@ fn regular_file_inside(root: &Path, rel: &str) -> Result<u64, String> {
     if let Some(why) = refused_segments(segments.iter().map(String::as_str)) {
         return Err(why.replace("is ", "leads to a file that is "));
     }
-    let meta = std::fs::metadata(&full).map_err(|_| "could not be read".to_string())?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(&full)
+        .map_err(|_| "could not be read".to_string())?;
+    let meta = file
+        .metadata()
+        .map_err(|_| "could not be read".to_string())?;
     if !meta.is_file() {
         return Err("is not a regular file".into());
     }
-    Ok(meta.len())
+    if meta.len() > cap {
+        return Err(too_large(cap));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(cap + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "could not be read".to_string())?;
+    if bytes.len() as u64 > cap {
+        return Err(too_large(cap));
+    }
+    Ok(bytes)
 }
 
 fn too_large(cap: u64) -> String {
@@ -444,21 +475,13 @@ fn too_large(cap: u64) -> String {
     }
 }
 
-async fn read_text(root: &Path, rel: &str) -> Result<Fetched, String> {
-    if regular_file_inside(root, rel)? > MAX_TEXT_FILE_BYTES {
-        return Err(too_large(MAX_TEXT_FILE_BYTES));
-    }
-    // The shared worktree reader enforces containment again at read time.
-    let read =
-        crate::file_expand::read_worktree_file_with_limit(root, rel, MAX_TEXT_FILE_BYTES as usize)
-            .await
-            .ok_or("could not be read inside the workspace")?;
-    if read.truncated {
-        return Err(too_large(MAX_TEXT_FILE_BYTES));
-    }
+fn read_text(root: &Path, rel: &str) -> Result<Fetched, String> {
+    let bytes = read_regular_file_inside(root, rel, MAX_TEXT_FILE_BYTES)?;
+    // As the worktree reader does: a NUL in the first 8 KiB means binary.
+    let is_binary = bytes[..bytes.len().min(8192)].contains(&0);
     Ok(Fetched::Text(ResourceFile {
-        content: read.content,
-        is_binary: read.is_binary,
+        content: (!is_binary).then(|| String::from_utf8_lossy(&bytes).into_owned()),
+        is_binary,
         truncated: false,
     }))
 }
@@ -494,18 +517,10 @@ fn image_type(rel: &str, bytes: &[u8]) -> Result<&'static str, String> {
     }
 }
 
-async fn read_image(root: &Path, rel: &str) -> Result<Fetched, String> {
-    if regular_file_inside(root, rel)? > MAX_IMAGE_BYTES {
-        return Err(too_large(MAX_IMAGE_BYTES));
-    }
-    let read = crate::file_expand::read_worktree_file_bytes(root, rel, MAX_IMAGE_BYTES as usize)
-        .await
-        .ok_or("could not be read inside the workspace")?;
-    if read.truncated {
-        return Err(too_large(MAX_IMAGE_BYTES));
-    }
-    let mime = image_type(rel, &read.bytes)?;
-    let data = base64::engine::general_purpose::STANDARD.encode(&read.bytes);
+fn read_image(root: &Path, rel: &str) -> Result<Fetched, String> {
+    let bytes = read_regular_file_inside(root, rel, MAX_IMAGE_BYTES)?;
+    let mime = image_type(rel, &bytes)?;
+    let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
     Ok(Fetched::Image(format!("data:{mime};base64,{data}")))
 }
 

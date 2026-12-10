@@ -103,16 +103,21 @@ export function toOpenableUrl(raw: unknown): string | null {
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
+// Bidi embeddings, overrides and isolates: removed so a pill cannot render
+// its text in an order other than the one it was posted in.
+const BIDI_CONTROLS = /[\u202a-\u202e\u2066-\u2069]/g;
+
 /**
  * A choice field as the pill will show it: a string of 1..`max` UTF-16
- * units with no control characters and not blank. Anything else drops the
- * whole message (nothing is clipped here, so the pill shows exactly what
- * the document posted).
+ * units with no control characters and not blank, with bidi controls
+ * removed. Anything else drops the whole message (nothing is clipped here,
+ * so the pill shows what the document posted, less the bidi controls).
  */
 function choiceText(value: unknown, max: number): string | null {
   if (typeof value !== "string" || value.length > max) return null;
-  if (value.trim() === "" || CONTROL_CHARS.test(value)) return null;
-  return value;
+  const text = value.replace(BIDI_CONTROLS, "");
+  if (text.trim() === "" || CONTROL_CHARS.test(text)) return null;
+  return text;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -216,6 +221,19 @@ export function hasUserActivation(nav: Navigator | undefined): boolean {
   const activation = (nav as (Navigator & { userActivation?: { isActive: unknown } }) | undefined)
     ?.userActivation;
   return activation?.isActive === true;
+}
+
+/**
+ * The gesture state for a Choose pick. Unlike a link, a pick is accepted
+ * where the webview has no `navigator.userActivation` ("unsupported"): its
+ * worst case is a visible pill the user can delete, and failing closed there
+ * would make Choose silently do nothing.
+ */
+export function choiceActivation(nav: Navigator | undefined): "active" | "inactive" | "unsupported" {
+  const activation = (nav as (Navigator & { userActivation?: { isActive: unknown } }) | undefined)
+    ?.userActivation;
+  if (activation === undefined || activation === null) return "unsupported";
+  return activation.isActive === true ? "active" : "inactive";
 }
 
 /**
