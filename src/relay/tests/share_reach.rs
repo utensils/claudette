@@ -90,6 +90,27 @@ fn braced_import_names(text: &str, module: &str, item: &str) -> bool {
     false
 }
 
+/// `src-tauri/src/main.rs` without its command registrations: the lines of
+/// `generate_handler!` that name a share or page command, as
+/// `commands::relay_shares::relay_doc_share,`. Anything else there that
+/// names sharing or pages (a helper, a call) is still scanned.
+pub(super) fn without_registrations(main_rs: &str) -> String {
+    main_rs
+        .lines()
+        .filter(|line| {
+            let line = line.trim();
+            let registered = ["commands::relay_shares::", "commands::relay_pages::"]
+                .iter()
+                .find_map(|m| line.strip_prefix(m))
+                .and_then(|rest| rest.strip_suffix(','));
+            !registered.is_some_and(|name| {
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// What reaches the sharing operations: the commands, the core calls, the
 /// received store, the share modules, and the `RelayControl` share
 /// methods, which a dispatch arm would call.
@@ -139,10 +160,12 @@ fn reaches_control(text: &str) -> Option<&'static str> {
 /// that serves through it, the remote client side, the agent MCP bridge on
 /// both sides, the remote access tables, the paired server, the CLI and the
 /// mobile client.
-const DISPATCH: [&str; 9] = [
+const DISPATCH: [&str; 10] = [
     "src-tauri/src/ipc",
     "src-tauri/src/remote",
     "src-tauri/src/relay_host.rs",
+    // Claude Code teammates call back into the app through it.
+    "src-tauri/src/claude_teammate_bridge.rs",
     "src-tauri/src/agent_mcp",
     "src/agent_mcp/",
     "src/remote_access/",
@@ -163,6 +186,8 @@ fn dispatch_reaches(text: &str) -> Option<&'static str> {
         ("relay", "share"),
         ("relay", "pages"),
         ("relay_ui", "control"),
+        ("relay", "control"),
+        ("documents", "received"),
     ] {
         if braced_import_names(text, module, item) {
             return Some(item);
@@ -176,7 +201,11 @@ fn dispatch_reaches(text: &str) -> Option<&'static str> {
         "share::",
         "pages::",
         "RelayControl",
-        "relay_ui::control",
+        // The desktop's relay glue as a whole, not only its `control`: no
+        // dispatch file uses it, and a helper there would be one hop away.
+        "relay_ui::",
+        "relay::control",
+        "documents::received",
         ".shares(",
         ".received_documents(",
         "share_document(",
@@ -228,6 +257,37 @@ fn the_scans_catch_a_dispatch_arm() {
         dispatch_reaches("let n = commands::relay_stats::read(&app)?;"),
         None
     );
+    // Through the desktop's relay glue, or the received store's module.
+    assert_eq!(
+        dispatch_reaches(r#""doc.inbox" => crate::relay_ui::inbox(&app).await,"#),
+        Some("relay_ui::")
+    );
+    assert_eq!(
+        dispatch_reaches(r#""doc.titles" => claudette::documents::received::titles(&db),"#),
+        Some("documents::received")
+    );
+    assert_eq!(
+        dispatch_reaches("use claudette::relay::{control, teams};"),
+        Some("control")
+    );
+
+    // `main.rs`: its registrations pass, a helper defined there does not.
+    let main_rs = "tauri::generate_handler![\n\
+                   \x20   commands::relay_shares::relay_doc_share,\n\
+                   \x20   commands::relay_pages::relay_page_publish,\n\
+                   ]\n\
+                   fn inbox(app: &AppHandle) {\n\
+                   \x20   commands::relay_shares::received(app);\n\
+                   }";
+    let scanned = without_registrations(main_rs);
+    assert!(!scanned.contains("relay_doc_share"), "{scanned}");
+    assert_eq!(reaches_sharing(&scanned), Some("relay_shares::"));
+    assert_eq!(
+        reaches_sharing(&without_registrations(
+            "commands::relay_shares::relay_doc_share,\ncommands::relay_shares::relay_doc_withdraw,"
+        )),
+        None
+    );
     assert_eq!(reaches_sharing("let docs = store.docs();"), None);
 }
 
@@ -251,13 +311,20 @@ fn only_the_share_commands_reach_sharing() {
         "src/remote_access/methods.rs",
         "src-tauri/src/commands/relay_shares.rs",
         "src-tauri/src/relay_ui.rs",
-        "src-tauri/src/main.rs",
     ];
     let sources = workspace_sources();
     let hits: Vec<String> = sources
         .iter()
         .filter(|(rel, _)| !allowed.iter().any(|a| rel.starts_with(a)))
-        .filter_map(|(rel, text)| reaches_sharing(text).map(|n| format!("{rel} references {n}")))
+        .filter_map(|(rel, text)| {
+            // `main.rs` registers the share commands, and only that is allowed.
+            let text = if rel == "src-tauri/src/main.rs" {
+                without_registrations(text)
+            } else {
+                text.clone()
+            };
+            reaches_sharing(&text).map(|n| format!("{rel} references {n}"))
+        })
         .collect();
     assert!(hits.is_empty(), "{hits:#?}");
 
@@ -338,6 +405,9 @@ fn no_dispatch_file_reaches_sharing_or_pages() {
     }
     let hits: Vec<String> = dispatch
         .iter()
+        // A test, not a dispatch: it stores a received document to prove
+        // the agent's document tools never see it.
+        .filter(|(rel, _)| rel != "src/agent_mcp/tools/documents/tests.rs")
         .filter_map(|(rel, text)| dispatch_reaches(text).map(|n| format!("{rel} references {n}")))
         .collect();
     assert!(hits.is_empty(), "{hits:#?}");

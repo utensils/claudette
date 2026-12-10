@@ -1237,6 +1237,19 @@ fn only_the_page_commands_reach_outgoing_pages() {
         reaches_pages(r#""page.list" => crate::commands::relay_pages::list(&app).await,"#),
         Some("relay_pages::")
     );
+    // A helper in `main.rs` is caught; its registrations are not.
+    let main_rs = "commands::relay_pages::relay_page_publish,\n\
+                   fn pages(app: &AppHandle) { commands::relay_pages::list(app) }";
+    assert_eq!(
+        reaches_pages(&super::share_reach::without_registrations(main_rs)),
+        Some("relay_pages::")
+    );
+    assert_eq!(
+        reaches_pages(&super::share_reach::without_registrations(
+            "commands::relay_pages::relay_page_publish,"
+        )),
+        None
+    );
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let allowed = [
@@ -1244,8 +1257,6 @@ fn only_the_page_commands_reach_outgoing_pages() {
         "src/relay/tests/",
         "src/relay/control/pages.rs",
         "src-tauri/src/commands/relay_pages.rs",
-        // Registers the page commands.
-        "src-tauri/src/main.rs",
         // Re-exports the page rows of its own `relay_pages` table module.
         "src/db/mod.rs",
         "src/db/relay_pages.rs",
@@ -1272,7 +1283,11 @@ fn only_the_page_commands_reach_outgoing_pages() {
             if allowed.iter().any(|a| rel.starts_with(a)) {
                 continue;
             }
-            let text = std::fs::read_to_string(&path).unwrap();
+            let mut text = std::fs::read_to_string(&path).unwrap();
+            // `main.rs` registers the page commands, and only that is allowed.
+            if rel == "src-tauri/src/main.rs" {
+                text = super::share_reach::without_registrations(&text);
+            }
             if let Some(needle) = reaches_pages(&text) {
                 panic!("{rel} references {needle}");
             }
