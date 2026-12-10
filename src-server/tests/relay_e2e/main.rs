@@ -51,6 +51,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+mod pages;
 mod teams;
 
 const APP_VERSION: &str = "0.0.0-e2e";
@@ -1252,6 +1253,7 @@ async fn push_deliveries(env: &Env, token: &str) -> Vec<Value> {
             url: format!("{}/dev/push/deliveries", env.origin.as_str()),
             bearer: None,
             body: None,
+            binary: None,
         })
         .await
         .expect("deliveries");

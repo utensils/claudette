@@ -14,7 +14,7 @@ use super::device_log::{DeviceKind, WireEntry, WireHead};
 use super::discovery::{DISCOVERY_PATH, Discovery};
 use super::encoding::{RelayOrigin, b64, b64_decode_fixed, parse_uuid};
 use super::error::{ErrorCode, RelayError, RemoteError};
-use super::http::{HttpBackend, HttpRequest, Method, Secret};
+use super::http::{BinaryBody, HttpBackend, HttpRequest, HttpResponse, Method, Secret};
 
 /// A token pair as the relay returns it (§5.1).
 #[derive(Debug, Clone, Deserialize)]
@@ -163,6 +163,82 @@ struct Revoked {
     revoked: u64,
 }
 
+/// `Content-Type` of a `page_upload` (§22.5).
+pub const PAGE_OP_CONTENT_TYPE: &str = "application/vnd.claudette.page-op";
+
+/// The answer to a page operation (§22.5). Unpublish answers `{}`. The
+/// relay's `url` is not read: the app builds page URLs itself from the
+/// validated content origin.
+#[derive(Clone, Copy, Deserialize)]
+pub struct PageAnswer {
+    #[serde(default)]
+    pub revision: Option<u32>,
+    #[serde(default)]
+    pub expires_at: Option<u64>,
+}
+
+/// One entry of `GET /pages` (§22.5). `page_id` is a secret: `Debug`
+/// does not show it.
+#[derive(Clone, Deserialize)]
+pub struct WirePage {
+    pub page_id: String,
+    pub mode: String,
+    pub revision: u32,
+    pub expires_at: u64,
+    pub state: String,
+    #[serde(default)]
+    pub device_id: Option<String>,
+}
+
+impl std::fmt::Debug for WirePage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WirePage")
+            .field("mode", &self.mode)
+            .field("revision", &self.revision)
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The relay's error answer as a [`RelayError::Remote`].
+fn remote_error(resp: &HttpResponse) -> RelayError {
+    RelayError::Remote(match serde_json::from_slice::<WireError>(&resp.body) {
+        Ok(w) => RemoteError {
+            status: Some(resp.status),
+            code: ErrorCode::parse(&w.error.code),
+            message: w.error.message,
+            retry_after: w.error.retry_after,
+        },
+        Err(_) => RemoteError {
+            status: Some(resp.status),
+            code: ErrorCode::Other(format!("http_{}", resp.status)),
+            message: String::new(),
+            retry_after: None,
+        },
+    })
+}
+
+/// Drop the relay's free-text message, keeping the code: for answers
+/// that must never echo anything back (pages, D83).
+fn without_message(e: RelayError) -> RelayError {
+    match e {
+        RelayError::Remote(mut r) => {
+            r.message.clear();
+            // A code is an identifier; anything longer or odder is dropped.
+            if let ErrorCode::Other(c) = &r.code
+                && (c.len() > 40
+                    || !c
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit()))
+            {
+                r.code = ErrorCode::Other(format!("http_{}", r.status.unwrap_or(0)));
+            }
+            RelayError::Remote(r)
+        }
+        other => other,
+    }
+}
+
 /// The relay's HTTPS API for one origin and protocol version.
 #[derive(Clone)]
 pub struct RelayApi {
@@ -204,6 +280,7 @@ impl RelayApi {
                 url: origin.http_url(DISCOVERY_PATH),
                 bearer: None,
                 body: None,
+                binary: None,
             })
             .await
             .map_err(RelayError::Network)?;
@@ -230,39 +307,80 @@ impl RelayApi {
         bearer: Option<&Secret>,
         body: Option<Value>,
     ) -> Result<T, RelayError> {
+        let resp = self.send(method, path, bearer, body, None).await?;
+        if (200..300).contains(&resp.status) {
+            return serde_json::from_slice(&resp.body)
+                .map_err(|e| RelayError::Protocol(format!("{path}: unexpected answer: {e}")));
+        }
+        Err(remote_error(&resp))
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        bearer: Option<&Secret>,
+        body: Option<Value>,
+        binary: Option<BinaryBody>,
+    ) -> Result<HttpResponse, RelayError> {
         let url = self
             .origin
             .http_url(&format!("/api/v{}{path}", self.version));
-        let resp = self
-            .http
+        self.http
             .send(HttpRequest {
                 method,
                 url,
                 bearer: bearer.cloned(),
                 body,
+                binary,
             })
             .await
-            .map_err(RelayError::Network)?;
-        if (200..300).contains(&resp.status) {
-            return serde_json::from_slice(&resp.body)
-                .map_err(|e| RelayError::Protocol(format!("{path}: unexpected answer: {e}")));
+            .map_err(RelayError::Network)
+    }
+
+    /// `POST /pages` (§22.5) with a signed `page_upload`. Page answers can
+    /// hold a page id, so no error here quotes the answer or the relay's
+    /// message: only its code and fixed text (D83).
+    pub async fn page_upload(
+        &self,
+        access: &Secret,
+        upload: Vec<u8>,
+    ) -> Result<PageAnswer, RelayError> {
+        let resp = self
+            .send(
+                Method::Post,
+                "/pages",
+                Some(access),
+                None,
+                Some(BinaryBody {
+                    content_type: PAGE_OP_CONTENT_TYPE,
+                    bytes: upload,
+                }),
+            )
+            .await?;
+        if !(200..300).contains(&resp.status) {
+            return Err(without_message(remote_error(&resp)));
         }
-        Err(RelayError::Remote(
-            match serde_json::from_slice::<WireError>(&resp.body) {
-                Ok(w) => RemoteError {
-                    status: Some(resp.status),
-                    code: ErrorCode::parse(&w.error.code),
-                    message: w.error.message,
-                    retry_after: w.error.retry_after,
-                },
-                Err(_) => RemoteError {
-                    status: Some(resp.status),
-                    code: ErrorCode::Other(format!("http_{}", resp.status)),
-                    message: String::new(),
-                    retry_after: None,
-                },
-            },
-        ))
+        serde_json::from_slice(&resp.body)
+            .map_err(|_| RelayError::Protocol("/pages: unexpected answer".into()))
+    }
+
+    /// `GET /pages` (§22.5): the account's live and taken-down pages, as
+    /// the relay sent them. Errors as in [`Self::page_upload`].
+    pub async fn pages_list(&self, access: &Secret) -> Result<Vec<WirePage>, RelayError> {
+        #[derive(Deserialize)]
+        struct W {
+            pages: Vec<WirePage>,
+        }
+        let resp = self
+            .send(Method::Get, "/pages", Some(access), None, None)
+            .await?;
+        if !(200..300).contains(&resp.status) {
+            return Err(without_message(remote_error(&resp)));
+        }
+        serde_json::from_slice::<W>(&resp.body)
+            .map(|w| w.pages)
+            .map_err(|_| RelayError::Protocol("/pages: unexpected answer".into()))
     }
 
     /// `POST /login/invite` (§5.2). `code` is normalised here.

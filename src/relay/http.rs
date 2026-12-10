@@ -9,9 +9,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use zeroize::Zeroizing;
 
 /// Largest HTTP response body accepted from a relay. Device logs travel
-/// over Channels (paged at 1 MiB); the largest HTTP answer is an
-/// enrolment poll with the whole log.
-pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// over Channels (paged at 1 MiB); the largest JSON answer is an
+/// enrolment poll with the whole log. The largest binary answer is a
+/// private link's blob (§22.4), at most `page_max_bytes` (8 MiB), read
+/// back to check a pasted link before republishing it in place (D85).
+pub const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024 + 64 * 1024;
 
 /// A secret string (token, poll secret, pipe ticket): zeroed on drop and
 /// never shown by `Debug`.
@@ -61,13 +63,30 @@ pub struct HttpRequest {
     pub bearer: Option<Secret>,
     /// JSON body. It can carry secrets, so `Debug` never shows it.
     pub body: Option<serde_json::Value>,
+    /// A binary body with its content type, sent instead of `body` (page
+    /// operations, §22.5). Never shown by `Debug` either.
+    pub binary: Option<BinaryBody>,
+}
+
+/// A binary request body and its `Content-Type`.
+#[derive(Clone)]
+pub struct BinaryBody {
+    pub content_type: &'static str,
+    pub bytes: Vec<u8>,
 }
 
 impl fmt::Debug for HttpRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The origin only: a content-host path holds a page id (§22.1).
+        let origin_end = self
+            .url
+            .find("://")
+            .map(|i| i + 3)
+            .and_then(|start| self.url[start..].find('/').map(|j| start + j))
+            .unwrap_or(self.url.len());
         f.debug_struct("HttpRequest")
             .field("method", &self.method)
-            .field("url", &self.url)
+            .field("origin", &&self.url[..origin_end])
             .finish_non_exhaustive()
     }
 }
@@ -120,7 +139,11 @@ impl HttpBackend for ReqwestBackend {
         if let Some(token) = &request.bearer {
             builder = builder.bearer_auth(token.expose());
         }
-        if let Some(body) = &request.body {
+        if let Some(binary) = request.binary {
+            builder = builder
+                .header(reqwest::header::CONTENT_TYPE, binary.content_type)
+                .body(binary.bytes);
+        } else if let Some(body) = &request.body {
             builder = builder.json(body);
         }
         let mut resp = builder
@@ -165,10 +188,18 @@ mod tests {
             url: "https://r/api".into(),
             bearer: Some(Secret::new("cra_tok")),
             body: Some(serde_json::json!({"refresh_token": "crr_x"})),
+            binary: Some(BinaryBody {
+                content_type: "application/octet-stream",
+                bytes: b"bin_secret".to_vec(),
+            }),
         };
         let shown = format!("{req:?}");
         assert!(
-            !shown.contains("cra_tok") && !shown.contains("crr_x"),
+            shown.contains("https://r") && !shown.contains("/api"),
+            "{shown}"
+        );
+        assert!(
+            !shown.contains("cra_tok") && !shown.contains("crr_x") && !shown.contains("bin_secret"),
             "{shown}"
         );
     }
@@ -232,6 +263,7 @@ mod tests {
                 url: format!("http://{addr}/api/v1/account"),
                 bearer: Some(Secret::new("cra_abc")),
                 body: Some(serde_json::json!({"k": "v"})),
+                binary: None,
             })
             .await
             .unwrap();
@@ -243,6 +275,7 @@ mod tests {
                 url: format!("http://{addr}/.well-known/claudette-relay"),
                 bearer: None,
                 body: None,
+                binary: None,
             })
             .await
             .unwrap();
@@ -284,6 +317,7 @@ mod tests {
                 url: format!("http://{addr}/.well-known/claudette-relay"),
                 bearer: None,
                 body: None,
+                binary: None,
             })
             .await
             .unwrap_err();

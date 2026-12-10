@@ -15,6 +15,7 @@
 mod contacts;
 mod error;
 mod origin;
+mod pages;
 mod requests;
 mod status;
 mod teams;
@@ -29,6 +30,7 @@ use uuid::Uuid;
 
 pub use contacts::LinkPreview;
 pub use error::{RelayUiError, code};
+pub use pages::CONFIRMATION_REQUIRED;
 pub use status::{
     AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, SignInView, StopView,
     TicketView,

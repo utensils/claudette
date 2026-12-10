@@ -1558,4 +1558,18 @@ mod tests {
         assert!(text.contains("unauthorized"), "got: {text}");
         assert_eq!(sink.count.load(Ordering::SeqCst), 0);
     }
+
+    /// No agent tool publishes a page or private link, or touches the relay
+    /// (D79): with every optional group on, no tool name mentions either.
+    #[test]
+    fn no_tool_publishes_pages_or_reaches_the_relay() {
+        let result = tools_list_result(true, true);
+        for tool in result["tools"].as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap().to_ascii_lowercase();
+            assert!(
+                !name.contains("relay") && !name.contains("page") && !name.contains("link"),
+                "{name}"
+            );
+        }
+    }
 }

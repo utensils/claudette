@@ -6,7 +6,9 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
+use super::encoding::RelayOrigin;
 use super::error::RelayError;
+use super::mailbox::PHASE3_MAX_ORIGIN_LEN;
 
 /// Protocol versions this client speaks, ascending.
 pub const SUPPORTED_VERSIONS: &[u32] = &[1];
@@ -25,6 +27,9 @@ pub struct Features {
     pub teams: bool,
     pub oidc: bool,
     pub invite_codes: bool,
+    /// Public pages and private links (§22). Off by default; see
+    /// [`Discovery::pages_content_origin`] for when it counts as on.
+    pub pages: bool,
 }
 
 /// Limits (§3.1, §15). Missing keys take the documented defaults.
@@ -35,7 +40,20 @@ pub struct Limits {
     /// Fixed at 65535 whatever the relay says.
     pub pipe_frame_max_bytes: u64,
     pub account_daily_pipe_bytes: u64,
+    /// Largest page content, HTML or link blob (§22.7). Never above the
+    /// protocol's 8 MiB, whatever the relay says.
+    pub page_max_bytes: u64,
+    /// Longest page expiry after the operation (§22.7). Never above 30
+    /// days.
+    pub page_max_expiry_seconds: u64,
+    pub account_live_pages: u64,
+    pub account_page_bytes: u64,
 }
+
+/// The protocol's `page_max_bytes` (§22.7).
+pub const PAGE_MAX_BYTES: u64 = 8_388_608;
+/// The protocol's `page_max_expiry_seconds`: 30 days (§22.7).
+pub const PAGE_MAX_EXPIRY_SECONDS: u64 = 2_592_000;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -44,6 +62,10 @@ impl Default for Limits {
             pipe_max_seconds: 14_400,
             pipe_frame_max_bytes: 65_535,
             account_daily_pipe_bytes: 10_737_418_240,
+            page_max_bytes: PAGE_MAX_BYTES,
+            page_max_expiry_seconds: PAGE_MAX_EXPIRY_SECONDS,
+            account_live_pages: 100,
+            account_page_bytes: 268_435_456,
         }
     }
 }
@@ -60,6 +82,10 @@ pub struct Discovery {
     pub limits: Limits,
     /// `oidc.display_name`, for the "Sign in with ..." button.
     pub oidc_display_name: Option<String>,
+    /// `pages.content_origin` as sent (§22.2), unchecked. Use
+    /// [`Discovery::pages_content_origin`], which validates it against
+    /// the relay's origin.
+    pub pages_content_origin: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +100,14 @@ struct Wire {
     limits: HashMap<String, serde_json::Value>,
     #[serde(default)]
     oidc: Option<WireOidc>,
+    #[serde(default)]
+    pages: Option<WirePages>,
+}
+
+#[derive(Deserialize)]
+struct WirePages {
+    #[serde(default)]
+    content_origin: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -114,6 +148,7 @@ impl Discovery {
             teams: flag("teams"),
             oidc: flag("oidc"),
             invite_codes: flag("invite_codes"),
+            pages: flag("pages"),
         };
         let defaults = Limits::default();
         let limit = |k: &str, d: u64| wire.limits.get(k).and_then(|v| v.as_u64()).unwrap_or(d);
@@ -125,6 +160,15 @@ impl Discovery {
                 "account_daily_pipe_bytes",
                 defaults.account_daily_pipe_bytes,
             ),
+            // An operator may lower these, never raise them (§22.7).
+            page_max_bytes: limit("page_max_bytes", defaults.page_max_bytes).min(PAGE_MAX_BYTES),
+            page_max_expiry_seconds: limit(
+                "page_max_expiry_seconds",
+                defaults.page_max_expiry_seconds,
+            )
+            .min(PAGE_MAX_EXPIRY_SECONDS),
+            account_live_pages: limit("account_live_pages", defaults.account_live_pages),
+            account_page_bytes: limit("account_page_bytes", defaults.account_page_bytes),
         };
         Ok(Self {
             version,
@@ -133,7 +177,41 @@ impl Discovery {
             features,
             limits,
             oidc_display_name: wire.oidc.and_then(|o| o.display_name),
+            pages_content_origin: wire
+                .pages
+                .and_then(|p| p.content_origin)
+                .and_then(|v| v.as_str().map(str::to_string)),
         })
+    }
+
+    /// The content host's origin when pages are on and usable from
+    /// `relay` (§3.2, §22.2): the flag is on, and `pages.content_origin`
+    /// is a canonical origin (§2.4) of at most 255 bytes, `https` (plain
+    /// `http` only on localhost), on another host than the relay. The
+    /// relay origin itself must fit in a phase 3 layout (255 bytes, §2.2).
+    /// `None` means the app hides pages.
+    pub fn pages_content_origin(&self, relay: &RelayOrigin) -> Option<RelayOrigin> {
+        if !self.features.pages || relay.as_str().len() > PHASE3_MAX_ORIGIN_LEN {
+            return None;
+        }
+        let raw = self.pages_content_origin.as_deref()?;
+        if raw.len() > PHASE3_MAX_ORIGIN_LEN {
+            return None;
+        }
+        let origin = RelayOrigin::parse(raw).ok()?;
+        // Canonical as sent, not merely parseable.
+        if origin.as_str() != raw || origin.as_str().len() > PHASE3_MAX_ORIGIN_LEN {
+            return None;
+        }
+        let host = |o: &RelayOrigin| {
+            url::Url::parse(o.as_str())
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        };
+        match (host(&origin), host(relay)) {
+            (Some(content), Some(relay)) if content != relay => Some(origin),
+            _ => None,
+        }
     }
 }
 
@@ -178,6 +256,63 @@ mod tests {
                 relay_versions: vec![2, 3]
             })
         );
+    }
+
+    fn pages_doc(content_origin: &str) -> String {
+        format!(
+            r#"{{"protocol":"claudette-relay","versions":[1],
+                "features":{{"pages":true}},
+                "limits":{{"page_max_bytes":99999999999,"page_max_expiry_seconds":99999999,
+                           "account_live_pages":3}},
+                "pages":{{"content_origin":"{content_origin}"}}}}"#
+        )
+    }
+
+    #[test]
+    fn pages_need_a_valid_content_origin_on_another_host() {
+        let relay = RelayOrigin::parse("https://relay.example.com").unwrap();
+        let d = Discovery::parse(pages_doc("https://pages.example.net").as_bytes()).unwrap();
+        assert!(d.features.pages);
+        assert_eq!(
+            d.pages_content_origin(&relay).unwrap().as_str(),
+            "https://pages.example.net"
+        );
+        // Operators may lower limits, never raise them past the protocol's.
+        assert_eq!(d.limits.page_max_bytes, PAGE_MAX_BYTES);
+        assert_eq!(d.limits.page_max_expiry_seconds, PAGE_MAX_EXPIRY_SECONDS);
+        assert_eq!(d.limits.account_live_pages, 3);
+
+        let long = format!("https://{}.example.net", "a".repeat(240));
+        for bad in [
+            "https://relay.example.com",      // the relay's own host
+            "https://relay.example.com:8443", // same host, other port
+            "http://pages.example.net",       // plain http off localhost
+            "https://pages.example.net/",     // not canonical
+            "https://Pages.example.net",      // not canonical
+            "https://pages.example.net/x",    // a path
+            long.as_str(),                    // over 255 bytes
+            "not a url",
+        ] {
+            let d = Discovery::parse(pages_doc(bad).as_bytes()).unwrap();
+            assert!(d.pages_content_origin(&relay).is_none(), "{bad}");
+        }
+        // Flag off, or no origin at all.
+        let off = r#"{"protocol":"claudette-relay","versions":[1],
+                      "pages":{"content_origin":"https://pages.example.net"}}"#;
+        let d = Discovery::parse(off.as_bytes()).unwrap();
+        assert!(!d.features.pages && d.pages_content_origin(&relay).is_none());
+        let none = r#"{"protocol":"claudette-relay","versions":[1],"features":{"pages":true}}"#;
+        let d = Discovery::parse(none.as_bytes()).unwrap();
+        assert!(d.pages_content_origin(&relay).is_none());
+        // Local development: http on localhost, the relay on 127.0.0.1.
+        let local_relay = RelayOrigin::parse("http://127.0.0.1:4000").unwrap();
+        let d = Discovery::parse(pages_doc("http://localhost:4001").as_bytes()).unwrap();
+        assert!(d.pages_content_origin(&local_relay).is_some());
+        // A relay origin too long for phase 3 layouts offers no pages.
+        let long_relay =
+            RelayOrigin::parse(&format!("https://{}.example.com", "r".repeat(250))).unwrap();
+        let d = Discovery::parse(pages_doc("https://pages.example.net").as_bytes()).unwrap();
+        assert!(d.pages_content_origin(&long_relay).is_none());
     }
 
     #[test]

@@ -149,6 +149,27 @@ async fn launch_touches_nothing_unless_enrolled() {
         assert_eq!(status.phase, expected);
         assert!(status.device_fingerprint.is_none());
         assert_eq!(*hooks.started.lock().unwrap(), 0);
+        // Pages (#1283) start nothing either: the list is empty and
+        // unavailable, and publishing fails before any dependency is built.
+        let pages = control.pages().await.unwrap();
+        assert!(!pages.available && !pages.synced && pages.pages.is_empty());
+        let e = control
+            .page_publish("doc", None, "private_link", false, None)
+            .await
+            .unwrap_err();
+        assert!(
+            e.code == code::RELAY_DISABLED || e.code == code::NOT_CONNECTED,
+            "{e:?}"
+        );
+        let e = control
+            .page_publish("doc", None, "public", false, None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, crate::relay::control::CONFIRMATION_REQUIRED);
+        assert!(control.page_unpublish("x").await.is_err());
+        assert!(control.page_republish("x", None, None, None).await.is_err());
+        assert_eq!(*hooks.started.lock().unwrap(), 0);
+        assert_eq!(control.status().phase, expected, "pages changed the status");
     }
 }
 

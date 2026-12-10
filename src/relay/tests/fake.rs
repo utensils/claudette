@@ -110,6 +110,8 @@ pub struct FakeState {
     pub oidc_polls: Vec<tokio::time::Instant>,
     /// Teams, invites and team presence (`fake_teams`).
     pub teams_fake: super::fake_teams::TeamsFake,
+    /// Pages and the content host (`fake_pages`).
+    pub pages_fake: super::fake_pages::PagesFake,
 }
 
 impl FakeState {
@@ -163,7 +165,7 @@ impl FakeState {
         })
     }
 
-    fn access(&self, token: Option<&str>) -> Option<AccessRec> {
+    pub(super) fn access(&self, token: Option<&str>) -> Option<AccessRec> {
         let rec = self.access.get(token?)?;
         if rec.expired || self.revoked_families.contains(&rec.family) {
             return None;
@@ -201,7 +203,7 @@ pub struct FakeRelay {
     pub state: Arc<Mutex<FakeState>>,
 }
 
-fn err(status: u16, code: &str) -> HttpResponse {
+pub(super) fn err(status: u16, code: &str) -> HttpResponse {
     HttpResponse {
         status,
         body: json!({"error": {"code": code, "message": code}})
@@ -210,7 +212,7 @@ fn err(status: u16, code: &str) -> HttpResponse {
     }
 }
 
-fn ok(v: Value) -> HttpResponse {
+pub(super) fn ok(v: Value) -> HttpResponse {
     HttpResponse {
         status: 200,
         body: v.to_string().into_bytes(),
@@ -256,6 +258,11 @@ impl FakeRelay {
         };
         let bearer = req.bearer.as_ref().map(|b| b.expose().to_string());
         let mut st = self.lock();
+        if let Some(resp) =
+            super::fake_pages::route(&self.origin, &mut st, req, &path, bearer.as_deref())
+        {
+            return resp;
+        }
         match (req.method, path.as_str()) {
             (Method::Get, "/.well-known/claudette-relay") => {
                 st.discovery_fetches += 1;
