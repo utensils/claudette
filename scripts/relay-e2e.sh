@@ -142,7 +142,7 @@ resolved="$(relay_env mix run --no-start -e 'IO.puts("db=" <> to_string(Claudett
 db_created=true
 relay_env mix ecto.create
 relay_env mix ecto.migrate
-invite="$(relay_env mix relay.invite.create --uses 20 --expires-in 1h | sed -n 's/^Invite code: \([^ ]*\).*/\1/p')"
+invite="$(relay_env mix relay.invite.create --uses 50 --expires-in 1h | sed -n 's/^Invite code: \([^ ]*\).*/\1/p')"
 [ -n "$invite" ] || die "could not mint an invite code"
 
 # 3. Start the relay. Job control puts it in its own process group, so the

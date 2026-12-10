@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use claudette::db::Database;
 use claudette::device_identity::{DeviceIdentity, MemoryStore, SecretStore};
 use claudette::model::Repository;
+use claudette::model::{RelayPathKind, RelayPathStats, RelayPathTotals};
 use claudette::relay::channels::ChannelsConfig;
 use claudette::relay::device_log::{
     DeviceKind, DeviceRecord, LogEntry, LogError, RecordBody, RevokeReason, TrustError,
@@ -30,6 +31,7 @@ use claudette::relay::device_log::{
 use claudette::relay::encoding::{RelayOrigin, b64_decode_fixed};
 use claudette::relay::enrol::{EnrolQr, UserConfirmed, root_entry};
 use claudette::relay::http::ReqwestBackend;
+use claudette::relay::path_stats::{PathStatsRecorder, read_stats};
 use claudette::relay::session::{
     RelayTransport, SessionError, SessionTimings, TransportPath, connect,
 };
@@ -84,6 +86,12 @@ fn env() -> Env {
 /// The real standalone host, plus a record of every call that reached it
 /// (method and the caller's role), so tests can assert what the relayed
 /// session did and that refused sessions reached nothing.
+///
+/// One method is stubbed: `send_chat_message` writes the user's message
+/// and returns, instead of starting an agent (which would run a real agent
+/// CLI on this machine). Everything around it is real: the role and scope
+/// checks, and the attribution the transport records before and after the
+/// host runs the call (#1127).
 struct RecordingHost {
     inner: StandaloneHost,
     calls: Mutex<Vec<(String, Role)>>,
@@ -92,6 +100,39 @@ struct RecordingHost {
 impl RecordingHost {
     fn calls(&self) -> Vec<(String, Role)> {
         self.calls.lock().unwrap().clone()
+    }
+
+    /// `send_chat_message` without an agent: the user message, under the
+    /// id the transport settled on, as the real handler writes it first.
+    fn record_prompt(&self, params: &Value) -> Result<Value, String> {
+        let chat = params["chat_session_id"]
+            .as_str()
+            .ok_or("no chat_session_id")?;
+        let id = params["message_id"].as_str().ok_or("no message_id")?;
+        let db = Database::open(&self.inner.state.db_path).map_err(|e| e.to_string())?;
+        let workspace_id = db
+            .scope_chat_workspace(chat)
+            .map_err(|e| e.to_string())?
+            .ok_or("Session not found")?;
+        db.insert_chat_message(&claudette::model::ChatMessage {
+            id: id.into(),
+            workspace_id,
+            chat_session_id: chat.into(),
+            role: claudette::model::ChatRole::User,
+            content: params["content"].as_str().unwrap_or_default().into(),
+            cost_usd: None,
+            duration_ms: None,
+            created_at: String::new(),
+            thinking: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            cache_creation_tokens: None,
+            scheduled_task_id: None,
+            author: None,
+        })
+        .map_err(|e| e.to_string())?;
+        Ok(json!({"message_id": id}))
     }
 }
 
@@ -102,7 +143,15 @@ impl RpcHost for RecordingHost {
             .lock()
             .unwrap()
             .push((call.method().to_string(), call.caller().role));
+        if call.method() == "send_chat_message" {
+            return self.record_prompt(call.params());
+        }
         self.inner.dispatch(call).await
+    }
+
+    // A guest's presence goes when its session ends (#1127).
+    fn caller_left(&self, caller: &claudette::remote_access::CallerContext) {
+        self.inner.caller_left(caller)
     }
 
     fn subscribe(&self) -> broadcast::Receiver<Value> {
@@ -686,6 +735,10 @@ async fn relay_phase1_end_to_end() {
     )
     .await
     .expect("relayed session");
+    // The guest keeps its path counters only where the app asks it to
+    // (`RelayControl`, #1130); here, in the desktop's own database.
+    let guest_stats_db = account._desktop_device.db_path();
+    direct.record_paths(&PathStatsRecorder::for_database(&guest_stats_db));
     let t = Instant::now();
     let mut path = direct.path();
     tokio::time::timeout(WAIT, path.wait_for(|p| *p == TransportPath::Direct))
@@ -733,16 +786,84 @@ async fn relay_phase1_end_to_end() {
     drop(direct);
     drop(loopback);
 
-    // ---- Placeholders for work being built in parallel ----
-    // Invite with role (phase 2, #1129): another account's device invited
-    // as a Collaborator connects with that role and is refused an Owner
-    // method. Phase 1 grants only own devices (acceptor: `own_account`),
-    // so there is nothing to exercise yet.
-    println!("[relay-e2e] SKIPPED invite with role: phase 2 (#1129)");
+    // Invites with a role, scoped grants and role changes for other
+    // accounts are in `teams.rs` (#1129).
 
     drop(session);
     laptop.shutdown().await;
+
+    // Path counters (#1130), kept on each machine: the host counted the
+    // three sessions it served (two on the pipe, one that moved direct),
+    // the desktop as guest the one it recorded.
+    account.relay_host.stop().await;
+    let host = host_path_stats(&account);
+    assert!(host.host_sessions >= 3, "{host:#?}");
+    assert_eq!(host.guest_sessions, 0, "{host:#?}");
+    let pipe = path_totals(&host, RelayPathKind::Pipe);
+    assert!(
+        pipe.sessions >= 2 && pipe.bytes_in > 0 && pipe.bytes_out > 0,
+        "{host:#?}"
+    );
+    let direct_totals = path_totals(&host, RelayPathKind::Direct);
+    assert!(
+        direct_totals.sessions >= 1 && direct_totals.bytes_in > 0,
+        "{host:#?}"
+    );
+    assert!(
+        host.upgrades.offers >= 1 && host.upgrades.succeeded >= 1,
+        "{host:#?}"
+    );
+    assert_eq!(path_totals(&host, RelayPathKind::Iroh).sessions, 0);
+    let guest = guest_path_stats(&guest_stats_db);
+    assert_eq!(
+        (guest.guest_sessions, guest.host_sessions),
+        (1, 0),
+        "{guest:#?}"
+    );
+    assert_eq!(
+        path_totals(&guest, RelayPathKind::Direct).sessions,
+        1,
+        "{guest:#?}"
+    );
+    assert_eq!(guest.upgrades.succeeded, 1, "{guest:#?}");
+    println!(
+        "[relay-e2e] path counters: host {} sessions ({} direct), guest {} direct",
+        host.host_sessions,
+        direct_totals.sessions,
+        path_totals(&guest, RelayPathKind::Direct).sessions
+    );
     account.stop().await;
+}
+
+/// The host's path counters, written out now. Call after the sessions
+/// ended (or the host stopped), so their last deltas are queued.
+fn host_path_stats(account: &Account) -> RelayPathStats {
+    let recorder = account
+        .relay_host
+        .sessions()
+        .path_recorder()
+        .expect("the host records paths")
+        .clone();
+    recorder.flush_live();
+    recorder.write_pending().expect("host counters written");
+    read_stats(&account.host_device.db_path()).expect("host counters")
+}
+
+/// A guest's path counters in `db_path`, written out now.
+fn guest_path_stats(db_path: &std::path::Path) -> RelayPathStats {
+    let recorder = PathStatsRecorder::for_database(db_path);
+    recorder.flush_live();
+    recorder.write_pending().expect("guest counters written");
+    read_stats(db_path).expect("guest counters")
+}
+
+fn path_totals(stats: &RelayPathStats, path: RelayPathKind) -> RelayPathTotals {
+    stats
+        .paths
+        .iter()
+        .find(|p| p.path == path)
+        .cloned()
+        .expect("every path kind is listed")
 }
 
 /// Lets guests probe the host's 127.0.0.1 candidate while alive. The
