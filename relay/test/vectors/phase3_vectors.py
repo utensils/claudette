@@ -18,6 +18,9 @@ exact protocol name (the one snow's own test suite runs), and re-derives the
 existing section 19 keys and binding signatures, so a wrong Noise or key
 convention fails loudly instead of producing plausible bytes.
 
+It also prints a negative vector, a wrap with the all-zero ephemeral, which a
+recipient MUST reject with the 4.1 low-order check before Noise's read_message.
+
 Every key and random value below is a fixed, test-only constant. None of them
 is, or may ever be used as, a real secret.
 """
@@ -286,8 +289,8 @@ def bucket_for(body_len: int) -> int:
     return b
 
 
-def document_body(title, description, tags, html: bytes) -> bytes:
-    out = str16(title) + str16(description) + u8(len(tags))
+def document_body(share_id, version, title, description, tags, html: bytes) -> bytes:
+    out = share_id + u32(version) + str16(title) + str16(description) + u8(len(tags))
     for t in tags:
         out += str16(t)
     return out + sha256(html) + u32(len(html)) + html
@@ -303,15 +306,13 @@ def body_aad(item_id: bytes, sender: bytes) -> bytes:
     return prefix("mailbox-body") + str16(ORIGIN) + item_id + sender
 
 
-def mailbox_header(item_id, share_id, kind, version, sender_account, sender_device,
+def mailbox_header(item_id, kind, sender_account, sender_device,
                    created_at, expires_at, padded_size, body_hash, recipients):
     out = (
         prefix("mailbox-item")
         + str16(ORIGIN)
         + item_id
-        + share_id
         + u8(kind)
-        + u32(version)
         + sender_account
         + sender_device
         + u64(created_at)
@@ -358,8 +359,54 @@ def page_op(op, page_id, mode, account, device, issued_at, revision, expires_at,
     )
 
 
+LINK_VERSION = 1
+
+
 def link_aad(page_id: bytes) -> bytes:
-    return prefix("page-link") + page_id
+    return prefix("page-link") + u8(LINK_VERSION) + page_id
+
+
+def is_low_order_x25519(pub: bytes) -> bool:
+    """The 4.1 test: X25519 of a fixed non-zero scalar with `pub` is all zero.
+    cryptography raises ValueError on an all-zero shared secret."""
+    try:
+        _dh(b"\x5a" * 32, pub)
+        return False
+    except ValueError:
+        return True
+
+
+def noise_k_read_unchecked(prologue, s_secret, rs_pub, msg):
+    """A responder that, like snow's read_message, accepts an all-zero DH
+    output instead of refusing it. Used only to show that the negative vector
+    opens without the 4.1 check."""
+    def dh0(secret, public):
+        try:
+            return _dh(secret, public)
+        except ValueError:
+            return b"\x00" * 32
+    st = _Symmetric(NOISE_K, prologue)
+    st.mix_hash(rs_pub)
+    st.mix_hash(_x_pub(s_secret))
+    e_pub = msg[:32]
+    st.mix_hash(e_pub)
+    st.mix_key(dh0(s_secret, e_pub))
+    st.mix_key(dh0(s_secret, rs_pub))
+    return st.decrypt_and_hash(msg[32:])
+
+
+def noise_k_write_zero_ephemeral(prologue, s_secret, rs_pub, payload):
+    """A forged wrap whose ephemeral is the all-zero point, so es is all zero.
+    Only someone holding the sender's static X25519 secret can make it; it
+    tests that recipients apply the 4.1 check before read_message."""
+    st = _Symmetric(NOISE_K, prologue)
+    st.mix_hash(_x_pub(s_secret))
+    st.mix_hash(rs_pub)
+    e_pub = b"\x00" * 32
+    st.mix_hash(e_pub)
+    st.mix_key(b"\x00" * 32)  # es with the zero point
+    st.mix_key(_dh(s_secret, rs_pub))  # ss
+    return e_pub + st.encrypt_and_hash(payload)
 
 
 def main() -> int:
@@ -389,7 +436,7 @@ def main() -> int:
     expires_at = created_at + 7 * 24 * 3600 * 1000
     content_key = b"\x11" * 32
     html = b"<!DOCTYPE html><html><head><title>Weekly report</title></head><body><p>Hello</p></body></html>"
-    body = document_body("Weekly report", "Numbers for the week.", ["report", "weekly"], html)
+    body = document_body(share_id, 3, "Weekly report", "Numbers for the week.", ["report", "weekly"], html)
     padded = pad(body)
     padded_size = len(padded) + TAG
     ciphertext = ChaCha20Poly1305(content_key).encrypt(
@@ -398,14 +445,15 @@ def main() -> int:
     assert len(ciphertext) == padded_size
     body_hash = sha256(ciphertext)
     recipients = sorted([C.ed_pub, B.ed_pub])
-    header = mailbox_header(item_id, share_id, 1, 3, uuid(ACCOUNT), A.ed_pub,
+    header = mailbox_header(item_id, 1, uuid(ACCOUNT), A.ed_pub,
                             created_at, expires_at, padded_size, body_hash, recipients)
     signature = A.sign(header)
     header_hash = sha256(header)
 
     p("## Mailbox item from A to B and C")
-    p(f"item_id 0190f5a8-0000-7000-8000-000000000001, share_id 0190f5a8-0000-7000-8000-000000000002,")
-    p(f"kind 1, doc_version 3, created_at {created_at}, expires_at {expires_at}")
+    p("item_id 0190f5a8-0000-7000-8000-000000000001, kind 1,")
+    p(f"created_at {created_at}, expires_at {expires_at}")
+    p("in the body: share_id 0190f5a8-0000-7000-8000-000000000002, doc_version 3")
     p(f"content_key: 32 bytes of 0x11")
     p(f"html ({len(html)} bytes): {html.decode()}")
     p(f"content_hash (SHA-256 of html): {sha256(html).hex()}")
@@ -443,6 +491,21 @@ def main() -> int:
         p(f"wrap (80 bytes): {wrap.hex()}")
         p(f"handshake hash: {h.hex()}")
         p("")
+
+    # Negative vector: a wrap to B with the all-zero ephemeral.
+    pro_b = wrap_prologue(item_id, A.ed_pub, B.ed_pub, header_hash)
+    bad = noise_k_write_zero_ephemeral(pro_b, A.x_secret, B.x_pub, content_key)
+    assert is_low_order_x25519(bad[:32])
+    assert noise_k_read_unchecked(pro_b, B.x_secret, A.x_pub, bad) == content_key
+    try:
+        noise_k_read(pro_b, B.x_secret, A.x_pub, bad)
+        raise AssertionError("checked reader accepted a zero ephemeral")
+    except ValueError:
+        pass
+    p("## Negative: wrap to B with the all-zero ephemeral (MUST be rejected)")
+    p("same prologue as the wrap to B; es = 32 zero bytes; ss and payload as above")
+    p(f"wrap (80 bytes): {bad.hex()}")
+    p("")
 
     # Opening the body again, as a recipient would.
     opened = ChaCha20Poly1305(content_key).decrypt(b"\x00" * 12, ciphertext, body_aad(item_id, A.ed_pub))
