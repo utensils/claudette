@@ -15,7 +15,8 @@ export interface PlanLayout {
   columns: number;
   /** What each column stands for: a weekday index (0 = Monday) or a week offset. */
   columnIds: number[];
-  /** Today's position along the axis, 0..1. */
+  /** Now's position along the axis, 0..1: today's column plus how far
+   *  through the local day it is. */
   today: number;
   bars: PlanBar[];
   /** True when the axis is Mon..Sun of this week rather than counting from today. */
@@ -27,6 +28,11 @@ export function weekdayIndex(date: Date): number {
   return (date.getDay() + 6) % 7;
 }
 
+/** How far through its local day `date` is, 0..1. */
+export function dayFraction(date: Date): number {
+  return (date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds()) / 86400;
+}
+
 /**
  * Where steps and the today line sit. Pure: `now` comes from the host.
  * Day plans with a weekday-named start use Mon..Sun of this week as the axis;
@@ -35,13 +41,15 @@ export function weekdayIndex(date: Date): number {
  */
 export function planLayout(spec: PlanSpec, now: Date): PlanLayout {
   const todayIdx = weekdayIndex(now);
+  // The line marks the current moment, not the middle of today's column.
+  const moment = dayFraction(now);
   if (spec.unit === "week") {
     const raw = spec.steps.map((s) => ({ start: s.start as number, span: s.length }));
     const columns = clampColumns(Math.max(MIN_WEEK_COLUMNS, ...raw.map((r) => r.start + r.span)));
     return {
       columns,
       columnIds: Array.from({ length: columns }, (_, i) => i),
-      today: (0 + (todayIdx + 0.5) / 7) / columns,
+      today: (todayIdx + moment) / 7 / columns,
       bars: raw.map((r) => clip(r.start, r.span, columns)),
       weekdayAxis: false,
     };
@@ -57,7 +65,7 @@ export function planLayout(spec: PlanSpec, now: Date): PlanLayout {
   return {
     columns,
     columnIds: Array.from({ length: columns }, (_, i) => (first + i) % 7),
-    today: (origin + 0.5) / columns,
+    today: (origin + moment) / columns,
     bars: raw.map((r) => clip(r.start, r.span, columns)),
     weekdayAxis,
   };

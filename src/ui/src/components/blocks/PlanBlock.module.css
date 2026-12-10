@@ -53,10 +53,18 @@
   }
 }
 
-.steps {
+/* Two classes, to beat the transcript's `.body :where(ol)` and
+   `:where(ol > li)` padding whatever the stylesheet order: a padded list
+   shifts the step rows off the axis row the today line is placed against. */
+.plan .steps {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.plan .steps > li {
+  margin: 0;
+  padding: 0;
 }
 
 .steps > li::before {

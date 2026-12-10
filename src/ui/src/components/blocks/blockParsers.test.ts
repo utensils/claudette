@@ -309,7 +309,7 @@ describe("source and as_of", () => {
 
 describe("planLayout", () => {
   const monday = new Date(2026, 11, 7); // Mon 7 Dec 2026
-  const wednesday = new Date(2026, 11, 9);
+  const wednesday = new Date(2026, 11, 9, 12); // noon: the middle of its column
   const plan = (unit: "day" | "week", steps: PlanSpec["steps"]): PlanSpec => ({ kind: "plan", caption: "c", unit, steps });
   it("weekday starts use a Mon..Sun axis with today inside its column", () => {
     const l = planLayout(plan("day", [{ name: "a", start: "Thu", length: 1, visible: true }]), wednesday);
@@ -341,6 +341,13 @@ describe("planLayout", () => {
     expect(l.bars[0]).toEqual({ startCol: 1, span: 2 });
     expect(l.today).toBeGreaterThan(0);
     expect(l.today).toBeLessThan(1 / 4);
+  });
+  it("places today at the moment of the local day, for days and weeks", () => {
+    const early = new Date(2026, 11, 10, 0, 12); // Thu 00:12
+    const days = planLayout(plan("day", [{ name: "a", start: "Mon", length: 5, visible: false }]), early);
+    expect(days.today).toBeCloseTo((3 + 12 / 1440) / 5, 6);
+    const weeks = planLayout(plan("week", [{ name: "a", start: 0, length: 4, visible: false }]), early);
+    expect(weeks.today).toBeCloseTo((3 + 12 / 1440) / 7 / 4, 6);
   });
   it("clips a far-off step instead of drawing a huge axis", () => {
     const l = planLayout(plan("day", [{ name: "a", start: 100000, length: 3, visible: false }]), monday);

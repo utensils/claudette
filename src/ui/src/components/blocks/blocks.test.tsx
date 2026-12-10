@@ -159,8 +159,16 @@ describe("plan", () => {
     expect(c.querySelector("[style*='--plan-today: 0.5']")).toBeTruthy();
   });
   it("moves the today line with the host clock", async () => {
+    // Monday 09:00: 9/24 of the first of five columns.
     const c = await render("plan", PLAN, makeHost({ now: () => new Date(2026, 11, 7, 9) }));
-    expect(c.querySelector("[style*='--plan-today: 0.1']")).toBeTruthy();
+    expect(c.querySelector("[style*='--plan-today: 0.075;']")).toBeTruthy();
+  });
+  it("puts the today line at the current moment of the day, in local time", async () => {
+    // Thursday 00:12 on a Mon..Sun axis: just past the start of the fourth column.
+    const c = await render("plan", PLAN, makeHost({ now: () => new Date(2026, 11, 10, 0, 12) }));
+    const style = (c.querySelector("[style*='--plan-today']") as HTMLElement).getAttribute("style") ?? "";
+    const today = Number(/--plan-today:\s*([\d.]+)/.exec(style)?.[1]);
+    expect(today).toBeCloseTo((3 + 12 / 1440) / 5, 6);
   });
 });
 
@@ -256,6 +264,15 @@ describe("the new blocks undo the transcript's markdown styles", () => {
     ["AnnotateBlock", /\.notes > li::before\s*\{\s*content:\s*none/],
   ])("%s drops the coral list marker", (name, rule) => {
     expect(css(name)).toMatch(rule);
+  });
+
+  it("the plan's step rows line up with its axis under the transcript's list padding", () => {
+    // The transcript pads ol and li (`.body :where(ol)`, one class). The
+    // today line is placed against the axis row, so the step list must not
+    // move: its resets need two classes to win regardless of stylesheet order.
+    const plan = css("PlanBlock");
+    expect(plan).toMatch(/\.plan \.steps\s*\{[^}]*margin:\s*0;[^}]*padding:\s*0;/);
+    expect(plan).toMatch(/\.plan \.steps > li\s*\{[^}]*margin:\s*0;[^}]*padding:\s*0;/);
   });
 
   it("the choice table is sentence case on a neutral ground", () => {
