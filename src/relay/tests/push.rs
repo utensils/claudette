@@ -1,15 +1,16 @@
 //! Push registration and the host's wake requests (§13; #1132).
 
-use std::sync::Arc;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
-use super::client::ready_host_a;
+use super::client::{ready_host_a, wait_until};
 use super::fake::FakePhoenix;
-use crate::relay::error::RelayError;
+use crate::relay::error::{ErrorCode, RelayError, RemoteError};
 use crate::relay::push::{
     ApnsEnvironment, PushPlatform, PushRegistration, WakeReason, WakeSink, WakeThrottle,
     run_wake_watcher, wake_reason,
@@ -166,35 +167,71 @@ async fn without_push_on_the_relay_nothing_is_sent() {
 #[derive(Default)]
 struct Recorder {
     enabled: AtomicBool,
+    /// `push_enabled` calls: one per prompt the watcher has looked at.
+    checks: AtomicUsize,
+    /// `request_wake` calls.
     wakes: AtomicUsize,
+    /// Answers for the next `request_wake` calls; `Ok` once empty.
+    answers: Mutex<VecDeque<RelayError>>,
 }
 
 #[async_trait::async_trait]
 impl WakeSink for Recorder {
     fn push_enabled(&self) -> bool {
+        self.checks.fetch_add(1, Ordering::SeqCst);
         self.enabled.load(Ordering::SeqCst)
     }
 
     async fn request_wake(&self) -> Result<(), RelayError> {
         self.wakes.fetch_add(1, Ordering::SeqCst);
-        Ok(())
+        match self.answers.lock().unwrap().pop_front() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 }
 
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(50)).await;
+impl Recorder {
+    fn on() -> Arc<Self> {
+        let sink = Arc::new(Self::default());
+        sink.enabled.store(true, Ordering::SeqCst);
+        sink
+    }
+
+    fn checks(&self) -> usize {
+        self.checks.load(Ordering::SeqCst)
+    }
+
+    fn wakes(&self) -> usize {
+        self.wakes.load(Ordering::SeqCst)
+    }
+}
+
+/// Wait until the watcher has looked at `n` prompts in all (it checks
+/// `push_enabled` once per prompt, after the event filter), so what it did
+/// with them is final.
+async fn looked_at(sink: &Recorder, n: usize) {
+    wait_until(|| sink.checks() >= n).await;
+    assert_eq!(sink.checks(), n);
+}
+
+fn rate_limited() -> RelayError {
+    RelayError::Remote(RemoteError {
+        status: None,
+        code: ErrorCode::RateLimited,
+        message: "slow down".into(),
+        retry_after: None,
+    })
 }
 
 #[tokio::test]
 async fn the_watcher_wakes_for_a_question_a_plan_and_an_approval() {
     for tool in ["AskUserQuestion", "ExitPlanMode", "Bash"] {
-        let sink = Arc::new(Recorder::default());
-        sink.enabled.store(true, Ordering::SeqCst);
+        let sink = Recorder::on();
         let (tx, rx) = broadcast::channel(16);
         let _w = run_wake_watcher(sink.clone(), rx, Duration::ZERO);
         tx.send(prompt(tool)).unwrap();
-        settle().await;
-        assert_eq!(sink.wakes.load(Ordering::SeqCst), 1, "{tool}");
+        wait_until(|| sink.wakes() == 1).await;
     }
 }
 
@@ -206,40 +243,64 @@ async fn the_watcher_ignores_other_events_and_a_relay_without_push() {
 
     // Push off on the relay: a prompt asks for nothing.
     tx.send(prompt("AskUserQuestion")).unwrap();
-    settle().await;
-    assert_eq!(sink.wakes.load(Ordering::SeqCst), 0);
+    looked_at(&sink, 1).await;
+    assert_eq!(sink.wakes(), 0);
 
-    // Push on: other events still ask for nothing.
+    // Push on: other events are not even looked at, and ask for nothing.
+    // The prompt after them shows they were handled (events are in order).
     sink.enabled.store(true, Ordering::SeqCst);
     tx.send(json!({"event": "agent-stream", "payload": {}}))
         .unwrap();
-    settle().await;
-    assert_eq!(sink.wakes.load(Ordering::SeqCst), 0);
+    tx.send(prompt("AskUserQuestion")).unwrap();
+    looked_at(&sink, 2).await;
+    wait_until(|| sink.wakes() == 1).await;
 }
 
 #[tokio::test]
 async fn the_watcher_coalesces_a_burst_of_prompts() {
-    let sink = Arc::new(Recorder::default());
-    sink.enabled.store(true, Ordering::SeqCst);
+    let sink = Recorder::on();
     let (tx, rx) = broadcast::channel(16);
     let _w = run_wake_watcher(sink.clone(), rx, Duration::from_secs(60));
     for tool in ["AskUserQuestion", "ExitPlanMode", "Bash"] {
         tx.send(prompt(tool)).unwrap();
     }
-    settle().await;
-    assert_eq!(sink.wakes.load(Ordering::SeqCst), 1);
+    looked_at(&sink, 3).await;
+    assert_eq!(sink.wakes(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_wake_does_not_use_up_the_interval_but_a_rate_limited_one_does() {
+    let sink = Recorder::on();
+    sink.answers
+        .lock()
+        .unwrap()
+        .extend([RelayError::NotConnected, rate_limited()]);
+    let (tx, rx) = broadcast::channel(16);
+    let _w = run_wake_watcher(sink.clone(), rx, Duration::from_secs(60));
+
+    // The socket was down: the next prompt tries again.
+    tx.send(prompt("AskUserQuestion")).unwrap();
+    looked_at(&sink, 1).await;
+    wait_until(|| sink.wakes() == 1).await;
+    // The relay says over its limit: that counts, like a sent wake.
+    tx.send(prompt("AskUserQuestion")).unwrap();
+    looked_at(&sink, 2).await;
+    wait_until(|| sink.wakes() == 2).await;
+    tx.send(prompt("AskUserQuestion")).unwrap();
+    looked_at(&sink, 3).await;
+    assert_eq!(sink.wakes(), 2);
 }
 
 #[tokio::test]
 async fn the_watcher_stops_when_dropped() {
-    let sink = Arc::new(Recorder::default());
-    sink.enabled.store(true, Ordering::SeqCst);
+    let sink = Recorder::on();
     let (tx, rx) = broadcast::channel(16);
     drop(run_wake_watcher(sink.clone(), rx, Duration::ZERO));
-    settle().await;
-    let _ = tx.send(prompt("AskUserQuestion"));
-    settle().await;
-    assert_eq!(sink.wakes.load(Ordering::SeqCst), 0);
+    // Aborted: the receiver goes away with the task.
+    wait_until(|| tx.receiver_count() == 0).await;
+    assert!(tx.send(prompt("AskUserQuestion")).is_err());
+    assert_eq!(sink.checks(), 0);
+    assert_eq!(sink.wakes(), 0);
 }
 
 #[tokio::test]
@@ -252,7 +313,7 @@ async fn a_host_wake_through_the_real_client_reaches_the_relay_with_no_content()
     let _w = run_wake_watcher(client.clone(), rx, Duration::from_secs(60));
 
     tx.send(prompt("AskUserQuestion")).unwrap();
-    super::client::wait_until(|| !pushes(&phoenix, "push_wake").is_empty()).await;
+    wait_until(|| !pushes(&phoenix, "push_wake").is_empty()).await;
     // Nothing of the prompt (its question, ids, tool) reaches the relay.
     assert_eq!(pushes(&phoenix, "push_wake"), vec![json!({})]);
     client.close().await;

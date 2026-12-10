@@ -29,7 +29,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::RelayClient;
-use super::error::RelayError;
+use super::error::{ErrorCode, RelayError};
 
 /// The host event that means an agent is waiting for the user
 /// (`AskUserQuestion`, `ExitPlanMode`, or a tool approval). Both hosts emit
@@ -237,15 +237,24 @@ impl WakeThrottle {
         }
     }
 
-    /// Whether a request may go out at `now`; if so, it counts.
+    /// Whether a request may go out at `now`. It does not count until
+    /// [`WakeThrottle::record`].
+    pub fn ready(&self, now: Instant) -> bool {
+        !matches!(self.last, Some(last) if now.saturating_duration_since(last) < self.interval)
+    }
+
+    /// Count a request made at `now`.
+    pub fn record(&mut self, now: Instant) {
+        self.last = Some(now);
+    }
+
+    /// [`WakeThrottle::ready`], and if so [`WakeThrottle::record`].
     pub fn allow(&mut self, now: Instant) -> bool {
-        match self.last {
-            Some(last) if now.saturating_duration_since(last) < self.interval => false,
-            _ => {
-                self.last = Some(now);
-                true
-            }
+        let ready = self.ready(now);
+        if ready {
+            self.record(now);
         }
+        ready
     }
 }
 
@@ -296,11 +305,21 @@ async fn watch(
         let Some(reason) = wake_reason(&event) else {
             continue;
         };
-        if !sink.push_enabled() || !throttle.allow(Instant::now()) {
+        let now = Instant::now();
+        if !sink.push_enabled() || !throttle.ready(now) {
             continue;
         }
-        if let Err(error) = sink.request_wake().await {
-            tracing::debug!(target: "claudette::relay", ?reason, %error, "push wake not requested");
+        // Only a wake the relay took, or refused as over its limit, uses
+        // the interval: after a failure (socket down, timeout) the next
+        // prompt tries again.
+        match sink.request_wake().await {
+            Ok(()) => throttle.record(now),
+            Err(error) => {
+                if error.remote_code() == Some(&ErrorCode::RateLimited) {
+                    throttle.record(now);
+                }
+                tracing::debug!(target: "claudette::relay", ?reason, %error, "push wake not requested");
+            }
         }
     }
 }
