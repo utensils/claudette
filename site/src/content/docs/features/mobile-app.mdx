@@ -6,7 +6,7 @@ description: Pair your iPhone with a running Claudette desktop or headless serve
 Claudette ships a first-party iOS client (built with Tauri 2 Mobile) that pairs with a running Claudette desktop or a headless `claudette-server` and lets you drive chat sessions from your phone — browse workspaces, send prompts, watch agents stream replies, answer `AskUserQuestion` prompts, and approve `ExitPlanMode` plans.
 
 :::note[Status]
-The mobile app is being built incrementally. The iOS foundation — pair, browse, chat, and approve over WSS — is in place, the app builds for the simulator, and maintainers can publish builds to TestFlight testers with a workflow (see [Building the iOS app](#building-the-ios-app)). It is not on the App Store. See the [project tracker](https://github.com/utensils/Claudette/pulls) for live status.
+The mobile app is being built incrementally. The iOS foundation — pair, browse, chat, and approve over WSS — is in place, the app builds for the simulator, and maintainers can publish builds to TestFlight testers with a workflow (see [Building the iOS app](#building-the-ios-app)). It is not on the App Store. The same app also builds and runs on Android (see [Building the Android app](#building-the-android-app)); there is no published Android build. See the [project tracker](https://github.com/utensils/Claudette/pulls) for live status.
 :::
 
 ## What's there today
@@ -189,6 +189,84 @@ It signs automatically with an App Store Connect API key: Xcode gets the distrib
 The run attaches its build log for seven days. In a signed run, the team ID, key ID and issuer ID are first replaced with `***`; if any of them, or any part of the key, would remain, the log is not attached. The key file exists only in the runner's temporary directory during the run and is deleted at the end, whether the run succeeded or not. The app declares that it uses only exempt encryption (`ITSAppUsesNonExemptEncryption` is `false`), so App Store Connect does not ask the export-compliance questions for each build.
 
 Only one signed run goes at a time; another waits for it. **A re-run reuses its run's build number**, and App Store Connect rejects a build number it has already received, so re-run only a run that did not upload; otherwise start a new run.
+
+## Building the Android app
+
+This section is for contributors and maintainers. Android uses the same source as iOS (`src-mobile/` and `src/ui-mobile/`), the same version, and the same icon; [`src-mobile/README.md`](https://github.com/utensils/Claudette/blob/main/src-mobile/README.md) has the details.
+
+### On an emulator or a phone
+
+On macOS or Linux, with a JDK (17 or later) and the Android SDK, and no Google account or signing setup:
+
+```bash
+make setup            # once: toolchain, including the pinned Tauri CLI
+make android-setup    # once: Android Rust targets and front-end dependencies; checks the JDK, SDK and NDK
+make android-build    # generates the Gradle project if needed and builds a debug APK
+make android-run      # installs and launches it on the connected emulator or phone
+make android-smoke    # installs and launches it, then fails unless the app shows, its QR scanner opens and nothing crashes
+```
+
+`make android-setup` names any Android SDK package that is missing, with the `sdkmanager` command to install it; `scripts/android.sh sdk-packages` prints the exact versions the build is pinned to. An emulator's camera cannot see your screen, so pair with **Enter a code instead**; from an emulator, the computer it runs on is `10.0.2.2`.
+
+### What works on Android
+
+Pairing with a QR code or a pasted code, and everything after it, works as on iPhone. Two things differ:
+
+- **No relay.** See [Over a relay](#over-a-relay).
+- **The session token is kept in a file** in the app's private storage, which other apps cannot read, instead of a keystore. The app turns Android's backup and device-to-device transfer off, so as on iPhone the token never leaves the phone: after moving to a new phone, pair with each server again.
+
+The app asks for the camera when you tap **Scan QR code**, and for nothing else. It targets Android 16 (API level 36): an app that targets Android 17 needs a new permission, with its own prompt, to reach computers on the local network, and the app does not ask for it yet.
+
+### Version and version code
+
+The version testers see (`versionName`) is the `version` in `src-mobile/Cargo.toml`, the same as the desktop and iOS apps. The version code is a plain integer that must grow with every release: Android will not install a lower one over a higher one. The Android workflow uses its run number.
+
+### Android workflow
+
+The **Android** workflow (`.github/workflows/android.yml`) builds the app on a Linux runner. It only runs when started by hand: **Actions → Android → Run workflow**, which GitHub offers once the workflow file is on the default branch (`main`). It has two inputs:
+
+- **ref**: the branch, tag or commit to build (default `feat/mobile`). The build uses that ref's scripts and toolchain pins.
+- **mode**:
+  - `debug` (the default): a debug APK for phones and emulators, launched once on an emulator to check that it starts, and attached to the run for three days. It uses no secrets and needs no approval. Install it with `adb install -r Claudette-debug.apk`.
+  - `release`: a release APK, which installs directly on a phone, and an AAB, the file Google Play takes. Both are signed with the release keystore and checked, the APK is launched once on an emulator with its QR scanner opened, and both are attached to the run for 30 days.
+
+Nothing is uploaded to Google Play. Play accepts a new app's first bundle only through the Play Console, so the AAB from a `release` run is the file to upload there by hand.
+
+Pull requests also build a release APK, signed with a throwaway key, and launch it on an emulator, opening its QR scanner (the **Mobile (Android)** check). A change that breaks the Android build, stops the app from starting, or crashes the scanner fails before it merges.
+
+#### One-time setup (owner)
+
+1. Create the release keystore, and keep the file and its password somewhere safe. Every update must be signed with the same key: a phone refuses an update signed with another, and without the key the only way forward is for testers to uninstall and reinstall.
+
+   ```bash
+   keytool -genkeypair -v -keystore claudette-release.jks -storetype PKCS12 -keyalg RSA -keysize 4096 -validity 10000 -alias claudette
+   ```
+
+2. In the repository, create an environment named `android-release` (**Settings → Environments → New environment**) and add yourself under **Required reviewers**. Do this before anyone starts a `release` run: if the environment does not exist yet, GitHub creates an unprotected one for that run, with no reviewer.
+3. Under the environment's **Deployment branches and tags**, choose **Selected branches and tags** and allow `main` only.
+4. Add these four secrets to that environment, not as repository secrets:
+
+| Secret | What it holds |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | The keystore file, base64-encoded: the output of `base64 -i claudette-release.jks`. |
+| `ANDROID_KEYSTORE_PASSWORD` | The keystore's password. |
+| `ANDROID_KEY_ALIAS` | The alias of the key (`claudette` in the command above). |
+| `ANDROID_KEY_PASSWORD` | The key's password. A PKCS12 keystore, which the command above creates, has one password for both. |
+
+5. Delete any repository secrets (**Settings → Secrets and variables → Actions**) with these four names. Any workflow job can read repository secrets without the environment's approval, so a copy there would bypass the reviewer.
+
+#### What a run does
+
+- A `debug` run starts at once. Its job has no access to the environment or its secrets.
+- Every run first resolves **ref** to one commit and shows the ref and the commit SHA in the run's summary. All later steps build exactly that commit, even if the branch moves.
+- A `release` run waits until a required reviewer approves it (**Review deployments** on the run). Before approving, check that the commit SHA in the run's summary is the one you mean to sign. Only then does the job start and receive the secrets. Its first step, before any code from the ref runs, checks that all four secrets are set and well formed and names any that are missing or malformed, without showing their values.
+- The app is built unsigned and signed afterwards, so the build itself, including every tool it runs, never has the keystore's password.
+- It then checks the signed files: version, version code, application ID, the Android versions it supports and targets, that it asks only for the permissions the repository allows, that backups are off, that it is not debuggable, that it is signed by the keystore's certificate, and that its native libraries support 16 KB memory pages, which Google Play requires. The run's summary shows the version, the version code and the certificate's fingerprint.
+- The signed job does not use the build cache, so nothing a build of another ref left behind can reach a signed build.
+
+The run attaches its build log for seven days; in a signed run, only after checking that neither password is in it. The keystore file exists only in the runner's temporary directory during the run and is deleted at the end, whether the run succeeded or not.
+
+Only one signed run goes at a time; another waits for it. A re-run reuses its run's version code.
 
 ## Privacy implications
 

@@ -4,7 +4,7 @@ The Claudette iOS / Android client. Thin WSS remote-control app — it pairs wit
 
 ## Status
 
-iOS foundation work, Phase 5+. The Rust side ships the pair / connect / list / forget surface plus a generic `send_rpc` JSON-RPC passthrough and an event-forwarder that re-emits server events to the webview. The mobile webview frontend lives at `src/ui-mobile/` and has the connect, workspace-list, and chat screens.
+iOS foundation work, Phase 5+; the same app builds and runs on Android (see "Build for Android"). The Rust side ships the pair / connect / list / forget surface plus a generic `send_rpc` JSON-RPC passthrough and an event-forwarder that re-emits server events to the webview. The mobile webview frontend lives at `src/ui-mobile/` and has the connect, workspace-list, and chat screens.
 
 ## Setup (iOS, one-time)
 
@@ -94,6 +94,106 @@ Checks the IPA again and uploads it with `xcrun altool --upload-app --p8-file-pa
 - **Build log:** attached for seven days. In the signed job, `scripts/ios-sim.sh redact-log` first replaces the team ID, key ID, issuer ID and key path with `***`, and fails, so the log is not attached, if any of those or any line of the key remains.
 - **Runner:** `macos-26` with its default Xcode. The jobs install `xcodegen`, `cocoapods` and `libimobiledevice` if missing (`tauri ios init` would otherwise install them itself), and the iOS platform if no simulator runtime matches the SDK.
 
+## Build for Android
+
+The same Rust crate and front end, packaged by the Tauri CLI as a Gradle project. macOS or Linux; no Google account or signing setup needed for a debug build:
+
+```bash
+make setup            # once: toolchain, including the pinned Tauri CLI (mise.toml)
+make android-setup    # once: Android Rust targets, src/ui-mobile deps, checks the JDK, SDK and NDK below
+make android-build    # generates gen/android if missing, builds the front end and a debug APK
+make android-run      # installs and launches it on the connected emulator or phone
+make android-smoke    # installs and launches it, then fails unless the app shows, its QR scanner opens and nothing crashes
+```
+
+- `make android-init` regenerates `gen/android` from scratch; run it after changing `tauri.conf.json`, anything under `android/`, `assets/logo.png`, the pins in `scripts/android.sh` or the Tauri CLI version.
+- `make android-build` builds for this machine's emulator ABI (arm64 on Apple silicon, otherwise x86_64). `ANDROID_TARGETS="aarch64 x86_64"` builds others, from `aarch64`, `armv7`, `i686` and `x86_64`; a phone needs `aarch64`.
+- The build artifact is `gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk`, signed by Gradle with the machine's debug key. It is built with line-table debug info only, which keeps it near 130 MB per ABI instead of 350 MB; export `CARGO_PROFILE_DEV_DEBUG=full` to step through Rust in a native debugger.
+- `RUSTFLAGS` from the environment is not passed to the build. cargo takes rustflags from one source, so it would replace the flags the Tauri CLI sets for Android (the system libraries it links against). `-Dwarnings`, which CI sets, is carried over as `CARGO_BUILD_WARNINGS=deny`, so a warning in this workspace's crates still fails CI's build; any other flag is reported and dropped.
+- `make android-run` and `make android-smoke` use the one connected device (`adb devices`); with several, set `ANDROID_SERIAL`. Start an emulator from Android Studio, or with `emulator -avd <name>`. An emulator's camera cannot see your screen, so pair with **Enter a code instead**; from the emulator, the computer it runs on is `10.0.2.2`.
+- `make android-smoke` reads the screen through Android's accessibility dump (`uiautomator`), which sees the text inside the web view in debug and release builds alike. It passes when the web view shows the bundled front end (`src/ui-mobile/index.html`'s title and the pairing screen's scan button), tapping that button opens the camera without the app dying, and Android's crash log has nothing for the app. `make android-smoke ARGS=release` tests the signed APK `android-release` left, and a path tests any APK. The scanner step exists because a release build once crashed there: R8 had removed classes the scanner's ML Kit reaches by reflection (`android/app/proguard-claudette.pro` keeps them now), which no debug build shows. CI runs it on a release build for every pull request.
+
+What a fresh machine needs:
+
+- **A JDK, 17 or later**, as `JAVA_HOME` or the `java` on `PATH`. On macOS, `export JAVA_HOME="$(/usr/libexec/java_home -v 17)"` picks an installed one.
+- **The Android SDK**, from Android Studio or the command-line tools (`brew install --cask android-commandlinetools`). The scripts read `ANDROID_HOME`, then `ANDROID_SDK_ROOT`, then the usual places (`~/Library/Android/sdk`, `~/Android/Sdk`, Homebrew's). A variable that is set but wrong is an error, not a fallback.
+- **These SDK packages**, at exactly the versions `scripts/android.sh sdk-packages` prints: platform-tools, the platform the generated project compiles against, build-tools and the NDK. `make android-setup` stops with the `sdkmanager` line for any that is missing; it installs no SDK package itself. Install them first: Gradle downloads a missing platform or build-tools on its own once the SDK licences are accepted, and then builds against whatever it picked.
+
+  ```bash
+  sdkmanager $(scripts/android.sh sdk-packages)
+  ```
+
+The pins are at the top of `scripts/android.sh`: the NDK (r28, which links 16 KB page-aligned libraries by default), the platform and build-tools of the pinned Tauri CLI's project template, and `targetSdk`. `make android-init` fails if the generated project no longer compiles against the pinned platform, so a Tauri CLI bump that changes the template is noticed there.
+
+Settings that must survive regeneration live in tracked files:
+
+| File | What |
+|---|---|
+| `tauri.conf.json` | Application ID (the `identifier`), `bundle.android.minSdkVersion` (24, Android 7.0). No `version` (see "Version and build number"). |
+| `android/AndroidManifest.overlay.xml` | Merged by Gradle into the generated manifest: `make android-init` copies it to `gen/android/app/src/debug/` and `src/release/`, so it applies to every variant without editing the generated file. Turns backups and device-to-device transfer off, because a paired server's session token is in the app's private data directory and, like the iOS Keychain items, must stay on the phone. Permissions are not declared here: `INTERNET` is in the generated manifest, `CAMERA` comes from the barcode-scanner plugin. |
+| `android/app/` | Copied over the generated project, same paths. `res/values/themes.xml` replaces the generated light-and-dark theme with a dark one whose window is the app background `#1c1815` (without it the app flashes white before the page paints); `res/xml/data_extraction_rules.xml` is the Android 12+ half of "no backups"; `res/mipmap-anydpi-v26/ic_launcher.xml` is the adaptive launcher icon (below); `proguard-claudette.pro` holds the R8 keep rules a release build needs (the QR scanner's ML Kit classes), which the generated release build type applies along with every other `*.pro` file in `app/`. |
+| `../assets/logo.png` | The icon source, as for iOS. `make android-init` runs `tauri icon` on it and copies the Android set into `gen/android/app/src/main/res`: the legacy PNGs, the adaptive icon's foreground and its background colour `#1c1815`. `tauri icon` uses the logo edge to edge as the foreground, and a launcher shows only the middle two thirds of an adaptive icon, so the tracked `ic_launcher.xml` insets it to fit inside every mask shape. |
+| `scripts/android.sh` | The pins above, and `allowed_permissions`: the permissions the merged manifest may ask for. `verify` fails on any other, so a dependency cannot add one unnoticed. |
+
+Two things the Tauri CLI has no setting for are changed in the generated project by `make android-init`, each behind a check that fails if the template no longer looks as expected:
+
+- **`targetSdk` is 36**, not the template's 37. An app that targets 37 can no longer reach the local network, which is how pairing connects to a computer, until it declares `ACCESS_LOCAL_NETWORK` and the user grants it at run time; the app has no such prompt yet. Raise it together with that prompt.
+- **The launcher icons** (above).
+
+### Version and build number
+
+- **`versionName`**: the `version` in `src-mobile/Cargo.toml`, the same source as iOS. A pre-release suffix (a nightly's `0.31.0-dev.5.gabc1234`) is kept: Android's version name is free text.
+- **`versionCode`**: `ANDROID_BUILD_NUMBER`, an integer from 1 to 2100000000 that must grow with every release: Android will not install a lower one over a higher one, and Google Play rejects a repeat. Optional for debug builds (`make android-build ANDROID_BUILD_NUMBER=7`); without it the CLI derives one from the version (`major * 1000000 + minor * 1000 + patch`, so `30000` for 0.30.0).
+
+### Signed release
+
+```bash
+make android-release ANDROID_BUILD_NUMBER=<n> ANDROID_KEYSTORE_PATH=<keystore> ANDROID_KEYSTORE_PASSWORD=<password> ANDROID_KEY_ALIAS=<alias> ANDROID_KEY_PASSWORD=<password>
+```
+
+Regenerates `gen/android`, builds a release for `aarch64`, `armv7` and `x86_64` (`ANDROID_TARGETS` overrides), and leaves two signed files in `gen/android/release/`:
+
+- `Claudette-<version>-<n>.apk`: installs directly on a phone (`adb install`, or opening the file).
+- `Claudette-<version>-<n>.aab`: the bundle Google Play takes.
+
+The keystore comes only from the environment and is never written to a tracked file. The Tauri docs sign inside Gradle, by editing the generated `build.gradle.kts` to read a `keystore.properties`; this build does not. It builds the app unsigned, then signs the APK with `apksigner` (after `zipalign`) and the AAB with `jarsigner`, the SDK's and JDK's own tools. The passwords are taken out of the environment before the build starts, so nothing the build runs (Gradle, cargo build scripts, the front end's tooling) can read them, and `gen/` needs no edit. Before building, the script opens the keystore once, so a wrong password or alias fails in a second and not after the build.
+
+To create a keystore (once; keep it and its password somewhere safe, an update must be signed with the same key):
+
+```bash
+keytool -genkeypair -v -keystore claudette-release.jks -storetype PKCS12 -keyalg RSA -keysize 4096 -validity 10000 -alias claudette
+```
+
+A PKCS12 keystore has one password: use it for both `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`.
+
+`android-release` ends by checking both files (`scripts/android.sh verify`, which takes any `.apk` or `.aab`). For the APK: the application ID is `tauri.conf.json`'s, `versionName` is the version from `Cargo.toml`, `versionCode` is `ANDROID_BUILD_NUMBER`, `minSdkVersion` and `targetSdkVersion` are the tracked ones, the permissions are all in `allowed_permissions`, backups are off, the signature verifies and is the keystore's certificate (compared by SHA-256 fingerprint, which is public), the app is not debuggable and does not allow cleartext traffic, the ABIs are the ones built, the APK is zip-aligned for 16 KB pages, and every 64-bit library's `LOAD` segments are 16 KB aligned (Google Play requires both). For the AAB: its signature and signer, ABIs and 16 KB alignment; its manifest is a protobuf the SDK's tools cannot print, so version and permissions are checked on the APK from the same Gradle run.
+
+### Android workflow
+
+`.github/workflows/android.yml`, started by hand (Actions > Android > Run workflow; GitHub only offers it once the file is on `main`). Same shape as the TestFlight workflow: inputs `ref` (default `feat/mobile`) and `mode`, a `resolve` job that pins the ref to one commit SHA, and jobs that run that ref's make targets with that ref's pins.
+
+- **`mode: debug`** (default): job `debug`, no environment and no secrets, no approval. A debug APK for `aarch64` and `x86_64` (phones and both kinds of emulator), `verify`, `make android-smoke` on an emulator, and the APK attached for three days. Uses the Rust cache.
+- **`mode: release`**: job `release`, in the protected environment `android-release` (create it with a required reviewer before the first run, otherwise GitHub creates it unprotected; restrict its deployment branches to `main`; keep no repository secrets with the same four names). Its first step, before checkout, fails naming each missing or malformed secret, never a value. Then `make android-release`, and `make android-smoke ARGS=release` on an emulator, so the signed APK has been launched and its scanner opened before anyone is handed it. No Rust cache, restored or saved. The signed APK and AAB are attached for 30 days: they hold the signing certificate, which is public, and no secret.
+- **Version code:** `github.run_number`. A re-run keeps its number and so rebuilds the same version.
+- **Secrets** (in the `android-release` environment; names only):
+
+  | Secret | Becomes | What |
+  |---|---|---|
+  | `ANDROID_KEYSTORE_BASE64` | file at `ANDROID_KEYSTORE_PATH` | The keystore file, base64-encoded (`base64 -i claudette-release.jks`), written with mode 600 to `$RUNNER_TEMP/android-signing/` and deleted in an always-run step |
+  | `ANDROID_KEYSTORE_PASSWORD` | `ANDROID_KEYSTORE_PASSWORD` | The keystore's password |
+  | `ANDROID_KEY_ALIAS` | `ANDROID_KEY_ALIAS` | The alias of the key to sign with |
+  | `ANDROID_KEY_PASSWORD` | `ANDROID_KEY_PASSWORD` | That key's password (for PKCS12, the keystore's) |
+
+- **Build log:** attached for seven days. In the signed job, `scripts/android.sh check-log` first fails, so the log is not attached, if either password is in it.
+- **Google Play:** nothing is uploaded. Play takes a new app's first bundle only through the Play Console, and an upload step needs an app record and a service account that do not exist yet; the AAB this workflow attaches is the file to upload by hand.
+- **Toolchain:** `.github/actions/mobile-toolchain`, also used by CI's `Mobile (Android)` job: Rust and the Tauri CLI at `mise.toml`'s versions, bun, JDK 17, and the SDK packages `scripts/android.sh sdk-packages` prints.
+
+### What differs from iOS
+
+- **Session tokens are in a file**, not a keystore: `connections.json` in the app's private data directory, which other apps cannot read, with backups and device transfer turned off. An Android Keystore-backed store is not written yet.
+- **No relay**: it needs that same store for the device key, and the app says so on the pairing screen (`relay::unsupported_reason`).
+- **Shared with iOS, decided once:** the version (`Cargo.toml`), the icon source and background colour, how the Tauri CLI is started and which Rust toolchain the native build sees (`scripts/_mobile-common.sh`), and the front end build (`make build-ui-mobile`, run by the CLI's `beforeBuildCommand`).
+
 ## Running
 
 For a simulator build and launch, use `make ios-sim-build ios-sim-run` (above). For live reload, run the dev server from `src-mobile/` (`bun run tauri` with mise; `cargo tauri` in the Nix devshell):
@@ -104,6 +204,9 @@ cargo tauri ios dev
 
 # Physical device (requires Apple Developer signing identity):
 cargo tauri ios dev --host
+
+# Android emulator or phone (after `make android-init`; ANDROID_HOME, NDK_HOME and JAVA_HOME set):
+cargo tauri android dev
 
 # Desktop fallback for fast UI iteration (no Xcode needed):
 cargo tauri dev --bin claudette-mobile
@@ -128,13 +231,15 @@ The desktop fallback boots the same webview in a 390×844 window so you can iter
 | `src/storage.rs` | Paired-server records (`connections.json` in the app data dir). On iOS the session token and pinned fingerprint are in the Keychain (migrated from the file on first load); elsewhere they stay in the file. |
 | `src/relay.rs`, `src/relay_commands.rs` | Relay guest (#1122): enrolment, sign-in, the account's machines and relayed sessions, all through `claudette::relay`. Injects the iOS Keychain (Protected Data store) as the secret store; Android reports the relay as unavailable. Keeps pins and the relay address in `relay/relay.sqlite` in the app data dir; the `relay/` directory is excluded from backups. |
 | `src/commands.rs` | Tauri-invokable commands — `version`, `pair_with_connection_string`, `list_saved_connections`, `connect_saved`, `send_rpc`, `forget_connection`, `connection_states`, `resume_connections`, plus the per-connection event forwarder. |
-| `package.json` | Only a `tauri` script, so the iOS build phase can call the CLI as `bun tauri` (see "Build for the iOS simulator"). No dependencies. |
-| `tauri.conf.json` | Tauri config — bundle identifier `dev.claudette.mobile`, iOS minimum version 16.0. Frontend dist is `../src/ui-mobile/dist`, dev server on port 14254. No `version`: it comes from `Cargo.toml`. |
+| `package.json` | Only a `tauri` script, so the iOS build phase and Gradle's Rust tasks can call the CLI as `bun tauri` (see "Build for the iOS simulator"). No dependencies. |
+| `tauri.conf.json` | Tauri config — bundle identifier `dev.claudette.mobile`, iOS minimum version 16.0, Android minimum SDK 24. Frontend dist is `../src/ui-mobile/dist`, dev server on port 14254. No `version`: it comes from `Cargo.toml`. |
 | `capabilities/default.json` | Core webview permission manifest — grants `core:default`. |
 | `capabilities/mobile.json` | Mobile-only (iOS / Android) permissions — grants `barcode-scanner:default` for QR pairing. Split out so the desktop-fallback build still compiles without the mobile-only plugin. |
 | `icons/` | Icon for the desktop-fallback build, a copy of `src-tauri/icons/icon.png`. The iOS icons are generated from `assets/logo.png` (see "Build for the iOS simulator"). |
 | `Info.ios.plist` | iOS `Info.plist` keys merged into the generated project (camera, local network, export compliance, dark appearance). |
 | `ios/LaunchScreen.storyboard` | The iOS launch screen, copied into `gen/apple` by `make ios-init`. |
+| `android/` | Android settings that survive regeneration: the manifest overlay and the files copied over the generated project (see "Build for Android"). |
+| `gen/android/` | **Not in git**. Generated by `make android-init` (`tauri android init`); `release/` inside it holds the signed APK and AAB. |
 | `gen/apple/` | **Not in git** (`gen/` is gitignored). Generated by `make ios-init` (`tauri ios init`); regenerate locally on each machine. |
 
 The mobile webview frontend is a separate Vite project at `src/ui-mobile/` (React/TypeScript), built into `src/ui-mobile/dist/` and loaded by the Tauri config above.
