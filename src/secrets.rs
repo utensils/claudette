@@ -97,7 +97,7 @@ impl EnvValues {
         };
         let mut names: Vec<_> = dir
             .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().starts_with(".env"))
+            .filter(|e| is_env_file_name(&e.file_name().to_string_lossy()))
             .collect();
         names.sort_by_key(|e| e.file_name());
         for entry in names.into_iter().take(MAX_ENV_FILES) {
@@ -175,10 +175,111 @@ fn parse_env_into(text: &str, out: &mut Vec<String>) {
                 None => value,
             },
         };
-        if value.chars().count() >= MIN_ENV_VALUE_CHARS {
+        if counts_as_secret(key, value) {
             out.push(value.to_string());
         }
     }
+}
+
+/// Name segments that mark a `.env*` file as an example, not real values
+/// (D24): `.env.example`, `.env-sample`, `.env.dist`, ...
+const EXAMPLE_SEGMENTS: [&str; 5] = ["example", "sample", "template", "dist", "defaults"];
+
+/// A `.env*` file whose values are read: `.env`, `.env.local`, `.envrc`,
+/// but not `.env.example` and the like.
+fn is_env_file_name(name: &str) -> bool {
+    name.starts_with(".env")
+        && !name
+            .to_ascii_lowercase()
+            .split(['.', '-', '_'])
+            .any(|seg| EXAMPLE_SEGMENTS.contains(&seg))
+}
+
+/// Parts of a key name that mark its value as secret (D24).
+const SECRET_KEY_PARTS: [&str; 12] = [
+    "KEY",
+    "TOKEN",
+    "SECRET",
+    "PASSWORD",
+    "PASSWD",
+    "PASS",
+    "PWD",
+    "CREDENTIAL",
+    "AUTH",
+    "PRIVATE",
+    "SIGNATURE",
+    "DSN",
+];
+
+/// Shortest value under a neutral key name that counts (D24).
+pub const MIN_NEUTRAL_ENV_VALUE_CHARS: usize = 20;
+
+/// Whether a `.env` value is matched against documents (D24): at least
+/// [`MIN_ENV_VALUE_CHARS`] characters, and either under a secret-looking
+/// key (or a URL with `user:password@`), or at least
+/// [`MIN_NEUTRAL_ENV_VALUE_CHARS`] characters and not a plain path, plain
+/// URL, boolean, number or single lower-case word. So `NODE_ENV=production`
+/// never refuses a document that says "production".
+fn counts_as_secret(key: &str, value: &str) -> bool {
+    let n = value.chars().count();
+    if n < MIN_ENV_VALUE_CHARS {
+        return false;
+    }
+    let upper = key.to_ascii_uppercase();
+    if SECRET_KEY_PARTS.iter().any(|p| upper.contains(p)) || url_with_password(value) {
+        return true;
+    }
+    n >= MIN_NEUTRAL_ENV_VALUE_CHARS
+        && !is_plain_path(value)
+        && !is_plain_url(value)
+        && !matches!(
+            value.to_ascii_lowercase().as_str(),
+            "true" | "false" | "yes" | "no" | "on" | "off"
+        )
+        && value.parse::<f64>().is_err()
+        && !value.chars().all(|c| c.is_ascii_lowercase())
+}
+
+/// The authority part of `scheme://authority/...`, if `value` is a URL.
+fn url_authority(value: &str) -> Option<&str> {
+    let (scheme, rest) = value.split_once("://")?;
+    if scheme.is_empty()
+        || !scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    {
+        return None;
+    }
+    Some(rest.split(['/', '?', '#']).next().unwrap_or(""))
+}
+
+/// `scheme://user:password@host...`.
+fn url_with_password(value: &str) -> bool {
+    url_authority(value)
+        .and_then(|a| a.rsplit_once('@'))
+        .is_some_and(|(userinfo, _)| userinfo.contains(':'))
+}
+
+/// A URL with no credentials in it.
+fn is_plain_url(value: &str) -> bool {
+    url_authority(value).is_some_and(|a| !a.contains('@')) && !value.contains(char::is_whitespace)
+}
+
+/// An absolute, home- or dot-relative path with only path characters.
+fn is_plain_path(value: &str) -> bool {
+    let b = value.as_bytes();
+    let rooted = value.starts_with('/')
+        || value.starts_with("./")
+        || value.starts_with("../")
+        || value.starts_with("~/")
+        || (b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && matches!(b[2], b'\\' | b'/'));
+    rooted
+        && value.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '/' | '\\' | '.' | '_' | '-' | '~' | ':')
+        })
 }
 
 /// The first secret in `text` (by position), with the 1-based line it

@@ -199,7 +199,11 @@ A write is refused outright when the HTML holds what looks like a secret. Nothin
 - AWS access key ids, and AWS secret access keys written next to their label;
 - GitHub tokens, `sk-` API keys (Anthropic, OpenAI and others) and Slack tokens;
 - PEM private key blocks and JWT bearer tokens;
-- any value of 8 or more characters from a `.env*` file at the root of the workspace the write came from. Only that folder is read, never its subfolders. A write that comes from no workspace skips this check.
+- secret values from the `.env*` files at the root of the workspace the write came from. Only that folder is read, never its subfolders, and example files such as `.env.example`, `.env.sample`, `.env.template`, `.env.dist` and `.env.defaults` are skipped. A value counts when it is at least 8 characters long and either:
+  - its name looks secret (it contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASS`, `PWD`, `CREDENTIAL`, `AUTH`, `PRIVATE`, `SIGNATURE` or `DSN`), or it is a URL with a password in it; or
+  - it is at least 20 characters long and is not a plain path, a plain URL, a number, `true`/`false` or a single lower-case word.
+
+  So `NODE_ENV=production` never refuses a document that mentions "production". A write that comes from no workspace skips this check.
 
 The error code is `secret_detected`. The error names the kind of secret and its line, never the value itself, and nothing about the match is logged. Restoring an earlier version is never refused.
 

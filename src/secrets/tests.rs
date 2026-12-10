@@ -80,7 +80,7 @@ fn the_earliest_secret_wins() {
 fn env_values_parse_quotes_exports_and_comments() {
     let v = fake(SecretKind::EnvValue);
     let env = EnvValues::from_text(&format!(
-        "# comment\nSHORT=abc\nexport A=\"{v}-a\"\nB='{v}-b'\nC={v}-c # trailing\n\
+        "# comment\nSHORT=abc\nexport A_TOKEN=\"{v}-a\"\nB_KEY='{v}-b'\nC_SECRET={v}-c # trailing\n\
          not a line\nD=\n"
     ));
     assert_eq!(env.len(), 3);
@@ -103,11 +103,11 @@ fn env_values_parse_quotes_exports_and_comments() {
 fn env_files_are_read_from_the_root_only() {
     let dir = tempfile::tempdir().unwrap();
     let v = fake(SecretKind::EnvValue);
-    std::fs::write(dir.path().join(".env"), format!("A={v}-root\n")).unwrap();
-    std::fs::write(dir.path().join(".env.local"), format!("B={v}-local\n")).unwrap();
-    std::fs::write(dir.path().join("env.txt"), format!("C={v}-other\n")).unwrap();
+    std::fs::write(dir.path().join(".env"), format!("A_KEY={v}-root\n")).unwrap();
+    std::fs::write(dir.path().join(".env.local"), format!("B_KEY={v}-local\n")).unwrap();
+    std::fs::write(dir.path().join("env.txt"), format!("C_KEY={v}-other\n")).unwrap();
     std::fs::create_dir(dir.path().join("sub")).unwrap();
-    std::fs::write(dir.path().join("sub/.env"), format!("D={v}-nested\n")).unwrap();
+    std::fs::write(dir.path().join("sub/.env"), format!("D_KEY={v}-nested\n")).unwrap();
     let env = EnvValues::load(dir.path());
     assert_eq!(env.len(), 2);
     assert!(find(&format!("{v}-root"), &env).is_some());
@@ -131,4 +131,72 @@ fn kinds_have_stable_names() {
         assert!(!kind.describe().is_empty());
     }
     assert_eq!(SecretKind::EnvValue.as_str(), "env_value");
+}
+
+/// D24: ordinary settings never refuse a document.
+#[test]
+fn neutral_env_values_need_length_and_shape() {
+    let token12 = ["fake", "Tok3n", "abc"].concat();
+    let neutral32 = ["Fk3", &"x9Q".repeat(9), "zz"].concat();
+    let env = EnvValues::from_text(&format!(
+        "NODE_ENV=production\nAWS_PROFILE=development\nHOST=localhost:3000\n\
+         API_TOKEN={token12}\nBUILD_ID={neutral32}\n\
+         DOCS_URL=https://docs.example.com/guide/start\n\
+         CACHE_DIR=/var/cache/some-long-folder/name\n\
+         BIG_NUMBER=12345678901234567890123\n\
+         WORD=supercalifragilisticexpialidocious\n\
+         DATABASE_URL=postgres://app:{token12}@db.example.com/app\n"
+    ));
+    let hit = |text: &str| find(text, &env).is_some();
+    assert_eq!(token12.len(), 12);
+    assert_eq!(neutral32.len(), 32);
+    assert!(!hit(
+        "We ship to production in development, at localhost:3000."
+    ));
+    assert!(hit(&format!("token {token12}")));
+    assert!(hit(&format!("id {neutral32}")));
+    assert!(!hit("see https://docs.example.com/guide/start"));
+    assert!(!hit("under /var/cache/some-long-folder/name"));
+    assert!(!hit("12345678901234567890123"));
+    assert!(!hit("supercalifragilisticexpialidocious"));
+    // A URL holding a password counts whatever its key.
+    let env = EnvValues::from_text(&format!(
+        "UPSTREAM=https://bot:{token12}@git.example.com/repo\n"
+    ));
+    assert!(find(&format!("https://bot:{token12}@git.example.com/repo"), &env).is_some());
+}
+
+#[test]
+fn example_env_files_are_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let v = fake(SecretKind::EnvValue);
+    for (name, suffix) in [
+        (".env.example", "example"),
+        (".env.sample", "sample"),
+        (".env-template", "template"),
+        (".env.dist", "dist"),
+        (".env.defaults", "defaults"),
+        (".env.local.example", "nested-example"),
+    ] {
+        std::fs::write(dir.path().join(name), format!("API_KEY={v}-{suffix}\n")).unwrap();
+    }
+    for (name, suffix) in [
+        (".env", "plain"),
+        (".env.local", "local"),
+        (".env.production", "production"),
+        (".envrc", "rc"),
+    ] {
+        std::fs::write(
+            dir.path().join(name),
+            format!("export API_KEY={v}-{suffix}\n"),
+        )
+        .unwrap();
+    }
+    let env = EnvValues::load(dir.path());
+    assert_eq!(env.len(), 4);
+    assert!(find(&format!("{v}-example"), &env).is_none());
+    assert!(find(&format!("{v}-nested-example"), &env).is_none());
+    for suffix in ["plain", "local", "production", "rc"] {
+        assert!(find(&format!("{v}-{suffix}"), &env).is_some(), "{suffix}");
+    }
 }
