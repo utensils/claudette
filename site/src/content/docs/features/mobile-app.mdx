@@ -25,7 +25,10 @@ The tabs under **Inbox** (see the screens the app has today):
 - **New task** starts a workspace and sends its first message: pick the repository and model, choose whether the agent plans first, describe the task and attach up to four photos from the library. Photos are sent with their metadata, including location if the photo has it, so remove it first if that matters. It needs the Operator role.
 - **Usage** shows today or the last 30 days (cost, sessions, success, tokens), cost by model, and the plan-limit windows with their reset times. It is the owner's: a paired phone with a lower role sees why, not the numbers.
   - **Cost by model** splits the same cost as the dashboard's Cost tile, so the models add up to it. Cost from turns that recorded no model, from before Claudette recorded per-turn usage, and from deleted workspaces shows as **No model recorded**. Codex and Antigravity costs are estimates the Cost tile leaves out, so they are not listed here; the desktop's **Usage by model** panel in Analytics shows them. It needs a desktop or `claudette-server` with this release.
-- **Factories** shows that the phone cannot read factories yet.
+- **Factories** lists the factories on a paired desktop and, for each one, the task counts per stage, the budget (spent against the limit), what waits on you, and the runs in flight with their role and model. It reads and decides only: there is no pause, create or edit. The tab appears only when the desktop supports it, so it is absent on `claudette-server` and on an older desktop.
+  - **Deciding** needs the Owner role. An approval has **Approve merge**; a lead's ask has **Done** and **Reply** (the same labels as the desktop, and Reply sends your note); a review loop's ask shows what its review rounds have cost so far (when the desktop reports it) and offers the answers the loop allows, such as **Run another round**, **Accept as is** or **Take over**. Other roles see the same cards read-only. A question from a run and a budget limit are shown but not answered here.
+  - If the desktop says a decision was already made (another device, the desktop, or an earlier send from this phone), the phone says so and refreshes the view. Any other error is shown on the card and nothing is marked done.
+  - The view refreshes shortly after the desktop reports a change, when you return to the app and when the connection comes back. While offline it keeps what it last loaded and says when that was. "Today's" spend uses the phone's own midnight.
 
 ## Pairing flow
 
@@ -121,7 +124,7 @@ These are tracked but intentionally out of scope for the first release:
 - **No relay on Android.** See [Over a relay](#over-a-relay).
 - **No agent runtime on the phone.** All `claude` subprocesses run on the paired desktop or server — the phone is a thin remote-control client. (This is what makes a single-codebase Tauri Mobile build feasible.)
 - **No terminal / file editor / voice.** These desktop features stay on the desktop. The phone reads diffs (see **Changes**) but never edits files, and has no in-app voice capture.
-- **No factory views.** [Factories](/claudette/features/factories/) have no board or controls on the phone. You can still chat in a factory worker's or the lead's session.
+- **Factories are read and decide only.** The phone shows [factories](/claudette/features/factories/) and answers their owner decisions, but cannot create, pause or edit one, raise a budget or open a pull request from a decision. You can still chat in a factory worker's or the lead's session.
 - **Photos only.** **New task** attaches photos from the library; other files and `@`-mentions are not wired.
 - **No push notifications.** Agent-finished and `AskUserQuestion` events come in over the active WSS connection only; close the app and you'll miss prompts until you reopen.
 - **No App Store release.** Maintainers can publish builds to TestFlight testers; see [Building the iOS app](#building-the-ios-app).

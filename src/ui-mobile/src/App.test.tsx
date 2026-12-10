@@ -1,7 +1,8 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { App } from "./App";
+import { DESKTOP_FEATURES } from "./client/mockHost";
 import { setup } from "./test/harness";
 
 describe("App", () => {
@@ -36,12 +37,42 @@ describe("App", () => {
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Order history pagination" })).not.toBeInTheDocument());
   });
 
-  it("gates a tab by what the host supports", async () => {
+  it("hides the Factories tab on a host that does not advertise factories", async () => {
     const { renderUi } = await setup({ connect: false, profile: "legacy-desktop" });
     renderUi(<App />);
     await userEvent.click(await screen.findByRole("button", { name: /Studio/ }));
+    const tabs = await screen.findByRole("tablist", { name: "Main tabs" });
+    await waitFor(() => expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).not.toContain("Factories"));
+    expect(within(tabs).getAllByRole("tab")).toHaveLength(3);
+  });
+
+  it("shows the Factories tab on a host that advertises factories", async () => {
+    const { renderUi } = await setup({ connect: false });
+    renderUi(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /Studio/ }));
     await userEvent.click(await screen.findByRole("tab", { name: "Factories" }));
-    expect(await screen.findByText("Update Claudette on your desktop")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Open factory: Checkout revamp" })).toBeInTheDocument();
+  });
+
+  it("does not pull the user into Factories when the host advertises it again", async () => {
+    const { host, renderUi } = await setup({ connect: false });
+    renderUi(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /Studio/ }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Factories" }));
+    await screen.findByRole("button", { name: "Open factory: Checkout revamp" });
+    // The host loses the feature (an older build after a reconnect): the tab goes and the Inbox shows.
+    host.reply("capabilities", () => ({ protocol: "claudette-ipc", version: 1, app_version: "0.30.0", methods: ["capabilities"] }));
+    act(() => host.drop("saved-1"));
+    act(() => host.reconnect("saved-1"));
+    const tabs = await screen.findByRole("tablist", { name: "Main tabs" });
+    await waitFor(() => expect(within(tabs).queryByRole("tab", { name: "Factories" })).not.toBeInTheDocument());
+    expect(within(tabs).getByRole("tab", { name: /Inbox/ })).toHaveAttribute("aria-selected", "true");
+    // It comes back: the tab returns, but nothing switches to it without a tap.
+    host.reply("capabilities", () => ({ protocol: "claudette-ipc", version: 1, app_version: "0.31.0", methods: ["capabilities"], remote_protocol: 1, host_kind: "desktop", features: DESKTOP_FEATURES }));
+    act(() => host.drop("saved-1"));
+    act(() => host.reconnect("saved-1"));
+    expect(await within(tabs).findByRole("tab", { name: "Factories" })).toHaveAttribute("aria-selected", "false");
+    expect(within(tabs).getByRole("tab", { name: /Inbox/ })).toHaveAttribute("aria-selected", "true");
   });
 
   it("keeps the Relay screen reachable from Pair and back", async () => {
