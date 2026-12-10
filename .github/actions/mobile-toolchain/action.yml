@@ -85,6 +85,23 @@ runs:
         distribution: temurin
         java-version: "17"
 
+    # Gradle's own downloads (its distribution, the Android Gradle plugin,
+    # Kotlin, AndroidX). Without a cache every run fetches them from Maven
+    # Central, which rate-limits shared runners (HTTP 429) and fails the
+    # build. Keyed on what decides them: the Tauri CLI version (the project
+    # template), the Android pins and the crates that ship Android code.
+    # Like the Rust cache, a signed build neither restores nor saves it.
+    - name: Gradle cache
+      if: inputs.android == 'true' && inputs.rust-cache-key != ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+        key: gradle-${{ runner.os }}-${{ inputs.rust-cache-key }}-${{ hashFiles('mise.toml', 'scripts/android.sh', 'Cargo.lock') }}
+        restore-keys: |
+          gradle-${{ runner.os }}-${{ inputs.rust-cache-key }}-
+
     # The runner image ships an Android SDK with its licences accepted and
     # several NDKs. This installs exactly the packages the ref pins, so a
     # build never depends on what the image happens to have, and Gradle has
