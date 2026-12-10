@@ -202,7 +202,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let params = json!({ "query": query, "tags": tags, "status": status });
             let value = ipc::call(&info, "doc.decisions", params)
                 .await
-                .map_err(|e| render_error(e, json))?;
+                .map_err(|e| render_decisions_error(e, json))?;
             if json {
                 output::print_json(&value)?;
             } else {
@@ -440,6 +440,21 @@ fn render_decisions(value: &Value) -> String {
         out.push('\n');
     }
     out
+}
+
+/// [`render_error`], plus a hint when the app predates `doc.decisions`.
+fn render_decisions_error(e: ipc::CallError, json: bool) -> Box<dyn Error> {
+    if let ipc::CallError::Server(err) = &e
+        && err.message.contains("Unknown method: doc.decisions")
+    {
+        return format!(
+            "{}. This version of the Claudette app cannot search decisions; update the \
+             Claudette app.",
+            err.message
+        )
+        .into();
+    }
+    render_error(e, json)
 }
 
 /// Turn an IPC failure into the text `error:` prints. The app sends the

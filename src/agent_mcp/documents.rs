@@ -322,7 +322,7 @@ fn search(
         },
     };
     if a.kind == Some(DocSearchKind::Decisions) {
-        let rows = store.decisions(&DecisionFilter {
+        let rows = store.list_decisions(&DecisionFilter {
             query: a.query,
             tags: a.tags,
             status: a.status,

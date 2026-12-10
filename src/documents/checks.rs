@@ -58,6 +58,9 @@ pub struct SupersedesMeta {
     /// It can no longer change: the document has been accepted or is
     /// superseded (D25), so `doc_update_meta` would refuse it.
     pub fixed: bool,
+    /// The blocks' `supersedes` targets the metadata could be set to: other
+    /// documents that exist. Only these are suggested in a warning.
+    pub settable: std::collections::BTreeSet<String>,
 }
 
 impl SupersedesMeta {
@@ -66,8 +69,19 @@ impl SupersedesMeta {
             value: doc.supersedes.clone(),
             fixed: doc.accepted_at.is_some()
                 || doc.status == crate::model::DocumentStatus::Superseded,
+            settable: Default::default(),
         }
     }
+}
+
+/// The trimmed `supersedes` of each valid decision block, in order.
+pub fn decision_supersedes(extraction: &Extraction) -> impl Iterator<Item = &str> {
+    extraction
+        .blocks
+        .iter()
+        .filter(|b| b.kind == BlockKind::Decision && b.is_valid())
+        .filter_map(|b| b.json.as_ref()?.get("supersedes")?.as_str())
+        .map(str::trim)
 }
 
 impl PublishContext {
@@ -377,12 +391,16 @@ fn supersedes_warnings(extraction: &Extraction, meta: &SupersedesMeta, out: &mut
             "The metadata can no longer change, because the document has been accepted or is \
              superseded, so correct or remove the block's supersedes."
                 .to_string()
-        } else {
+        } else if meta.settable.contains(named) {
             format!(
-                "The document replaces another only through its metadata: call doc_update_meta \
-                 with supersedes \"{named}\" (CLI: claudette doc meta <id> --supersedes \
-                 {named}), or correct the block."
+                "Only the metadata decides what this document replaces. To make it replace \
+                 \"{named}\", set its supersedes metadata (doc_update_meta, or claudette doc \
+                 meta <id> --supersedes {named}); otherwise correct the block."
             )
+        } else {
+            "The block and the metadata disagree, and only the metadata decides what this \
+             document replaces; the block names no other existing document."
+                .to_string()
         };
         out.push(
             WarningCode::SupersedesMismatch,

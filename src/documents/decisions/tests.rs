@@ -274,26 +274,51 @@ fn existing_documents_are_indexed_once_before_the_first_read() {
         (Some(1), Some(1))
     );
 
-    assert_eq!(f.store().index_pending_decisions().unwrap(), 0);
+    assert_eq!(
+        f.store().index_pending_decisions().unwrap(),
+        IndexOutcome::default()
+    );
     assert_eq!(
         f.rows(&a),
         vec![(1, 0, "First".into()), (1, 1, "Second".into())]
     );
 }
 
-/// A document whose HTML file is gone is indexed with no decisions; the
-/// read and the other documents are unaffected.
+/// A document whose HTML file is gone, or does not match its record, is
+/// indexed with no decisions for good; the read and the other documents
+/// are unaffected.
 #[test]
-fn a_missing_file_is_indexed_as_no_decisions() {
+fn a_missing_or_corrupt_file_is_indexed_as_no_decisions() {
     let f = Fixture::new();
     let gone = f.create("Gone", &["Lost"]);
+    let corrupt = f.create("Corrupt", &["Tampered"]);
     f.create("Kept", &["Still here"]);
     f.forget_index();
     std::fs::remove_file(f.store().blobs.path(&gone, 1).unwrap()).unwrap();
+    let path = f.store().blobs.path(&corrupt, 1).unwrap();
+    let tampered = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("Tampered", "Tempered");
+    std::fs::write(&path, tampered).unwrap();
 
-    assert_eq!(f.decided(DecisionFilter::default()), vec!["Still here"]);
+    let list = f
+        .store()
+        .list_decisions(&DecisionFilter::default())
+        .unwrap();
+    assert_eq!(
+        list.decisions
+            .iter()
+            .map(|d| d.decided.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Still here"]
+    );
+    assert!(list.warnings.is_empty(), "{:?}", list.warnings);
     assert_eq!(f.indexed_version(&gone), Some(1));
-    assert_eq!(f.store().index_pending_decisions().unwrap(), 0);
+    assert_eq!(f.indexed_version(&corrupt), Some(1));
+    assert_eq!(
+        f.store().index_pending_decisions().unwrap(),
+        IndexOutcome::default()
+    );
 }
 
 /// A lazy index built from a version that is no longer current is dropped
@@ -304,7 +329,9 @@ fn a_stale_lazy_index_never_overwrites_a_newer_write() {
     let id = f.create("Plan", &["Version one"]);
     f.forget_index();
     // Read version 1 without the lock, as the lazy indexer does...
-    let stale = f.store().read_decisions(&id, 1);
+    let HtmlRead::Decisions(stale) = f.store().read_decisions(&id, 1) else {
+        panic!("version 1 is readable");
+    };
     // ...while a content write lands.
     f.replace(&id, &page(&[decision("Version two")]));
     assert!(!f.store().commit_decisions(&id, 1, &stale).unwrap());
@@ -405,6 +432,10 @@ fn the_query_matches_every_word_in_the_decision_text() {
     assert_eq!(q("sqlite redis"), Vec::<String>::new());
     assert_eq!(q("%"), vec!["Retry"]);
     assert_eq!(q("_"), vec!["Name"]);
+    // `rejected` matches on its texts, not its JSON punctuation.
+    assert_eq!(q("["), Vec::<String>::new());
+    assert_eq!(q("\""), Vec::<String>::new());
+    assert_eq!(q("cluster"), vec!["Cache"]);
     assert_eq!(q("   ").len(), 4);
 }
 
@@ -530,8 +561,18 @@ fn a_supersedes_mismatch_is_a_warning() {
         },
     );
     assert!(mismatches(&f.replace(&new, &block(&old))).is_empty());
-    let m = mismatches(&f.replace(&new, &block("someone-else")));
+    // Another existing document: the warning suggests setting it.
+    let other = f.create("Other", &[]);
+    let m = mismatches(&f.replace(&new, &block(&other)));
     assert!(m[0].contains(&format!("is \"{old}\"")), "{}", m[0]);
+    assert!(m[0].contains("doc_update_meta"), "{}", m[0]);
+    // An id the metadata would refuse (no such document, or this document
+    // itself) is never suggested: the warning only says they disagree.
+    for target in ["someone-else", new.as_str()] {
+        let m = mismatches(&f.replace(&new, &block(target)));
+        assert!(m[0].contains("disagree"), "{}", m[0]);
+        assert!(!m[0].contains("doc_update_meta"), "{}", m[0]);
+    }
     // A block with no supersedes never warns.
     assert!(mismatches(&f.replace(&new, &page(&[decision("Plain")]))).is_empty());
 
@@ -548,7 +589,13 @@ fn a_supersedes_mismatch_is_a_warning() {
 fn results_json_carries_the_rows_and_urls() {
     let f = Fixture::new();
     let id = f.create("Plan", &["Use SQLite"]);
-    let v = results_json(f.all(), "repo");
+    let v = results_json(
+        DecisionList {
+            decisions: f.all(),
+            warnings: Vec::new(),
+        },
+        "repo",
+    );
     assert_eq!(v["count"], 1);
     assert_eq!(v["kind"], "decisions");
     assert_eq!(v["scope"], "repo");
@@ -580,4 +627,90 @@ fn the_tags_filter_keeps_documents_with_every_tag() {
     assert_eq!(only(&["INFRA"]), vec!["With tags"]);
     assert_eq!(only(&["infra", "db"]), vec!["With tags"]);
     assert!(only(&["infra", "web"]).is_empty());
+}
+
+impl Fixture {
+    /// What an older build does on a content write: add version `n` (row,
+    /// and the file unless `file` is false) and make it current, without
+    /// touching the decisions index.
+    fn older_build_writes(&self, id: &str, n: u32, html: &str, file: bool) {
+        let conn = self.db.documents_conn();
+        conn.execute(
+            "INSERT INTO document_versions (id, document_id, number, source, byte_size, sha256,
+                 created_at)
+             VALUES (?1, ?2, ?3, 'mcp', ?4, ?5, ?6)",
+            rusqlite::params![
+                format!("{id}-v{n}"),
+                id,
+                n,
+                html.len() as i64,
+                crate::documents::blob::sha256_hex(html.as_bytes()),
+                crate::documents::rows::now(),
+            ],
+        )
+        .unwrap();
+        let path = self.store().blobs.path(id, n).unwrap();
+        if file {
+            std::fs::write(&path, html).unwrap();
+        } else {
+            // A directory where the file should be: reading it fails, but
+            // not with NotFound, so it reads as a failure that may pass.
+            std::fs::create_dir_all(&path).unwrap();
+        }
+        conn.execute(
+            "UPDATE documents SET current_version = ?2 WHERE id = ?1",
+            rusqlite::params![id, n],
+        )
+        .unwrap();
+    }
+}
+
+/// A version an older build wrote (index still at the previous version)
+/// is indexed before the next read: pending means "not indexed at the
+/// current version", not only "never indexed".
+#[test]
+fn a_version_written_by_an_older_build_is_indexed_before_the_next_read() {
+    let f = Fixture::new();
+    let id = f.create("Plan", &["One"]);
+    assert_eq!(f.indexed_version(&id), Some(1));
+    f.older_build_writes(&id, 2, &page(&[decision("Two")]), true);
+    assert_eq!(f.decided(DecisionFilter::default()), vec!["Two"]);
+    assert_eq!(f.indexed_version(&id), Some(2));
+}
+
+/// A read failure that may pass leaves the document pending: its stale
+/// rows are not shown, the reply says the list may be incomplete, and the
+/// next read retries and indexes it.
+#[test]
+fn a_transient_read_failure_is_retried_and_stale_rows_are_never_shown() {
+    let f = Fixture::new();
+    let id = f.create("Plan", &["One"]);
+    let html = page(&[decision("Two")]);
+    f.older_build_writes(&id, 2, &html, false);
+
+    let list = f
+        .store()
+        .list_decisions(&DecisionFilter::default())
+        .unwrap();
+    assert!(list.decisions.is_empty(), "{:?}", list.decisions);
+    assert_eq!(list.warnings.len(), 1);
+    assert_eq!(f.indexed_version(&id), Some(1));
+    let json = results_json(list, "all");
+    assert_eq!(json["warnings"][0]["code"], "decisions_incomplete");
+
+    let path = f.store().blobs.path(&id, 2).unwrap();
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, &html).unwrap();
+    let list = f
+        .store()
+        .list_decisions(&DecisionFilter::default())
+        .unwrap();
+    assert!(list.warnings.is_empty());
+    assert_eq!(
+        list.decisions
+            .iter()
+            .map(|d| d.decided.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Two"]
+    );
 }

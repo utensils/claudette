@@ -84,14 +84,22 @@ impl Prepared {
     /// Limits, the publish checks (a secret refuses the write here, before
     /// anything is staged), visible text, host scan and decision blocks.
     /// Never called under the lock.
+    /// `settable` says whether the document's `supersedes` metadata could
+    /// be set to an id (for the `supersedes_mismatch` wording).
     fn new(
         html: String,
         allowlist: &[String],
         ctx: &PublishContext,
+        settable: &dyn Fn(&str) -> bool,
     ) -> Result<Self, DocumentError> {
         rules::check_html(&html)?;
         let extraction = blocks::extract(&html);
-        let checked = checks::run_extracted(&html, &extraction, ctx)?;
+        let mut ctx = ctx.clone();
+        ctx.supersedes.settable = checks::decision_supersedes(&extraction)
+            .filter(|t| settable(t))
+            .map(str::to_string)
+            .collect();
+        let checked = checks::run_extracted(&html, &extraction, &ctx)?;
         let text = html::visible_text(&html);
         let found = scan::scan(&html, allowlist);
         let mut warnings = found.warnings;
@@ -213,6 +221,7 @@ impl<'a> DocumentStore<'a> {
             new.html.clone(),
             &settings::cdn_allowlist(self.db),
             &self.publish_context(&origin.author),
+            &|t| self.document_exists(t),
         )?;
 
         let id = uuid::Uuid::new_v4().to_string();
@@ -353,6 +362,14 @@ impl<'a> DocumentStore<'a> {
         )
     }
 
+    /// Whether a document with this id exists (read without the lock; it
+    /// only words a warning).
+    fn document_exists(&self, id: &str) -> bool {
+        self.conn()
+            .query_row("SELECT 1 FROM documents WHERE id = ?1", [id], |_| Ok(()))
+            .is_ok()
+    }
+
     /// The workspace a write's checks run against: the author's worktree,
     /// if the write names a workspace and it still has one.
     fn publish_context(&self, author: &DocumentAuthor) -> PublishContext {
@@ -432,7 +449,9 @@ impl<'a> DocumentStore<'a> {
                 self.version_html(id, number)?
             }
         };
-        let prepared = Prepared::new(new_html, &settings::cdn_allowlist(self.db), ctx)?;
+        let prepared = Prepared::new(new_html, &settings::cdn_allowlist(self.db), ctx, &|t| {
+            t != id && self.document_exists(t)
+        })?;
 
         // Phase 2, under the lock.
         let tx = self.begin()?;

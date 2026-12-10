@@ -17,9 +17,11 @@
 //! NULL. [`DocumentStore::index_pending_decisions`] indexes every document
 //! whose `decisions_version` is not its current version, one transaction
 //! per document, and runs before every read of the index and once after
-//! launch. It is idempotent, re-checks the version under the write lock, and
-//! indexes a document whose HTML file is missing or unreadable as having no
-//! decisions (a later content write indexes it again).
+//! launch. It is idempotent and re-checks the version under the write lock.
+//! A document whose HTML file is missing, or does not match its record, is
+//! indexed as having no decisions (a later content write indexes it again);
+//! any other read failure leaves it pending, to be retried on the next read,
+//! and that read's reply says the list may be incomplete.
 
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -187,27 +189,72 @@ fn build_filters(f: &DecisionFilter) -> Filters {
     for term in f.query.as_deref().map(like_terms).unwrap_or_default() {
         out.push(
             "(dd.decided LIKE ? ESCAPE '\\' OR dd.because LIKE ? ESCAPE '\\' \
-             OR dd.rejected LIKE ? ESCAPE '\\' OR dd.revisit_if LIKE ? ESCAPE '\\')",
+             OR dd.revisit_if LIKE ? ESCAPE '\\' \
+             OR EXISTS (SELECT 1 FROM json_each(dd.rejected) j WHERE j.value LIKE ? ESCAPE '\\'))",
             term,
         );
     }
     out
 }
 
+/// What [`DocumentStore::index_pending_decisions`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IndexOutcome {
+    /// Documents indexed now.
+    pub indexed: usize,
+    /// Documents left pending after a failure, to retry on the next read.
+    pub failed: usize,
+}
+
+/// Decisions plus notices for the reply's `warnings`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DecisionList {
+    pub decisions: Vec<DocumentDecision>,
+    /// Set when some documents could not be indexed, so the list may miss
+    /// or show out-of-date decisions.
+    pub warnings: Vec<String>,
+}
+
+/// How a pending document's HTML read went.
+enum HtmlRead {
+    Decisions(Vec<IndexedDecision>),
+    /// A failure that may pass (not a missing or mismatched file): leave
+    /// the document pending.
+    Retry,
+}
+
 impl DocumentStore<'_> {
-    /// The decisions of every document's current version that match
-    /// `filter`, newest version first, then in document order. Indexes any
-    /// document still pending first (see the module docs); a failure there
-    /// is logged and the index is read as it stands.
+    /// [`Self::list_decisions`] without the notices (the GUI's command).
     pub fn decisions(
         &self,
         filter: &DecisionFilter,
     ) -> Result<Vec<DocumentDecision>, DocumentError> {
-        if let Err(e) = self.index_pending_decisions() {
-            tracing::warn!(
-                target: "claudette::documents",
-                error = %e,
-                "could not index pending document decisions"
+        Ok(self.list_decisions(filter)?.decisions)
+    }
+
+    /// The decisions of every document's current version that match
+    /// `filter`, newest version first, then in document order. Indexes any
+    /// document still pending first (see the module docs); documents that
+    /// could not be indexed are logged and named in `warnings`, and their
+    /// stale rows are never shown.
+    pub fn list_decisions(&self, filter: &DecisionFilter) -> Result<DecisionList, DocumentError> {
+        let failed = match self.index_pending_decisions() {
+            Ok(outcome) => outcome.failed,
+            Err(e) => {
+                tracing::warn!(
+                    target: "claudette::documents",
+                    error = %e,
+                    "could not index pending document decisions"
+                );
+                1
+            }
+        };
+        let mut warnings = Vec::new();
+        if failed > 0 {
+            warnings.push(
+                "Some documents could not be indexed just now, so their decisions may be \
+                 missing from this list. Try again shortly."
+                    .to_string(),
             );
         }
         let f = build_filters(filter);
@@ -263,14 +310,18 @@ impl DocumentStore<'_> {
                 }),
             })
         })?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        Ok(DecisionList {
+            decisions: rows.collect::<Result<_, _>>()?,
+            warnings,
+        })
     }
 
     /// Index every document whose decision rows were not built from its
     /// current version: those written before the index existed, or by an
-    /// older build. Returns how many were indexed. Safe to run any number of
-    /// times, from any connection, alongside writes.
-    pub fn index_pending_decisions(&self) -> Result<usize, DocumentError> {
+    /// older build. Safe to run any number of times, from any connection,
+    /// alongside writes. A document that fails is logged (id and error
+    /// only), counted in `failed` and left pending; the rest go on.
+    pub fn index_pending_decisions(&self) -> Result<IndexOutcome, DocumentError> {
         let pending: Vec<(String, u32)> = {
             let mut stmt = self.conn().prepare(
                 "SELECT id, current_version FROM documents
@@ -279,30 +330,86 @@ impl DocumentStore<'_> {
             stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<_, _>>()?
         };
-        let mut indexed = 0;
+        let mut out = IndexOutcome::default();
         for (id, version) in pending {
-            let decisions = self.read_decisions(&id, version);
-            if self.commit_decisions(&id, version, &decisions)? {
-                indexed += 1;
+            let HtmlRead::Decisions(decisions) = self.read_decisions(&id, version) else {
+                out.failed += 1;
+                continue;
+            };
+            match self.commit_decisions(&id, version, &decisions) {
+                Ok(true) => out.indexed += 1,
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(
+                        target: "claudette::documents",
+                        document_id = %id,
+                        error = %e,
+                        "could not write a document's decisions index; will retry"
+                    );
+                    out.failed += 1;
+                }
             }
         }
-        Ok(indexed)
+        Ok(out)
     }
 
     /// The decisions in version `number` of `id`, read without the lock. A
-    /// missing or unreadable file reads as none.
-    fn read_decisions(&self, id: &str, number: u32) -> Vec<IndexedDecision> {
-        match self.version_html(id, number) {
-            Ok(html) => from_extraction(&super::blocks::extract(&html)),
+    /// missing file, or one that does not match its record, reads as none
+    /// for good; any other failure asks for a retry. Logs carry the id and
+    /// the error, never the HTML.
+    fn read_decisions(&self, id: &str, number: u32) -> HtmlRead {
+        let warn = |e: &dyn std::fmt::Display, what: &str| {
+            tracing::warn!(
+                target: "claudette::documents",
+                document_id = id,
+                version = number,
+                error = %e,
+                "{what}"
+            );
+        };
+        let (version, sha) = match super::rows::load_version(self.conn(), id, number) {
+            Ok(v) => v,
             Err(e) => {
-                tracing::warn!(
-                    target: "claudette::documents",
-                    document_id = id,
-                    version = number,
-                    error = %e,
-                    "document HTML unreadable; indexing it with no decisions"
+                warn(
+                    &e,
+                    "could not read a document version for its decisions; will retry",
                 );
-                Vec::new()
+                return HtmlRead::Retry;
+            }
+        };
+        let path = match self.blobs.path(id, number) {
+            Ok(p) => p,
+            Err(e) => {
+                warn(&e, "bad document path; indexing it with no decisions");
+                return HtmlRead::Decisions(Vec::new());
+            }
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                warn(&e, "document HTML missing; indexing it with no decisions");
+                return HtmlRead::Decisions(Vec::new());
+            }
+            Err(e) => {
+                warn(
+                    &e,
+                    "could not read document HTML for its decisions; will retry",
+                );
+                return HtmlRead::Retry;
+            }
+        };
+        let matches =
+            bytes.len() as u64 == version.byte_size && super::blob::sha256_hex(&bytes) == sha;
+        match String::from_utf8(bytes) {
+            Ok(html) if matches => {
+                HtmlRead::Decisions(from_extraction(&super::blocks::extract(&html)))
+            }
+            _ => {
+                warn(
+                    &"does not match its record",
+                    "document HTML corrupt; indexing it with no decisions",
+                );
+                HtmlRead::Decisions(Vec::new())
             }
         }
     }
@@ -337,9 +444,16 @@ impl DocumentStore<'_> {
 
 /// The `{count, kind, scope, results, warnings}` object `doc_search` with
 /// `kind: "decisions"` and `claudette doc search --decisions --json`
-/// return. Each result is a [`DocumentDecision`] plus the document's `url`.
-pub fn results_json(rows: Vec<DocumentDecision>, scope: impl serde::Serialize) -> Value {
-    let results: Vec<Value> = rows
+/// return. Each result is a [`DocumentDecision`] plus the document's `url`;
+/// each warning is `{code: "decisions_incomplete", message}`.
+pub fn results_json(list: DecisionList, scope: impl serde::Serialize) -> Value {
+    let warnings: Vec<Value> = list
+        .warnings
+        .into_iter()
+        .map(|m| serde_json::json!({ "code": "decisions_incomplete", "message": m }))
+        .collect();
+    let results: Vec<Value> = list
+        .decisions
         .into_iter()
         .map(|d| {
             let url = document_url(&d.document.id, d.version);
@@ -355,7 +469,7 @@ pub fn results_json(rows: Vec<DocumentDecision>, scope: impl serde::Serialize) -
         "kind": "decisions",
         "scope": scope,
         "results": results,
-        "warnings": [],
+        "warnings": warnings,
     })
 }
 

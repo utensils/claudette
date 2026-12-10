@@ -343,3 +343,19 @@ fn decision_search_flags_parse_and_misuse_is_refused() {
     assert!(parse(&["search", "--status", "accepted"]).is_err());
     assert!(parse(&["search", "--decisions", "--status", "done"]).is_err());
 }
+
+/// An app from before `doc.decisions` answers "Unknown method"; the CLI
+/// says to update the app. Other errors render as before.
+#[test]
+fn decisions_against_an_older_app_says_to_update_it() {
+    let old_app = ipc::CallError::Server(RpcError {
+        code: -1,
+        message: "Unknown method: doc.decisions".into(),
+        data: None,
+    });
+    let msg = render_decisions_error(old_app, false).to_string();
+    assert!(msg.starts_with("Unknown method: doc.decisions"), "{msg}");
+    assert!(msg.contains("update the Claudette app"), "{msg}");
+    let other = render_decisions_error(conflict_error(), false).to_string();
+    assert!(!other.contains("update the Claudette app"), "{other}");
+}

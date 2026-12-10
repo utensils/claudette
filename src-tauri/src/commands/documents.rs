@@ -316,8 +316,8 @@ pub fn spawn_startup_sweep(
                         Err(e) => tracing::warn!(target: "claudette::documents", error = %e, "orphaned document sweep failed"),
                     }
                     match store.index_pending_decisions() {
-                        Ok(0) => {}
-                        Ok(n) => tracing::info!(target: "claudette::documents", indexed = n, "indexed document decisions"),
+                        Ok(o) if o.indexed == 0 && o.failed == 0 => {}
+                        Ok(o) => tracing::info!(target: "claudette::documents", indexed = o.indexed, failed = o.failed, "indexed document decisions"),
                         Err(e) => tracing::warn!(target: "claudette::documents", error = %e, "indexing document decisions failed"),
                     }
                 }

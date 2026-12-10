@@ -341,7 +341,7 @@ pub(crate) fn decisions(db: &Database, root: PathBuf, params: Value) -> Result<V
         }));
     }
     let rows = DocumentStore::new(db, root)
-        .decisions(&DecisionFilter {
+        .list_decisions(&DecisionFilter {
             query: p.query,
             tags: p.tags,
             status: p.status,
