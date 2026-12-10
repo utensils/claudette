@@ -59,6 +59,10 @@
   list-style: none;
 }
 
+.steps > li::before {
+  content: none;
+}
+
 .steps .row:last-child {
   border-bottom: 0;
 }

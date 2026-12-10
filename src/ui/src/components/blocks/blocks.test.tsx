@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -217,6 +219,50 @@ describe("compare and annotate", () => {
     expect(pins.map((p) => [p.style.left, p.style.top])).toEqual([["10%", "20%"], ["50%", "60%"]]);
     expect(Array.from(c.querySelectorAll("ol li")).map((li) => li.textContent)).toEqual(["1Badge", "2Stop"]);
     expect(c.querySelector("img")?.getAttribute("alt")).toBe("shot");
+  });
+});
+
+describe("an image that does not decode", () => {
+  const images: Partial<BlockHost> = { readImage: vi.fn(async () => "data:image/png;base64,AAAA") };
+  const fail = async (img: Element | null) => {
+    await act(async () => {
+      img?.dispatchEvent(new Event("error"));
+    });
+  };
+
+  it("annotate draws its error frame, not an empty box", async () => {
+    const c = await render("annotate", { image: "s.png", pins: [{ x: 1, y: 1, text: "a" }] }, makeHost(images));
+    await fail(c.querySelector("img"));
+    expect(c.querySelector("[data-rich-block='annotate'][data-rich-block-state='error']")).toBeTruthy();
+    expect(c.textContent).toContain("rich_block_image_failed");
+    expect(c.querySelector("img")).toBeNull();
+  });
+
+  it("compare draws its error frame, not an empty pane", async () => {
+    const c = await render("compare", { before: "a.png", after: "b.png" }, makeHost(images));
+    await fail(c.querySelector("img"));
+    expect(c.querySelector("[data-rich-block='compare'][data-rich-block-state='error']")).toBeTruthy();
+    expect(c.textContent).toContain("rich_block_image_failed");
+  });
+});
+
+describe("the new blocks undo the transcript's markdown styles", () => {
+  const css = (name: string) => readFileSync(join(process.cwd(), "src/components/blocks", `${name}.module.css`), "utf8");
+
+  it.each([
+    ["ChoiceBlock", /\.cards > li::before\s*\{\s*content:\s*none/],
+    ["DecisionBlock", /\.rejected > li::before\s*\{\s*content:\s*none/],
+    ["PlanBlock", /\.steps > li::before\s*\{\s*content:\s*none/],
+    ["AnnotateBlock", /\.notes > li::before\s*\{\s*content:\s*none/],
+  ])("%s drops the coral list marker", (name, rule) => {
+    expect(css(name)).toMatch(rule);
+  });
+
+  it("the choice table is sentence case on a neutral ground", () => {
+    const table = css("ChoiceBlock");
+    expect(table).toMatch(/text-transform:\s*none/);
+    expect(table).toMatch(/letter-spacing:\s*normal/);
+    expect(table).toMatch(/\.table \.rec\s*\{/);
   });
 });
 

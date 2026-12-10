@@ -29,6 +29,10 @@
   overflow-wrap: anywhere;
 }
 
+.rejected > li::before {
+  content: none;
+}
+
 .rejected {
   margin: 0;
   padding: 0;

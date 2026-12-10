@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { LoadingLabelView } from "../ui/LoadingLabelView";
 import { RichBlockError, RichBlockFrame } from "./RichBlockFrame";
 import { useBlockHost } from "./host";
@@ -11,6 +11,17 @@ import styles from "./AnnotateBlock.module.css";
 export function AnnotateBlock({ spec, fallback }: { spec: AnnotateSpec; fallback: ReactNode }) {
   const { t, readImage } = useBlockHost();
   const image = useHostLoad(spec.image, () => readImage(spec.image), [spec.image, readImage]);
+  // A file that is not a decodable image would otherwise draw an empty box.
+  const [undrawable, setUndrawable] = useState<string | null>(null);
+  if (undrawable !== null && undrawable === spec.image && image.status === "ready") {
+    return (
+      <RichBlockError
+        kind="annotate"
+        error={t("rich_block_image_failed", { path: spec.image })}
+        fallback={fallback}
+      />
+    );
+  }
   if (image.status === "error") {
     return <RichBlockError kind="annotate" error={image.error} fallback={fallback} />;
   }
@@ -26,7 +37,12 @@ export function AnnotateBlock({ spec, fallback }: { spec: AnnotateSpec; fallback
       ) : (
         <>
           <div className={styles.stage}>
-            <img className={styles.image} src={image.value} alt={spec.alt ?? ""} />
+            <img
+              className={styles.image}
+              src={image.value}
+              alt={spec.alt ?? ""}
+              onError={() => setUndrawable(spec.image)}
+            />
             {spec.pins.map((p, i) => (
               <span
                 key={i}
