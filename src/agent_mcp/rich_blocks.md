@@ -6,6 +6,7 @@ Rules for every block:
 
 - Prose stays the answer. Put a sentence before each block saying what it shows; a decision answer may open with its callout.
 - One block per answer is the default. A decision answer may carry a callout, a choice and one supporting block. Four is the ceiling.
+- A decision the user can make in their own time goes in chat as a `callout` of kind `ask` and a `choice`, with your recommendation in prose, instead of the question tool, which is only for when you cannot continue without an answer; the user's pick arrives as a quoted reply.
 - Limits are maxima; going past one is an error that names the field. Text is plain (no HTML or Markdown). `null` counts as absent and unknown keys are ignored. Required text must not be blank.
 - A path is relative to the workspace: no URL, no absolute path, no `..`.
 - A `source` on metrics or chart, and `source.label` on table, is a label saying where the numbers come from. It is shown, never fetched, so it must not look like a URL (`scheme://`, `data:`, `file:`, `mailto:`). A table's string `source` is different: a workspace path the rows are loaded from.

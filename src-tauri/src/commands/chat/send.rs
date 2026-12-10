@@ -1552,7 +1552,11 @@ pub async fn send_chat_message(
                     ),
                 },
             ),
-            claudette::agent_mcp::harness_mcp_rules(backend_runtime.harness, interaction_enabled),
+            claudette::agent_mcp::harness_mcp_rules_with_blocks(
+                backend_runtime.harness,
+                interaction_enabled,
+                rich_blocks_enabled,
+            ),
         )
     };
     let custom_instructions = claudette::global_prompt::compose_system_prompt(

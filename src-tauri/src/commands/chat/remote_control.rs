@@ -508,7 +508,10 @@ async fn ensure_persistent_session_for_remote_control(
     // Remote-control sessions always launch through Claude CLI, so the
     // Claude-Code MCP rule block applies; it steers to our interaction tools
     // when the experimental feature is on (else the native AskUserQuestion).
-    let claude_mcp_rules = claudette::agent_mcp::claude_code_mcp_rules(interaction_enabled);
+    let claude_mcp_rules = claudette::agent_mcp::claude_code_mcp_rules_with_blocks(
+        interaction_enabled,
+        rich_blocks_enabled,
+    );
     let custom_instructions = claudette::global_prompt::compose_system_prompt(
         instructions.as_deref(),
         Some(nudge.as_str()),
