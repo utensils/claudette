@@ -389,10 +389,10 @@ fn http_client() -> &'static reqwest::Client {
 // Usage API fetch
 // ---------------------------------------------------------------------------
 
-async fn fetch_usage(access_token: &str) -> Result<UsageData, String> {
+async fn fetch_usage(url: &str, access_token: &str) -> Result<UsageData, String> {
     let client = http_client();
     let resp = client
-        .get(USAGE_URL)
+        .get(url)
         .header("Authorization", format!("Bearer {access_token}"))
         .header("anthropic-beta", ANTHROPIC_BETA)
         .header("Content-Type", "application/json")
@@ -439,6 +439,7 @@ async fn fetch_usage(access_token: &str) -> Result<UsageData, String> {
 /// usage API which requires full OAuth scopes.
 async fn resolve_token(
     cache: &RwLock<Option<UsageCacheEntry>>,
+    credentials: CredentialRead,
 ) -> Result<(String, Option<String>, Option<String>), String> {
     let now = now_millis();
 
@@ -456,7 +457,10 @@ async fn resolve_token(
         }
     }
 
-    // 2. Read from platform keychain / credentials file.
+    // 2. Read from platform keychain / credentials file, if allowed.
+    if credentials == CredentialRead::CacheOnly {
+        return Err(CREDENTIALS_NOT_LOADED_ERROR.to_string());
+    }
     let creds = read_credentials_platform().await?;
     let oauth = &creds.claude_ai_oauth;
 
@@ -498,7 +502,44 @@ async fn resolve_token(
 // Public API
 // ---------------------------------------------------------------------------
 
+/// Where [`get_usage_with`] may look for the OAuth access token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialRead {
+    /// The in-memory cache, then the platform keychain / credentials file
+    /// (the desktop's own panels).
+    CacheThenPlatform,
+    /// Only a token already in the in-memory cache. Never touches the
+    /// keychain or the credentials file, so it can't raise a prompt on
+    /// the host or start a sign-in (remote callers). It is not
+    /// network-free: with a cached token and usage past its TTL it calls
+    /// the usage API, and a 401 there clears the cached token.
+    CacheOnly,
+}
+
+/// Returned by [`CredentialRead::CacheOnly`] when no token is cached yet.
+pub const CREDENTIALS_NOT_LOADED_ERROR: &str =
+    "Claude usage has not been loaded on this machine yet.";
+
 pub async fn get_usage(cache: &RwLock<Option<UsageCacheEntry>>) -> Result<ClaudeCodeUsage, String> {
+    get_usage_with(cache, CredentialRead::CacheThenPlatform).await
+}
+
+/// [`get_usage`] with an explicit credential policy. Same caching, TTLs
+/// and error backoff either way.
+pub async fn get_usage_with(
+    cache: &RwLock<Option<UsageCacheEntry>>,
+    credentials: CredentialRead,
+) -> Result<ClaudeCodeUsage, String> {
+    get_usage_from(cache, credentials, USAGE_URL).await
+}
+
+/// [`get_usage_with`] against `url`, so tests can point it at a local
+/// fake server.
+async fn get_usage_from(
+    cache: &RwLock<Option<UsageCacheEntry>>,
+    credentials: CredentialRead,
+    url: &str,
+) -> Result<ClaudeCodeUsage, String> {
     let now = now_millis();
 
     // Return cached data or respect error backoff.
@@ -522,9 +563,9 @@ pub async fn get_usage(cache: &RwLock<Option<UsageCacheEntry>>) -> Result<Claude
         }
     }
 
-    let (access_token, sub_type, tier) = resolve_token(cache).await?;
+    let (access_token, sub_type, tier) = resolve_token(cache, credentials).await?;
 
-    match fetch_usage(&access_token).await {
+    match fetch_usage(url, &access_token).await {
         Ok(usage_data) => {
             let result = ClaudeCodeUsage {
                 subscription_type: sub_type,
@@ -640,7 +681,7 @@ pub fn snapshot_from_usage(
 /// Bucket key and English label for an unmodelled API limit field:
 /// `seven_day_fable` -> (`week_fable`, `Week (Fable)`),
 /// `five_hour_fable` -> (`session_5h_fable`, `Session (5h, Fable)`).
-fn other_limit_key_and_label(api_key: &str) -> (String, String) {
+pub(crate) fn other_limit_key_and_label(api_key: &str) -> (String, String) {
     fn title(part: &str) -> String {
         part.split('_')
             .filter(|w| !w.is_empty())
@@ -1027,6 +1068,110 @@ mod tests {
         let result = rt.block_on(get_usage(&cache));
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("temporarily unavailable"));
+    }
+
+    /// A remote caller's fetch never reads the keychain or the
+    /// credentials file: with nothing cached it reports "not loaded".
+    #[test]
+    fn cache_only_never_reads_platform_credentials() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let cache = RwLock::new(None);
+        let err = rt
+            .block_on(get_usage_with(&cache, CredentialRead::CacheOnly))
+            .unwrap_err();
+        assert_eq!(err, CREDENTIALS_NOT_LOADED_ERROR);
+        assert!(rt.block_on(cache.read()).is_none());
+    }
+
+    /// A cached token with fresh usage is served the same either way.
+    #[test]
+    fn cache_only_serves_fresh_cached_usage() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let cache = make_cache_with_usage(now_millis());
+        let usage = rt
+            .block_on(get_usage_with(&cache, CredentialRead::CacheOnly))
+            .unwrap();
+        assert_eq!(usage.subscription_type.as_deref(), Some("max"));
+    }
+
+    /// A one-shot HTTP server on loopback that answers the first request
+    /// with `status` and `body`, and hands back the request it read.
+    async fn fake_usage_api(
+        status: &'static str,
+        body: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/api/oauth/usage", listener.local_addr().unwrap());
+        let served = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut req = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = sock.read(&mut buf).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                req.extend_from_slice(&buf[..n]);
+            }
+            let reply = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(reply.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&req).into_owned()
+        });
+        (url, served)
+    }
+
+    fn cache_with_token_and_stale_usage() -> RwLock<Option<UsageCacheEntry>> {
+        let cache = make_cache_with_usage(now_millis() - USAGE_CACHE_TTL_MS - 1_000);
+        cache.try_write().unwrap().as_mut().unwrap().access_token = "cached-token".into();
+        cache
+    }
+
+    /// Cache-only is not network-free: a cached token with stale usage
+    /// refreshes from the usage API (here a loopback fake), without
+    /// reading the keychain.
+    #[tokio::test]
+    async fn cache_only_refreshes_stale_usage_with_the_cached_token() {
+        let (url, served) = fake_usage_api(
+            "200 OK",
+            r#"{"five_hour": {"utilization": 42.0, "resets_at": "2026-04-13T17:59:59+00:00"}}"#,
+        )
+        .await;
+        let cache = cache_with_token_and_stale_usage();
+        let usage = get_usage_from(&cache, CredentialRead::CacheOnly, &url)
+            .await
+            .unwrap();
+        assert_eq!(usage.usage.five_hour.as_ref().unwrap().utilization, 42.0);
+        let request = served.await.unwrap().to_ascii_lowercase();
+        assert!(
+            request.contains("authorization: bearer cached-token"),
+            "{request}"
+        );
+        let entry = cache.read().await;
+        let entry = entry.as_ref().unwrap();
+        assert_eq!(entry.access_token, "cached-token");
+        assert!(now_millis() - entry.last_usage_fetched_at < USAGE_CACHE_TTL_MS);
+    }
+
+    /// A 401 on that refresh clears the cached token, so the next
+    /// cache-only call reports "not loaded" rather than reading the keychain.
+    #[tokio::test]
+    async fn cache_only_401_clears_the_cached_token() {
+        let (url, served) = fake_usage_api("401 Unauthorized", r#"{"error":"nope"}"#).await;
+        let cache = cache_with_token_and_stale_usage();
+        let err = get_usage_from(&cache, CredentialRead::CacheOnly, &url)
+            .await
+            .unwrap_err();
+        assert!(err.contains("401"), "{err}");
+        served.await.unwrap();
+        assert!(cache.read().await.is_none());
+        let err = get_usage_from(&cache, CredentialRead::CacheOnly, &url)
+            .await
+            .unwrap_err();
+        assert_eq!(err, CREDENTIALS_NOT_LOADED_ERROR);
     }
 
     // -- User-Agent detection -------------------------------------------------

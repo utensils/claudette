@@ -213,6 +213,17 @@ impl Database {
         rows.collect()
     }
 
+    /// The chat session holding message `id`, if the message exists.
+    pub fn chat_session_of_message(&self, id: &str) -> Result<Option<String>, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT chat_session_id FROM chat_messages WHERE id = ?1",
+                params![id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+    }
+
     pub fn last_chat_message_id_for_session(
         &self,
         chat_session_id: &str,

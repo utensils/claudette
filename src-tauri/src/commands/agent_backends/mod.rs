@@ -47,6 +47,8 @@ pub use runtime_dispatch::{
     backend_kind_for_id, resolve_backend_request_defaults, resolve_backend_runtime,
 };
 
+pub(crate) use codex_gate::provider_gates;
+
 use antigravity_gate::{apply_detected_first_class_gates, resolve_gated_backend_list_default};
 use auto_detect::{
     apply_backend_auto_detections, persist_backend_auto_detect_opt_out, probe_antigravity_backend,

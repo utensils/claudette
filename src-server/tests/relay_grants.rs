@@ -54,7 +54,7 @@ impl RpcHost for Recording {
             .unwrap()
             .push((call.method().to_string(), call.params().clone()));
         // No agent CLI in tests: a prompt is accepted, not run.
-        if call.method() == "send_chat_message" {
+        if matches!(call.method(), "send_chat_message" | "send_chat_photos") {
             return Ok(json!({"ok": true}));
         }
         self.inner.dispatch(call).await
@@ -980,6 +980,40 @@ async fn losing_access_stops_the_agents_a_person_started() {
         w.calls_of("stop_agent")
             .iter()
             .any(|p| p["chat_session_id"] == w.chat_a.as_str())
+    })
+    .await;
+}
+
+/// A photo send is a prompt: the relay tracks the chat it started, so
+/// taking access away stops that agent too.
+#[tokio::test]
+async fn a_photo_send_is_tracked_like_a_prompt() {
+    let w = World::new().await;
+    w.grant_machine(Role::Collaborator);
+    let t = w.connect().await.unwrap();
+    let v = call(
+        &t,
+        "send_chat_photos",
+        json!({
+            "chat_session_id": w.chat_b,
+            "content": "hi",
+            "message_id": "m1",
+            "photos": [],
+        }),
+    )
+    .await;
+    assert!(!refused(&v), "{v}");
+    assert_eq!(
+        w.acceptor.registry().all()[0].prompted_chats(),
+        vec![w.chat_b.clone()]
+    );
+    w.grants
+        .revoke(w.kim_account, Some(w.acceptor.registry()))
+        .unwrap();
+    wait_until(|| {
+        w.calls_of("stop_agent")
+            .iter()
+            .any(|p| p["chat_session_id"] == w.chat_b.as_str())
     })
     .await;
 }
