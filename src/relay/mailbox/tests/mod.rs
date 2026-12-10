@@ -7,7 +7,7 @@ mod vectors;
 use uuid::Uuid;
 
 use super::body::DocumentBody;
-use super::item::{Recipient, SealRequest, SealedItem, seal_item_for_testing};
+use super::item::{Recipient, SealRequest, SealedItem, SenderDevice, seal_item_for_testing};
 use crate::device_identity::DeviceIdentity;
 use crate::relay::encoding::RelayOrigin;
 use crate::relay::tests::identity;
@@ -57,6 +57,16 @@ pub(super) fn x25519(d: &DeviceIdentity) -> [u8; 32] {
 
 pub(super) fn ed(d: &DeviceIdentity) -> [u8; 32] {
     d.public_identity().ed25519_public
+}
+
+/// A as the recipient's step 2 would find it.
+pub(super) fn sender_a() -> SenderDevice {
+    let a = device_a();
+    SenderDevice {
+        account_id: account(),
+        device_id: ed(&a),
+        x25519_pub: x25519(&a),
+    }
 }
 
 pub(super) fn origin() -> RelayOrigin {

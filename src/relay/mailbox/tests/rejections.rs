@@ -12,13 +12,14 @@ use crate::relay::mailbox::body::{self, MAX_BUCKET, MIN_BUCKET, bucket_for, is_b
 use crate::relay::mailbox::header::{
     ContentKind, MailboxHeader, body_aad, header_hash, wrap_prologue,
 };
+use crate::relay::mailbox::item::SenderDevice;
 use crate::relay::mailbox::item::{ItemDelivery, ItemUpload, OpenError, SealError, seal_item};
 use crate::relay::mailbox::pages::{
     self, FragmentError, LinkError, LinkKey, PageId, PageMode, PageOp, PageOpError, PageOpKind,
     PageUpload, open_link, parse_link_fragment, seal_link,
 };
 use crate::relay::mailbox::wrap::{WrapError, wrap_key};
-use crate::relay::mailbox::{MAX_EXPIRY_MS, MAX_RECIPIENTS};
+use crate::relay::mailbox::{MAX_EXPIRY_MS, MAX_RECIPIENTS, SKEW_MS};
 
 const NOW: u64 = CREATED_AT + 1_000;
 
@@ -32,7 +33,7 @@ fn delivery_for(item: &SealedItem, to: &DeviceIdentity) -> Vec<u8> {
 
 fn open_as(bytes: &[u8], to: &DeviceIdentity) -> Result<(), OpenError> {
     let d = ItemDelivery::parse(bytes)?;
-    d.open(to, &origin(), &item_id(), &x25519(&device_a()), NOW)
+    d.open(to, &origin(), &item_id(), &sender_a(), NOW)
         .map(|_| ())
 }
 
@@ -40,9 +41,19 @@ fn open_as(bytes: &[u8], to: &DeviceIdentity) -> Result<(), OpenError> {
 /// `padded_plaintext` and header changes: what a malicious sender could
 /// make.
 fn craft(padded: &[u8], edit: impl FnOnce(&mut MailboxHeader)) -> Vec<u8> {
-    let a = device_a();
+    craft_by(&device_a(), padded, edit, &CONTENT_KEY)
+}
+
+/// [`craft`] from any sender device, with the wrap carrying `wrapped_key`
+/// (the body is always sealed under [`CONTENT_KEY`]).
+fn craft_by(
+    a: &DeviceIdentity,
+    padded: &[u8],
+    edit: impl FnOnce(&mut MailboxHeader),
+    wrapped_key: &[u8; 32],
+) -> Vec<u8> {
     let mut ct = padded.to_vec();
-    let aad = body_aad(origin().as_str(), &item_id(), &ed(&a));
+    let aad = body_aad(origin().as_str(), &item_id(), &ed(a));
     let tag = ChaCha20Poly1305::new_from_slice(&CONTENT_KEY)
         .unwrap()
         .encrypt_inout_detached(&Nonce::default(), &aad, ct.as_mut_slice().into())
@@ -53,7 +64,7 @@ fn craft(padded: &[u8], edit: impl FnOnce(&mut MailboxHeader)) -> Vec<u8> {
         item_id: item_id(),
         content_kind: ContentKind::DocumentVersion,
         sender_account_id: account(),
-        sender_device_id: ed(&a),
+        sender_device_id: ed(a),
         created_at: CREATED_AT,
         expires_at: EXPIRES_AT,
         padded_size: ct.len() as u32,
@@ -70,7 +81,7 @@ fn craft(padded: &[u8], edit: impl FnOnce(&mut MailboxHeader)) -> Vec<u8> {
         &ed(&device_b()),
         &hh,
     );
-    let wrap = wrap_key(&a, &x25519(&device_b()), &prologue, &CONTENT_KEY, None).unwrap();
+    let wrap = wrap_key(a, &x25519(&device_b()), &prologue, wrapped_key, None).unwrap();
     let mut out = (header_bytes.len() as u32).to_be_bytes().to_vec();
     out.extend_from_slice(&header_bytes);
     out.extend_from_slice(&a.sign(&header_bytes));
@@ -93,7 +104,7 @@ fn crafted_valid_item_opens() {
 fn a_tampered_byte_in_any_region_is_rejected() {
     let item = vector_item();
     let good = delivery_for(&item, &device_b());
-    let hl = item.header_bytes.len();
+    let hl = item.header_bytes().len();
     let regions = [
         ("header_len", 3, 1),
         ("prefix", 4 + 5, 1),
@@ -118,11 +129,14 @@ fn a_tampered_byte_in_any_region_is_rejected() {
         bad[at] ^= 0x01;
         let err = open_as(&bad, &device_b()).expect_err(name);
         if want <= 3 {
-            // Framing and header: either it no longer parses (step 1) or
-            // the signature fails (step 3).
-            assert!(matches!(err.step(), 1 | 3), "{name}: {err:?}");
+            // Framing and header: it no longer parses (step 1), names
+            // another sender (step 2), or the signature fails (step 3).
+            assert!(matches!(err.step(), 1..=3), "{name}: {err:?}");
         } else {
             assert_eq!(err.step(), want, "{name}: {err:?}");
+        }
+        if want == 5 {
+            assert_eq!(err, OpenError::BodyHash, "{name}");
         }
     }
 }
@@ -131,7 +145,7 @@ fn a_tampered_byte_in_any_region_is_rejected() {
 fn ciphertext_tamper_with_a_matching_body_hash_fails_the_signature() {
     let item = vector_item();
     let mut bad = delivery_for(&item, &device_b());
-    let hl = item.header_bytes.len();
+    let hl = item.header_bytes().len();
     let ct_at = 4 + hl + 64 + 80;
     bad[ct_at] ^= 1;
     let new_hash: [u8; 32] = Sha256::digest(&bad[ct_at..]).into();
@@ -166,7 +180,10 @@ fn wrong_recipient_is_rejected() {
             &device_b(),
             &origin(),
             &item_id(),
-            &x25519(&device_c()),
+            &SenderDevice {
+                x25519_pub: x25519(&device_c()),
+                ..sender_a()
+            },
             NOW
         )
         .map(|_| ()),
@@ -175,7 +192,7 @@ fn wrong_recipient_is_rejected() {
     // Another relay, another item id.
     let other = RelayOrigin::parse("https://other.example.com").unwrap();
     assert_eq!(
-        d.open(&device_b(), &other, &item_id(), &x25519(&device_a()), NOW)
+        d.open(&device_b(), &other, &item_id(), &sender_a(), NOW)
             .map(|_| ()),
         Err(OpenError::WrongOrigin)
     );
@@ -192,26 +209,38 @@ fn a_moved_recipient_set_is_rejected() {
     let a = device_a();
 
     // The relay drops C from the signed set: the signature fails.
-    let mut h = item.header.clone();
+    let mut h = item.header().clone();
     h.recipient_device_ids.truncate(1);
     let hb = h.to_bytes();
     let mut bytes = (hb.len() as u32).to_be_bytes().to_vec();
     bytes.extend_from_slice(&hb);
-    bytes.extend_from_slice(&item.signature);
-    bytes.extend_from_slice(&item.wraps[0]);
-    bytes.extend_from_slice(&item.ciphertext);
+    bytes.extend_from_slice(item.signature());
+    bytes.extend_from_slice(&item.wraps()[0]);
+    bytes.extend_from_slice(item.ciphertext());
     assert_eq!(
         open_as(&bytes, &device_b()),
         Err(OpenError::Signature(SignatureError::Invalid))
     );
 
     // Out of order or repeated recipients do not parse.
-    let mut swapped = item.header.clone();
+    let mut swapped = item.header().clone();
     swapped.recipient_device_ids.reverse();
-    assert!(MailboxHeader::parse(&swapped.to_bytes()).is_err());
-    let mut repeated = item.header.clone();
+    assert_eq!(
+        MailboxHeader::parse(&swapped.to_bytes()),
+        Err(EncodingError::UnknownValue {
+            field: "recipient_device_ids",
+            value: 0
+        })
+    );
+    let mut repeated = item.header().clone();
     repeated.recipient_device_ids[1] = repeated.recipient_device_ids[0];
-    assert!(MailboxHeader::parse(&repeated.to_bytes()).is_err());
+    assert_eq!(
+        MailboxHeader::parse(&repeated.to_bytes()),
+        Err(EncodingError::UnknownValue {
+            field: "recipient_device_ids",
+            value: 0
+        })
+    );
 
     // A's wrap to B moved from another item with the same recipients: the
     // header hash in the prologue differs.
@@ -235,8 +264,8 @@ fn a_moved_recipient_set_is_rejected() {
     )
     .unwrap();
     let mut bad = delivery_for(&item, &device_b());
-    let at = 4 + item.header_bytes.len() + 64;
-    bad[at..at + 80].copy_from_slice(&other.wraps[0]);
+    let at = 4 + item.header_bytes().len() + 64;
+    bad[at..at + 80].copy_from_slice(&other.wraps()[0]);
     assert_eq!(
         open_as(&bad, &device_b()),
         Err(OpenError::Wrap(WrapError::Decrypt))
@@ -249,14 +278,8 @@ fn times_are_checked() {
     let bytes = delivery_for(&item, &device_b());
     let d = ItemDelivery::parse(&bytes).unwrap();
     let open_at = |now| {
-        d.open(
-            &device_b(),
-            &origin(),
-            &item_id(),
-            &x25519(&device_a()),
-            now,
-        )
-        .map(|_| ())
+        d.open(&device_b(), &origin(), &item_id(), &sender_a(), now)
+            .map(|_| ())
     };
     assert_eq!(open_at(EXPIRES_AT + 120_000), Ok(()));
     assert_eq!(open_at(EXPIRES_AT + 120_001), Err(OpenError::Expired));
@@ -287,15 +310,24 @@ fn weak_keys_are_rejected() {
     // A non-contributory sender static key.
     for weak in [[0u8; 32], low] {
         assert_eq!(
-            d.open(&device_b(), &origin(), &item_id(), &weak, NOW)
-                .map(|_| ()),
+            d.open(
+                &device_b(),
+                &origin(),
+                &item_id(),
+                &SenderDevice {
+                    x25519_pub: weak,
+                    ..sender_a()
+                },
+                NOW
+            )
+            .map(|_| ()),
             Err(OpenError::Wrap(WrapError::WeakStaticKey))
         );
     }
     // A non-contributory ephemeral, zero or of small order.
     for eph in [h(NEGATIVE_WRAP_B)[..32].to_vec(), low.to_vec()] {
         let mut bad = bytes.clone();
-        let at = 4 + item.header_bytes.len() + 64;
+        let at = 4 + item.header_bytes().len() + 64;
         bad[at..at + 32].copy_from_slice(&eph);
         assert_eq!(
             open_as(&bad, &device_b()),
@@ -308,8 +340,17 @@ fn weak_keys_are_rejected() {
         h.sender_device_id = [0; 32];
         h.sender_device_id[0] = 1; // the identity point
     });
+    let mut weak_id = [0; 32];
+    weak_id[0] = 1;
+    let as_header_says = SenderDevice {
+        device_id: weak_id,
+        ..sender_a()
+    };
     assert_eq!(
-        open_as(&weak_sender, &device_b()),
+        ItemDelivery::parse(&weak_sender)
+            .unwrap()
+            .open(&device_b(), &origin(), &item_id(), &as_header_says, NOW)
+            .map(|_| ()),
         Err(OpenError::Signature(SignatureError::WeakKey))
     );
 
@@ -355,20 +396,28 @@ fn truncated_and_over_long_buffers_are_rejected() {
     // header_len one off either way.
     for delta in [1i64, -1] {
         let mut bad = good.clone();
-        let hl = (item.header_bytes.len() as i64 + delta) as u32;
+        let hl = (item.header_bytes().len() as i64 + delta) as u32;
         bad[..4].copy_from_slice(&hl.to_be_bytes());
         assert!(malformed(&bad), "header_len {delta}");
     }
     // An upload with one wrap too few or too many.
     let up = item.upload_bytes();
     assert!(ItemUpload::parse(&up).is_ok());
-    let cut = 4 + item.header_bytes.len() + 64 + 80;
+    let cut = 4 + item.header_bytes().len() + 64 + 80;
     let short = [&up[..cut], &up[cut + 80..]].concat();
-    assert!(ItemUpload::parse(&short).is_err());
+    assert_eq!(
+        ItemUpload::parse(&short).unwrap_err(),
+        EncodingError::Truncated {
+            field: "ciphertext"
+        }
+    );
     let long = [&up[..cut], &[0u8; 80], &up[cut..]].concat();
-    assert!(ItemUpload::parse(&long).is_err());
+    assert_eq!(
+        ItemUpload::parse(&long).unwrap_err(),
+        EncodingError::TrailingBytes { count: 80 }
+    );
     // A header with a trailing byte, signed or not.
-    let mut hb = item.header_bytes.clone();
+    let mut hb = item.header_bytes().to_vec();
     hb.push(0);
     assert_eq!(
         MailboxHeader::parse(&hb),
@@ -380,15 +429,27 @@ fn truncated_and_over_long_buffers_are_rejected() {
 fn header_fields_outside_the_layout_are_rejected() {
     let item = vector_item();
     let content_kind_at = 32 + 27 + 16;
-    let mut bad = item.header_bytes.clone();
+    let mut bad = item.header_bytes().to_vec();
     bad[content_kind_at] = 2;
-    assert!(MailboxHeader::parse(&bad).is_err());
+    assert_eq!(
+        MailboxHeader::parse(&bad),
+        Err(EncodingError::UnknownValue {
+            field: "content_kind",
+            value: 2
+        })
+    );
 
-    let mut none = item.header.clone();
+    let mut none = item.header().clone();
     none.recipient_device_ids.clear();
-    assert!(MailboxHeader::parse(&none.to_bytes()).is_err());
+    assert_eq!(
+        MailboxHeader::parse(&none.to_bytes()),
+        Err(EncodingError::UnknownValue {
+            field: "recipient_count",
+            value: 0
+        })
+    );
 
-    let mut many = item.header.clone();
+    let mut many = item.header().clone();
     many.recipient_device_ids = (0..=MAX_RECIPIENTS as u16)
         .map(|i| {
             let mut id = [0u8; 32];
@@ -396,13 +457,24 @@ fn header_fields_outside_the_layout_are_rejected() {
             id
         })
         .collect();
-    assert!(MailboxHeader::parse(&many.to_bytes()).is_err());
+    assert_eq!(
+        MailboxHeader::parse(&many.to_bytes()),
+        Err(EncodingError::UnknownValue {
+            field: "recipient_count",
+            value: 257
+        })
+    );
     many.recipient_device_ids.pop();
     assert!(MailboxHeader::parse(&many.to_bytes()).is_ok());
 
-    let mut long_origin = item.header.clone();
+    let mut long_origin = item.header().clone();
     long_origin.relay_origin = format!("https://{}.example", "a".repeat(240));
-    assert!(MailboxHeader::parse(&long_origin.to_bytes()).is_err());
+    assert_eq!(
+        MailboxHeader::parse(&long_origin.to_bytes()),
+        Err(EncodingError::Text {
+            field: "relay_origin"
+        })
+    );
 }
 
 #[test]
@@ -585,7 +657,7 @@ fn seal_refuses_bad_requests() {
         },
     )
     .unwrap();
-    assert_eq!(sealed.ciphertext.len(), MAX_BUCKET as usize);
+    assert_eq!(sealed.ciphertext().len(), MAX_BUCKET as usize);
 }
 
 #[test]
@@ -603,16 +675,16 @@ fn seal_draws_fresh_secrets() {
     };
     let x = seal_item(&device_a(), &req).unwrap();
     let y = seal_item(&device_a(), &req).unwrap();
-    assert_ne!(x.item_id, y.item_id);
-    assert_ne!(x.ciphertext[..32], y.ciphertext[..32]);
-    assert_ne!(x.wraps[0][..32], y.wraps[0][..32]);
+    assert_ne!(x.item_id(), y.item_id());
+    assert_ne!(x.ciphertext()[..32], y.ciphertext()[..32]);
+    assert_ne!(x.wraps()[0][..32], y.wraps()[0][..32]);
     let bytes = ItemUpload::parse(&x.upload_bytes())
         .unwrap()
         .delivery_bytes(&ed(&device_b()))
         .unwrap();
     let opened = ItemDelivery::parse(&bytes)
         .unwrap()
-        .open(&device_b(), &o, &x.item_id, &x25519(&device_a()), NOW)
+        .open(&device_b(), &o, &x.item_id(), &sender_a(), NOW)
         .unwrap();
     assert_eq!(opened.body, body);
 }
@@ -760,52 +832,313 @@ fn page_op_rejections() {
     // op_len that disagrees with the layout.
     let mut off = upload.clone();
     off[3] += 1;
-    assert!(PageUpload::parse(&off).is_err());
+    assert_eq!(
+        PageUpload::parse(&off).unwrap_err(),
+        PageOpError::Malformed(EncodingError::TrailingBytes { count: 1 })
+    );
 
     // Per-op rules.
+    let inconsistent = PageOpError::Inconsistent;
     let bad_ops = [
-        PageOp {
-            revision: 2,
-            ..publish_op()
-        },
-        PageOp {
-            op: PageOpKind::Republish,
-            revision: 1,
-            ..publish_op()
-        },
-        PageOp {
-            expires_at: CREATED_AT,
-            ..publish_op()
-        },
-        PageOp {
-            content_size: 0,
-            ..publish_op()
-        },
-        PageOp {
-            op: PageOpKind::Unpublish,
-            ..publish_op()
-        },
-        PageOp {
-            op: PageOpKind::Unpublish,
-            revision: 0,
-            expires_at: 0,
-            content_size: 0,
-            content_hash: [0; 32],
-            ..publish_op()
-        },
+        (
+            PageOp {
+                revision: 2,
+                ..publish_op()
+            },
+            inconsistent("revision"),
+        ),
+        (
+            PageOp {
+                op: PageOpKind::Republish,
+                revision: 1,
+                ..publish_op()
+            },
+            inconsistent("revision"),
+        ),
+        (
+            PageOp {
+                expires_at: CREATED_AT,
+                ..publish_op()
+            },
+            inconsistent("expiry"),
+        ),
+        (
+            PageOp {
+                expires_at: CREATED_AT + MAX_EXPIRY_MS + 1,
+                ..publish_op()
+            },
+            inconsistent("expiry"),
+        ),
+        (
+            PageOp {
+                op: PageOpKind::Republish,
+                revision: 2,
+                expires_at: CREATED_AT + MAX_EXPIRY_MS + 1,
+                ..publish_op()
+            },
+            inconsistent("expiry"),
+        ),
+        (
+            PageOp {
+                content_size: 0,
+                ..publish_op()
+            },
+            inconsistent("content size"),
+        ),
+        (
+            PageOp {
+                op: PageOpKind::Unpublish,
+                ..publish_op()
+            },
+            inconsistent("unpublish carries content"),
+        ),
+        (
+            PageOp {
+                op: PageOpKind::Unpublish,
+                revision: 0,
+                expires_at: 0,
+                content_size: 0,
+                content_hash: [0; 32],
+                ..publish_op()
+            },
+            inconsistent("revision"),
+        ),
     ];
-    for op in bad_ops {
-        assert!(PageOp::parse(&op.to_bytes()).is_err(), "{op:?}");
-        assert!(op.sign_upload(&a, content).is_err(), "{op:?}");
+    for (op, want) in bad_ops {
+        assert_eq!(PageOp::parse(&op.to_bytes()).unwrap_err(), want, "{op:?}");
+        assert_eq!(op.sign_upload(&a, content).unwrap_err(), want, "{op:?}");
     }
+    // Exactly 30 days is allowed.
+    let max = PageOp {
+        expires_at: CREATED_AT + MAX_EXPIRY_MS,
+        ..publish_op()
+    };
+    assert!(max.sign_upload(&a, content).is_ok());
+
+    // An unpublish with content.
+    let unpublish = PageOp {
+        op: PageOpKind::Unpublish,
+        expires_at: 0,
+        content_size: 0,
+        content_hash: [0; 32],
+        ..publish_op()
+    };
+    let up = unpublish.sign_upload(&a, &[]).unwrap();
+    PageUpload::parse(&up).unwrap().verify().unwrap();
+    assert_eq!(
+        unpublish.sign_upload(&a, b"x").unwrap_err(),
+        PageOpError::ContentMismatch
+    );
+    assert_eq!(
+        PageUpload::parse(&[up.as_slice(), b"x"].concat()).unwrap_err(),
+        PageOpError::ContentMismatch
+    );
+
+    // An empty, over-long or non-canonical origin.
+    for origin in [
+        String::new(),
+        format!("https://{}.example", "a".repeat(250)),
+    ] {
+        let op = PageOp {
+            relay_origin: origin,
+            ..publish_op()
+        };
+        assert_eq!(
+            PageOp::parse(&op.to_bytes()).unwrap_err(),
+            PageOpError::Malformed(EncodingError::Text {
+                field: "relay_origin"
+            })
+        );
+        assert_eq!(
+            op.sign_upload(&a, content).unwrap_err(),
+            inconsistent("relay origin")
+        );
+    }
+    let op = PageOp {
+        relay_origin: "https://Relay.example.com/".into(),
+        ..publish_op()
+    };
+    assert_eq!(
+        op.sign_upload(&a, content).unwrap_err(),
+        inconsistent("relay origin")
+    );
+
     // Unknown op or mode, and a trailing byte.
     let good = publish_op().to_bytes();
-    for (at, v) in [(27, 4u8), (27 + 1 + 27 + 16, 3)] {
+    for (at, v, field) in [(27, 4u8, "op"), (27 + 1 + 27 + 16, 3, "mode")] {
         let mut b = good.clone();
         b[at] = v;
-        assert!(PageOp::parse(&b).is_err());
+        assert_eq!(
+            PageOp::parse(&b).unwrap_err(),
+            PageOpError::Malformed(EncodingError::UnknownValue {
+                field,
+                value: u64::from(v)
+            })
+        );
     }
-    assert!(PageOp::parse(&[good.as_slice(), &[0]].concat()).is_err());
+    assert_eq!(
+        PageOp::parse(&[good.as_slice(), &[0]].concat()).unwrap_err(),
+        PageOpError::Malformed(EncodingError::TrailingBytes { count: 1 })
+    );
     // Debug keeps the page id out.
     assert!(!format!("{:?}", publish_op()).contains("RERE"));
+}
+
+#[test]
+fn a_sender_other_than_the_validated_one_is_rejected() {
+    // D, a real device of another account, signs and wraps an item whose
+    // header claims A's account. Step 2 looked up D in its own account.
+    let d = device_d();
+    let other_account = uuid::Uuid::from_u128(0xd);
+    let doc = vector_body().to_bytes().unwrap();
+    let claims_a = craft_by(&d, &padded_of(&doc), |_| {}, &CONTENT_KEY);
+    let delivery = ItemDelivery::parse(&claims_a).unwrap();
+    assert_eq!(delivery.header().sender_account_id, account());
+    let d_as_found = SenderDevice {
+        account_id: other_account,
+        device_id: ed(&d),
+        x25519_pub: x25519(&d),
+    };
+    let err = delivery
+        .open(&device_b(), &origin(), &item_id(), &d_as_found, NOW)
+        .unwrap_err();
+    assert_eq!(err, OpenError::WrongSender);
+    assert_eq!(err.step(), 2);
+    // Without the binding it would open: the same item with the header's
+    // own account passes every other step.
+    let as_header_says = SenderDevice {
+        account_id: account(),
+        ..d_as_found
+    };
+    assert!(
+        delivery
+            .open(&device_b(), &origin(), &item_id(), &as_header_says, NOW)
+            .is_ok()
+    );
+    // A's real item, with the caller's lookup naming another device of A.
+    let item = vector_item();
+    let to_b = ItemDelivery::parse(&delivery_for(&item, &device_b())).unwrap();
+    let other_device = SenderDevice {
+        device_id: ed(&device_c()),
+        ..sender_a()
+    };
+    assert_eq!(
+        to_b.open(&device_b(), &origin(), &item_id(), &other_device, NOW)
+            .map(|_| ()),
+        Err(OpenError::WrongSender)
+    );
+}
+
+#[test]
+fn a_body_sealed_under_another_key_fails_to_decrypt() {
+    let doc = vector_body().to_bytes().unwrap();
+    let bytes = craft_by(&device_a(), &padded_of(&doc), |_| {}, &[0x12; 32]);
+    let err = open_as(&bytes, &device_b()).unwrap_err();
+    assert_eq!(err, OpenError::BodyDecrypt);
+    assert_eq!(err.step(), 7);
+}
+
+#[test]
+fn retention_ignores_an_unvalidated_expiry() {
+    const FIRST_SEEN: u64 = CREATED_AT + 5_000;
+    const CAP: u64 = FIRST_SEEN + MAX_EXPIRY_MS;
+    let doc = vector_body().to_bytes().unwrap();
+    let padded = padded_of(&doc);
+
+    // expires_at = u64::MAX is refused at step 4 and must not keep the
+    // record forever.
+    let forever = craft(&padded, |h| h.expires_at = u64::MAX);
+    let d = ItemDelivery::parse(&forever).unwrap();
+    let err = d
+        .open(&device_b(), &origin(), &item_id(), &sender_a(), NOW)
+        .unwrap_err();
+    assert_eq!(err, OpenError::BadExpiry);
+    assert_eq!(err.retain_until(Some(d.header()), FIRST_SEEN), CAP);
+
+    // Created in the future, also step 4, with that same expiry.
+    let future = craft(&padded, |h| {
+        h.created_at = NOW + 10 * SKEW_MS;
+        h.expires_at = u64::MAX;
+    });
+    let d = ItemDelivery::parse(&future).unwrap();
+    let err = d
+        .open(&device_b(), &origin(), &item_id(), &sender_a(), NOW)
+        .unwrap_err();
+    assert_eq!(err, OpenError::CreatedInFuture);
+    assert_eq!(err.retain_until(Some(d.header()), FIRST_SEEN), CAP);
+
+    // Before step 4, and an item that did not parse.
+    assert_eq!(
+        OpenError::WrongSender.retain_until(Some(d.header()), FIRST_SEEN),
+        CAP
+    );
+    assert_eq!(
+        OpenError::Malformed(EncodingError::TrailingBytes { count: 1 })
+            .retain_until(None, FIRST_SEEN),
+        CAP
+    );
+    assert_eq!(
+        OpenError::Malformed(EncodingError::TrailingBytes { count: 1 })
+            .retain_until(None, u64::MAX),
+        u64::MAX
+    );
+
+    // Expired and step 5 or later: the validated expiry, when sooner.
+    let item = vector_item();
+    let to_b = ItemDelivery::parse(&delivery_for(&item, &device_b())).unwrap();
+    let late = EXPIRES_AT + SKEW_MS + 1;
+    let err = to_b
+        .open(&device_b(), &origin(), &item_id(), &sender_a(), late)
+        .unwrap_err();
+    assert_eq!(err, OpenError::Expired);
+    assert_eq!(
+        err.retain_until(Some(to_b.header()), FIRST_SEEN),
+        EXPIRES_AT + SKEW_MS
+    );
+    // A first sighting so early that 30 days from it is sooner.
+    assert_eq!(
+        err.retain_until(Some(to_b.header()), CREATED_AT - MAX_EXPIRY_MS),
+        CREATED_AT
+    );
+    assert_eq!(
+        OpenError::BodyDecrypt.retain_until(Some(to_b.header()), FIRST_SEEN),
+        EXPIRES_AT + SKEW_MS
+    );
+    let opened = to_b
+        .open(&device_b(), &origin(), &item_id(), &sender_a(), NOW)
+        .unwrap();
+    assert_eq!(opened.retain_until(FIRST_SEEN), EXPIRES_AT + SKEW_MS);
+}
+
+#[test]
+fn sealing_reports_a_body_that_does_not_fit_and_truncated_tags() {
+    let o = origin();
+    let one = [recipient(&device_b())];
+    let mut body = vector_body();
+    body.title = String::new();
+    let req = SealRequest {
+        relay_origin: &o,
+        sender_account_id: account(),
+        created_at: CREATED_AT,
+        expires_at: EXPIRES_AT,
+        recipients: &one,
+        body: &body,
+    };
+    assert_eq!(
+        seal_item(&device_a(), &req).unwrap_err(),
+        SealError::Body(EncodingError::Text { field: "title" })
+    );
+    let sealed = seal_item(
+        &device_a(),
+        &SealRequest {
+            body: &vector_body(),
+            ..req
+        },
+    )
+    .unwrap();
+    assert!(!sealed.tags_truncated());
+    let mut many = vector_body();
+    many.tags = (0..33).map(|i| format!("t{i}")).collect();
+    let sealed = seal_item(&device_a(), &SealRequest { body: &many, ..req }).unwrap();
+    assert!(sealed.tags_truncated());
 }

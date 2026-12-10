@@ -20,7 +20,8 @@ pub const TAG_LEN: usize = 16;
 
 const MAX_TITLE_BYTES: usize = 800;
 const MAX_DESCRIPTION_BYTES: usize = 8000;
-const MAX_TAGS: usize = 32;
+/// Tags a body carries at most; a sender sends the first 32.
+pub const MAX_TAGS: usize = 32;
 const MAX_TAG_BYTES: usize = 160;
 
 /// The plaintext of a `content_kind = 1` item (§21.2). It carries nothing

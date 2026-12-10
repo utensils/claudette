@@ -165,17 +165,17 @@ fn body_aad_ciphertext_and_hash() {
     );
     assert_eq!(aad.len(), 107);
     let item = vector_item();
-    assert_eq!(item.ciphertext.len(), 65536);
+    assert_eq!(item.ciphertext().len(), 65536);
     assert_eq!(
-        hex::encode(&item.ciphertext[..32]),
+        hex::encode(&item.ciphertext()[..32]),
         "a5bc975b780966f1c74238026a2f173ea13130040c390df33b659d0354f27ec2"
     );
     assert_eq!(
-        hex::encode(&item.ciphertext[65520..]),
+        hex::encode(&item.ciphertext()[65520..]),
         "1997385a105e0e804c2a81f1776ea238"
     );
     assert_eq!(
-        hex::encode(item.header.body_hash),
+        hex::encode(item.header().body_hash),
         "2a283c6792b89444e95590d3339faa168356c3beabf45755d87c4fda60555980"
     );
 }
@@ -192,19 +192,19 @@ fn header_signature_and_hash() {
         8356c3beabf45755d87c4fda6055598000022543b92ff1095511476adc8369db
         6ddc933665a11978dda1404ee1066ca9559dcd14b37f956e953194ff7fb73b3d
         81dcc561d61a7538094b7c3e1a643ee5f3aa");
-    assert_eq!(item.header_bytes.len(), 242);
-    assert_eq!(item.header_bytes, want);
+    assert_eq!(item.header_bytes().len(), 242);
+    assert_eq!(item.header_bytes(), want);
     assert_eq!(
-        b64(&item.signature),
+        b64(item.signature()),
         "Hgjqmh7ViMb1xvrPCixCrctx4ypBvi5nyxAcDgJ5SosenoIizsMArY2Wg-BzlWkz8EwGQ7M4iWZ-WumpeSqjCw"
     );
     assert_eq!(
-        hex::encode(item.header_hash),
+        hex::encode(item.header_hash()),
         "e233994c9408c928c78613979508d3f7122b8a431dcdc792de402233a26fb142"
     );
     assert_eq!(
         crate::relay::mailbox::MailboxHeader::parse(&want).unwrap(),
-        item.header
+        *item.header()
     );
 }
 
@@ -216,36 +216,30 @@ fn wraps_and_prologues() {
         &item_id(),
         &ed(&device_a()),
         &ed(&device_b()),
-        &item.header_hash,
+        item.header_hash(),
     );
     assert_eq!(prologue.len(), 171);
     assert_eq!(prologue, h(PROLOGUE_B));
-    assert_eq!(item.wraps.len(), 2);
-    assert_eq!(hex::encode(item.wraps[0]), WRAP_B);
-    assert_eq!(hex::encode(item.wraps[1]), WRAP_C);
+    assert_eq!(item.wraps().len(), 2);
+    assert_eq!(hex::encode(item.wraps()[0]), WRAP_B);
+    assert_eq!(hex::encode(item.wraps()[1]), WRAP_C);
 }
 
 #[test]
 fn recipients_open_the_vector_item() {
     let item = vector_item();
     let upload = ItemUpload::parse(&item.upload_bytes()).unwrap();
-    assert_eq!(upload.header, item.header);
+    assert_eq!(&upload.header, item.header());
     for to in [device_b(), device_c()] {
         let bytes = upload.delivery_bytes(&ed(&to)).unwrap();
         let d = ItemDelivery::parse(&bytes).unwrap();
         d.check_addressed(&origin(), &item_id(), &ed(&to)).unwrap();
         assert_eq!(d.header().sender_device_id, ed(&device_a()));
         let opened = d
-            .open(
-                &to,
-                &origin(),
-                &item_id(),
-                &x25519(&device_a()),
-                CREATED_AT + 1_000,
-            )
+            .open(&to, &origin(), &item_id(), &sender_a(), CREATED_AT + 1_000)
             .unwrap();
         assert_eq!(opened.body, vector_body());
-        assert_eq!(opened.header_hash, item.header_hash);
+        assert_eq!(&opened.header_hash, item.header_hash());
     }
     assert!(upload.delivery_bytes(&ed(&device_d())).is_none());
 }
@@ -255,17 +249,11 @@ fn negative_zero_ephemeral_wrap_is_rejected() {
     let item = vector_item();
     let upload = ItemUpload::parse(&item.upload_bytes()).unwrap();
     let mut bytes = upload.delivery_bytes(&ed(&device_b())).unwrap();
-    let at = 4 + item.header_bytes.len() + 64;
+    let at = 4 + item.header_bytes().len() + 64;
     bytes[at..at + 80].copy_from_slice(&h(NEGATIVE_WRAP_B));
     let d = ItemDelivery::parse(&bytes).unwrap();
     let err = d
-        .open(
-            &device_b(),
-            &origin(),
-            &item_id(),
-            &x25519(&device_a()),
-            CREATED_AT,
-        )
+        .open(&device_b(), &origin(), &item_id(), &sender_a(), CREATED_AT)
         .unwrap_err();
     assert_eq!(err, OpenError::Wrap(WrapError::WeakEphemeralKey));
     assert_eq!(err.step(), 6);
@@ -301,27 +289,41 @@ fn private_link_blob_and_url() {
     );
 
     let content = RelayOrigin::parse("https://pages.example.net").unwrap();
-    let url = private_link_url(&content, &page_id, &key);
+    let url = private_link_url(&content, &page_id, &key).unwrap();
     assert_eq!(
         url.as_str(),
         "https://pages.example.net/l/RERERERERERERERERERERA#v=1&k=ZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmY"
     );
     let fragment = url.split_once('#').unwrap().1;
-    assert_eq!(parse_link_fragment(fragment).unwrap(), key);
     assert_eq!(
-        pages::parse_private_link(&content, &url),
-        Some((page_id, key.clone()))
+        parse_link_fragment(fragment).unwrap().as_bytes(),
+        key.as_bytes()
     );
+    let (pid, pkey) = pages::parse_private_link(&content, &url).unwrap();
+    assert_eq!(pid, page_id);
+    assert_eq!(pkey.as_bytes(), key.as_bytes());
     let other = RelayOrigin::parse("https://pages.example.org").unwrap();
-    assert_eq!(pages::parse_private_link(&other, &url), None);
-    let public = pages::public_page_url(&content, &page_id);
+    assert!(pages::parse_private_link(&other, &url).is_none());
+    let public = pages::public_page_url(&content, &page_id).unwrap();
     assert_eq!(
         public.as_str(),
         "https://pages.example.net/p/RERERERERERERERERERERA"
     );
-    assert_eq!(pages::parse_private_link(&content, &public), None);
+    assert!(pages::parse_private_link(&content, &public).is_none());
     let no_fragment = url.split_once('#').unwrap().0;
-    assert_eq!(pages::parse_private_link(&content, no_fragment), None);
+    assert!(pages::parse_private_link(&content, no_fragment).is_none());
+
+    // A content origin over 255 bytes is refused (§2.2).
+    let long = RelayOrigin::parse(&format!("https://{}.example", "a".repeat(250))).unwrap();
+    assert!(private_link_url(&long, &page_id, &key).is_none());
+    assert!(pages::public_page_url(&long, &page_id).is_none());
+    let long_link = format!(
+        "{}/l/{}#{}",
+        long.as_str(),
+        page_id.to_b64(),
+        key.fragment().as_str()
+    );
+    assert!(pages::parse_private_link(&long, &long_link).is_none());
 }
 
 fn vector_page_op(op: PageOpKind) -> PageOp {

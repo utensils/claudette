@@ -7,12 +7,14 @@
 use std::fmt;
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
-use super::{MAX_ORIGIN_LEN, PAGE_LINK_LABEL, PAGE_OP_LABEL};
+use super::{MAX_EXPIRY_MS, PAGE_LINK_LABEL, PAGE_OP_LABEL, PHASE3_MAX_ORIGIN_LEN};
 use crate::device_identity::DeviceIdentity;
 use crate::relay::encoding::{
     EncodingError, LayoutReader, LayoutWriter, RelayOrigin, b64, b64_decode_fixed,
@@ -65,8 +67,10 @@ impl PageId {
     }
 }
 
-/// A private link's AES-256 key (§22.4). Wiped on drop.
-#[derive(Clone, PartialEq, Eq)]
+/// A private link's AES-256 key (§22.4). Wiped on drop. No `PartialEq`,
+/// so nothing compares keys in variable time; compare
+/// [`LinkKey::as_bytes`] in tests.
+#[derive(Clone)]
 pub struct LinkKey(Zeroizing<[u8; 32]>);
 
 impl fmt::Debug for LinkKey {
@@ -93,27 +97,39 @@ impl LinkKey {
 
     /// The link fragment without the `#`: `v=1&k=<key>` (§22.1).
     pub fn fragment(&self) -> Zeroizing<String> {
-        Zeroizing::new(format!("v={LINK_VERSION}&k={}", b64(self.0.as_ref())))
+        let k = Zeroizing::new(b64(self.0.as_ref()));
+        Zeroizing::new(format!("v={LINK_VERSION}&k={}", k.as_str()))
     }
 }
 
-/// `<content_origin>/p/<page_id>` (§22.1).
-pub fn public_page_url(content_origin: &RelayOrigin, page_id: &PageId) -> Zeroizing<String> {
-    Zeroizing::new(content_origin.http_url(&format!("/p/{}", page_id.to_b64())))
+/// `<content_origin>/p/<page_id>` (§22.1), or `None` when the content
+/// origin is longer than [`PHASE3_MAX_ORIGIN_LEN`] (§2.2, §22.2).
+pub fn public_page_url(
+    content_origin: &RelayOrigin,
+    page_id: &PageId,
+) -> Option<Zeroizing<String>> {
+    if content_origin.as_str().len() > PHASE3_MAX_ORIGIN_LEN {
+        return None;
+    }
+    let id = Zeroizing::new(page_id.to_b64());
+    let path = Zeroizing::new(format!("/p/{}", id.as_str()));
+    Some(Zeroizing::new(content_origin.http_url(&path)))
 }
 
-/// `<content_origin>/l/<page_id>#v=1&k=<key>` (§22.1).
+/// `<content_origin>/l/<page_id>#v=1&k=<key>` (§22.1), or `None` when
+/// the content origin is longer than [`PHASE3_MAX_ORIGIN_LEN`].
 pub fn private_link_url(
     content_origin: &RelayOrigin,
     page_id: &PageId,
     key: &LinkKey,
-) -> Zeroizing<String> {
+) -> Option<Zeroizing<String>> {
+    if content_origin.as_str().len() > PHASE3_MAX_ORIGIN_LEN {
+        return None;
+    }
     let fragment = key.fragment();
-    Zeroizing::new(content_origin.http_url(&format!(
-        "/l/{}#{}",
-        page_id.to_b64(),
-        fragment.as_str()
-    )))
+    let id = Zeroizing::new(page_id.to_b64());
+    let path = Zeroizing::new(format!("/l/{}#{}", id.as_str(), fragment.as_str()));
+    Some(Zeroizing::new(content_origin.http_url(&path)))
 }
 
 /// Why a private-link fragment was refused (§22.1).
@@ -165,7 +181,20 @@ pub fn parse_link_fragment(fragment: &str) -> Result<LinkKey, FragmentError> {
         return Err(FragmentError::Version);
     }
     let k = k.ok_or(FragmentError::Key)?;
-    let key = Zeroizing::new(b64_decode_fixed::<32>("k", k).map_err(|_| FragmentError::Key)?);
+    // Strict base64url (§2.1) straight into a wiped buffer. 43 characters
+    // are 32 bytes; `decode_slice` wants room for its 33-byte estimate.
+    if k.len() != 43 {
+        return Err(FragmentError::Key);
+    }
+    let mut buf = Zeroizing::new([0u8; 33]);
+    let n = URL_SAFE_NO_PAD
+        .decode_slice(k, buf.as_mut())
+        .map_err(|_| FragmentError::Key)?;
+    if n != 32 {
+        return Err(FragmentError::Key);
+    }
+    let mut key = Zeroizing::new([0u8; 32]);
+    key.copy_from_slice(&buf[..32]);
     Ok(LinkKey(key))
 }
 
@@ -175,6 +204,9 @@ pub fn parse_link_fragment(fragment: &str) -> Result<LinkKey, FragmentError> {
 /// the fragment valid (§22.1). `None` for anything else; the reason is
 /// not reported, so nothing echoes the link.
 pub fn parse_private_link(content_origin: &RelayOrigin, link: &str) -> Option<(PageId, LinkKey)> {
+    if content_origin.as_str().len() > PHASE3_MAX_ORIGIN_LEN {
+        return None;
+    }
     let rest = link.strip_prefix(content_origin.as_str())?;
     let rest = rest.strip_prefix("/l/")?;
     let (page_id, fragment) = rest.split_once('#')?;
@@ -229,22 +261,39 @@ fn aes_key(key: &LinkKey) -> LessSafeKey {
 /// (§22.4) with a fresh random nonce. Republishing in place reseals under
 /// the same key; this draws a new nonce every call.
 pub fn seal_link(key: &LinkKey, page_id: &PageId, html: &[u8]) -> Result<Vec<u8>, LinkError> {
+    if html.len() > PAGE_MAX_BYTES - MIN_LINK_BLOB_LEN {
+        return Err(LinkError::TooLarge);
+    }
     let mut nonce = [0u8; NONCE_LEN];
     rand::rngs::OsRng.fill_bytes(&mut nonce);
-    seal_link_with_nonce(key, page_id, html, nonce)
+    let mut blob = Vec::with_capacity(MIN_LINK_BLOB_LEN + html.len());
+    blob.push(LINK_VERSION);
+    blob.extend_from_slice(&nonce);
+    blob.extend_from_slice(html);
+    let sealed = aes_key(key).seal_in_place_separate_tag(
+        Nonce::assume_unique_for_key(nonce),
+        Aad::from(link_aad(page_id)),
+        &mut blob[1 + NONCE_LEN..],
+    );
+    let Ok(tag) = sealed else {
+        // The buffer may still hold plaintext.
+        blob.zeroize();
+        return Err(LinkError::Encrypt);
+    };
+    blob.extend_from_slice(tag.as_ref());
+    Ok(blob)
 }
 
+/// [`seal_link`] with a fixed nonce, to reproduce the §19 blob. Tests
+/// only: a reused nonce under one key breaks AES-GCM.
+#[cfg(test)]
 pub(super) fn seal_link_with_nonce(
     key: &LinkKey,
     page_id: &PageId,
     html: &[u8],
     nonce: [u8; NONCE_LEN],
 ) -> Result<Vec<u8>, LinkError> {
-    if html.len() > PAGE_MAX_BYTES - MIN_LINK_BLOB_LEN {
-        return Err(LinkError::TooLarge);
-    }
-    let mut blob = Vec::with_capacity(MIN_LINK_BLOB_LEN + html.len());
-    blob.push(LINK_VERSION);
+    let mut blob = vec![LINK_VERSION];
     blob.extend_from_slice(&nonce);
     let mut sealed = html.to_vec();
     aes_key(key)
@@ -396,7 +445,9 @@ impl PageOp {
                 }));
             }
         };
-        let relay_origin = r.str16("relay_origin", 1, MAX_ORIGIN_LEN).map_err(m)?;
+        let relay_origin = r
+            .str16("relay_origin", 1, PHASE3_MAX_ORIGIN_LEN)
+            .map_err(m)?;
         let page_id = PageId(r.array("page_id").map_err(m)?);
         let mode = match r.u8("mode").map_err(m)? {
             1 => PageMode::Public,
@@ -430,7 +481,7 @@ impl PageOp {
     /// revision of a publish, the zero fields of an unpublish, and a
     /// content size within [`PAGE_MAX_BYTES`].
     fn check(&self) -> Result<(), PageOpError> {
-        if self.relay_origin.is_empty() || self.relay_origin.len() > MAX_ORIGIN_LEN {
+        if self.relay_origin.is_empty() || self.relay_origin.len() > PHASE3_MAX_ORIGIN_LEN {
             return Err(PageOpError::Inconsistent("relay origin"));
         }
         match self.op {
@@ -442,7 +493,10 @@ impl PageOp {
                 if self.content_size == 0 || self.content_size as usize > PAGE_MAX_BYTES {
                     return Err(PageOpError::Inconsistent("content size"));
                 }
-                if self.expires_at <= self.issued_at {
+                // After the operation and at most 30 days later (§22.7).
+                if self.expires_at <= self.issued_at
+                    || self.expires_at - self.issued_at > MAX_EXPIRY_MS
+                {
                     return Err(PageOpError::Inconsistent("expiry"));
                 }
             }
@@ -466,6 +520,12 @@ impl PageOp {
         content: &[u8],
     ) -> Result<Vec<u8>, PageOpError> {
         self.check()?;
+        // Only a canonical origin (§2.4) is signed; `check` bounds its
+        // length (§2.2).
+        if RelayOrigin::parse(&self.relay_origin).map_or(true, |o| o.as_str() != self.relay_origin)
+        {
+            return Err(PageOpError::Inconsistent("relay origin"));
+        }
         if device.public_identity().ed25519_public != self.device_id {
             return Err(PageOpError::WrongDevice);
         }

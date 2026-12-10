@@ -8,14 +8,14 @@ use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce, Tag};
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::body::{self, DocumentBody, TAG_LEN};
 use super::header::{
     ContentKind, MailboxHeader, body_aad, header_hash, is_valid_device_id, wrap_prologue,
 };
 use super::wrap::{WRAP_LEN, WrapError, unwrap_key, wrap_key};
-use super::{MAX_EXPIRY_MS, MAX_ORIGIN_LEN, MAX_RECIPIENTS, SKEW_MS};
+use super::{MAX_EXPIRY_MS, MAX_RECIPIENTS, PHASE3_MAX_ORIGIN_LEN, SKEW_MS};
 use crate::device_identity::{DeviceIdentity, is_low_order_x25519};
 use crate::relay::encoding::{EncodingError, LayoutReader, LayoutWriter, RelayOrigin};
 use crate::relay::layouts::{SignatureError, verify_device_signature};
@@ -24,6 +24,17 @@ use crate::relay::layouts::{SignatureError, verify_device_signature};
 /// fetched and validated (§21.4, §21.8), binding signature checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Recipient {
+    pub device_id: [u8; 32],
+    pub x25519_pub: [u8; 32],
+}
+
+/// The sender device as the recipient's step 2 found it (§21.9): the
+/// account whose validated log it looked up, and a device active in that
+/// log now with its X25519 key. [`ItemDelivery::open`] refuses an item
+/// whose header names another account or device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SenderDevice {
+    pub account_id: Uuid,
     pub device_id: [u8; 32],
     pub x25519_pub: [u8; 32],
 }
@@ -85,17 +96,18 @@ impl fmt::Display for SealError {
 
 impl std::error::Error for SealError {}
 
-/// A sealed item, ready to post (§21.5).
+/// A sealed item, ready to post (§21.5). Read-only: the parts are bound
+/// to each other by the signature and the wrap prologues.
 #[derive(Clone)]
 pub struct SealedItem {
-    pub item_id: Uuid,
-    pub header: MailboxHeader,
-    pub header_bytes: Vec<u8>,
-    pub header_hash: [u8; 32],
-    pub signature: [u8; 64],
-    /// One per recipient, in the header's (sorted) recipient order.
-    pub wraps: Vec<[u8; WRAP_LEN]>,
-    pub ciphertext: Vec<u8>,
+    item_id: Uuid,
+    header: MailboxHeader,
+    header_bytes: Vec<u8>,
+    header_hash: [u8; 32],
+    signature: [u8; 64],
+    wraps: Vec<[u8; WRAP_LEN]>,
+    ciphertext: Vec<u8>,
+    tags_truncated: bool,
 }
 
 impl fmt::Debug for SealedItem {
@@ -109,6 +121,41 @@ impl fmt::Debug for SealedItem {
 }
 
 impl SealedItem {
+    pub fn item_id(&self) -> Uuid {
+        self.item_id
+    }
+
+    pub fn header(&self) -> &MailboxHeader {
+        &self.header
+    }
+
+    pub fn header_bytes(&self) -> &[u8] {
+        &self.header_bytes
+    }
+
+    pub fn header_hash(&self) -> &[u8; 32] {
+        &self.header_hash
+    }
+
+    pub fn signature(&self) -> &[u8; 64] {
+        &self.signature
+    }
+
+    /// One per recipient, in the header's (sorted) recipient order.
+    pub fn wraps(&self) -> &[[u8; WRAP_LEN]] {
+        &self.wraps
+    }
+
+    pub fn ciphertext(&self) -> &[u8] {
+        &self.ciphertext
+    }
+
+    /// True when the document had more than 32 tags and only the first 32
+    /// were sealed (§21.2), so the sender can say so.
+    pub fn tags_truncated(&self) -> bool {
+        self.tags_truncated
+    }
+
     /// `item_upload` (§21.5), the body of `POST /api/v1/mailbox/items`.
     pub fn upload_bytes(&self) -> Vec<u8> {
         let mut w = LayoutWriter::raw()
@@ -159,7 +206,7 @@ fn seal_with(
     #[cfg(test)] ephemerals: Option<&[[u8; 32]]>,
 ) -> Result<SealedItem, SealError> {
     let origin = req.relay_origin.as_str();
-    if origin.len() > MAX_ORIGIN_LEN {
+    if origin.len() > PHASE3_MAX_ORIGIN_LEN {
         return Err(SealError::OriginTooLong);
     }
     if req.recipients.is_empty() || req.recipients.len() > MAX_RECIPIENTS {
@@ -189,10 +236,18 @@ fn seal_with(
     ciphertext.extend_from_slice(&padded);
     drop(padded);
     let aad = body_aad(origin, &item_id, &sender_device_id);
-    let cipher = ChaCha20Poly1305::new_from_slice(content_key).map_err(|_| SealError::Encrypt)?;
-    let tag = cipher
-        .encrypt_inout_detached(&Nonce::default(), &aad, ciphertext.as_mut_slice().into())
-        .map_err(|_| SealError::Encrypt)?;
+    let sealed = ChaCha20Poly1305::new_from_slice(content_key)
+        .ok()
+        .and_then(|cipher| {
+            cipher
+                .encrypt_inout_detached(&Nonce::default(), &aad, ciphertext.as_mut_slice().into())
+                .ok()
+        });
+    let Some(tag) = sealed else {
+        // The buffer may still hold plaintext.
+        ciphertext.zeroize();
+        return Err(SealError::Encrypt);
+    };
     ciphertext.extend_from_slice(&tag);
     let body_hash: [u8; 32] = Sha256::digest(&ciphertext).into();
 
@@ -244,6 +299,7 @@ fn seal_with(
         signature,
         wraps,
         ciphertext,
+        tags_truncated: req.body.tags.len() > body::MAX_TAGS,
     })
 }
 
@@ -276,6 +332,9 @@ pub enum OpenError {
     WrongItemId,
     /// Step 1: this device is not among the recipients.
     NotARecipient,
+    /// Step 2: the header's sender account or device is not the one the
+    /// caller validated.
+    WrongSender,
     /// Step 3: the signature does not verify, or the sender key is weak.
     Signature(SignatureError),
     /// Step 4: `created_at` is more than 120 s in the future.
@@ -302,10 +361,28 @@ pub enum OpenError {
 }
 
 impl OpenError {
+    /// Until when the replay record of an item dropped with this error is
+    /// kept (§21.9 "Replays and versions"): `first_seen_ms` + 30 days, or
+    /// `expires_at` + 120 s when that is sooner and `expires_at` has been
+    /// validated. It has been only for [`OpenError::Expired`] and for
+    /// errors at step 5 or later; before that (including
+    /// `CreatedInFuture` and `BadExpiry`, also step 4) `expires_at` is
+    /// unchecked and may be anything, so it is ignored. `header` is `None`
+    /// when the item did not parse.
+    pub fn retain_until(&self, header: Option<&MailboxHeader>, first_seen_ms: u64) -> u64 {
+        let cap = first_seen_ms.saturating_add(MAX_EXPIRY_MS);
+        let validated = matches!(self, Self::Expired) || self.step() >= 5;
+        match header {
+            Some(h) if validated => cap.min(h.expires_at.saturating_add(SKEW_MS)),
+            _ => cap,
+        }
+    }
+
     /// The step of §21.9 that failed.
     pub fn step(&self) -> u8 {
         match self {
             Self::Malformed(_) | Self::WrongOrigin | Self::WrongItemId | Self::NotARecipient => 1,
+            Self::WrongSender => 2,
             Self::Signature(_) => 3,
             Self::CreatedInFuture | Self::BadExpiry | Self::Expired => 4,
             Self::PaddedSize | Self::BodyHash => 5,
@@ -324,6 +401,7 @@ impl fmt::Display for OpenError {
             Self::WrongOrigin => f.write_str("addressed to another relay"),
             Self::WrongItemId => f.write_str("item id differs from the one fetched"),
             Self::NotARecipient => f.write_str("this device is not a recipient"),
+            Self::WrongSender => f.write_str("sender differs from the validated sender device"),
             Self::Signature(e) => write!(f, "{e}"),
             Self::CreatedInFuture => f.write_str("created in the future"),
             Self::BadExpiry => f.write_str("invalid expiry"),
@@ -459,6 +537,17 @@ pub struct OpenedItem {
     pub body: DocumentBody,
 }
 
+impl OpenedItem {
+    /// Until when the replay record of this accepted item is kept: its
+    /// validated `expires_at` + 120 s, and never past `first_seen_ms` + 30
+    /// days (§21.9).
+    pub fn retain_until(&self, first_seen_ms: u64) -> u64 {
+        first_seen_ms
+            .saturating_add(MAX_EXPIRY_MS)
+            .min(self.header.expires_at.saturating_add(SKEW_MS))
+    }
+}
+
 impl ItemDelivery {
     /// §21.9 step 1, the parse: the framing and header, exactly.
     pub fn parse(bytes: &[u8]) -> Result<Self, OpenError> {
@@ -498,21 +587,26 @@ impl ItemDelivery {
         Ok(())
     }
 
-    /// §21.9 steps 1 and 3 to 8, in order. `sender_x25519_pub` is the
-    /// sender device's key from the sender account's validated log, in
-    /// which that device is active now (step 2, the caller's). `now_ms` is
-    /// the recipient's clock.
+    /// §21.9 steps 1 to 8, in order. `sender` is what the caller's log
+    /// lookup of step 2 found for the header's sender account and device;
+    /// this checks the header names exactly that account and device.
+    /// `now_ms` is the recipient's clock.
     pub fn open(
         &self,
         recipient: &DeviceIdentity,
         relay_origin: &RelayOrigin,
         item_id: &Uuid,
-        sender_x25519_pub: &[u8; 32],
+        sender: &SenderDevice,
         now_ms: u64,
     ) -> Result<OpenedItem, OpenError> {
         let own_device_id = recipient.public_identity().ed25519_public;
         self.check_addressed(relay_origin, item_id, &own_device_id)?;
         let h = &self.header;
+
+        // Step 2, the part that needs no I/O.
+        if h.sender_account_id != sender.account_id || h.sender_device_id != sender.device_id {
+            return Err(OpenError::WrongSender);
+        }
 
         // Step 3.
         verify_device_signature(&h.sender_device_id, &self.header_bytes, &self.signature)
@@ -545,7 +639,7 @@ impl ItemDelivery {
             &own_device_id,
             &header_hash,
         );
-        let content_key = unwrap_key(recipient, sender_x25519_pub, &prologue, &self.wrap)
+        let content_key = unwrap_key(recipient, &sender.x25519_pub, &prologue, &self.wrap)
             .map_err(OpenError::Wrap)?;
 
         // Step 7.

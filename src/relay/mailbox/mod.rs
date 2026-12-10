@@ -33,11 +33,12 @@ pub use body::DocumentBody;
 pub use header::{ContentKind, MailboxHeader};
 pub use item::{
     ItemDelivery, ItemUpload, OpenError, OpenedItem, Recipient, SealError, SealRequest, SealedItem,
-    seal_item,
+    SenderDevice, seal_item,
 };
 pub use pages::{
     FragmentError, LinkError, LinkKey, PageId, PageMode, PageOp, PageOpError, PageOpKind,
-    PageUpload, open_link, parse_link_fragment, seal_link,
+    PageUpload, open_link, parse_link_fragment, parse_private_link, private_link_url,
+    public_page_url, seal_link,
 };
 
 pub const MAILBOX_ITEM_LABEL: &str = "mailbox-item";
@@ -47,9 +48,9 @@ pub const PAGE_OP_LABEL: &str = "page-op";
 pub const PAGE_LINK_LABEL: &str = "page-link";
 
 /// The longest `relay_origin` (or content origin) a phase 3 layout may
-/// carry (§2.2). Tighter than [`super::encoding::MAX_ORIGIN_LEN`], which
+/// carry (§2.2); clients refuse phase 3 features above it. Tighter than [`super::encoding::MAX_ORIGIN_LEN`], which
 /// the earlier layouts use.
-pub const MAX_ORIGIN_LEN: usize = 255;
+pub const PHASE3_MAX_ORIGIN_LEN: usize = 255;
 
 /// The protocol's `mailbox_max_recipients` default (§21.10). A relay may
 /// advertise a lower cap, which the sender honours by splitting a share

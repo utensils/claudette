@@ -6,7 +6,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{
-    MAILBOX_BODY_LABEL, MAILBOX_ITEM_LABEL, MAILBOX_WRAP_LABEL, MAX_ORIGIN_LEN, MAX_RECIPIENTS,
+    MAILBOX_BODY_LABEL, MAILBOX_ITEM_LABEL, MAILBOX_WRAP_LABEL, MAX_RECIPIENTS,
+    PHASE3_MAX_ORIGIN_LEN,
 };
 use crate::relay::encoding::{EncodingError, LayoutReader, LayoutWriter};
 
@@ -50,10 +51,11 @@ pub struct MailboxHeader {
 }
 
 impl MailboxHeader {
-    /// The layout's bytes. The caller has checked the invariants that
-    /// [`MailboxHeader::parse`] enforces ([`super::item::seal_item`]
-    /// does); this only writes them.
-    pub fn to_bytes(&self) -> Vec<u8> {
+    /// The layout's bytes. Crate-internal: the caller has checked the
+    /// invariants that [`MailboxHeader::parse`] enforces
+    /// ([`super::item::seal_item`] does), so the length conversions below
+    /// cannot fail.
+    pub(crate) fn to_bytes(&self) -> Vec<u8> {
         let count = u16::try_from(self.recipient_device_ids.len())
             .expect("recipient count bounded by MAX_RECIPIENTS");
         let mut w = LayoutWriter::new(MAILBOX_ITEM_LABEL)
@@ -77,7 +79,7 @@ impl MailboxHeader {
     /// 1 to [`MAX_RECIPIENTS`] recipients in strictly ascending order.
     pub fn parse(bytes: &[u8]) -> Result<Self, EncodingError> {
         let mut r = LayoutReader::new(bytes, MAILBOX_ITEM_LABEL)?;
-        let relay_origin = r.str16("relay_origin", 1, MAX_ORIGIN_LEN)?;
+        let relay_origin = r.str16("relay_origin", 1, PHASE3_MAX_ORIGIN_LEN)?;
         let item_id = r.uuid("item_id")?;
         let content_kind = ContentKind::from_u8(r.u8("content_kind")?)?;
         let sender_account_id = r.uuid("sender_account_id")?;
