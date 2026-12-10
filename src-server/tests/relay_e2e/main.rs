@@ -95,11 +95,17 @@ fn env() -> Env {
 struct RecordingHost {
     inner: StandaloneHost,
     calls: Mutex<Vec<(String, Role)>>,
+    /// The chat of every `stop_agent` that reached the host.
+    stopped_chats: Mutex<Vec<String>>,
 }
 
 impl RecordingHost {
     fn calls(&self) -> Vec<(String, Role)> {
         self.calls.lock().unwrap().clone()
+    }
+
+    fn stopped_chats(&self) -> Vec<String> {
+        self.stopped_chats.lock().unwrap().clone()
     }
 
     /// `send_chat_message` without an agent: the user message, under the
@@ -143,6 +149,13 @@ impl RpcHost for RecordingHost {
             .lock()
             .unwrap()
             .push((call.method().to_string(), call.caller().role));
+        if call.method() == "stop_agent" {
+            let chat = call.params()["chat_session_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            self.stopped_chats.lock().unwrap().push(chat);
+        }
         if call.method() == "send_chat_message" {
             return self.record_prompt(call.params());
         }
@@ -411,6 +424,7 @@ fn seed_host(device: &Device) -> (Arc<RecordingHost>, String) {
         Arc::new(RecordingHost {
             inner: StandaloneHost { state },
             calls: Mutex::new(Vec::new()),
+            stopped_chats: Mutex::new(Vec::new()),
         }),
         repo_name,
     )

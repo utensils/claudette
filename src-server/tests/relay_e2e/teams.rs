@@ -185,7 +185,7 @@ async fn a_teammate_connects_to_a_scoped_grant() {
 
 // ---- Phase 2 scenarios (#1129) ----
 
-use claudette::relay::grants::{GrantScope, GrantTarget};
+use claudette::relay::grants::{GrantError, GrantScope, GrantTarget};
 use claudette::relay::pins::PinStore;
 use claudette::relay::session::{ConnectOptions, connect_to_contact, end_reason};
 use claudette::relay::teams::InviteLink;
@@ -447,16 +447,18 @@ async fn an_invite_with_a_scoped_role_shows_one_workspace_until_removed() {
         .create_link_invite(s.team, Some(Role::Viewer))
         .await
         .unwrap();
+    let refused = grants.propose_for_invite(
+        invite.invite_id,
+        Role::Collaborator,
+        s.only_alpha(),
+        invite.expires_at,
+    );
     assert!(
-        grants
-            .propose_for_invite(
-                invite.invite_id,
-                Role::Collaborator,
-                s.only_alpha(),
-                invite.expires_at,
-            )
-            .is_err(),
-        "a scoped Collaborator proposal is refused (D67)"
+        matches!(
+            refused,
+            Err(GrantError::ScopedRoleTooHigh(Role::Collaborator))
+        ),
+        "a scoped Collaborator proposal is refused (D67): {refused:?}"
     );
     grants
         .propose_for_invite(
@@ -552,8 +554,14 @@ async fn an_invite_with_a_scoped_role_shows_one_workspace_until_removed() {
     );
     assert_eq!(me["chat_session_id"], json!(s.chat_a));
     // The other workspace is refused before it reaches the host.
+    let before = s.account.host.calls().len();
     let v = rpc(&kim, "presence.update", json!({"workspace_id": s.wb})).await;
     assert_eq!(v["error"]["code"], FORBIDDEN_RPC_CODE, "{v}");
+    assert_eq!(
+        s.account.host.calls().len(),
+        before,
+        "the refused report reached the host"
+    );
 
     // The host's own user sees Kim in alpha.
     next_presence(
@@ -811,8 +819,15 @@ async fn role_and_scope_changes_reach_a_live_session() {
     let init = rpc(&kim, "load_initial_data", json!({})).await;
     assert_eq!(workspace_ids(&init), std::slice::from_ref(&s.wa), "{init}");
     assert!(!init.to_string().contains("SECRET-B"), "{init}");
+    let before = s.account.host.calls().len();
     let v = rpc(&kim, "list_chat_sessions", json!({"workspace_id": s.wb})).await;
     assert_eq!(v["error"]["code"], FORBIDDEN_RPC_CODE, "{v}");
+    assert!(
+        !s.account.host.calls()[before..]
+            .iter()
+            .any(|(m, _)| m == "list_chat_sessions"),
+        "the refused listing reached the host"
+    );
     let deadline = Instant::now() + WAIT;
     while !s
         .account
@@ -826,6 +841,11 @@ async fn role_and_scope_changes_reach_a_live_session() {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    assert_eq!(
+        s.account.host.stopped_chats(),
+        std::slice::from_ref(&s.chat_a),
+        "the stop targets the chat Kim prompted"
+    );
     assert!(!*kim.closed().borrow(), "the session survived the changes");
     assert_eq!(s.kim_sessions()[0].session_id, session_id);
 
@@ -860,14 +880,20 @@ async fn role_and_scope_changes_reach_a_live_session() {
     // removes the grant, which ends it at once. This pins current
     // behaviour: if removing a member from the host's own team is to end
     // its grant too, the session must close here instead.
+    let mut closed = kim.closed();
+    let stayed_open = tokio::time::timeout(Duration::from_secs(2), closed.wait_for(|c| *c))
+        .await
+        .is_err();
+    assert!(
+        stayed_open,
+        "the session closed within 2 s of the team removal"
+    );
     let still = rpc(&kim, "load_initial_data", json!({})).await;
     assert_eq!(
         workspace_ids(&still),
         std::slice::from_ref(&s.wa),
         "{still}"
     );
-    assert!(!*kim.closed().borrow());
-    let mut closed = kim.closed();
     s.account
         .relay_host
         .grants()
