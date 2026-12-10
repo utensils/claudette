@@ -951,14 +951,10 @@ impl RelayState {
         // Presence is filled after the joins; before that the list would be
         // empty, which reads as "no machines".
         self.wait_ready(&client).await?;
-        let mut presence = client.presence();
-        // Ready can come just before the first presence state; until it
-        // arrives no device (not even this one) is online. Give it a moment
-        // so machines do not all show offline until a refresh.
-        if !presence.borrow().iter().any(|d| d.online.is_some()) {
-            let _ = tokio::time::timeout(PRESENCE_WAIT, presence.changed()).await;
-        }
-        let devices = presence.borrow().clone();
+        let devices = settled_presence(client.presence(), |devices| {
+            devices.iter().any(|d| d.online.is_some())
+        })
+        .await;
         Ok(hosts(devices))
     }
 
@@ -1082,7 +1078,15 @@ impl RelayState {
                 }
             }
         }
-        for key in [SETTING_URL, SETTING_ENABLED, SETTING_INSTALL_ID] {
+        for key in [
+            SETTING_URL,
+            SETTING_ENABLED,
+            SETTING_INSTALL_ID,
+            // #1132: a new enrolment starts with wake-ups off and no
+            // machine to reopen.
+            crate::relay_push::SETTING_PUSH,
+            crate::relay_push::SETTING_LAST_HOST,
+        ] {
             db.delete_app_setting(key).map_err(err)?;
         }
         Ok(())
@@ -1123,6 +1127,19 @@ pub fn stop_outcome(current: bool, reason: &StopReason) -> StopOutcome {
 /// The relay speaks a newer protocol than this app.
 pub const UPDATE_APP: &str =
     "This relay needs a newer version of Claudette. Update the app to use it.";
+
+/// The presence list once `settled` holds, or as it is after
+/// [`PRESENCE_WAIT`]. Ready can come just before the first presence state;
+/// until it arrives no device (not even this one) is online, so a caller
+/// that reads presence right after ready would see every machine offline.
+pub(crate) async fn settled_presence(
+    mut presence: tokio::sync::watch::Receiver<Vec<OwnDevice>>,
+    settled: impl FnMut(&Vec<OwnDevice>) -> bool,
+) -> Vec<OwnDevice> {
+    let _ = tokio::time::timeout(PRESENCE_WAIT, presence.wait_for(settled)).await;
+    let devices = presence.borrow().clone();
+    devices
+}
 
 /// How long the machine list waits for the first presence state after
 /// the socket is ready.

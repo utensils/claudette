@@ -22,7 +22,7 @@ use claudette::db::Database;
 use claudette::relay::OwnDevice;
 use claudette::relay::push::PushRegistration;
 
-use crate::relay::{RelayState, hosts};
+use crate::relay::{RelayState, hosts, settled_presence};
 
 /// `app_settings` key in the relay database: `"true"` while this phone has
 /// a push token registered with the relay.
@@ -138,7 +138,12 @@ impl RelayState {
         };
         self.wait_ready(&client).await?;
         let last = get(db_path, SETTING_LAST_HOST)?;
-        let devices = client.presence().borrow().clone();
+        // On a cold wake presence usually arrives after ready: wait for the
+        // last machine to show up online (bounded) before choosing.
+        let devices = settled_presence(client.presence(), |devices| {
+            wake_target(last.as_deref(), devices.clone()).is_some()
+        })
+        .await;
         Ok(wake_target(last.as_deref(), devices))
     }
 }
@@ -263,6 +268,45 @@ mod tests {
         assert_eq!(wake_target(Some("ipad"), devices()), None);
         assert_eq!(wake_target(Some("gone"), devices()), None);
         assert_eq!(wake_target(None, devices()), None);
+    }
+
+    #[tokio::test]
+    async fn a_wake_waits_for_presence_that_arrives_after_ready() {
+        // Ready, then presence a moment later: the cold-wake order.
+        let (tx, rx) = tokio::sync::watch::channel(Vec::<OwnDevice>::new());
+        let later = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            tx.send(vec![device("mac", DeviceKind::Desktop, false)])
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            tx.send(vec![device("mac", DeviceKind::Desktop, true)])
+                .unwrap();
+            tx
+        });
+        let devices = settled_presence(rx, |devices| {
+            wake_target(Some("mac"), devices.clone()).is_some()
+        })
+        .await;
+        assert_eq!(
+            wake_target(Some("mac"), devices).map(|d| d.device_id),
+            Some("mac".into())
+        );
+        drop(later.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn removing_the_relay_forgets_wake_ups_and_the_last_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = db(dir.path());
+        Database::open(&path)
+            .unwrap()
+            .set_app_setting(SETTING_PUSH, "true")
+            .unwrap();
+        remember_host(&path, "mac").unwrap();
+        let (state, _) = state();
+        state.reset(&path).await.unwrap();
+        assert!(!push_enabled(&path).unwrap());
+        assert_eq!(get(&path, SETTING_LAST_HOST).unwrap(), None);
     }
 
     #[test]
