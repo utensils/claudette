@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -220,6 +222,50 @@ describe("compare and annotate", () => {
   });
 });
 
+describe("an image that does not decode", () => {
+  const images: Partial<BlockHost> = { readImage: vi.fn(async () => "data:image/png;base64,AAAA") };
+  const fail = async (img: Element | null) => {
+    await act(async () => {
+      img?.dispatchEvent(new Event("error"));
+    });
+  };
+
+  it("annotate draws its error frame, not an empty box", async () => {
+    const c = await render("annotate", { image: "s.png", pins: [{ x: 1, y: 1, text: "a" }] }, makeHost(images));
+    await fail(c.querySelector("img"));
+    expect(c.querySelector("[data-rich-block='annotate'][data-rich-block-state='error']")).toBeTruthy();
+    expect(c.textContent).toContain("rich_block_image_failed");
+    expect(c.querySelector("img")).toBeNull();
+  });
+
+  it("compare draws its error frame, not an empty pane", async () => {
+    const c = await render("compare", { before: "a.png", after: "b.png" }, makeHost(images));
+    await fail(c.querySelector("img"));
+    expect(c.querySelector("[data-rich-block='compare'][data-rich-block-state='error']")).toBeTruthy();
+    expect(c.textContent).toContain("rich_block_image_failed");
+  });
+});
+
+describe("the new blocks undo the transcript's markdown styles", () => {
+  const css = (name: string) => readFileSync(join(process.cwd(), "src/components/blocks", `${name}.module.css`), "utf8");
+
+  it.each([
+    ["ChoiceBlock", /\.cards > li::before\s*\{\s*content:\s*none/],
+    ["DecisionBlock", /\.rejected > li::before\s*\{\s*content:\s*none/],
+    ["PlanBlock", /\.steps > li::before\s*\{\s*content:\s*none/],
+    ["AnnotateBlock", /\.notes > li::before\s*\{\s*content:\s*none/],
+  ])("%s drops the coral list marker", (name, rule) => {
+    expect(css(name)).toMatch(rule);
+  });
+
+  it("the choice table is sentence case on a neutral ground", () => {
+    const table = css("ChoiceBlock");
+    expect(table).toMatch(/text-transform:\s*none/);
+    expect(table).toMatch(/letter-spacing:\s*normal/);
+    expect(table).toMatch(/\.table \.rec\s*\{/);
+  });
+});
+
 describe("code", () => {
   const SPEC = { path: "src/tick.rs", commit: "3f9c2a1", lines: [41, 43], highlight: [42, 42] };
 
@@ -256,11 +302,14 @@ describe("code", () => {
   it("draws diff lines when the host returns them", async () => {
     const diff: CodeExcerpt = {
       ...EXCERPT,
-      diff_lines: [
-        { kind: "context", n: 41, text: "a" },
-        { kind: "del", text: "b" },
-        { kind: "add", n: 42, text: "c" },
-      ],
+      diff: {
+        from: "abcdef0",
+        lines: [
+          { kind: "context", old_n: 41, new_n: 41, text: "a" },
+          { kind: "remove", old_n: 42, text: "b" },
+          { kind: "add", new_n: 42, text: "c" },
+        ],
+      },
     };
     const c = await render("code", { ...SPEC, diff: { from: "abcdef0" } }, makeHost({ readCodeExcerpt: async () => diff }));
     expect(c.querySelectorAll("[data-kind='add']")).toHaveLength(1);

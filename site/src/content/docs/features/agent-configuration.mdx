@@ -159,6 +159,14 @@ For larger tables (more than about 30 rows), the agent can point at a CSV or JSO
 
 While an answer is still streaming, an unfinished block shows a placeholder. If a finished block's JSON can't be read, Claudette shows a card naming the field that's wrong, with the agent's JSON below it, so nothing the agent wrote is lost.
 
+### Decision blocks
+
+The transcript also draws blocks that help an agent hand you a decision: `callout` (the ask, a risk, a note or a caveat), `choice` (two to four options set against the same criteria), `decision` (a settled decision record), `plan` (steps against days or weeks, with a line for today), `compare` and `annotate` (two images or files, and a screenshot with numbered pins), and `code` (lines of a workspace file pinned to a commit). They sit behind the same `Draw data blocks` switch.
+
+- **Choose.** Each option of a `choice` block has a **Choose** button. It puts a pill in the composer (`Choose B · Catch up once from "Missed runs"`) and moves focus there. Nothing is sent and the agent is not paused: add a note if you like and press Return, or remove the pill with its close button. Choosing another option of the same block replaces the pill. The sent message shows the pill again.
+- **Code.** A `code` block shows the pinned lines, says whether they have changed at `HEAD`, offers **show current** to swap to the lines at `HEAD`, and **Open in editor** opens the file in a tab at the first cited line. It reads the selected workspace only.
+- **Not a block.** A `code` or `plan` fence whose content isn't a JSON object with `path` or `steps` stays an ordinary code block, so existing transcripts look as they did.
+
 To turn data blocks off, switch off `Settings > Appearance > Draw data blocks`. The transcript then shows these blocks as raw JSON, and new agent sessions are no longer told about them. A session that is already running keeps its system prompt until it restarts.
 
 For a whole page the user will want to reopen, search and ask the agent to revise, agents publish a document instead. See [Documents](/claudette/features/documents/).

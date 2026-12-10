@@ -10,10 +10,17 @@
   line-height: 18px;
 }
 
+/* The transcript's markdown table rules reach in here (they are written for
+   prose tables): undo the uppercase accent header, the coral wash, the row
+   zebra and the bottom borders, so only what this block sets is drawn. */
 .table th,
 .table td {
   padding: 9px var(--space-3);
+  background: transparent;
   border-top: 1px solid var(--data-track);
+  border-bottom: 0;
+  text-transform: none;
+  letter-spacing: normal;
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
@@ -35,8 +42,13 @@
 }
 
 /* The recommended column is a wash, never coral. */
-.rec {
+.table .rec {
   background: var(--hover-bg-subtle);
+}
+
+/* The markdown list marker (a coral arrow) is not part of the card. */
+.cards > li::before {
+  content: none;
 }
 
 .badge {

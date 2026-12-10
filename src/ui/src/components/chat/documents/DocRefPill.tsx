@@ -1,10 +1,12 @@
 import { useTranslation } from "react-i18next";
 import { Icon } from "../../ui";
 import { revealInvisible, truncateForDisplay, type DocRef } from "./docRefBlock";
+import { isChoiceRef, type ChoiceRef, type MessageRef } from "./composerRefs";
 import styles from "./DocRefPill.module.css";
 
 /** Characters of the quote shown in a pill; the full quote is the tooltip. */
 const QUOTE_DISPLAY = 80;
+const CAPTION_DISPLAY = 48;
 const TITLE_DISPLAY = 48;
 
 /**
@@ -67,6 +69,58 @@ export function DocRefPill({
   );
 }
 
+/**
+ * One picked option of a choice block: "Choose B · Catch up once from
+ * "Missed runs"". Every value is untrusted and rendered only as React text.
+ */
+export function ChoiceRefPill({
+  choice,
+  onRemove,
+  onOpen,
+}: {
+  choice: ChoiceRef;
+  onRemove?: () => void;
+  onOpen?: () => void;
+}) {
+  const { t } = useTranslation("documents");
+  const option = `${revealInvisible(choice.optionId)} · ${revealInvisible(choice.optionName)}`;
+  const caption = revealInvisible(choice.caption);
+  const full = t("ask.choice_title", { option, caption });
+  const label = (
+    <>
+      <span className={styles.icon} aria-hidden="true">
+        <Icon name="reply-into" size={14} />
+      </span>
+      <span className={styles.choiceText}>
+        {t("ask.choice_prefix")} <bdi className={styles.title}>{truncateForDisplay(option, TITLE_DISPLAY)}</bdi>{" "}
+        <bdi>{t("ask.choice_from", { caption: truncateForDisplay(caption, CAPTION_DISPLAY) })}</bdi>
+      </span>
+    </>
+  );
+  return (
+    <span className={styles.pill} role="listitem" title={full} data-testid="choice-ref-pill">
+      {onOpen ? (
+        <button type="button" className={styles.open} onClick={onOpen}>
+          {label}
+        </button>
+      ) : (
+        <span className={styles.open}>{label}</span>
+      )}
+      {onRemove && (
+        <button
+          type="button"
+          className={styles.remove}
+          onClick={onRemove}
+          aria-label={t("ask.pill_remove", { title: full })}
+          title={t("ask.pill_remove", { title: full })}
+        >
+          <Icon name="close" size={14} />
+        </button>
+      )}
+    </span>
+  );
+}
+
 /** A row of pills; renders nothing without references. */
 export function DocRefPillList({
   refs,
@@ -74,35 +128,49 @@ export function DocRefPillList({
   onRemove,
   onOpen,
 }: {
-  refs: readonly (DocRef & { key?: string })[];
+  refs: readonly (MessageRef & { key?: string })[];
   className?: string;
   onRemove?: (index: number) => void;
-  onOpen?: (ref: DocRef) => void;
+  onOpen?: (ref: MessageRef) => void;
 }) {
   const { t } = useTranslation("documents");
   if (refs.length === 0) return null;
   return (
-    <div className={`${styles.list} ${className ?? ""}`} role="list" aria-label={t("ask.pills_label")}>
-      {refs.map((ref, i) => (
-        <DocRefPill
-          key={ref.key ?? i}
-          docRef={ref}
-          onRemove={onRemove ? () => onRemove(i) : undefined}
-          onOpen={onOpen ? () => onOpen(ref) : undefined}
-        />
-      ))}
+    <div
+      className={`${styles.list} ${className ?? ""}`}
+      role="list"
+      aria-label={t(refs.some(isChoiceRef) ? "ask.pills_label_mixed" : "ask.pills_label")}
+    >
+      {refs.map((ref, i) =>
+        isChoiceRef(ref) ? (
+          <ChoiceRefPill
+            key={ref.key ?? i}
+            choice={ref}
+            onRemove={onRemove ? () => onRemove(i) : undefined}
+            // A choice opens its document only when it came from one.
+            onOpen={onOpen && ref.documentId !== null ? () => onOpen(ref) : undefined}
+          />
+        ) : (
+          <DocRefPill
+            key={ref.key ?? i}
+            docRef={ref}
+            onRemove={onRemove ? () => onRemove(i) : undefined}
+            onOpen={onOpen ? () => onOpen(ref) : undefined}
+          />
+        ),
+      )}
     </div>
   );
 }
 
 /** A compact "N document references" chip, where pills do not fit. */
-export function DocRefCountChip({ count }: { count: number }) {
+export function DocRefCountChip({ count, choices = 0 }: { count: number; choices?: number }) {
   const { t } = useTranslation("documents");
   if (count === 0) return null;
   return (
     <span className={styles.countChip} data-testid="doc-ref-count">
       <Icon name="docs" size={14} />
-      {t("ask.refs_count", { count })}
+      {t(choices > 0 ? "ask.refs_count_mixed" : "ask.refs_count", { count })}
     </span>
   );
 }

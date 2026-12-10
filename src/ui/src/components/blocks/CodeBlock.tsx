@@ -17,7 +17,14 @@ interface RowData {
 }
 
 function rowsOf(lines: ExcerptLine[], diff: ExcerptDiffLine[] | undefined): RowData[] {
-  if (diff) return diff.map((d, i) => ({ key: `d${i}`, n: d.n, text: d.text, kind: d.kind }));
+  if (diff) {
+    return diff.map((d, i) => ({
+      key: `d${i}`,
+      n: d.new_n,
+      text: d.text,
+      kind: d.kind === "remove" ? "del" : d.kind,
+    }));
+  }
   return lines.map((l) => ({ key: `l${l.n}`, n: l.n, text: l.text, kind: "context" }));
 }
 
@@ -57,7 +64,7 @@ export function CodeBlock({ spec, fallback }: { spec: CodeSpec; fallback: ReactN
     );
   }
   const current = showHead && data.head_lines ? data.head_lines : data.lines;
-  const rows = rowsOf(current, showHead ? undefined : data.diff_lines);
+  const rows = rowsOf(current, showHead ? undefined : data.diff?.lines);
   const hl = spec.highlight;
   const canShowHead = data.changed_at_head && data.head_lines !== undefined;
   const last = data.lines.length > 0 ? data.lines[data.lines.length - 1].n : spec.to;

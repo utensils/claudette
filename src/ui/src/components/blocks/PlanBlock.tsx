@@ -48,7 +48,9 @@ export function PlanBlock({ spec, fallback }: { spec: PlanSpec; fallback: ReactN
           <span className={styles.axis}>
             {layout.columnIds.map((_, i) => (
               <span key={i} className={styles.tick}>
-                {columnLabel(i)}
+                <span className={styles.tickFull}>{columnLabel(i)}</span>
+                {/* Seven-letter-wide columns collide in a narrow chat: one letter there. */}
+                <span className={styles.tickShort}>{columnLabel(i).charAt(0)}</span>
               </span>
             ))}
           </span>

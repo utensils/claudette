@@ -31,12 +31,14 @@ export interface ExcerptLine {
   text: string;
 }
 
-/** One line of the optional diff of the excerpt (shape pending the code-excerpt issue). */
+/** One line of the diff of the excerpt, as the code-excerpt service returns it. */
 export interface ExcerptDiffLine {
-  kind: "context" | "add" | "del";
+  kind: "add" | "remove" | "context";
+  /** Line number at the diff's `from` commit; absent for an add. */
+  old_n?: number;
+  /** Line number at the excerpt's commit; absent for a remove. */
+  new_n?: number;
   text: string;
-  /** Line number in the pinned file; absent for a deleted line. */
-  n?: number;
 }
 
 export interface CodeExcerpt {
@@ -51,7 +53,7 @@ export interface CodeExcerpt {
   exists_at_commit: boolean;
   exists_at_head: boolean;
   /** Present when the request carried `diffFrom`. */
-  diff_lines?: ExcerptDiffLine[];
+  diff?: { from: string; lines: ExcerptDiffLine[] };
 }
 
 /** What Choose hands the host: the option and the block it came from. */

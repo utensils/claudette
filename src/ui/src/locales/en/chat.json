@@ -739,5 +739,7 @@
   "rich_block_code_show_pinned": "show pinned",
   "rich_block_code_open": "Open in editor",
   "rich_block_code_missing": "{{path}} does not exist at {{commit}}",
-  "rich_block_code_region": "Code from {{path}}"
+  "rich_block_code_region": "Code from {{path}}",
+  "composer_placeholder_with_refs": "Add a note, or press Return to send",
+  "rich_block_image_failed": "Couldn't draw {{path}} as an image"
 }

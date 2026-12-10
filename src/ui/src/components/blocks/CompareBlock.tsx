@@ -35,9 +35,21 @@ function useSides(spec: CompareSpec): HostLoad<Sides> {
   );
 }
 
-function Pane({ spec, data, name, alt }: { spec: CompareSpec; data: string; name: string; alt?: string }) {
+function Pane({
+  spec,
+  data,
+  name,
+  alt,
+  onBroken,
+}: {
+  spec: CompareSpec;
+  data: string;
+  name: string;
+  alt?: string;
+  onBroken: () => void;
+}) {
   return spec.media === "image" ? (
-    <img className={styles.image} src={data} alt={alt ?? ""} />
+    <img className={styles.image} src={data} alt={alt ?? ""} onError={onBroken} />
   ) : (
     <pre className={styles.text} role="group" tabIndex={0} aria-label={alt ? `${name}: ${alt}` : name}>
       {data}
@@ -51,6 +63,18 @@ export function CompareBlock({ spec, fallback }: { spec: CompareSpec; fallback: 
   const { t } = useBlockHost();
   const sides = useSides(spec);
   const [split, setSplit] = useState(50);
+  // A file that is not a decodable image would otherwise draw an empty pane.
+  const [broken, setBroken] = useState<string | null>(null);
+  if (broken !== null && broken === `${spec.before}|${spec.after}` && sides.status === "ready") {
+    return (
+      <RichBlockError
+        kind="compare"
+        error={t("rich_block_image_failed", { path: spec.before })}
+        fallback={fallback}
+      />
+    );
+  }
+  const onBroken = () => setBroken(`${spec.before}|${spec.after}`);
   if (sides.status === "error") {
     return <RichBlockError kind="compare" error={sides.error} fallback={fallback} />;
   }
@@ -72,7 +96,7 @@ export function CompareBlock({ spec, fallback }: { spec: CompareSpec; fallback: 
           {(["before", "after"] as const).map((side, i) => (
             <figure key={side} className={styles.pane} data-side={side}>
               <figcaption className={styles.label}>{names[i]}</figcaption>
-              <Pane spec={spec} data={side === "before" ? before : after} name={names[i]} alt={alts?.[i]} />
+              <Pane onBroken={onBroken} spec={spec} data={side === "before" ? before : after} name={names[i]} alt={alts?.[i]} />
               {alts?.[i] && <p className={styles.alt}>{alts[i]}</p>}
             </figure>
           ))}
@@ -81,10 +105,10 @@ export function CompareBlock({ spec, fallback }: { spec: CompareSpec; fallback: 
         <div data-compare-mode="slider">
           <div className={styles.slider} style={{ "--compare-split": `${split}%` } as CSSProperties}>
             <div className={styles.layer} data-side="before">
-              <Pane spec={spec} data={before} name={names[0]} alt={alts?.[0]} />
+              <Pane onBroken={onBroken} spec={spec} data={before} name={names[0]} alt={alts?.[0]} />
             </div>
             <div className={`${styles.layer} ${styles.top}`} data-side="after">
-              <Pane spec={spec} data={after} name={names[1]} alt={alts?.[1]} />
+              <Pane onBroken={onBroken} spec={spec} data={after} name={names[1]} alt={alts?.[1]} />
             </div>
           </div>
           <input

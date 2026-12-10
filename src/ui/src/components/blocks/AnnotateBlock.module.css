@@ -54,6 +54,10 @@
   list-style: none;
 }
 
+.notes > li::before {
+  content: none;
+}
+
 .note {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
