@@ -390,6 +390,11 @@ pub const MIGRATIONS: &[Migration] = &[
         legacy_version: None,
     },
     Migration {
+        id: "20261210004041_relay_contact_trust",
+        sql: include_str!("20261210004041_relay_contact_trust.sql"),
+        legacy_version: None,
+    },
+    Migration {
         id: "20261210023114_relay_path_stats",
         sql: include_str!("20261210023114_relay_path_stats.sql"),
         legacy_version: None,

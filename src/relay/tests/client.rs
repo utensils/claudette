@@ -21,7 +21,7 @@ use crate::relay::layouts::ConnectDecision;
 use crate::relay::signaling::{ConnectOutcome, RelayEvent};
 use crate::relay::{EnrolmentStatus, RelayClient, TicketInput};
 
-fn db_with(dir: &Path, enabled: Option<&str>, url: &str) -> PathBuf {
+pub(super) fn db_with(dir: &Path, enabled: Option<&str>, url: &str) -> PathBuf {
     let path = dir.join("claudette.db");
     let db = Database::open(&path).unwrap();
     if let Some(v) = enabled {
@@ -70,10 +70,10 @@ fn settings_parse_the_url_only_when_enabled() {
     assert_eq!(RelaySettings::from_db(&db).unwrap(), None);
 }
 
-struct Device {
-    _dir: tempfile::TempDir,
-    client: RelayClient,
-    events: broadcast::Receiver<RelayEvent>,
+pub(super) struct Device {
+    pub(super) _dir: tempfile::TempDir,
+    pub(super) client: RelayClient,
+    pub(super) events: broadcast::Receiver<RelayEvent>,
 }
 
 async fn start_device(phoenix: &FakePhoenix, instance: &str) -> Device {
@@ -101,7 +101,11 @@ async fn start_device_a(phoenix: &FakePhoenix, instance: &str) -> Device {
     d
 }
 
-async fn start_device_with(phoenix: &FakePhoenix, instance: &str, store: MemoryStore) -> Device {
+pub(super) async fn start_device_with(
+    phoenix: &FakePhoenix,
+    instance: &str,
+    store: MemoryStore,
+) -> Device {
     let dir = tempfile::tempdir().unwrap();
     let path = db_with(dir.path(), Some("true"), phoenix.relay.origin.as_str());
     let relay = phoenix.relay.clone();
@@ -132,7 +136,7 @@ async fn start_device_with(phoenix: &FakePhoenix, instance: &str, store: MemoryS
 /// Channels timings for flow tests: quick backoff, but a heartbeat slow
 /// enough that a loaded test runner does not trip the missed-reply
 /// reconnect (which would drop the fake's fire-and-forget pushes).
-fn client_config() -> ChannelsConfig {
+pub(super) fn client_config() -> ChannelsConfig {
     ChannelsConfig {
         heartbeat: Duration::from_secs(2),
         reply_timeout: Duration::from_secs(3),
@@ -143,7 +147,7 @@ fn client_config() -> ChannelsConfig {
     }
 }
 
-async fn next_event(
+pub(super) async fn next_event(
     rx: &mut broadcast::Receiver<RelayEvent>,
     pred: impl Fn(&RelayEvent) -> bool,
 ) -> RelayEvent {
@@ -159,7 +163,7 @@ async fn next_event(
     .expect("relay event")
 }
 
-async fn wait_until(mut f: impl FnMut() -> bool) {
+pub(super) async fn wait_until(mut f: impl FnMut() -> bool) {
     tokio::time::timeout(Duration::from_secs(10), async {
         while !f() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -558,7 +562,7 @@ async fn ready_host_a(phoenix: &FakePhoenix, instance: &str) -> (Device, uuid::U
 }
 
 /// An add record for `subject`, signed by `signer`, at `seq`.
-fn add_record(
+pub(super) fn add_record(
     account_id: uuid::Uuid,
     signer: &crate::device_identity::DeviceIdentity,
     subject: &crate::device_identity::DeviceIdentity,
@@ -837,7 +841,26 @@ async fn cross_account_first_contact_then_trust() {
         crate::relay::AccountStatus::FirstContact(_)
     ));
 
+    // A fingerprint an invite link bound to this account holds here too.
+    let digits = crate::relay::device_log::fingerprint_digits;
+    a.client
+        .inner
+        .pins
+        .expect_fingerprint(g, &digits(&device_mallory().public_identity().fingerprint))
+        .unwrap();
+    assert!(a.client.trust_on_first_use(&contact).is_err());
+    assert!(a.client.pin(g).unwrap().is_none());
+    // A bound fingerprint is never replaced (D72); without one, the
+    // user's acceptance pins.
+    rusqlite::Connection::open(a.client.inner.pins.db_path())
+        .unwrap()
+        .execute("DELETE FROM relay_contact_trust", [])
+        .unwrap();
     a.client.trust_on_first_use(&contact).unwrap();
+    assert_eq!(
+        a.client.inner.pins.trust(g).unwrap().verified_by.as_deref(),
+        Some("compared")
+    );
     deliver_offer(&phoenix, &c, g);
     let offer = next_offer(&mut a).await;
     let verified = a.client.verify_offer(&offer).await.unwrap();

@@ -94,6 +94,8 @@ pub struct FakeState {
     pub sockets: HashMap<[u8; 32], mpsc::UnboundedSender<Message>>,
     pub socket_accounts: HashMap<[u8; 32], Uuid>,
     pub joins: Vec<(String, Value)>,
+    /// Every `phx_join`, by topic and joining device.
+    pub joins_by: Vec<(String, [u8; 32])>,
     pub pushes: Vec<(String, String, Value)>,
     /// Rejoin payloads: the frames a socket sent, in order.
     pub frames: Vec<Value>,
@@ -106,9 +108,16 @@ pub struct FakeState {
     pub oidc_script: std::collections::VecDeque<&'static str>,
     /// When each `POST /login/poll` arrived.
     pub oidc_polls: Vec<tokio::time::Instant>,
+    /// Teams, invites and team presence (`fake_teams`).
+    pub teams_fake: super::fake_teams::TeamsFake,
 }
 
 impl FakeState {
+    /// Whether discovery offers teams (off by default, as before #1166).
+    pub fn teams_enabled(&self) -> bool {
+        self.discovery["features"]["teams"] == json!(true)
+    }
+
     fn tamper(&self, mut issued: Value) -> Value {
         match &self.tamper_tokens {
             Some(TokenTamper::Account(a)) => issued["account_id"] = json!(a.to_string()),
@@ -572,9 +581,9 @@ impl FakePhoenix {
     }
 }
 
-struct Authed {
-    account: Uuid,
-    device: [u8; 32],
+pub struct Authed {
+    pub account: Uuid,
+    pub device: [u8; 32],
 }
 
 fn reject(code: &str) -> ErrorResponse {
@@ -720,7 +729,11 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                 }
             }
             "phx_join" => {
-                relay.lock().joins.push((topic_s.clone(), payload.clone()));
+                {
+                    let mut st = relay.lock();
+                    st.joins.push((topic_s.clone(), payload.clone()));
+                    st.joins_by.push((topic_s.clone(), me.device));
+                }
                 if topic_s == device_topic {
                     send(reply("ok", json!({})));
                 } else if topic_s == user_topic {
@@ -741,11 +754,28 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                             let _ = other.send(Message::Text(diff.to_string().into()));
                         }
                     }
+                } else if topic_s.starts_with("team:") {
+                    let joined = super::fake_teams::join(&mut relay.lock(), &me, &topic_s);
+                    match joined {
+                        Ok(state) => {
+                            send(reply("ok", json!({})));
+                            send(json!([join_ref, null, topic_s, "presence_state", state]));
+                        }
+                        Err(code) => send(reply("error", json!({"code": code}))),
+                    }
                 } else {
                     send(reply("error", json!({"code": "unauthorized_topic"})));
                 }
             }
-            "phx_leave" => send(reply("ok", json!({}))),
+            "phx_leave" => {
+                if let Ok(team) = Uuid::parse_str(topic_s.strip_prefix("team:").unwrap_or("")) {
+                    let mut st = relay.lock();
+                    if let Some(j) = st.teams_fake.joined.get_mut(&team) {
+                        j.remove(&me.device);
+                    }
+                }
+                send(reply("ok", json!({})));
+            }
             // Never answered: lets tests exercise the reply timeout.
             "black_hole" => {}
             ev => {
@@ -769,6 +799,9 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
             .is_some_and(|t| t.same_channel(&tx))
         {
             st.sockets.remove(&me.device);
+            for j in st.teams_fake.joined.values_mut() {
+                j.remove(&me.device);
+            }
         }
     }
     drop(tx);
@@ -782,6 +815,9 @@ fn handle_push(
     payload: &Value,
 ) -> Result<Value, &'static str> {
     let mut st = relay.lock();
+    if event.starts_with("team_") {
+        return super::fake_teams::handle(&mut st, me, event, payload);
+    }
     match event {
         "presence_update" => Ok(json!({})),
         "enrol_ticket_create" => {

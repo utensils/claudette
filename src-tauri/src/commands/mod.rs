@@ -36,6 +36,7 @@ pub mod presence;
 pub mod relay;
 pub mod relay_people;
 pub mod relay_stats;
+pub mod relay_teams;
 pub mod remote;
 pub mod repository;
 pub mod scheduling;

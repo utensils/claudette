@@ -483,8 +483,9 @@ async fn a_refused_device_removes_the_relay_locally() {
     let old_key = b.store.get(&b.identity_account).unwrap().unwrap().to_vec();
 
     // The key is shared by every relay this instance used: give B an own
-    // pin and tokens on a second relay too. Another account's pin, and
-    // another instance's key and tokens in the same keychain, must stay.
+    // pin and tokens on a second relay too. Another instance's key and
+    // tokens in the same keychain must stay; another account's pin goes
+    // with this relay's data (#1227 P2-B).
     let origin = phoenix.relay.origin.clone();
     let second =
         crate::relay::encoding::RelayOrigin::parse("https://second-relay.example.com").unwrap();
@@ -518,6 +519,11 @@ async fn a_refused_device_removes_the_relay_locally() {
             ..other_pin
         })
         .unwrap();
+        // What teams decided about that account, and a quarantined team.
+        db.relay_trust_set_refused(origin.as_str(), &other_account, Some("refused"))
+            .unwrap();
+        db.relay_quarantine_add(origin.as_str(), "0190f5a6-0000-7000-8000-000000000001")
+            .unwrap();
     }
     assert!(
         b.store.get(&tokens_here).unwrap().is_some(),
@@ -592,10 +598,23 @@ async fn a_refused_device_removes_the_relay_locally() {
         db.relay_own_pins().unwrap().is_empty(),
         "own pins on every relay are gone"
     );
+    // Other accounts' pins go too (#1227 P2-B): one left behind would be
+    // read as a teammate's when this device later enrols into that account.
+    assert!(
+        db.relay_pin_accounts(origin.as_str()).unwrap().is_empty(),
+        "another account's pin is gone"
+    );
     assert_eq!(
-        db.relay_pin_accounts(origin.as_str()).unwrap(),
-        vec![other_account.clone()],
-        "another account's pin stays"
+        db.relay_trust_load(origin.as_str(), &other_account)
+            .unwrap(),
+        None,
+        "and what teams decided about it"
+    );
+    assert!(
+        db.relay_quarantine_list(origin.as_str())
+            .unwrap()
+            .is_empty(),
+        "and quarantined teams"
     );
     assert!(
         b.store.get(&tokens_here).unwrap().is_none(),
@@ -631,6 +650,106 @@ async fn a_refused_device_removes_the_relay_locally() {
     );
     a.control.shutdown().await;
     b.control.shutdown().await;
+}
+
+/// The same device's data, launched again: a new control over the same
+/// database and keychain, as at the next app start.
+fn relaunch(phoenix: &FakePhoenix, d: &Device, name: &str) -> Arc<RelayControl> {
+    let relay = phoenix.relay.clone();
+    let store = Arc::clone(&d.store);
+    let account = d.identity_account.clone();
+    let db_path = d.db_path.clone();
+    let deps: DepsFactory = Arc::new(move || {
+        Ok(RelayDeps {
+            http: Arc::new(relay.clone()),
+            store: Arc::clone(&store) as _,
+            identity_account: account.clone(),
+            db_path: db_path.clone(),
+            app_version: "0.31.0-test".into(),
+            channels: channels(),
+            clock: None,
+        })
+    });
+    RelayControl::new(
+        d.db_path.clone(),
+        name.into(),
+        deps,
+        Arc::new(Hooks::default()) as _,
+    )
+    .unwrap()
+}
+
+/// #1227 P2-B: a device that pinned account W as a teammate, was removed
+/// here, and then enrols into W is enrolled after a restart: the stale
+/// teammate pin neither survives the removal nor shadows the own pin.
+#[tokio::test]
+async fn enrolling_into_a_former_teammate_account_survives_a_restart() {
+    let phoenix = FakePhoenix::start().await;
+    let w = root(&phoenix, "9a9a9a9a9a9a9a9a").await;
+    let w_account = w.control.status().account.unwrap().account_id;
+    let origin = phoenix.relay.origin.clone();
+    let w_pin = Database::open(&w.db_path)
+        .unwrap()
+        .relay_pin_load(origin.as_str(), &w_account)
+        .unwrap()
+        .unwrap();
+
+    // D, on its own account, pinned W as a teammate.
+    let d = root_with(&phoenix, "9b9b9b9b9b9b9b9b", "KQMX2399", "Dana").await;
+    Database::open(&d.db_path)
+        .unwrap()
+        .relay_pin_insert(&crate::db::RelayPinRow {
+            is_own: false,
+            ..w_pin
+        })
+        .unwrap();
+    d.control.set_enabled(false).await.unwrap();
+    d.control.remove_here().await.unwrap();
+    d.control.set_url(origin.as_str()).await.unwrap();
+    d.control.set_enabled(true).await.unwrap();
+    wait_for(&d.control, "D signed out", |s| {
+        s.phase == RelayPhase::SignedOut && s.device_id.is_some()
+    })
+    .await;
+
+    // D enrols into W.
+    let ticket = w.control.create_ticket(false).await.unwrap();
+    d.control.redeem(&ticket.ticket.code).await.unwrap();
+    let s = wait_for(&w.control, "request", |s| !s.requests.is_empty()).await;
+    let r = &s.requests[0];
+    w.control
+        .approve_request(
+            &r.enrolment_id.to_string(),
+            &b64(&r.device_id),
+            UserConfirmed::fingerprints_match(),
+        )
+        .await
+        .unwrap();
+    wait_for(&d.control, "confirm", |s| {
+        s.phase == RelayPhase::ConfirmAccount
+    })
+    .await;
+    d.control
+        .confirm_account(Some(UserConfirmed::fingerprints_match()))
+        .await
+        .unwrap();
+    wait_for(&d.control, "joined W", |s| s.ready).await;
+    d.control.shutdown().await;
+
+    let again = relaunch(&phoenix, &d, "Dana's Mac");
+    again.start().await.unwrap();
+    let s = wait_for(&again, "D enrolled after the restart", |s| {
+        s.phase == RelayPhase::Enrolled && s.ready
+    })
+    .await;
+    assert_eq!(s.account.unwrap().account_id, w_account);
+    let own: Vec<_> = Database::open(&d.db_path)
+        .unwrap()
+        .relay_own_pins()
+        .unwrap();
+    assert_eq!(own.len(), 1, "{own:?}");
+    again.shutdown().await;
+    w.control.shutdown().await;
 }
 
 /// Revoking a device in the log, then the relay's push, makes the revoked
@@ -892,4 +1011,106 @@ async fn oidc_poll_slows_down_and_ends_on_denial() {
     assert_eq!(secs(started, polls[0]), 5, "the relay's interval");
     assert_eq!(secs(polls[0], polls[1]), 10, "slow_down adds 5 s");
     assert_eq!(secs(polls[1], polls[2]), 10, "and keeps it");
+}
+
+/// A root device of its own account, signed in with `code`.
+async fn root_with(phoenix: &FakePhoenix, instance: &str, code: &str, name: &str) -> Device {
+    phoenix.relay.lock().invites.insert(code.into());
+    let d = device(phoenix, instance, &format!("{name}'s Mac"));
+    d.control.start().await.unwrap();
+    d.control.sign_in_with_invite(code, name).await.unwrap();
+    wait_for(&d.control, "ready", |s| s.ready).await;
+    d
+}
+
+/// Teams through the control (#1125): the status carries the teams
+/// snapshot, the invite link is returned once and never appears in a
+/// status or error, and bad input is refused before reaching the relay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn teams_through_the_control_keep_the_link_secret_out_of_status() {
+    let phoenix = FakePhoenix::start().await;
+    phoenix.relay.lock().discovery["features"]["teams"] = serde_json::json!(true);
+    let a = root_with(&phoenix, "c1c1c1c1c1c1c1c1", "KQMX2345", "Sean").await;
+    let b = root_with(&phoenix, "c2c2c2c2c2c2c2c2", "KQMX2346", "Kim").await;
+
+    let team = a.control.team_create("Platform").await.unwrap();
+    wait_for(&a.control, "the team", |s| s.teams.teams.len() == 1).await;
+    a.control.team_share_device(&team, true).await.unwrap();
+
+    let err = a
+        .control
+        .team_invite_link(&team, Some("superuser"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, code::INVALID_REQUEST);
+    let err = a
+        .control
+        .team_invite_link("not-a-team", None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, code::INVALID_REQUEST);
+
+    let invite = a
+        .control
+        .team_invite_link(&team, Some("viewer"))
+        .await
+        .unwrap();
+    let url = invite.url.clone().unwrap();
+    let k = url
+        .split("&k=")
+        .nth(1)
+        .unwrap()
+        .split('&')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let joined = b.control.team_redeem_link(&url).await.unwrap();
+    assert!(joined.inviter_verified);
+    assert_eq!(joined.team_id.to_string(), team);
+    let s = wait_for(&b.control, "Sean's device", |s| {
+        s.teams.teams.iter().any(|t| !t.devices.is_empty())
+    })
+    .await;
+    assert_eq!(s.teams.teams[0].devices[0].name, "Sean's Mac");
+
+    // Sean has pinned Kim on first use and compares the fingerprint
+    // through the control.
+    let s = wait_for(&a.control, "Kim pinned", |s| {
+        s.teams
+            .contacts
+            .first()
+            .is_some_and(|c| c.status == crate::relay::teams::ContactStatus::Pinned)
+    })
+    .await;
+    let kim = &s.teams.contacts[0];
+    let fp = kim.fingerprint.clone().unwrap();
+    let account = kim.account_id.to_string();
+    assert!(
+        a.control
+            .contact_compare_fingerprint(&account, &fp)
+            .unwrap()
+    );
+    assert!(
+        !a.control
+            .contact_compare_fingerprint(&account, "00000 00000 00000 00000 00000 00000")
+            .unwrap()
+    );
+
+    // A second redeem of the spent link is refused; its error and every
+    // status leave the secret out.
+    let err = b.control.team_redeem_link(&url).await.unwrap_err();
+    assert!(!err.message.contains(&k));
+    for d in [&a, &b] {
+        let json = serde_json::to_string(&d.control.status()).unwrap();
+        assert!(!json.contains(&k), "status holds the invite secret");
+        let last = d.hooks.last.lock().unwrap().clone().unwrap();
+        assert!(!serde_json::to_string(&last).unwrap().contains(&k));
+    }
+    a.control.shutdown().await;
+    b.control.shutdown().await;
+    assert!(
+        a.control.status().teams.teams.is_empty(),
+        "cleared on shutdown"
+    );
 }

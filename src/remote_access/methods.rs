@@ -201,6 +201,19 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_answer_join_request",
     "relay_propose_invite_grant",
     "relay_confirm_invite_grant",
+    // Relay teams, invites and teammates (#1125).
+    "relay_team_create",
+    "relay_team_rename",
+    "relay_team_leave",
+    "relay_team_remove_member",
+    "relay_team_share_device",
+    "relay_team_invite_link",
+    "relay_team_invite_account",
+    "relay_team_redeem_link",
+    "relay_team_accept_invite",
+    "relay_team_decline_invite",
+    "relay_contact_reverify",
+    "relay_contact_compare_fingerprint",
     // Path counters (#1130): local totals, never read remotely.
     "relay_path_stats",
 ];

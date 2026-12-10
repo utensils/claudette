@@ -43,6 +43,7 @@ use super::signaling::{
     RelayEvent, ReplayCache, VerifiedOffer, build_connect_request, build_connect_response,
     preverify_offer, verify_connect_answer,
 };
+use super::teams::TeamsState;
 use super::tokens::{Clock, TokenManager, TokenVault, token_account};
 use crate::db::Database;
 use crate::device_identity::{
@@ -239,34 +240,37 @@ pub struct CreatedTicket {
     pub expires_in: u64,
 }
 
-struct Inner {
-    origin: RelayOrigin,
+// Fields the teams module (`super::teams`) reads are `pub(super)`.
+pub(super) struct Inner {
+    pub(super) origin: RelayOrigin,
     http: Arc<dyn HttpBackend>,
     /// `None` while the relay has been unreachable since start (degraded
     /// mode); filled by the retry task or the first call that needs it.
-    discovery: RwLock<Option<Discovery>>,
+    pub(super) discovery: RwLock<Option<Discovery>>,
     api: RelayApi,
-    identity: Arc<DeviceIdentity>,
+    pub(super) identity: Arc<DeviceIdentity>,
     tokens: TokenManager,
-    pins: PinStore,
-    own_account: RwLock<Option<Uuid>>,
+    pub(super) pins: PinStore,
+    pub(super) own_account: RwLock<Option<Uuid>>,
     events: broadcast::Sender<RelayEvent>,
     presence: watch::Sender<Vec<OwnDevice>>,
     /// True while both `device:` and `user:` topics are joined and the last
     /// own-log resync succeeded.
-    ready: watch::Sender<bool>,
+    pub(super) ready: watch::Sender<bool>,
     tracker: std::sync::Mutex<PresenceTracker>,
     connectable: std::sync::Mutex<bool>,
     replay: ReplayCache,
     tickets: std::sync::Mutex<HashMap<Uuid, IssuedTicket>>,
-    app_version: String,
+    pub(super) app_version: String,
     channels_config: ChannelsConfig,
-    clock: Clock,
+    pub(super) clock: Clock,
+    /// Teams, team presence and teammates (`super::teams`, §12).
+    pub(super) teams: Arc<TeamsState>,
 }
 
 /// A client for one relay.
 pub struct RelayClient {
-    inner: Arc<Inner>,
+    pub(super) inner: Arc<Inner>,
     channels: Mutex<Option<Arc<ChannelsClient>>>,
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -365,6 +369,7 @@ impl RelayClient {
             app_version: deps.app_version,
             channels_config: deps.channels,
             clock,
+            teams: Arc::new(TeamsState::new()),
         });
         inner.restore_own_account().await?;
         if inner.discovery.read().expect("lock").is_none() {
@@ -422,7 +427,7 @@ impl RelayClient {
         }
     }
 
-    async fn require_feature(
+    pub(super) async fn require_feature(
         &self,
         enabled: impl Fn(&Discovery) -> bool,
         name: &'static str,
@@ -683,6 +688,9 @@ impl RelayClient {
             auth,
         ));
         let rx = channels.subscribe();
+        self.inner
+            .teams
+            .start_worker(Arc::clone(&self.inner), &channels);
         let pump = tokio::spawn(pump_events(
             Arc::clone(&self.inner),
             Arc::downgrade(&channels),
@@ -745,7 +753,7 @@ impl RelayClient {
         self.inner.presence.subscribe()
     }
 
-    async fn channels(&self) -> Result<Arc<ChannelsClient>, RelayError> {
+    pub(super) async fn channels(&self) -> Result<Arc<ChannelsClient>, RelayError> {
         self.channels
             .lock()
             .await
@@ -753,7 +761,7 @@ impl RelayClient {
             .ok_or(RelayError::NotConnected)
     }
 
-    async fn push(&self, event: &str, payload: Value) -> Result<Value, RelayError> {
+    pub(super) async fn push(&self, event: &str, payload: Value) -> Result<Value, RelayError> {
         let ch = self.channels().await?;
         ch.push(&self.inner.device_topic(), event, payload).await
     }
@@ -791,7 +799,7 @@ impl RelayClient {
         self.check_account_named(account_id, None).await
     }
 
-    async fn check_account_named(
+    pub(super) async fn check_account_named(
         &self,
         account_id: Uuid,
         display_name: Option<String>,
@@ -816,9 +824,17 @@ impl RelayClient {
         if Some(contact.account_id) == self.own_account() {
             return Err(RelayError::Mismatch("first contact with the own account"));
         }
+        // What a refused invite or a link's fingerprint decided about this
+        // account (§12.3, D71) holds here too.
+        super::teams::may_pin_first(&self.inner, contact.account_id, contact.log())?;
+        let pin =
+            self.inner
+                .pins
+                .pin_first(contact.log(), false, contact.display_name.as_deref())?;
         self.inner
             .pins
-            .pin_first(contact.log(), false, contact.display_name.as_deref())
+            .set_verified_by(contact.account_id, super::pins::VerifiedBy::Compared)?;
+        Ok(pin)
     }
 
     /// After a pinned account reported `identity_changed`: fetch its full
@@ -1117,6 +1133,7 @@ impl RelayClient {
     /// socket and stop the event task. Later calls reconnect only through
     /// [`Self::connect`].
     pub async fn close(&self) {
+        self.inner.teams.stop_worker();
         if let Some(ch) = self.channels.lock().await.take() {
             match Arc::try_unwrap(ch) {
                 Ok(ch) => ch.shutdown().await,
@@ -1149,7 +1166,7 @@ impl Inner {
         Ok(d)
     }
 
-    fn device_topic(&self) -> String {
+    pub(super) fn device_topic(&self) -> String {
         format!("device:{}", self.identity.public_identity().device_id())
     }
 
@@ -1251,7 +1268,7 @@ impl Inner {
     }
 }
 
-async fn fetch_log_with(
+pub(super) async fn fetch_log_with(
     inner: &Inner,
     ch: &ChannelsClient,
     account_id: Uuid,
@@ -1390,11 +1407,16 @@ async fn pump_events(
                     let _ = refresh_own_log_with(&inner, &ch).await;
                 }
                 let _ = inner.events.send(RelayEvent::Lagged { missed: n });
+                inner.teams.request_sync();
                 continue;
             }
             Err(broadcast::error::RecvError::Closed) => return,
         };
         let Some(ch) = channels.upgrade() else { return };
+        // Team topics and `team_*` pushes (§12); the rest falls through.
+        if inner.teams.observe(&ev, &device_topic, account_id) {
+            continue;
+        }
         match ev {
             ChannelEvent::Connected | ChannelEvent::Disconnected => {
                 (device_joined, user_joined, log_ok) = (false, false, false);

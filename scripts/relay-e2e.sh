@@ -16,6 +16,9 @@
 #                 CI "Relay skew" job points it at the last released relay.
 #   RELAY_E2E_TESTS
 #                 Extra arguments for the test binary, e.g. a test name.
+#   RELAY_FEATURE_TEAMS
+#                 Whether the relay offers teams (default: true). Set it to
+#                 false to check the client against a relay without them.
 #
 # Needs: Postgres on localhost:5432, user and password postgres (as
 # relay/config/dev.exs), mix (Elixir from relay/mise.toml), cargo, curl,
@@ -141,7 +144,7 @@ for attempt in 1 2 3; do
   url="http://127.0.0.1:$port"
   log "starting relay on $url (attempt $attempt)"
   relay_env PORT="$port" RELAY_ORIGIN="$url" \
-    RELAY_FEATURE_PIPE=true RELAY_FEATURE_DIRECT_WSS=true RELAY_FEATURE_INVITE_CODES=true \
+    RELAY_FEATURE_PIPE=true RELAY_FEATURE_DIRECT_WSS=true RELAY_FEATURE_INVITE_CODES=true RELAY_FEATURE_TEAMS="${RELAY_FEATURE_TEAMS:-true}" \
     mix phx.server </dev/null >>"$relay_log" 2>&1 &
   relay_pid=$!
   healthy=false
