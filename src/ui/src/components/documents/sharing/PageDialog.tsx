@@ -148,14 +148,19 @@ export function PageDialog({
       return { mode: r.page.mode, link: r.link, replaces: null };
     }, mode);
 
-  const update = (page: RelayOutgoingPage, pasted: string | null, publicConfirmed: boolean) =>
+  const update = (
+    page: RelayOutgoingPage,
+    pasted: string | null,
+    publicConfirmed: boolean,
+    expiresInSeconds: number,
+  ) =>
     void upload(async () => {
       const r = await relayUpdatePage(
         page.id,
         version,
         pasted,
         page.mode === "public" && publicConfirmed,
-        expiry,
+        expiresInSeconds,
       );
       if (r.link === null) {
         setMessage(t("pages.updated"));
@@ -388,6 +393,7 @@ export function PageDialog({
                     key={p.id}
                     page={p}
                     version={version}
+                    expiryChoices={choices}
                     busy={uploading || linkUncopied}
                     onCopy={copyAddress}
                     onUpdate={update}

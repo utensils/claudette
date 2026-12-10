@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { RelayOutgoingPage } from "../../../types/relayDocuments";
 import { Button } from "../../ui";
-import { canUpdatePage, expiryLabel } from "./shareModel";
+import { ExpiryPicker } from "./ExpiryPicker";
+import { canUpdatePage, expiryLabel, updateExpiryDefault } from "./shareModel";
 import styles from "./Sharing.module.css";
 
 const STATE_KEYS = {
@@ -21,6 +22,7 @@ const STATE_KEYS = {
 export function PageRow({
   page,
   version,
+  expiryChoices,
   busy,
   onCopy,
   onUpdate,
@@ -28,10 +30,17 @@ export function PageRow({
 }: {
   page: RelayOutgoingPage;
   version: number;
+  /** The expiry choices (seconds) the relay allows. */
+  expiryChoices: number[];
   busy: boolean;
   /** Copies a public page's address; resolves to whether it worked. */
   onCopy: (url: string) => Promise<boolean>;
-  onUpdate: (page: RelayOutgoingPage, pasted: string | null, publicConfirmed: boolean) => void;
+  onUpdate: (
+    page: RelayOutgoingPage,
+    pasted: string | null,
+    publicConfirmed: boolean,
+    expiresInSeconds: number,
+  ) => void;
   onRemove: (id: string) => void;
 }) {
   const { t, i18n } = useTranslation("documents");
@@ -40,7 +49,8 @@ export function PageRow({
   const [confirmed, setConfirmed] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [copied, setCopied] = useState<boolean | null>(null);
-  const expiry = expiryLabel(page.expires_at, Date.now(), i18n.language);
+  const [expiry, setExpiry] = useState(expiryChoices[0]);
+  const lifetime = expiryLabel(page.expires_at, Date.now(), i18n.language);
   const updatable = canUpdatePage(page, version);
 
   const closeUpdate = () => {
@@ -60,9 +70,9 @@ export function PageRow({
         <span className={page.state === "pending" ? styles.error : styles.rowMeta}>
           {t(STATE_KEYS[page.state])}
           {" · "}
-          {expiry.expired
-            ? t("pages.expired", { date: expiry.date })
-            : t("pages.expires", { date: expiry.date })}
+          {lifetime.expired
+            ? t("pages.expired", { date: lifetime.date })
+            : t("pages.expires", { date: lifetime.date })}
         </span>
         {copied === false && <span className={styles.error}>{t("pages.copy_failed")}</span>}
         {updating && (
@@ -96,6 +106,14 @@ export function PageRow({
                 <span className={styles.hint}>{t("pages.update_paste_hint")}</span>
               </>
             )}
+            <ExpiryPicker
+              label={t("pages.expiry_label")}
+              hint={t("pages.update_expiry_hint")}
+              choices={expiryChoices}
+              value={expiry}
+              onChange={setExpiry}
+              disabled={busy}
+            />
             <div className={styles.actions}>
               <Button size="sm" variant="ghost" onClick={closeUpdate}>
                 {t("pages.cancel")}
@@ -106,7 +124,7 @@ export function PageRow({
                 disabled={busy || (page.mode === "public" && !confirmed)}
                 onClick={() => {
                   const link = pasted.trim();
-                  onUpdate(page, link === "" ? null : link, confirmed);
+                  onUpdate(page, link === "" ? null : link, confirmed, expiry);
                   closeUpdate();
                 }}
                 data-testid="page-update-submit"
@@ -153,7 +171,16 @@ export function PageRow({
             </Button>
           )}
           {updatable && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setUpdating(true)}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                // An update restarts the expiry: start from what is left.
+                setExpiry(updateExpiryDefault(expiryChoices, page.expires_at, Date.now()));
+                setUpdating(true);
+              }}
+            >
               {t("pages.update", { version })}
             </Button>
           )}

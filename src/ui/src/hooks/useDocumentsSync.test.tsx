@@ -115,6 +115,21 @@ describe("useDocumentsSync", () => {
     );
   });
 
+  it("reads \"Shared with me\" again when the contacts change, so trust is never stale", async () => {
+    type SetState = Parameters<typeof useAppStore.setState>[0];
+    const withContacts = (contacts: unknown[]) =>
+      ({ relayStatus: { teams: { contacts } } }) as unknown as SetState;
+    useAppStore.setState(withContacts([{ id: "c1", verified_by: "compared" }]));
+    await renderUi(<Probe />);
+    await vi.waitFor(() => expect(mocks.relayListReceivedDocs).toHaveBeenCalledTimes(1));
+    // An unrelated store change does not read again.
+    useAppStore.setState({ toasts: [] } as unknown as SetState);
+    // A refusal lands: the list (and the open detail) is read again.
+    useAppStore.setState(withContacts([{ id: "c1", verified_by: "compared", refused: true }]));
+    await vi.waitFor(() => expect(mocks.relayListReceivedDocs).toHaveBeenCalledTimes(2));
+    useAppStore.setState({ relayStatus: null } as unknown as SetState);
+  });
+
   it("subscribes once, refreshes the list on a burst of events once, and unsubscribes", async () => {
     await renderUi(<Probe />);
     await vi.waitFor(() => expect(mocks.handlers).toHaveLength(1));

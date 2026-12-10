@@ -7,7 +7,14 @@ import styles from "./People.module.css";
 
 /** Optional out-of-band comparison (D66): the user types the fingerprint
  *  the person read out; a match records the pin as "compared". */
-export function FingerprintCompare({ accountId }: { accountId: string }) {
+export function FingerprintCompare({
+  accountId,
+  onMatch,
+}: {
+  accountId: string;
+  /** Called after a match is recorded, for a view that shows trust. */
+  onMatch?: () => void;
+}) {
   const { t } = useTranslation("sidebar");
   const { t: tSettings } = useTranslation("settings");
   const [typed, setTyped] = useState("");
@@ -19,6 +26,7 @@ export function FingerprintCompare({ accountId }: { accountId: string }) {
     try {
       const matches = await relayCompareFingerprint(accountId, typed);
       setResult(matches ? "match" : "mismatch");
+      if (matches) onMatch?.();
     } catch (e) {
       setError(relayErrorText(tSettings, toRelayUiError(e)));
     }

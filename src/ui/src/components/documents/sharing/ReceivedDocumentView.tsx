@@ -21,16 +21,15 @@ export function ReceivedDocumentView({ id }: { id: string }) {
   const { t, i18n } = useTranslation("documents");
   const close = useAppStore((s) => s.setOpenReceivedId);
   const refresh = useAppStore((s) => s.refreshReceivedDocuments);
-  const latest = useAppStore(
-    (s) => s.receivedDocuments.find((d) => d.id === id)?.latest_version ?? null,
-  );
+  // Every completed read of the received list reloads this detail: the
+  // trust shown is only ever the core's latest answer.
+  const revision = useAppStore((s) => s.receivedDocumentsRevision);
   const [detail, setDetail] = useState<RelayReceivedDocumentDetail | null>(null);
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
 
-  // Reload when a new version arrives (the list's latest moves).
   useEffect(() => {
     let cancelled = false;
     setFailed(false);
@@ -45,7 +44,7 @@ export function ReceivedDocumentView({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, latest]);
+  }, [id, revision]);
 
   const remove = async () => {
     setDeleteFailed(false);

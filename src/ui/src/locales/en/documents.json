@@ -385,7 +385,8 @@
     "error_network": "The relay could not be reached. Try again.",
     "error_rate_limited": "Too many requests. Wait a moment and try again.",
     "error_database": "The local database could not be read or written.",
-    "error_unknown": "That did not work. Try again."
+    "error_unknown": "That did not work. Try again.",
+    "update_expiry_hint": "Updating restarts the expiry from now."
   },
   "received": {
     "source_label": "Show",

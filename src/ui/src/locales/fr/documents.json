@@ -402,7 +402,8 @@
     "error_network": "Le relais est injoignable. Réessayez.",
     "error_rate_limited": "Trop de requêtes. Patientez un instant et réessayez.",
     "error_database": "La base de données locale n’a pas pu être lue ou écrite.",
-    "error_unknown": "Cela n’a pas fonctionné. Réessayez."
+    "error_unknown": "Cela n’a pas fonctionné. Réessayez.",
+    "update_expiry_hint": "La mise à jour fait repartir l’expiration de maintenant."
   },
   "received": {
     "source_label": "Afficher",

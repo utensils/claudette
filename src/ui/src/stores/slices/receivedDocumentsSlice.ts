@@ -19,6 +19,10 @@ export interface ReceivedDocumentsSlice {
   /** A `RelayUiError` code from the last read, or null. */
   receivedDocumentsError: string | null;
   refreshReceivedDocuments: () => Promise<void>;
+  /** Counts completed reads. An open received document reloads its detail
+   *  whenever it moves, so its trust level is always the core's latest
+   *  (a new or conflicting copy, a refusal, a key change, a comparison). */
+  receivedDocumentsRevision: number;
   /** The received document open in the library, or null. */
   openReceivedId: string | null;
   setOpenReceivedId: (id: string | null) => void;
@@ -38,6 +42,7 @@ export const createReceivedDocumentsSlice: StateCreator<
   receivedDocuments: [],
   receivedDocumentsLoaded: false,
   receivedDocumentsError: null,
+  receivedDocumentsRevision: 0,
   refreshReceivedDocuments: async () => {
     const seq = ++readSeq;
     try {
@@ -48,6 +53,7 @@ export const createReceivedDocumentsSlice: StateCreator<
         receivedDocuments: docs,
         receivedDocumentsLoaded: true,
         receivedDocumentsError: null,
+        receivedDocumentsRevision: get().receivedDocumentsRevision + 1,
         // A document deleted elsewhere closes.
         openReceivedId: open !== null && docs.some((d) => d.id === open) ? open : null,
       });

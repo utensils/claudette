@@ -40,6 +40,25 @@ export function senderTrustView(doc: RelayReceivedDocument): SenderTrustView {
 /** The sender line: a name the relay supplied (never proof of who sent
  *  it), with the core's trust level. */
 export function SenderLabel({ doc }: { doc: RelayReceivedDocument }) {
+  const { t: tSidebar } = useTranslation("sidebar");
+  const status = useAppStore((s) => s.relayStatus);
+  const changed =
+    !doc.from_own_account &&
+    status?.teams.contacts.find((c) => c.account_id === doc.sender_account_id)?.status.state ===
+      "identity_changed";
+  return (
+    <>
+      <TrustLabel doc={doc} />
+      {changed && (
+        <span className={styles.badge} data-testid="received-identity-changed-badge">
+          {tSidebar("people_identity_changed_badge")}
+        </span>
+      )}
+    </>
+  );
+}
+
+function TrustLabel({ doc }: { doc: RelayReceivedDocument }) {
   const { t } = useTranslation("documents");
   const { t: tSidebar } = useTranslation("sidebar");
   const trust = senderTrustView(doc);
@@ -89,10 +108,25 @@ export function SenderLabel({ doc }: { doc: RelayReceivedDocument }) {
 export function SenderTrustNotice({ doc }: { doc: RelayReceivedDocument }) {
   const { t } = useTranslation("documents");
   const status = useAppStore((s) => s.relayStatus);
+  const refresh = useAppStore((s) => s.refreshReceivedDocuments);
   const trust = senderTrustView(doc);
-  if (trust.kind === "own" || trust.kind === "verified") return null;
   const contact = status?.teams.contacts.find((c) => c.account_id === doc.sender_account_id);
-  const identityChanged = contact?.status.state === "identity_changed";
+  // Checked first: a sender still `link` or `compared` in the core can have
+  // an identity change pending (D93), and that must show.
+  const identityChanged =
+    trust.kind !== "own" && contact?.status.state === "identity_changed";
+  const changed = identityChanged && contact && (
+    <div data-testid="received-identity-changed">
+      <div className={styles.warning} role="alert">
+        {t("received.identity_changed")}
+      </div>
+      <KeyChangeWarning contact={contact} />
+    </div>
+  );
+  if (trust.kind === "own") return null;
+  if (trust.kind === "verified") {
+    return changed ? <div className={styles.section}>{changed}</div> : null;
+  }
   const comparable =
     trust.kind === "unverified" && contact?.status.state === "pinned" && !!contact.fingerprint;
   const text =
@@ -108,18 +142,12 @@ export function SenderTrustNotice({ doc }: { doc: RelayReceivedDocument }) {
       <div className={trust.kind === "unverified" ? styles.note : styles.warning} role="note">
         {text}
       </div>
-      {identityChanged && contact && (
-        <div data-testid="received-identity-changed">
-          <div className={styles.warning} role="alert">
-            {t("received.identity_changed")}
-          </div>
-          <KeyChangeWarning contact={contact} />
-        </div>
-      )}
+      {changed}
       {comparable && (
         <>
           <span className={styles.sectionTitle}>{t("received.compare_title")}</span>
-          <FingerprintCompare accountId={doc.sender_account_id} />
+          {/* A match is recorded by the core; read again to show its answer. */}
+          <FingerprintCompare accountId={doc.sender_account_id} onMatch={() => void refresh()} />
         </>
       )}
     </div>

@@ -46,8 +46,8 @@ function page(overrides: Partial<RelayOutgoingPage> = {}): RelayOutgoingPage {
   };
 }
 
-function radio(label: string): HTMLElement {
-  const r = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+function radio(label: string, within: ParentNode = document): HTMLElement {
+  const r = [...within.querySelectorAll<HTMLElement>('[role="radio"]')].find(
     (x) => x.textContent?.trim() === label,
   );
   if (!r) throw new Error(`no radio ${label}`);
@@ -177,7 +177,7 @@ describe("PageDialog", () => {
     services.relayUpdatePage.mockResolvedValue({ page: page({ id: "pub" }), link: null, replaces: null });
     await click(submit);
     await settle();
-    expect(services.relayUpdatePage).toHaveBeenCalledWith("pub", 3, null, true, 7 * 86_400);
+    expect(services.relayUpdatePage).toHaveBeenCalledWith("pub", 3, null, true, 86_400);
   });
 
   it("updates a private link in place with the pasted link, or offers to remove the old one", async () => {
@@ -187,7 +187,7 @@ describe("PageDialog", () => {
     services.relayUpdatePage.mockResolvedValue({ page: page({ id: "p2" }), link: LINK, replaces: "p1" });
     await click(document.querySelector('[data-testid="page-update-submit"]')!);
     await settle();
-    expect(services.relayUpdatePage).toHaveBeenCalledWith("p1", 3, null, false, 7 * 86_400);
+    expect(services.relayUpdatePage).toHaveBeenCalledWith("p1", 3, null, false, 86_400);
     expect(document.querySelector('[data-testid="page-replaces"]')).not.toBeNull();
     services.relayRemovePage.mockResolvedValue(undefined);
     await click(buttonByText("pages.remove_old"));
@@ -200,7 +200,7 @@ describe("PageDialog", () => {
     await typeInto(document.querySelector<HTMLInputElement>('input[aria-label="pages.update_paste_label"]')!, LINK);
     await click(document.querySelector('[data-testid="page-update-submit"]')!);
     await settle();
-    expect(services.relayUpdatePage).toHaveBeenLastCalledWith("p1", 3, LINK, false, 7 * 86_400);
+    expect(services.relayUpdatePage).toHaveBeenLastCalledWith("p1", 3, LINK, false, 86_400);
   });
 
   it("copying a listed address does not count as copying the private link shown", async () => {
@@ -224,6 +224,37 @@ describe("PageDialog", () => {
     expect(document.querySelector('[data-testid="page-close-warning"]')?.textContent).toContain(
       "pages.close_uncopied",
     );
+  });
+
+  it("an update keeps the expiry within what the page has left, and says it restarts", async () => {
+    // A 1-day link: updating without touching the picker must not send 7 days.
+    services.relayListPages.mockResolvedValue({ available: true, synced: true, pages: [page()] });
+    await open();
+    await click(buttonByText(`pages.update:${JSON.stringify({ version: 3 })}`));
+    const row = document.querySelector('[data-testid="page-row"]')!;
+    expect(row.textContent).toContain("pages.update_expiry_hint");
+    services.relayUpdatePage.mockResolvedValue({ page: page(), link: null, replaces: null });
+    await click(document.querySelector('[data-testid="page-update-submit"]')!);
+    await settle();
+    expect(services.relayUpdatePage).toHaveBeenCalledWith("p1", 3, null, false, 86_400);
+
+    // Ten days left: 7 days is the largest that fits; the picker can change it.
+    await cleanupUi();
+    services.relayListPages.mockResolvedValue({
+      available: true,
+      synced: true,
+      pages: [page({ expires_at: Date.now() + 10 * 86_400_000 })],
+    });
+    await open();
+    await click(buttonByText(`pages.update:${JSON.stringify({ version: 3 })}`));
+    // The row's own picker, not the create form's.
+    const updateRow = document.querySelector('[data-testid="page-row"]')!;
+    const thirty = radio(`share.expiry_days:${JSON.stringify({ count: 30 })}`, updateRow);
+    expect(radio(`share.expiry_days:${JSON.stringify({ count: 7 })}`, updateRow).getAttribute("aria-checked")).toBe("true");
+    await click(thirty);
+    await click(document.querySelector('[data-testid="page-update-submit"]')!);
+    await settle();
+    expect(services.relayUpdatePage).toHaveBeenLastCalledWith("p1", 3, null, false, 30 * 86_400);
   });
 
   it("maps errors to fixed strings, never the core's text", async () => {

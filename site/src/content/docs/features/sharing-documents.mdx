@@ -16,13 +16,13 @@ Only the person at the machine can do either. Agents, the `claudette` CLI and pa
 
 ## Share a document
 
-Open a document beside the chat and choose **Share…** from the **More** menu, or **Share…** in the review view's actions. Sharing sends the version on screen.
+Open a document beside the chat and choose **Share…** from the **More actions** menu, or **Share…** in the review view's actions. Sharing sends the version on screen.
 
 1. Under **Send to**, pick **My other desktops**, a person, or a team.
 2. Choose how long the relay holds it for delivery: **1 day**, **7 days** (the default) or **30 days**. A relay can set a shorter maximum.
 3. Choose **Share**.
 
-The result lists who it was sent to, and who it wasn't sent to and why. When nobody could receive it, nothing was shared. If the relay doesn't confirm a share, it may have been sent anyway: the dialog says so and offers **Withdraw**, and the send is listed as **Not confirmed** until you withdraw it. Only desktops receive a share: phones and headless servers have no document viewer.
+The result lists who it was sent to, and who it wasn't sent to and why. When nobody could receive it, nothing was shared. If the relay doesn't confirm a share, it may have been sent anyway: the dialog says so and offers **Withdraw**, and the send is listed as **Not confirmed** until the relay lists it, when it becomes **Sent**. Withdraw it if you didn't mean it to arrive. Only desktops receive a share: phones and headless servers have no document viewer.
 
 ### Who you can share with
 
@@ -54,7 +54,7 @@ Documents shared with you appear in the library under **Shared with me** (switch
 
 ## Public pages and private links
 
-Choose **Public page or private link…** from the document's **More** menu or the review view. It uses the version on screen.
+Choose **Public page or private link…** from the document's **More actions** menu or the review view. It uses the version on screen.
 
 | | Public page | Private link |
 |---|---|---|
@@ -75,7 +75,7 @@ Anyone who has a page's address can open it until it expires or you remove it. T
 
 - A page expires after **1 day**, **7 days** (the default) or **30 days**, or the relay's shorter maximum. The relay deletes it then.
 - The dialog's **Pages of this document** list shows each page with its state: **Live**, **Taken down by the relay operator**, or **Not confirmed**, when the relay didn't answer an upload. A page that isn't confirmed may be live: **Remove** it to be sure.
-- **Update to vN** puts a newer version at the same page. For a private link, paste the current link back to keep its address. Without it, a new link is made and the old one keeps working until you remove it; the dialog offers to.
+- **Update to vN** puts a newer version at the same page. For a private link, paste the current link back to keep its address. Without it, a new link is made and the old one keeps working until you remove it; the dialog offers to. Updating restarts the expiry from now: the form shows the expiry, starting at the longest choice that doesn't outlast what the page has left (at least 1 day).
 - **Remove** stops the address working at once.
 - Uploads wait for each other. While a large upload is in progress the list shows as loading; the dialog stays usable.
 

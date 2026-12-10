@@ -294,6 +294,15 @@ export function defaultExpiry(choices: number[]): number {
   return choices.includes(DEFAULT_EXPIRY_S) ? DEFAULT_EXPIRY_S : choices[choices.length - 1];
 }
 
+/** The expiry an update starts from: an update restarts it from now, so
+ *  default to the largest choice that does not outlive what the page has
+ *  left, and never below the smallest choice (1 day). */
+export function updateExpiryDefault(choices: number[], expiresAtMs: number, nowMs: number): number {
+  const remaining = Math.max(0, (expiresAtMs - nowMs) / 1000);
+  const fitting = choices.filter((c) => c <= remaining);
+  return fitting.length > 0 ? fitting[fitting.length - 1] : choices[0];
+}
+
 export function expiryDays(seconds: number): number {
   return Math.max(1, Math.round(seconds / DAY_S));
 }

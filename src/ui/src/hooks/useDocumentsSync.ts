@@ -35,10 +35,21 @@ export function useDocumentsSync() {
       if (event.payload.conflicting) store.addToast(i18n.t("documents:received.arrived_conflicting"));
       else if (event.payload.new) store.addToast(i18n.t("documents:received.arrived"));
     }).catch(() => null);
+    // The core works out each sender's trust when it is read, from the pins
+    // and contacts now: read again whenever the contacts change (a refusal,
+    // a key change, a comparison), so no label shows a stale trust level.
+    let contactsKey = JSON.stringify(useAppStore.getState().relayStatus?.teams.contacts ?? null);
+    const stopContacts = useAppStore.subscribe((state) => {
+      const next = JSON.stringify(state.relayStatus?.teams.contacts ?? null);
+      if (next === contactsKey) return;
+      contactsKey = next;
+      if (!disposed) void useAppStore.getState().refreshReceivedDocuments();
+    });
     const stopPaneGuard = watchDocumentPaneWorkspace();
     return () => {
       disposed = true;
       stopPaneGuard();
+      stopContacts();
       listener.then((unlisten) => unlisten?.()).catch(() => {});
       received.then((unlisten) => unlisten?.()).catch(() => {});
     };

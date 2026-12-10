@@ -6,7 +6,8 @@ import { useAppStore } from "../../../stores/useAppStore";
 import type { RelayContact } from "../../../types/relay";
 import type { RelayReceivedDocument } from "../../../types/relayDocuments";
 import { SEAN, makeContact, makeTeamsStatus } from "../../people/peopleFixtures";
-import { click, settle } from "../../people/testUtils";
+import { actUi } from "../../ui/test-render";
+import { buttonByText, click, settle, typeInto } from "../../people/testUtils";
 
 const services = vi.hoisted(() => ({
   relayGetReceivedDoc: vi.fn(),
@@ -26,8 +27,9 @@ vi.mock("../../../services/tauri/documents", () => ({
   getDocumentFacets: documents.guard,
   getDocumentsAvailability: documents.guard,
 }));
+const people = vi.hoisted(() => ({ relayCompareFingerprint: vi.fn() }));
 vi.mock("../../../services/tauri", () => ({
-  relayCompareFingerprint: vi.fn(),
+  relayCompareFingerprint: people.relayCompareFingerprint,
   relayReverifyContact: vi.fn(),
   openUrl: vi.fn(),
 }));
@@ -151,16 +153,60 @@ describe("ReceivedDocumentView", () => {
     expect(c.querySelector('[data-testid="received-compare"]')).toBeNull();
   });
 
-  it("shows People's warning when the sender's identity changed", async () => {
+  it("shows People's warning for a pending identity change on a verified sender (D93)", async () => {
+    // The core still says `compared` while the contact's key change is pending.
     const c = await show(
-      doc({ sender_trust: "superseded" }),
+      doc({ sender_trust: "compared" }),
       makeContact({
-        verified_by: "link",
+        verified_by: "compared",
         status: { state: "identity_changed", pinned_fingerprint: "a", new_fingerprint: "b" },
       }),
     );
     expect(c.querySelector('[data-testid="received-identity-changed"]')).not.toBeNull();
     expect(c.querySelector('[data-testid="people-key-change"]')).not.toBeNull();
+    expect(c.querySelector('[data-testid="received-identity-changed-badge"]')).not.toBeNull();
+  });
+
+  /** A read of the received list, as a contacts change or `document-received` triggers. */
+  async function reread(next: RelayReceivedDocument) {
+    services.relayListReceivedDocs.mockResolvedValue([next]);
+    services.relayGetReceivedDoc.mockResolvedValue({ document: next, versions: [version(2), version(1)] });
+    await actUi(() => void useAppStore.getState().refreshReceivedDocuments());
+    await settle();
+  }
+
+  it("moves a Compared label when a refusal or key change lands while the view is open", async () => {
+    const c = await show(doc({ sender_trust: "compared" }), makeContact({ verified_by: "compared" }));
+    expect(c.textContent).toContain("people_verified_compared");
+    await reread(doc({ sender_trust: "refused" }));
+    expect(c.textContent).not.toContain("people_verified_compared");
+    expect(c.textContent).toContain("received.from_refused");
+    await reread(doc({ sender_trust: "superseded" }));
+    expect(c.textContent).toContain("received.from_old_key");
+  });
+
+  it("updates the label after a fingerprint comparison matches", async () => {
+    const c = await show(doc({ sender_trust: "first_use" }), makeContact({ verified_by: "first_use" }));
+    expect(c.querySelector('[data-testid="received-unverified"]')).not.toBeNull();
+    people.relayCompareFingerprint.mockResolvedValue(true);
+    services.relayListReceivedDocs.mockResolvedValue([doc({ sender_trust: "compared" })]);
+    services.relayGetReceivedDoc.mockResolvedValue({
+      document: doc({ sender_trust: "compared" }),
+      versions: [version(2)],
+    });
+    await typeInto(c.querySelector<HTMLInputElement>('input[aria-label="people_compare_label"]')!, "12345");
+    await click(buttonByText("people_compare"));
+    await settle();
+    await settle();
+    expect(c.querySelector('[data-testid="received-unverified"]')).toBeNull();
+    expect(c.textContent).toContain("people_verified_compared");
+  });
+
+  it("shows the warning when a conflicting copy of the same version arrives", async () => {
+    const c = await show(doc({ sender_trust: "link" }));
+    expect(c.textContent).not.toContain("received.conflicting");
+    await reread(doc({ sender_trust: "link", conflicting: true }));
+    expect(c.textContent).toContain("received.conflicting");
   });
 
   it("deletes through the received command only", async () => {
