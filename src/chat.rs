@@ -963,6 +963,24 @@ mod tests {
         }
     }
 
+    /// A review spawn pre-approves no document tool, so a doc call asks and
+    /// lands here: denied with the reviewer wording, reads and writes alike.
+    #[test]
+    fn permission_response_denies_doc_tools_to_reviewers() {
+        let review = crate::permissions::tools_for_level("review");
+        for tool in ["mcp__claudette__doc_create", "mcp__claudette__doc_get"] {
+            for (plan_mode, exited) in [(false, false), (true, true)] {
+                let response =
+                    build_permission_response(&review, plan_mode, exited, tool, &json!({}));
+                assert_eq!(response["behavior"], "deny", "{tool}");
+                assert_eq!(
+                    response["message"],
+                    format!("{tool} is not available to reviewers.")
+                );
+            }
+        }
+    }
+
     // -- Assistant content extraction --------------------------------------
 
     fn msg(blocks: Vec<ContentBlock>) -> AssistantMessage {
