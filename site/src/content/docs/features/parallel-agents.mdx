@@ -115,6 +115,8 @@ The sidebar workspace menu's **Open in Terminal** action uses the detected termi
 
 Right-click any workspace in the sidebar for quick actions: rename, sleep, archive, copy the worktree path, open the worktree in your file manager, and so on. **Delete…**, at the bottom of the menu in red, removes the workspace for good: its worktree, branch and chat history. Before you confirm, it lists what would be lost, such as commits that aren't on the base branch and files with uncommitted changes. **Archive** keeps the branch and chat history, so you can restore the workspace later.
 
+Archiving removes the worktree from disk. If the worktree still has uncommitted or untracked files, Claudette keeps the directory so that work isn't lost, deletes only the files git ignores (build output such as `target/` or `node_modules`, and ignored files like `.env`), and reuses the directory when you restore the workspace.
+
 ## Sleeping Workspaces
 
 Put a workspace you aren't using right now to sleep to stop everything Claudette runs for it in the background, without archiving it. Right-click it in the sidebar and choose **Sleep**. Its status glyph turns into a crescent and its name dims in the sidebar, and the dashboard shows it under the **Sleeping** filter.
