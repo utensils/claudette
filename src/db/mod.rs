@@ -130,7 +130,7 @@ mod relay;
 pub use relay::{RelayPinEntryRow, RelayPinRow};
 
 mod relay_trust;
-pub use relay_trust::RelayTrustRow;
+pub use relay_trust::{BindOutcome, RelayTrustRow};
 
 mod relay_grants;
 pub use relay_grants::{GrantTargetKind, InviteProposalRow, PersonGrantRow, ScopedWorkspaceRow};

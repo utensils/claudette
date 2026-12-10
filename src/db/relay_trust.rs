@@ -12,8 +12,22 @@ use super::Database;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RelayTrustRow {
     pub expected_fingerprint: Option<String>,
+    /// A redeem whose checks passed confirmed `expected_fingerprint`
+    /// (#1256). Until then the binding is tentative: a later link may
+    /// replace it.
+    pub expected_confirmed: bool,
     pub refused_reason: Option<String>,
     pub verified_by: Option<String>,
+}
+
+/// What [`Database::relay_trust_set_expected`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BindOutcome {
+    /// The fingerprint is bound now (it was unbound, the same, or replaced
+    /// a tentative binding).
+    Bound,
+    /// Another fingerprint is bound and confirmed: nothing changed.
+    Conflict { bound: String },
 }
 
 impl Database {
@@ -24,7 +38,7 @@ impl Database {
     ) -> Result<Option<RelayTrustRow>, rusqlite::Error> {
         self.conn
             .query_row(
-                "SELECT expected_fingerprint, refused_reason, verified_by
+                "SELECT expected_fingerprint, refused_reason, verified_by, expected_confirmed
                  FROM relay_contact_trust WHERE relay_origin = ?1 AND account_id = ?2",
                 params![relay_origin, account_id],
                 |r| {
@@ -32,40 +46,87 @@ impl Database {
                         expected_fingerprint: r.get(0)?,
                         refused_reason: r.get(1)?,
                         verified_by: r.get(2)?,
+                        expected_confirmed: r.get::<_, i64>(3)? != 0,
                     })
                 },
             )
             .optional()
     }
 
-    /// Set the fingerprint a link named for this account, unless one is
-    /// already set: a bound fingerprint is never replaced. Returns whether
-    /// the stored fingerprint is `fingerprint` afterwards (false: another
-    /// one was bound first, and nothing changed).
+    /// Bind the fingerprint a link named for this account (#1256): set it
+    /// when none is bound, keep it when it is the same, and replace a
+    /// tentative (unconfirmed) one. A confirmed binding is never replaced:
+    /// the answer names it. One transaction, so two links racing cannot
+    /// both win.
     pub fn relay_trust_set_expected(
         &self,
         relay_origin: &str,
         account_id: &str,
         fingerprint: &str,
-    ) -> Result<bool, rusqlite::Error> {
+    ) -> Result<BindOutcome, rusqlite::Error> {
         let tx = self.conn.unchecked_transaction()?;
-        tx.execute(
-            "INSERT INTO relay_contact_trust (relay_origin, account_id, expected_fingerprint)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT (relay_origin, account_id) DO UPDATE
-               SET expected_fingerprint =
-                     COALESCE(expected_fingerprint, excluded.expected_fingerprint),
-                   updated_at = datetime('now')",
-            params![relay_origin, account_id, fingerprint],
-        )?;
-        let stored: Option<String> = tx.query_row(
-            "SELECT expected_fingerprint FROM relay_contact_trust
-             WHERE relay_origin = ?1 AND account_id = ?2",
-            params![relay_origin, account_id],
-            |r| r.get(0),
-        )?;
+        let current: Option<(Option<String>, bool)> = tx
+            .query_row(
+                "SELECT expected_fingerprint, expected_confirmed FROM relay_contact_trust
+                 WHERE relay_origin = ?1 AND account_id = ?2",
+                params![relay_origin, account_id],
+                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
+            )
+            .optional()?;
+        let outcome = match current {
+            Some((Some(bound), true)) if bound != fingerprint => BindOutcome::Conflict { bound },
+            Some((Some(bound), _)) if bound == fingerprint => BindOutcome::Bound,
+            _ => {
+                tx.execute(
+                    "INSERT INTO relay_contact_trust
+                       (relay_origin, account_id, expected_fingerprint, expected_confirmed)
+                     VALUES (?1, ?2, ?3, 0)
+                     ON CONFLICT (relay_origin, account_id) DO UPDATE
+                       SET expected_fingerprint = excluded.expected_fingerprint,
+                           expected_confirmed = 0,
+                           updated_at = datetime('now')",
+                    params![relay_origin, account_id, fingerprint],
+                )?;
+                BindOutcome::Bound
+            }
+        };
         tx.commit()?;
-        Ok(stored.as_deref() == Some(fingerprint))
+        Ok(outcome)
+    }
+
+    /// Confirm the binding of `fingerprint` to this account, after a redeem
+    /// whose checks passed. Returns false (and changes nothing) when
+    /// another fingerprint is bound.
+    pub fn relay_trust_confirm_expected(
+        &self,
+        relay_origin: &str,
+        account_id: &str,
+        fingerprint: &str,
+    ) -> Result<bool, rusqlite::Error> {
+        Ok(self.conn.execute(
+            "UPDATE relay_contact_trust
+                SET expected_confirmed = 1, updated_at = datetime('now')
+              WHERE relay_origin = ?1 AND account_id = ?2 AND expected_fingerprint = ?3",
+            params![relay_origin, account_id, fingerprint],
+        )? > 0)
+    }
+
+    /// Forget the fingerprint bound to this account, confirmed or not (the
+    /// user's local "forget this binding"). Pins, refusals and
+    /// `verified_by` are kept. Returns whether one was bound.
+    pub fn relay_trust_forget_expected(
+        &self,
+        relay_origin: &str,
+        account_id: &str,
+    ) -> Result<bool, rusqlite::Error> {
+        Ok(self.conn.execute(
+            "UPDATE relay_contact_trust
+                SET expected_fingerprint = NULL, expected_confirmed = 0,
+                    updated_at = datetime('now')
+              WHERE relay_origin = ?1 AND account_id = ?2
+                AND expected_fingerprint IS NOT NULL",
+            params![relay_origin, account_id],
+        )? > 0)
     }
 
     /// Set (`Some`) or lift (`None`) a refusal.
@@ -103,16 +164,62 @@ impl Database {
         Ok(())
     }
 
+    /// Quarantine a team. It is no longer a known team (#1268).
     pub fn relay_quarantine_add(
         &self,
         relay_origin: &str,
         team_id: &str,
     ) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT OR IGNORE INTO relay_team_quarantine (relay_origin, team_id) VALUES (?1, ?2)",
             params![relay_origin, team_id],
         )?;
+        tx.execute(
+            "DELETE FROM relay_known_teams WHERE relay_origin = ?1 AND team_id = ?2",
+            params![relay_origin, team_id],
+        )?;
+        tx.commit()
+    }
+
+    /// Remember teams this account was seen in (#1268).
+    pub fn relay_known_teams_add(
+        &self,
+        relay_origin: &str,
+        team_ids: &[String],
+    ) -> Result<(), rusqlite::Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        for t in team_ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO relay_known_teams (relay_origin, team_id) VALUES (?1, ?2)",
+                params![relay_origin, t],
+            )?;
+        }
+        tx.commit()
+    }
+
+    /// Forget a known team (the user left it).
+    pub fn relay_known_team_remove(
+        &self,
+        relay_origin: &str,
+        team_id: &str,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "DELETE FROM relay_known_teams WHERE relay_origin = ?1 AND team_id = ?2",
+            params![relay_origin, team_id],
+        )?;
         Ok(())
+    }
+
+    pub fn relay_known_teams_list(
+        &self,
+        relay_origin: &str,
+    ) -> Result<Vec<String>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT team_id FROM relay_known_teams WHERE relay_origin = ?1 ORDER BY team_id",
+        )?;
+        stmt.query_map(params![relay_origin], |r| r.get(0))?
+            .collect()
     }
 
     pub fn relay_quarantine_remove(
@@ -154,8 +261,8 @@ impl Database {
     }
 
     /// Forget everything about other accounts and teams on `relay_origin`:
-    /// every pin (own or not) with its entries, trust rows and quarantined
-    /// teams. Used when this device is removed from its account there.
+    /// every pin (own or not) with its entries, trust rows, quarantined and
+    /// known teams. Used when this device is removed from its account there.
     pub fn relay_forget_origin(&self, relay_origin: &str) -> Result<(), rusqlite::Error> {
         let tx = self.conn.unchecked_transaction()?;
         for sql in [
@@ -163,6 +270,7 @@ impl Database {
             "DELETE FROM relay_pins WHERE relay_origin = ?1",
             "DELETE FROM relay_contact_trust WHERE relay_origin = ?1",
             "DELETE FROM relay_team_quarantine WHERE relay_origin = ?1",
+            "DELETE FROM relay_known_teams WHERE relay_origin = ?1",
         ] {
             tx.execute(sql, params![relay_origin])?;
         }
@@ -181,18 +289,22 @@ mod tests {
     fn trust_columns_are_set_independently() {
         let db = Database::open_in_memory().unwrap();
         assert_eq!(db.relay_trust_load(O, A).unwrap(), None);
-        assert!(
-            db.relay_trust_set_expected(O, A, "1".repeat(30).as_str())
-                .unwrap()
+        let one = "1".repeat(30);
+        assert_eq!(
+            db.relay_trust_set_expected(O, A, &one).unwrap(),
+            BindOutcome::Bound
         );
-        // The same fingerprint again is fine; another one never replaces it.
-        assert!(
-            db.relay_trust_set_expected(O, A, "1".repeat(30).as_str())
-                .unwrap()
+        // The same fingerprint again is fine.
+        assert_eq!(
+            db.relay_trust_set_expected(O, A, &one).unwrap(),
+            BindOutcome::Bound
         );
-        assert!(
-            !db.relay_trust_set_expected(O, A, "2".repeat(30).as_str())
-                .unwrap()
+        assert!(db.relay_trust_confirm_expected(O, A, &one).unwrap());
+        // Once confirmed, another one never replaces it.
+        assert_eq!(
+            db.relay_trust_set_expected(O, A, "2".repeat(30).as_str())
+                .unwrap(),
+            BindOutcome::Conflict { bound: one.clone() }
         );
         db.relay_trust_set_refused(O, A, Some("bad")).unwrap();
         db.relay_trust_set_verified_by(O, A, "link").unwrap();
@@ -207,6 +319,47 @@ mod tests {
         let row = db.relay_trust_load(O, A).unwrap().unwrap();
         assert_eq!(row.refused_reason, None);
         assert!(row.expected_fingerprint.is_some(), "kept");
+        assert!(row.expected_confirmed);
+    }
+
+    /// #1256: a tentative binding is replaced by a later link; a confirmed
+    /// one is not; forgetting drops either and keeps the rest of the row.
+    #[test]
+    fn a_tentative_binding_is_replaced_and_a_confirmed_one_is_not() {
+        let db = Database::open_in_memory().unwrap();
+        let (one, two, three) = ("1".repeat(30), "2".repeat(30), "3".repeat(30));
+        db.relay_trust_set_expected(O, A, &one).unwrap();
+        assert_eq!(
+            db.relay_trust_set_expected(O, A, &two).unwrap(),
+            BindOutcome::Bound,
+            "a tentative binding is replaced"
+        );
+        let row = db.relay_trust_load(O, A).unwrap().unwrap();
+        assert_eq!(row.expected_fingerprint.as_deref(), Some(two.as_str()));
+        assert!(!row.expected_confirmed);
+        // Confirming another fingerprint than the bound one does nothing.
+        assert!(!db.relay_trust_confirm_expected(O, A, &one).unwrap());
+        assert!(db.relay_trust_confirm_expected(O, A, &two).unwrap());
+        assert_eq!(
+            db.relay_trust_set_expected(O, A, &three).unwrap(),
+            BindOutcome::Conflict { bound: two.clone() }
+        );
+        db.relay_trust_set_refused(O, A, Some("bad")).unwrap();
+        db.relay_trust_set_verified_by(O, A, "link").unwrap();
+        assert!(db.relay_trust_forget_expected(O, A).unwrap());
+        assert!(
+            !db.relay_trust_forget_expected(O, A).unwrap(),
+            "nothing left"
+        );
+        let row = db.relay_trust_load(O, A).unwrap().unwrap();
+        assert_eq!(row.expected_fingerprint, None);
+        assert!(!row.expected_confirmed);
+        assert_eq!(row.refused_reason.as_deref(), Some("bad"), "kept");
+        assert_eq!(row.verified_by.as_deref(), Some("link"), "kept");
+        assert_eq!(
+            db.relay_trust_set_expected(O, A, &three).unwrap(),
+            BindOutcome::Bound
+        );
     }
 
     #[test]
@@ -224,6 +377,83 @@ mod tests {
         assert_eq!(
             db.relay_quarantine_list(other).unwrap(),
             vec![A.to_string()]
+        );
+    }
+}
+
+/// Upgrades over a database written by the previous migrations (#1268).
+#[cfg(test)]
+mod upgrade_tests {
+    use rusqlite::{Connection, params};
+
+    use crate::db::Database;
+    use crate::migrations::MIGRATIONS;
+
+    const O: &str = "https://relay.example.com";
+
+    /// A database migrated up to, not including, `id`.
+    fn before(id: &str) -> Database {
+        let mut conn = Connection::open_in_memory().unwrap();
+        Database::configure_connection(&mut conn, true).unwrap();
+        let db = Database { conn };
+        let pos = MIGRATIONS
+            .iter()
+            .position(|m| m.id == id)
+            .unwrap_or_else(|| panic!("{id} registered"));
+        db.migrate_with(&MIGRATIONS[..pos]).unwrap();
+        db
+    }
+
+    /// 041000 backfills `expected_confirmed`: a pin confirmed through a
+    /// link had its binding checked (1); a binding on a pin confirmed any
+    /// other way, or with no pin, is tentative (0). Rows survive.
+    #[test]
+    fn the_binding_confirmed_migration_backfills_link_verified_bindings() {
+        let db = before("20261210041000_relay_binding_confirmed");
+        let rows = [
+            ("a1", Some("111"), Some("link")),
+            ("a2", Some("222"), Some("first_use")),
+            ("a3", Some("333"), None),
+            ("a4", None, Some("link")),
+        ];
+        for (account, fp, by) in rows {
+            db.conn()
+                .execute(
+                    "INSERT INTO relay_contact_trust
+                       (relay_origin, account_id, expected_fingerprint, verified_by)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![O, account, fp, by],
+                )
+                .unwrap();
+        }
+        db.migrate_with(MIGRATIONS).unwrap();
+        let load = |a: &str| db.relay_trust_load(O, a).unwrap().unwrap();
+        assert!(load("a1").expected_confirmed);
+        assert_eq!(load("a1").expected_fingerprint.as_deref(), Some("111"));
+        assert!(!load("a2").expected_confirmed);
+        assert!(!load("a3").expected_confirmed);
+        assert_eq!(load("a3").expected_fingerprint.as_deref(), Some("333"));
+        assert!(!load("a4").expected_confirmed, "no binding to confirm");
+        assert_eq!(load("a4").verified_by.as_deref(), Some("link"));
+    }
+
+    /// 041300 adds the known teams, empty, next to an existing quarantine.
+    #[test]
+    fn the_known_teams_migration_starts_empty() {
+        let db = before("20261210041300_relay_known_teams");
+        db.conn()
+            .execute(
+                "INSERT INTO relay_team_quarantine (relay_origin, team_id) VALUES (?1, 't1')",
+                params![O],
+            )
+            .unwrap();
+        db.migrate_with(MIGRATIONS).unwrap();
+        assert!(db.relay_known_teams_list(O).unwrap().is_empty());
+        assert_eq!(db.relay_quarantine_list(O).unwrap(), vec!["t1".to_string()]);
+        db.relay_known_teams_add(O, &["t2".to_string()]).unwrap();
+        assert_eq!(
+            db.relay_known_teams_list(O).unwrap(),
+            vec!["t2".to_string()]
         );
     }
 }

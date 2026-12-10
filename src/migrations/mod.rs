@@ -399,4 +399,24 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261210023114_relay_path_stats.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261210041000_relay_binding_confirmed",
+        sql: include_str!("20261210041000_relay_binding_confirmed.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210041100_relay_invite_proposal_team",
+        sql: include_str!("20261210041100_relay_invite_proposal_team.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210041200_relay_invite_proposal_members",
+        sql: include_str!("20261210041200_relay_invite_proposal_members.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210041300_relay_known_teams",
+        sql: include_str!("20261210041300_relay_known_teams.sql"),
+        legacy_version: None,
+    },
 ];

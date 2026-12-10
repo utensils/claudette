@@ -45,6 +45,8 @@ pub struct TeamsFake {
     pub joined: std::collections::HashMap<Uuid, HashSet<[u8; 32]>>,
     pub tamper_list: Option<Tamper>,
     pub tamper_redeem: Option<Tamper>,
+    /// Apply `team_invite_redeem` but never answer it (a dropped reply).
+    pub drop_redeem_reply: bool,
 }
 
 fn frame(topic: &str, event: &str, payload: Value) -> Message {

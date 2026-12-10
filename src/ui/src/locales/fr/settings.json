@@ -1269,5 +1269,18 @@
   "documents_mode_disabled_hint": "Activez la publication de documents pour choisir.",
   "documents_mode_prefer": "Préférer les documents Claudette",
   "documents_mode_agent_chooses": "Laisser l'agent choisir",
-  "documents_mode_off": "Désactiver les artefacts Claude"
+  "documents_mode_off": "Désactiver les artefacts Claude",
+  "relay_error_fingerprint_bound": "Une invitation précédente de cette personne portait une autre empreinte et avait passé toutes les vérifications : ce lien a donc été refusé. Si elle a changé d'identité, acceptez la nouvelle empreinte là où la section Personnes indique le changement, après l'avoir comparée avec elle, puis utilisez à nouveau ce lien.",
+  "relay_error_scoped_role_too_high": "Les projets choisis n'autorisent que le rôle Lecteur. Choisissez toute la machine pour un rôle supérieur.",
+  "relay_error_not_pinned": "Cette personne n'est pas encore vérifiée sur cet appareil. Attendez qu'elle apparaisse dans Personnes, puis réessayez.",
+  "relay_error_own_account": "C'est votre propre compte.",
+  "relay_error_grant_fingerprint_mismatch": "Cette empreinte ne correspond pas au compte de cette personne : rien n'a été accordé.",
+  "relay_error_no_grant": "Cette personne n'a aucun accès à modifier.",
+  "relay_error_no_proposal": "Il n'y a plus rien à confirmer pour cette invitation.",
+  "relay_error_proposal_expired": "Cette invitation a expiré. Invitez cette personne à nouveau.",
+  "relay_error_proposal_wrong_person": "Cette invitation était destinée à quelqu'un d'autre : rien n'a été accordé.",
+  "relay_error_proposal_not_in_team": "Cette personne n'est pas dans l'équipe de l'invitation : rien n'a été accordé.",
+  "relay_error_proposal_existing_member": "Cette personne était déjà dans l'équipe quand vous avez créé le lien : ce ne peut pas être elle qui l'a utilisé. Rien n'a été accordé.",
+  "relay_error_served_key_differs": "C'est l'empreinte du lien, mais le relais fournit une autre clé pour cette personne : rien n'a été modifié. Ne faites pas confiance à ce compte avant d'en connaître la raison.",
+  "relay_error_fingerprint_not_served": "Cette empreinte n'est pas celle que le relais fournit pour cette personne : rien n'a été modifié. Vérifiez-la à nouveau avec elle."
 }

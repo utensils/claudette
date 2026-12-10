@@ -201,6 +201,7 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_answer_join_request",
     "relay_propose_invite_grant",
     "relay_confirm_invite_grant",
+    "relay_dismiss_invite_proposal",
     // Relay teams, invites and teammates (#1125).
     "relay_team_create",
     "relay_team_rename",
@@ -216,6 +217,11 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_contact_compare_fingerprint",
     // Path counters (#1130): local totals, never read remotely.
     "relay_path_stats",
+    // The People UI (#1128, #1256).
+    "relay_team_inspect_link",
+    "relay_contact_forget_binding",
+    "relay_team_invite",
+    "relay_connect_contact",
 ];
 
 /// Local-socket IPC methods only the `claudette` CLI on this machine may

@@ -1269,5 +1269,18 @@
   "documents_mode_disabled_hint": "Turn on document publishing to choose.",
   "documents_mode_prefer": "Prefer Claudette documents",
   "documents_mode_agent_chooses": "Let the agent choose",
-  "documents_mode_off": "Turn Claude artifacts off"
+  "documents_mode_off": "Turn Claude artifacts off",
+  "relay_error_fingerprint_bound": "An earlier invite from this person had another fingerprint, and it passed every check, so this link was refused. If they changed their identity, accept the new fingerprint where People shows the change after comparing it with them, then use this link again.",
+  "relay_error_scoped_role_too_high": "Chosen projects allow Viewer only. Pick the whole machine for a higher role.",
+  "relay_error_not_pinned": "This person isn't verified on this device yet. Wait until they show in People, then try again.",
+  "relay_error_own_account": "That's your own account.",
+  "relay_error_grant_fingerprint_mismatch": "That fingerprint doesn't match this person's account, so nothing was granted.",
+  "relay_error_no_grant": "This person has no access to change.",
+  "relay_error_no_proposal": "That invite has nothing left to confirm.",
+  "relay_error_proposal_expired": "That invite expired. Invite them again.",
+  "relay_error_proposal_wrong_person": "That invite was for someone else, so nothing was granted.",
+  "relay_error_proposal_not_in_team": "This person isn't in the invite's team, so nothing was granted.",
+  "relay_error_proposal_existing_member": "This person was already in the team when you created the link, so they can't be the one who used it. Nothing was granted.",
+  "relay_error_served_key_differs": "That's the fingerprint in the link, but the relay serves a different key for this person, so nothing was changed. Don't trust this account until you find out why.",
+  "relay_error_fingerprint_not_served": "That fingerprint isn't the one the relay serves for this person, so nothing was changed. Check it with them again."
 }

@@ -14,7 +14,7 @@ use super::invite::{
     new_invite,
 };
 use super::wire::TeamList;
-use super::{Contact, Proposal, TeamsSnapshot, pin_teammate};
+use super::{Contact, ForgetBinding, Proposal, TeamsSnapshot, pin_teammate};
 use crate::relay::device_log::{Pin, TrustError, check_fingerprint};
 use crate::relay::encoding::b64;
 use crate::relay::error::RelayError;
@@ -102,8 +102,9 @@ impl RelayClient {
     pub async fn leave_team(&self, team_id: Uuid) -> Result<(), RelayError> {
         self.teams_account().await?;
         self.team_push("team_leave", json!({"team_id": team_id.to_string()}))
-            .await
-            .map(|_| ())
+            .await?;
+        // The user left: it is no longer one of this account's teams.
+        self.inner.pins.forget_known_team(team_id)
     }
 
     /// `team_remove_member` (owner only, #1166). The relay ends the
@@ -238,7 +239,7 @@ impl RelayClient {
             .pins
             .expect_fingerprint(link.inviter_account_id, &link.inviter_fingerprint)?;
         let _hold = self.inner.teams.begin_redeem();
-        let before = self.listed_team_ids().await?;
+        let before = self.teams_before_redeem().await?;
         let r = self
             .team_push(
                 "team_invite_redeem",
@@ -260,9 +261,19 @@ impl RelayClient {
         match checked {
             Ok(j) => {
                 self.inner.pins.lift_refusal(j.inviter_account_id)?;
+                // The checks passed: the link's binding is no longer
+                // tentative (#1256).
+                self.inner
+                    .pins
+                    .confirm_fingerprint(link.inviter_account_id, &link.inviter_fingerprint)?;
                 self.after_redeem(j)
             }
             Err(e) => {
+                // The binding is kept whatever the relay answered: the relay
+                // chooses which failure the client sees, so no answer of its
+                // own may weaken a link's fingerprint (D74). A made-up link's
+                // binding is lifted only by the user's typed comparison
+                // (`forget_link_binding`).
                 // Only the link's own account is ever refused, and only when
                 // its log contradicts the link's fingerprint.
                 let contradicted =
@@ -279,13 +290,18 @@ impl RelayClient {
     /// `invites`). The record must target this account, must not have
     /// expired, and must be signed by a device active in the inviter's log.
     /// An inviter seen for the first time is pinned on first use (§6.7). If
-    /// anything fails, the teams that appeared since the redeem began are
+    /// a check fails, the teams that appeared since the redeem began are
     /// quarantined and left ([`Self::after_failed_redeem`]); nothing the
     /// relay named is refused, since no link vouches for the inviter.
+    ///
+    /// A transport error (a dropped reply, a network blip) is not a failed
+    /// check: the membership is kept and the next sync pins the inviter on
+    /// first use as for any teammate (#1256). A targeted invite carries no
+    /// fingerprint (D66), so leaving would protect nothing.
     pub async fn accept_team_invite(&self, invite_id: Uuid) -> Result<JoinedTeam, RelayError> {
         let own = self.teams_account().await?;
         let _hold = self.inner.teams.begin_redeem();
-        let before = self.listed_team_ids().await?;
+        let before = self.teams_before_redeem().await?;
         let r = self
             .team_push(
                 "team_invite_redeem",
@@ -301,6 +317,10 @@ impl RelayClient {
         };
         match checked {
             Ok(j) => self.after_redeem(j),
+            Err(e) if e.is_transport() => {
+                tracing::warn!(target: "claudette::relay", error = %e, "could not finish accepting a team invite; keeping the membership");
+                Err(e)
+            }
             Err(e) => {
                 self.after_failed_redeem(before, None, None, &e).await;
                 Err(e)
@@ -314,6 +334,32 @@ impl RelayClient {
         self.inner.pins.unquarantine(j.team_id)?;
         self.inner.teams.joined_by_redeem(j.team_id);
         Ok(j)
+    }
+
+    /// The teams this account is in before a redeem: the relay's list now,
+    /// the client's cached list (#1256) and the persisted known teams
+    /// (#1268). A relay that hides one of the
+    /// user's teams from this one read cannot make it look new, and so
+    /// cannot get it quarantined and left after a garbled reply.
+    async fn teams_before_redeem(&self) -> Result<HashSet<Uuid>, RelayError> {
+        let mut before = self.listed_team_ids().await?;
+        before.extend(self.inner.teams.cached_team_ids());
+        // Every team this account was seen in and has not left (#1268), so
+        // a team hidden for a whole sync is not new either.
+        before.extend(self.inner.pins.known_teams()?);
+        Ok(before)
+    }
+
+    /// The members of `team_id` as the relay lists them now, or `None`
+    /// when it does not list the team (#1268).
+    pub async fn team_member_ids(&self, team_id: Uuid) -> Result<Option<Vec<Uuid>>, RelayError> {
+        self.teams_account().await?;
+        let r = self.push("team_list", json!({})).await?;
+        Ok(TeamList::parse(&r)?
+            .teams
+            .into_iter()
+            .find(|t| t.team_id == team_id)
+            .map(|t| t.members.into_iter().map(|m| m.account_id).collect()))
     }
 
     /// The ids of the teams the relay lists now.
@@ -449,6 +495,56 @@ impl RelayClient {
         })
     }
 
+    /// The fingerprint a link bound to `account_id`, if any, and whether a
+    /// passing redeem confirmed it (#1256).
+    pub fn link_binding(&self, account_id: Uuid) -> Result<Option<(String, bool)>, RelayError> {
+        let trust = self.inner.pins.trust(account_id)?;
+        Ok(trust
+            .expected_fingerprint
+            .map(|fp| (fp, trust.expected_confirmed)))
+    }
+
+    /// The user's "forget this binding" (#1256, D74). It takes the
+    /// fingerprint the person read out (`typed`), and acts only when it is
+    /// the fingerprint of the log the relay serves for `account_id` now:
+    /// then any refusal is lifted, that fingerprint is bound as confirmed
+    /// and the account is recorded as compared. A refusal exists only when
+    /// a served log contradicted a link, which is what a relay substituting
+    /// a key looks like, so nothing short of that typed match lifts it.
+    /// Nothing is sent but the log read.
+    pub async fn forget_link_binding(
+        &self,
+        account_id: Uuid,
+        typed: &str,
+    ) -> Result<ForgetBinding, RelayError> {
+        let trust = self.inner.pins.trust(account_id)?;
+        if trust.expected_fingerprint.is_none() && trust.refused_reason.is_none() {
+            return Ok(ForgetBinding::NothingBound);
+        }
+        let served = match self.check_account(account_id).await? {
+            AccountStatus::Pinned(pin) => pin.log().account_fingerprint(),
+            AccountStatus::FirstContact(c) => c.log().account_fingerprint(),
+        };
+        if check_fingerprint(typed, &served).is_ok() {
+            self.inner.pins.trust_compared(account_id, &served)?;
+            self.inner
+                .teams
+                .set_verified_by(account_id, VerifiedBy::Compared);
+            tracing::info!(target: "claudette::relay", account = %account_id, "replaced a link's fingerprint binding with a compared one");
+            self.inner.teams.request_sync();
+            return Ok(ForgetBinding::Trusted);
+        }
+        let names_link = trust
+            .expected_fingerprint
+            .as_deref()
+            .is_some_and(|bound| check_fingerprint(typed, bound).is_ok());
+        Ok(if names_link {
+            ForgetBinding::ServedDiffers
+        } else {
+            ForgetBinding::NoMatch
+        })
+    }
+
     /// Out-of-band comparison: whether `typed` (spaces optional) is the
     /// pinned fingerprint of `account_id`.
     pub fn contact_fingerprint_matches(
@@ -487,6 +583,11 @@ impl RelayClient {
             ))?;
         check_fingerprint(new_fingerprint, &change.new_fingerprint)?;
         let pin = self.replace_pin_after_reverification(&change, None).await?;
+        // A link binding to the old fingerprint would refuse the person's
+        // next genuine link (#1268): bind the one the user just compared.
+        self.inner
+            .pins
+            .rebind_confirmed(account_id, &change.new_fingerprint)?;
         self.inner
             .pins
             .set_verified_by(account_id, VerifiedBy::Compared)?;

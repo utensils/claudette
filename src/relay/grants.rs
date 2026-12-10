@@ -179,6 +179,15 @@ pub struct InviteProposal {
     pub role: Role,
     pub scope: GrantScope,
     pub expires_at_ms: u64,
+    /// The invite's team (#1128), so the host can match a teammate who
+    /// joined it. `None` for a proposal recorded without one.
+    pub team_id: Option<String>,
+    /// The account a targeted invite was for; `None` for a link invite.
+    pub target_account_id: Option<String>,
+    /// For a team link invite, the accounts the team had when the invite
+    /// was created (#1268): none of them can be the person who used the
+    /// link. `None` for a targeted invite or one recorded without it.
+    pub prior_member_ids: Option<Vec<String>>,
 }
 
 /// Why a grant operation failed.
@@ -201,6 +210,15 @@ pub enum GrantError {
     /// A grant of chosen workspaces or repositories above
     /// [`MAX_SCOPED_ROLE`] (D67).
     ScopedRoleTooHigh(Role),
+    /// A targeted invite's proposal confirmed for someone else (#1268).
+    WrongPerson,
+    /// A team invite's proposal confirmed for an account the team does not
+    /// list now (#1268).
+    NotInTeam,
+    /// A team link invite's proposal confirmed for an account that was
+    /// already in the team when the invite was created, or a link proposal
+    /// that does not record who was (#1268).
+    ExistingMember,
     Db(String),
 }
 
@@ -226,6 +244,16 @@ impl std::fmt::Display for GrantError {
                 "{role} needs the whole machine: an agent or terminal started in a workspace \
                  can reach outside it, so a grant of chosen workspaces or repositories is \
                  Viewer only for now"
+            ),
+            Self::WrongPerson => {
+                f.write_str("this invite was for someone else; nothing was granted")
+            }
+            Self::NotInTeam => {
+                f.write_str("this account is not in the invite's team; nothing was granted")
+            }
+            Self::ExistingMember => f.write_str(
+                "this account was already in the team when the invite was created, so it \
+                 did not join through it; nothing was granted",
             ),
             Self::Db(e) => f.write_str(e),
         }
@@ -437,6 +465,14 @@ impl PersonGrants {
             .map_err(db_err)
     }
 
+    /// Refuse `role` over `scope` before an invite carrying them is created
+    /// at the relay: the D67 cap and the targets this machine has. Nothing
+    /// is written.
+    pub fn check_proposal(&self, role: Role, scope: &GrantScope) -> Result<(), GrantError> {
+        check_scoped_role(role, scope)?;
+        Self::check_targets(&self.open()?, scope)
+    }
+
     /// Record the role and scope invite `invite_id` proposes, for the host
     /// to confirm once someone accepts it. Expires with the invite (at
     /// most [`MAX_PROPOSAL_TTL_MS`]).
@@ -447,62 +483,114 @@ impl PersonGrants {
         scope: GrantScope,
         expires_at_ms: u64,
     ) -> Result<InviteProposal, GrantError> {
+        self.propose(invite_id, None, None, None, role, scope, expires_at_ms)
+    }
+
+    /// [`Self::propose_for_invite`] for a team invite, recording its team
+    /// and target so the host can match the teammate who joined (#1128).
+    /// A link invite (`target` `None`) also records `prior_members`, the
+    /// accounts the team had when the invite was created (#1268): only
+    /// someone who joined later can have used the link.
+    #[allow(clippy::too_many_arguments)]
+    pub fn propose_for_team_invite(
+        &self,
+        invite_id: Uuid,
+        team_id: Uuid,
+        target: Option<Uuid>,
+        prior_members: &[Uuid],
+        role: Role,
+        scope: GrantScope,
+        expires_at_ms: u64,
+    ) -> Result<InviteProposal, GrantError> {
+        let prior = target.is_none().then(|| prior_members.to_vec());
+        self.propose(
+            invite_id,
+            Some(team_id),
+            target,
+            prior,
+            role,
+            scope,
+            expires_at_ms,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn propose(
+        &self,
+        invite_id: Uuid,
+        team_id: Option<Uuid>,
+        target: Option<Uuid>,
+        prior_members: Option<Vec<Uuid>>,
+        role: Role,
+        scope: GrantScope,
+        expires_at_ms: u64,
+    ) -> Result<InviteProposal, GrantError> {
         check_scoped_role(role, &scope)?;
         let db = self.open()?;
         Self::check_targets(&db, &scope)?;
+        // Writes prune; reads (the People list's poll) never write.
+        let _ = db.relay_invite_proposal_prune(i64::try_from(now_ms()).unwrap_or(i64::MAX));
         let expires_at_ms = expires_at_ms.min(now_ms().saturating_add(MAX_PROPOSAL_TTL_MS));
         let (whole_machine, _) = scope.rows();
         let targets = match &scope {
             GrantScope::WholeMachine => Vec::new(),
             GrantScope::Targets { targets } => targets.clone(),
         };
-        db.relay_invite_proposal_put(&InviteProposalRow {
+        let row = InviteProposalRow {
             relay_origin: self.origin.as_str().to_string(),
             invite_id: invite_id.to_string(),
             role: role.as_str().to_string(),
             whole_machine,
             targets_json: serde_json::to_string(&targets).map_err(db_err)?,
             expires_at_ms: i64::try_from(expires_at_ms).unwrap_or(i64::MAX),
-        })
-        .map_err(db_err)?;
-        Ok(InviteProposal {
-            invite_id: invite_id.to_string(),
-            role,
-            scope,
-            expires_at_ms,
-        })
+            team_id: team_id.map(|t| t.to_string()),
+            target_account_id: target.map(|t| t.to_string()),
+            prior_members_json: prior_members
+                .map(|m| serde_json::to_string(&m.iter().map(Uuid::to_string).collect::<Vec<_>>()))
+                .transpose()
+                .map_err(db_err)?,
+        };
+        db.relay_invite_proposal_put(&row).map_err(db_err)?;
+        proposal_from_row(row).ok_or_else(|| GrantError::NoProposal(invite_id.to_string()))
     }
 
     /// The proposal invite `invite_id` carries, if it has not expired.
+    /// Reads only.
     pub fn invite_proposal(&self, invite_id: Uuid) -> Result<Option<InviteProposal>, GrantError> {
-        let db = self.open()?;
-        let _ = db.relay_invite_proposal_prune(i64::try_from(now_ms()).unwrap_or(i64::MAX));
-        let Some(row) = db
+        let now = now_ms();
+        Ok(self
+            .open()?
             .relay_invite_proposal_get(self.origin.as_str(), &invite_id.to_string())
             .map_err(db_err)?
-        else {
-            return Ok(None);
-        };
-        let Ok(role) = row.role.parse::<Role>() else {
-            return Ok(None);
-        };
-        let targets: Vec<GrantTarget> = serde_json::from_str(&row.targets_json).map_err(db_err)?;
-        Ok(Some(InviteProposal {
-            invite_id: row.invite_id,
-            role,
-            scope: if row.whole_machine {
-                GrantScope::WholeMachine
-            } else {
-                GrantScope::Targets { targets }
-            },
-            expires_at_ms: u64::try_from(row.expires_at_ms).unwrap_or(0),
-        }))
+            .and_then(proposal_from_row)
+            .filter(|p| p.expires_at_ms >= now))
+    }
+
+    /// Every proposal that has not expired, oldest first, for the host to
+    /// confirm against the teammates who joined (#1128). Reads only: the
+    /// People list polls this, and expired rows are pruned by writes.
+    pub fn open_proposals(&self) -> Result<Vec<InviteProposal>, GrantError> {
+        let now = now_ms();
+        Ok(self
+            .open()?
+            .relay_invite_proposal_list(self.origin.as_str())
+            .map_err(db_err)?
+            .into_iter()
+            .filter_map(proposal_from_row)
+            .filter(|p| p.expires_at_ms >= now)
+            .collect())
     }
 
     /// The host user confirmed that `account` (who accepted invite
     /// `invite_id`, and whose fingerprint they compared as
     /// `seen_fingerprint`) gets what the invite proposed: create the
     /// grant, apply it to live sessions, and use up the proposal.
+    ///
+    /// A team invite's proposal (#1268) is for its target only, or, for a
+    /// link, only for an account `team_members` (the team as listed now)
+    /// holds that was not in the team when the invite was created.
+    /// `team_members` `None` (the team is not listed) refuses it.
+    #[allow(clippy::too_many_arguments)]
     pub fn confirm_invite(
         &self,
         invite_id: Uuid,
@@ -510,13 +598,19 @@ impl PersonGrants {
         seen_fingerprint: &str,
         display_name: Option<String>,
         sessions: Option<&SessionRegistry>,
+        team_members: Option<&[Uuid]>,
     ) -> Result<PersonGrant, GrantError> {
-        let proposal = self
-            .invite_proposal(invite_id)?
+        let row = self
+            .open()?
+            .relay_invite_proposal_get(self.origin.as_str(), &invite_id.to_string())
+            .map_err(db_err)?
             .ok_or_else(|| GrantError::NoProposal(invite_id.to_string()))?;
+        let proposal =
+            proposal_from_row(row).ok_or_else(|| GrantError::NoProposal(invite_id.to_string()))?;
         if proposal.expires_at_ms < now_ms() {
             return Err(GrantError::ProposalExpired);
         }
+        check_confirmation(&proposal, account, team_members)?;
         let grant = self.grant(
             account,
             seen_fingerprint,
@@ -535,6 +629,61 @@ impl PersonGrants {
             .relay_invite_proposal_delete(self.origin.as_str(), &invite_id.to_string())
             .map_err(db_err)
     }
+}
+
+/// Whether `account` may be confirmed for `proposal` (#1268). A proposal
+/// without a team (an invite outside teams, #1126) names nobody and is
+/// left to the host's fingerprint comparison.
+fn check_confirmation(
+    proposal: &InviteProposal,
+    account: Uuid,
+    team_members: Option<&[Uuid]>,
+) -> Result<(), GrantError> {
+    if proposal.team_id.is_none() {
+        return Ok(());
+    }
+    let account_text = account.to_string();
+    if let Some(target) = &proposal.target_account_id {
+        if *target != account_text {
+            return Err(GrantError::WrongPerson);
+        }
+    } else {
+        // A link: never someone who was already a member, and never anyone
+        // when the proposal does not record who was.
+        match &proposal.prior_member_ids {
+            Some(prior) if !prior.contains(&account_text) => {}
+            _ => return Err(GrantError::ExistingMember),
+        }
+    }
+    if !team_members.is_some_and(|m| m.contains(&account)) {
+        return Err(GrantError::NotInTeam);
+    }
+    Ok(())
+}
+
+/// A stored proposal, or `None` when its role is one this build does not
+/// know or its targets do not parse (fail closed: nothing to confirm).
+fn proposal_from_row(row: InviteProposalRow) -> Option<InviteProposal> {
+    let role = row.role.parse::<Role>().ok()?;
+    let scope = if row.whole_machine {
+        GrantScope::WholeMachine
+    } else {
+        GrantScope::Targets {
+            targets: serde_json::from_str(&row.targets_json).ok()?,
+        }
+    };
+    Some(InviteProposal {
+        invite_id: row.invite_id,
+        role,
+        scope,
+        expires_at_ms: u64::try_from(row.expires_at_ms).unwrap_or(0),
+        team_id: row.team_id,
+        target_account_id: row.target_account_id,
+        prior_member_ids: match row.prior_members_json {
+            Some(json) => Some(serde_json::from_str(&json).ok()?),
+            None => None,
+        },
+    })
 }
 
 /// [`GuestAccess`] over [`PersonGrants`], with the host user's approvals

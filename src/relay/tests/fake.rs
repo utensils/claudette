@@ -784,7 +784,10 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                     .pushes
                     .push((topic_s.clone(), ev.to_string(), payload.clone()));
                 let response = handle_push(&relay, &me, ev, &payload);
+                let dropped =
+                    ev == "team_invite_redeem" && relay.lock().teams_fake.drop_redeem_reply;
                 match response {
+                    _ if dropped => {}
                     Ok(v) => send(reply("ok", v)),
                     Err(code) => send(reply("error", json!({"code": code, "message": code}))),
                 }

@@ -325,7 +325,6 @@ mod tests {
             .iter()
             .position(|m| m.id == MIGRATION)
             .expect("relay path stats migration registered");
-        assert_eq!(pos, MIGRATIONS.len() - 1, "a later migration exists");
         db.migrate_with(&MIGRATIONS[..pos]).unwrap();
         db.conn()
             .execute(

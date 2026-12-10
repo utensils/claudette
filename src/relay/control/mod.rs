@@ -12,6 +12,7 @@
 //! socket is open, [`RelayControlHooks::start_host`] hands the shared
 //! client to whatever serves relayed sessions (the app's relay host).
 
+mod contacts;
 mod error;
 mod requests;
 mod status;
@@ -25,6 +26,7 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+pub use contacts::LinkPreview;
 pub use error::{RelayUiError, code};
 pub use status::{
     AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, SignInView, StopView,
@@ -1093,11 +1095,16 @@ impl RelayControl {
             ConnectOptions { direct_wss },
         )
         .await?;
-        // Local counters only (#1130).
+        self.record_paths(&transport);
+        Ok((transport, name))
+    }
+
+    /// Record a guest session's path counters on this machine (#1130),
+    /// for own-device and teammate connects alike. Local only.
+    pub(super) fn record_paths(&self, transport: &RelayTransport) {
         transport.record_paths(&crate::relay::path_stats::PathStatsRecorder::for_database(
             &self.db_path,
         ));
-        Ok((transport, name))
     }
 }
 

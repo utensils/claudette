@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::device_log::{Advance, LogEntry, Pin, TrustError, VerifiedLog};
 use super::encoding::{RelayOrigin, b64};
 use super::error::RelayError;
-use crate::db::{Database, RelayPinEntryRow, RelayPinRow, RelayTrustRow};
+use crate::db::{BindOutcome, Database, RelayPinEntryRow, RelayPinRow, RelayTrustRow};
 
 /// How another account's pin was confirmed (§12.3): an invite link's
 /// fingerprint matched its log, the user compared the fingerprint out of
@@ -293,24 +293,104 @@ impl PinStore {
             .unwrap_or_default())
     }
 
-    /// Remember the account fingerprint an invite link named for
-    /// `account_id`: a later first-use pin of it must have it. A
-    /// fingerprint already bound to the account is never replaced: another
-    /// one is refused (D72).
+    /// Bind the account fingerprint an invite link named for `account_id`:
+    /// a later first-use pin of it must have it. The binding is tentative
+    /// until [`Self::confirm_fingerprint`] (a redeem whose checks passed):
+    /// a later link may replace a tentative one, so a made-up link cannot
+    /// lock out the genuine one (#1256). A confirmed binding to another
+    /// fingerprint is never replaced: [`RelayError::FingerprintBound`].
     pub fn expect_fingerprint(
         &self,
         account_id: Uuid,
         fingerprint: &str,
     ) -> Result<(), RelayError> {
-        let bound = self.db(|db| {
+        let outcome = self.db(|db| {
             db.relay_trust_set_expected(self.origin.as_str(), &account_id.to_string(), fingerprint)
         })?;
-        if !bound {
-            return Err(RelayError::Mismatch(
-                "another fingerprint is already bound to this account",
-            ));
+        match outcome {
+            BindOutcome::Bound => Ok(()),
+            BindOutcome::Conflict { bound } => Err(RelayError::FingerprintBound {
+                bound: super::device_log::format_fingerprint(&bound),
+                link: super::device_log::format_fingerprint(fingerprint),
+            }),
         }
-        Ok(())
+    }
+
+    /// A redeem whose checks passed confirmed `fingerprint` for
+    /// `account_id`: the binding is no longer replaceable.
+    pub fn confirm_fingerprint(
+        &self,
+        account_id: Uuid,
+        fingerprint: &str,
+    ) -> Result<(), RelayError> {
+        self.db(|db| {
+            db.relay_trust_confirm_expected(
+                self.origin.as_str(),
+                &account_id.to_string(),
+                fingerprint,
+            )
+        })
+        .map(|_| ())
+    }
+
+    /// Drop the fingerprint bound to `account_id`, confirmed or not. A
+    /// refusal, the pin and `verified_by` are kept: only
+    /// [`Self::trust_compared`] lifts a refusal (D74). Returns whether one
+    /// was bound.
+    pub(in crate::relay) fn forget_binding(&self, account_id: Uuid) -> Result<bool, RelayError> {
+        self.db(|db| db.relay_trust_forget_expected(self.origin.as_str(), &account_id.to_string()))
+    }
+
+    /// The user typed `fingerprint`, read out by the person, and it is the
+    /// fingerprint of the log the relay serves for `account_id` now (D74):
+    /// lift a refusal, bind that fingerprint as confirmed in place of any
+    /// other, and record the account as compared.
+    pub fn trust_compared(&self, account_id: Uuid, fingerprint: &str) -> Result<(), RelayError> {
+        let digits = super::device_log::fingerprint_digits(fingerprint);
+        self.forget_binding(account_id)?;
+        self.expect_fingerprint(account_id, &digits)?;
+        self.confirm_fingerprint(account_id, &digits)?;
+        self.lift_refusal(account_id)?;
+        self.set_verified_by(account_id, VerifiedBy::Compared)
+    }
+
+    /// Replace the fingerprint a link bound to `account_id`, if one is
+    /// bound, with `fingerprint`, confirmed: the user accepted it after
+    /// comparing it out of band (an accepted identity change, #1268), so
+    /// the old binding must not refuse the person's next genuine link. An
+    /// account no link bound stays unbound. A refusal is never lifted here.
+    pub fn rebind_confirmed(&self, account_id: Uuid, fingerprint: &str) -> Result<(), RelayError> {
+        if self.trust(account_id)?.expected_fingerprint.is_none() {
+            return Ok(());
+        }
+        let digits = super::device_log::fingerprint_digits(fingerprint);
+        self.forget_binding(account_id)?;
+        self.expect_fingerprint(account_id, &digits)?;
+        self.confirm_fingerprint(account_id, &digits)
+    }
+
+    /// Remember teams this account was seen in (#1268).
+    pub fn remember_teams(
+        &self,
+        teams: &std::collections::HashSet<Uuid>,
+    ) -> Result<(), RelayError> {
+        let ids: Vec<String> = teams.iter().map(Uuid::to_string).collect();
+        self.db(|db| db.relay_known_teams_add(self.origin.as_str(), &ids))
+    }
+
+    /// Forget a known team: the user left it.
+    pub fn forget_known_team(&self, team_id: Uuid) -> Result<(), RelayError> {
+        self.db(|db| db.relay_known_team_remove(self.origin.as_str(), &team_id.to_string()))
+    }
+
+    /// The teams this account was seen in, minus those it left or that
+    /// were quarantined.
+    pub fn known_teams(&self) -> Result<std::collections::HashSet<Uuid>, RelayError> {
+        Ok(self
+            .db(|db| db.relay_known_teams_list(self.origin.as_str()))?
+            .iter()
+            .filter_map(|t| Uuid::parse_str(t).ok())
+            .collect())
     }
 
     /// Never pin `account_id` on first use, until a link whose fingerprint

@@ -214,3 +214,36 @@ fn an_own_enrolment_promotes_a_teammate_pin() {
     assert!(s.pin_first(&full, false, None).unwrap().is_own);
     assert!(s.load(account()).unwrap().unwrap().is_own);
 }
+
+/// D74: rebinding after an accepted key change, and forgetting a binding,
+/// never lift a refusal. Only the typed comparison (`trust_compared`) does.
+#[test]
+fn only_a_typed_comparison_lifts_a_refusal() {
+    let (_dir, s) = store();
+    let a = account();
+    s.expect_fingerprint(a, &"1".repeat(30)).unwrap();
+    s.refuse(a, "fingerprint mismatch").unwrap();
+
+    s.rebind_confirmed(a, &"2".repeat(30)).unwrap();
+    let t = s.trust(a).unwrap();
+    assert_eq!(
+        t.expected_fingerprint.as_deref(),
+        Some("2".repeat(30).as_str())
+    );
+    assert!(t.expected_confirmed);
+    assert!(t.refused_reason.is_some(), "a rebind keeps the refusal");
+
+    assert!(s.forget_binding(a).unwrap());
+    let t = s.trust(a).unwrap();
+    assert_eq!(t.expected_fingerprint, None);
+    assert!(t.refused_reason.is_some(), "forgetting keeps the refusal");
+
+    s.trust_compared(a, &"3".repeat(30)).unwrap();
+    let t = s.trust(a).unwrap();
+    assert_eq!(
+        t.expected_fingerprint.as_deref(),
+        Some("3".repeat(30).as_str())
+    );
+    assert!(t.expected_confirmed);
+    assert_eq!(t.refused_reason, None);
+}

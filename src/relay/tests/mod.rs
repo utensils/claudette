@@ -13,6 +13,7 @@
 mod channels;
 mod client;
 mod control;
+mod control_people;
 mod device_log;
 mod enrol;
 mod fake;
@@ -21,6 +22,7 @@ mod pins;
 mod push;
 mod signaling;
 mod teams;
+mod teams_invites;
 mod tokens;
 mod vectors;
 

@@ -34,6 +34,7 @@ pub mod plugin;
 pub mod plugins_runtime;
 pub mod presence;
 pub mod relay;
+pub mod relay_contacts;
 pub mod relay_people;
 pub mod relay_stats;
 pub mod relay_teams;
