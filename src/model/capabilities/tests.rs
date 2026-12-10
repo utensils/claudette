@@ -98,12 +98,12 @@ fn every_host_advertises_the_baseline() {
     }
 }
 
-/// Factories aren't reachable remotely yet, so nothing advertises them.
+/// Factories are advertised where their methods reach remote callers:
+/// the desktop (#1187), never the headless server, which serves none.
 #[test]
-fn no_host_advertises_factories_yet() {
-    for kind in [HostKind::Desktop, HostKind::Server] {
-        assert!(!host_features(kind).contains(&factories::FACTORIES));
-    }
+fn only_the_desktop_advertises_factories() {
+    assert!(host_features(HostKind::Desktop).contains(&factories::FACTORIES));
+    assert!(!host_features(HostKind::Server).contains(&factories::FACTORIES));
 }
 
 /// The role check is default deny: a mobile method without a row is

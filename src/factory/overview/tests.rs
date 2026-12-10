@@ -1751,3 +1751,47 @@ fn an_overdue_member_prompt_is_listed_once_while_the_lead_is_live() {
     set_attention(&db, &worker.id, false).unwrap().unwrap();
     assert_eq!(waiting(&at(late).unwrap()), 0);
 }
+
+/// The column counts (the phone's lane counts) cover every task once,
+/// blocked ones in their column, and add up to `total`.
+#[test]
+fn stage_counts_count_every_task_in_its_column() {
+    use crate::model::factory_overview::StageCounts;
+    let (db, f) = db_with_factory();
+    let stages = [
+        TaskStage::Backlog,
+        TaskStage::Backlog,
+        TaskStage::InFlight,
+        TaskStage::InReview,
+        TaskStage::AwaitingApproval,
+        TaskStage::Done,
+        TaskStage::Done,
+        TaskStage::Done,
+    ];
+    for (i, stage) in stages.iter().enumerate() {
+        force_stage(&db, &add_task(&db, &f, &format!("t{i}")), *stage);
+    }
+    let blocked = add_task(&db, &f, "blocked");
+    set_blocked(&db, &blocked.id, "waiting on design").unwrap();
+    let o = overview(&db, &f);
+    assert_eq!(
+        o.stage_counts,
+        StageCounts {
+            backlog: 3,
+            in_flight: 1,
+            in_review: 1,
+            awaiting_approval: 1,
+            done: 3,
+        }
+    );
+    let c = o.stage_counts;
+    assert_eq!(
+        c.backlog + c.in_flight + c.in_review + c.awaiting_approval + c.done,
+        o.total
+    );
+    // A payload from an app that predates the field still reads.
+    let mut wire = serde_json::to_value(&o).unwrap();
+    wire.as_object_mut().unwrap().remove("stage_counts");
+    let old: FactoryOverview = serde_json::from_value(wire).unwrap();
+    assert_eq!(old.stage_counts, StageCounts::default());
+}

@@ -4,6 +4,8 @@
 
 pub(crate) mod agent_tools;
 mod host;
+#[cfg(test)]
+pub(crate) use host::{Host as TestRunHost, fake::FakeHost};
 pub mod insights;
 pub mod ipc;
 mod lead_ceiling;
