@@ -434,4 +434,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261210194627_relay_shares.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261210212525_relay_received_sender_root",
+        sql: include_str!("20261210212525_relay_received_sender_root.sql"),
+        legacy_version: None,
+    },
 ];
