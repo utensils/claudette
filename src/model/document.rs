@@ -268,12 +268,17 @@ pub enum WarningCode {
     MissingSource,
     /// `cd-code` with a path and no commit.
     CodeUnpinned,
-    /// `img`, `cd-compare` or `cd-annotate` without alt text.
+    /// `img`, `cd-annotate`, or a `cd-compare` of images, without alt text.
     MissingAlt,
     /// A `cd-decision` block's `supersedes` names a document the
     /// document's `supersedes` metadata does not (#1221). Warnings sort by
     /// code, so new codes go after the existing ones.
     SupersedesMismatch,
+    /// The page's CSS reads `var(--cd-…)` but never defines the theme
+    /// tokens (`theme_css` from `doc_guide`), so those values are empty and
+    /// its text is unreadable in dark mode. Declared
+    /// before `ResourceUnavailable`, which the store appends last.
+    MissingTheme,
     /// A file-backed block (`cd-code`, `cd-compare`, `cd-annotate`, `cd-table`
     /// with a path `source`) whose file could not be stored with the version
     /// (#1220): no workspace, missing, refused, or over a size cap. The block

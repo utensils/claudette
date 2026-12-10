@@ -7,7 +7,7 @@
 //! - Everything else is a [`DocumentWarning`] saved with the version, next
 //!   to the host warnings from [`super::scan`]: `block_schema`,
 //!   `raw_colour`, `stray_style`, `missing_source`, `code_unpinned`,
-//!   `missing_alt` and `supersedes_mismatch`.
+//!   `missing_alt`, `supersedes_mismatch` and `missing_theme`.
 //!
 //! Nothing here logs: a log line about a match could carry the secret.
 
@@ -342,8 +342,9 @@ fn block_warnings(extraction: &Extraction, head: &mut dyn FnMut() -> Head, out: 
                     ),
                 );
             }
+            // A compare of text files shows no image, so it needs no alt.
             BlockKind::Compare | BlockKind::Annotate
-                if json.get("alt").is_none_or(Value::is_null) =>
+                if json.get("alt").is_none_or(Value::is_null) && shows_image(b.kind, json) =>
             {
                 out.push(
                     WarningCode::MissingAlt,
@@ -415,6 +416,19 @@ fn supersedes_warnings(extraction: &Extraction, meta: &SupersedesMeta, out: &mut
     }
 }
 
+/// Whether a valid compare or annotate block draws an image. A compare's two
+/// sides are the same kind of file (the schema checks it), so `before`
+/// decides.
+fn shows_image(kind: BlockKind, json: &Value) -> bool {
+    match kind {
+        BlockKind::Compare => json
+            .get("before")
+            .and_then(Value::as_str)
+            .is_some_and(blocks::is_image_path),
+        _ => true,
+    }
+}
+
 fn has_source(json: &Value) -> bool {
     json.get("source").is_some_and(|s| !s.is_null())
 }
@@ -437,12 +451,13 @@ fn unpinned(b: &Block, head: Head) -> String {
     }
 }
 
-/// `missing_alt` for `<img>`, and the CSS colour checks over `<style>`
-/// blocks and `style` attributes.
+/// `missing_alt` for `<img>`, the CSS colour checks over `<style>` blocks
+/// and `style` attributes, and `missing_theme`.
 fn page_warnings(html: &str, out: &mut Warnings) {
     let lines = Lines::new(html);
     let mut hex = Vec::new();
     let mut stray = Vec::new();
+    let mut theme = ThemeUse::default();
     tokenize_at(html, |token, at| match token {
         Token::Start(tag) => {
             if tag.name == "img" && tag.attr("alt").is_none() {
@@ -459,12 +474,14 @@ fn page_warnings(html: &str, out: &mut Warnings) {
             if let Some(style) = tag.attr("style") {
                 for d in declarations(style) {
                     colour_check(&d, at, &mut hex, &mut stray);
+                    theme.read(&d, at);
                 }
             }
         }
         Token::Raw { name, text } if name == "style" => {
             for d in declarations(text) {
                 colour_check(&d, at + d.offset, &mut hex, &mut stray);
+                theme.read(&d, at + d.offset);
             }
         }
         _ => {}
@@ -495,6 +512,56 @@ fn page_warnings(html: &str, out: &mut Warnings) {
             ),
         );
     }
+    // `cd-*` blocks theme themselves (the kit carries the theme's defaults),
+    // so only the page's own `var(--cd-…)` uses depend on the pasted theme.
+    if let (Some(first), false) = (theme.first_use, theme.defines_bg && theme.defines_text) {
+        out.push(
+            WarningCode::MissingTheme,
+            first,
+            format!(
+                "The page uses var(--cd-…) on line {} but does not define the theme tokens, \
+                 so those values are empty and its text is unreadable in dark mode. Paste \
+                 theme_css from doc_guide at the top of your <style>.",
+                lines.line(first)
+            ),
+        );
+    }
+}
+
+/// What the page's CSS does with the document theme, for `missing_theme`.
+#[derive(Default)]
+struct ThemeUse {
+    /// Offset of the first `var(--cd-…)`.
+    first_use: Option<usize>,
+    defines_bg: bool,
+    defines_text: bool,
+}
+
+impl ThemeUse {
+    fn read(&mut self, d: &Declaration, at: usize) {
+        match d.property.as_str() {
+            "--cd-bg" => self.defines_bg = true,
+            "--cd-text" => self.defines_text = true,
+            _ => {}
+        }
+        if self.first_use.is_none() && uses_cd_token(&d.value) {
+            self.first_use = Some(at);
+        }
+    }
+}
+
+/// Whether a CSS value reads a `--cd-` token: `var(` then, after optional
+/// whitespace, `--cd-`. Strings and `url()` do not count.
+fn uses_cd_token(value: &str) -> bool {
+    let b = plain_value(value);
+    (0..b.len()).any(|i| {
+        b[i..].starts_with(b"var(")
+            && (i == 0 || !is_ident(b[i - 1]))
+            && b[i + 4..]
+                .iter()
+                .position(|c| !c.is_ascii_whitespace())
+                .is_some_and(|p| b[i + 4 + p..].starts_with(b"--cd-"))
+    })
 }
 
 fn listed_lines(lines: &Lines, offsets: &[usize]) -> String {

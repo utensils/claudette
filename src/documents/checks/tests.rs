@@ -33,6 +33,41 @@ fn guide_document() -> String {
     include_str!("../guide/fixture.html").replace("/*THEME*/", &b.theme_css)
 }
 
+/// The two theme tokens `missing_theme` looks for, so a fragment that uses
+/// `var(--cd-…)` reads as a themed page.
+const THEMED: &str = "<style>:root { --cd-bg: #fff; --cd-text: #000; }</style>";
+
+#[test]
+fn missing_theme_when_the_page_uses_tokens_it_never_defines() {
+    for html in [
+        "<style>body { color: var(--cd-text); }</style>",
+        "<style>body { background: var( --cd-bg ) }</style>",
+        r#"<p style="color: var(--cd-muted)">x</p>"#,
+        // One token alone is not the theme.
+        "<style>:root { --cd-text: #000 } body { color: var(--cd-text) }</style>",
+    ] {
+        assert_eq!(codes(html), vec![WarningCode::MissingTheme], "{html}");
+    }
+    let m = messages(
+        "<p>x</p>\n<style>\nbody { color: var(--cd-text); }\n</style>",
+        Head::NoWorkspace,
+    );
+    assert!(m[0].contains("line 3"), "{}", m[0]);
+    assert!(m[0].contains("theme_css"), "{}", m[0]);
+    for html in [
+        // The theme pasted, as the guide says, before or after its use.
+        &guide_document(),
+        &format!("<style>body {{ color: var(--cd-text) }}</style>{THEMED}"),
+        // No tokens used: nothing depends on the theme. Blocks theme
+        // themselves.
+        "<p>plain</p>",
+        r#"<cd-callout kind="note">Fine.</cd-callout>"#,
+        "<style>.x { --my-cd-thing: 1; content: \"var(--cd-text)\" }</style>",
+    ] {
+        assert_eq!(codes(html), vec![], "{html}");
+    }
+}
+
 #[test]
 fn the_guide_document_with_its_theme_is_clean() {
     let html = guide_document();
@@ -71,10 +106,10 @@ fn raw_colour_flags_hex_outside_theme_tokens() {
     }
     for html in [
         "<style>:root { --cd-primary: #1d5f96; }</style>",
-        "<style>#fade, a#bad { color: var(--cd-text); }</style>",
+        &format!("{THEMED}<style>#fade, a#bad {{ color: var(--cd-text); }}</style>"),
         "<style>.x { fill: url(#abc); content: \"#fff\"; }</style>",
         r##"<a href="#fff">fragment</a><p>#fff in text</p>"##,
-        "<style>.x { color: var(--cd-text) } /* color: #fff */</style>",
+        &format!("{THEMED}<style>.x {{ color: var(--cd-text) }} /* color: #fff */</style>"),
     ] {
         assert_eq!(codes(html), vec![], "{html}");
     }
@@ -102,9 +137,13 @@ fn stray_style_flags_named_colours_and_colour_functions() {
         assert_eq!(codes(html), vec![WarningCode::StrayStyle], "{html}");
     }
     for html in [
-        "<style>.x { color: var(--cd-danger); background: transparent; border-color: currentColor }</style>",
+        &format!(
+            "{THEMED}<style>.x {{ color: var(--cd-danger); background: transparent; border-color: currentColor }}</style>"
+        ),
         "<style>.x { color-scheme: light dark; font-family: \"Red Hat\", sans-serif }</style>",
-        "<style>.x { background: color-mix(in srgb, var(--cd-primary) 20%, transparent) }</style>",
+        &format!(
+            "{THEMED}<style>.x {{ background: color-mix(in srgb, var(--cd-primary) 20%, transparent) }}</style>"
+        ),
         "<style>.x { animation-name: red; grid-area: gold }</style>",
         "<p>red text</p>",
     ] {
@@ -187,6 +226,20 @@ fn missing_alt_for_images_compare_and_annotate() {
     ] {
         assert_eq!(codes(html), vec![], "{html}");
     }
+}
+
+#[test]
+fn missing_alt_only_where_an_image_is_shown() {
+    // A compare of two text files shows no image, so it needs no alt text.
+    let text = r#"<cd-compare data='{"before":"a.rs","after":"b.rs"}'></cd-compare>"#;
+    assert_eq!(codes(text), vec![], "{text}");
+    let text_labelled = r#"<cd-compare data='{"before":"old.md","after":"new.md","labels":["Old","New"]}'></cd-compare>"#;
+    assert_eq!(codes(text_labelled), vec![], "{text_labelled}");
+    // Images still need it, whatever the extension's case.
+    let upper = r#"<cd-compare data='{"before":"a.PNG","after":"b.PNG"}'></cd-compare>"#;
+    assert_eq!(codes(upper), vec![WarningCode::MissingAlt], "{upper}");
+    let annotate = r#"<cd-annotate data='{"image":"shot.webp","pins":[{"x":1,"y":1,"text":"t"}]}'></cd-annotate>"#;
+    assert_eq!(codes(annotate), vec![WarningCode::MissingAlt], "{annotate}");
 }
 
 #[test]
