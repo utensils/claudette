@@ -18,6 +18,15 @@ import type { AppState } from "../useAppStore";
 export type DocumentsUpdatedFilter = "any" | "day" | "week" | "month";
 export type DocumentsViewMode = "grid" | "list";
 
+/** What the Decisions view filters on; `null` is "all". */
+export interface DocumentsDecisionFilters {
+  status: DocumentStatus | null;
+  repositoryId: string | null;
+}
+
+/** Which library view is showing: the document grid or the decisions table. */
+export type DocumentsLibraryTab = "documents" | "decisions";
+
 export interface DocumentsFilters {
   query: string;
   repositoryId: string | null;
@@ -119,6 +128,10 @@ export interface DocumentsSlice {
   documentsFacets: DocumentFacets;
   documentsFilters: DocumentsFilters;
   documentsViewMode: DocumentsViewMode;
+  /** Never persisted; kept here so Back from a document returns to it. */
+  documentsLibraryTab: DocumentsLibraryTab;
+  /** The Decisions view's status and repository filters (UI-only). */
+  documentsDecisionFilters: DocumentsDecisionFilters;
   documentsLoading: boolean;
   documentsError: string | null;
   /** The document open in the library's review view. */
@@ -139,6 +152,8 @@ export interface DocumentsSlice {
   setDocumentsFilters: (patch: Partial<DocumentsFilters>) => void;
   resetDocumentsFilters: () => void;
   setDocumentsViewMode: (mode: DocumentsViewMode) => void;
+  setDocumentsLibraryTab: (tab: DocumentsLibraryTab) => void;
+  setDocumentsDecisionFilters: (patch: Partial<DocumentsDecisionFilters>) => void;
   openDocumentInLibrary: (
     documentId: string,
     version?: number | null,
@@ -163,6 +178,8 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
     documentsFacets: EMPTY_DOCUMENT_FACETS,
     documentsFilters: DEFAULT_DOCUMENTS_FILTERS,
     documentsViewMode: "grid",
+    documentsLibraryTab: "documents",
+    documentsDecisionFilters: { status: null, repositoryId: null },
     documentsLoading: false,
     documentsError: null,
     openDocument: null,
@@ -258,6 +275,9 @@ export const createDocumentsSlice: StateCreator<AppState, [], [], DocumentsSlice
     },
 
     setDocumentsViewMode: (mode) => set({ documentsViewMode: mode }),
+    setDocumentsLibraryTab: (tab) => set({ documentsLibraryTab: tab }),
+    setDocumentsDecisionFilters: (patch) =>
+      set((state) => ({ documentsDecisionFilters: { ...state.documentsDecisionFilters, ...patch } })),
 
     openDocumentInLibrary: (documentId, version = null, compareTo = null) =>
       set({ openDocument: { documentId, version, compareTo } }),

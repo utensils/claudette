@@ -49,6 +49,8 @@ const IDENTICAL_IN_FRENCH = new Set([
   "Versions",
   "CLI",
   "HTML",
+  // The same word in French.
+  "Date",
   "{{count}} document",
   "{{count}} documents",
   "{{count}} version",

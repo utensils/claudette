@@ -256,5 +256,31 @@
     "acceptance_requested": "Acceptance requested",
     "notes_one": "{{count}} publish note",
     "notes_other": "{{count}} publish notes"
+  },
+  "decisions": {
+    "tab_label": "Library view",
+    "tab_documents": "Documents",
+    "tab_decisions": "Decisions",
+    "filter_status": "Status",
+    "all_statuses": "All statuses",
+    "this_repo": "This repo",
+    "no_repo": "Select a repository or workspace first",
+    "table_label": "Decisions",
+    "col_decision": "Decision",
+    "col_status": "Status",
+    "col_document": "Document",
+    "col_written_by": "Written by",
+    "col_date": "Date",
+    "col_superseded_by": "Superseded by",
+    "open_superseding": "Open {{title}}, which superseded this decision's document",
+    "not_superseded": "Not superseded",
+    "unknown_author": "Unknown author",
+    "empty_title": "No decisions yet",
+    "empty_body": "Decisions appear here when a document holds a decision block. Agents write them as they settle a question.",
+    "no_results_title": "No matching decisions",
+    "no_results_body": "Try another status, or show every repository.",
+    "load_failed": "Could not load decisions: {{message}}",
+    "showing_first": "Showing the newest {{count}} decisions",
+    "stale": "The list may be out of date: the last refresh failed."
   }
 }
