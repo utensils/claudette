@@ -59,6 +59,10 @@ import {
 } from "./slices/repositoriesSlice";
 import { createRemoteSlice, type RemoteSlice } from "./slices/remoteSlice";
 import { createRelaySlice, type RelaySlice } from "./slices/relaySlice";
+import {
+  createReceivedDocumentsSlice,
+  type ReceivedDocumentsSlice,
+} from "./slices/receivedDocumentsSlice";
 import { createPresenceSlice, type PresenceSlice } from "./slices/presenceSlice";
 import { createScmSlice, type ScmSlice } from "./slices/scmSlice";
 import {
@@ -146,6 +150,7 @@ export type AppState = RepositoriesSlice &
   SettingsSlice &
   RemoteSlice &
   RelaySlice &
+  ReceivedDocumentsSlice &
   PresenceSlice &
   SystemSlice &
   TabOrderSlice &
@@ -181,6 +186,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createSettingsSlice(...a),
   ...createRemoteSlice(...a),
   ...createRelaySlice(...a),
+  ...createReceivedDocumentsSlice(...a),
   ...createPresenceSlice(...a),
   ...createSystemSlice(...a),
   ...createTabOrderSlice(...a),

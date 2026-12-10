@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Button, Icon } from "../../ui";
 import { harnessLabel } from "../library/libraryModel";
+import { SharingButtons } from "../sharing/SharingButtons";
 import type { DocumentRecord, DocumentVersion } from "../../../types/documents";
 import { TagEditor } from "./TagEditor";
 import { formatBytes, type ChatTarget, type ChatTargetReason } from "./reviewModel";
@@ -144,6 +145,7 @@ export function ProvenancePanel({
         <Button size="sm" onClick={onToggleArchived}>
           {record.archived ? t("review.unarchive") : t("review.archive")}
         </Button>
+        {version && <SharingButtons documentId={record.id} version={version.number} />}
         {actionError !== null && (
           <p className={styles.error} role="alert">
             {actionError}

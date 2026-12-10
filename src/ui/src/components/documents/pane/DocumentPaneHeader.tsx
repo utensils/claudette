@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { listDocumentVersions } from "../../../services/tauri/documents";
 import type { DocumentRecord, DocumentVersion } from "../../../types/documents";
 import { Icon, MenuItem, MenuSection, type IconName } from "../../ui";
+import { useDocumentSharing } from "../sharing/useDocumentSharing";
 import { PaneMenuButton } from "./PaneMenuButton";
 import styles from "./DocumentPane.module.css";
 
@@ -79,6 +80,7 @@ export function DocumentPaneHeader({
   const [versions, setVersions] = useState<DocumentVersion[] | null>(null);
   const [versionsError, setVersionsError] = useState(false);
   const ready = shown !== null;
+  const sharing = useDocumentSharing(documentId, shown);
   const newer = shown !== null && latest !== null && latest > shown;
 
   const loadVersions = () => {
@@ -190,6 +192,7 @@ export function DocumentPaneHeader({
                 >
                   {record?.archived ? t("pane.unarchive") : t("pane.archive")}
                 </MenuItem>
+                {sharing.menuItems(close)}
               </>
             )}
           </PaneMenuButton>
@@ -208,6 +211,7 @@ export function DocumentPaneHeader({
           </button>
         </div>
       )}
+      {sharing.dialogs}
     </>
   );
 }
