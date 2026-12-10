@@ -1,15 +1,19 @@
 import { useReducer } from "react";
 import { useTranslation } from "react-i18next";
 import { NavBar, TabBar, type TabBarItem } from "./design";
-import { FEATURE, FACTORIES_FEATURE, USAGE_FEATURE, useInbox, useMobileClient } from "./client";
+import { useInbox, useMobileClient } from "./client";
 import type { ActiveConnection } from "./types";
 import { ChatScreen } from "./screens/ChatScreen";
 import { InboxScreen } from "./screens/InboxScreen";
 import { PairScreen } from "./screens/PairScreen";
 import { PlanScreen } from "./screens/PlanScreen";
 import { RelayScreen } from "./screens/RelayScreen";
+import { ChangesScreen } from "./screens/changes/ChangesScreen";
+import { FactoriesScreen } from "./screens/factories/FactoriesScreen";
+import { NewTaskScreen } from "./screens/newtask/NewTaskScreen";
+import { UsageScreen } from "./screens/usage/UsageScreen";
+import { WorkspacesScreen } from "./screens/workspaces/WorkspacesScreen";
 import { MachinePill } from "./shell/MachinePill";
-import { FeatureTab } from "./shell/FeatureTab";
 import { navigate, type Route, type Tab } from "./shell/nav";
 import { Screen } from "./shell/Screen";
 
@@ -98,6 +102,34 @@ function Main({ route, dispatch, onSwitchMachine }: MainProps) {
     );
   }
 
+  if (top?.kind === "changes") {
+    return (
+      <ChangesScreen
+        key={top.workspaceId}
+        machine={machine}
+        target={top}
+        onBack={() => dispatch({ type: "pop" })}
+        onPairAgain={onSwitchMachine}
+        onOpenChat={(chat) => dispatch({ type: "push", screen: { kind: "chat", ...chat } })}
+      />
+    );
+  }
+
+  if (top?.kind === "newtask") {
+    return (
+      <NewTaskScreen
+        machine={machine}
+        onCancel={() => dispatch({ type: "pop" })}
+        onPairAgain={onSwitchMachine}
+        onStarted={(chat) => {
+          // The task replaces this screen: Back from its chat returns to Workspaces.
+          dispatch({ type: "pop" });
+          dispatch({ type: "push", screen: { kind: "chat", ...chat } });
+        }}
+      />
+    );
+  }
+
   const items: TabBarItem<Tab>[] = [
     { id: "inbox", label: t("tab_inbox"), icon: "notify", badge: needsYou },
     { id: "workspaces", label: t("tab_workspaces"), icon: "folder" },
@@ -126,13 +158,19 @@ function Main({ route, dispatch, onSwitchMachine }: MainProps) {
         />
       ) : null}
       {tab === "workspaces" ? (
-        <FeatureTab connectionId={machine.id} machine={machine.name} feature={FEATURE.chat} name={t("tab_workspaces")} />
+        <WorkspacesScreen
+          machine={machine}
+          onPairAgain={onSwitchMachine}
+          onOpenChat={(chat) => dispatch({ type: "push", screen: { kind: "chat", ...chat } })}
+          onOpenChanges={(target) => dispatch({ type: "push", screen: { kind: "changes", ...target } })}
+          onNewTask={() => dispatch({ type: "push", screen: { kind: "newtask" } })}
+        />
       ) : null}
       {tab === "factories" ? (
-        <FeatureTab connectionId={machine.id} machine={machine.name} feature={FACTORIES_FEATURE} name={t("tab_factories")} />
+        <FactoriesScreen machine={machine} onPairAgain={onSwitchMachine} />
       ) : null}
       {tab === "usage" ? (
-        <FeatureTab connectionId={machine.id} machine={machine.name} feature={USAGE_FEATURE.usageSummary} name={t("tab_usage")} />
+        <UsageScreen machine={machine} onPairAgain={onSwitchMachine} />
       ) : null}
     </Screen>
   );

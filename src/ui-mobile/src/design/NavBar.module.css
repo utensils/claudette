@@ -8,15 +8,26 @@
   background: var(--app-bg);
 }
 
-.large .largeTitle,
+.large .largeTitle {
+  margin: 0;
+  /* Break between words; only a word wider than the bar breaks inside itself. */
+  min-width: min-content;
+  overflow-wrap: break-word;
+}
+
 .compact .compactTitle {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
+/* The trailing control drops under the title when they do not fit in a row. */
+.large {
+  flex-wrap: wrap;
+}
+
 .largeTitle {
-  flex: 1;
+  flex: 1 1 auto;
   /* Large titles grow with Dynamic Type up to a cap, so a long one wraps at
      word breaks; a compact title is a fixed-size system bar title. */
   font-size: min(var(--type-display-size), 44px);

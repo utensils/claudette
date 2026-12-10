@@ -80,7 +80,8 @@ export interface InboxWire {
   summary?: Json;
 }
 
-const DESKTOP_FEATURES = [
+/** What the mock desktop advertises. */
+export const DESKTOP_FEATURES = [
   ...BASELINE_FEATURES,
   INBOX_FEATURE,
   ...Object.values(CHANGES_FEATURE),
