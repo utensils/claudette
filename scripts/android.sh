@@ -394,6 +394,31 @@ sys.exit(2)
 ' "$1" "$2"
 }
 
+# What a failed smoke test saw: the window in front, the texts on screen
+# (a system dialog over the app shows up here), and the app's last log lines.
+smoke_diagnostics() { # application id
+  local windows
+  windows="$(adb shell dumpsys window 2>/dev/null | tr -d '\r' || true)"
+  echo "android: window in focus: $(grep mCurrentFocus <<<"$windows" | head -1 || true)" >&2
+  echo "android: texts on screen:" >&2
+  adb shell uiautomator dump /data/local/tmp/claudette-smoke.xml >&2 2>&1 || true
+  adb shell cat /data/local/tmp/claudette-smoke.xml 2>/dev/null | python3 -c '
+import sys
+import xml.etree.ElementTree as ET
+
+try:
+    nodes = ET.fromstring(sys.stdin.read()).iter("node")
+except ET.ParseError as e:
+    sys.exit("  (no readable screen dump: %s)" % e)
+for n in nodes:
+    text = n.get("text") or n.get("content-desc")
+    if text:
+        print("  %s [%s]" % (text[:100], n.get("class", "").split(".")[-1]))
+' >&2 || true
+  echo "android: last log lines mentioning the app or a system dialog:" >&2
+  adb logcat -d -t 400 2>/dev/null | grep -E -- "$1|ANR in|isn.t responding|FATAL" | tail -30 >&2 || true
+}
+
 # Installs and launches a build, then checks that the app is really up and
 # that its QR scanner opens, on a debug or a release build alike:
 #
@@ -437,20 +462,26 @@ cmd_smoke() {
   adb shell pm grant "$id" android.permission.CAMERA >/dev/null 2>&1 || true
   adb shell am start -W -n "$id/.MainActivity" >/dev/null
 
+  # Up to three minutes: a CI emulator that has just booted can take a
+  # while to draw a first web view.
   rc=1
-  for i in $(seq 1 30); do
+  for i in $(seq 1 60); do
     rc=0
     pos="$(ui_locate "$expect_title" "$scan_label")" || rc=$?
     if [ "$rc" -eq 0 ]; then break; fi
-    if [ "$i" -lt 30 ]; then sleep 2; fi
+    if [ "$i" -lt 60 ]; then sleep 3; fi
   done
   pid="$(adb shell pidof "$id" 2>/dev/null | tr -d '\r' || true)"
   if [ "$rc" -ne 0 ] || [ -z "$pid" ]; then
     adb logcat -b crash -d 2>/dev/null | tail -40 >&2 || true
+    smoke_diagnostics "$id"
+    if [ -z "$pid" ]; then
+      die "$id is not running (its crash log, if any, is above)"
+    fi
     if [ "$rc" -eq 2 ]; then
       die "the app is up but its screen has no \"$scan_label\" button; this test expects the pairing screen a launch shows"
     fi
-    die "the web view did not show the app within 60 seconds (expected a page titled \"$expect_title\")"
+    die "the web view did not show the app within three minutes (expected a page titled \"$expect_title\")"
   fi
   note "web view shows \"$expect_title\" with its \"$scan_label\" button (pid $pid)"
 
@@ -465,6 +496,7 @@ cmd_smoke() {
   adb shell am force-stop "$id" >/dev/null 2>&1 || true
   if [ "$now" != "$pid" ] || grep -qF -- "$id" <<<"$crashes"; then
     tail -60 <<<"$crashes" >&2
+    smoke_diagnostics "$id"
     die "$id crashed or restarted after \"$scan_label\" was tapped (its crash log is above)"
   fi
   note "smoke test passed: the scanner opened, $id kept running and Android recorded no crash"
