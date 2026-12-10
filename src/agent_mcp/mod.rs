@@ -167,16 +167,16 @@ genuinely need input — do not call them to narrate progress.";
 /// (not every harness reads MCP resources). Paid for on every turn, so keep it
 /// tight; `rich_blocks_nudge_text_is_pinned` fails on any edit. Gated on
 /// [`rich_blocks_enabled`], like the resource.
-pub const RICH_BLOCKS_NUDGE: &str = r#"Rich blocks: you MAY draw part of an answer as a fenced block tagged with a block name below, holding JSON; chat renders it as UI. Prose stays the answer: put a sentence before each block saying what it shows. One block per answer is the default; a decision answer may carry a callout, a choice and one supporting block; four is the ceiling, reports included. Never use a block for what one sentence says. `series` and `values` hold JSON numbers, not formatted strings. "source" is a label for where numbers come from, never a URL.
+pub const RICH_BLOCKS_NUDGE: &str = r#"Rich blocks: you MAY draw part of an answer as a fenced block tagged with a block name below, holding JSON; chat draws it. Prose stays the answer: put a sentence before each block saying what it shows (a decision answer may open with its callout). One block per answer is the default; a decision answer may carry a callout, a choice and one supporting block; four is the ceiling, reports included. Apart from a callout, never use a block for what one sentence says. `series` and `values` hold JSON numbers, not formatted strings.
 When you need the user to decide, open with one ```callout (kind ask), then a ```choice with the options on the same criteria, and say which you recommend in prose. Cite code with ```code and a commit instead of pasting it. Schema: claudette://rich-blocks
-- metrics: array of 1-4 {"label","value","delta"?,"tone"?:"better"|"worse"|"neutral","series"?:[numbers]}, or {"tiles":[...],"source"?,"as_of"?}
-- chart: {"type":"bar"|"line","title"?,"x":[...],"series":[{"name","values":[numbers],"unit"?}] (max 3),"highlight"?:{"x","label"?},"source"?}; the title states the finding.
-- table: {"caption"?,"columns":[{"key","label","unit"?,"mono"?,"tone"?:"higher-is-better"|"lower-is-better" (delta cols only)}],"rows":[{...}] or "source":"workspace-relative .csv/.json path (never a URL)","sort"?:{"key","dir":"asc"|"desc"},"limit"?}; prefer "source" past ~30 rows; with inline rows cite as "source":{"label"}.
+- metrics: array of 1-4 {"label","value","delta"?,"tone"?:"better"|"worse"|"neutral","series"?:[numbers]}, or {"tiles":[...],"source"?:"label, never a URL","as_of"?}
+- chart: {"type":"bar"|"line","title"?,"x":[...],"series":[{"name","values":[numbers],"unit"?}] (max 3),"highlight"?:{"x","label"?},"source"?:"label"}; the title states the finding.
+- table: {"caption"?,"columns":[{"key","label","unit"?,"mono"?,"tone"?:"higher-is-better"|"lower-is-better" (delta cols only)}],"rows":[{...}] or "source":"workspace .csv/.json path to load rows from","sort"?:{"key","dir":"asc"|"desc"},"limit"?}; prefer a path past ~30 rows; with inline rows cite as "source":{"label"}.
 - status: {"items":[{"name","state":"done"|"failed"|"running"|"queued","meta"?}]}
-- callout: {"kind":"ask"|"risk"|"note"|"caveat","text" (max 400 chars),"by"?}
-- choice: {"caption","criteria":[1-8],"options":[2-4 {"id" (max 8 chars),"name","cells":[one per criterion],"recommended"?:true}]}; at most one recommended.
+- callout: {"kind":"ask"|"risk"|"note"|"caveat","text" (max 400 chars),"by"? (max 40)}
+- choice: {"caption","criteria":[1-8],"options":[2-4 {"id" (max 8 chars),"name","cells":[one non-blank per criterion, "-" if none],"recommended"?:true}]}; at most one recommended.
 - code: {"path","commit"?:"7-40 hex","lines":[from,to] (max 200 lines),"highlight"?:[from,to]}
-- plan: {"caption","unit":"day"|"week","steps":[1-12 {"name","start":0|"Mon".."Sun","days" or "weeks" (match unit),"visible"?:true}]}
+- plan: {"caption","unit":"day"|"week","steps":[1-12 {"name","start":offset from today (0) or "Mon".."Sun" (unit day),"days":1-14 or "weeks":1-12 (per unit),"visible"?:true}]}; at most one visible.
 - decision, compare, annotate: see claudette://rich-blocks."#;
 
 /// System-prompt nudge for Claudette documents: what they are for, how they
@@ -714,9 +714,9 @@ mod builtin_tests {
         // Antigravity rewrite leaves it alone.
         assert!(!RICH_BLOCKS_NUDGE.contains("mcp__"));
         // Paid for on every turn. Rough budget (~4 chars per token): about
-        // 500 tokens, up from ~250 before the decision blocks.
+        // 550 tokens, up from ~250 before the decision blocks.
         assert!(
-            RICH_BLOCKS_NUDGE.len() < 2100,
+            RICH_BLOCKS_NUDGE.len() < 2200,
             "nudge grew to {} chars",
             RICH_BLOCKS_NUDGE.len()
         );
@@ -727,21 +727,20 @@ mod builtin_tests {
     #[test]
     fn rich_blocks_nudge_text_is_pinned() {
         const PINNED: &str = concat!(
-            "Rich blocks: you MAY draw part of an answer as a fenced block tagged with a block name below, holding JSON; chat renders it as UI. ",
-            "Prose stays the answer: put a sentence before each block saying what it shows. ",
+            "Rich blocks: you MAY draw part of an answer as a fenced block tagged with a block name below, holding JSON; chat draws it. ",
+            "Prose stays the answer: put a sentence before each block saying what it shows (a decision answer may open with its callout). ",
             "One block per answer is the default; a decision answer may carry a callout, a choice and one supporting block; four is the ceiling, reports included. ",
-            "Never use a block for what one sentence says. ",
-            "`series` and `values` hold JSON numbers, not formatted strings. ",
-            "\"source\" is a label for where numbers come from, never a URL.\n",
+            "Apart from a callout, never use a block for what one sentence says. ",
+            "`series` and `values` hold JSON numbers, not formatted strings.\n",
             "When you need the user to decide, open with one ```callout (kind ask), then a ```choice with the options on the same criteria, and say which you recommend in prose. Cite code with ```code and a commit instead of pasting it. Schema: claudette://rich-blocks\n",
-            "- metrics: array of 1-4 {\"label\",\"value\",\"delta\"?,\"tone\"?:\"better\"|\"worse\"|\"neutral\",\"series\"?:[numbers]}, or {\"tiles\":[...],\"source\"?,\"as_of\"?}\n",
-            "- chart: {\"type\":\"bar\"|\"line\",\"title\"?,\"x\":[...],\"series\":[{\"name\",\"values\":[numbers],\"unit\"?}] (max 3),\"highlight\"?:{\"x\",\"label\"?},\"source\"?}; the title states the finding.\n",
-            "- table: {\"caption\"?,\"columns\":[{\"key\",\"label\",\"unit\"?,\"mono\"?,\"tone\"?:\"higher-is-better\"|\"lower-is-better\" (delta cols only)}],\"rows\":[{...}] or \"source\":\"workspace-relative .csv/.json path (never a URL)\",\"sort\"?:{\"key\",\"dir\":\"asc\"|\"desc\"},\"limit\"?}; prefer \"source\" past ~30 rows; with inline rows cite as \"source\":{\"label\"}.\n",
+            "- metrics: array of 1-4 {\"label\",\"value\",\"delta\"?,\"tone\"?:\"better\"|\"worse\"|\"neutral\",\"series\"?:[numbers]}, or {\"tiles\":[...],\"source\"?:\"label, never a URL\",\"as_of\"?}\n",
+            "- chart: {\"type\":\"bar\"|\"line\",\"title\"?,\"x\":[...],\"series\":[{\"name\",\"values\":[numbers],\"unit\"?}] (max 3),\"highlight\"?:{\"x\",\"label\"?},\"source\"?:\"label\"}; the title states the finding.\n",
+            "- table: {\"caption\"?,\"columns\":[{\"key\",\"label\",\"unit\"?,\"mono\"?,\"tone\"?:\"higher-is-better\"|\"lower-is-better\" (delta cols only)}],\"rows\":[{...}] or \"source\":\"workspace .csv/.json path to load rows from\",\"sort\"?:{\"key\",\"dir\":\"asc\"|\"desc\"},\"limit\"?}; prefer a path past ~30 rows; with inline rows cite as \"source\":{\"label\"}.\n",
             "- status: {\"items\":[{\"name\",\"state\":\"done\"|\"failed\"|\"running\"|\"queued\",\"meta\"?}]}\n",
-            "- callout: {\"kind\":\"ask\"|\"risk\"|\"note\"|\"caveat\",\"text\" (max 400 chars),\"by\"?}\n",
-            "- choice: {\"caption\",\"criteria\":[1-8],\"options\":[2-4 {\"id\" (max 8 chars),\"name\",\"cells\":[one per criterion],\"recommended\"?:true}]}; at most one recommended.\n",
+            "- callout: {\"kind\":\"ask\"|\"risk\"|\"note\"|\"caveat\",\"text\" (max 400 chars),\"by\"? (max 40)}\n",
+            "- choice: {\"caption\",\"criteria\":[1-8],\"options\":[2-4 {\"id\" (max 8 chars),\"name\",\"cells\":[one non-blank per criterion, \"-\" if none],\"recommended\"?:true}]}; at most one recommended.\n",
             "- code: {\"path\",\"commit\"?:\"7-40 hex\",\"lines\":[from,to] (max 200 lines),\"highlight\"?:[from,to]}\n",
-            "- plan: {\"caption\",\"unit\":\"day\"|\"week\",\"steps\":[1-12 {\"name\",\"start\":0|\"Mon\"..\"Sun\",\"days\" or \"weeks\" (match unit),\"visible\"?:true}]}\n",
+            "- plan: {\"caption\",\"unit\":\"day\"|\"week\",\"steps\":[1-12 {\"name\",\"start\":offset from today (0) or \"Mon\"..\"Sun\" (unit day),\"days\":1-14 or \"weeks\":1-12 (per unit),\"visible\"?:true}]}; at most one visible.\n",
             "- decision, compare, annotate: see claudette://rich-blocks.",
         );
         assert_eq!(RICH_BLOCKS_NUDGE, PINNED);

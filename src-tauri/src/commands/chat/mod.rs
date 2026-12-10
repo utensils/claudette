@@ -99,23 +99,40 @@ pub(crate) async fn start_bridge_and_inject_mcp(
 ) -> Result<(Arc<McpBridgeSession>, Option<String>, i64), String> {
     let (bridge, generation) =
         start_chat_bridge(app, db_path, workspace_id, chat_session_id, harness).await?;
+    let merged = bridge_mcp_config(
+        db_path,
+        base_mcp_config,
+        bridge.handle(),
+        interaction_enabled,
+    )?;
+    Ok((bridge, merged, generation))
+}
+
+/// The `--mcp-config` for a new bridge, with the feature gates read from the
+/// settings now.
+fn bridge_mcp_config(
+    db_path: &std::path::Path,
+    base_mcp_config: Option<String>,
+    handle: &BridgeHandle,
+    interaction_enabled: bool,
+) -> Result<Option<String>, String> {
+    let db = Database::open(db_path).ok();
     // The doc tools are listed only when documents are enabled now (D18
     // availability included); the sink re-checks on every call.
-    let documents = Database::open(db_path)
-        .map(|db| claudette::documents::settings::documents_enabled(&db))
-        .unwrap_or(false);
+    let documents = db
+        .as_ref()
+        .is_some_and(claudette::documents::settings::documents_enabled);
     let features = ServerFeatures {
         interaction: interaction_enabled,
         documents,
     };
     // The `claudette://rich-blocks` resource follows the same setting as the
-    // rich blocks nudge.
-    let rich_blocks = Database::open(db_path)
-        .map(|db| claudette::agent_mcp::rich_blocks_enabled(&db))
-        .unwrap_or(false);
-    let merged =
-        inject_claudette_mcp_entry(base_mcp_config, bridge.handle(), features, rich_blocks)?;
-    Ok((bridge, merged, generation))
+    // rich blocks nudge, including its default (on) when the setting can't
+    // be read.
+    let rich_blocks = db
+        .as_ref()
+        .is_none_or(claudette::agent_mcp::rich_blocks_enabled);
+    inject_claudette_mcp_entry(base_mcp_config, handle, features, rich_blocks)
 }
 
 pub(crate) async fn start_chat_bridge(
@@ -382,6 +399,36 @@ mod mcp_inject_tests {
             v["mcpServers"]["claudette"]["env"]["CLAUDETTE_MCP_DOCUMENTS"],
             "false"
         );
+    }
+
+    /// The rich blocks setting itself reaches the child's env; a database
+    /// that won't open reads as the setting's default, on.
+    #[test]
+    fn bridge_config_carries_the_rich_blocks_setting() {
+        let rich = |db_path: &std::path::Path| {
+            let merged = super::bridge_mcp_config(db_path, None, &handle(), false)
+                .unwrap()
+                .unwrap();
+            let v: serde_json::Value = serde_json::from_str(&merged).unwrap();
+            v["mcpServers"]["claudette"]["env"]["CLAUDETTE_MCP_RICH_BLOCKS"].clone()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("claudette.db");
+        let db = claudette::db::Database::open(&db_path).unwrap();
+        assert_eq!(rich(&db_path), "true");
+        db.set_app_setting(claudette::agent_mcp::RICH_BLOCKS_SETTING, "false")
+            .unwrap();
+        assert_eq!(rich(&db_path), "false");
+        db.set_app_setting(claudette::agent_mcp::RICH_BLOCKS_SETTING, "true")
+            .unwrap();
+        assert_eq!(rich(&db_path), "true");
+
+        // A parent that is a file: the database can't open.
+        let blocker = dir.path().join("not-a-dir");
+        std::fs::write(&blocker, b"").unwrap();
+        let unopenable = blocker.join("claudette.db");
+        assert!(claudette::db::Database::open(&unopenable).is_err());
+        assert_eq!(rich(&unopenable), "true");
     }
 
     #[test]

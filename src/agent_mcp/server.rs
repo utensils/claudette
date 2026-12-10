@@ -147,7 +147,7 @@ async fn handle_request(req: JsonRpcRequest, config: &ServerConfig) -> Option<Js
     match req.method.as_str() {
         "initialize" => Some(JsonRpcResponse::success(
             id,
-            initialize_result(config.interaction_enabled),
+            initialize_result(config.interaction_enabled, config.rich_blocks_enabled),
         )),
         "tools/list" => {
             let mut result =
@@ -177,7 +177,7 @@ async fn handle_request(req: JsonRpcRequest, config: &ServerConfig) -> Option<Js
     }
 }
 
-fn initialize_result(interaction_enabled: bool) -> Value {
+fn initialize_result(interaction_enabled: bool, rich_blocks_enabled: bool) -> Value {
     // The `instructions` field is the spec-blessed channel for telling the
     // host (and through it, the model) when this server is relevant. It
     // complements the per-tool description rather than duplicating it: the
@@ -208,12 +208,16 @@ fn initialize_result(interaction_enabled: bool) -> Value {
             (it is recorded in the transcript).",
         );
     }
+    // `resources` only while rich blocks are on (the one resource is
+    // `claudette://rich-blocks`), so a session with them off initializes
+    // exactly as before the resource existed.
+    let mut capabilities = json!({ "tools": {} });
+    if rich_blocks_enabled {
+        capabilities["resources"] = json!({});
+    }
     json!({
         "protocolVersion": MCP_PROTOCOL_VERSION,
-        "capabilities": {
-            "tools": {},
-            "resources": {}
-        },
+        "capabilities": capabilities,
         "serverInfo": {
             "name": SERVER_NAME,
             "version": env!("CARGO_PKG_VERSION"),
@@ -1080,7 +1084,10 @@ mod tests {
     #[tokio::test]
     async fn rich_blocks_resource_is_listed_and_read_when_enabled() {
         let r = resource_round_trip(true).await;
-        assert!(r[0]["result"]["capabilities"]["resources"].is_object());
+        assert_eq!(
+            r[0]["result"]["capabilities"],
+            json!({ "tools": {}, "resources": {} })
+        );
         let listed = r[1]["result"]["resources"].as_array().unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0]["uri"], "claudette://rich-blocks");
@@ -1093,7 +1100,8 @@ mod tests {
     #[tokio::test]
     async fn rich_blocks_resource_is_absent_when_disabled() {
         let r = resource_round_trip(false).await;
-        assert!(r[0]["result"]["capabilities"]["resources"].is_object());
+        // Capabilities exactly as before the resource existed.
+        assert_eq!(r[0]["result"]["capabilities"], json!({ "tools": {} }));
         assert_eq!(r[1]["result"]["resources"], json!([]));
         assert!(r[2].get("result").is_none());
         assert_eq!(r[2]["error"]["code"], error_codes::RESOURCE_NOT_FOUND);

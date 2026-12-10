@@ -4,12 +4,12 @@ A rich block is JSON in a fenced code block whose tag is the block name (```` ``
 
 Rules for every block:
 
-- Prose stays the answer. Put a sentence before each block saying what it shows.
+- Prose stays the answer. Put a sentence before each block saying what it shows; a decision answer may open with its callout.
 - One block per answer is the default. A decision answer may carry a callout, a choice and one supporting block. Four is the ceiling.
 - Limits are maxima; going past one is an error that names the field. Text is plain (no HTML or Markdown). `null` counts as absent and unknown keys are ignored. Required text must not be blank.
 - A path is relative to the workspace: no URL, no absolute path, no `..`.
-- A `source` on metrics, chart or table is a label saying where the numbers come from. It is shown, never fetched, so it must not look like a URL (`scheme://`, `data:`, `file:`, `mailto:`).
-- Invalid JSON stays a plain code block; JSON that breaks a rule shows an error card naming the field.
+- A `source` on metrics or chart, and `source.label` on table, is a label saying where the numbers come from. It is shown, never fetched, so it must not look like a URL (`scheme://`, `data:`, `file:`, `mailto:`). A table's string `source` is different: a workspace path the rows are loaded from.
+- Invalid JSON in a callout, choice, decision, plan, compare, annotate or code fence stays a plain code block. Invalid JSON in a metrics, chart, table or status fence, and any JSON that breaks a rule, shows an error card naming the field.
 
 ## callout
 
@@ -105,7 +105,7 @@ Two images, or two text files, side by side or on a slider.
 ```
 
 - Both paths are images (png, jpg, jpeg, gif, webp, any case) or both are text files; mixing them is an error at `after`.
-- `labels` and `alt` have exactly two entries, for before and after. Give `alt` for images.
+- `labels` and `alt` have exactly 2 entries, for before and after. Give `alt` for images.
 
 ```json
 {
@@ -219,7 +219,7 @@ Rows under columns, inline or read from a workspace file.
 ```
 
 - `columns`: 1 to 20, keys unique. `tone` is for signed change columns only.
-- Inline `rows`: at most 500. Past about 30 rows, use `"source": "path/to/file.csv"` (a workspace `.csv` or `.json` file) instead of `rows`; that path is also the cited source.
+- `rows` is required unless `source` is a path. Inline `rows`: at most 500. Past about 30 rows, use `"source": "path/to/file.csv"` (a workspace `.csv` or `.json` file) instead of `rows`; that path is also the cited source.
 - With inline `rows`, cite the source as `"source": { "label": "..." }`. Inline `rows` with a string `source` is an error.
 - `sort.key` is a column key. `limit` is a whole number from 1. `as_of` at most 40 characters.
 

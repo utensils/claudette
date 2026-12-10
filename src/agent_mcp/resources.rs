@@ -136,6 +136,402 @@ mod tests {
         }
     }
 
+    fn section(kind: BlockKind) -> &'static str {
+        sections()
+            .into_iter()
+            .find(|(n, _)| *n == kind.name())
+            .map(|(_, body)| body)
+            .unwrap_or_else(|| panic!("no `## {}` section", kind.name()))
+    }
+
+    fn ok(kind: BlockKind, json: &Value) -> bool {
+        validate(kind, json).is_ok()
+    }
+
+    /// The largest `n` from `from` for which `make(n)` validates: the limit
+    /// the validator enforces, measured rather than copied.
+    fn max_valid(kind: BlockKind, make: impl Fn(usize) -> Value, from: usize) -> usize {
+        assert!(
+            ok(kind, &make(from)),
+            "{} probe base is invalid",
+            kind.name()
+        );
+        let mut n = from;
+        while n < 5000 && ok(kind, &make(n + 1)) {
+            n += 1;
+        }
+        n
+    }
+
+    /// The smallest `n` up to `upto` for which `make(n)` validates.
+    fn min_valid(kind: BlockKind, make: impl Fn(usize) -> Value, upto: usize) -> usize {
+        (0..=upto)
+            .find(|&n| ok(kind, &make(n)))
+            .unwrap_or_else(|| panic!("{} probe never validates", kind.name()))
+    }
+
+    fn texts(n: usize, s: &str) -> Vec<String> {
+        (0..n).map(|i| format!("{s}{i}")).collect()
+    }
+
+    fn choice(criteria: usize, options: usize, id_len: usize) -> Value {
+        let opts: Vec<Value> = (0..options)
+            .map(|i| {
+                json!({
+                    "id": format!("{i}{}", "a".repeat(id_len.saturating_sub(1))),
+                    "name": "n",
+                    "cells": vec!["-"; criteria],
+                })
+            })
+            .collect();
+        json!({ "caption": "c", "criteria": texts(criteria, "k"), "options": opts })
+    }
+
+    fn plan(unit: &str, steps: usize, len: usize) -> Value {
+        let key = if unit == "day" { "days" } else { "weeks" };
+        let steps: Vec<Value> = (0..steps)
+            .map(|_| json!({ "name": "s", "start": 0, key: len }))
+            .collect();
+        json!({ "caption": "c", "unit": unit, "steps": steps })
+    }
+
+    fn tiles(n: usize, series: usize) -> Vec<Value> {
+        (0..n)
+            .map(|_| json!({ "label": "l", "value": 1, "series": vec![1; series] }))
+            .collect()
+    }
+
+    fn chart(x: usize, series: usize) -> Value {
+        let s: Vec<Value> = (0..series)
+            .map(|i| json!({ "name": format!("s{i}"), "values": vec![1; x] }))
+            .collect();
+        json!({ "type": "bar", "x": texts(x, "x"), "series": s })
+    }
+
+    fn table(columns: usize, rows: usize) -> Value {
+        let cols: Vec<Value> = texts(columns, "c")
+            .iter()
+            .map(|k| json!({ "key": k }))
+            .collect();
+        json!({ "columns": cols, "rows": vec![json!({ "c0": 1 }); rows] })
+    }
+
+    /// Every limit the validator enforces for a kind, measured by probing
+    /// it, paired with the kind. Changing a limit in `documents::blocks`
+    /// changes the measured number.
+    fn measured_limits() -> Vec<(BlockKind, &'static str, usize)> {
+        use BlockKind as K;
+        let a = |n: usize| "a".repeat(n);
+        vec![
+            (
+                K::Callout,
+                "text length",
+                max_valid(K::Callout, |n| json!({ "kind": "ask", "text": a(n) }), 1),
+            ),
+            (
+                K::Callout,
+                "by length",
+                max_valid(
+                    K::Callout,
+                    |n| json!({ "kind": "ask", "text": "t", "by": a(n) }),
+                    1,
+                ),
+            ),
+            (
+                K::Choice,
+                "criteria max",
+                max_valid(K::Choice, |n| choice(n, 2, 1), 1),
+            ),
+            (
+                K::Choice,
+                "criteria min",
+                min_valid(K::Choice, |n| choice(n, 2, 1), 2),
+            ),
+            (
+                K::Choice,
+                "options max",
+                max_valid(K::Choice, |n| choice(1, n, 1), 2),
+            ),
+            (
+                K::Choice,
+                "options min",
+                min_valid(K::Choice, |n| choice(1, n, 1), 3),
+            ),
+            (
+                K::Choice,
+                "id length",
+                max_valid(K::Choice, |n| choice(1, 2, n), 1),
+            ),
+            (
+                K::Decision,
+                "rejected max",
+                max_valid(
+                    K::Decision,
+                    |n| json!({ "decided": "d", "because": "b", "rejected": texts(n, "r") }),
+                    0,
+                ),
+            ),
+            (
+                K::Decision,
+                "supersedes length",
+                max_valid(
+                    K::Decision,
+                    |n| json!({ "decided": "d", "because": "b", "supersedes": a(n) }),
+                    1,
+                ),
+            ),
+            (
+                K::Plan,
+                "steps max",
+                max_valid(K::Plan, |n| plan("day", n, 1), 1),
+            ),
+            (
+                K::Plan,
+                "steps min",
+                min_valid(K::Plan, |n| plan("day", n, 1), 2),
+            ),
+            (
+                K::Plan,
+                "days max",
+                max_valid(K::Plan, |n| plan("day", 1, n), 1),
+            ),
+            (
+                K::Plan,
+                "days min",
+                min_valid(K::Plan, |n| plan("day", 1, n), 2),
+            ),
+            (
+                K::Plan,
+                "weeks max",
+                max_valid(K::Plan, |n| plan("week", 1, n), 1),
+            ),
+            (
+                K::Compare,
+                "labels max",
+                max_valid(
+                    K::Compare,
+                    |n| json!({ "before": "a.txt", "after": "b.txt", "labels": texts(n, "l") }),
+                    2,
+                ),
+            ),
+            (
+                K::Compare,
+                "labels min",
+                min_valid(
+                    K::Compare,
+                    |n| json!({ "before": "a.txt", "after": "b.txt", "labels": texts(n, "l") }),
+                    3,
+                ),
+            ),
+            (
+                K::Annotate,
+                "pins max",
+                max_valid(
+                    K::Annotate,
+                    |n| json!({ "image": "a.png", "pins": vec![json!({ "x": 1, "y": 1, "text": "t" }); n] }),
+                    1,
+                ),
+            ),
+            (
+                K::Annotate,
+                "pins min",
+                min_valid(
+                    K::Annotate,
+                    |n| json!({ "image": "a.png", "pins": vec![json!({ "x": 1, "y": 1, "text": "t" }); n] }),
+                    2,
+                ),
+            ),
+            (
+                K::Annotate,
+                "pin x max",
+                max_valid(
+                    K::Annotate,
+                    |n| json!({ "image": "a.png", "pins": [{ "x": n, "y": 1, "text": "t" }] }),
+                    0,
+                ),
+            ),
+            (
+                K::Code,
+                "lines span",
+                max_valid(K::Code, |n| json!({ "path": "a.rs", "lines": [1, n] }), 1),
+            ),
+            (
+                K::Code,
+                "commit min",
+                min_valid(
+                    K::Code,
+                    |n| json!({ "path": "a.rs", "lines": [1, 1], "commit": a(n) }),
+                    41,
+                ),
+            ),
+            (
+                K::Code,
+                "commit max",
+                max_valid(
+                    K::Code,
+                    |n| json!({ "path": "a.rs", "lines": [1, 1], "commit": a(n) }),
+                    7,
+                ),
+            ),
+            (
+                K::Metrics,
+                "tiles max",
+                max_valid(K::Metrics, |n| json!({ "tiles": tiles(n, 1) }), 1),
+            ),
+            (
+                K::Metrics,
+                "tiles min",
+                min_valid(K::Metrics, |n| json!({ "tiles": tiles(n, 1) }), 2),
+            ),
+            (
+                K::Metrics,
+                "series max",
+                max_valid(K::Metrics, |n| json!({ "tiles": tiles(1, n) }), 1),
+            ),
+            (
+                K::Metrics,
+                "as_of length",
+                max_valid(
+                    K::Metrics,
+                    |n| json!({ "tiles": tiles(1, 1), "as_of": a(n) }),
+                    1,
+                ),
+            ),
+            (
+                K::Chart,
+                "series max",
+                max_valid(K::Chart, |n| chart(1, n), 1),
+            ),
+            (
+                K::Chart,
+                "points max",
+                max_valid(K::Chart, |n| chart(n, 1), 1),
+            ),
+            (
+                K::Chart,
+                "as_of length",
+                max_valid(
+                    K::Chart,
+                    |n| {
+                        let mut c = chart(1, 1);
+                        c["as_of"] = json!(a(n));
+                        c
+                    },
+                    1,
+                ),
+            ),
+            (
+                K::Table,
+                "columns max",
+                max_valid(K::Table, |n| table(n, 1), 1),
+            ),
+            (
+                K::Table,
+                "rows max",
+                max_valid(K::Table, |n| table(1, n), 0),
+            ),
+            (
+                K::Table,
+                "limit min",
+                min_valid(
+                    K::Table,
+                    |n| {
+                        let mut t = table(1, 1);
+                        t["limit"] = json!(n);
+                        t
+                    },
+                    2,
+                ),
+            ),
+            (
+                K::Table,
+                "as_of length",
+                max_valid(
+                    K::Table,
+                    |n| {
+                        let mut t = table(1, 1);
+                        t["as_of"] = json!(a(n));
+                        t
+                    },
+                    1,
+                ),
+            ),
+            (
+                K::Status,
+                "items max",
+                max_valid(
+                    K::Status,
+                    |n| json!({ "items": vec![json!({ "name": "n", "state": "done" }); n] }),
+                    1,
+                ),
+            ),
+            (
+                K::Status,
+                "items min",
+                min_valid(
+                    K::Status,
+                    |n| json!({ "items": vec![json!({ "name": "n", "state": "done" }); n] }),
+                    2,
+                ),
+            ),
+        ]
+    }
+
+    fn has_number(text: &str, n: usize) -> bool {
+        let n = n.to_string();
+        text.match_indices(&n).any(|(i, _)| {
+            let before = text[..i].chars().next_back();
+            let after = text[i + n.len()..].chars().next();
+            !before.is_some_and(|c| c.is_ascii_digit())
+                && !after.is_some_and(|c| c.is_ascii_digit())
+        })
+    }
+
+    /// The prose cannot drift from the validator: every limit it enforces
+    /// for a kind appears as a number in that kind's section.
+    #[test]
+    fn every_enforced_limit_appears_in_its_section() {
+        let limits = measured_limits();
+        for kind in BlockKind::ALL {
+            assert!(
+                limits.iter().any(|(k, _, _)| *k == kind),
+                "no limit probes for {}",
+                kind.name()
+            );
+        }
+        for (kind, what, n) in limits {
+            assert!(
+                has_number(section(kind), n),
+                "`## {}` does not state its {what} limit, {n}",
+                kind.name()
+            );
+        }
+    }
+
+    /// Every top-level key the shared fixtures fail on is named in its kind's
+    /// section, so a new required key cannot go undocumented.
+    #[test]
+    fn every_fixture_fault_key_is_named_in_its_section() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/blocks");
+        for kind in BlockKind::ALL {
+            let raw = std::fs::read_to_string(dir.join(format!("{}.json", kind.name()))).unwrap();
+            let fixtures: Value = serde_json::from_str(&raw).unwrap();
+            for case in fixtures["invalid"].as_array().unwrap() {
+                let field = case["field"].as_str().unwrap();
+                let key = field.split(['.', '[']).next().unwrap_or("");
+                if key.is_empty() {
+                    continue;
+                }
+                assert!(
+                    section(kind).contains(&format!("\"{key}\"")),
+                    "`## {}` does not name `{key}` (fixture field `{field}`)",
+                    kind.name()
+                );
+            }
+        }
+    }
+
     #[test]
     fn every_section_names_a_block_kind() {
         for (name, _) in sections() {
