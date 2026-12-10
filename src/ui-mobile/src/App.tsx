@@ -1,7 +1,7 @@
 import { useReducer } from "react";
 import { useTranslation } from "react-i18next";
 import { NavBar, TabBar, type TabBarItem } from "./design";
-import { useInbox, useMobileClient } from "./client";
+import { FACTORIES_FEATURE, useCan, useInbox, useMobileClient } from "./client";
 import type { ActiveConnection } from "./types";
 import { ChatScreen } from "./screens/ChatScreen";
 import { InboxScreen } from "./screens/InboxScreen";
@@ -68,6 +68,8 @@ function Main({ route, dispatch, onSwitchMachine }: MainProps) {
   const { t } = useTranslation("shell");
   const { machine, tab, stack } = route;
   const needsYou = useInbox(machine.id).needsYou.length;
+  // The Factories tab exists only on a host that advertises `factories` (a desktop; not the headless server or an older one).
+  const hasFactories = useCan(machine.id, FACTORIES_FEATURE);
   const top = stack[stack.length - 1];
 
   if (top?.kind === "chat") {
@@ -133,23 +135,26 @@ function Main({ route, dispatch, onSwitchMachine }: MainProps) {
   const items: TabBarItem<Tab>[] = [
     { id: "inbox", label: t("tab_inbox"), icon: "notify", badge: needsYou },
     { id: "workspaces", label: t("tab_workspaces"), icon: "folder" },
-    { id: "factories", label: t("tab_factories"), icon: "workflow" },
+    ...(hasFactories ? [{ id: "factories" as const, label: t("tab_factories"), icon: "workflow" as const }] : []),
     { id: "usage", label: t("tab_usage"), icon: "usage" },
   ];
+
+  // A hidden tab shows the Inbox, without changing the route: it returns if the host advertises factories again.
+  const shown: Tab = tab === "factories" && !hasFactories ? "inbox" : tab;
 
   return (
     <Screen
       header={
         <NavBar
-          title={items.find((i) => i.id === tab)?.label ?? ""}
+          title={items.find((i) => i.id === shown)?.label ?? ""}
           trailing={
             <MachinePill machine={machine} onPress={onSwitchMachine} />
           }
         />
       }
-      footer={<TabBar label={t("tabs_label")} items={items} value={tab} onChange={(id) => dispatch({ type: "tab", tab: id })} />}
+      footer={<TabBar label={t("tabs_label")} items={items} value={shown} onChange={(id) => dispatch({ type: "tab", tab: id })} />}
     >
-      {tab === "inbox" ? (
+      {shown === "inbox" ? (
         <InboxScreen
           machine={machine}
           onPairAgain={onSwitchMachine}
@@ -157,7 +162,7 @@ function Main({ route, dispatch, onSwitchMachine }: MainProps) {
           onReviewPlan={(plan) => dispatch({ type: "push", screen: { kind: "plan", ...plan } })}
         />
       ) : null}
-      {tab === "workspaces" ? (
+      {shown === "workspaces" ? (
         <WorkspacesScreen
           machine={machine}
           onPairAgain={onSwitchMachine}
@@ -166,10 +171,10 @@ function Main({ route, dispatch, onSwitchMachine }: MainProps) {
           onNewTask={() => dispatch({ type: "push", screen: { kind: "newtask" } })}
         />
       ) : null}
-      {tab === "factories" ? (
+      {shown === "factories" ? (
         <FactoriesScreen machine={machine} onPairAgain={onSwitchMachine} />
       ) : null}
-      {tab === "usage" ? (
+      {shown === "usage" ? (
         <UsageScreen machine={machine} onPairAgain={onSwitchMachine} />
       ) : null}
     </Screen>

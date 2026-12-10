@@ -36,12 +36,21 @@ describe("App", () => {
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Order history pagination" })).not.toBeInTheDocument());
   });
 
-  it("gates a tab by what the host supports", async () => {
+  it("hides the Factories tab on a host that does not advertise factories", async () => {
     const { renderUi } = await setup({ connect: false, profile: "legacy-desktop" });
     renderUi(<App />);
     await userEvent.click(await screen.findByRole("button", { name: /Studio/ }));
+    const tabs = await screen.findByRole("tablist", { name: "Main tabs" });
+    await waitFor(() => expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).not.toContain("Factories"));
+    expect(within(tabs).getAllByRole("tab")).toHaveLength(3);
+  });
+
+  it("shows the Factories tab on a host that advertises factories", async () => {
+    const { renderUi } = await setup({ connect: false });
+    renderUi(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: /Studio/ }));
     await userEvent.click(await screen.findByRole("tab", { name: "Factories" }));
-    expect(await screen.findByText("Update Claudette on your desktop")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Open factory: Checkout revamp" })).toBeInTheDocument();
   });
 
   it("keeps the Relay screen reachable from Pair and back", async () => {

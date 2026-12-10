@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FACTORIES_FEATURE, useFeatureGate } from "../../client";
 import { ConnectionBanner } from "../../shell/ConnectionBanner";
-import { Notice } from "../../shell/Notice";
 import { PhaseNotice } from "../../shell/PhaseNotice";
 import type { ActiveConnection } from "../../types";
+import { FactoryList } from "./FactoryList";
+import { FactoryView } from "./FactoryView";
 
 export interface FactoriesScreenProps {
   machine: ActiveConnection;
@@ -11,24 +13,28 @@ export interface FactoriesScreenProps {
 }
 
 /**
- * The Factories tab, as a capability-gated state only. The host-side
- * factory methods (#1187) are not built, so there is no list, no decisions
- * and no run view yet: the tab says to update the desktop, or, on a host
- * that already advertises `factories`, that this phone cannot read them.
- * It calls no `factory_*` method.
+ * The Factories tab: the machine's factories, and one factory with its
+ * decisions. Read and decide only; the shell hides the tab on a host that
+ * does not advertise `factories`, and this screen says so if it is reached
+ * anyway. Which factory is open is the screen's own state, so a tab change
+ * returns to the list, but the data each view loaded is kept.
  */
 export function FactoriesScreen({ machine, onPairAgain }: FactoriesScreenProps) {
-  const { t } = useTranslation("factories");
   const { t: tShell } = useTranslation("shell");
   const gate = useFeatureGate(machine.id, FACTORIES_FEATURE);
-  return (
-    <>
-      <ConnectionBanner connectionId={machine.id} name={machine.name} onPairAgain={onPairAgain} />
-      {gate === "supported" ? (
-        <Notice glyph="idle" title={t("not_on_phone_title")} body={t("not_on_phone_body", { name: machine.name })} />
-      ) : (
+  const [open, setOpen] = useState<string | null>(null);
+
+  if (gate !== "supported") {
+    return (
+      <>
+        <ConnectionBanner connectionId={machine.id} name={machine.name} onPairAgain={onPairAgain} />
         <PhaseNotice phase={gate === "checking" ? "checking" : "update"} machine={machine.name} feature={tShell("tab_factories")} error={null} onRetry={() => undefined} />
-      )}
-    </>
+      </>
+    );
+  }
+  return open === null ? (
+    <FactoryList machine={machine} onPairAgain={onPairAgain} onOpen={setOpen} />
+  ) : (
+    <FactoryView key={open} machine={machine} factoryId={open} onBack={() => setOpen(null)} onPairAgain={onPairAgain} />
   );
 }
