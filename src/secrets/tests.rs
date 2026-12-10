@@ -200,3 +200,53 @@ fn example_env_files_are_ignored() {
         assert!(find(&format!("{v}-{suffix}"), &env).is_some(), "{suffix}");
     }
 }
+
+#[test]
+fn sk_inside_identifiers_and_short_segments_is_not_a_key() {
+    let none = EnvValues::empty();
+    for text in [
+        "class my-sk-component-name-2026 here",
+        "under_sk-abcdefgh1234567890abcd",
+        "x sk-component-name-is-long-2026-v2",
+        "sk-only-short-1-2-3-4-5-6-7-8-9-10",
+    ] {
+        assert_eq!(find(text, &none), None, "{text}");
+    }
+    // A real-shaped key after punctuation still matches.
+    let key = fake(SecretKind::SkApiKey);
+    assert!(find(&format!("(\"{key}\")"), &none).is_some());
+}
+
+#[test]
+fn aws_documentation_examples_are_not_secrets() {
+    let none = EnvValues::empty();
+    // AWS's published examples, assembled from pieces.
+    let id = ["AK", "IA", "IOSFODNN7", "EXAMPLE"].concat();
+    let secret = ["wJalrXUtnFEMI/K7MDENG/", "bPxRfiCY", "EXAMPLEKEY"].concat();
+    assert_eq!(secret.len(), 40);
+    let text = format!("aws_access_key_id = {id}\naws_secret_access_key = {secret}\n");
+    assert_eq!(find(&text, &none), None);
+}
+
+#[test]
+fn pgp_private_key_armor_is_found() {
+    let armor = [
+        "-----BEGIN PGP ",
+        "PRIVATE KEY BLOCK-----\n",
+        "Version: Fake 1.0\n",
+        "Comment: fixture\n\n",
+        &"lQOYBF".repeat(12),
+        "\n-----END PGP PRIVATE KEY BLOCK-----\n",
+    ]
+    .concat();
+    let text = format!("<pre>\n{armor}</pre>");
+    assert_eq!(
+        find(&text, &EnvValues::empty()),
+        Some(SecretFinding {
+            kind: SecretKind::PrivateKey,
+            line: 2
+        })
+    );
+    let public = armor.replace("PRIVATE", "PUBLIC");
+    assert_eq!(find(&public, &EnvValues::empty()), None);
+}

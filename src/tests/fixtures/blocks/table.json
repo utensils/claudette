@@ -174,6 +174,71 @@
         }
       ],
       "as_of": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "columns": [
+        {
+          "key": "c0"
+        },
+        {
+          "key": "c1"
+        },
+        {
+          "key": "c2"
+        },
+        {
+          "key": "c3"
+        },
+        {
+          "key": "c4"
+        },
+        {
+          "key": "c5"
+        },
+        {
+          "key": "c6"
+        },
+        {
+          "key": "c7"
+        },
+        {
+          "key": "c8"
+        },
+        {
+          "key": "c9"
+        },
+        {
+          "key": "c10"
+        },
+        {
+          "key": "c11"
+        },
+        {
+          "key": "c12"
+        },
+        {
+          "key": "c13"
+        },
+        {
+          "key": "c14"
+        },
+        {
+          "key": "c15"
+        },
+        {
+          "key": "c16"
+        },
+        {
+          "key": "c17"
+        },
+        {
+          "key": "c18"
+        },
+        {
+          "key": "c19"
+        }
+      ],
+      "rows": []
     }
   ],
   "invalid": [
@@ -1058,6 +1123,77 @@
         "as_of": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       },
       "field": "as_of"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "c0"
+          },
+          {
+            "key": "c1"
+          },
+          {
+            "key": "c2"
+          },
+          {
+            "key": "c3"
+          },
+          {
+            "key": "c4"
+          },
+          {
+            "key": "c5"
+          },
+          {
+            "key": "c6"
+          },
+          {
+            "key": "c7"
+          },
+          {
+            "key": "c8"
+          },
+          {
+            "key": "c9"
+          },
+          {
+            "key": "c10"
+          },
+          {
+            "key": "c11"
+          },
+          {
+            "key": "c12"
+          },
+          {
+            "key": "c13"
+          },
+          {
+            "key": "c14"
+          },
+          {
+            "key": "c15"
+          },
+          {
+            "key": "c16"
+          },
+          {
+            "key": "c17"
+          },
+          {
+            "key": "c18"
+          },
+          {
+            "key": "c19"
+          },
+          {
+            "key": "c20"
+          }
+        ],
+        "rows": []
+      },
+      "field": "columns"
     }
   ]
 }

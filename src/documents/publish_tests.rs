@@ -311,3 +311,43 @@ fn a_legacy_secret_blocks_edits_but_never_a_restore() {
     let restored = store.restore(&id, 2, 3).unwrap();
     assert_eq!(restored.version.number, 4);
 }
+
+#[test]
+fn non_ascii_css_saves_and_restores() {
+    let db = setup_db_with_workspace();
+    let dir = tempfile::tempdir().unwrap();
+    let store = DocumentStore::new(&db, dir.path().to_path_buf());
+    let html = "<style>h1 { font-family: 微软雅黑, sans-serif }</style>\n<p style=\"font-family: 微软雅黑\">中文</p>";
+    let id = store.create(&doc(html), &agent()).unwrap().document.id;
+    store.replace(&id, 1, "<p>v2</p>", None, &agent()).unwrap();
+    let r = store.restore(&id, 1, 2).unwrap();
+    assert_eq!(r.version.number, 3);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+#[test]
+fn an_edit_that_removes_a_legacy_token_succeeds() {
+    let db = setup_db_with_workspace();
+    let dir = tempfile::tempdir().unwrap();
+    let store = DocumentStore::new(&db, dir.path().to_path_buf());
+    let id = store
+        .create(&doc("<p>v1</p>"), &agent())
+        .unwrap()
+        .document
+        .id;
+    let secret = fake(SecretKind::GithubToken);
+    seed_legacy_version(&store, &id, 2, &format!("<p>key: {secret}</p>"));
+    let r = store
+        .edit(
+            &id,
+            2,
+            &[DocumentEdit {
+                old_string: secret.clone(),
+                new_string: "(in the vault)".into(),
+            }],
+            None,
+            &agent(),
+        )
+        .unwrap();
+    assert_eq!(r.version.number, 3);
+}

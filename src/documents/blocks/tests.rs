@@ -217,3 +217,54 @@ fn cd_code_without_a_path_fails_at_path() {
     let x = extract(r#"<cd-code data='{"lines":[1,2]}'></cd-code>"#);
     assert_eq!(x.blocks[0].result.as_ref().unwrap_err().field, "path");
 }
+
+#[test]
+fn numbers_print_like_js_string() {
+    for (n, js) in [
+        (0.0, "0"),
+        (-0.0, "0"),
+        (1.0, "1"),
+        (-1.5, "-1.5"),
+        (100.0, "100"),
+        (0.1, "0.1"),
+        (0.000001, "0.000001"),
+        (1e-7, "1e-7"),
+        (1.5e-7, "1.5e-7"),
+        (123e-20, "1.23e-18"),
+        (1e21, "1e+21"),
+        (1.2345e21, "1.2345e+21"),
+        (123456789012345680000.0, "123456789012345680000"),
+        (2.5e20, "250000000000000000000"),
+    ] {
+        assert_eq!(js_number(n), js, "{n:e}");
+    }
+    // So a chart highlight on a tiny x value matches the label JS draws.
+    let chart = json!({"type": "bar", "x": [1e-7, 2], "series": [{"name": "s", "values": [1, 2]}], "highlight": {"x": "1e-7"}});
+    assert!(validate(BlockKind::Chart, &chart).is_ok());
+}
+
+#[test]
+fn trimming_follows_js() {
+    // U+FEFF is JS whitespace; U+0085 is not.
+    assert_eq!(js_trim("\u{feff} a \u{3000}"), "a");
+    assert_eq!(js_trim("\u{85}a\u{85}"), "\u{85}a\u{85}");
+    let blank = json!({"kind": "note", "text": "\u{feff}\u{2028}"});
+    assert_eq!(
+        validate(BlockKind::Callout, &blank).unwrap_err().field,
+        "text"
+    );
+    let nel = json!({"kind": "note", "text": "\u{85}"});
+    assert!(validate(BlockKind::Callout, &nel).is_ok());
+}
+
+#[test]
+fn integers_stop_at_the_safe_range() {
+    let plan = |start: f64| json!({"caption": "c", "unit": "day", "steps": [{"name": "n", "start": start, "days": 1}]});
+    assert!(validate(BlockKind::Plan, &plan(9_007_199_254_740_991.0)).is_ok());
+    assert_eq!(
+        validate(BlockKind::Plan, &plan(9_007_199_254_740_992.0))
+            .unwrap_err()
+            .field,
+        "steps[0].start"
+    );
+}

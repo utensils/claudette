@@ -282,6 +282,19 @@
         ]
       },
       "field": "pins[0].text"
+    },
+    {
+      "json": {
+        "image": "/tmp/a.png",
+        "pins": [
+          {
+            "x": 1,
+            "y": 1,
+            "text": "t"
+          }
+        ]
+      },
+      "field": "image"
     }
   ]
 }

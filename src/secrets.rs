@@ -381,7 +381,8 @@ fn first_of(
         .min()
 }
 
-/// `AKIA` or `ASIA` plus exactly 16 upper-case letters or digits.
+/// `AKIA` or `ASIA` plus exactly 16 upper-case letters or digits. AWS's
+/// documentation examples end in `EXAMPLE` and are not keys.
 fn aws_access_key_id(b: &[u8]) -> Option<usize> {
     first_of(b, &[b"AKIA", b"ASIA"], |b, at, p| {
         let body = at + p.len();
@@ -390,6 +391,7 @@ fn aws_access_key_id(b: &[u8]) -> Option<usize> {
                 c.is_ascii_uppercase() || c.is_ascii_digit()
             }) == 16
             && ends_word(b, body + 16)
+            && !b[body..body + 16].ends_with(b"EXAMPLE")
     })
 }
 
@@ -420,8 +422,10 @@ fn aws_secret_access_key(b: &[u8]) -> Option<usize> {
         let n = run_max(b, start, 41, |c| is_alnum(c) || c == b'/' || c == b'+');
         (n == 40
             && (start + n >= b.len()
-                || !(is_alnum(b[start + n]) || b[start + n] == b'/' || b[start + n] == b'+')))
-            .then_some(start)
+                || !(is_alnum(b[start + n]) || b[start + n] == b'/' || b[start + n] == b'+'))
+            // AWS's documentation example secret key.
+            && occurrences(&b[start..start + n], b"EXAMPLEKEY").next().is_none())
+        .then_some(start)
     })
 }
 
@@ -439,22 +443,33 @@ fn github_token(b: &[u8]) -> Option<usize> {
     classic.into_iter().chain(fine).min()
 }
 
-/// `sk-` plus at least 20 letters, digits, `-` or `_`, holding at least one
-/// letter and one digit. Not after a letter or digit, so `task-` and
-/// `risk-` never start one.
+/// Shortest random-looking segment of an `sk-` key body.
+const SK_SEGMENT_MIN: usize = 16;
+
+/// `sk-` plus at least 20 letters, digits, `-` or `_`, one `-`/`_`-separated
+/// segment of which is at least [`SK_SEGMENT_MIN`] letters and digits mixed.
+/// Not inside an identifier: nothing before `sk-` may be a letter, digit,
+/// `-` or `_`, so `task-`, `risk-` and `my-sk-component-name-2026` never
+/// match.
 fn sk_key(b: &[u8]) -> Option<usize> {
     // A candidate inside a run that already failed sees a suffix of that
     // run, so it fails too: resume after the run. Keeps the scan linear.
     let mut resume = 0;
     occurrences(b, b"sk-").find(|&at| {
-        if at < resume || !starts_word(b, at) {
+        if at < resume || (at > 0 && (is_alnum(b[at - 1]) || matches!(b[at - 1], b'-' | b'_'))) {
             return false;
         }
         let body = at + 3;
         let n = run(b, body, |c| is_alnum(c) || c == b'-' || c == b'_');
         resume = body + n;
-        let s = &b[body..body + n];
-        n >= 20 && s.iter().any(u8::is_ascii_digit) && s.iter().any(u8::is_ascii_alphabetic)
+        n >= 20
+            && b[body..body + n]
+                .split(|c| matches!(c, b'-' | b'_'))
+                .any(|seg| {
+                    seg.len() >= SK_SEGMENT_MIN
+                        && seg.iter().any(u8::is_ascii_digit)
+                        && seg.iter().any(u8::is_ascii_alphabetic)
+                })
     })
 }
 
@@ -474,19 +489,42 @@ fn slack_token(b: &[u8]) -> Option<usize> {
     token.into_iter().chain(hook).min()
 }
 
-/// `-----BEGIN [WORDS ]PRIVATE KEY-----` followed by at least 40 base64
-/// characters (whitespace between them allowed).
+/// A PEM `-----BEGIN [WORDS ]PRIVATE KEY-----` header, or PGP armor
+/// `-----BEGIN PGP PRIVATE KEY BLOCK-----`, followed by at least 40 base64
+/// characters. Armor header lines (`Version: …`) and blank lines before the
+/// body are skipped.
 fn private_key(b: &[u8]) -> Option<usize> {
     occurrences(b, b"-----BEGIN ").find(|&at| {
         // The header is one short line: look at most 80 bytes ahead.
         let rest = &b[at + 11..(at + 11 + 80).min(b.len())];
         let line_end = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
         let header = &rest[..line_end];
-        let Some(p) = occurrences(header, b"PRIVATE KEY-----").next() else {
+        let Some(p) = occurrences(header, b"PRIVATE KEY").next() else {
             return false;
         };
-        let body = at + 11 + p + b"PRIVATE KEY-----".len();
-        let base64 = b[body..]
+        let tail = &header[p + b"PRIVATE KEY".len()..];
+        let Some(close) = occurrences(tail, b"-----").next() else {
+            return false;
+        };
+        if !tail[..close]
+            .iter()
+            .all(|c| c.is_ascii_uppercase() || *c == b' ')
+        {
+            return false;
+        }
+        let mut body = at + 11 + line_end;
+        // At most a few armor headers, each a short `Name: value` line.
+        for _ in 0..8 {
+            let rest = &b[body.min(b.len())..(body + 200).min(b.len())];
+            let line = rest.split(|&c| c == b'\n').next().unwrap_or(&[]);
+            let trimmed = line.trim_ascii();
+            if trimmed.is_empty() && body < b.len() || trimmed.contains(&b':') {
+                body += line.len() + 1;
+            } else {
+                break;
+            }
+        }
+        let base64 = b[body.min(b.len())..]
             .iter()
             .take(400)
             .filter(|c| !c.is_ascii_whitespace())

@@ -339,3 +339,67 @@ fn head_commit_reads_a_real_repository() {
     assert_eq!(w.len(), 1);
     assert!(w[0].message.contains(&hash), "{}", w[0].message);
 }
+
+#[test]
+fn non_ascii_css_never_panics() {
+    for html in [
+        r#"<p style="font-family: 微软雅黑">x</p>"#,
+        "<style>.x { font-family: 微软雅黑, sans-serif; content: é }</style>",
+        "<style>.x { color: 红; background: url(图.png) }</style>",
+        r#"<p style="color:😀#fff;url(é">x</p>"#,
+    ] {
+        assert!(
+            run(html, &PublishContext::without_workspace()).is_ok(),
+            "{html}"
+        );
+    }
+    assert_eq!(
+        codes("<style>.x { font-family: 微软雅黑; color: red }</style>"),
+        vec![WarningCode::StrayStyle]
+    );
+}
+
+/// Every check over inputs built to break byte-index slicing and
+/// unterminated constructs: none may panic.
+#[test]
+fn nasty_inputs_never_panic() {
+    let multi = ["é", "微", "😀", "\u{feff}", "\u{85}", "\0"];
+    let pieces = [
+        "<",
+        "<!--",
+        "<style>",
+        "</style>",
+        "<cd-callout kind=\"",
+        "<cd-chart data='",
+        "<script type=\"application/json\" id=\"",
+        "url(",
+        "#ff",
+        "-----BEGIN ",
+        "sk-",
+        "e\u{301}",
+        "&#",
+        "style=\"color:",
+    ];
+    let mut inputs: Vec<String> = Vec::new();
+    for p in pieces {
+        for m in multi {
+            inputs.push(format!("{p}{m}"));
+            inputs.push(format!("{m}{p}"));
+            inputs.push(format!("{p}{m}{p}{m}"));
+            inputs.push(format!("<p style=\"{p}{m}\">{m}{p}"));
+            inputs.push(format!("<style>a{{{p}{m}:{m}{p}}}</style>"));
+        }
+    }
+    inputs.push(format!("<p title=\"{}\">x</p>", "微".repeat(200_000)));
+    inputs.push(format!("<cd-callout kind=\"note\">{}", "😀".repeat(50_000)));
+    inputs.push("<".repeat(10_000));
+    inputs.push("\0".repeat(1000));
+    for html in &inputs {
+        let r = std::panic::catch_unwind(|| run(html, &PublishContext::without_workspace()));
+        assert!(
+            r.is_ok(),
+            "panicked on {:?}",
+            html.chars().take(60).collect::<String>()
+        );
+    }
+}

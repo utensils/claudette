@@ -262,6 +262,26 @@
         ]
       },
       "field": "highlight[1]"
+    },
+    {
+      "json": {
+        "path": "/abs/src/main.rs",
+        "lines": [
+          1,
+          2
+        ]
+      },
+      "field": "path"
+    },
+    {
+      "json": {
+        "path": "~/src/main.rs",
+        "lines": [
+          1,
+          2
+        ]
+      },
+      "field": "path"
     }
   ]
 }

@@ -506,8 +506,10 @@ fn colour_check(d: &Declaration, at: usize, hex: &mut Vec<usize>, stray: &mut Ve
     }
 }
 
-/// A CSS value with quoted strings and `url(…)` arguments blanked out.
-fn plain_value(value: &str) -> String {
+/// A CSS value's bytes, ASCII lower-cased, with quoted strings and `url(…)`
+/// arguments blanked out. Works on bytes only: a value may hold any UTF-8,
+/// and every delimiter looked for is ASCII.
+fn plain_value(value: &str) -> Vec<u8> {
     let lower = value.to_ascii_lowercase();
     let b = lower.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -523,7 +525,7 @@ fn plain_value(value: &str) -> String {
             i = end + 1;
             continue;
         }
-        if lower[i..].starts_with("url(") && (i == 0 || !is_ident(b[i - 1])) {
+        if b[i..].starts_with(b"url(") && (i == 0 || !is_ident(b[i - 1])) {
             let end = b[i..]
                 .iter()
                 .position(|&x| x == b')')
@@ -535,7 +537,7 @@ fn plain_value(value: &str) -> String {
         out.push(c);
         i += 1;
     }
-    String::from_utf8(out).unwrap_or_default()
+    out
 }
 
 fn is_ident(c: u8) -> bool {
@@ -543,8 +545,7 @@ fn is_ident(c: u8) -> bool {
 }
 
 /// `#` plus 3, 4, 6 or 8 hex digits, not part of a longer name.
-fn has_hex_colour(value: &str) -> bool {
-    let b = value.as_bytes();
+fn has_hex_colour(b: &[u8]) -> bool {
     b.iter().enumerate().any(|(i, &c)| {
         if c != b'#' {
             return false;
@@ -563,8 +564,7 @@ const COLOUR_FUNCTIONS: &[&str] = &[
 ];
 
 /// A named colour or a colour function in a value (already lower-cased).
-fn has_stray_colour(value: &str) -> bool {
-    let b = value.as_bytes();
+fn has_stray_colour(b: &[u8]) -> bool {
     let mut i = 0;
     while i < b.len() {
         if !is_ident(b[i]) {
@@ -575,16 +575,19 @@ fn has_stray_colour(value: &str) -> bool {
         while i < b.len() && is_ident(b[i]) {
             i += 1;
         }
-        let word = &value[start..i];
+        let word = &b[start..i];
         let after_hash = start > 0 && b[start - 1] == b'#';
         if after_hash {
             continue;
         }
         if b.get(i) == Some(&b'(') {
-            if COLOUR_FUNCTIONS.contains(&word) {
+            if COLOUR_FUNCTIONS.iter().any(|f| f.as_bytes() == word) {
                 return true;
             }
-        } else if NAMED_COLOURS.binary_search(&word).is_ok() {
+        } else if NAMED_COLOURS
+            .binary_search_by(|n| n.as_bytes().cmp(word))
+            .is_ok()
+        {
             return true;
         }
     }

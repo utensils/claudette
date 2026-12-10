@@ -305,7 +305,7 @@ fn resolve(p: Pending, scripts: &HashMap<String, &str>, lines: &Lines) -> Block 
     };
     let (source, json): (Option<JsonSource>, Result<Value, BlockFault>) =
         if let Some(src) = attr("src") {
-            match src.trim().strip_prefix('#') {
+            match js_trim(src).strip_prefix('#') {
                 Some(id) if !id.is_empty() => (
                     Some(JsonSource::Script { id: id.to_string() }),
                     match scripts.get(id) {
@@ -335,7 +335,7 @@ fn resolve(p: Pending, scripts: &HashMap<String, &str>, lines: &Lines) -> Block 
             if let Some(by) = attr("by") {
                 o.insert("by".into(), Value::String(by.to_string()));
             }
-            let text = p.text.as_deref().unwrap_or("").trim();
+            let text = js_trim(p.text.as_deref().unwrap_or(""));
             o.insert("text".into(), Value::String(text.to_string()));
             (Some(JsonSource::Attributes), Ok(Value::Object(o)))
         } else {
@@ -429,7 +429,7 @@ fn describe(v: Option<&Value>) -> &'static str {
         Some(Value::Null) => "null",
         Some(Value::Array(_)) => "a list",
         Some(Value::Object(_)) => "an object",
-        Some(Value::String(s)) if s.trim().is_empty() => "blank",
+        Some(Value::String(s)) if js_trim(s).is_empty() => "blank",
         Some(Value::String(_)) => "text",
         Some(Value::Number(_)) => "a number",
         Some(Value::Bool(_)) => "true or false",
@@ -485,7 +485,7 @@ fn utf16_len(s: &str) -> usize {
 /// Non-blank text.
 fn text<'a>(v: Option<&'a Value>, path: &str) -> R<&'a str> {
     match v {
-        Some(Value::String(s)) if !s.trim().is_empty() => Ok(s),
+        Some(Value::String(s)) if !js_trim(s).is_empty() => Ok(s),
         _ => fail(path, v, "text"),
     }
 }
@@ -520,12 +520,68 @@ fn label(v: Option<&Value>, path: &str) -> R<String> {
 }
 
 /// `String(n)` in JS for the numbers a block holds.
-fn js_number(n: f64) -> String {
-    if n.fract() == 0.0 && n.abs() < 1e21 {
-        format!("{}", n as i64)
-    } else {
-        format!("{n}")
+/// JS `String(n)` for a finite number (ECMA-262 Number::toString): the
+/// shortest round-trip digits, in plain notation for exponents from -6 to
+/// 20 and in `1.5e-7` form outside them. `-0` prints as `0`.
+pub(crate) fn js_number(n: f64) -> String {
+    if n == 0.0 {
+        return "0".into();
     }
+    if !n.is_finite() {
+        return if n.is_nan() {
+            "NaN".into()
+        } else if n > 0.0 {
+            "Infinity".into()
+        } else {
+            "-Infinity".into()
+        };
+    }
+    let sign = if n < 0.0 { "-" } else { "" };
+    // Rust's `{:e}` is the shortest round-trip form: `d.ddde±x`.
+    let sci = format!("{:e}", n.abs());
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let k = digits.len() as i32;
+    // The value is 0.digits × 10^point.
+    let point = exp.parse::<i32>().unwrap_or(0) + 1;
+    let body = if k <= point && point <= 21 {
+        format!("{digits}{}", "0".repeat((point - k) as usize))
+    } else if 0 < point && point <= 21 {
+        format!(
+            "{}.{}",
+            &digits[..point as usize],
+            &digits[point as usize..]
+        )
+    } else if -6 < point && point <= 0 {
+        format!("0.{}{digits}", "0".repeat((-point) as usize))
+    } else {
+        let e = point - 1;
+        let e = if e >= 0 {
+            format!("+{e}")
+        } else {
+            e.to_string()
+        };
+        if k == 1 {
+            format!("{digits}e{e}")
+        } else {
+            format!("{}.{}e{e}", &digits[..1], &digits[1..])
+        }
+    };
+    format!("{sign}{body}")
+}
+
+/// `Number.MAX_SAFE_INTEGER`.
+const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+
+/// Whitespace as JS `String.prototype.trim` sees it: Rust's set without
+/// U+0085, plus U+FEFF.
+fn js_space(c: char) -> bool {
+    c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
+}
+
+/// JS `s.trim()`.
+pub(crate) fn js_trim(s: &str) -> &str {
+    s.trim_matches(js_space)
 }
 
 fn num(v: Option<&Value>, path: &str) -> R<f64> {
@@ -538,7 +594,8 @@ fn num(v: Option<&Value>, path: &str) -> R<f64> {
 /// A whole number, `1.0` included (JS `Number.isInteger`).
 fn int(v: Option<&Value>, path: &str, expected: &str) -> R<i64> {
     match v.and_then(Value::as_f64) {
-        Some(n) if n.is_finite() && n.fract() == 0.0 && n.abs() < 9e15 => Ok(n as i64),
+        // `Number.isInteger`, within the safe range as the TS `int` caps it.
+        Some(n) if n.is_finite() && n.fract() == 0.0 && n.abs() <= MAX_SAFE_INTEGER => Ok(n as i64),
         _ => fail(path, v, expected),
     }
 }
@@ -595,7 +652,7 @@ fn texts(v: Option<&Value>, path: &str, min: usize, max: usize) -> R<usize> {
 
 /// Whether `s` reads as a URL: `scheme://`, `data:`, `file:` or `mailto:`.
 pub fn looks_like_url(s: &str) -> bool {
-    let t = s.trim();
+    let t = js_trim(s);
     let lower = t.to_ascii_lowercase();
     if ["data:", "file:", "mailto:"]
         .iter()
@@ -617,7 +674,7 @@ pub fn looks_like_url(s: &str) -> bool {
 
 /// Why a workspace path is refused (`sourcePath.ts`), or `None`.
 pub fn path_problem(path: &str) -> Option<&'static str> {
-    let t = path.trim();
+    let t = js_trim(path);
     if t.is_empty() {
         return Some("is empty");
     }
@@ -644,7 +701,7 @@ pub fn path_problem(path: &str) -> Option<&'static str> {
 /// A workspace-relative path.
 fn path(v: Option<&Value>, at: &str) -> R<String> {
     let s = match v {
-        Some(Value::String(s)) => s.trim(),
+        Some(Value::String(s)) => js_trim(s),
         _ => return fail(at, v, "a path inside the workspace"),
     };
     if let Some(problem) = path_problem(s) {
@@ -1091,10 +1148,11 @@ fn table(v: &Value) -> R<()> {
         }
         opt_one_of(get(s, "dir"), "sort.dir", &["asc", "desc"])?;
     }
-    if get(o, "limit").is_some() {
-        let n = int(get(o, "limit"), "limit", "a whole number above 0")?;
-        if n < 1 {
-            return fail("limit", get(o, "limit"), "a whole number above 0");
+    if let Some(limit) = get(o, "limit") {
+        // `Number.isInteger(limit) && limit >= 1`, uncapped as in parse.ts.
+        let n = num(Some(limit), "limit")?;
+        if n.fract() != 0.0 || n < 1.0 {
+            return fail("limit", Some(limit), "a whole number above 0");
         }
     }
     opt_text(get(o, "caption"), "caption")?;
