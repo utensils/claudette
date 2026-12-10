@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use super::csp;
 use super::error::DocumentError;
-use super::html::{Token, head_insert_offset, tokenize_at};
+use super::html::{Tag, Token, head_insert_offset, tokenize_at};
 use super::scan::{KIT_BLOCKS_URL, KIT_BLOCKS_URL_WINDOWS};
 use super::settings;
 use super::store::DocumentStore;
@@ -47,10 +47,19 @@ pub fn with_meta_csp<S: AsRef<str>>(html: &str, cdn_hosts: &[S]) -> String {
     out
 }
 
-/// Whether a `<script src>` value names the block kit (either URL shape).
-fn is_kit_src(src: &str) -> bool {
-    let src = src.trim();
-    src.eq_ignore_ascii_case(KIT_BLOCKS_URL) || src.eq_ignore_ascii_case(KIT_BLOCKS_URL_WINDOWS)
+/// Whether a `<script>` start tag loads the block kit the way the app does:
+/// a classic script (no `type="module"`) whose `src` is exactly one of the
+/// two kit URLs. Exact, like the app's CSP source and `is_kit_url`, so a
+/// tag that does not load in the app is not quietly fixed on export either
+/// (the save-time scan warns about the module form).
+fn is_kit_script(tag: &Tag) -> bool {
+    let module = tag
+        .attr("type")
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("module"));
+    let src = tag
+        .attr("src")
+        .map(|s| s.trim_matches(|c: char| c.is_ascii_whitespace()));
+    !module && matches!(src, Some(s) if s == KIT_BLOCKS_URL || s == KIT_BLOCKS_URL_WINDOWS)
 }
 
 /// `kit` made safe inside a `<script>` element: a `</script` would end it
@@ -84,7 +93,7 @@ pub fn inline_kit(html: &str, kit: &str) -> String {
     let mut open: Option<usize> = None;
     tokenize_at(html, |token, at| match token {
         Token::Start(tag) if tag.name == "script" => {
-            open = tag.attr("src").filter(|s| is_kit_src(s)).map(|_| at);
+            open = is_kit_script(&tag).then_some(at);
         }
         Token::End(name) if name == "script" => {
             if let Some(start) = open.take() {
@@ -449,12 +458,28 @@ mod tests {
 
     #[test]
     fn inline_kit_replaces_the_first_kit_script_and_drops_the_rest() {
-        let html = r#"<head><script src="claudette-doc://kit/blocks.js"></script></head><body><cd-callout kind="ask">x</cd-callout><SCRIPT type="module" src=" HTTP://claudette-doc.localhost/kit/blocks.js "></SCRIPT><script src="https://unpkg.com/a.js"></script></body>"#;
+        let html = r#"<head><script src="claudette-doc://kit/blocks.js"></script></head><body><cd-callout kind="ask">x</cd-callout><SCRIPT src=" http://claudette-doc.localhost/kit/blocks.js "></SCRIPT><script src="https://unpkg.com/a.js"></script></body>"#;
         let out = inline_kit(html, "KIT();");
         assert_eq!(
             out,
             r#"<head><script data-claudette-kit>KIT();</script></head><body><cd-callout kind="ask">x</cd-callout><script src="https://unpkg.com/a.js"></script></body>"#
         );
+    }
+
+    #[test]
+    fn inline_kit_matches_only_what_loads_in_the_app() {
+        // The app's CSP source and handler match the URL exactly and the
+        // module form never loads there, so export leaves these alone too.
+        for html in [
+            r#"<script type="module" src="claudette-doc://kit/blocks.js"></script>"#,
+            r#"<script type=" Module " src="http://claudette-doc.localhost/kit/blocks.js"></script>"#,
+            r#"<script src="CLAUDETTE-DOC://kit/blocks.js"></script>"#,
+            r#"<script src="claudette-doc://KIT/blocks.js"></script>"#,
+            r#"<script src="HTTP://claudette-doc.localhost/kit/blocks.js"></script>"#,
+            r#"<script src="claudette-doc://kit/blocks.js?v=1"></script>"#,
+        ] {
+            assert_eq!(inline_kit(html, "KIT();"), html, "{html}");
+        }
     }
 
     #[test]

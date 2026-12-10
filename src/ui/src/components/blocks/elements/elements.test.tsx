@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
-import { beforeAll, describe, expect, it } from "vitest";
+import { createRoot } from "react-dom/client";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BLOCK_TAGS, defineBlockElements, parseDocumentBlock, readBlockSource } from "./defineBlockElements";
 import { createDocumentBlockHost } from "./documentHost";
 import { asResources, readInjectedResources, RESOURCES_ATTR } from "./documentResources";
@@ -130,6 +131,37 @@ describe("cd-* elements", () => {
     await settle();
     expect(shadow(el).querySelector('[role="alert"]')).toBeNull();
     expect(shadow(el).textContent).toContain("120 ms");
+  });
+
+  it("redraws when its JSON script is edited after the first draw", async () => {
+    const host = await place(
+      `<cd-status src="#s2"></cd-status>
+       <script type="application/json" id="s2">[{"name":"build","state":"done"}]</script>`,
+    );
+    const el = host.querySelector("cd-status")!;
+    expect(shadow(el).textContent).toContain("build");
+    await act(async () => {
+      host.querySelector("#s2")!.textContent = '[{"name":"deploy","state":"done"}]';
+    });
+    await settle();
+    expect(shadow(el).textContent).toContain("deploy");
+    expect(shadow(el).textContent).not.toContain("build");
+  });
+
+  it("does not redraw a block waiting on a missing id for unrelated page changes", async () => {
+    const host = await place('<cd-chart src="#never"></cd-chart>');
+    expect(shadow(host.querySelector("cd-chart")).querySelector('[role="alert"]')?.textContent).toContain('id="never"');
+    const proto = Object.getPrototypeOf(createRoot(document.createElement("div"))) as { render: () => void };
+    const render = vi.spyOn(proto, "render");
+    try {
+      await act(async () => {
+        for (let i = 0; i < 5; i++) host.appendChild(document.createElement("p")).id = `other-${i}`;
+      });
+      await settle();
+      expect(render).not.toHaveBeenCalled();
+    } finally {
+      render.mockRestore();
+    }
   });
 
   it("draws tags added after load", async () => {

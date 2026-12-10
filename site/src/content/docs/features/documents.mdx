@@ -195,7 +195,8 @@ When a version is saved, Claudette scans it and returns a list of warnings to th
 - a script, stylesheet, font or image loaded over `http://`, which never loads;
 - a resource loaded from a relative address;
 - a `data:` or `blob:` address used for a script or stylesheet;
-- an absolute-address `import` inside an inline module script.
+- an absolute-address `import` inside an inline module script;
+- Claudette's block kit loaded as a module (`type="module"` or `import`), which never loads.
 
 A blocked-host warning means the document tried to load from a host that is not on the list, so that part of the page will be missing or unstyled. The card names the host. Choose **Allow host** to add it to the allowlist for every document (a dialog confirms first), then reopen the document. The agent also sees the warning and normally fixes the page.
 

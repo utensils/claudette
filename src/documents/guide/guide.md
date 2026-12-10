@@ -52,7 +52,8 @@ Every save returns a `warnings` list (possibly empty). A warning means something
 - a resource the document loads (script, stylesheet, font, image) from an `http://` URL (only `https://` loads);
 - a resource loaded from a relative URL (documents are self-contained);
 - a `data:` or `blob:` URL used for a script or stylesheet;
-- an absolute-URL `import` inside an inline module script.
+- an absolute-URL `import` inside an inline module script;
+- the block kit loaded as a module (`type="module"` or `import`).
 
 The document is saved anyway; the warning tells you what the reader will miss. Ordinary `<a href>` links are not loaded resources, so they raise no warning. Give them `target="_blank"`. The app asks the reader to confirm the destination before opening any link, so make link text honest about where it goes.
 

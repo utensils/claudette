@@ -20,7 +20,7 @@
  * the document is still parsing, a block whose data is not there yet draws
  * its "drawing" placeholder rather than an error; once parsing is done a
  * missing source is an error drawn in place, and a JSON script that turns
- * up later still fills it.
+ * up later still fills it. Editing the JSON script redraws the block.
  */
 import { createRoot, type Root } from "react-dom/client";
 import { BlockView } from "../BlockView";
@@ -130,6 +130,12 @@ function whenParsed(doc: Document): Promise<void> {
 
 const isParsed = (doc: Document) => doc.readyState !== "loading";
 
+/** The id an element's `src="#id"` names, or `null`. */
+function srcId(el: Element): string | null {
+  const src = el.getAttribute("src")?.trim() ?? "";
+  return el.getAttribute("data") === null && src.startsWith("#") && src.length > 1 ? src.slice(1) : null;
+}
+
 /** Define the eleven elements on `registry`. Already-defined tags are left
  *  alone, so loading the kit twice is harmless. */
 export function defineBlockElements(registry: CustomElementRegistry, options: BlockElementOptions): void {
@@ -138,7 +144,7 @@ export function defineBlockElements(registry: CustomElementRegistry, options: Bl
   const sheets = new WeakMap<Document, CSSStyleSheet>();
   const resourcesByDoc = new WeakMap<Document, Promise<DocumentBlockResources | null>>();
   const hosts = new WeakMap<Document, BlockHost>();
-  /** Elements still waiting for data, per document. */
+  /** Elements whose `src="#id"` names nothing yet. */
   const waiting = new Set<BlockElement>();
   let watcher: MutationObserver | null = null;
 
@@ -183,18 +189,21 @@ export function defineBlockElements(registry: CustomElementRegistry, options: Bl
     root.appendChild(style);
   };
 
-  /** Re-render waiting elements when nodes arrive (a JSON script added
-   *  after parsing); stop watching once none wait. */
+  /** Redraw a waiting element once the id it names exists (a JSON script
+   *  added later), not on every page mutation; stop once none wait. */
   const watch = (doc: Document) => {
     if (watcher || waiting.size === 0) return;
     watcher = new MutationObserver(() => {
-      for (const el of [...waiting]) el.update();
+      for (const el of [...waiting]) {
+        const id = srcId(el);
+        if (id === null || doc.getElementById(id)) el.update();
+      }
       if (waiting.size === 0) {
         watcher?.disconnect();
         watcher = null;
       }
     });
-    watcher.observe(doc, { childList: true, subtree: true, characterData: true });
+    watcher.observe(doc, { childList: true, subtree: true });
   };
 
   class BlockElement extends HTMLElement {
@@ -203,6 +212,8 @@ export function defineBlockElements(registry: CustomElementRegistry, options: Bl
     private root: Root | null = null;
     private mount: HTMLDivElement | null = null;
     private own: MutationObserver | null = null;
+    /** Watches the JSON script `src` resolved to, so edits redraw. */
+    private source: { target: Element; observer: MutationObserver } | null = null;
 
     get kind(): RichBlockKind {
       return (this.constructor as typeof BlockElement).kind;
@@ -229,6 +240,7 @@ export function defineBlockElements(registry: CustomElementRegistry, options: Bl
     disconnectedCallback() {
       this.own?.disconnect();
       this.own = null;
+      this.follow(null);
       waiting.delete(this);
       // A move (disconnect then connect in one task) keeps its root.
       queueMicrotask(() => {
@@ -245,12 +257,26 @@ export function defineBlockElements(registry: CustomElementRegistry, options: Bl
       if (this.root) this.update();
     }
 
+    /** Observe `target` (the resolved JSON script), or nothing. */
+    private follow(target: Element | null) {
+      if (this.source?.target === target) return;
+      this.source?.observer.disconnect();
+      this.source = null;
+      if (!target) return;
+      const observer = new MutationObserver(() => this.update());
+      observer.observe(target, { childList: true, characterData: true, subtree: true });
+      this.source = { target, observer };
+    }
+
     update() {
       if (!this.root || !this.isConnected) return;
       const doc = this.ownerDocument;
       const kind = this.kind;
       const source = readBlockSource(this, kind, isParsed(doc), t);
-      if (source.state === "pending" || (source.state === "error" && !source.text)) {
+      const id = srcId(this);
+      const target = id === null ? null : doc.getElementById(id);
+      this.follow(target);
+      if (id !== null && !target) {
         waiting.add(this);
         watch(doc);
       } else {

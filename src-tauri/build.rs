@@ -56,11 +56,14 @@ const KIT_TAGS: [&str; 11] = [
 /// must never set it; a binary built with it serves no kit.
 fn embed_block_kit() {
     println!("cargo:rustc-check-cfg=cfg(kit_embedded)");
-    println!("cargo:rerun-if-changed={KIT_PATH}");
-    println!("cargo:rerun-if-env-changed={SKIP_KIT_ENV}");
+    // Debug builds track nothing here: a missing kit counts as changed and
+    // would rerun this script (and swiftc) on every build, and `make dev`
+    // rebuilds the kit on each start.
     if std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some() {
         return;
     }
+    println!("cargo:rerun-if-env-changed={SKIP_KIT_ENV}");
+    println!("cargo:rerun-if-changed={KIT_PATH}");
     if std::env::var_os(SKIP_KIT_ENV).is_some_and(|v| v == "1") {
         println!(
             "cargo:warning={SKIP_KIT_ENV}=1: not embedding the documents block kit (deps-only/check builds only)"
