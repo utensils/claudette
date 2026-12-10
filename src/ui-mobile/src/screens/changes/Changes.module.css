@@ -24,7 +24,7 @@
   border-top: 0;
 }
 
-/* Wraps by em, not by a container query (rem in queries ignores the user's text size): at accessibility sizes the counts drop under the name. */
+/* Wraps by em: at accessibility sizes the counts drop under the name instead of squeezing it. */
 .file {
   display: flex;
   flex-wrap: wrap;
@@ -224,4 +224,12 @@
   gap: var(--space-3);
   color: var(--text-primary);
   font-size: var(--type-body-size);
+}
+
+.fieldLabel {
+  margin-block-end: calc(var(--space-1) * -1);
+  color: var(--text-dim);
+  font-size: var(--type-meta-size);
+  font-weight: 500;
+  line-height: var(--type-meta-lh);
 }

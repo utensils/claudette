@@ -21,7 +21,6 @@ import { screenPhase, useHostData } from "../../shell/useHostData";
 import type { ActiveConnection, InitialData } from "../../types";
 import { baseBranch, buildRows, groupByRepository, pickSession, segmentOf, type Segment, type WorkspaceRowData } from "./model";
 import { WorkspaceRow, type RowAction } from "./WorkspaceRow";
-import segmented from "../../shell/Segmented.module.css";
 import styles from "./Workspaces.module.css";
 
 export interface ChatTarget {
@@ -213,7 +212,7 @@ export function WorkspacesScreen({ machine, onPairAgain, onOpenChat, onOpenChang
             <PillButton label={t("new_task")} variant="primary" icon="add" onPress={onNewTask} disabled={!connected} />
           </PillRow>
         ) : null}
-        <SegmentedControl className={segmented.fix}
+        <SegmentedControl
           label={t("filter")}
           value={segment}
           onChange={setChosen}

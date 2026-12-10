@@ -1,8 +1,0 @@
-/* SegmentedControl stacks its segments at accessibility text sizes with
-   `flex: 1 1 0`, which in a column collapses each segment to its minimum height
-   so large labels overlap. A column wants each segment as tall as its text. */
-@container (max-width: 12rem) {
-  .fix [role="radio"] {
-    flex: 0 0 auto;
-  }
-}

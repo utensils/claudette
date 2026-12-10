@@ -19,7 +19,6 @@ import { PhaseNotice } from "../../shell/PhaseNotice";
 import { useNow } from "../../shell/time";
 import { screenPhase, useHostData, type HostData } from "../../shell/useHostData";
 import type { ActiveConnection } from "../../types";
-import segmented from "../../shell/Segmented.module.css";
 import styles from "./Usage.module.css";
 
 export interface UsageScreenProps {
@@ -91,7 +90,7 @@ export function UsageScreen({ machine, onPairAgain }: UsageScreenProps) {
             <span>{summary.error}</span>
           </div>
         ) : null}
-        <SegmentedControl className={segmented.fix} label={t("range")} value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: t(`range_${r}`) }))} />
+        <SegmentedControl label={t("range")} value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: t(`range_${r}`) }))} />
         {range === "today" ? <p className={styles.note}>{t("today_note", { name: machine.name })}</p> : null}
         <Kpis data={data} />
         {byModelOn ? <ByModel data={data} range={range} /> : null}

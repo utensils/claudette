@@ -31,7 +31,6 @@ import { hunkRange, quoteHunk, splitPath, statusKey } from "./format";
 import { HunkView } from "./HunkView";
 import { PullRequestSheet, type PullRequestDraft } from "./PullRequestSheet";
 import { alreadyStored, failed, freshIdState, settled, takeId } from "../../shell/messageId";
-import segmented from "../../shell/Segmented.module.css";
 import styles from "./Changes.module.css";
 
 export interface ChangesScreenProps {
@@ -193,7 +192,7 @@ export function ChangesScreen({ machine, target, onBack, onPairAgain, onOpenChat
             </PillRow>
           </Card>
         ) : null}
-        {tabs.length > 1 ? <SegmentedControl className={segmented.fix} label={t("tabs_label")} value={activeTab} onChange={setTab} options={tabs} /> : null}
+        {tabs.length > 1 ? <SegmentedControl label={t("tabs_label")} value={activeTab} onChange={setTab} options={tabs} /> : null}
         {activeTab === "files" ? (
           <FilesTab
             files={files.data}

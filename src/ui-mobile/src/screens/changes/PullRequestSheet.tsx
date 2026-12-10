@@ -35,8 +35,11 @@ export function PullRequestSheet({ open, draft, onDraft, busy, failure, onClose,
     <BottomSheet open={open} onClose={close} label={t("pr_sheet")}>
       <h2 className={styles.sheetTitle}>{t("pr_title")}</h2>
       <div className={styles.form}>
+        <span className={styles.fieldLabel} aria-hidden="true">{t("pr_field_title")}</span>
         <TextInputRow label={t("pr_field_title")} value={draft.title} onChange={(title) => set({ title })} disabled={busy} />
+        <span className={styles.fieldLabel} aria-hidden="true">{t("pr_field_body")}</span>
         <TextArea label={t("pr_field_body")} value={draft.body} onChange={(body) => set({ body })} placeholder={t("pr_body_placeholder")} disabled={busy} />
+        <span className={styles.fieldLabel} aria-hidden="true">{t("pr_field_base")}</span>
         <TextInputRow
           label={t("pr_field_base")}
           value={draft.base}
