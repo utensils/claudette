@@ -22,6 +22,9 @@ fn main() {
 /// Where `bun run build:kit` writes the documents' block kit.
 const KIT_PATH: &str = "../src/ui/dist-kit/blocks.js";
 
+/// Release-profile opt-out from embedding the kit; see [`embed_block_kit`].
+const SKIP_KIT_ENV: &str = "CLAUDETTE_SKIP_BLOCK_KIT";
+
 /// The eleven custom elements the kit must define (rich blocks spec).
 const KIT_TAGS: [&str; 11] = [
     "cd-callout",
@@ -46,10 +49,22 @@ const KIT_TAGS: [&str; 11] = [
 /// Debug builds (`make dev`, `cargo check`, `cargo test`, CI's Rust jobs)
 /// embed nothing and need no frontend build: they read the file at request
 /// time, so a rebuilt kit shows on the next document load.
+///
+/// [`SKIP_KIT_ENV`] is the one opt-out for release-profile builds that never
+/// ship a binary: the Nix flake's deps-only and clippy derivations, which
+/// have no frontend. The packaged app (`nix build`, `cargo tauri build`)
+/// must never set it; a binary built with it serves no kit.
 fn embed_block_kit() {
     println!("cargo:rustc-check-cfg=cfg(kit_embedded)");
     println!("cargo:rerun-if-changed={KIT_PATH}");
+    println!("cargo:rerun-if-env-changed={SKIP_KIT_ENV}");
     if std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some() {
+        return;
+    }
+    if std::env::var_os(SKIP_KIT_ENV).is_some_and(|v| v == "1") {
+        println!(
+            "cargo:warning={SKIP_KIT_ENV}=1: not embedding the documents block kit (deps-only/check builds only)"
+        );
         return;
     }
     let manifest_dir = PathBuf::from(

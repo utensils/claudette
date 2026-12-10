@@ -169,6 +169,7 @@ A document can draw the same rich blocks as the chat, as custom elements: `cd-ca
 <script type="application/json" id="deploys">{"type":"bar","x":["W1","W2"],"series":[{"name":"Deploys","values":[4,9]}]}</script>
 ```
 
+- Load the kit with a plain `<script src>` as above. A `<script type="module">` kit does not load.
 - A block takes its JSON from a `data` attribute, or from `src="#id"` naming a `<script type="application/json">` anywhere in the page. `cd-callout` also takes `kind`, an optional `by`, and its text.
 - The script tag can go before or after the blocks. A block whose JSON does not validate draws its error, naming the field, where it stands.
 - Blocks follow the document theme in light and dark even if the page never pasted the theme stylesheet. The page's own CSS cannot restyle them, and theirs does not leak onto the page.

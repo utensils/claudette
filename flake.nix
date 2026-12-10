@@ -73,6 +73,9 @@
           };
 
           # Frontend: FOD with network access for bun install + vite build.
+          # Also builds the documents' block kit (`bun run build:kit`) and
+          # ships it as $out/_kit/blocks.js; the `claudette` preBuild moves
+          # it to src/ui/dist-kit/ so it is embedded, not served as an asset.
           # Update the hash when src/ui/bun.lock or package.json change:
           #   nix build .#frontend 2>&1 | grep 'got:' | awk '{print $2}'
           frontend = pkgs.stdenvNoCC.mkDerivation {
@@ -102,6 +105,9 @@
             # Update the relevant branch when src/ui/bun.lock or
             # package.json change:
             #   nix build .#frontend 2>&1 | grep 'got:' | awk '{print $2}'
+            # NOTE: both hashes are stale since the block kit joined this
+            # output (rich blocks #1219) and must be recomputed on darwin
+            # and linux with the command above.
             outputHash =
               if pkgs.stdenv.isDarwin then
                 "sha256-jAvDzhkVASfcc36K4ngTKAWTAus2H7oqaqp1pUXZRFo="
@@ -121,10 +127,13 @@
             ''
             + ''
               bun run build
+              bun run build:kit
             '';
 
             installPhase = ''
               cp -r dist $out
+              mkdir -p $out/_kit
+              cp dist-kit/blocks.js $out/_kit/blocks.js
             '';
           };
 
@@ -255,7 +264,10 @@
             // {
               src = cargoSrc;
 
-              # Tauri build.rs needs a frontend dir to exist
+              # Tauri build.rs needs a frontend dir to exist. No block kit
+              # here: this derivation never ships a binary, so it opts out
+              # of embedding it (see src-tauri/build.rs).
+              CLAUDETTE_SKIP_BLOCK_KIT = "1";
               preBuild = ''
                 mkdir -p src/ui/dist
                 echo '<html></html>' > src/ui/dist/index.html
@@ -270,9 +282,14 @@
               inherit cargoArtifacts;
               cargoExtraArgs = "-p claudette-tauri";
 
+              # The block kit ships in the frontend output under _kit/; move
+              # it where build.rs embeds it from, out of the served assets.
               preBuild = ''
-                mkdir -p src/ui/dist
+                mkdir -p src/ui/dist src/ui/dist-kit
                 cp -r ${frontend}/* src/ui/dist/
+                chmod -R u+w src/ui/dist
+                mv src/ui/dist/_kit/blocks.js src/ui/dist-kit/blocks.js
+                rm -r src/ui/dist/_kit
               '';
 
               # claudette-tauri's pty/usage tests spawn real shells and hit
@@ -335,6 +352,8 @@
                 inherit cargoArtifacts;
                 cargoClippyExtraArgs = "--workspace --all-targets -- -D warnings";
 
+                # Lint only: no frontend, so no block kit (see src-tauri/build.rs).
+                CLAUDETTE_SKIP_BLOCK_KIT = "1";
                 preBuild = ''
                   mkdir -p src/ui/dist
                   echo '<html></html>' > src/ui/dist/index.html
