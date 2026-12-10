@@ -473,11 +473,7 @@ fn neutralize_context_lines(prompt: &str) -> String {
     prompt
         .split('\n')
         .map(|line| {
-            let start = line.trim_start();
-            let marked = start
-                .get(..CONTEXT_MARKER.len())
-                .is_some_and(|head| head.eq_ignore_ascii_case(CONTEXT_MARKER));
-            if marked {
+            if looks_like_context_line(line) {
                 format!("(quoted by the sender) {line}")
             } else {
                 line.to_string()
@@ -485,6 +481,29 @@ fn neutralize_context_lines(prompt: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Whether `line` reads as an author line once what a reader would not
+/// see or tell apart is ignored: leading whitespace, format characters
+/// (zero-width, bidi) anywhere in the marker, and full-width forms such as
+/// `［` and `：`.
+fn looks_like_context_line(line: &str) -> bool {
+    let head: String = line
+        .chars()
+        .filter(|c| !is_format_char(*c))
+        .skip_while(|c| c.is_whitespace())
+        .map(fold_full_width)
+        .take(CONTEXT_MARKER.chars().count())
+        .collect();
+    head.eq_ignore_ascii_case(CONTEXT_MARKER)
+}
+
+/// A full-width ASCII form (U+FF01..U+FF5E) as its ASCII character.
+fn fold_full_width(c: char) -> char {
+    match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+        _ => c,
+    }
 }
 
 #[cfg(test)]

@@ -322,3 +322,55 @@ fn the_local_report_drops_a_chat_from_another_workspace() {
     assert_eq!(shown.participants[0].key, LOCAL_PARTICIPANT);
     assert_eq!(shown.participants[0].chat_session_id, None);
 }
+
+#[test]
+fn reporting_and_leaving_in_a_loop_stays_rate_limited() {
+    let mut board = PresenceBoard::new();
+    let t0 = Instant::now();
+    let mut published = 0;
+    for i in 0..1000u64 {
+        let at = t0 + Duration::from_micros(i * 50);
+        published += board.report("a", None, report("w1"), at).len();
+        published += board.leave("a", at).len();
+    }
+    // 50 ms of churn: the first report publishes, the rest wait for a sweep.
+    assert_eq!(published, 1);
+    let end = t0 + Duration::from_millis(50);
+    assert_eq!(board.expire(end), vec!["w1"]);
+    // The gap still holds right after the sweep...
+    assert!(board.report("a", None, report("w1"), end).is_empty());
+    // ...and once it has passed, a gone participant is forgotten.
+    assert!(board.leave("a", end).is_empty());
+    let later = t0 + MIN_PUBLISH_GAP * 4;
+    board.expire(later);
+    assert!(board.last_publish.is_empty());
+    assert!(board.is_empty());
+}
+
+#[test]
+fn a_guest_looping_update_and_leave_cannot_flood_the_bus() {
+    let db = crate::db::test_support::setup_db_with_workspace();
+    let published = Arc::new(Mutex::new(0usize));
+    let sink = Arc::clone(&published);
+    let hub = PresenceHub::new(move |_| *sink.lock().unwrap() += 1);
+    let caller = guest(Role::Collaborator);
+    let started = Instant::now();
+    for _ in 0..1000 {
+        serve_remote_call(
+            &hub,
+            Some(&db),
+            &caller,
+            "presence.update",
+            &json!({"workspace_id": "w1"}),
+        )
+        .unwrap();
+        serve_remote_call(&hub, Some(&db), &caller, "presence.leave", &json!({})).unwrap();
+    }
+    let elapsed = started.elapsed();
+    let allowed = (elapsed.as_millis() / MIN_PUBLISH_GAP.as_millis()) as usize + 1;
+    let count = *published.lock().unwrap();
+    assert!(
+        count <= allowed,
+        "{count} events in {elapsed:?}, at most {allowed} allowed"
+    );
+}

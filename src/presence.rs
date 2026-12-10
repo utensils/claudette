@@ -263,27 +263,25 @@ impl PresenceBoard {
     }
 
     /// Participant `key` left. Returns the workspace it was in, unless
-    /// that change is held back like a report's.
+    /// that change is held back like a report's. When `key` last caused an
+    /// event is kept: a participant that reports and leaves in a loop stays
+    /// under [`MIN_PUBLISH_GAP`]. [`Self::expire`] forgets it later.
     pub fn leave(&mut self, key: &str, now: Instant) -> Vec<String> {
         let changed = self
             .entries
             .remove(key)
             .map(|e| vec![e.workspace_id])
             .unwrap_or_default();
-        let changed = self.gate(key, changed, now);
-        self.last_publish.remove(key);
-        changed
+        self.gate(key, changed, now)
     }
 
     /// Drop expired reports and stale "typing". Returns the workspaces
     /// whose presence changed.
     pub fn expire(&mut self, now: Instant) -> Vec<String> {
         let mut changed = std::mem::take(&mut self.pending);
-        let mut gone = Vec::new();
-        self.entries.retain(|key, e| {
+        self.entries.retain(|_, e| {
             if e.until <= now {
                 changed.insert(e.workspace_id.clone());
-                gone.push(key.clone());
                 return false;
             }
             if e.typing_until.is_some_and(|t| t <= now) {
@@ -292,9 +290,12 @@ impl PresenceBoard {
             }
             true
         });
-        for key in gone {
-            self.last_publish.remove(&key);
-        }
+        // Forget when a participant last published once it is gone and the
+        // gap has passed; until then it still limits that participant.
+        let entries = &self.entries;
+        self.last_publish.retain(|key, at| {
+            entries.contains_key(key) || now.saturating_duration_since(*at) < MIN_PUBLISH_GAP
+        });
         changed.into_iter().collect()
     }
 }
