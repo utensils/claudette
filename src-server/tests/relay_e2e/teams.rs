@@ -472,6 +472,20 @@ async fn an_invite_with_a_scoped_role_shows_one_workspace_until_removed() {
     assert_eq!(joined.team_id, s.team);
     assert_eq!(joined.inviter_account_id, s.sean);
     s.wait_host_pins_kim().await;
+    // The host shows Kim as a teammate with the role its invite proposed.
+    // Which invite she redeemed is not visible to the host here: the host
+    // user confirms the proposal for her below.
+    let mut host_teams = s.host().teams();
+    wait_watch(
+        &mut host_teams,
+        "Kim with the proposed role, on the host",
+        |t| {
+            t.contacts
+                .iter()
+                .any(|c| c.account_id == s.kim_account && c.proposed_role == Some(Role::Viewer))
+        },
+    )
+    .await;
 
     // Accepted but not confirmed by the host user: no access yet.
     let err = s.kim_connects().await.expect_err("not confirmed yet");
@@ -831,15 +845,21 @@ async fn role_and_scope_changes_reach_a_live_session() {
         .kim_connects()
         .await
         .expect_err("not in the team any more");
+    // (Kim's own client refuses from the relay's `team_list`; the relay's
+    // `not_reachable` refusal is covered by the relay's own tests.)
     assert!(
-        matches!(err, SessionError::Relay(RelayError::Mismatch(_))),
+        matches!(err, SessionError::Relay(RelayError::Mismatch(m))
+            if m == "the device is not shared with a team of this account"),
         "{err:?}"
     );
     println!("[relay-e2e] connect after team removal refused: {err}");
-    // ...but a session already running is the host's to end (D51, §11.5):
-    // the relay leaves running pipes alone, and Kim's grant still stands,
-    // so it keeps serving her under that grant until the host user
-    // removes it, which ends it at once.
+    // ...but a session already running is the host's to end (D51,
+    // PROTOCOL §12.2 "Leaving and removal", §11.5): the relay leaves live
+    // pipes alone, and hosts decide by their own grants. Kim's grant
+    // still stands, so the session keeps serving her until the host user
+    // removes the grant, which ends it at once. This pins current
+    // behaviour: if removing a member from the host's own team is to end
+    // its grant too, the session must close here instead.
     let still = rpc(&kim, "load_initial_data", json!({})).await;
     assert_eq!(
         workspace_ids(&still),
@@ -865,11 +885,12 @@ async fn role_and_scope_changes_reach_a_live_session() {
 }
 
 /// A malicious relay substitutes a key for the host it shows the guest
-/// (§6.7): the relay's database gains an add record for an attacker's key
-/// in Sean's log, signed by the attacker, and lists that key as a device
-/// Sean shares with the team. Kim, who pinned Sean through the team,
-/// refuses Sean's log, so neither the real host nor the substituted
-/// device gets a session, and nothing reaches the host.
+/// (§6.7). First the relay's database lists an attacker's key as a device
+/// Sean shares with the team: Kim's verified copy of Sean's log does not
+/// have it, so she refuses it. Then it also gains an add record for that
+/// key in Sean's log, signed by the attacker: Kim, who pinned Sean through
+/// the team, refuses Sean's log, so neither the real host nor the
+/// substituted device gets a session, and nothing reaches the host.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs a running relay: make relay-e2e"]
 async fn a_host_key_substituted_for_the_guest_is_refused() {
@@ -889,8 +910,7 @@ async fn a_host_key_substituted_for_the_guest_is_refused() {
     let pinned = s.kim.pin(s.sean).unwrap().expect("Kim pinned Sean");
     let pinned_head = pinned.head();
 
-    // The relay's database: a forged add in Sean's log, and the forged key
-    // shown to the team as one of Sean's devices.
+    // An attacker's key, as the relay would show it for Sean.
     let mallory = DeviceIdentity::load_or_create_in(&MemoryStore::new(), "mallory").unwrap();
     let p = mallory.public_identity();
     let host_pin = s.account.desktop.own_pin().unwrap().unwrap();
@@ -910,9 +930,10 @@ async fn a_host_key_substituted_for_the_guest_is_refused() {
         },
     }
     .sign(&mallory);
-    insert_log_entry(&env, s.sean, &forged).await;
-    // The device row `Devices.append` would have written, so the relay
-    // lists the forged key as active.
+    // 1. The relay lists the attacker's key as a device Sean shares with
+    //    the team (the device row `Devices.append` would write, and a
+    //    share), but Sean's log is untouched: Kim's verified log does not
+    //    have the key, so she refuses it.
     psql(
         &env,
         &format!(
@@ -939,6 +960,25 @@ async fn a_host_key_substituted_for_the_guest_is_refused() {
         ),
     )
     .await;
+
+    let err = s
+        .kim_connects_to(p.ed25519_public)
+        .await
+        .expect_err("a key Sean's log does not have is refused");
+    assert!(
+        matches!(
+            err,
+            SessionError::Relay(RelayError::Trust(TrustError::DeviceNotActive { device_id }))
+                if device_id == p.ed25519_public
+        ),
+        "{err:?}"
+    );
+    println!("[relay-e2e] a device the relay alone lists refused to the guest: {err}");
+
+    // 2. The relay also adds the key to Sean's log, signed by the
+    //    attacker. Kim refuses Sean's log, for the real host and for the
+    //    substituted key alike.
+    insert_log_entry(&env, s.sean, &forged).await;
 
     for (what, device) in [
         ("the real host", s.account.host_id()),
@@ -1092,7 +1132,11 @@ async fn a_link_the_inviters_log_contradicts_is_refused_and_remembered() {
         .redeem_invite_link(&genuine)
         .await
         .expect_err("another fingerprint is bound to Sean");
-    assert!(matches!(err, RelayError::Mismatch(_)), "{err:?}");
+    assert!(
+        matches!(err, RelayError::Mismatch(m)
+            if m == "another fingerprint is already bound to this account"),
+        "{err:?}"
+    );
     assert_eq!(
         psql(
             &env,
@@ -1151,10 +1195,7 @@ async fn a_redeem_the_relay_rewrote_quarantines_only_the_links_team() {
         .await
         .expect_err("a rewritten redeem is refused");
     assert!(
-        !matches!(
-            err,
-            RelayError::Trust(TrustError::FingerprintMismatch { .. })
-        ),
+        matches!(err, RelayError::Mismatch(m) if m == "team invite inviter is not the link's"),
         "{err:?}"
     );
     println!("[relay-e2e] rewritten redeem refused: {err}");
