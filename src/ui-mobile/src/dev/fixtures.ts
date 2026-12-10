@@ -39,6 +39,26 @@ export const QUESTIONS = [
   },
 ];
 
+/** A required question, then an optional free-text one (an ACP elicitation field the schema does not require). */
+export const OPTIONAL_QUESTIONS = [
+  { ...QUESTIONS[0] },
+  { question: "Anything else we should know?", header: "Notes", options: [], multiSelect: false, optional: true },
+];
+
+/** A chat's pending question with an optional follow-up, for `?ask=optional` and tests. */
+export function optionalQuestionSnapshot() {
+  return chatSnapshot({
+    pending_controls: [{ tool_use_id: "tool-q", tool_name: "AskUserQuestion", kind: "ask_user_question", input: { questions: OPTIONAL_QUESTIONS } }],
+  });
+}
+
+/** The ACP permission options a host offers for a command: allow once and allow always, reject once. */
+export const ACP_PERMISSION_OPTIONS = [
+  { optionId: "allow-once-id", name: "Allow once", kind: "allow_once" },
+  { optionId: "allow-always-id", name: "Always allow", kind: "allow_always" },
+  { optionId: "reject-once-id", name: "Reject", kind: "reject_once" },
+];
+
 export const INBOX = {
   needs_you: [
     wireQuestion({

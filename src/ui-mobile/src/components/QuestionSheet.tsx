@@ -35,11 +35,34 @@ function answerOf(q: AgentQuestion, pick: Pick): string | null {
 }
 
 /**
+ * What to send for the questions, as the desktop's question card does: an
+ * optional question left empty is sent as an empty string (the host drops it),
+ * so an all-optional prompt left empty sends one empty string per question. A
+ * required question left empty is left out, and if nothing at all was answered
+ * the agent is told the prompt was dismissed, as the old screen did, so it
+ * never waits on nobody.
+ */
+function answersFor(questions: readonly AgentQuestion[], picks: Record<number, Pick>): Record<string, string> {
+  const answers: Record<string, string> = {};
+  let answered = false;
+  questions.forEach((question, i) => {
+    const a = answerOf(question, picks[i] ?? EMPTY);
+    if (a !== null) {
+      answers[question.question] = a;
+      answered = true;
+    } else if (question.optional) {
+      answers[question.question] = "";
+    }
+  });
+  const allOptional = questions.length > 0 && questions.every((question) => question.optional);
+  return answered || allOptional ? answers : DISMISSED_ANSWERS;
+}
+
+/**
  * An agent's questions, one at a time, as a sheet: each option with its
- * description, "Something else" for free text, Skip and Next. Skipped
- * questions are left out of the answer; if every question is skipped the
- * agent is told the prompt was dismissed, as the old screen did, so it never
- * waits on nobody. Dismissing the sheet itself sends nothing.
+ * description, "Something else" for free text, Skip and Next. An optional
+ * question says so and can be passed with nothing chosen. Dismissing the sheet
+ * itself sends nothing.
  */
 export function QuestionSheet({ open, questions, onSubmit, onClose }: QuestionSheetProps) {
   const { t } = useTranslation("question");
@@ -70,14 +93,9 @@ export function QuestionSheet({ open, questions, onSubmit, onClose }: QuestionSh
     });
 
   const finish = async (all: Record<number, Pick>) => {
-    const answers: Record<string, string> = {};
-    questions.forEach((question, i) => {
-      const a = answerOf(question, all[i] ?? EMPTY);
-      if (a !== null) answers[question.question] = a;
-    });
     setBusy(true);
     setError(null);
-    const failure = await onSubmit(Object.keys(answers).length > 0 ? answers : DISMISSED_ANSWERS);
+    const failure = await onSubmit(answersFor(questions, all));
     setBusy(false);
     if (failure !== null) setError(failure);
   };
@@ -99,6 +117,7 @@ export function QuestionSheet({ open, questions, onSubmit, onClose }: QuestionSh
       <div className={styles.progress}>
         <StatusGlyph state="needs-you" size="lg" decorative />
         <span className={styles.count}>{t("progress", { current: index + 1, total })}</span>
+        {q.optional ? <Chip>{t("optional")}</Chip> : null}
       </div>
       <h2 className={styles.question}>{q.question}</h2>
       <ChoiceList label={t("options_label")} choices={choices} selected={pick.chosen} onToggle={toggle} />
@@ -122,7 +141,7 @@ export function QuestionSheet({ open, questions, onSubmit, onClose }: QuestionSh
         <PillButton
           label={isLast ? t("send") : t("next")}
           variant="primary"
-          disabled={busy || current === null}
+          disabled={busy || (current === null && !q.optional)}
           onPress={() => advance(picks)}
         />
       </PillRow>

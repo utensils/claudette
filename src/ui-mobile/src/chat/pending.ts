@@ -57,9 +57,26 @@ export function questionsOf(input: Json): AgentQuestion[] {
       header: str(q, "header"),
       options,
       multiSelect: q.multiSelect === true || q.multi_select === true,
+      optional: q.optional === true,
     });
   }
   return out;
+}
+
+/**
+ * The ACP permission option "Allow once" sends, or `null`. As on the desktop's
+ * approval card, the option id goes only when the host offers both allow-once
+ * and allow-always; otherwise Approve sends no id and the host picks.
+ */
+export function allowOnceOptionId(input: Json): string | null {
+  const options = arr(input, "acpOptions").flatMap((raw) => {
+    const o = asRecord(raw);
+    const optionId = o && str(o, "optionId")?.trim();
+    const kind = o && str(o, "kind")?.trim();
+    return optionId && kind ? [{ optionId, kind }] : [];
+  });
+  const once = options.find((o) => o.kind === "allow_once");
+  return once && options.some((o) => o.kind === "allow_always") ? once.optionId : null;
 }
 
 export function planOf(input: Json): string {

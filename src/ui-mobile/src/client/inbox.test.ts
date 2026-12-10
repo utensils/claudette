@@ -189,6 +189,24 @@ describe("InboxStore", () => {
   });
 });
 
+describe("decodeInboxFeed optional questions", () => {
+  it("reads optional from a question and treats a missing field as required", () => {
+    const decoded = decodeInboxFeed({
+      needs_you: [
+        wireQuestion({
+          questions: [
+            { question: "Notes?", header: null, options: [], multi_select: false, optional: true },
+            { question: "Which?", header: null, options: [], multi_select: false },
+          ],
+        }),
+      ],
+      running: [],
+    });
+    const item = decoded?.needsYou[0];
+    expect(item?.kind === "question" ? item.questions.map((q) => q.optional) : null).toEqual([true, false]);
+  });
+});
+
 describe("decodeInboxFeed", () => {
   it("skips unknown kinds and items without ids, and ignores unknown fields", () => {
     const decoded = decodeInboxFeed({

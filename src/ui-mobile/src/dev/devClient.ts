@@ -1,13 +1,13 @@
 import { MobileClient } from "../client";
 import { DESKTOP_FEATURES, MOCK_SAVED } from "../client/mockHost";
-import { fixtureHost } from "./fixtures";
+import { fixtureHost, optionalQuestionSnapshot } from "./fixtures";
 
 /**
  * A client over the mock host, for `?mock=...` in a dev build. Query:
  * `mock=desktop|legacy-desktop`, `link=connected|down|connecting|reconnecting|offline|auth_failed`,
  * `empty=1` (nothing waiting), `role=viewer|collaborator|approver|operator|owner`,
  * `fs=<px>` (root font size: 53 is the largest accessibility size), `hold=<method>` (that call never answers: its loading state),
- * `pr=existing` (create_pull_request returns the pull request already open), `fail=<method>` (that call fails: its error state), `features=a,b` (advertise these too), `relay=devices`. Dev builds only; `main.tsx` imports this dynamically.
+ * `ask=optional` (the chat's question has an optional follow-up), `pr=existing` (create_pull_request returns the pull request already open), `fail=<method>` (that call fails: its error state), `features=a,b` (advertise these too), `relay=devices`. Dev builds only; `main.tsx` imports this dynamically.
  */
 export async function createDevClient(params: URLSearchParams): Promise<MobileClient> {
   const profile = params.get("mock") === "legacy-desktop" ? "legacy-desktop" : "desktop";
@@ -18,6 +18,7 @@ export async function createDevClient(params: URLSearchParams): Promise<MobileCl
     role: params.get("role") ?? undefined,
     features: extra.length > 0 ? [...DESKTOP_FEATURES, ...extra] : undefined,
   });
+  if (params.get("ask") === "optional") host.reply("get_chat_snapshot", () => optionalQuestionSnapshot());
   const fs = params.get("fs");
   if (fs) document.documentElement.style.fontSize = `${Number(fs)}px`;
   const hold = params.get("hold");
