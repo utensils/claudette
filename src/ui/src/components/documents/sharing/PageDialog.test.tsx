@@ -46,6 +46,9 @@ function page(overrides: Partial<RelayOutgoingPage> = {}): RelayOutgoingPage {
   };
 }
 
+/** The seconds a page has left, give or take the test's own runtime. */
+const keeps = (seconds: number) => expect.closeTo(seconds, -1);
+
 function radio(label: string, within: ParentNode = document): HTMLElement {
   const r = [...within.querySelectorAll<HTMLElement>('[role="radio"]')].find(
     (x) => x.textContent?.trim() === label,
@@ -177,7 +180,7 @@ describe("PageDialog", () => {
     services.relayUpdatePage.mockResolvedValue({ page: page({ id: "pub" }), link: null, replaces: null });
     await click(submit);
     await settle();
-    expect(services.relayUpdatePage).toHaveBeenCalledWith("pub", 3, null, true, 86_400);
+    expect(services.relayUpdatePage).toHaveBeenCalledWith("pub", 3, null, true, keeps(86_400));
   });
 
   it("updates a private link in place with the pasted link, or offers to remove the old one", async () => {
@@ -187,7 +190,7 @@ describe("PageDialog", () => {
     services.relayUpdatePage.mockResolvedValue({ page: page({ id: "p2" }), link: LINK, replaces: "p1" });
     await click(document.querySelector('[data-testid="page-update-submit"]')!);
     await settle();
-    expect(services.relayUpdatePage).toHaveBeenCalledWith("p1", 3, null, false, 86_400);
+    expect(services.relayUpdatePage).toHaveBeenCalledWith("p1", 3, null, false, keeps(86_400));
     expect(document.querySelector('[data-testid="page-replaces"]')).not.toBeNull();
     services.relayRemovePage.mockResolvedValue(undefined);
     await click(buttonByText("pages.remove_old"));
@@ -200,7 +203,7 @@ describe("PageDialog", () => {
     await typeInto(document.querySelector<HTMLInputElement>('input[aria-label="pages.update_paste_label"]')!, LINK);
     await click(document.querySelector('[data-testid="page-update-submit"]')!);
     await settle();
-    expect(services.relayUpdatePage).toHaveBeenLastCalledWith("p1", 3, LINK, false, 86_400);
+    expect(services.relayUpdatePage).toHaveBeenLastCalledWith("p1", 3, LINK, false, keeps(86_400));
   });
 
   it("copying a listed address does not count as copying the private link shown", async () => {
@@ -226,35 +229,33 @@ describe("PageDialog", () => {
     );
   });
 
-  it("an update keeps the expiry within what the page has left, and says it restarts", async () => {
-    // A 1-day link: updating without touching the picker must not send 7 days.
-    services.relayListPages.mockResolvedValue({ available: true, synced: true, pages: [page()] });
-    await open();
-    await click(buttonByText(`pages.update:${JSON.stringify({ version: 3 })}`));
-    const row = document.querySelector('[data-testid="page-row"]')!;
-    expect(row.textContent).toContain("pages.update_expiry_hint");
-    services.relayUpdatePage.mockResolvedValue({ page: page(), link: null, replaces: null });
-    await click(document.querySelector('[data-testid="page-update-submit"]')!);
-    await settle();
-    expect(services.relayUpdatePage).toHaveBeenCalledWith("p1", 3, null, false, 86_400);
-
-    // Ten days left: 7 days is the largest that fits; the picker can change it.
-    await cleanupUi();
+  it("an update keeps the page's expiry unless another length is picked", async () => {
+    // A 7-day link updated after a day: left untouched, the update sends
+    // what is left (about 6 days), neither shortened to 1 day nor extended.
+    const sixDays = 6 * 86_400;
     services.relayListPages.mockResolvedValue({
       available: true,
       synced: true,
-      pages: [page({ expires_at: Date.now() + 10 * 86_400_000 })],
+      pages: [page({ expires_at: Date.now() + sixDays * 1000 })],
     });
     await open();
     await click(buttonByText(`pages.update:${JSON.stringify({ version: 3 })}`));
     // The row's own picker, not the create form's.
-    const updateRow = document.querySelector('[data-testid="page-row"]')!;
-    const thirty = radio(`share.expiry_days:${JSON.stringify({ count: 30 })}`, updateRow);
-    expect(radio(`share.expiry_days:${JSON.stringify({ count: 7 })}`, updateRow).getAttribute("aria-checked")).toBe("true");
-    await click(thirty);
+    const row = document.querySelector('[data-testid="page-row"]')!;
+    expect(row.textContent).toContain("pages.update_expiry_hint");
+    expect(radio("pages.expiry_keep", row).getAttribute("aria-checked")).toBe("true");
+    services.relayUpdatePage.mockResolvedValue({ page: page(), link: null, replaces: null });
     await click(document.querySelector('[data-testid="page-update-submit"]')!);
     await settle();
-    expect(services.relayUpdatePage).toHaveBeenLastCalledWith("p1", 3, null, false, 30 * 86_400);
+    expect(services.relayUpdatePage).toHaveBeenLastCalledWith("p1", 3, null, false, keeps(sixDays));
+
+    // Picking a length sends that length.
+    await click(buttonByText(`pages.update:${JSON.stringify({ version: 3 })}`));
+    const again = document.querySelector('[data-testid="page-row"]')!;
+    await click(radio(`share.expiry_days:${JSON.stringify({ count: 1 })}`, again));
+    await click(document.querySelector('[data-testid="page-update-submit"]')!);
+    await settle();
+    expect(services.relayUpdatePage).toHaveBeenLastCalledWith("p1", 3, null, false, 86_400);
   });
 
   it("maps errors to fixed strings, never the core's text", async () => {

@@ -94,6 +94,11 @@ async function show(d: RelayReceivedDocument, contact: RelayContact = makeContac
   return view.container;
 }
 
+// happy-dom would otherwise fetch the received frame's URL over the network.
+const happyDom = (window as unknown as { happyDOM?: { settings: { disableIframePageLoading: boolean } } })
+  .happyDOM;
+if (happyDom) happyDom.settings.disableIframePageLoading = true;
+
 describe("ReceivedDocumentView", () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(cleanupUi);

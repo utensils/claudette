@@ -61,6 +61,8 @@ export function PageDialog({
   const status = useAppStore((s) => s.relayStatus);
   const offered = pagesOffered(status);
   const choices = expiryChoices(status?.relay?.limits?.page_max_expiry_seconds);
+  const expiryMax =
+    status?.relay?.limits?.page_max_expiry_seconds ?? choices[choices.length - 1];
   const [mode, setMode] = useState<RelayPageMode>("private_link");
   const [confirmed, setConfirmed] = useState(false);
   const [expiry, setExpiry] = useState(() => defaultExpiry(choices));
@@ -394,6 +396,7 @@ export function PageDialog({
                     page={p}
                     version={version}
                     expiryChoices={choices}
+                    expiryMax={expiryMax}
                     busy={uploading || linkUncopied}
                     onCopy={copyAddress}
                     onUpdate={update}

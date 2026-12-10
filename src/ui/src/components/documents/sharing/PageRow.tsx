@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { RelayOutgoingPage } from "../../../types/relayDocuments";
 import { Button } from "../../ui";
 import { ExpiryPicker } from "./ExpiryPicker";
-import { canUpdatePage, expiryLabel, updateExpiryDefault } from "./shareModel";
+import { canUpdatePage, defaultExpiry, expiryLabel, keepExpirySeconds } from "./shareModel";
 import styles from "./Sharing.module.css";
 
 const STATE_KEYS = {
@@ -23,6 +23,7 @@ export function PageRow({
   page,
   version,
   expiryChoices,
+  expiryMax,
   busy,
   onCopy,
   onUpdate,
@@ -32,6 +33,8 @@ export function PageRow({
   version: number;
   /** The expiry choices (seconds) the relay allows. */
   expiryChoices: number[];
+  /** The longest expiry (seconds) the relay allows. */
+  expiryMax: number;
   busy: boolean;
   /** Copies a public page's address; resolves to whether it worked. */
   onCopy: (url: string) => Promise<boolean>;
@@ -49,7 +52,11 @@ export function PageRow({
   const [confirmed, setConfirmed] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [copied, setCopied] = useState<boolean | null>(null);
-  const [expiry, setExpiry] = useState(expiryChoices[0]);
+  const [expiry, setExpiry] = useState(() => defaultExpiry(expiryChoices));
+  // "Keep current expiry": the default for an update, when the page has
+  // time left. The seconds are worked out when the update is sent.
+  const [keep, setKeep] = useState(false);
+  const [canKeep, setCanKeep] = useState(false);
   const lifetime = expiryLabel(page.expires_at, Date.now(), i18n.language);
   const updatable = canUpdatePage(page, version);
 
@@ -111,7 +118,15 @@ export function PageRow({
               hint={t("pages.update_expiry_hint")}
               choices={expiryChoices}
               value={expiry}
-              onChange={setExpiry}
+              onChange={(seconds) => {
+                setKeep(false);
+                setExpiry(seconds);
+              }}
+              keep={
+                canKeep
+                  ? { label: t("pages.expiry_keep"), selected: keep, onSelect: () => setKeep(true) }
+                  : undefined
+              }
               disabled={busy}
             />
             <div className={styles.actions}>
@@ -124,7 +139,10 @@ export function PageRow({
                 disabled={busy || (page.mode === "public" && !confirmed)}
                 onClick={() => {
                   const link = pasted.trim();
-                  onUpdate(page, link === "" ? null : link, confirmed, expiry);
+                  const kept = keep
+                    ? keepExpirySeconds(page.expires_at, Date.now(), expiryMax)
+                    : null;
+                  onUpdate(page, link === "" ? null : link, confirmed, kept ?? expiry);
                   closeUpdate();
                 }}
                 data-testid="page-update-submit"
@@ -176,8 +194,12 @@ export function PageRow({
               variant="ghost"
               disabled={busy}
               onClick={() => {
-                // An update restarts the expiry: start from what is left.
-                setExpiry(updateExpiryDefault(expiryChoices, page.expires_at, Date.now()));
+                // Default to keeping the expiry where it is, so an update
+                // never shortens or extends a page by surprise.
+                const left = keepExpirySeconds(page.expires_at, Date.now(), expiryMax) !== null;
+                setCanKeep(left);
+                setKeep(left);
+                setExpiry(defaultExpiry(expiryChoices));
                 setUpdating(true);
               }}
             >

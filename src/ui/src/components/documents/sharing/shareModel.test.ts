@@ -6,7 +6,7 @@ import { makeDevice } from "../../relay/relayTestFixtures";
 import {
   canShareTo,
   defaultExpiry,
-  updateExpiryDefault,
+  keepExpirySeconds,
   expiryChoices,
   missedReasonKey,
   pageErrorKey,
@@ -230,13 +230,12 @@ describe("expiry", () => {
     expect(expiryChoices(undefined)).toEqual([DAY, 7 * DAY, 30 * DAY]);
   });
 
-  it("starts an update from what the page has left, at least a day", () => {
-    const choices = [DAY, 7 * DAY, 30 * DAY];
+  it("keeps an update's expiry where it is, rounded up and within the relay's maximum", () => {
     const now = 1_000_000;
-    expect(updateExpiryDefault(choices, now + 2 * DAY * 1000, now)).toBe(DAY);
-    expect(updateExpiryDefault(choices, now + 10 * DAY * 1000, now)).toBe(7 * DAY);
-    expect(updateExpiryDefault(choices, now + 30 * DAY * 1000, now)).toBe(30 * DAY);
-    expect(updateExpiryDefault(choices, now + 3600 * 1000, now)).toBe(DAY);
-    expect(updateExpiryDefault(choices, now - 1, now)).toBe(DAY);
+    expect(keepExpirySeconds(now + 6 * DAY * 1000, now, 30 * DAY)).toBe(6 * DAY);
+    expect(keepExpirySeconds(now + 1500, now, 30 * DAY)).toBe(2);
+    expect(keepExpirySeconds(now + 40 * DAY * 1000, now, 30 * DAY)).toBe(30 * DAY);
+    expect(keepExpirySeconds(now, now, 30 * DAY)).toBeNull();
+    expect(keepExpirySeconds(now - 1, now, 30 * DAY)).toBeNull();
   });
 });

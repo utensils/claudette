@@ -3,13 +3,17 @@ import { SegmentedControl } from "../../ui";
 import { expiryDays } from "./shareModel";
 import styles from "./Sharing.module.css";
 
-/** One of `choices` (seconds), shown in days. */
+const KEEP = "keep";
+
+/** One of `choices` (seconds), shown in days, with an optional first
+ *  option that keeps the current expiry (an update). */
 export function ExpiryPicker({
   label,
   hint,
   choices,
   value,
   onChange,
+  keep,
   disabled,
 }: {
   label: string;
@@ -17,6 +21,7 @@ export function ExpiryPicker({
   choices: number[];
   value: number;
   onChange: (seconds: number) => void;
+  keep?: { label: string; selected: boolean; onSelect: () => void };
   disabled?: boolean;
 }) {
   const { t } = useTranslation("documents");
@@ -26,13 +31,16 @@ export function ExpiryPicker({
       <SegmentedControl<string>
         aria-label={label}
         size="sm"
-        value={String(value)}
-        onChange={(v) => onChange(Number(v))}
-        options={choices.map((s) => ({
-          value: String(s),
-          label: t("share.expiry_days", { count: expiryDays(s) }),
-          disabled,
-        }))}
+        value={keep?.selected ? KEEP : String(value)}
+        onChange={(v) => (v === KEEP ? keep?.onSelect() : onChange(Number(v)))}
+        options={[
+          ...(keep ? [{ value: KEEP, label: keep.label, disabled }] : []),
+          ...choices.map((s) => ({
+            value: String(s),
+            label: t("share.expiry_days", { count: expiryDays(s) }),
+            disabled,
+          })),
+        ]}
       />
       <span className={styles.hint}>{hint}</span>
     </div>
