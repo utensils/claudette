@@ -82,7 +82,7 @@ A `doc_create`, `doc_edit` or `doc_replace` call shows as a card instead of a to
 | **Revision** | `v1 → v2`, the number of lines added and removed (`+N −M`), and the agent's change summary | **Open v2**, **Compare** |
 | **Conflict** | **v2 is stale**: someone saved a newer version first, so the edit was not saved. When the agent retries and succeeds, the card adds the comparison. | **Compare v2 → v3** |
 
-A **Published** or **Revision** card whose version has warnings is in a blocked-host state: it lists the warnings, **Open** becomes **Open anyway**, and **Allow host** appears for each host that is not on the allowlist.
+A **Published** or **Revision** card whose version has any warnings (host warnings, or the [writing checks](#warnings)) is shown in a warning state: it lists the warnings, **Open** becomes **Open anyway**, and **Allow host** appears for each host that is not on the allowlist.
 
 **Document not saved** appears when a call fails with a documented error, and **This document is no longer available** appears if the document can no longer be read. The other five tools, such as `doc_search` and `doc_get`, appear as ordinary tool rows with a one-line summary.
 
@@ -167,7 +167,7 @@ The default CDN hosts are `cdn.jsdelivr.net`, `cdnjs.cloudflare.com` and `unpkg.
 
 ### Warnings
 
-When a version is saved, Claudette scans it and returns a list of warnings to the agent. The document is saved anyway, and a warning means something in it will not load. Warnings are raised for:
+When a version is saved, Claudette scans it and returns a list of warnings to the agent. The document is saved anyway. A host warning means something in it will not load. Host warnings are raised for:
 
 - a script, stylesheet, font or image from a host that is not on the allowlist (a **blocked-host warning**);
 - a script, stylesheet, font or image loaded over `http://`, which never loads;

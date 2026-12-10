@@ -229,3 +229,85 @@ fn warnings_written_by_the_previous_release_still_read() {
         assert_eq!(serde_json::to_value(code).unwrap(), wire);
     }
 }
+
+#[test]
+fn adversarial_documents_are_checked_in_linear_time() {
+    // Each input repeats a secret prefix that never completes, so a naive
+    // detector rescans to the end for every candidate.
+    let units = [
+        ("sk- runs", "-sk-".to_string()),
+        ("jwt headers", ["-ey", "J"].concat()),
+        ("pem headers", "-----BEGIN ".to_string()),
+        ("aws ids", ["-AK", "IA"].concat()),
+        ("css", "a{color:#ff;--x:url(#".to_string()),
+        ("blocks", "<cd-chart data='[".to_string()),
+    ];
+    for (label, unit) in units {
+        let html = unit.repeat(1_000_000 / unit.len());
+        let start = std::time::Instant::now();
+        let out = super::checks::run(&html, &super::checks::PublishContext::without_workspace());
+        let took = start.elapsed();
+        eprintln!("{label}: {took:?}");
+        assert!(out.is_ok(), "{label}: refused");
+        assert!(
+            took < std::time::Duration::from_secs(6),
+            "{label} took {took:?}"
+        );
+    }
+}
+
+/// Store a version below the checks, as the previous release could.
+fn seed_legacy_version(store: &DocumentStore<'_>, id: &str, number: u32, html: &str) {
+    let staged = store.blobs.stage(id, html).unwrap();
+    let mut v = store.list_versions(id).unwrap()[0].clone();
+    v.id = uuid::Uuid::new_v4().to_string();
+    v.number = number;
+    v.byte_size = html.len() as u64;
+    v.warnings = Vec::new();
+    super::store::insert_version_row(store.conn(), &v, &staged.sha256, "legacy").unwrap();
+    store.blobs.commit(staged, id, number).unwrap();
+    store
+        .conn()
+        .execute(
+            "UPDATE documents SET current_version = ?2 WHERE id = ?1",
+            rusqlite::params![id, number],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_legacy_secret_blocks_edits_but_never_a_restore() {
+    let db = setup_db_with_workspace();
+    let dir = tempfile::tempdir().unwrap();
+    let store = DocumentStore::new(&db, dir.path().to_path_buf());
+    let id = store
+        .create(&doc("<p>v1</p>"), &agent())
+        .unwrap()
+        .document
+        .id;
+    let secret = fake(SecretKind::Jwt);
+    seed_legacy_version(&store, &id, 2, &format!("<p>draft</p>\n<p>{secret}</p>"));
+
+    // An edit keeps the token, so it is refused like any new write.
+    let e = store
+        .edit(
+            &id,
+            2,
+            &[DocumentEdit {
+                old_string: "draft".into(),
+                new_string: "final".into(),
+            }],
+            None,
+            &agent(),
+        )
+        .unwrap_err();
+    assert_refused(e, SecretKind::Jwt, 2, &secret);
+
+    // Replacing it with clean HTML works, and restoring the old version is
+    // the user's call: never refused.
+    store
+        .replace(&id, 2, "<p>clean</p>", None, &agent())
+        .unwrap();
+    let restored = store.restore(&id, 2, 3).unwrap();
+    assert_eq!(restored.version.number, 4);
+}

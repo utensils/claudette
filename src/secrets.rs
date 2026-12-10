@@ -247,6 +247,13 @@ fn run(b: &[u8], from: usize, ok: impl Fn(u8) -> bool) -> usize {
         .map_or(0, |s| s.iter().take_while(|&&c| ok(c)).count())
 }
 
+/// [`run`], counting at most `max` bytes, so a check costs O(`max`) however
+/// long the run is.
+fn run_max(b: &[u8], from: usize, max: usize, ok: impl Fn(u8) -> bool) -> usize {
+    b.get(from..)
+        .map_or(0, |s| s.iter().take(max).take_while(|&&c| ok(c)).count())
+}
+
 /// Every start offset of `needle` in `b`.
 fn occurrences<'a>(b: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
     let mut from = 0;
@@ -278,7 +285,9 @@ fn aws_access_key_id(b: &[u8]) -> Option<usize> {
     first_of(b, &[b"AKIA", b"ASIA"], |b, at, p| {
         let body = at + p.len();
         starts_word(b, at)
-            && run(b, body, |c| c.is_ascii_uppercase() || c.is_ascii_digit()) == 16
+            && run_max(b, body, 17, |c| {
+                c.is_ascii_uppercase() || c.is_ascii_digit()
+            }) == 16
             && ends_word(b, body + 16)
     })
 }
@@ -300,14 +309,14 @@ fn aws_secret_access_key(b: &[u8]) -> Option<usize> {
     }
     occurrences(&lower, b"secretaccesskey").find_map(|at| {
         let label_end = map[at + b"secretaccesskey".len() - 1] + 1;
-        let sep = run(b, label_end, |c| {
+        let sep = run_max(b, label_end, 7, |c| {
             matches!(c, b' ' | b'\t' | b':' | b'=' | b'"' | b'\'' | b'>')
         });
         if sep == 0 || sep > 6 {
             return None;
         }
         let start = label_end + sep;
-        let n = run(b, start, |c| is_alnum(c) || c == b'/' || c == b'+');
+        let n = run_max(b, start, 41, |c| is_alnum(c) || c == b'/' || c == b'+');
         (n == 40
             && (start + n >= b.len()
                 || !(is_alnum(b[start + n]) || b[start + n] == b'/' || b[start + n] == b'+')))
@@ -321,10 +330,10 @@ fn github_token(b: &[u8]) -> Option<usize> {
     let classic = first_of(
         b,
         &[b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_"],
-        |b, at, p| starts_word(b, at) && run(b, at + p.len(), is_alnum) >= 36,
+        |b, at, p| starts_word(b, at) && run_max(b, at + p.len(), 36, is_alnum) >= 36,
     );
     let fine = first_of(b, &[b"github_pat_"], |b, at, p| {
-        starts_word(b, at) && run(b, at + p.len(), |c| is_alnum(c) || c == b'_') >= 50
+        starts_word(b, at) && run_max(b, at + p.len(), 50, |c| is_alnum(c) || c == b'_') >= 50
     });
     classic.into_iter().chain(fine).min()
 }
@@ -333,12 +342,16 @@ fn github_token(b: &[u8]) -> Option<usize> {
 /// letter and one digit. Not after a letter or digit, so `task-` and
 /// `risk-` never start one.
 fn sk_key(b: &[u8]) -> Option<usize> {
-    first_of(b, &[b"sk-"], |b, at, p| {
-        if !starts_word(b, at) {
+    // A candidate inside a run that already failed sees a suffix of that
+    // run, so it fails too: resume after the run. Keeps the scan linear.
+    let mut resume = 0;
+    occurrences(b, b"sk-").find(|&at| {
+        if at < resume || !starts_word(b, at) {
             return false;
         }
-        let body = at + p.len();
+        let body = at + 3;
         let n = run(b, body, |c| is_alnum(c) || c == b'-' || c == b'_');
+        resume = body + n;
         let s = &b[body..body + n];
         n >= 20 && s.iter().any(u8::is_ascii_digit) && s.iter().any(u8::is_ascii_alphabetic)
     })
@@ -350,10 +363,12 @@ fn slack_token(b: &[u8]) -> Option<usize> {
     let token = first_of(
         b,
         &[b"xoxb-", b"xoxp-", b"xoxa-", b"xoxr-", b"xoxs-", b"xoxe-"],
-        |b, at, p| starts_word(b, at) && run(b, at + p.len(), |c| is_alnum(c) || c == b'-') >= 10,
+        |b, at, p| {
+            starts_word(b, at) && run_max(b, at + p.len(), 10, |c| is_alnum(c) || c == b'-') >= 10
+        },
     );
     let hook = first_of(b, &[b"hooks.slack.com/services/"], |b, at, p| {
-        run(b, at + p.len(), |c| is_alnum(c) || c == b'/') >= 20
+        run_max(b, at + p.len(), 20, |c| is_alnum(c) || c == b'/') >= 20
     });
     token.into_iter().chain(hook).min()
 }
@@ -362,9 +377,10 @@ fn slack_token(b: &[u8]) -> Option<usize> {
 /// characters (whitespace between them allowed).
 fn private_key(b: &[u8]) -> Option<usize> {
     occurrences(b, b"-----BEGIN ").find(|&at| {
-        let rest = &b[at + 11..];
+        // The header is one short line: look at most 80 bytes ahead.
+        let rest = &b[at + 11..(at + 11 + 80).min(b.len())];
         let line_end = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
-        let header = &rest[..line_end.min(80)];
+        let header = &rest[..line_end];
         let Some(p) = occurrences(header, b"PRIVATE KEY-----").next() else {
             return false;
         };
@@ -383,18 +399,23 @@ fn private_key(b: &[u8]) -> Option<usize> {
 /// base64url characters.
 fn jwt(b: &[u8]) -> Option<usize> {
     let b64url = |c: u8| is_alnum(c) || c == b'-' || c == b'_';
-    first_of(b, &[b"eyJ"], |b, at, _| {
-        if !starts_word(b, at) {
+    // As in `sk_key`: a candidate inside a failed header or payload run
+    // fails the same way, so resume after it.
+    let mut resume = 0;
+    occurrences(b, b"eyJ").find(|&at| {
+        if at < resume || !starts_word(b, at) {
             return false;
         }
         let h = run(b, at, b64url);
+        resume = at + h;
         let p_start = at + h + 1;
         if h < 10 || b.get(at + h) != Some(&b'.') || !b[p_start..].starts_with(b"eyJ") {
             return false;
         }
         let p = run(b, p_start, b64url);
+        resume = p_start + p;
         let s_start = p_start + p + 1;
-        p >= 10 && b.get(p_start + p) == Some(&b'.') && run(b, s_start, b64url) >= 10
+        p >= 10 && b.get(p_start + p) == Some(&b'.') && run_max(b, s_start, 10, b64url) >= 10
     })
 }
 
