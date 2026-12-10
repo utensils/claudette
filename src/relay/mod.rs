@@ -19,6 +19,8 @@
 //! - [`session`]: relayed sessions over the blind pipe (Noise, the
 //!   guest transport, the host's logical sessions).
 //! - [`grants`]: the host's person grants for other accounts (#1126).
+//! - [`teams`]: teams, team presence, invites and teammates' pinned logs
+//!   (§12).
 //!
 //! Nothing here runs unless the relay is enabled: see
 //! [`RelayClient::start_if_enabled`].
@@ -38,6 +40,7 @@ pub mod layouts;
 pub mod pins;
 pub mod session;
 pub mod signaling;
+pub mod teams;
 pub mod tokens;
 
 #[cfg(test)]

@@ -1363,7 +1363,7 @@ Examples:
 ["6", "6", "team:0190f5a6-0000-7000-8000-000000000001", "phx_close", {}]
 ```
 
-`team_share_device` applies to the sending device. In `team_list`, `display_name` and `head` are relay-supplied hints. Clients fetch and validate each member's log (6.6) before trusting any device, and use `head` only to notice that a pinned log has moved. A targeted invite has `target_account_id` set and is redeemed without `secret`.
+`team_share_device` applies to the sending device. In `team_list`, `display_name` and `head` are relay-supplied hints. Clients fetch and validate each member's log (6.6) before trusting any device, and use `head` only to notice that a pinned log has moved. The limit of that shortcut: while the relay keeps reporting the pinned head, the client does not re-read the log, so a relay that hides a revocation can keep a revoked device of a teammate listed in a team for as long as it likes. Connecting to a contact's device (phase 2) always re-reads the log and checks that the device is active in it, so the shortcut never lets a revoked device in. A targeted invite has `target_account_id` set and is redeemed without `secret`.
 
 Team presence on `team:<team_id>` uses the same Phoenix Presence frames as 7.5, keyed by `device_id`, plus `account_id` in the meta. It contains only shared devices. Any socket of a member account may join, and a client joins `team:<id>` for each of its teams to appear in team presence. The join payload may carry `{"app_version": "0.31.0"}`, as on `user:` (7.5); without it, `app_version` is `null`. `connectable` follows the device's `presence_update`. Unsharing drops the device from the team's presence at once, and the channel stays. Leaving or removal stops every `team:<id>` channel of that account with `phx_close` (7.3), which drops its presence.
 
@@ -1381,18 +1381,27 @@ team_invite = prefix("team-invite")    bytes[31]
             || expires_at              ts_ms
 ```
 
-The inviter's device signs it. Every invite, link or targeted, is single use and expires in at most 7 days (the relay allows the 120 s skew of 2.5 on top). A **link invite** looks like:
+The inviter's device signs it. Every invite, link or targeted, is single use and expires in at most 7 days (the relay allows the 120 s skew of 2.5 on top). The client refuses a redeemed record whose `expires_at` plus 120 s has passed, whatever the relay accepted. A **link invite** looks like:
 
 ```
-https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004#k=<secret b64url>&fp=805508403813966578202400048639
+https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004#v=2&k=<secret b64url>&fp=805508403813966578202400048639&a=0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e&t=0190f5a6-0000-7000-8000-000000000001
 ```
 
-The fragment (`k` = 32-byte secret, `fp` = inviter account fingerprint without spaces) never reaches the relay over HTTP. If the link is opened in a browser, `GET /i/<invite_id>` shows a page that only tells the user to paste it into Claudette, and says nothing about the invite or the team. With `teams` off it returns `404 feature_disabled` (3.2) instead. There is no browser guest (B9). The recipient's app redeems with `secret`, then:
+The fragment never reaches the relay over HTTP. Its fields: `v` = link version (`2`), `k` = 32-byte secret, `fp` = inviter account fingerprint without spaces, `a` = inviter account id, `t` = team id. Version 2 is the only link format (D72): a link without `v=2`, or without `a` or `t`, is malformed and refused. (An earlier `#k=..&fp=..` form never shipped.) If the link is opened in a browser, `GET /i/<invite_id>` shows a page that only tells the user to paste it into Claudette, and says nothing about the invite or the team. With `teams` off it returns `404 feature_disabled` (3.2) instead. There is no browser guest (B9). The recipient's app:
 
-1. Fetches the inviter's log.
-2. Checks that the root's fingerprint equals `fp`, and **fails hard** if it does not.
+0. Before sending anything, binds `fp` to account `a` and persists it (per relay origin and account): from then on, `a` is pinned on first use, through this redeem or any team, only if its root has that fingerprint. A fingerprint already bound to `a` is never replaced: a link with another one for `a` is refused before anything is sent. It also notes the teams `team_list` lists now.
+1. Redeems with `secret`, and checks that the record and the reply name account `a` and team `t`, and that the record has not expired.
+2. Fetches the inviter's log, and checks that the root's fingerprint equals `fp`. It **fails hard** if it does not.
 3. Verifies the invite signature under `inviter_device_id`, which must be active in that log, and checks `SHA-256(secret) == secret_hash`.
-4. Pins the inviter's account.
+4. Pins the inviter's account, recorded as verified by the link.
+
+If any step fails, or its outcome cannot be read (the relay unreachable mid-way included), the app **quarantines** every team listed now that was not listed before the redeem, and team `t` unless it was listed before (whether or not the relay lists or names it now): it persists them, never shows them, never pins a member through them on first use, and leaves them (again at each sync while the relay lists them). If `a`'s log contradicted `fp`, it also refuses `a`, persistently, for first-use pins; a later link with the same fingerprint whose checks pass lifts that refusal.
+
+**Nothing the relay alone named is refused or quarantined.** A team or an inviter that appears only in the record or the reply (a rewritten reply can name an innocent account, or one of the user's own teams) is neither refused nor left; only `a`, `t` and the teams that really appeared are acted on. Accepting a targeted invite follows the same rule: if it fails, the teams that appeared since the redeem began are quarantined and left, and no account is refused.
+
+When the team list cannot be read after a failure, the next sync does the comparison; that pending comparison is kept in memory only, and team `t` is quarantined regardless. Nothing is quarantined or left while a redeem runs, so a later redeem can rejoin a quarantined team, and lifts its quarantine on success.
+
+Each pinned teammate records how it was confirmed (`verified_by`): `link` (a link's fingerprint matched), `compared` (the user compared the fingerprint out of band, or re-verified an identity change), or `first_use` (6.7).
 
 The inviter pins the new member on `team_member_joined` from the member's verified log (6.7) and shows the member's fingerprint for optional comparison.
 
@@ -1770,6 +1779,11 @@ c2f480d4dda9f4522b9f6d590011636d904accfe59f12f9d66a0221c2558e3a2
 ```
 
 - `signature`: `k9VqkETpDtlr8S1rk4F5K3Z513P7t-EL2k3MoLdOCrxuQkn5QN1hOj-kXBYFCJhHqFPDrYHM8nB1BhqE8PbuDQ`
+- The link for it (`k` = the secret as base64url, `fp` = A's account fingerprint, A being the account's root):
+
+  ```
+  https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004#v=2&k=zMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMw&fp=805508403813966578202400048639&a=0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e&t=0190f5a6-0000-7000-8000-000000000001
+  ```
 
 ## 20. Changelog
 
@@ -1814,3 +1828,5 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | Team invites may expire up to 7 days plus the 120 s skew allowance, as intended | 12.3, 15 | lead decision on #1167 |
 | Only link invites carry the expected fingerprint; trust in another account is conferred by a host grant, and the grant UI shows the account's fingerprint; leftover prompt wording removed | 6.7, 8.2, 17.2 | review of #1167 |
 | Attribution of prompts, steers, answers and approvals, and workspace presence (`presence.update`, `presence.leave`, `workspace-presence`) | 11.6 | #1127 |
+| Link version 2 (`v`, `a`, `t` in the fragment): the link's fingerprint is bound to the inviter account before the redeem and persisted; a failed or unresolved link redeem quarantines the teams that appeared; pins record `verified_by`; the client checks invite expiry itself; §19 gains the link; the limit of the `head` shortcut is stated (D71) | 12.2, 12.3, 19 | review of #1227 |
+| Version 2 is the only link format, a link without `v=2`, `a` or `t` is malformed; a bound fingerprint is never replaced; on a failed redeem only `t` and the teams that appeared are quarantined, and only `a`, when its log contradicts `fp`, is refused: nothing the relay alone named is (D72) | 12.3, 19 | review of #1227 |

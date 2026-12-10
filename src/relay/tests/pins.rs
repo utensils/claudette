@@ -195,3 +195,22 @@ fn replacement_cannot_change_whether_a_pin_is_own() {
     // The same root is not a change.
     assert!(s.identity_change(account(), &new_root).unwrap().is_none());
 }
+
+/// #1227 P2-B: an own enrolment into an account pinned as a teammate turns
+/// that pin into the own pin (its log extends it), and a reload says so;
+/// a teammate's first pin never demotes an own one.
+#[test]
+fn an_own_enrolment_promotes_a_teammate_pin() {
+    let (_d, s) = store();
+    let log = vector_log();
+    let teammate = VerifiedLog::verify(account(), &log[..1]).unwrap();
+    assert!(!s.pin_first(&teammate, false, Some("Sean")).unwrap().is_own);
+    let full = VerifiedLog::verify(account(), &log).unwrap();
+    let pin = s.pin_first(&full, true, None).unwrap();
+    assert!(pin.is_own);
+    let stored = s.load(account()).unwrap().unwrap();
+    assert!(stored.is_own, "the stored pin is the own pin now");
+    assert_eq!(stored.head().0, 1);
+    assert!(s.pin_first(&full, false, None).unwrap().is_own);
+    assert!(s.load(account()).unwrap().unwrap().is_own);
+}
