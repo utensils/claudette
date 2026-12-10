@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BASELINE_FEATURES } from "../../client";
 import { MACHINE, setup } from "../../test/harness";
 import { storingHost } from "../../test/storingHost";
-import { quoteHunk } from "./format";
+import { hunkRange, quoteHunk } from "./format";
 import { ChangesScreen, type ChangesScreenProps } from "./ChangesScreen";
 import { fileDiff } from "../../dev/fixtures";
 
@@ -198,8 +198,24 @@ describe("Comment", () => {
     const params = host.rpcCalls("send_chat_message")[0].params;
     expect(params.chat_session_id).toBe("chat-9");
     expect(params.message_id).toEqual(expect.any(String));
-    expect(params.content).toBe(quoteHunk(VERIFY, fileDiff(VERIFY).hunks[0], "Use a constant for the tolerance"));
-    expect(String(params.content)).toContain("```diff\n@@ -40,6 +40,9 @@ fn verify_signature\n     let sig");
+    expect(params.content).toBe(
+      [
+        "About `src/webhooks/verify.rs`, lines 40-45:",
+        "",
+        "```diff",
+        "@@ -40,6 +40,9 @@ fn verify_signature",
+        "     let sig = header(&req)?;",
+        "+    let ts = timestamp(&req)?;",
+        "+    if now() - ts > TOLERANCE {",
+        "+        return Err(Stale);",
+        "+    }",
+        "-    hmac_eq(sig, body)",
+        "+    hmac_eq(sig, &signed(ts, body)).map_err(|e| VerifyError::Mismatch { expected: e.expected, actual: e.actual })",
+        "```",
+        "",
+        "Use a constant for the tolerance",
+      ].join("\n"),
+    );
     expect(String(params.content)).toContain("+    let ts = timestamp(&req)?;");
     expect(String(params.content)).toContain("-    hmac_eq(sig, body)");
     expect(await screen.findByText("Comment sent to the chat.")).toBeInTheDocument();
@@ -380,11 +396,31 @@ describe("Open PR", () => {
 });
 
 describe("format", () => {
+  const line = (line_type: "Context" | "Added" | "Removed", content: string, old: number | null, next: number | null) => ({ line_type, content, old_line_number: old, new_line_number: next });
+
   it("cuts a very long hunk and says so", () => {
-    const lines = Array.from({ length: 100 }, (_, i) => ({ line_type: "Added" as const, content: `l${i}`, old_line_number: null, new_line_number: i + 1 }));
+    const lines = Array.from({ length: 100 }, (_, i) => line("Added", `l${i}`, null, i + 1));
     const text = quoteHunk("a.rs", { old_start: 1, new_start: 1, header: "@@", lines }, "hi");
     expect(text).toContain("... 20 more lines");
     expect(text).toContain("lines 1-100");
     expect(text.endsWith("hi")).toBe(true);
+  });
+
+  it("takes the range from the new side only: a hunk on new lines 93-94 is 93-94, not 90-94", () => {
+    const hunk = fileDiff(VERIFY).hunks[1];
+    expect(hunkRange(hunk)).toEqual([93, 94]);
+    expect(quoteHunk(VERIFY, hunk, "x")).toContain("`src/webhooks/verify.rs`, lines 93-94:");
+  });
+
+  it("uses the old side for a pure deletion", () => {
+    const hunk = { old_start: 10, new_start: 9, header: "@@ -10,2 +9,0 @@", lines: [line("Removed", "a", 10, null), line("Removed", "b", 11, null)] };
+    expect(hunkRange(hunk)).toEqual([10, 11]);
+  });
+
+  it("fences a hunk that itself contains a code fence with a longer fence, so the comment stays outside", () => {
+    const hunk = { old_start: 1, new_start: 1, header: "@@ -1,1 +1,4 @@", lines: [line("Added", "```rust", null, 1), line("Added", "fn main() {}", null, 2), line("Added", "```", null, 3), line("Added", "Done.", null, 4)] };
+    expect(quoteHunk("README.md", hunk, "Why this block?")).toBe(
+      ["About `README.md`, lines 1-4:", "", "````diff", "@@ -1,1 +1,4 @@", "+```rust", "+fn main() {}", "+```", "+Done.", "````", "", "Why this block?"].join("\n"),
+    );
   });
 });
