@@ -407,7 +407,7 @@ describe("format", () => {
   });
 
   it("takes the range from the new side only: a hunk on new lines 93-94 is 93-94, not 90-94", () => {
-    const hunk = fileDiff(VERIFY).hunks[1];
+    const hunk = { old_start: 91, new_start: 93, header: "@@ -91,1 +93,2 @@", lines: [line("Removed", "old", 91, null), line("Added", "new", null, 93), line("Added", "newer", null, 94)] };
     expect(hunkRange(hunk)).toEqual([93, 94]);
     expect(quoteHunk(VERIFY, hunk, "x")).toContain("`src/webhooks/verify.rs`, lines 93-94:");
   });
