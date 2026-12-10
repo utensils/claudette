@@ -528,8 +528,16 @@ defmodule ClaudetteRelay.ConcurrencyTest do
     {s, r, _r2, ctx} = mailbox_pair()
     item = ClaudetteRelay.TestMailbox.item(s.root, s.account_id, [r.root.ed_pub])
 
+    bodies = fn ->
+      length(Path.wildcard(Path.join([ClaudetteRelay.Mailbox.DiskStorage.dir(), "*", "*"])))
+    end
+
+    before = bodies.()
+
     results = race(fn _ -> mailbox_post(ctx, item) end)
     assert oks(results) == @racers
+    # Every losing racer deleted the body it wrote: one body is left.
+    assert bodies.() == before + 1
     assert results |> Enum.uniq() |> length() == 1
     assert Repo.aggregate(ClaudetteRelay.Schemas.MailboxItem, :count) == 1
     assert Repo.aggregate(ClaudetteRelay.Schemas.MailboxDelivery, :count) == 1

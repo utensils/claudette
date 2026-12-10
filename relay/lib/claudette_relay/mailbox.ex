@@ -237,6 +237,8 @@ defmodule ClaudetteRelay.Mailbox do
 
     case result do
       {:ok, {:repeat, item, _}} ->
+        # A racing identical post stored the item first; this body is spare.
+        _ = Storage.delete(storage_key)
         {:ok, %{item_id: item.id, expires_at: item.expires_at, recipients: item.recipients}}
 
       {:ok, {:stored, nil, stale}} ->

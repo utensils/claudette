@@ -997,13 +997,12 @@ defmodule ClaudetteRelayWeb.MailboxTest do
   describe "body storage" do
     alias ClaudetteRelay.Mailbox.DiskStorage
 
-    test "bodies are 0600 in 0700 directories" do
+    test "bodies are 0600 in 0700 fan-out directories; the root's mode is left alone" do
       key = Ecto.UUID.generate()
       :ok = Storage.put(key, "body")
       path = Path.join([DiskStorage.dir(), String.slice(key, -2, 2), key])
       assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
       assert Bitwise.band(File.stat!(Path.dirname(path)).mode, 0o777) == 0o700
-      assert Bitwise.band(File.stat!(DiskStorage.dir()).mode, 0o777) == 0o700
       :ok = Storage.delete(key)
     end
 
@@ -1035,6 +1034,38 @@ defmodule ClaudetteRelayWeb.MailboxTest do
       assert {:ok, _} = Storage.get(orphan_new)
       refute File.exists?(partial)
       :ok = Storage.delete(orphan_new)
+    end
+
+    test "the boot check warns on a group- or world-writable root and does not chmod it" do
+      root = Path.join(System.tmp_dir!(), "mailbox-open-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(root)
+      File.chmod!(root, 0o777)
+      on_exit(fn -> File.rm_rf(root) end)
+      put_env(:mailbox_dir, root)
+
+      {result, log} = ExUnit.CaptureLog.with_log(fn -> Mailbox.check_storage!() end)
+      assert result == :ok
+      assert log =~ "group- or world-writable"
+      assert Bitwise.band(File.stat!(root).mode, 0o777) == 0o777
+    end
+
+    test "the sweeper skips body pruning with the mailbox off and no directory set" do
+      put_env(
+        :features,
+        Map.put(Application.fetch_env!(:claudette_relay, :features), :mailbox, false)
+      )
+
+      put_env(:mailbox_dir, nil)
+      assert %{"mailbox_items" => 0} = Sweeper.sweep()
+      assert Mailbox.prune_bodies(0) == 0
+
+      # A configured directory that does not exist yet is skipped too.
+      put_env(
+        :mailbox_dir,
+        Path.join(System.tmp_dir!(), "mailbox-absent-#{System.unique_integer([:positive])}")
+      )
+
+      assert Mailbox.prune_bodies(0) == 0
     end
 
     test "the boot check refuses an unusable directory and passes a usable one" do
