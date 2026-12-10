@@ -87,6 +87,16 @@ pub enum DocScope {
     All,
 }
 
+/// What `doc_search` looks through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocSearchKind {
+    /// Documents (the default; the reply is unchanged from before `kind`).
+    Documents,
+    /// The decision blocks of each document's current version (#1221).
+    Decisions,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocSearchArgs {
@@ -97,6 +107,16 @@ pub struct DocSearchArgs {
     /// Defaults to [`DocScope::Repo`].
     #[serde(default)]
     pub scope: Option<DocScope>,
+    /// Defaults to [`DocSearchKind::Documents`]. The tool argument is
+    /// `kind`; on the bridge it travels as `search_kind`, because `kind` is
+    /// [`BridgePayload`]'s own tag.
+    #[serde(
+        default,
+        rename(serialize = "search_kind", deserialize = "kind"),
+        alias = "search_kind",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kind: Option<DocSearchKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,7 +309,11 @@ pub fn definitions() -> Vec<Value> {
             "description": "Find Claudette documents by words in their title, description, tags or \
                 visible text. With no query, lists the most recently updated. Search before \
                 creating a document, so you revise an existing one instead of duplicating it. \
-                Results carry each document's id and current version; call doc_get for the HTML.",
+                Results carry each document's id and current version; call doc_get for the HTML. \
+                With kind \"decisions\", searches the decision blocks (cd-decision) of every \
+                document's current version instead, newest first: each result has the decision, \
+                its reasons, the document's status and who superseded it. Check there before \
+                proposing a decision that may already be settled.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -300,6 +324,12 @@ pub fn definitions() -> Vec<Value> {
                         "enum": ["session", "workspace", "repo", "all"],
                         "description": "Where the documents were written: this chat session, \
                             this workspace, this repository (the default), or anywhere."
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["documents", "decisions"],
+                        "description": "documents (the default) or decisions: the query then \
+                            matches the decided, because, rejected and revisit_if text."
                     }
                 }
             }

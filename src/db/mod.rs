@@ -1194,6 +1194,62 @@ mod tests {
         assert_eq!((d.accepted_at, d.accepted_version), (None, None));
     }
 
+    /// Documents written before the decisions index (#1221): the migration
+    /// leaves them unindexed (no rows, NULL `decisions_version`), and the
+    /// store indexes them from their HTML on the first read.
+    #[test]
+    fn test_migrations_document_decisions_index_old_documents_on_first_read() {
+        use sha2::{Digest, Sha256};
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        Database::configure_connection(&mut conn, true).unwrap();
+        let db = Database { conn };
+        let pos = MIGRATIONS
+            .iter()
+            .position(|m| m.id == "20261210011606_document_decisions")
+            .expect("document decisions migration registered");
+        db.migrate_with(&MIGRATIONS[..pos]).unwrap();
+        let html = r##"<script type="application/json" id="d">{"decided":"Keep it","because":"old"}</script><cd-decision src="#d"></cd-decision>"##;
+        let sha = format!("{:x}", Sha256::digest(html.as_bytes()));
+        db.conn()
+            .execute(
+                "INSERT INTO documents (id, title, current_version, harness, created_at, updated_at)
+                 VALUES ('d1', 'Old', 1, 'codex', 't', 't')",
+                [],
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO document_versions (id, document_id, number, source, byte_size,
+                     sha256, created_at)
+                 VALUES ('v1', 'd1', 1, 'mcp', ?1, ?2, '2026-12-01T00:00:00.000000Z')",
+                rusqlite::params![html.len() as i64, sha],
+            )
+            .unwrap();
+        std::fs::create_dir_all(dir.path().join("d1")).unwrap();
+        std::fs::write(dir.path().join("d1").join("1.html"), html).unwrap();
+
+        db.migrate_with(MIGRATIONS).unwrap();
+        let (indexed, rows): (Option<i64>, i64) = db
+            .conn()
+            .query_row(
+                "SELECT decisions_version, (SELECT COUNT(*) FROM document_decisions)
+                 FROM documents WHERE id = 'd1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((indexed, rows), (None, 0));
+
+        let store = crate::documents::store::DocumentStore::new(&db, dir.path().to_path_buf());
+        let found = store.decisions(&Default::default()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].decided.as_str(), found[0].written_by.as_deref()),
+            ("Keep it", Some("codex"))
+        );
+    }
+
     #[test]
     fn test_migrations_end_reason_leaves_existing_rows_null() {
         // Build the schema as it stood before this migration, seed open and

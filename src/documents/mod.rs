@@ -2,6 +2,7 @@ pub mod blob;
 pub mod blocks;
 pub mod checks;
 pub mod csp;
+pub mod decisions;
 pub mod diff;
 pub mod error;
 pub mod export;

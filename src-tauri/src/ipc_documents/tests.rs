@@ -84,14 +84,14 @@ fn error_body(e: &str) -> Value {
 
 #[test]
 fn doc_methods_are_listed_in_the_ipc_methods() {
-    for m in [PUBLISH, SEARCH, META] {
+    for m in [PUBLISH, SEARCH, META, DECISIONS] {
         assert!(crate::ipc::METHODS.contains(&m), "{m} missing from METHODS");
     }
 }
 
 #[test]
 fn paired_remote_devices_are_refused_every_doc_method() {
-    for method in [PUBLISH, SEARCH, META, "doc.anything_later"] {
+    for method in [PUBLISH, SEARCH, META, DECISIONS, "doc.anything_later"] {
         let err = check_caller(Caller::PairedRemote, method).unwrap_err();
         assert!(
             err.contains(method) && err.contains("local CLI"),
@@ -563,4 +563,32 @@ fn an_env_value_refuses_only_inside_its_workspace() {
     std::fs::create_dir_all(&outside).unwrap();
     f.publish(json!({ "html": html, "title": "T", "cwd": outside.display().to_string() }))
         .unwrap();
+}
+
+/// `doc.decisions` lists the decisions of every document, filters by
+/// status, and refuses unknown params; `doc.search` is unchanged.
+#[test]
+fn doc_decisions_lists_decisions_through_the_router() {
+    let f = Fixture::new();
+    let html = format!(
+        "<script type=\"application/json\" id=\"d\">{}</script><cd-decision src=\"#d\"></cd-decision>",
+        json!({ "decided": "Use SQLite", "because": "embedded" })
+    );
+    let (published, _) = f.publish(json!({ "html": html, "title": "Plan" })).unwrap();
+    let (value, announce) =
+        route(&f.db(), f.root(), DECISIONS, json!({ "query": "sqlite" })).unwrap();
+    assert!(announce.is_none());
+    assert_eq!(
+        (value["kind"].as_str(), value["scope"].as_str()),
+        (Some("decisions"), Some("all"))
+    );
+    assert_eq!(value["results"][0]["decided"], "Use SQLite");
+    assert_eq!(value["results"][0]["document"]["id"], published["id"]);
+    assert_eq!(value["results"][0]["written_by"], "CLI");
+
+    let accepted = decisions(&f.db(), f.root(), json!({ "status": "accepted" })).unwrap();
+    assert_eq!(accepted["count"], 0);
+    let err = decisions(&f.db(), f.root(), json!({ "kind": "x" })).unwrap_err();
+    assert_eq!(error_body(&err)["error"], "invalid");
+    assert!(f.search(json!({})).unwrap().get("kind").is_none());
 }

@@ -38,7 +38,7 @@ Agents see these as `mcp__claudette__doc_*`.
 
 | Tool | What it does | Arguments |
 |---|---|---|
-| `doc_search` | Finds documents by words in the title, description, tags or visible text. With no query, lists the most recently updated. | `query`, `tags` (all must match), `scope`: `session`, `workspace`, `repo` (default) or `all` |
+| `doc_search` | Finds documents by words in the title, description, tags or visible text. With no query, lists the most recently updated. With `kind: "decisions"`, searches decisions instead (see [Decisions](#decisions)). | `query`, `tags` (all must match), `scope`: `session`, `workspace`, `repo` (default) or `all`, `kind`: `documents` (default) or `decisions` |
 | `doc_guide` | Returns the writing guide, the theme stylesheet to inline, the allowed CDN hosts, the rich block names, the block kit's address and the status values. Called once per session. | none |
 | `doc_create` | Publishes a new document as version 1. | `title`, `html`, optional `description`, `tags` |
 | `doc_edit` | Revises a document with exact find-and-replace edits, saved as a new version. The preferred way to change a document. | `id`, `base_version`, `edits` (each `old_string` and `new_string`), `change_summary` |
@@ -63,6 +63,22 @@ Every document has a status: `draft`, `in-review`, `accepted` or `superseded`. D
 - You accept the version you are looking at: if a newer version was saved in the meantime, the accept is refused and nothing changes. Accepting records when and which version you accepted. If the document names an older one in `supersedes`, that one becomes `superseded` in the same step and points back at the new one. The accept is refused if the older document was already superseded by a different one.
 - Editing an accepted document (a new version from an agent, the CLI, or a restore) returns it to `in-review`, and the reply says so. Editing a superseded document leaves its status alone.
 - Metadata: `author` (up to 80 characters; shown instead of the harness that wrote version 1), `for` (who it is for, up to 200), `reviewers` (up to 10 names), `links` (up to 10 of `{kind, target, label}`, where `kind` is `document` with a document id, `workspace` with a path relative to the workspace, or `url` with an `https://` address) and `supersedes` (the id of the document this one replaces). `supersedes` cannot change once the document has been accepted, even after an edit returns it to `in-review`.
+
+### Decisions
+
+Claudette keeps an index of the valid `cd-decision` blocks in the current version of every document, so agents can check whether something is already decided before proposing it. `doc_search` with `kind: "decisions"` (and [`claudette doc search --decisions`](#from-the-command-line)) returns one result per decision, newest first:
+
+- the decision (`decided`), `because`, `rejected`, `revisit_if` and the block's `supersedes`;
+- the document's id, title, `url` and status (a decision has no status of its own);
+- `written_by`: the document's `author`, or else the harness that wrote version 1;
+- `written_at`: when the version that holds the decision was written;
+- `superseded_by`: the id and title of the accepted document that replaced this one, if any.
+
+The query matches words in `decided`, `because`, `rejected` and `revisit_if`; every word must appear. `scope` and `tags` work as for documents, and archived documents are left out. Without `kind`, or with `kind: "documents"`, `doc_search` returns documents exactly as before.
+
+Blocks that fail the decision schema are not indexed. The index follows every new version, edit, replace and restore. Documents from before the index existed are indexed the first time decisions are listed (and in the background shortly after the app starts); a document whose file is missing counts as having no decisions until its next version.
+
+A decision block's `supersedes` is for display only: a document replaces another only through its `supersedes` metadata. When the two differ, the write carries a [`supersedes_mismatch`](#warnings) warning.
 
 ### Edit rules
 
@@ -192,6 +208,7 @@ The same scan also checks how the document is written. These warnings do not sto
 | `missing_source` | A `cd-metrics`, `cd-chart` or `cd-table` block that does not say where its numbers come from. |
 | `code_unpinned` | A `cd-code` block with no `commit`. The warning names the workspace's current commit, which the block will be pinned to. If the write has no workspace, the warning says so. |
 | `missing_alt` | An `<img>` with no `alt` attribute, or a `cd-compare` or `cd-annotate` block with no `alt`. `alt=""` counts as alt text for a decorative image. |
+| `supersedes_mismatch` | A `cd-decision` block whose `supersedes` names a document the document's own `supersedes` metadata does not (or the metadata is empty). The warning tells the agent to set it with `doc_update_meta`, or, once the document has been accepted and the metadata can no longer change, to correct the block. |
 
 The theme stylesheet from `doc_guide`, pasted as is, raises none of these warnings.
 
@@ -220,6 +237,7 @@ claudette doc publish report.html --id <id> --summary "Tuesday run"
 claudette doc publish report.html --id <id> --base-version 3
 claudette doc search flake --tag ci
 claudette doc search --json
+claudette doc search --decisions sqlite --status accepted
 claudette doc meta <id> --status in-review --reviewer Sam
 ```
 
@@ -235,6 +253,8 @@ claudette doc meta <id> --status in-review --reviewer Sam
 It prints `published <id> v<n> · claudette-doc://<id>/v<n>` followed by one `warning:` line per warning. If the HTML holds what looks like a secret, nothing is saved: the command prints the kind of secret and its line, and exits with an error. Documents published from a terminal record the workspace whose worktree contains the current directory, when there is one.
 
 **`doc search [query]`** searches across every repository and workspace and prints one line per document: id, current version, title and tags. `--tag` keeps only documents with every tag given. It works while publishing is switched off.
+
+With `--decisions` it searches [decisions](#decisions) instead and prints one line per decision: the date, the document's status, the decision, the document's title and id, and what superseded it. `--status` (`draft`, `in-review`, `accepted` or `superseded`, only with `--decisions`) keeps decisions in documents with that status. `--json` prints the result object, with the same fields an agent gets.
 
 **`doc meta <id>`** sets status and metadata under the same rules as an agent's `doc_update_meta` (see [Status and metadata](#status-and-metadata)). It never accepts a document: `--status accepted` is recorded as proposed.
 

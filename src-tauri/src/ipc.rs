@@ -110,6 +110,7 @@ pub(crate) const METHODS: &[&str] = &[
     "doc.publish",
     "doc.search",
     "doc.meta",
+    "doc.decisions",
 ];
 
 const DEFAULT_CHAT_SNAPSHOT_LIMIT: i64 = 50;
