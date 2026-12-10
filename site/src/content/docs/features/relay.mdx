@@ -136,13 +136,17 @@ A link is shown once and works once. It holds a secret, so Claudette never logs 
 - **An invite addressed to you** appears in People with **Accept** and **Decline**. If you already know the inviter, their fingerprint shows before you accept; otherwise it shows after, so you can compare it with them.
 - **A link someone sent you**: choose **Join with a link**, paste it and choose **Check link**. Claudette shows the inviter's fingerprint from the link before you join. Compare it with them, then choose **Join**. A link for another relay is refused.
 
-If the relay's records don't match the fingerprint in the link, joining is refused and nothing is pinned. Until a link's join succeeds, the fingerprint it names is held only tentatively: a later link from the same person replaces it, and if the relay rejects the link outright (a made-up or already-used link), Claudette drops it. So a made-up link can't stop a genuine invite, by link or addressed to you, from the same person later.
+If the relay's records don't match the fingerprint in the link, joining is refused and nothing is pinned. Until a link's join succeeds, the fingerprint it names is held only tentatively: a later link from the same person replaces it. Claudette never drops it because of anything the relay says, even when the relay rejects the link outright, because a relay could use that to turn a link back into trust on first use. So a made-up link that names the wrong fingerprint for someone blocks them on this device until you compare fingerprints with them, as below.
 
 ### Forgetting an old fingerprint
 
-Once a link has joined successfully, its fingerprint is bound to that person on this device, and a later link naming a different fingerprint for them is refused. **Join with a link** then shows both fingerprints and offers **Forget the old fingerprint**. Do that only after confirming with the person, over another channel, that they changed their identity. Forgetting applies to this device only: it removes the binding, not a fingerprint already pinned for them or anything on the relay.
+Once a link has joined successfully, its fingerprint is bound to that person on this device, and a later link naming a different fingerprint for them is refused. **Join with a link** then shows both fingerprints. If the person really changed their identity, ask them to read out their fingerprint over another channel and type it there. Claudette acts only when it's the fingerprint the relay serves for them now: it trusts that fingerprint on this device in place of the old one. Forgetting applies to this device only; it changes nothing on the relay.
 
-A link's fingerprint can also block someone the other way: if a link named a fingerprint their account doesn't have, this device refuses them. Their name in People then shows **Refused**; click it to see the fingerprint in the link next to the one their account has now, with **Forget the link's fingerprint**. Accepting an invite from them shows the same. Forgetting removes the link's fingerprint and the refusal it caused, so this device trusts them on first use the next time they show up. Compare the fingerprint their account has now with them first.
+A link's fingerprint can also block someone the other way: if a link named a fingerprint their account doesn't have, this device refuses them. Their name in People then shows **Refused**; click it to see the fingerprint in the link next to the fingerprint the relay serves now. Accepting an invite from them shows the same. Ask them to read out their fingerprint over another channel, type it, and click **Forget the link's fingerprint**:
+
+- If it's the fingerprint the relay serves now, the refusal is lifted and this device trusts that fingerprint, marked as compared.
+- If it's the fingerprint in the link, the relay is serving a different key than the link, so nothing changes. Don't trust the account until you know why.
+- Any other fingerprint also changes nothing.
 
 Accepting a teammate's new identity (below) replaces a link's fingerprint for them with the one you compared.
 
