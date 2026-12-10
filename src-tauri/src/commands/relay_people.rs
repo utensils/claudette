@@ -37,6 +37,9 @@ pub struct RelayPeople {
     pub connected: Vec<SessionSummary>,
     pub join_requests: Vec<JoinRequest>,
     pub ask_before_join: bool,
+    /// Roles and scopes this machine's open invites propose, for the host
+    /// to confirm against the teammate who joined (#1128).
+    pub proposals: Vec<InviteProposal>,
 }
 
 #[tauri::command]
@@ -47,6 +50,7 @@ pub async fn relay_list_people(app: AppHandle) -> R<RelayPeople> {
         connected: sessions.map(|s| s.list()).unwrap_or_default(),
         join_requests: approvals(&app).pending(),
         ask_before_join: g.ask_before_join(),
+        proposals: g.open_proposals().map_err(|e| e.to_string())?,
     })
 }
 

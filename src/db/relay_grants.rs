@@ -56,6 +56,10 @@ pub struct InviteProposalRow {
     /// JSON array of `{"kind", "id"}`.
     pub targets_json: String,
     pub expires_at_ms: i64,
+    /// The invite's team and, for a targeted invite, its target (#1128).
+    /// `None` for proposals written without them.
+    pub team_id: Option<String>,
+    pub target_account_id: Option<String>,
 }
 
 /// A workspace as scoping needs it.
@@ -64,6 +68,22 @@ pub struct ScopedWorkspaceRow {
     pub id: String,
     pub repository_id: String,
     pub worktree_path: Option<String>,
+}
+
+fn proposal_row(
+    relay_origin: &str,
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<InviteProposalRow> {
+    Ok(InviteProposalRow {
+        relay_origin: relay_origin.to_string(),
+        invite_id: row.get(0)?,
+        role: row.get(1)?,
+        whole_machine: row.get::<_, i64>(2)? != 0,
+        targets_json: row.get(3)?,
+        expires_at_ms: row.get(4)?,
+        team_id: row.get(5)?,
+        target_account_id: row.get(6)?,
+    })
 }
 
 impl Database {
@@ -220,8 +240,9 @@ impl Database {
     ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT OR REPLACE INTO relay_invite_proposals
-               (relay_origin, invite_id, role, whole_machine, targets, expires_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+               (relay_origin, invite_id, role, whole_machine, targets, expires_at_ms,
+                team_id, target_account_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 proposal.relay_origin,
                 proposal.invite_id,
@@ -229,6 +250,8 @@ impl Database {
                 proposal.whole_machine as i64,
                 proposal.targets_json,
                 proposal.expires_at_ms,
+                proposal.team_id,
+                proposal.target_account_id,
             ],
         )?;
         Ok(())
@@ -241,21 +264,28 @@ impl Database {
     ) -> Result<Option<InviteProposalRow>, rusqlite::Error> {
         self.conn
             .query_row(
-                "SELECT role, whole_machine, targets, expires_at_ms FROM relay_invite_proposals
-                 WHERE relay_origin = ?1 AND invite_id = ?2",
+                "SELECT invite_id, role, whole_machine, targets, expires_at_ms, team_id,
+                        target_account_id
+                 FROM relay_invite_proposals WHERE relay_origin = ?1 AND invite_id = ?2",
                 params![relay_origin, invite_id],
-                |row| {
-                    Ok(InviteProposalRow {
-                        relay_origin: relay_origin.to_string(),
-                        invite_id: invite_id.to_string(),
-                        role: row.get(0)?,
-                        whole_machine: row.get::<_, i64>(1)? != 0,
-                        targets_json: row.get(2)?,
-                        expires_at_ms: row.get(3)?,
-                    })
-                },
+                |row| proposal_row(relay_origin, row),
             )
             .optional()
+    }
+
+    /// Every proposal kept for `relay_origin`, oldest first.
+    pub fn relay_invite_proposal_list(
+        &self,
+        relay_origin: &str,
+    ) -> Result<Vec<InviteProposalRow>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT invite_id, role, whole_machine, targets, expires_at_ms, team_id,
+                    target_account_id
+             FROM relay_invite_proposals WHERE relay_origin = ?1
+             ORDER BY created_at, invite_id",
+        )?;
+        stmt.query_map(params![relay_origin], |row| proposal_row(relay_origin, row))?
+            .collect()
     }
 
     pub fn relay_invite_proposal_delete(

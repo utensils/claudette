@@ -65,6 +65,8 @@ pub mod code {
     pub const INVALID_REQUEST: &str = "invalid_request";
     /// An enrolment request no longer matches the one the user compared.
     pub const REQUEST_CHANGED: &str = "request_changed";
+    /// A role above Viewer for chosen workspaces or repositories (D67).
+    pub const SCOPED_ROLE_TOO_HIGH: &str = "scoped_role_too_high";
 }
 
 impl From<RelayError> for RelayUiError {

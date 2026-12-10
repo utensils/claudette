@@ -68,12 +68,12 @@ fn panicking_deps() -> DepsFactory {
     Arc::new(|| panic!("dependencies must not be built"))
 }
 
-struct Device {
+pub(super) struct Device {
     _dir: tempfile::TempDir,
-    db_path: PathBuf,
+    pub(super) db_path: PathBuf,
     store: Arc<MemoryStore>,
     identity_account: String,
-    control: Arc<RelayControl>,
+    pub(super) control: Arc<RelayControl>,
     hooks: Arc<Hooks>,
 }
 
@@ -110,7 +110,7 @@ fn device(phoenix: &FakePhoenix, instance: &str, name: &str) -> Device {
     }
 }
 
-async fn wait_for(
+pub(super) async fn wait_for(
     control: &RelayControl,
     what: &str,
     f: impl Fn(&RelayStatus) -> bool,
@@ -1014,7 +1014,12 @@ async fn oidc_poll_slows_down_and_ends_on_denial() {
 }
 
 /// A root device of its own account, signed in with `code`.
-async fn root_with(phoenix: &FakePhoenix, instance: &str, code: &str, name: &str) -> Device {
+pub(super) async fn root_with(
+    phoenix: &FakePhoenix,
+    instance: &str,
+    code: &str,
+    name: &str,
+) -> Device {
     phoenix.relay.lock().invites.insert(code.into());
     let d = device(phoenix, instance, &format!("{name}'s Mac"));
     d.control.start().await.unwrap();

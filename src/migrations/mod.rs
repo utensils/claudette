@@ -404,4 +404,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261210041000_relay_binding_confirmed.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261210041100_relay_invite_proposal_team",
+        sql: include_str!("20261210041100_relay_invite_proposal_team.sql"),
+        legacy_version: None,
+    },
 ];

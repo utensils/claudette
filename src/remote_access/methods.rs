@@ -216,6 +216,11 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_contact_compare_fingerprint",
     // Path counters (#1130): local totals, never read remotely.
     "relay_path_stats",
+    // The People UI (#1128, #1256).
+    "relay_team_inspect_link",
+    "relay_contact_forget_binding",
+    "relay_team_invite",
+    "relay_connect_contact",
 ];
 
 /// Local-socket IPC methods only the `claudette` CLI on this machine may

@@ -179,6 +179,11 @@ pub struct InviteProposal {
     pub role: Role,
     pub scope: GrantScope,
     pub expires_at_ms: u64,
+    /// The invite's team (#1128), so the host can match a teammate who
+    /// joined it. `None` for a proposal recorded without one.
+    pub team_id: Option<String>,
+    /// The account a targeted invite was for; `None` for a link invite.
+    pub target_account_id: Option<String>,
 }
 
 /// Why a grant operation failed.
@@ -437,12 +442,46 @@ impl PersonGrants {
             .map_err(db_err)
     }
 
+    /// Refuse `role` over `scope` before an invite carrying them is created
+    /// at the relay: the D67 cap and the targets this machine has. Nothing
+    /// is written.
+    pub fn check_proposal(&self, role: Role, scope: &GrantScope) -> Result<(), GrantError> {
+        check_scoped_role(role, scope)?;
+        Self::check_targets(&self.open()?, scope)
+    }
+
     /// Record the role and scope invite `invite_id` proposes, for the host
     /// to confirm once someone accepts it. Expires with the invite (at
     /// most [`MAX_PROPOSAL_TTL_MS`]).
     pub fn propose_for_invite(
         &self,
         invite_id: Uuid,
+        role: Role,
+        scope: GrantScope,
+        expires_at_ms: u64,
+    ) -> Result<InviteProposal, GrantError> {
+        self.propose(invite_id, None, None, role, scope, expires_at_ms)
+    }
+
+    /// [`Self::propose_for_invite`] for a team invite, recording its team
+    /// and target so the host can match the teammate who joined (#1128).
+    pub fn propose_for_team_invite(
+        &self,
+        invite_id: Uuid,
+        team_id: Uuid,
+        target: Option<Uuid>,
+        role: Role,
+        scope: GrantScope,
+        expires_at_ms: u64,
+    ) -> Result<InviteProposal, GrantError> {
+        self.propose(invite_id, Some(team_id), target, role, scope, expires_at_ms)
+    }
+
+    fn propose(
+        &self,
+        invite_id: Uuid,
+        team_id: Option<Uuid>,
+        target: Option<Uuid>,
         role: Role,
         scope: GrantScope,
         expires_at_ms: u64,
@@ -456,47 +495,41 @@ impl PersonGrants {
             GrantScope::WholeMachine => Vec::new(),
             GrantScope::Targets { targets } => targets.clone(),
         };
-        db.relay_invite_proposal_put(&InviteProposalRow {
+        let row = InviteProposalRow {
             relay_origin: self.origin.as_str().to_string(),
             invite_id: invite_id.to_string(),
             role: role.as_str().to_string(),
             whole_machine,
             targets_json: serde_json::to_string(&targets).map_err(db_err)?,
             expires_at_ms: i64::try_from(expires_at_ms).unwrap_or(i64::MAX),
-        })
-        .map_err(db_err)?;
-        Ok(InviteProposal {
-            invite_id: invite_id.to_string(),
-            role,
-            scope,
-            expires_at_ms,
-        })
+            team_id: team_id.map(|t| t.to_string()),
+            target_account_id: target.map(|t| t.to_string()),
+        };
+        db.relay_invite_proposal_put(&row).map_err(db_err)?;
+        proposal_from_row(row).ok_or_else(|| GrantError::NoProposal(invite_id.to_string()))
     }
 
     /// The proposal invite `invite_id` carries, if it has not expired.
     pub fn invite_proposal(&self, invite_id: Uuid) -> Result<Option<InviteProposal>, GrantError> {
         let db = self.open()?;
         let _ = db.relay_invite_proposal_prune(i64::try_from(now_ms()).unwrap_or(i64::MAX));
-        let Some(row) = db
+        Ok(db
             .relay_invite_proposal_get(self.origin.as_str(), &invite_id.to_string())
             .map_err(db_err)?
-        else {
-            return Ok(None);
-        };
-        let Ok(role) = row.role.parse::<Role>() else {
-            return Ok(None);
-        };
-        let targets: Vec<GrantTarget> = serde_json::from_str(&row.targets_json).map_err(db_err)?;
-        Ok(Some(InviteProposal {
-            invite_id: row.invite_id,
-            role,
-            scope: if row.whole_machine {
-                GrantScope::WholeMachine
-            } else {
-                GrantScope::Targets { targets }
-            },
-            expires_at_ms: u64::try_from(row.expires_at_ms).unwrap_or(0),
-        }))
+            .and_then(proposal_from_row))
+    }
+
+    /// Every proposal that has not expired, oldest first, for the host to
+    /// confirm against the teammates who joined (#1128).
+    pub fn open_proposals(&self) -> Result<Vec<InviteProposal>, GrantError> {
+        let db = self.open()?;
+        let _ = db.relay_invite_proposal_prune(i64::try_from(now_ms()).unwrap_or(i64::MAX));
+        Ok(db
+            .relay_invite_proposal_list(self.origin.as_str())
+            .map_err(db_err)?
+            .into_iter()
+            .filter_map(proposal_from_row)
+            .collect())
     }
 
     /// The host user confirmed that `account` (who accepted invite
@@ -535,6 +568,27 @@ impl PersonGrants {
             .relay_invite_proposal_delete(self.origin.as_str(), &invite_id.to_string())
             .map_err(db_err)
     }
+}
+
+/// A stored proposal, or `None` when its role is one this build does not
+/// know or its targets do not parse (fail closed: nothing to confirm).
+fn proposal_from_row(row: InviteProposalRow) -> Option<InviteProposal> {
+    let role = row.role.parse::<Role>().ok()?;
+    let scope = if row.whole_machine {
+        GrantScope::WholeMachine
+    } else {
+        GrantScope::Targets {
+            targets: serde_json::from_str(&row.targets_json).ok()?,
+        }
+    };
+    Some(InviteProposal {
+        invite_id: row.invite_id,
+        role,
+        scope,
+        expires_at_ms: u64::try_from(row.expires_at_ms).unwrap_or(0),
+        team_id: row.team_id,
+        target_account_id: row.target_account_id,
+    })
 }
 
 /// [`GuestAccess`] over [`PersonGrants`], with the host user's approvals

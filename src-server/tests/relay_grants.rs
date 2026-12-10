@@ -816,6 +816,94 @@ async fn an_invite_creates_a_grant_only_once_the_host_confirms() {
     assert_eq!(*t.role().borrow(), Some(Role::Viewer));
 }
 
+/// #1128: a team invite's proposal records its team and target, so the
+/// host can match the teammate who joined, and lists until confirmed. The
+/// D67 cap and the targets are checked before the invite is created
+/// (`check_proposal`), and again when the proposal is written.
+#[tokio::test]
+async fn a_team_invite_proposal_names_its_team_and_target() {
+    let w = World::new().await;
+    let a_only = || GrantScope::Targets {
+        targets: vec![GrantTarget::Workspace("wa".into())],
+    };
+    for role in [
+        Role::Collaborator,
+        Role::Approver,
+        Role::Operator,
+        Role::Owner,
+    ] {
+        assert_eq!(
+            w.grants.check_proposal(role, &a_only()).unwrap_err(),
+            GrantError::ScopedRoleTooHigh(role)
+        );
+        w.grants
+            .check_proposal(role, &GrantScope::WholeMachine)
+            .unwrap();
+    }
+    w.grants.check_proposal(Role::Viewer, &a_only()).unwrap();
+    assert_eq!(
+        w.grants
+            .check_proposal(
+                Role::Viewer,
+                &GrantScope::Targets {
+                    targets: vec![GrantTarget::Workspace("nope".into())],
+                },
+            )
+            .unwrap_err(),
+        GrantError::UnknownTarget("nope".into())
+    );
+
+    let (invite, team) = (Uuid::new_v4(), Uuid::new_v4());
+    let expires = claudette::relay::encoding::now_ms() + 60_000;
+    assert_eq!(
+        w.grants
+            .propose_for_team_invite(
+                invite,
+                team,
+                Some(w.kim_account),
+                Role::Collaborator,
+                a_only(),
+                expires,
+            )
+            .unwrap_err(),
+        GrantError::ScopedRoleTooHigh(Role::Collaborator)
+    );
+    assert!(w.grants.open_proposals().unwrap().is_empty());
+    let p = w
+        .grants
+        .propose_for_team_invite(
+            invite,
+            team,
+            Some(w.kim_account),
+            Role::Viewer,
+            a_only(),
+            expires,
+        )
+        .unwrap();
+    assert_eq!(p.team_id, Some(team.to_string()));
+    assert_eq!(p.target_account_id, Some(w.kim_account.to_string()));
+    assert_eq!(w.grants.open_proposals().unwrap(), vec![p.clone()]);
+    // A link invite has no target; an expired proposal is not listed.
+    let link_invite = Uuid::new_v4();
+    w.grants
+        .propose_for_team_invite(
+            link_invite,
+            team,
+            None,
+            Role::Operator,
+            GrantScope::WholeMachine,
+            1,
+        )
+        .unwrap();
+    assert_eq!(w.grants.open_proposals().unwrap(), vec![p]);
+    let grant = w
+        .grants
+        .confirm_invite(invite, w.kim_account, &w.kim_fingerprint, None, None)
+        .unwrap();
+    assert_eq!(grant.role, Role::Viewer);
+    assert!(w.grants.open_proposals().unwrap().is_empty(), "used up");
+}
+
 /// D67: until agents are confined, a grant of chosen workspaces or
 /// repositories is Viewer at most; more needs the whole machine.
 #[tokio::test]

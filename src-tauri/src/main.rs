@@ -1521,6 +1521,10 @@ fn main() {
             commands::relay_teams::relay_team_decline_invite,
             commands::relay_teams::relay_contact_reverify,
             commands::relay_teams::relay_contact_compare_fingerprint,
+            commands::relay_contacts::relay_team_inspect_link,
+            commands::relay_contacts::relay_contact_forget_binding,
+            commands::relay_contacts::relay_team_invite,
+            commands::relay_contacts::relay_connect_contact,
             // Usage
             commands::usage::get_claude_code_usage,
             commands::usage::get_session_usage,
