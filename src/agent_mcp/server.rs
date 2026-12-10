@@ -25,6 +25,7 @@ use crate::agent_mcp::protocol::{
     BridgePayload, BridgeRequest, BridgeResponse, JsonRpcRequest, JsonRpcResponse,
     MCP_PROTOCOL_VERSION, error_codes,
 };
+use crate::agent_mcp::resources;
 use crate::agent_mcp::tools::send_to_user::{
     ALLOWED_DOCUMENT_TYPES, ALLOWED_IMAGE_TYPES, allowed_text_types,
 };
@@ -48,6 +49,11 @@ pub const ENV_INTERACTION_ENABLED: &str = "CLAUDETTE_MCP_INTERACTION";
 /// `doc_*` tools only then; the parent checks the setting again on every
 /// call. Absent / any other value = off.
 pub const ENV_DOCUMENTS_ENABLED: &str = "CLAUDETTE_MCP_DOCUMENTS";
+/// Set to `"true"` by the parent when rich blocks are enabled at launch
+/// ([`crate::agent_mcp::rich_blocks_enabled`]). The grandchild lists and serves
+/// the `claudette://rich-blocks` resource only then. Absent / any other value
+/// = off.
+pub const ENV_RICH_BLOCKS_ENABLED: &str = "CLAUDETTE_MCP_RICH_BLOCKS";
 pub const SEND_TO_USER_TOOL_NAME: &str = "send_to_user";
 pub const SCHEDULE_WAKEUP_TOOL_NAME: &str = "ScheduleWakeup";
 pub const CRON_CREATE_TOOL_NAME: &str = "CronCreate";
@@ -67,6 +73,7 @@ pub struct ServerConfig {
     pub token: String,
     pub interaction_enabled: bool,
     pub documents_enabled: bool,
+    pub rich_blocks_enabled: bool,
 }
 
 impl ServerConfig {
@@ -81,6 +88,7 @@ impl ServerConfig {
             token: required(ENV_TOKEN)?,
             interaction_enabled: on(ENV_INTERACTION_ENABLED),
             documents_enabled: on(ENV_DOCUMENTS_ENABLED),
+            rich_blocks_enabled: on(ENV_RICH_BLOCKS_ENABLED),
         })
     }
 }
@@ -139,7 +147,7 @@ async fn handle_request(req: JsonRpcRequest, config: &ServerConfig) -> Option<Js
     match req.method.as_str() {
         "initialize" => Some(JsonRpcResponse::success(
             id,
-            initialize_result(config.interaction_enabled),
+            initialize_result(config.interaction_enabled, config.rich_blocks_enabled),
         )),
         "tools/list" => {
             let mut result =
@@ -148,6 +156,19 @@ async fn handle_request(req: JsonRpcRequest, config: &ServerConfig) -> Option<Js
             Some(JsonRpcResponse::success(id, result))
         }
         "tools/call" => Some(handle_tools_call(id, req.params, config).await),
+        "resources/list" => Some(JsonRpcResponse::success(
+            id,
+            resources::list_result(config.rich_blocks_enabled),
+        )),
+        "resources/templates/list" => Some(JsonRpcResponse::success(
+            id,
+            resources::templates_list_result(),
+        )),
+        "resources/read" => Some(resources::read(
+            id,
+            req.params.as_ref(),
+            config.rich_blocks_enabled,
+        )),
         _ => Some(JsonRpcResponse::error(
             id,
             error_codes::METHOD_NOT_FOUND,
@@ -156,7 +177,7 @@ async fn handle_request(req: JsonRpcRequest, config: &ServerConfig) -> Option<Js
     }
 }
 
-fn initialize_result(interaction_enabled: bool) -> Value {
+fn initialize_result(interaction_enabled: bool, rich_blocks_enabled: bool) -> Value {
     // The `instructions` field is the spec-blessed channel for telling the
     // host (and through it, the model) when this server is relevant. It
     // complements the per-tool description rather than duplicating it: the
@@ -187,11 +208,16 @@ fn initialize_result(interaction_enabled: bool) -> Value {
             (it is recorded in the transcript).",
         );
     }
+    // `resources` only while rich blocks are on (the one resource is
+    // `claudette://rich-blocks`), so a session with them off initializes
+    // exactly as before the resource existed.
+    let mut capabilities = json!({ "tools": {} });
+    if rich_blocks_enabled {
+        capabilities["resources"] = json!({});
+    }
     json!({
         "protocolVersion": MCP_PROTOCOL_VERSION,
-        "capabilities": {
-            "tools": {}
-        },
+        "capabilities": capabilities,
         "serverInfo": {
             "name": SERVER_NAME,
             "version": env!("CARGO_PKG_VERSION"),
@@ -985,6 +1011,18 @@ mod tests {
         token: &str,
         interaction_enabled: bool,
     ) -> Vec<Value> {
+        let config = ServerConfig {
+            socket_addr: socket_addr.to_string(),
+            token: token.to_string(),
+            interaction_enabled,
+            documents_enabled: false,
+            rich_blocks_enabled: true,
+        };
+        drive_serve_with(input, config).await
+    }
+
+    /// [`drive_serve`] with a full config.
+    async fn drive_serve_with(input: &str, config: ServerConfig) -> Vec<Value> {
         let (mut client, server) = duplex(64 * 1024);
         let (mut server_out, mut client_out) = duplex(64 * 1024);
 
@@ -995,16 +1033,8 @@ mod tests {
             client.shutdown().await.unwrap();
         });
 
-        let socket_addr = socket_addr.to_string();
-        let token = token.to_string();
         let server_task = tokio::spawn(async move {
             let mut reader = BufReader::new(server);
-            let config = ServerConfig {
-                socket_addr,
-                token,
-                interaction_enabled,
-                documents_enabled: false,
-            };
             super::serve(&mut reader, &mut server_out, &config)
                 .await
                 .unwrap();
@@ -1021,6 +1051,77 @@ mod tests {
             .filter(|l| !l.is_empty())
             .map(|l| serde_json::from_str(l).expect("valid json"))
             .collect()
+    }
+
+    /// The resource requests a client makes, in order: initialize,
+    /// resources/list, resources/read of the rich blocks URI, and
+    /// resources/templates/list.
+    async fn resource_round_trip(rich_blocks_enabled: bool) -> Vec<Value> {
+        let input = [
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "resources/list", "params": {} }),
+            json!({
+                "jsonrpc": "2.0", "id": 3, "method": "resources/read",
+                "params": { "uri": resources::RICH_BLOCKS_URI }
+            }),
+            json!({ "jsonrpc": "2.0", "id": 4, "method": "resources/templates/list" }),
+        ]
+        .iter()
+        .map(|r| format!("{r}\n"))
+        .collect::<String>();
+        let config = ServerConfig::from_lookup(|k| match k {
+            ENV_SOCKET_ADDR => Some("ignored".into()),
+            ENV_TOKEN => Some("ignored".into()),
+            ENV_RICH_BLOCKS_ENABLED => Some(rich_blocks_enabled.to_string()),
+            _ => None,
+        })
+        .unwrap();
+        let resps = drive_serve_with(&input, config).await;
+        assert_eq!(resps.len(), 4);
+        resps
+    }
+
+    #[tokio::test]
+    async fn rich_blocks_resource_is_listed_and_read_when_enabled() {
+        let r = resource_round_trip(true).await;
+        assert_eq!(
+            r[0]["result"]["capabilities"],
+            json!({ "tools": {}, "resources": {} })
+        );
+        let listed = r[1]["result"]["resources"].as_array().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["uri"], "claudette://rich-blocks");
+        let contents = &r[2]["result"]["contents"][0];
+        assert_eq!(contents["uri"], "claudette://rich-blocks");
+        assert_eq!(contents["text"], resources::RICH_BLOCKS_RESOURCE);
+        assert_eq!(r[3]["result"]["resourceTemplates"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn rich_blocks_resource_is_absent_when_disabled() {
+        let r = resource_round_trip(false).await;
+        // Capabilities exactly as before the resource existed.
+        assert_eq!(r[0]["result"]["capabilities"], json!({ "tools": {} }));
+        assert_eq!(r[1]["result"]["resources"], json!([]));
+        assert!(r[2].get("result").is_none());
+        assert_eq!(r[2]["error"]["code"], error_codes::RESOURCE_NOT_FOUND);
+        assert_eq!(r[2]["error"]["data"]["uri"], "claudette://rich-blocks");
+    }
+
+    #[test]
+    fn rich_blocks_env_is_off_unless_true() {
+        let config = |v: Option<&str>| {
+            ServerConfig::from_lookup(|k| match k {
+                ENV_SOCKET_ADDR | ENV_TOKEN => Some("x".into()),
+                ENV_RICH_BLOCKS_ENABLED => v.map(String::from),
+                _ => None,
+            })
+            .unwrap()
+            .rich_blocks_enabled
+        };
+        assert!(config(Some("true")));
+        assert!(!config(Some("false")));
+        assert!(!config(None));
     }
 
     #[tokio::test]
