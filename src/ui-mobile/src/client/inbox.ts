@@ -1,3 +1,4 @@
+import { allowOnceOptionId } from "../chat/pending";
 import i18n from "../i18n";
 import { RpcFailure, toRpcError, type RpcError } from "./errors";
 import type { RpcClient } from "./methods";
@@ -94,11 +95,25 @@ export function rpcInboxSource(rpc: RpcClient): InboxSource {
             ...ids,
             approved: answer.approved,
             reason: answer.reason,
+            ...(answer.approved ? allowOnceParam(item) : {}),
           });
           return;
       }
     },
   };
+}
+
+/**
+ * `option_id` for an Inbox Allow: the chat's rule (`allowOnceOptionId`) over
+ * the options the feed lists. None for an item without options (a non-ACP
+ * agent, or a host older than this change), so the host picks as it does today.
+ */
+function allowOnceParam(item: NeedsYouItem): { option_id?: string } {
+  if (item.kind !== "permission") return {};
+  const id = allowOnceOptionId({
+    acpOptions: item.permissionOptions.map((o) => ({ optionId: o.optionId, kind: o.kind })),
+  });
+  return id === null ? {} : { option_id: id };
 }
 
 export class InboxStore {

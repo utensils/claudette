@@ -431,3 +431,173 @@ fn a_relayed_stream_is_ignored() {
     t.observe_stream_payload(&payload);
     assert_eq!(t.latest_tool("c"), None);
 }
+
+/// The input an ACP agent's permission request leaves in the desktop's
+/// pending map (`agent::acp::protocol`, `session/request_permission`), with
+/// keys the feed must not pass on: cwd, env-like option metadata, the
+/// agent label and the old/new text of an edit.
+fn acp_permission_input() -> Value {
+    json!({
+        "acpMethod": "session/request_permission",
+        "acpOptions": [
+            {"optionId": "always-1", "name": "Always allow git", "kind": "allow_always",
+             "_meta": {"env": {"TOKEN": "s3cret"}, "path": "/Users/me/.ssh"}},
+            {"optionId": "once-1", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "reject-1", "name": "Reject", "kind": "reject_once"},
+            {"optionId": "odd-1", "kind": "something_new"},
+            {"optionId": "", "name": "Blank id", "kind": "allow_once"},
+            {"optionId": "no-kind", "name": "No kind"},
+            "nonsense"
+        ],
+        "codexApprovalKind": "commandExecution",
+        "codexAgentLabel": "Gemini",
+        "command": "git push",
+        "cwd": "/Users/me/secret-project",
+        "oldText": "before",
+        "newText": "after",
+        "reason": "Push the branch"
+    })
+}
+
+fn one_item(tool_name: &str, input: Value) -> Value {
+    let db = Database::open_in_memory().unwrap();
+    let live = vec![session(
+        "chat-acp",
+        "ws-acp",
+        false,
+        vec![pending("call-1", tool_name, input)],
+    )];
+    let tracker = InboxTracker::new();
+    tracker.observe(&live, 7);
+    let feed = build_feed(&db, &live, &tracker, 9).unwrap();
+    serde_json::to_value(&feed.needs_you[0]).unwrap()
+}
+
+/// The wire shape of an ACP permission item, pinned: each option's id and
+/// kind as the agent sent them (in its order, unknown kinds kept), and
+/// nothing else from the options (not even the name) or the input. The phone decodes this
+/// same literal in `src/ui-mobile/src/client/inbox.test.ts`.
+#[test]
+fn an_acp_permission_item_carries_only_id_and_kind_of_each_option() {
+    assert_eq!(
+        one_item("CodexCommandApproval", acp_permission_input()),
+        json!({
+            "id": "chat-acp:call-1",
+            "kind": "permission",
+            "workspace_id": "ws-acp",
+            "workspace_name": "",
+            "repository_id": "",
+            "repository_name": "",
+            "chat_session_id": "chat-acp",
+            "chat_session_name": "",
+            "tool_use_id": "call-1",
+            "tool_name": "CodexCommandApproval",
+            "answer_method": "submit_agent_approval",
+            "waiting_since": 7,
+            "target": "git push",
+            "permission_options": [
+                {"option_id": "always-1", "kind": "allow_always"},
+                {"option_id": "once-1", "kind": "allow_once"},
+                {"option_id": "reject-1", "kind": "reject_once"},
+                {"option_id": "odd-1", "kind": "something_new"}
+            ]
+        })
+    );
+}
+
+/// Every other agent's permission item is unchanged on the wire: no
+/// `permission_options` key at all. So are questions and plans that carry
+/// `acpOptions` (formless `interaction_*` questions do): only permission
+/// items list options.
+#[test]
+fn items_without_acp_options_are_unchanged_on_the_wire() {
+    let bash = one_item("Bash", json!({"command": "ls", "description": "list"}));
+    assert_eq!(
+        bash,
+        json!({
+            "id": "chat-acp:call-1",
+            "kind": "permission",
+            "workspace_id": "ws-acp",
+            "workspace_name": "",
+            "repository_id": "",
+            "repository_name": "",
+            "chat_session_id": "chat-acp",
+            "chat_session_name": "",
+            "tool_use_id": "call-1",
+            "tool_name": "Bash",
+            "answer_method": "submit_agent_approval",
+            "waiting_since": 7,
+            "target": "ls"
+        })
+    );
+    let mut question = acp_permission_input();
+    question["questions"] = json!([{"question": "Go?", "options": []}]);
+    let item = one_item("AskUserQuestion", question);
+    assert!(item.get("permission_options").is_none(), "{item}");
+    assert!(item.get("target").is_none(), "{item}");
+}
+
+/// An optional ACP elicitation field (`agent::acp::elicitation` sets
+/// `optional: true`) is optional in the feed; a question that never says
+/// so has no `optional` key, exactly as before.
+#[test]
+fn an_optional_question_is_marked_and_others_are_unchanged() {
+    let item = one_item(
+        "AskUserQuestion",
+        json!({"questions": [
+            {"id": "notes", "header": "Notes", "question": "Anything else?",
+             "multiSelect": false, "options": [], "optional": true},
+            {"question": "Which?", "multiSelect": true,
+             "options": [{"label": "A", "description": "first"}]},
+            {"question": "Odd flag?", "options": [], "optional": "yes"}
+        ]}),
+    );
+    assert_eq!(
+        item["questions"],
+        json!([
+            {"question": "Anything else?", "header": "Notes", "multi_select": false,
+             "options": [], "optional": true},
+            {"question": "Which?", "header": null, "multi_select": true,
+             "options": [{"label": "A", "description": "first"}]},
+            {"question": "Odd flag?", "header": null, "multi_select": false, "options": []}
+        ])
+    );
+}
+
+/// A scoped caller keeps the options of items in its workspaces (they are
+/// part of what it may answer) and never sees an out-of-scope item's.
+#[test]
+fn a_scoped_feed_keeps_options_only_on_items_it_may_see() {
+    let options = json!([{"option_id": "once-1", "kind": "allow_once"}]);
+    let feed = json!({
+        "needs_you": [
+            {"id": "a:1", "workspace_id": "in", "kind": "permission", "permission_options": options},
+            {"id": "b:2", "workspace_id": "out", "kind": "permission",
+             "permission_options": [{"option_id": "other", "kind": "allow_once"}]}
+        ],
+        "running": [],
+        "summary": {"running": 0, "needs_you": 2, "server_time": 5, "workspaces": [
+            {"workspace_id": "in", "running": 0, "needs_you": 1},
+            {"workspace_id": "out", "running": 0, "needs_you": 1}
+        ]}
+    });
+    let out = filter_for_scope(feed, |ws| ws == "in");
+    assert_eq!(
+        out["needs_you"],
+        json!([{"id": "a:1", "workspace_id": "in", "kind": "permission", "permission_options": options}])
+    );
+    assert!(!out.to_string().contains("other"), "{out}");
+}
+
+/// A phone reads an item from an older host (no `optional`, no
+/// `permission_options`) with both at their defaults.
+#[test]
+fn an_item_from_an_older_host_reads_with_defaults() {
+    let item: NeedsYouItem = serde_json::from_value(json!({
+        "id": "c:t", "kind": "question", "workspace_id": "w", "chat_session_id": "c",
+        "tool_use_id": "t", "questions": [{"question": "Q?", "options": []}]
+    }))
+    .unwrap();
+    assert!(item.permission_options.is_empty());
+    assert!(!item.questions.unwrap()[0].optional);
+}

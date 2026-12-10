@@ -56,10 +56,27 @@ export interface AgentQuestion {
   optional: boolean;
 }
 
+/**
+ * One of an ACP agent's permission options, as the host lists it on a
+ * permission item (`permission_options`). Id and kind are as the agent
+ * sent them; `allowOnceOptionId` decides which one Allow sends.
+ */
+export interface PermissionOption {
+  optionId: string;
+  /** `allow_once`, `allow_always`, `reject_once`, `reject_always`, or a kind this phone does not know. */
+  kind: string;
+}
+
 export type NeedsYouItem =
   | (ItemContext & { kind: "question"; questions: AgentQuestion[] })
   | (ItemContext & { kind: "plan"; planFile: string | null; stepCount: number | null })
-  | (ItemContext & { kind: "permission"; toolName: string; target: string | null });
+  | (ItemContext & {
+      kind: "permission";
+      toolName: string;
+      target: string | null;
+      /** Empty for non-ACP agents and from hosts older than this change. */
+      permissionOptions: PermissionOption[];
+    });
 
 export type NeedsYouKind = NeedsYouItem["kind"];
 
@@ -115,6 +132,14 @@ function decodeQuestion(raw: unknown): AgentQuestion | null {
   };
 }
 
+function decodePermissionOption(raw: unknown): PermissionOption | null {
+  const o = asRecord(raw);
+  const optionId = o && str(o, "option_id");
+  const kind = o && str(o, "kind");
+  if (!o || !optionId || !kind) return null;
+  return { optionId, kind };
+}
+
 function decodeNeedsYou(raw: unknown): NeedsYouItem | null {
   const o = asRecord(raw);
   if (!o) return null;
@@ -154,6 +179,9 @@ function decodeNeedsYou(raw: unknown): NeedsYouItem | null {
         kind,
         toolName: str(o, "tool_name") ?? "",
         target: str(o, "target"),
+        permissionOptions: arr(o, "permission_options")
+          .map(decodePermissionOption)
+          .filter((p): p is PermissionOption => p !== null),
       };
     default:
       // A kind from a newer host: skipped, not an error.

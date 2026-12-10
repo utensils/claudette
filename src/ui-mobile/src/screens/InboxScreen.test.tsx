@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import type { MockHost } from "../client/mockHost";
 import { MACHINE, setup } from "../test/harness";
 import { InboxScreen } from "./InboxScreen";
 
@@ -338,5 +339,88 @@ describe("roles", () => {
     await heading("Saved payment methods");
     expect(inCard("Saved payment methods", "Answer")).toBeTruthy();
     expect(screen.queryByText(/View only/)).not.toBeInTheDocument();
+  });
+});
+
+describe("optional questions and permission options from the Inbox", () => {
+  // The host's literal items (see `src/ops/inbox/tests.rs`), named so the card has a heading.
+  const ACP_ITEM = {
+    id: "chat-acp:call-1",
+    kind: "permission",
+    workspace_id: "ws-acp",
+    workspace_name: "Gemini push",
+    chat_session_id: "chat-acp",
+    tool_use_id: "call-1",
+    tool_name: "CodexCommandApproval",
+    answer_method: "submit_agent_approval",
+    waiting_since: 7,
+    target: "git push",
+    permission_options: [
+      { option_id: "always-1", kind: "allow_always" },
+      { option_id: "once-1", kind: "allow_once" },
+      { option_id: "reject-1", kind: "reject_once" },
+    ],
+  };
+  const OPTIONAL_ITEM = {
+    id: "chat-q:q-1",
+    kind: "question",
+    workspace_id: "ws-q",
+    workspace_name: "Release notes",
+    chat_session_id: "chat-q",
+    tool_use_id: "q-1",
+    answer_method: "submit_agent_answer",
+    waiting_since: 7,
+    questions: [{ question: "Anything else?", header: "Notes", multi_select: false, options: [], optional: true }],
+  };
+
+  async function press(button: string, configure?: (host: MockHost) => void) {
+    const ctx = await setup({
+      configure: (h) => {
+        h.setInbox({ needs_you: [ACP_ITEM], running: [] });
+        configure?.(h);
+      },
+    });
+    ctx.renderUi(ui());
+    await heading("Gemini push");
+    await userEvent.click(inCard("Gemini push", button));
+    await waitFor(() => expect(ctx.host.rpcCalls("submit_agent_approval")).toHaveLength(1));
+    return { ...ctx, params: ctx.host.rpcCalls("submit_agent_approval")[0].params };
+  }
+
+  it("Allow once sends the allow-once option id, as the chat does", async () => {
+    const { params } = await press("Allow once");
+    expect(params).toMatchObject({ chat_session_id: "chat-acp", tool_use_id: "call-1", approved: true, option_id: "once-1" });
+  });
+
+  it("Deny sends no option id", async () => {
+    const { params } = await press("Deny");
+    expect(params).toMatchObject({ approved: false });
+    expect("option_id" in params).toBe(false);
+  });
+
+  it("an item answered elsewhere is still dropped with a note, after one call", async () => {
+    const { host } = await press("Allow once", (h) =>
+      h.reply("submit_agent_approval", () => {
+        throw "No pending permission request for tool_use_id call-1 (pending: [])";
+      }),
+    );
+    expect(await screen.findByText("That was already answered somewhere else.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Gemini push" })).not.toBeInTheDocument();
+    expect(host.rpcCalls("submit_agent_approval")).toHaveLength(1);
+  });
+
+  it("an optional question can be sent empty, with an empty string, as from the chat", async () => {
+    const { host, renderUi } = await setup({ configure: (h) => h.setInbox({ needs_you: [OPTIONAL_ITEM], running: [] }) });
+    renderUi(ui());
+    await heading("Release notes");
+    await userEvent.click(screen.getByRole("button", { name: "Answer" }));
+    expect(await screen.findByText("Optional")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(host.rpcCalls("submit_agent_answer")).toHaveLength(1));
+    expect(host.rpcCalls("submit_agent_answer")[0].params).toEqual({
+      chat_session_id: "chat-q",
+      tool_use_id: "q-1",
+      answers: { "Anything else?": "" },
+    });
   });
 });

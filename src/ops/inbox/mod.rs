@@ -118,6 +118,29 @@ pub struct Question {
     pub multi_select: bool,
     #[serde(default)]
     pub options: Vec<QuestionOption>,
+    /// The agent can do without an answer (an ACP elicitation field its
+    /// schema does not require). Left out when false, so other agents'
+    /// questions are unchanged on the wire.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub optional: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// One of an ACP permission request's options, as the desktop's approval
+/// card reads it (`acpOptions[]`): its id and kind only, passed through as
+/// the agent sent them; the phone decides which one Allow sends, by the
+/// same rule as its chat screen. The name is left out: the phone does not
+/// show it, and some agents put part of the command in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PermissionOption {
+    pub option_id: String,
+    /// `allow_once`, `allow_always`, `reject_once`, `reject_always`, or a
+    /// kind this host does not know (kept as sent).
+    pub kind: String,
 }
 
 /// One thing waiting for the user.
@@ -153,6 +176,10 @@ pub struct NeedsYouItem {
     /// Permissions only: the command, file or URL the tool acts on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// Permissions only: the ACP permission options the agent offered.
+    /// Left out when there are none (every non-ACP agent).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permission_options: Vec<PermissionOption>,
 }
 
 /// The tool a running agent used last.
@@ -371,6 +398,7 @@ pub fn build_feed(
                 step_count: None,
                 plan_file_path: None,
                 target: None,
+                permission_options: Vec::new(),
             };
             match kind {
                 ItemKind::Question => item.questions = Some(questions_of(&p.input)),
@@ -379,7 +407,10 @@ pub fn build_feed(
                     item.step_count = plan_step_count(text);
                     item.plan_file_path = plan_file_path(&p.input);
                 }
-                ItemKind::Permission => item.target = tool_target(&p.input),
+                ItemKind::Permission => {
+                    item.target = tool_target(&p.input);
+                    item.permission_options = permission_options_of(&p.input);
+                }
             }
             needs_you.push(item);
         }
@@ -449,7 +480,31 @@ pub fn questions_of(input: &Value) -> Vec<Question> {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 options,
+                optional: q.get("optional").and_then(Value::as_bool).unwrap_or(false),
             })
+        })
+        .collect()
+}
+
+/// The ACP permission options of a permission prompt's input
+/// (`acpOptions`, see `agent::acp::protocol`): id and kind of each, nothing
+/// else from the option or the input. An option without a non-blank string
+/// id and kind is skipped, as the desktop's card skips it.
+pub fn permission_options_of(input: &Value) -> Vec<PermissionOption> {
+    let Some(list) = input.get("acpOptions").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let text = |o: &Value, key: &str| {
+        o.get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(String::from)
+    };
+    list.iter()
+        .filter_map(|o| {
+            let option_id = text(o, "optionId")?;
+            let kind = text(o, "kind")?;
+            Some(PermissionOption { option_id, kind })
         })
         .collect()
 }
@@ -567,6 +622,7 @@ const SCOPED_ITEM_FIELDS: &[&str] = &[
     "questions",
     "step_count",
     "target",
+    "permission_options",
 ];
 
 const SCOPED_RUNNING_FIELDS: &[&str] = &[
