@@ -6,10 +6,11 @@ import {
   type LinkState,
 } from "./connection";
 import { asRecord, str, type Json } from "./decode";
+import { FACTORIES_FEATURE, FACTORY_UPDATED_EVENT } from "./factories";
+import { FactoryFixture } from "./factoryFixtures";
 import type { MethodName } from "./methods";
 import {
   CHANGES_FEATURE,
-  FACTORIES_FEATURE,
   INBOX_CHANGED_EVENT,
   INBOX_FEATURE,
   INBOX_METHOD,
@@ -226,6 +227,10 @@ export class MockHost implements Transport {
   relayDevices: Json[] = [];
   /** What `resume_connections` does; nothing by default. */
   onResume: () => void = () => {};
+  /** The desktop's factories; decisions announce `factory-updated` on `factoryConnection`. */
+  readonly factories = new FactoryFixture((id) => this.factoryUpdated(this.factoryConnection, id));
+  /** The connection the factory fixture's events name. */
+  factoryConnection = "saved-1";
 
   constructor(options: MockHostOptions = {}) {
     const profile = options.profile ?? "desktop";
@@ -233,6 +238,8 @@ export class MockHost implements Transport {
     this.handlers.set("capabilities", capabilitiesReply(profile, options.features, options.role));
     for (const [method, handler] of Object.entries(this.defaults())) {
       if (method === INBOX_METHOD && !servesInbox) continue;
+      // Only the desktop serves the factory methods (#1187).
+      if (method.startsWith("factory_") && profile !== "desktop") continue;
       this.handlers.set(method, handler);
     }
   }
@@ -341,6 +348,11 @@ export class MockHost implements Transport {
       return { ...(asRecord(reply) ?? {}), role };
     });
     this.emit(RELAY_ROLE_CHANGED_EVENT, { connection_id: id, payload: { role } });
+  }
+
+  /** The desktop's `factory-updated` for connection `id`: `{factory_id}` only. */
+  factoryUpdated(id: string, factoryId: string): void {
+    this.emit(FACTORY_UPDATED_EVENT, { connection_id: id, payload: { factory_id: factoryId } });
   }
 
   /** The Inbox change event for `id`, as A1's host sends it: `{workspace_id}` only. */
@@ -579,11 +591,11 @@ export class MockHost implements Transport {
         default_backend_id: "anthropic",
       }),
       send_chat_photos: () => ({ ok: true }),
-      factory_portfolio: () => ({ factories: [] }),
-      factory_overview: () => ({ lanes: { queued: 0, in_flight: 0, review: 0, done: 0 } }),
-      factory_runs: () => [],
-      factory_owner_action_complete: () => null,
-      factory_review_loop_answer: () => null,
+      factory_portfolio: () => this.factories.portfolio(),
+      factory_get_overview: (p) => this.factories.overview(p),
+      factory_task_review_rounds: (p) => this.factories.reviewRounds(p),
+      factory_owner_action_complete: (p) => this.factories.complete(p),
+      factory_review_loop_answer: (p) => this.factories.answer(p),
     };
   }
 }

@@ -1,11 +1,9 @@
 import { arr, asRecord, num, str, type Json } from "./decode";
 
-// PROVISIONAL: everything here except A1 (inbox, #1184), A2 (changes,
-// #1185) and A3 (usage, #1186), whose server sides are in, is typed from
-// issue #1187 (A4, factories), whose server side has not merged. When it merges, change its names and wire
-// shapes here (and its fixtures in ./mockHost.ts); nothing else in the
-// client names them. Features listed here are gated like any other, so a
-// host that lacks them (every host today) hides them.
+// The area contracts of A1 (inbox, #1184), A2 (changes, #1185) and A3
+// (usage, #1186). A4's (factories, #1187) is in ./factories.ts. Features
+// listed here are gated like any other, so a host that lacks them hides
+// them.
 
 // ---------- A1: inbox (#1184), the host's real contract ----------
 // Method `get_inbox` (params `{}` or `{summary_only: true}`), a full
@@ -448,16 +446,9 @@ export interface SendChatPhotosParams {
   mentioned_files?: string[];
 }
 
-// ---------- A4: factories (#1187) ----------
-
-/** Reserved in Rust (`factories::FACTORIES`); no host advertises it yet. */
-export const FACTORIES_FEATURE = "factories";
-/** The desktop's existing factory event; A4 decides whether it reaches the phone. */
-export const FACTORY_UPDATED_EVENT = "factory-updated";
-
 // ---------- Method table ----------
 
-/** Params and results of the area methods. A1's and A2's are real; the rest are guesses until each area merges. */
+/** Params and results of the A1 to A3 area methods (A4's are `FactoryMethods`). */
 export interface ProvisionalMethods {
   get_inbox: { params: { summary_only?: boolean }; result: unknown };
   list_workspace_commits: {
@@ -477,11 +468,4 @@ export interface ProvisionalMethods {
     params: SendChatPhotosParams;
     result: { ok: true; duplicate?: boolean };
   };
-  // A4 pins these from the desktop's existing IPC methods; until its
-  // mapping table lands they are untyped.
-  factory_portfolio: { params: Record<string, unknown>; result: unknown };
-  factory_overview: { params: Record<string, unknown>; result: unknown };
-  factory_runs: { params: Record<string, unknown>; result: unknown };
-  factory_owner_action_complete: { params: Record<string, unknown>; result: unknown };
-  factory_review_loop_answer: { params: Record<string, unknown>; result: unknown };
 }

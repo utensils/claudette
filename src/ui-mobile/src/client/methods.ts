@@ -1,5 +1,6 @@
 import type { ChatMessage, ChatSession, InitialData, Workspace } from "../types";
 import { RpcFailure, toRpcError, type RpcError } from "./errors";
+import type { FactoryMethods } from "./factories";
 import type { ProvisionalMethods } from "./provisional";
 import type { Transport } from "./transport";
 
@@ -154,7 +155,7 @@ export interface CreatedWorkspace {
   setup_result?: unknown;
 }
 
-export type RpcMethods = BaseMethods & ProvisionalMethods;
+export type RpcMethods = BaseMethods & ProvisionalMethods & FactoryMethods;
 export type MethodName = keyof RpcMethods;
 export type ParamsOf<M extends MethodName> = RpcMethods[M]["params"];
 export type ResultOf<M extends MethodName> = RpcMethods[M]["result"];
