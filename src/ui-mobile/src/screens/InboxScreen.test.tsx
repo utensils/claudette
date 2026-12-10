@@ -356,9 +356,9 @@ describe("optional questions and permission options from the Inbox", () => {
     waiting_since: 7,
     target: "git push",
     permission_options: [
-      { option_id: "always-1", name: "Always allow", kind: "allow_always" },
-      { option_id: "once-1", name: "Allow", kind: "allow_once" },
-      { option_id: "reject-1", name: "Reject", kind: "reject_once" },
+      { option_id: "always-1", kind: "allow_always" },
+      { option_id: "once-1", kind: "allow_once" },
+      { option_id: "reject-1", kind: "reject_once" },
     ],
   };
   const OPTIONAL_ITEM = {

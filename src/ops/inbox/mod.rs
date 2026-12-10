@@ -130,14 +130,14 @@ fn is_false(b: &bool) -> bool {
 }
 
 /// One of an ACP permission request's options, as the desktop's approval
-/// card reads it (`acpOptions[]`): its id, name and kind only. The id and
-/// kind are passed through as the agent sent them; the phone decides which
-/// one Allow sends, by the same rule as its chat screen.
+/// card reads it (`acpOptions[]`): its id and kind only, passed through as
+/// the agent sent them; the phone decides which one Allow sends, by the
+/// same rule as its chat screen. The name is left out: the phone does not
+/// show it, and some agents put part of the command in it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PermissionOption {
     pub option_id: String,
-    pub name: String,
     /// `allow_once`, `allow_always`, `reject_once`, `reject_always`, or a
     /// kind this host does not know (kept as sent).
     pub kind: String,
@@ -487,12 +487,9 @@ pub fn questions_of(input: &Value) -> Vec<Question> {
 }
 
 /// The ACP permission options of a permission prompt's input
-/// (`acpOptions`, see `agent::acp::protocol`): id, name and kind of each,
-/// nothing else from the option or the input. An option without a
-/// non-blank string id and kind is skipped, as the desktop's card skips it;
-/// a missing name falls back to the id. A name is cut to
-/// [`OPTION_NAME_MAX_CHARS`]: agents may put part of the command in it
-/// ("Always allow git"), and the item's `target` is already the command.
+/// (`acpOptions`, see `agent::acp::protocol`): id and kind of each, nothing
+/// else from the option or the input. An option without a non-blank string
+/// id and kind is skipped, as the desktop's card skips it.
 pub fn permission_options_of(input: &Value) -> Vec<PermissionOption> {
     let Some(list) = input.get("acpOptions").and_then(Value::as_array) else {
         return Vec::new();
@@ -507,13 +504,7 @@ pub fn permission_options_of(input: &Value) -> Vec<PermissionOption> {
         .filter_map(|o| {
             let option_id = text(o, "optionId")?;
             let kind = text(o, "kind")?;
-            Some(PermissionOption {
-                name: text(o, "name")
-                    .map(|n| n.chars().take(OPTION_NAME_MAX_CHARS).collect())
-                    .unwrap_or_else(|| option_id.clone()),
-                option_id,
-                kind,
-            })
+            Some(PermissionOption { option_id, kind })
         })
         .collect()
 }
@@ -587,10 +578,6 @@ const TARGET_KEYS: &[&str] = &[
 
 /// Longest target shown, in characters.
 const TARGET_MAX_CHARS: usize = 200;
-
-/// Longest permission option name passed on, in characters. Names are
-/// button labels ("Allow", "Always allow").
-pub const OPTION_NAME_MAX_CHARS: usize = 60;
 
 /// What a tool input acts on: its command, file, path, URL or pattern.
 pub fn tool_target(input: &Value) -> Option<String> {

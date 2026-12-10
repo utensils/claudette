@@ -63,7 +63,6 @@ export interface AgentQuestion {
  */
 export interface PermissionOption {
   optionId: string;
-  name: string;
   /** `allow_once`, `allow_always`, `reject_once`, `reject_always`, or a kind this phone does not know. */
   kind: string;
 }
@@ -138,7 +137,7 @@ function decodePermissionOption(raw: unknown): PermissionOption | null {
   const optionId = o && str(o, "option_id");
   const kind = o && str(o, "kind");
   if (!o || !optionId || !kind) return null;
-  return { optionId, name: str(o, "name") ?? optionId, kind };
+  return { optionId, kind };
 }
 
 function decodeNeedsYou(raw: unknown): NeedsYouItem | null {

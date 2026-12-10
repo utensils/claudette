@@ -254,7 +254,7 @@ describe("decodeInboxFeed", () => {
 
 /**
  * An ACP agent's permission item, exactly as the host serves it: the same
- * literal as `an_acp_permission_item_carries_only_id_name_and_kind_of_each_option`
+ * literal as `an_acp_permission_item_carries_only_id_and_kind_of_each_option`
  * in `src/ops/inbox/tests.rs`.
  */
 const ACP_PERMISSION_ITEM = {
@@ -272,14 +272,14 @@ const ACP_PERMISSION_ITEM = {
   waiting_since: 7,
   target: "git push",
   permission_options: [
-    { option_id: "always-1", name: "Always allow", kind: "allow_always" },
-    { option_id: "once-1", name: "Allow", kind: "allow_once" },
-    { option_id: "reject-1", name: "Reject", kind: "reject_once" },
-    { option_id: "odd-1", name: "odd-1", kind: "something_new" },
+    { option_id: "always-1", kind: "allow_always" },
+    { option_id: "once-1", kind: "allow_once" },
+    { option_id: "reject-1", kind: "reject_once" },
+    { option_id: "odd-1", kind: "something_new" },
   ],
 };
 
-type WireOption = { option_id: string; name: string; kind: string };
+type WireOption = { option_id: string; kind: string };
 const [ALWAYS, ONCE, REJECT] = ACP_PERMISSION_ITEM.permission_options;
 
 /** Answer `item` through the real source and return what it sent. */
@@ -305,13 +305,13 @@ const withOptions = (options: WireOption[] | undefined) => {
 };
 
 describe("permission options in the Inbox", () => {
-  it("decodes the host's literal item: each option's id, name and kind, unknown kinds kept", () => {
+  it("decodes the host's literal item: each option's id and kind, unknown kinds kept", () => {
     const item = decodeInboxFeed({ needs_you: [ACP_PERMISSION_ITEM], running: [] })?.needsYou[0];
     expect(item?.kind === "permission" ? item.permissionOptions : null).toEqual([
-      { optionId: "always-1", name: "Always allow", kind: "allow_always" },
-      { optionId: "once-1", name: "Allow", kind: "allow_once" },
-      { optionId: "reject-1", name: "Reject", kind: "reject_once" },
-      { optionId: "odd-1", name: "odd-1", kind: "something_new" },
+      { optionId: "always-1", kind: "allow_always" },
+      { optionId: "once-1", kind: "allow_once" },
+      { optionId: "reject-1", kind: "reject_once" },
+      { optionId: "odd-1", kind: "something_new" },
     ]);
   });
 
@@ -321,16 +321,25 @@ describe("permission options in the Inbox", () => {
       return item?.kind === "permission" ? item.permissionOptions : null;
     };
     expect(decode([{ option_id: "x" }, { kind: "allow_once" }, { option_id: 3, kind: "allow_once" }, "x", { option_id: "y", kind: "allow_once" }])).toEqual([
-      { optionId: "y", name: "y", kind: "allow_once" },
+      { optionId: "y", kind: "allow_once" },
     ]);
     expect(decode("nope")).toEqual([]);
     expect(decode(undefined)).toEqual([]);
   });
 
-  it("Allow sends the allow-once id, never the allow-always one, whatever order the host lists them in", async () => {
-    const expected = { chat_session_id: "chat-acp", tool_use_id: "call-1", approved: true, reason: undefined, option_id: "once-1" };
-    expect(await sent(ACP_PERMISSION_ITEM, true)).toStrictEqual(expected);
-    expect(await sent(withOptions([ONCE, REJECT, ALWAYS]), true)).toStrictEqual(expected);
+  it("Allow sends the allow-once id, never the allow-always one listed before it", async () => {
+    expect(await sent(ACP_PERMISSION_ITEM, true)).toStrictEqual({
+      chat_session_id: "chat-acp",
+      tool_use_id: "call-1",
+      approved: true,
+      reason: undefined,
+      option_id: "once-1",
+    });
+  });
+
+  it("Allow sends the first allow-once id when the host lists two", async () => {
+    const params = await sent(withOptions([ALWAYS, ONCE, { option_id: "once-2", kind: "allow_once" }]), true);
+    expect(params.option_id).toBe("once-1");
   });
 
   it("Allow sends no option id when only one allow kind is offered", async () => {

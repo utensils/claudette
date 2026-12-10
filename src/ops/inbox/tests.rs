@@ -440,7 +440,7 @@ fn acp_permission_input() -> Value {
     json!({
         "acpMethod": "session/request_permission",
         "acpOptions": [
-            {"optionId": "always-1", "name": "Always allow", "kind": "allow_always",
+            {"optionId": "always-1", "name": "Always allow git", "kind": "allow_always",
              "_meta": {"env": {"TOKEN": "s3cret"}, "path": "/Users/me/.ssh"}},
             {"optionId": "once-1", "name": "Allow", "kind": "allow_once"},
             {"optionId": "reject-1", "name": "Reject", "kind": "reject_once"},
@@ -473,12 +473,12 @@ fn one_item(tool_name: &str, input: Value) -> Value {
     serde_json::to_value(&feed.needs_you[0]).unwrap()
 }
 
-/// The wire shape of an ACP permission item, pinned: each option's id,
-/// name and kind as the agent sent them (in its order, unknown kinds kept),
-/// and nothing else from the options or the input. The phone decodes this
+/// The wire shape of an ACP permission item, pinned: each option's id and
+/// kind as the agent sent them (in its order, unknown kinds kept), and
+/// nothing else from the options (not even the name) or the input. The phone decodes this
 /// same literal in `src/ui-mobile/src/client/inbox.test.ts`.
 #[test]
-fn an_acp_permission_item_carries_only_id_name_and_kind_of_each_option() {
+fn an_acp_permission_item_carries_only_id_and_kind_of_each_option() {
     assert_eq!(
         one_item("CodexCommandApproval", acp_permission_input()),
         json!({
@@ -496,10 +496,10 @@ fn an_acp_permission_item_carries_only_id_name_and_kind_of_each_option() {
             "waiting_since": 7,
             "target": "git push",
             "permission_options": [
-                {"option_id": "always-1", "name": "Always allow", "kind": "allow_always"},
-                {"option_id": "once-1", "name": "Allow", "kind": "allow_once"},
-                {"option_id": "reject-1", "name": "Reject", "kind": "reject_once"},
-                {"option_id": "odd-1", "name": "odd-1", "kind": "something_new"}
+                {"option_id": "always-1", "kind": "allow_always"},
+                {"option_id": "once-1", "kind": "allow_once"},
+                {"option_id": "reject-1", "kind": "reject_once"},
+                {"option_id": "odd-1", "kind": "something_new"}
             ]
         })
     );
@@ -568,12 +568,12 @@ fn an_optional_question_is_marked_and_others_are_unchanged() {
 /// part of what it may answer) and never sees an out-of-scope item's.
 #[test]
 fn a_scoped_feed_keeps_options_only_on_items_it_may_see() {
-    let options = json!([{"option_id": "once-1", "name": "Allow", "kind": "allow_once"}]);
+    let options = json!([{"option_id": "once-1", "kind": "allow_once"}]);
     let feed = json!({
         "needs_you": [
             {"id": "a:1", "workspace_id": "in", "kind": "permission", "permission_options": options},
             {"id": "b:2", "workspace_id": "out", "kind": "permission",
-             "permission_options": [{"option_id": "other", "name": "x", "kind": "allow_once"}]}
+             "permission_options": [{"option_id": "other", "kind": "allow_once"}]}
         ],
         "running": [],
         "summary": {"running": 0, "needs_you": 2, "server_time": 5, "workspaces": [
@@ -600,16 +600,4 @@ fn an_item_from_an_older_host_reads_with_defaults() {
     .unwrap();
     assert!(item.permission_options.is_empty());
     assert!(!item.questions.unwrap()[0].optional);
-}
-
-/// An option's name is a label, not a second copy of the command: a long
-/// one is cut, so the feed carries no more command text than `target`.
-#[test]
-fn a_long_option_name_is_cut() {
-    let long = format!("Always allow {}", "x".repeat(500));
-    let options = permission_options_of(&json!({"acpOptions": [
-        {"optionId": "a", "name": long, "kind": "allow_always"}
-    ]}));
-    assert_eq!(options[0].name.chars().count(), OPTION_NAME_MAX_CHARS);
-    assert!(options[0].name.starts_with("Always allow x"));
 }
