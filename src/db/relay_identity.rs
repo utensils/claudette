@@ -11,6 +11,11 @@ use super::Database;
 /// pre-#1176 key, filed under the instance-wide keychain account.
 pub const RELAY_IDENTITY_LEGACY: &str = "legacy";
 
+/// `relay_identity_schemes.scheme` of an origin with its own per-origin
+/// key, recorded when the key is first used so every key this instance
+/// made can be found again (Remove with no relay URL saved).
+pub const RELAY_IDENTITY_ORIGIN: &str = "origin";
+
 impl Database {
     /// The keychain scheme recorded for `relay_origin`, if any. No row means
     /// the origin's own per-origin keychain account.
@@ -35,6 +40,64 @@ impl Database {
         )?;
         stmt.query_map(params![RELAY_IDENTITY_LEGACY], |r| r.get(0))?
             .collect()
+    }
+
+    /// Every scheme row: `(relay_origin, scheme)`, as stored.
+    pub fn relay_identity_schemes(&self) -> Result<Vec<(String, String)>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT relay_origin, scheme FROM relay_identity_schemes ORDER BY relay_origin",
+        )?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    }
+
+    /// Record that `relay_origin` uses its own per-origin key, unless a row
+    /// already says which key it uses. Never writes `legacy`.
+    pub fn relay_identity_record_own(&self, relay_origin: &str) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO relay_identity_schemes (relay_origin, scheme)
+             VALUES (?1, ?2)",
+            params![relay_origin, RELAY_IDENTITY_ORIGIN],
+        )?;
+        Ok(())
+    }
+
+    /// Re-key a row stored under a non-canonical spelling (`from`) to the
+    /// canonical origin (`to`), in one transaction. A row already under
+    /// `to` wins; the other is dropped.
+    pub fn relay_identity_rekey(&self, from: &str, to: &str) -> Result<(), rusqlite::Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE OR IGNORE relay_identity_schemes SET relay_origin = ?2 WHERE relay_origin = ?1",
+            params![from, to],
+        )?;
+        tx.execute(
+            "DELETE FROM relay_identity_schemes WHERE relay_origin = ?1",
+            params![from],
+        )?;
+        tx.commit()
+    }
+
+    /// Drop every scheme row (a phone's install is being retired).
+    pub fn relay_identity_forget_all(&self) -> Result<(), rusqlite::Error> {
+        self.conn
+            .execute("DELETE FROM relay_identity_schemes", [])?;
+        Ok(())
+    }
+
+    /// Test support for other crates: record `relay_origin` as using the
+    /// instance's pre-#1176 key, as the migration does for an install
+    /// enrolled before it. Production code never writes `legacy`.
+    #[cfg(any(test, feature = "relay-test-support"))]
+    pub fn relay_identity_seed_legacy_for_test(
+        &self,
+        relay_origin: &str,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO relay_identity_schemes (relay_origin, scheme) VALUES (?1, ?2)",
+            params![relay_origin, RELAY_IDENTITY_LEGACY],
+        )?;
+        Ok(())
     }
 
     /// Drop `relay_origin`'s scheme row: its next key is a new one under
@@ -218,6 +281,34 @@ mod tests {
             db.relay_identity_legacy_origins().unwrap(),
             vec![A.to_string()]
         );
+    }
+
+    /// Enrolled on two relays: the settings, which used to apply to both,
+    /// stay active for the configured one and are parked for the other.
+    #[test]
+    fn the_migration_parks_the_settings_for_each_other_enrolled_relay() {
+        let db = before("20261210172517_relay_identity_per_origin");
+        own_pin(&db, A, "acct-a", true);
+        own_pin(&db, B, "acct-b", true);
+        // Stored with a trailing slash: still the configured relay.
+        db.set_app_setting(URL, &format!("{B}/")).unwrap();
+        db.set_app_setting(K1, "false").unwrap();
+        db.set_app_setting(K2, "true").unwrap();
+        db.migrate_with(MIGRATIONS).unwrap();
+        assert_eq!(
+            db.relay_origin_settings(A).unwrap(),
+            vec![
+                (K2.to_string(), "true".to_string()),
+                (K1.to_string(), "false".to_string()),
+            ]
+        );
+        assert!(db.relay_origin_settings(B).unwrap().is_empty());
+        assert_eq!(db.get_app_setting(K1).unwrap().as_deref(), Some("false"));
+        // Switching to A keeps its values.
+        db.relay_switch_origin(URL, A, Some(B), Some(A), &[K1, K2])
+            .unwrap();
+        assert_eq!(db.get_app_setting(K1).unwrap().as_deref(), Some("false"));
+        assert_eq!(db.get_app_setting(K2).unwrap().as_deref(), Some("true"));
     }
 
     #[test]

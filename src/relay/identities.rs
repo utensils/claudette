@@ -44,6 +44,35 @@ pub fn origin_account(instance_account: &str, origin: &RelayOrigin) -> String {
     format!("{instance_account}:origin-{}", hex::encode(&digest[..8]))
 }
 
+/// Re-key scheme rows stored under a non-canonical spelling of their
+/// origin (the migration copies `relay_url` as stored) to the canonical
+/// one, so lookups and retirement match. Rows that are not an origin at
+/// all are left alone. Database only; a no-op once done.
+pub fn canonicalize_schemes(db: &Database) -> Result<(), RelayError> {
+    for (stored, _) in db.relay_identity_schemes().map_err(db_err)? {
+        if let Ok(origin) = RelayOrigin::parse(&stored)
+            && origin.as_str() != stored
+        {
+            db.relay_identity_rekey(&stored, origin.as_str())
+                .map_err(db_err)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every relay this instance has a recorded device key for: each one a
+/// relay client started with since #1176, and each one the migration
+/// recorded as knowing the pre-#1176 key. Canonical, sorted.
+pub fn known_origins(db: &Database) -> Result<Vec<RelayOrigin>, RelayError> {
+    canonicalize_schemes(db)?;
+    Ok(db
+        .relay_identity_schemes()
+        .map_err(db_err)?
+        .iter()
+        .filter_map(|(o, _)| RelayOrigin::parse(o).ok())
+        .collect())
+}
+
 /// The keychain account holding the device key this instance uses with
 /// `origin`: the base account for a relay that already knew the instance's
 /// pre-#1176 key, its own [`origin_account`] otherwise. Database only.
@@ -52,6 +81,7 @@ pub fn identity_account(
     instance_account: &str,
     origin: &RelayOrigin,
 ) -> Result<String, RelayError> {
+    canonicalize_schemes(db)?;
     let legacy = db
         .relay_identity_scheme(origin.as_str())
         .map_err(db_err)?
@@ -63,14 +93,20 @@ pub fn identity_account(
     })
 }
 
-/// [`identity_account`] for the database at `db_path`.
+/// [`identity_account`] for the database at `db_path`, recording an
+/// origin with no scheme row as using its own key, so every key this
+/// instance makes can be found and retired later ([`known_origins`]). Call
+/// it right before the key is loaded or created.
 pub fn identity_account_at(
     db_path: &Path,
     instance_account: &str,
     origin: &RelayOrigin,
 ) -> Result<String, RelayError> {
     let db = Database::open(db_path).map_err(db_err)?;
-    identity_account(&db, instance_account, origin)
+    let account = identity_account(&db, instance_account, origin)?;
+    db.relay_identity_record_own(origin.as_str())
+        .map_err(db_err)?;
+    Ok(account)
 }
 
 /// The device-key items to delete when this instance stops using its keys
@@ -83,6 +119,7 @@ pub fn identity_items_to_retire(
     instance_account: &str,
     origins: &[RelayOrigin],
 ) -> Result<Vec<String>, RelayError> {
+    canonicalize_schemes(db)?;
     let mut items = BTreeSet::new();
     let mut uses_legacy = false;
     for origin in origins {
@@ -184,5 +221,54 @@ mod tests {
                 v
             }
         );
+    }
+
+    /// The migration copies `relay_url` as stored: a row under a raw
+    /// spelling still names the relay's key, and retiring it matches.
+    #[test]
+    fn a_legacy_row_under_a_raw_url_is_found_and_retired() {
+        let db = Database::open_in_memory().unwrap();
+        mark_legacy(&db, "http://127.0.0.1:4000/");
+        let o = origin("http://127.0.0.1:4000");
+        assert_ne!(o.as_str(), "http://127.0.0.1:4000/");
+        assert_eq!(identity_account(&db, BASE, &o).unwrap(), BASE);
+        assert_eq!(
+            db.relay_identity_legacy_origins().unwrap(),
+            vec![o.as_str().to_string()],
+            "re-keyed once to the canonical origin"
+        );
+        assert_eq!(
+            identity_items_to_retire(&db, BASE, std::slice::from_ref(&o)).unwrap(),
+            vec![BASE.to_string()]
+        );
+        forget_identities(&db, std::slice::from_ref(&o)).unwrap();
+        assert!(db.relay_identity_schemes().unwrap().is_empty());
+    }
+
+    /// A raw row next to a canonical one for the same relay: one row stays.
+    #[test]
+    fn canonicalizing_keeps_one_row_per_relay() {
+        let db = Database::open_in_memory().unwrap();
+        mark_legacy(&db, "http://127.0.0.1:4000/");
+        db.relay_identity_record_own("http://127.0.0.1:4000")
+            .unwrap();
+        canonicalize_schemes(&db).unwrap();
+        assert_eq!(
+            db.relay_identity_schemes().unwrap(),
+            vec![("http://127.0.0.1:4000".to_string(), "origin".to_string())]
+        );
+    }
+
+    #[test]
+    fn using_a_key_records_it_so_it_can_be_found_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.db");
+        let a = origin("https://a.example.com");
+        let acct = identity_account_at(&path, BASE, &a).unwrap();
+        assert_eq!(acct, origin_account(BASE, &a));
+        let db = Database::open(&path).unwrap();
+        assert_eq!(known_origins(&db).unwrap(), vec![a.clone()]);
+        // Recording never turns a relay legacy.
+        assert_eq!(identity_account(&db, BASE, &a).unwrap(), acct);
     }
 }

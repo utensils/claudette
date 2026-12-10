@@ -36,8 +36,10 @@ SELECT value, 'legacy' FROM app_settings
 -- configured relay's values stay in `app_settings` under the same keys, so
 -- every reader and the remote write protection of the `relay_` prefix are
 -- unchanged; switching relays parks the old relay's values here and restores
--- the new one's. Nothing moves in this migration: the values in
--- `app_settings` already belong to the configured relay.
+-- the new one's. The values in `app_settings` stay where they are: they are
+-- the configured relay's. Before this, they applied to every relay, so each
+-- other relay this install is enrolled with gets a parked copy and keeps
+-- them when the user switches to it.
 CREATE TABLE IF NOT EXISTS relay_origin_settings (
     relay_origin TEXT NOT NULL,
     key          TEXT NOT NULL,
@@ -45,3 +47,12 @@ CREATE TABLE IF NOT EXISTS relay_origin_settings (
     updated_at   TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (relay_origin, key)
 );
+
+INSERT OR IGNORE INTO relay_origin_settings (relay_origin, key, value)
+SELECT s.relay_origin, a.key, a.value
+  FROM relay_identity_schemes s
+  JOIN app_settings a
+    ON a.key IN ('relay_direct_connections', 'relay_ask_before_join')
+ WHERE s.scheme = 'legacy'
+   AND s.relay_origin <> COALESCE(
+         (SELECT rtrim(trim(value), '/') FROM app_settings WHERE key = 'relay_url'), '');

@@ -57,20 +57,30 @@ pub struct Departure {
     pub keychain_items: Vec<String>,
 }
 
-/// The relays "Remove relay from this device" and Sign out leave: the
-/// configured relay only, since each relay has its own key; with no relay
-/// URL saved, every relay with a pin or a pre-#1176 key. Their tokens go,
-/// and their device keys ([`identities::identity_items_to_retire`]).
+/// The relays "Remove relay from this device" and Sign out leave (D91):
+/// the configured relay only, since each relay has its own key. With no
+/// relay URL saved, every relay this instance knows: each one with a pin,
+/// and each one with a recorded device key ([`identities::known_origins`]:
+/// every relay a client started with, enrolled or not). Their tokens and
+/// device keys go ([`identities::identity_items_to_retire`]); with no URL
+/// saved, the instance's pre-#1176 key goes too, whatever still names it.
 pub fn departure(
     db: &Database,
     instance_account: &str,
     url: &str,
 ) -> Result<Departure, RelayError> {
-    let origins: Vec<RelayOrigin> = match parse(url) {
-        Some(origin) => vec![origin],
+    let configured = parse(url);
+    let origins: Vec<RelayOrigin> = match &configured {
+        Some(origin) => vec![origin.clone()],
         None => {
-            let mut all = db.relay_pin_origins().map_err(db_err)?;
-            all.extend(db.relay_identity_legacy_origins().map_err(db_err)?);
+            let mut all: Vec<String> = db
+                .relay_pin_origins()
+                .map_err(db_err)?
+                .iter()
+                .filter_map(|o| parse(o))
+                .chain(identities::known_origins(db)?)
+                .map(|o| o.as_str().to_string())
+                .collect();
             all.sort();
             all.dedup();
             all.iter().filter_map(|o| parse(o)).collect()
@@ -85,6 +95,9 @@ pub fn departure(
         instance_account,
         &origins,
     )?);
+    if configured.is_none() && !keychain_items.iter().any(|i| i == instance_account) {
+        keychain_items.push(instance_account.to_string());
+    }
     Ok(Departure {
         origins,
         keychain_items,

@@ -119,6 +119,29 @@ fn saw(relay: &FakeRelay, key: &[u8; 32]) -> bool {
         })
 }
 
+/// `joiner` (started on the relay) joins `root`'s account with a ticket.
+async fn join(root: &Arc<RelayControl>, joiner: &Arc<RelayControl>) -> RelayStatus {
+    let ticket = root.create_ticket(false).await.unwrap();
+    joiner.redeem(&ticket.ticket.code).await.unwrap();
+    let s = wait_for(root, "request", |s| !s.requests.is_empty()).await;
+    let r = &s.requests[0];
+    root.approve_request(
+        &r.enrolment_id.to_string(),
+        &crate::relay::encoding::b64(&r.device_id),
+        crate::relay::enrol::UserConfirmed::fingerprints_match(),
+    )
+    .await
+    .unwrap();
+    wait_for(joiner, "confirm", |s| s.phase == RelayPhase::ConfirmAccount).await;
+    joiner
+        .confirm_account(Some(
+            crate::relay::enrol::UserConfirmed::fingerprints_match(),
+        ))
+        .await
+        .unwrap();
+    wait_for(joiner, "joined", |s| s.ready).await
+}
+
 /// A started client for the configured relay, before any sign-in.
 async fn started(control: &RelayControl) -> RelayStatus {
     wait_for(control, "a started client", |s| s.device_id.is_some()).await
@@ -427,5 +450,129 @@ async fn an_install_enrolled_before_per_relay_keys_keeps_everything() {
     assert_ne!(again.device_id.as_deref(), Some(id_a.as_str()));
     assert!(install.store.get(&install.base).unwrap().is_none());
     assert!(install.store.get(&per_origin).unwrap().is_some());
+    control.shutdown().await;
+}
+
+/// D91: Sign out on one relay leaves another relay's key, tokens and own
+/// pin alone, and this relay's next key is a new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sign_out_leaves_another_relays_enrolment_alone() {
+    let a = FakePhoenix::start().await;
+    let b = FakePhoenix::start().await;
+    let install = Install::new(&[&a, &b], a.relay.origin.as_str());
+    let control = install.control();
+    let on_a = enrol(&control, &a, "AAAA2348").await;
+    let key_a = origin_account(&install.base, &a.relay.origin);
+    let tokens_a = token_account(&install.base, &a.relay.origin);
+    let a_key_bytes = install.store.get(&key_a).unwrap().unwrap().to_vec();
+    let a_tokens = install.store.get(&tokens_a).unwrap().unwrap().to_vec();
+
+    // On B this install joins an account whose root is elsewhere, so it
+    // can sign out (the last device of an account cannot).
+    let root_b = Install::new(&[&b], b.relay.origin.as_str());
+    let root_b_control = root_b.control();
+    enrol(&root_b_control, &b, "BBBB2348").await;
+    control.set_url(b.relay.origin.as_str()).await.unwrap();
+    started(&control).await;
+    let on_b = join(&root_b_control, &control).await;
+    control.sign_out().await.unwrap();
+    root_b_control.shutdown().await;
+    let after = started(&control).await;
+    assert_eq!(after.phase, RelayPhase::SignedOut);
+    assert_ne!(after.device_id, on_b.device_id, "B's next key is new");
+
+    assert_eq!(
+        install.store.get(&key_a).unwrap().unwrap().to_vec(),
+        a_key_bytes,
+        "A's key stays"
+    );
+    assert_eq!(
+        install.store.get(&tokens_a).unwrap().unwrap().to_vec(),
+        a_tokens,
+        "A's tokens stay"
+    );
+    let own: Vec<String> = install
+        .db()
+        .relay_own_pins()
+        .unwrap()
+        .into_iter()
+        .map(|(o, _)| o)
+        .collect();
+    assert_eq!(
+        own,
+        vec![a.relay.origin.as_str().to_string()],
+        "A's pin stays"
+    );
+
+    control.set_url(a.relay.origin.as_str()).await.unwrap();
+    let back = wait_for(&control, "A ready again", |s| s.ready).await;
+    assert_eq!(back.device_id, on_a.device_id);
+    control.shutdown().await;
+}
+
+/// D91: with no relay URL saved, Remove relay from this device leaves
+/// every relay this instance knows: each enrolled one, one that was only
+/// started, and one recorded as knowing the pre-#1176 key. Every relay's
+/// tokens, pins and own key go, and the instance-wide key too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remove_with_no_relay_url_leaves_every_relay() {
+    let a = FakePhoenix::start().await;
+    let b = FakePhoenix::start().await;
+    let c = FakePhoenix::start().await;
+    let install = Install::new(&[&a, &b, &c], a.relay.origin.as_str());
+    let control = install.control();
+    enrol(&control, &a, "AAAA2349").await;
+    control.set_url(b.relay.origin.as_str()).await.unwrap();
+    started(&control).await;
+    enrol(&control, &b, "BBBB2349").await;
+    // C: started, never enrolled.
+    control.set_url(c.relay.origin.as_str()).await.unwrap();
+    started(&control).await;
+    // D: a relay the migration recorded as knowing the old key, with the
+    // old key and tokens in the keychain but no pin left.
+    let d = crate::relay::encoding::RelayOrigin::parse("https://d.example.com").unwrap();
+    install
+        .db()
+        .relay_identity_seed_legacy_for_test(d.as_str())
+        .unwrap();
+    install.store.set(&install.base, b"old key").unwrap();
+    install
+        .store
+        .set(&token_account(&install.base, &d), b"old tokens")
+        .unwrap();
+
+    control.set_url("").await.unwrap();
+    assert!(control.status().local_account, "own pins on A and B");
+    control.remove_here().await.unwrap();
+
+    let origins = [&a.relay.origin, &b.relay.origin, &c.relay.origin, &d];
+    for o in origins {
+        assert!(
+            install
+                .store
+                .get(&token_account(&install.base, o))
+                .unwrap()
+                .is_none(),
+            "{} tokens",
+            o.as_str()
+        );
+        assert!(
+            install
+                .store
+                .get(&origin_account(&install.base, o))
+                .unwrap()
+                .is_none(),
+            "{} key",
+            o.as_str()
+        );
+    }
+    assert!(
+        install.store.get(&install.base).unwrap().is_none(),
+        "old key"
+    );
+    let db = install.db();
+    assert!(db.relay_pin_origins().unwrap().is_empty(), "every pin");
+    assert!(db.relay_identity_schemes().unwrap().is_empty());
+    assert!(!control.status().local_account);
     control.shutdown().await;
 }

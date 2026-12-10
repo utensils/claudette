@@ -92,9 +92,9 @@ The counters stay on this computer. Nothing is sent to the relay or anywhere els
 
 **Sign out** removes this device from the account and replaces this device's relay key. Adding it back needs another device's approval.
 
-**Remove relay from this device** works offline and needs no relay. It's shown whenever this device holds account data from a relay, even with the relay turned off. It asks first, then:
+**Remove relay from this device** works offline and needs no relay. It's shown whenever this device holds account data from the configured relay, or from any relay when no URL is saved, even with the relay turned off. It asks first, then:
 - stops the relay here;
-- deletes this device's key for the configured relay, its tokens and its copy of the account's device list (each relay has its own key, so accounts on other relays stay; with no relay URL saved, it does this for every relay);
+- deletes the configured relay's data, or any relay's when no URL is saved: this device's key for that relay, its tokens and its copy of the account's device list (each relay has its own key, so with a URL saved, accounts on other relays stay);
 - turns the relay off and clears the relay URL and that relay's settings.
 
 It leaves the [connection counters](#connection-counters): they hold no relay account data, and they age out after 90 days.

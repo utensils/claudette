@@ -1085,7 +1085,6 @@ impl RelayState {
         }
         let db = Database::open(db_path).map_err(err)?;
         if let Some(origin) = &origin {
-            identities::forget_identities(&db, std::slice::from_ref(origin)).map_err(err)?;
             for account in db.relay_pin_accounts(origin.as_str()).map_err(err)? {
                 let own = db
                     .relay_pin_load(origin.as_str(), &account)
@@ -1097,6 +1096,9 @@ impl RelayState {
                 }
             }
         }
+        // The install id rotates, so no recorded key is this install's any
+        // more (#1176).
+        db.relay_identity_forget_all().map_err(err)?;
         for key in [
             SETTING_URL,
             SETTING_ENABLED,

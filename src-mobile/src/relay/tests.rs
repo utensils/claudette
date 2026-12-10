@@ -909,3 +909,70 @@ fn relay_key_account(path: &Path) -> String {
     )
     .unwrap()
 }
+
+/// A phone enrolled before per-relay keys (#1176): its key is under the
+/// install's base account and the migration recorded its relay as legacy.
+/// The existing-key check finds it there (nothing reports it missing and
+/// no new key is made), and reset deletes it and every scheme row.
+#[tokio::test]
+async fn a_phone_enrolled_before_per_relay_keys_keeps_its_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = db(dir.path());
+    let (relay, http, store) = scripted();
+    let base = install_account(&install_id(&path).unwrap());
+    let identity = DeviceIdentity::load_or_create_in(store.as_ref(), &base).unwrap();
+    let account = Uuid::new_v4();
+    let entry = root_entry(&identity, account, DeviceKind::Mobile, "Phone", 1).unwrap();
+    let log = VerifiedLog::verify(account, &[entry]).unwrap();
+    PinStore::new(path.clone(), RelayOrigin::parse(ORIGIN).unwrap())
+        .pin_first(&log, true, None)
+        .unwrap();
+    save_settings(&path, &RelayOrigin::parse(ORIGIN).unwrap()).unwrap();
+    Database::open(&path)
+        .unwrap()
+        .relay_identity_seed_legacy_for_test(ORIGIN)
+        .unwrap();
+    assert_eq!(relay_key_account(&path), base);
+    http.on("/api/v1/tokens/nonce", vec![Err("offline".into())]);
+    let relay = Arc::new(relay);
+
+    let r = Arc::clone(&relay);
+    let p = path.clone();
+    let listing = tokio::spawn(async move { r.devices(&p).await });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Checked before turning off, which clears `removed`.
+    assert!(
+        relay.status(&path).unwrap().removed.is_none(),
+        "the key under the base account was found"
+    );
+    assert!(!listing.is_finished(), "still connecting, not refused");
+    relay.turn_off(&path).await.unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(5), listing).await;
+    let per_relay =
+        claudette::relay::identities::origin_account(&base, &RelayOrigin::parse(ORIGIN).unwrap());
+    assert!(
+        store.get(&per_relay).unwrap().is_none(),
+        "no new key was made"
+    );
+    assert_eq!(
+        DeviceIdentity::load(store.as_ref(), &base)
+            .unwrap()
+            .unwrap()
+            .public_identity()
+            .device_id(),
+        identity.public_identity().device_id()
+    );
+
+    relay.reset(&path).await.unwrap();
+    assert!(
+        store.get(&base).unwrap().is_none(),
+        "reset deletes the old key"
+    );
+    assert!(
+        Database::open(&path)
+            .unwrap()
+            .relay_identity_schemes()
+            .unwrap()
+            .is_empty()
+    );
+}
