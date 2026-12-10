@@ -35,10 +35,12 @@ defmodule ClaudetteRelay.PushIsolationTest do
         project_id: "example",
         goth_options: [
           http_client: fn _request -> {:error, %RuntimeError{message: "no network in tests"}} end,
-          # Goth gives up and crashes after two quick failures, again and
-          # again: a provider outage at its worst.
+          # Goth gives up and crashes after two failures, again and again,
+          # about five times a second: more than a default supervisor's
+          # 3 in 5 s within this test, yet a stalled CI machine would need
+          # some 20 s here to reach Push.Supervisor's 100 a minute.
           max_retries: 2,
-          retry_delay: fn _ -> 50 end
+          retry_delay: fn _ -> 100 end
         ]
       }
     }
@@ -123,9 +125,10 @@ defmodule ClaudetteRelay.PushIsolationTest do
     assert length(failures) == @devices * (@wakes + 1)
     assert Enum.uniq(for [_, reason] <- failures, do: reason) == [":auth"]
 
-    # Goth did crash meanwhile (the test is not vacuous), and its reports
-    # were withheld.
-    assert log =~ "[log entry withheld: it may contain push credentials]"
+    # Goth did crash meanwhile, more often than a default supervisor allows
+    # (the test is not vacuous), and its reports were withheld.
+    withheld = Regex.scan(~r/log entry withheld: it may contain push credentials/, log)
+    assert length(withheld) > 3
   end
 
   test "the senders sit under their own temporary supervisor" do
