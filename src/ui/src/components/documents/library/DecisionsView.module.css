@@ -1,0 +1,212 @@
+.view {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.select {
+  height: 24px;
+  max-width: 100%;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: var(--type-caption-size);
+  cursor: pointer;
+}
+
+.select:hover {
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.note {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--type-caption-size);
+}
+
+.error {
+  margin: 0;
+  color: var(--accent-error);
+  font-size: var(--type-body-size);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-16) var(--space-6);
+  text-align: center;
+}
+
+.emptyTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--type-title-size);
+  font-weight: var(--type-title-weight);
+}
+
+.emptyBody {
+  max-width: 420px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.table th,
+.table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
+.table thead th {
+  color: var(--text-dim);
+  font-size: var(--type-caption-size);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.table thead th:nth-child(1) { width: 36%; }
+.table thead th:nth-child(2) { width: 13%; }
+.table thead th:nth-child(3) { width: 20%; }
+.table thead th:nth-child(4) { width: 11%; }
+.table thead th:nth-child(5) { width: 8%; }
+.table thead th:nth-child(6) { width: 12%; }
+
+.table tbody th.decision {
+  font-weight: 400;
+}
+
+.row:hover {
+  background: var(--hover-bg-subtle);
+}
+
+.link {
+  display: inline;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.docTitle {
+  color: var(--text-muted);
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.none {
+  color: var(--text-faint);
+}
+
+/* A superseded decision is dimmed by text colour, not opacity, so its chip
+   keeps its word and contrast. The chip is the signal; this is a hint. */
+.row[data-superseded="true"] .link,
+.row[data-superseded="true"] .docTitle,
+.row[data-superseded="true"] td,
+.row[data-superseded="true"] th.decision {
+  color: var(--text-dim);
+}
+
+.row[data-superseded="true"] .supersededLink {
+  color: var(--text-muted);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Narrow panes: each row becomes a stacked block, one labelled line per
+   column, so nothing is clipped or squeezed. The header row is hidden
+   visually (the labels come from data-label) but stays for assistive tech. */
+@container (max-width: 720px) {
+  .table,
+  .table tbody {
+    display: block;
+  }
+
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .table tbody th,
+  .table tbody td {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: var(--space-3);
+    padding: 0 var(--space-3);
+    border-bottom: 0;
+  }
+
+  .table tbody th::before,
+  .table tbody td::before {
+    content: attr(data-label);
+    color: var(--text-dim);
+    font-size: var(--type-caption-size);
+  }
+}

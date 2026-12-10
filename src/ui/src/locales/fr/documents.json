@@ -270,5 +270,30 @@
     "notes_one": "{{count}} remarque de publication",
     "notes_many": "{{count}} de remarques de publication",
     "notes_other": "{{count}} remarques de publication"
+  },
+  "decisions": {
+    "tab_label": "Vue de la bibliothèque",
+    "tab_documents": "Documents",
+    "tab_decisions": "Décisions",
+    "filter_status": "Statut",
+    "all_statuses": "Tous les statuts",
+    "this_repo": "Ce dépôt",
+    "no_repo": "Sélectionnez d'abord un dépôt ou un espace de travail",
+    "table_label": "Décisions",
+    "col_decision": "Décision",
+    "col_status": "Statut",
+    "col_document": "Document",
+    "col_written_by": "Rédigé par",
+    "col_date": "Date",
+    "col_superseded_by": "Remplacé par",
+    "open_superseding": "Ouvrir {{title}}, qui a remplacé le document de cette décision",
+    "not_superseded": "Non remplacé",
+    "unknown_author": "Auteur inconnu",
+    "empty_title": "Aucune décision pour l'instant",
+    "empty_body": "Les décisions apparaissent ici quand un document contient un bloc de décision. Les agents les rédigent quand ils tranchent une question.",
+    "no_results_title": "Aucune décision correspondante",
+    "no_results_body": "Essayez un autre statut, ou affichez tous les dépôts.",
+    "load_failed": "Impossible de charger les décisions : {{message}}",
+    "showing_first": "Affichage des {{count}} décisions les plus récentes"
   }
 }
