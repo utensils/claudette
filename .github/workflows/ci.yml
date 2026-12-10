@@ -195,6 +195,49 @@ jobs:
       - name: Test (claudette-mobile)
         run: cargo test -p claudette-mobile --locked
 
+  # The Android app (src-mobile): a debug APK for the runner's ABI, checked
+  # against tracked config and then launched on an emulator. Every step is
+  # the make target a developer runs (src-mobile/README.md, "Build for
+  # Android"); the toolchain comes from mise.toml and scripts/android.sh's
+  # pins. The signed release build is android.yml, started by hand.
+  mobile-android:
+    name: Mobile (Android)
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/mobile-toolchain
+        with:
+          rust-targets: x86_64-linux-android
+          rust-cache-key: android
+          android: "true"
+      - name: Set up the Android build
+        run: make RUN= android-setup
+      - name: Build the debug APK
+        run: make RUN= android-build
+      - name: Check the APK
+        run: scripts/android.sh verify src-mobile/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+      # Hardware acceleration for the emulator (from the emulator runner's
+      # README): the runner has KVM, but not for the runner's user.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # Installs and launches the APK, then fails unless the web view loads
+      # the app and nothing crashes (scripts/android.sh smoke).
+      - name: Smoke test on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: make RUN= android-smoke
+
   test:
     name: Test
     needs: changes
