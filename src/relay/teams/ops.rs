@@ -211,8 +211,10 @@ impl RelayClient {
     /// Before anything is sent: the link names the inviter account, and
     /// the link's fingerprint is bound to it and persisted, so that account
     /// is pinned on first use only with that fingerprint, whatever the
-    /// relay answers. A different fingerprint already bound to it is
-    /// refused rather than replaced. The teams already listed are noted.
+    /// relay answers. A different fingerprint already bound to it and
+    /// confirmed is refused rather than replaced; a tentative binding (one
+    /// no passing redeem confirmed, #1256) is replaced by this link's. The
+    /// teams already listed are noted.
     ///
     /// After the relay accepts it: the record must not have expired, must
     /// parse exactly and match the link (its inviter and team), the reply
