@@ -25,6 +25,9 @@ export function JoinLinkDialog({ onClose }: { onClose: () => void }) {
   const [joined, setJoined] = useState<RelayJoinedTeam | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A forget that left the conflict in place (issue 1268): the typed
+  // fingerprint was the one this device already trusts for them.
+  const [stillBound, setStillBound] = useState(false);
 
   const close = () => {
     setLink("");
@@ -61,7 +64,12 @@ export function JoinLinkDialog({ onClose }: { onClose: () => void }) {
       }
     });
 
-  const reinspect = () => run(async () => setPreview(await relayInspectLink(link.trim())));
+  const reinspect = () =>
+    run(async () => {
+      const next = await relayInspectLink(link.trim());
+      setPreview(next);
+      setStillBound(bindingConflict(next));
+    });
 
   if (joined) {
     return (
@@ -101,6 +109,7 @@ export function JoinLinkDialog({ onClose }: { onClose: () => void }) {
           onChange={(e) => {
             setLink(e.target.value);
             setPreview(null);
+            setStillBound(false);
           }}
           autoComplete="off"
           spellCheck={false}
@@ -131,6 +140,11 @@ export function JoinLinkDialog({ onClose }: { onClose: () => void }) {
                   accountId={preview.inviter_account_id}
                   onForgotten={() => void reinspect()}
                 />
+                {stillBound && (
+                  <div className={styles.hint} data-testid="people-forget-still-bound">
+                    {t("people_forget_still_bound")}
+                  </div>
+                )}
               </div>
             ) : (
               <div className={styles.hint}>{t("people_join_compare")}</div>

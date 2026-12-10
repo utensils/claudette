@@ -1270,7 +1270,7 @@
   "documents_mode_prefer": "Préférer les documents Claudette",
   "documents_mode_agent_chooses": "Laisser l'agent choisir",
   "documents_mode_off": "Désactiver les artefacts Claude",
-  "relay_error_fingerprint_bound": "Une invitation précédente de cette personne portait une autre empreinte et avait passé toutes les vérifications : ce lien a donc été refusé. Comparez les empreintes avec elle, puis oubliez l'ancienne dans Rejoindre avec un lien.",
+  "relay_error_fingerprint_bound": "Une invitation précédente de cette personne portait une autre empreinte et avait passé toutes les vérifications : ce lien a donc été refusé. Si elle a changé d'identité, acceptez la nouvelle empreinte là où la section Personnes indique le changement, après l'avoir comparée avec elle, puis utilisez à nouveau ce lien.",
   "relay_error_scoped_role_too_high": "Les projets choisis n'autorisent que le rôle Lecteur. Choisissez toute la machine pour un rôle supérieur.",
   "relay_error_not_pinned": "Cette personne n'est pas encore vérifiée sur cet appareil. Attendez qu'elle apparaisse dans Personnes, puis réessayez.",
   "relay_error_own_account": "C'est votre propre compte.",

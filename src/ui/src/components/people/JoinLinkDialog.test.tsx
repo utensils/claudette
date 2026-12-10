@@ -121,6 +121,23 @@ describe("JoinLinkDialog", () => {
     expect(document.querySelector('[data-testid="people-forget-fingerprint"]')).toBeTruthy();
   });
 
+  it("says the link is still refused when a forget leaves the binding in place", async () => {
+    services.relayInspectLink.mockResolvedValue(
+      preview({ link_fingerprint: NEW_FP, bound_fingerprint: SEAN_FP, bound_confirmed: true }),
+    );
+    services.relayForgetBinding.mockResolvedValue(true);
+    await openAndCheck();
+    expect(document.querySelector('[data-testid="people-forget-still-bound"]')).toBeNull();
+    await typeInto(document.querySelector<HTMLInputElement>('[data-testid="people-forget-fingerprint"]')!, SEAN_FP);
+    await click(buttonByText("people_forget_link_fp"));
+    await settle();
+    expect(services.relayInspectLink).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('[data-testid="people-forget-still-bound"]')?.textContent).toBe(
+      "people_forget_still_bound",
+    );
+    expect(buttonByText("people_join").disabled).toBe(true);
+  });
+
   it("keeps the binding and says why when the typed fingerprint is the link's", async () => {
     services.relayInspectLink.mockResolvedValue(
       preview({ link_fingerprint: NEW_FP, bound_fingerprint: SEAN_FP, bound_confirmed: true }),

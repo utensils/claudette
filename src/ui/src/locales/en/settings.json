@@ -1270,7 +1270,7 @@
   "documents_mode_prefer": "Prefer Claudette documents",
   "documents_mode_agent_chooses": "Let the agent choose",
   "documents_mode_off": "Turn Claude artifacts off",
-  "relay_error_fingerprint_bound": "An earlier invite from this person had another fingerprint, and it passed every check, so this link was refused. Compare fingerprints with them, then forget the old one in Join with a link.",
+  "relay_error_fingerprint_bound": "An earlier invite from this person had another fingerprint, and it passed every check, so this link was refused. If they changed their identity, accept the new fingerprint where People shows the change after comparing it with them, then use this link again.",
   "relay_error_scoped_role_too_high": "Chosen projects allow Viewer only. Pick the whole machine for a higher role.",
   "relay_error_not_pinned": "This person isn't verified on this device yet. Wait until they show in People, then try again.",
   "relay_error_own_account": "That's your own account.",
