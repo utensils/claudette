@@ -13,7 +13,8 @@ import {
   useFeatureGate,
   useSession,
 } from "../../client";
-import { CLAUDE_CODE_BACKEND_ID, CLAUDE_CODE_MODELS } from "../../client/claudeModels";
+import { modelChoices } from "../../client/claudeModels";
+import { rememberSession } from "../../chat/sessionSettings";
 import { decodeModelList } from "../wire";
 import { ConnectionBanner } from "../../shell/ConnectionBanner";
 import { Notice } from "../../shell/Notice";
@@ -102,10 +103,7 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
 
   const choices = useMemo<ModelChoice[]>(() => {
     const list: ModelChoice[] = [{ id: DEFAULT_CHOICE, label: t("model_default"), backendId: null, model: null }];
-    for (const b of models.data?.backends ?? []) {
-      const entries = b.id === CLAUDE_CODE_BACKEND_ID && b.models.length === 0 ? CLAUDE_CODE_MODELS : b.models;
-      for (const m of entries) list.push({ id: `${b.id}/${m.id}`, label: models.data && models.data.backends.length > 1 ? `${m.label} · ${b.label}` : m.label, backendId: b.id, model: m.id });
-    }
+    if (models.data) for (const m of modelChoices(models.data)) list.push({ id: m.id, label: m.label, backendId: m.backend_id, model: m.model });
     return list;
   }, [models.data, t]);
   const choice = choices.find((c) => c.id === modelId) ?? choices[0];
@@ -165,6 +163,11 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
     }
     settled(idState.current);
     finished.current = true;
+    // The host does not report a session's plan mode or model: the chat shows what this started it with.
+    rememberSession(id, chatId, {
+      plan: planFirst,
+      model: choice.backendId && choice.model ? { backend_id: choice.backendId, model: choice.model, label: choice.label } : null,
+    });
     onStarted({ chatSessionId: chatId, workspaceId: target.workspaceId, title: target.name });
   };
 

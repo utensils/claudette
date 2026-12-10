@@ -14,9 +14,9 @@ import {
   useMobileClient,
   useSession,
   type ChatSnapshot,
-  modelOptions,
-  type ModelOption,
 } from "../client";
+import { modelChoices, type ModelChoice } from "../client/claudeModels";
+import { recallSession, rememberSession, type SessionModel } from "../chat/sessionSettings";
 import { asRecord, str } from "../client/decode";
 import { TimelineList } from "../chat/ChatParts";
 import { allowOnceOptionId, pendingFromPrompt, pendingFromSnapshot, planOf, questionsOf, targetOf, type PendingControl } from "../chat/pending";
@@ -99,9 +99,13 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
   const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set());
   const [sheet, setSheet] = useState<PendingControl | null>(null);
   const [text, setText] = useState("");
-  const [planMode, setPlanMode] = useState(false);
-  const [models, setModels] = useState<ModelOption[]>([]);
-  const [model, setModel] = useState<ModelOption | null>(null);
+  // What this phone last sent the session with (the host reports neither; see `chat/sessionSettings.ts`).
+  // A session it knows nothing about shows what the host applies to a message without them: plan off, default model.
+  const [planMode, setPlanMode] = useState<boolean>(() => recallSession(machine.id, chatSessionId).plan ?? false);
+  const [models, setModels] = useState<ModelChoice[]>([]);
+  const [remembered, setModel] = useState<SessionModel | null>(() => recallSession(machine.id, chatSessionId).model ?? null);
+  // A remembered model the host no longer lists is shown, and sent, as the default.
+  const model = remembered && (models.length === 0 || models.some((m) => m.id === `${remembered.backend_id}/${remembered.model}`)) ? remembered : null;
   const [modelSheet, setModelSheet] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const scroller = useRef<HTMLElement | null>(null);
@@ -215,7 +219,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
     let alive = true;
     session.rpc
       .call("list_models", {})
-      .then((list) => alive && setModels(modelOptions(list)))
+      .then((list) => alive && setModels(modelChoices(list)))
       .catch(() => undefined);
     return () => {
       alive = false;
@@ -254,6 +258,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
         ...(planMode ? { plan_mode: true } : {}),
         ...(model ? { model: model.model, backend_id: model.backend_id } : {}),
       });
+      rememberSession(machine.id, chatSessionId, { plan: planMode, model });
       stopArmedAt.current = Date.now() + STOP_GUARD_MS;
       setRunning(true);
     } catch (e) {
@@ -261,7 +266,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
       setText(content);
       setFailure(toRpcError(e).message);
     }
-  }, [text, connected, canSend, session, chatSessionId, planMode, model]);
+  }, [text, connected, canSend, session, machine.id, chatSessionId, planMode, model]);
 
   const stop = useCallback(async () => {
     // A second tap of a double tap on Send lands on Stop: ignore it.
@@ -377,9 +382,12 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
             onAnswer={() => setSheet(c)}
             onReviewPlan={() => onReviewPlan(c.toolUseId)}
             onApprove={() =>
-              void respond(c, () =>
-                session.rpc.call("submit_plan_approval", { ...ids, tool_use_id: c.toolUseId, approved: true }),
-              )
+              void respond(c, async () => {
+                await session.rpc.call("submit_plan_approval", { ...ids, tool_use_id: c.toolUseId, approved: true });
+                // An approved plan leaves plan mode: the next message must not put the agent back in it.
+                setPlanMode(false);
+                rememberSession(machine.id, chatSessionId, { plan: false });
+              })
             }
             onDeny={() =>
               void respond(c, () =>
@@ -435,7 +443,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
               onPress={() => setPlanMode((v) => !v)}
             />
             {modelsGate === "supported" ? (
-              <PillButton label={model?.display_name ?? t("model_default")} variant="ghost" onPress={() => setModelSheet(true)} />
+              <PillButton label={model?.label ?? t("model_default")} variant="ghost" onPress={() => setModelSheet(true)} />
             ) : null}
           </PillRow>
           <TextInputRow
@@ -478,11 +486,12 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
           label={t("model_sheet")}
           choices={[
             { id: "", label: t("model_default") },
-            ...models.map((m) => ({ id: `${m.backend_id}/${m.model}`, label: m.display_name })),
+            ...models.map((m) => ({ id: m.id, label: m.label })),
           ]}
           selected={new Set([model ? `${model.backend_id}/${model.model}` : ""])}
           onToggle={(id) => {
-            setModel(models.find((m) => `${m.backend_id}/${m.model}` === id) ?? null);
+            const picked = models.find((m) => m.id === id);
+            setModel(picked ? { backend_id: picked.backend_id, model: picked.model, label: picked.label } : null);
             setModelSheet(false);
           }}
         />

@@ -1,4 +1,5 @@
 import { allowOnceOptionId } from "../chat/pending";
+import { rememberSession } from "../chat/sessionSettings";
 import i18n from "../i18n";
 import { RpcFailure, toRpcError, type RpcError } from "./errors";
 import type { RpcClient } from "./methods";
@@ -64,7 +65,7 @@ const EMPTY: InboxState = {
 };
 
 /** The feed over A1's RPC. */
-export function rpcInboxSource(rpc: RpcClient): InboxSource {
+export function rpcInboxSource(rpc: RpcClient, connectionId?: string): InboxSource {
   return {
     async fetch() {
       const feed = decodeInboxFeed(await rpc.call(INBOX_METHOD, {}));
@@ -89,6 +90,8 @@ export function rpcInboxSource(rpc: RpcClient): InboxSource {
             approved: answer.approved,
             reason: answer.reason,
           });
+          // An approved plan leaves plan mode: the chat's next message must not put the agent back in it.
+          if (answer.approved && connectionId !== undefined) rememberSession(connectionId, item.chatSessionId, { plan: false });
           return;
         case "permission":
           await rpc.call("submit_agent_approval", {
