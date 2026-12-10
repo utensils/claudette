@@ -399,7 +399,11 @@ pub async fn dispatch(
             claudette::remote_access::check_remote_setting_write(&key)
                 .map_err(|e| e.to_string())?;
             let value = param_str(&params, "value");
-            handle_set_app_setting(state, &key, &value).await
+            let out = handle_set_app_setting(state, &key, &value).await;
+            if out.is_ok() {
+                state.turn_settings.setting_changed(&key, Some(&value));
+            }
+            out
         }
         "list_chat_sessions" => {
             let workspace_id = param_str(&params, "workspace_id");
@@ -1011,6 +1015,13 @@ async fn handle_send_chat_message(
         additional_dirs,
         claude_artifact_opt_in: claudette::documents::settings::claude_artifact_opt_in(&db),
     };
+    // This server runs every turn on Claude Code (no backend id).
+    state.turn_settings.record_turn(
+        &chat_session_id,
+        agent_settings.plan_mode,
+        agent_settings.model.as_deref(),
+        None,
+    );
     if backend_id.as_deref().is_some_and(|id| id != "anthropic") {
         tracing::warn!(
             target: "claudette::ws",
@@ -1616,6 +1627,10 @@ pub async fn handle_submit_approval(
             .expect("checked above");
         (pending, ps)
     };
+    // An approved plan ends plan mode; the reported settings follow.
+    if approved && pending.tool_name == "ExitPlanMode" {
+        state.turn_settings.plan_approved(chat_session_id);
+    }
 
     let response = if approved {
         json!({

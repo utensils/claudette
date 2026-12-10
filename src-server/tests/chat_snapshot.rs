@@ -438,3 +438,32 @@ async fn snapshot_hydrates_runtime_fields_from_live_agent() {
         .unwrap();
     assert_eq!(snap.session.attention_kind, Some(AttentionKind::Plan));
 }
+
+/// `turn_settings` is left out while the server knows nothing (the shape an
+/// older phone already reads), and carries the last turn's plan mode and
+/// model once a turn ran here. This server runs only Claude Code, so it
+/// reports no backend id.
+#[tokio::test]
+async fn snapshot_reports_turn_settings_only_when_known() {
+    let (state, _temp) = make_state().await;
+    let db = Database::open(&state.db_path).unwrap();
+    let (session_id, _ws_id) = seed_session(&db);
+
+    let snap = snapshot::build(&state, &session_id, 50, None)
+        .await
+        .unwrap();
+    let v = serde_json::to_value(&snap).unwrap();
+    assert!(v.get("turn_settings").is_none(), "{v}");
+
+    state
+        .turn_settings
+        .record_turn(&session_id, true, Some("haiku"), None);
+    let snap = snapshot::build(&state, &session_id, 50, None)
+        .await
+        .unwrap();
+    let v = serde_json::to_value(&snap).unwrap();
+    assert_eq!(
+        v["turn_settings"],
+        serde_json::json!({"plan_mode": true, "model": "haiku"})
+    );
+}

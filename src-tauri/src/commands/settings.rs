@@ -49,6 +49,8 @@ pub async fn set_app_setting(
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     db.set_app_setting(&key, &value)
         .map_err(|e| e.to_string())?;
+    // A per-chat plan-mode or model choice is now newer than the last turn's.
+    state.turn_settings.setting_changed(&key, Some(&value));
 
     // If updating worktree base dir, also update in-memory state.
     if key == "worktree_base_dir" {
@@ -91,7 +93,9 @@ pub async fn set_app_setting(
 #[tauri::command]
 pub async fn delete_app_setting(key: String, state: State<'_, AppState>) -> Result<(), String> {
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    db.delete_app_setting(&key).map_err(|e| e.to_string())
+    db.delete_app_setting(&key).map_err(|e| e.to_string())?;
+    state.turn_settings.setting_changed(&key, None);
+    Ok(())
 }
 
 #[tauri::command]

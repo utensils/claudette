@@ -5,6 +5,7 @@ pub mod agent_mcp;
 pub mod audio;
 pub mod cesp;
 pub mod chat;
+pub mod chat_turn_settings;
 pub mod checkpoint_backfill;
 pub mod child_run;
 pub mod claude_flags_store;

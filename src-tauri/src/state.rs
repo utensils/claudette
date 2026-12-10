@@ -708,6 +708,9 @@ pub struct AppState {
     /// (`ask_user` / `request_review`), keyed by `tool_use_id`. See
     /// [`McpPendingReply`].
     pub mcp_pending_replies: RwLock<HashMap<String, McpPendingReply>>,
+    /// Each chat's plan mode, model and backend as its last turn ran with
+    /// them, reported to remote callers on `get_chat_snapshot`. In memory.
+    pub turn_settings: claudette::chat_turn_settings::TurnSettingsBook,
 }
 
 impl AppState {
@@ -771,6 +774,7 @@ impl AppState {
             workspace_creates_in_flight: Mutex::new(HashSet::new()),
             scheduler_notify: Arc::new(tokio::sync::Notify::new()),
             mcp_pending_replies: RwLock::new(HashMap::new()),
+            turn_settings: Default::default(),
         }
     }
 

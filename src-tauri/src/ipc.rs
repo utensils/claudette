@@ -127,6 +127,10 @@ struct ChatSnapshot {
     pending_controls: Vec<PendingAgentControl>,
     has_more: bool,
     total_count: i64,
+    /// The session's plan mode, model and backend; absent when unknown
+    /// (`claudette::chat_turn_settings`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turn_settings: Option<claudette::chat_turn_settings::ChatTurnSettings>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -902,6 +906,7 @@ fn build_chat_snapshot(
         pending_controls,
         has_more,
         total_count,
+        turn_settings: None,
     })
 }
 
@@ -983,7 +988,8 @@ async fn handle_get_chat_snapshot(
     let session = hydrate_session(session, &agents);
     drop(agents);
 
-    let snapshot = build_chat_snapshot(&db, session, messages, has_more, pending_controls)?;
+    let mut snapshot = build_chat_snapshot(&db, session, messages, has_more, pending_controls)?;
+    snapshot.turn_settings = crate::commands::chat::turn_settings::report(&state, &chat_session_id);
     serde_json::to_value(snapshot).map_err(|e| e.to_string())
 }
 
@@ -2153,6 +2159,24 @@ pub(crate) mod tests {
             .find(|a| a.id == "a-image")
             .unwrap();
         assert!(image.text_content.is_none());
+
+        // Unknown settings leave `turn_settings` out (the shape older phones read).
+        let mut snapshot = snapshot;
+        assert!(
+            serde_json::to_value(&snapshot)
+                .unwrap()
+                .get("turn_settings")
+                .is_none()
+        );
+        snapshot.turn_settings = Some(claudette::chat_turn_settings::ChatTurnSettings {
+            plan_mode: Some(true),
+            model: Some(Some("haiku".into())),
+            backend_id: Some("anthropic".into()),
+        });
+        assert_eq!(
+            serde_json::to_value(&snapshot).unwrap()["turn_settings"],
+            json!({"plan_mode": true, "model": "haiku", "backend_id": "anthropic"})
+        );
     }
 
     #[test]

@@ -53,6 +53,9 @@ pub struct ServerState {
     /// authenticated connection subscribes, so activity started from one
     /// client (desktop, phone) is visible on all of them.
     pub events: broadcast::Sender<serde_json::Value>,
+    /// Each chat's plan mode and model as its last turn here ran with them,
+    /// reported on `get_chat_snapshot`. In memory.
+    pub turn_settings: claudette::chat_turn_settings::TurnSettingsBook,
 }
 
 /// Capacity of [`ServerState::events`]. Agent streams are bursty; a
@@ -138,6 +141,7 @@ impl ServerState {
             env_cache: Arc::new(EnvCache::new()),
             claude_flag_defs: RwLock::new(None),
             events: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
+            turn_settings: Default::default(),
         }
     }
 
@@ -160,6 +164,7 @@ impl ServerState {
             env_cache: Arc::new(EnvCache::new()),
             claude_flag_defs: RwLock::new(None),
             events: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
+            turn_settings: Default::default(),
         }
     }
 
