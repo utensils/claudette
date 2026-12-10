@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { chatSnapshot } from "../dev/fixtures";
+import { ACP_PERMISSION_OPTIONS, chatSnapshot, optionalQuestionSnapshot } from "../dev/fixtures";
 import { MACHINE, setup } from "../test/harness";
 import { ChatScreen } from "./ChatScreen";
 
@@ -411,5 +411,62 @@ describe("roles", () => {
     expect(!!screen.queryByRole("button", { name: "Allow once" })).toBe(canApprove);
     expect(!!screen.queryByRole("button", { name: "Deny" })).toBe(canApprove);
     expect(screen.queryAllByText(/View only/)).toHaveLength(canAnswer && canApprove ? 0 : canAnswer || canApprove ? 1 : 2);
+  });
+});
+
+describe("optional questions and permission options in the chat", () => {
+  it("answers an optional follow-up left empty with an empty string, as the desktop does", async () => {
+    const { host, renderUi } = await setup({ configure: (h) => h.reply("get_chat_snapshot", () => optionalQuestionSnapshot()) });
+    renderUi(ui());
+    await userEvent.click(await screen.findByRole("button", { name: "Answer" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Provider vault metadata/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("Optional")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(host.rpcCalls("submit_agent_answer")).toHaveLength(1));
+    expect(host.rpcCalls("submit_agent_answer")[0].params).toEqual({
+      chat_session_id: "chat-1",
+      tool_use_id: "tool-q",
+      answers: { "Where should card fingerprints live?": "Provider vault metadata", "Anything else we should know?": "" },
+    });
+  });
+
+  const promptWith = (input: Record<string, unknown>) => ({
+    workspace_id: "ws-1",
+    chat_session_id: "chat-1",
+    tool_use_id: "tool-acp",
+    tool_name: "Bash",
+    request_id: "r3",
+    input,
+  });
+
+  async function allowWith(input: Record<string, unknown>, button: string) {
+    const { host, renderUi } = await setup();
+    renderUi(ui());
+    await screen.findByText(FIRST);
+    act(() => host.emit("agent-permission-prompt", { connection_id: "saved-1", payload: promptWith(input) }));
+    await userEvent.click(await screen.findByRole("button", { name: button }));
+    await waitFor(() => expect(host.rpcCalls("submit_agent_approval")).toHaveLength(1));
+    return host.rpcCalls("submit_agent_approval")[0].params;
+  }
+
+  it("Allow once sends the allow-once option id when the host offers allow once and allow always", async () => {
+    const params = await allowWith({ command: "git push", acpOptions: ACP_PERMISSION_OPTIONS }, "Allow once");
+    expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true, option_id: "allow-once-id" });
+  });
+
+  it("Allow once sends no option id when the host offers only allow once", async () => {
+    const params = await allowWith({ command: "git push", acpOptions: [ACP_PERMISSION_OPTIONS[0], ACP_PERMISSION_OPTIONS[2]] }, "Allow once");
+    expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true });
+  });
+
+  it("Allow once sends no option id when the host offers none", async () => {
+    const params = await allowWith({ command: "git push" }, "Allow once");
+    expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true });
+  });
+
+  it("Deny never sends an option id", async () => {
+    const params = await allowWith({ command: "git push", acpOptions: ACP_PERMISSION_OPTIONS }, "Deny");
+    expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: false });
   });
 });

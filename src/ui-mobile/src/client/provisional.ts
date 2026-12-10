@@ -54,6 +54,8 @@ export interface AgentQuestion {
   header: string | null;
   options: QuestionOption[];
   multiSelect: boolean;
+  /** The agent can do without an answer (ACP elicitation fields the schema does not require). */
+  optional: boolean;
 }
 
 export type NeedsYouItem =
@@ -111,6 +113,7 @@ function decodeQuestion(raw: unknown): AgentQuestion | null {
     header: str(q, "header"),
     options,
     multiSelect: q.multi_select === true,
+    optional: q.optional === true,
   };
 }
 

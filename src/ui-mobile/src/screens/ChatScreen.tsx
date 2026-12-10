@@ -19,7 +19,7 @@ import {
 } from "../client";
 import { asRecord, str } from "../client/decode";
 import { TimelineList } from "../chat/ChatParts";
-import { pendingFromPrompt, pendingFromSnapshot, planOf, questionsOf, targetOf, type PendingControl } from "../chat/pending";
+import { pendingFromPrompt, pendingFromSnapshot, planOf, allowOnceOptionId, questionsOf, targetOf, type PendingControl } from "../chat/pending";
 import { applyStreamEvent, EMPTY_TURN, type LiveTurn } from "../chat/stream";
 import { buildTimeline, liveItems, persistedToolIds } from "../chat/timeline";
 import { ChoiceList } from "../components/ChoiceList";
@@ -57,6 +57,12 @@ interface Header {
 const MINUS = "−";
 /** Taps on Stop this soon after it replaced Send are ignored. */
 const STOP_GUARD_MS = 600;
+
+/** `option_id` for Allow once, when the host offers allow-once and allow-always (see `allowOnceOptionId`). */
+function optionIdParam(input: Parameters<typeof allowOnceOptionId>[0]): { option_id?: string } {
+  const id = allowOnceOptionId(input);
+  return id === null ? {} : { option_id: id };
+}
 
 function isRunning(snapshot: ChatSnapshot): boolean {
   const status = asRecord(snapshot.session)?.agent_status;
@@ -382,7 +388,12 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
             }
             onAllow={() =>
               void respond(c, () =>
-                session.rpc.call("submit_agent_approval", { ...ids, tool_use_id: c.toolUseId, approved: true }),
+                session.rpc.call("submit_agent_approval", {
+                  ...ids,
+                  tool_use_id: c.toolUseId,
+                  approved: true,
+                  ...optionIdParam(c.input),
+                }),
               )
             }
           />

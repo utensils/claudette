@@ -125,7 +125,7 @@ export interface BaseMethods {
     result: unknown;
   };
   submit_agent_approval: {
-    params: { chat_session_id: string; tool_use_id: string; approved: boolean; reason?: string };
+    params: { chat_session_id: string; tool_use_id: string; approved: boolean; reason?: string; option_id?: string };
     result: unknown;
   };
   load_diff_files: { params: { workspace_id: string }; result: DiffFilesResult };
