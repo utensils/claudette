@@ -1,4 +1,3 @@
-import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BottomSheet, Chip, PillButton, PillRow, Switch, TextInputRow } from "../../design";
 import { TextArea } from "../../components/TextArea";
@@ -13,44 +12,35 @@ export interface PullRequestDraft {
 
 export interface PullRequestSheetProps {
   open: boolean;
-  defaults: { title: string; base: string };
+  /** What is in the fields. The screen keeps it, so closing and reopening the sheet does not lose it. */
+  draft: PullRequestDraft;
+  onDraft: (draft: PullRequestDraft) => void;
+  /** A request is in flight: the fields, Cancel and the scrim are locked. */
+  busy: boolean;
+  /** The host's error text from the last request, kept across close and reopen. */
+  failure: string | null;
   onClose: () => void;
-  /** Resolves to the host's error text, or `null` when a pull request is shown. */
-  onSubmit: (draft: PullRequestDraft) => Promise<string | null>;
+  onSubmit: () => void;
 }
 
 /** Title, description, base branch and draft. The host refuses what cannot be opened and says why; its words are shown as sent. */
-export function PullRequestSheet({ open, defaults, onClose, onSubmit }: PullRequestSheetProps) {
+export function PullRequestSheet({ open, draft, onDraft, busy, failure, onClose, onSubmit }: PullRequestSheetProps) {
   const { t } = useTranslation("changes");
-  const [title, setTitle] = useState(defaults.title);
-  const [body, setBody] = useState("");
-  const [base, setBase] = useState(defaults.base);
-  const [draft, setDraft] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const sending = useRef(false);
-
-  const submit = async () => {
-    if (sending.current) return;
-    sending.current = true;
-    setBusy(true);
-    setFailure(null);
-    const failed = await onSubmit({ title: title.trim(), body, base: base.trim(), draft });
-    sending.current = false;
-    setBusy(false);
-    setFailure(failed);
+  const set = (patch: Partial<PullRequestDraft>) => onDraft({ ...draft, ...patch });
+  const close = () => {
+    if (!busy) onClose();
   };
 
   return (
-    <BottomSheet open={open} onClose={onClose} label={t("pr_sheet")}>
+    <BottomSheet open={open} onClose={close} label={t("pr_sheet")}>
       <h2 className={styles.sheetTitle}>{t("pr_title")}</h2>
       <div className={styles.form}>
-        <TextInputRow label={t("pr_field_title")} value={title} onChange={setTitle} disabled={busy} />
-        <TextArea label={t("pr_field_body")} value={body} onChange={setBody} placeholder={t("pr_body_placeholder")} disabled={busy} />
+        <TextInputRow label={t("pr_field_title")} value={draft.title} onChange={(title) => set({ title })} disabled={busy} />
+        <TextArea label={t("pr_field_body")} value={draft.body} onChange={(body) => set({ body })} placeholder={t("pr_body_placeholder")} disabled={busy} />
         <TextInputRow
           label={t("pr_field_base")}
-          value={base}
-          onChange={setBase}
+          value={draft.base}
+          onChange={(base) => set({ base })}
           disabled={busy}
           autoCapitalize="off"
           autoCorrect="off"
@@ -58,7 +48,7 @@ export function PullRequestSheet({ open, defaults, onClose, onSubmit }: PullRequ
         />
         <div className={styles.switchRow}>
           <span>{t("pr_draft")}</span>
-          <Switch label={t("pr_draft")} checked={draft} onChange={setDraft} disabled={busy} />
+          <Switch label={t("pr_draft")} checked={draft.draft} onChange={(v) => set({ draft: v })} disabled={busy} />
         </div>
         {failure ? (
           <div role="alert" className={styles.alert}>
@@ -69,13 +59,13 @@ export function PullRequestSheet({ open, defaults, onClose, onSubmit }: PullRequ
           </div>
         ) : null}
         <PillRow>
-          <PillButton label={t("cancel")} variant="ghost" onPress={onClose} />
+          <PillButton label={t("cancel")} variant="ghost" disabled={busy} onPress={close} />
           <PillButton
             label={t("pr_open")}
             variant="primary"
             icon="pull-request"
-            disabled={busy || title.trim() === "" || base.trim() === ""}
-            onPress={() => void submit()}
+            disabled={busy || draft.title.trim() === "" || draft.base.trim() === ""}
+            onPress={onSubmit}
           />
         </PillRow>
       </div>

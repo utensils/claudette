@@ -303,6 +303,35 @@ describe("Open PR", () => {
     expect(host.rpcCalls("create_pull_request")).toHaveLength(1);
   });
 
+  it("locks Cancel and the footer's Open PR while a request is open, so closing and reopening cannot send a second one", async () => {
+    const { host, renderUi } = await setup();
+    renderUi(ui());
+    const dialog = await openSheet();
+    const held = host.hold("create_pull_request");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Open PR" }));
+    await waitFor(() => expect(held).toHaveLength(1));
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    for (const b of screen.getAllByRole("button", { name: "Open PR", hidden: true })) expect(b).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(host.rpcCalls("create_pull_request")).toHaveLength(1);
+  });
+
+  it("keeps the host's refusal when the sheet is closed and opened again, with what was typed", async () => {
+    const { renderUi } = await setup({ configure: (h) => h.reply("create_pull_request", () => { throw "Workspace has no worktree"; }) });
+    renderUi(ui());
+    const dialog = await openSheet();
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Description" }), "Because");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Open PR" }));
+    expect(await within(dialog).findByText("Workspace has no worktree")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole("button", { name: "Open PR" }));
+    const again = await screen.findByRole("dialog");
+    expect(within(again).getByText("Workspace has no worktree")).toBeInTheDocument();
+    expect(within(again).getByRole("textbox", { name: "Description" })).toHaveValue("Because");
+  });
+
   it("sends the sheet's title, description, base and draft once, then shows the pull request", async () => {
     const { host, renderUi } = await setup();
     renderUi(ui());

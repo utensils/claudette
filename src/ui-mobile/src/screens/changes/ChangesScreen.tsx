@@ -86,6 +86,9 @@ export function ChangesScreen({ machine, target, onBack, onPairAgain, onOpenChat
   const idState = useRef(freshIdState());
   const lastComment = useRef<string | null>(null);
   const opening = useRef(false);
+  const [prBusy, setPrBusy] = useState(false);
+  const [prFailure, setPrFailure] = useState<string | null>(null);
+  const [prDraft, setPrDraft] = useState<PullRequestDraft | null>(null);
 
   const mergeBase = files.data?.merge_base ?? "";
   const diff = useHostData<{ path: string; diff: FileDiff }>(
@@ -144,19 +147,27 @@ export function ChangesScreen({ machine, target, onBack, onPairAgain, onOpenChat
     }
   };
 
-  const openPullRequest = async (draft: PullRequestDraft): Promise<string | null> => {
-    if (opening.current) return null;
+  const startPrDraft = (): PullRequestDraft => ({ title: commits.data?.commits[0]?.subject ?? target.name, body: "", base: target.base ?? "main", draft: false });
+  const currentPrDraft = prDraft ?? startPrDraft();
+
+  const openPullRequest = async () => {
+    // One request at a time, held in a ref as well as state so two taps in one frame send one.
+    if (opening.current) return;
     opening.current = true;
+    setPrBusy(true);
+    setPrFailure(null);
+    const draft = { ...currentPrDraft, title: currentPrDraft.title.trim(), base: currentPrDraft.base.trim() };
     try {
       const result = await session.rpc.call("create_pull_request", { workspace_id: target.workspaceId, ...draft });
       setCreated({ pr: result.pull_request, isNew: result.created });
+      setPrDraft(null);
       setPrOpen(false);
       void checks.refresh();
-      return null;
     } catch (e) {
-      return errorMessage(e);
+      setPrFailure(errorMessage(e));
     } finally {
       opening.current = false;
+      setPrBusy(false);
     }
   };
 
@@ -239,7 +250,7 @@ export function ChangesScreen({ machine, target, onBack, onPairAgain, onOpenChat
             />
           ) : null}
           {prGate === "supported" && canPr ? (
-            <PillButton label={t("open_pr")} variant="primary" icon="pull-request" disabled={prDisabled} onPress={() => setPrOpen(true)} />
+            <PillButton label={t("open_pr")} variant="primary" icon="pull-request" disabled={prDisabled || prBusy} onPress={() => setPrOpen(true)} />
           ) : null}
         </PillRow>
       </Composer>
@@ -264,9 +275,12 @@ export function ChangesScreen({ machine, target, onBack, onPairAgain, onOpenChat
       {prOpen ? (
         <PullRequestSheet
           open
-          defaults={{ title: commits.data?.commits[0]?.subject ?? target.name, base: target.base ?? "main" }}
+          draft={currentPrDraft}
+          onDraft={setPrDraft}
+          busy={prBusy}
+          failure={prFailure}
           onClose={() => setPrOpen(false)}
-          onSubmit={openPullRequest}
+          onSubmit={() => void openPullRequest()}
         />
       ) : null}
     </Screen>
