@@ -201,6 +201,9 @@ impl RelayClient {
 
 /// What the wake watcher calls. [`RelayClient`] in the app; a recorder in
 /// tests.
+// async_trait's expansion marks the boxed futures `#[must_use]`, which
+// clippy flags as `double_must_use` (same as `crate::relay::http`).
+#[allow(clippy::double_must_use)]
 #[async_trait::async_trait]
 pub trait WakeSink: Send + Sync + 'static {
     /// Whether wakes can be asked for at all (the relay offers push).
