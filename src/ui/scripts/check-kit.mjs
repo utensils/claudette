@@ -30,7 +30,8 @@ const lower = kit.toLowerCase();
 
 const TAGS = ["callout", "choice", "decision", "plan", "compare", "annotate", "code", "metrics", "chart", "table", "status"];
 for (const tag of TAGS) {
-  if (!kit.includes(`"cd-${tag}"`) && !kit.includes(`\`cd-\${`)) problems.push(`does not name cd-${tag}`);
+  // The minifier may quote with ", ' or a backtick.
+  if (!new RegExp(`(["'\`])cd-${tag}\\1`).test(kit)) problems.push(`does not name cd-${tag}`);
 }
 
 const FORBIDDEN = [

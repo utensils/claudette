@@ -9,6 +9,7 @@ import { createDocumentBlockHost } from "./documentHost";
 import { asResources, readInjectedResources, RESOURCES_ATTR } from "./documentResources";
 import { coralFromAppTheme, shadowStylesheet, themeDefaults, TOKEN_MAP, type KitTheme } from "./shadowStyles";
 import { kitStrings, makeTranslate } from "./translate";
+import { RICH_BLOCK_KINDS } from "../types";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -55,7 +56,8 @@ beforeAll(async () => {
 });
 
 describe("cd-* elements", () => {
-  it("defines the eleven tags, once", () => {
+  it("defines the eleven tags, one per kind, once", () => {
+    expect(BLOCK_TAGS.map(([, kind]) => kind)).toEqual([...RICH_BLOCK_KINDS]);
     expect(BLOCK_TAGS.map(([tag]) => tag)).toEqual([
       "cd-metrics",
       "cd-chart",

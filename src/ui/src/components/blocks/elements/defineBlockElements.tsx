@@ -29,16 +29,27 @@ import { BlockHostProvider, type BlockHost } from "../host";
 import { parseRichBlock } from "../parse";
 import { parseCode, parsePlan } from "../parseDecisions";
 import { RichBlockError, RichBlockSkeleton } from "../RichBlockFrame";
-import { RICH_BLOCK_KINDS, type ParseResult, type RichBlockKind, type RichBlockSpec } from "../types";
+import { type ParseResult, type RichBlockKind, type RichBlockSpec } from "../types";
 import { createDocumentBlockHost } from "./documentHost";
 import { readInjectedResources, type DocumentBlockResources } from "./documentResources";
 import { shadowStylesheet, type KitTheme } from "./shadowStyles";
 import { makeTranslate } from "./translate";
 
-/** `cd-<kind>` for every kind the kit draws. */
-export const BLOCK_TAGS: ReadonlyArray<readonly [string, RichBlockKind]> = RICH_BLOCK_KINDS.map(
-  (kind) => [`cd-${kind}`, kind] as const,
-);
+/** `cd-<kind>` for every kind the kit draws, written out so the build checks
+ *  (`scripts/check-kit.mjs`, `src-tauri/build.rs`) can find each name. */
+export const BLOCK_TAGS: ReadonlyArray<readonly [string, RichBlockKind]> = [
+  ["cd-metrics", "metrics"],
+  ["cd-chart", "chart"],
+  ["cd-table", "table"],
+  ["cd-status", "status"],
+  ["cd-callout", "callout"],
+  ["cd-choice", "choice"],
+  ["cd-decision", "decision"],
+  ["cd-plan", "plan"],
+  ["cd-compare", "compare"],
+  ["cd-annotate", "annotate"],
+  ["cd-code", "code"],
+];
 
 export interface BlockElementOptions {
   /** The kit's CSS modules, as one stylesheet. */

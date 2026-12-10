@@ -66,7 +66,12 @@ fn embed_block_kit() {
     let missing: Vec<&str> = KIT_TAGS
         .iter()
         .copied()
-        .filter(|tag| !kit.contains(&format!("\"{tag}\"")))
+        // The minifier may quote with `"`, `'` or a backtick.
+        .filter(|tag| {
+            !['"', '\'', '`']
+                .iter()
+                .any(|q| kit.contains(&format!("{q}{tag}{q}")))
+        })
         .collect();
     if kit.trim().is_empty() || !missing.is_empty() {
         panic!(
