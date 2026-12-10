@@ -4,7 +4,7 @@ description: Reach your own machines from anywhere through an optional relay you
 ---
 
 :::caution[Experimental]
-The relay is new and there is no hosted relay: you run your own (see [Self-host a relay](#self-host-a-relay)). Teams are not available yet. People from other accounts can't connect over a relay yet, and the controls for sharing a machine with them are still to come (see [Sharing a machine with other people](#sharing-a-machine-with-other-people)).
+The relay is new and there is no hosted relay: you run your own (see [Self-host a relay](#self-host-a-relay)). Working with people from other accounts needs a relay with teams switched on (see [People](#people)).
 :::
 
 The relay is an optional service that lets you open your own Claudette machines from anywhere, not just on the same network. Each machine signs in to the relay, the relay tells your devices which of them are online, and sessions run through it end-to-end encrypted between your devices. The relay forwards bytes it cannot read.
@@ -102,12 +102,66 @@ Claudette keeps a verified copy of your account's device list and checks every l
 - **This device was removed from your account**: another device revoked this one. Claudette forgets the account only when the account's verified device list shows the removal; the relay's word alone is not enough. The relay usually stops serving a removed device at once, so this device often can't fetch that list. It then stays offline with this reason and keeps its account data until you choose **Remove relay from this device**. Add it again to come back.
 - **Offline, with a reason**: when the relay refuses this device for good, the **Connection** row says why instead of a bare "Offline": the device was removed, it needs to sign in again, or the relay needs a newer Claudette. Other refusals, such as a rejected socket signature, are retried and show as **Reconnecting**.
 
+## People
+
+With a relay that offers teams (`RELAY_FEATURE_TEAMS`), the sidebar shows **People** under **My machines**. It appears only once this device is signed in to such a relay; with the relay off, nothing in it runs. It lists your teammates by team, a dot for who is online, the devices each of them shows to the team, and how their identity was checked.
+
+### Fingerprints and how a person was verified
+
+Every account has a fingerprint: six groups of five digits derived from its key. The relay supplies names but cannot forge a fingerprint, so the fingerprint is what identifies a person. Click a teammate's name to see theirs. The badge next to the name says how this device came to trust it:
+
+- **Verified by link**: it came from an invite link they sent you, and the relay's records matched it.
+- **Compared**: you compared it with them over another channel (in person, on a call) and typed it under their name with **Compare**.
+- **First use**: this device took the fingerprint the first time it saw them, without anything to check it against. Compare it with them when you can.
+
+Once known, a fingerprint is pinned on this device. If the person's account later shows a different one, see [When a teammate's identity changes](#when-a-teammates-identity-changes).
+
+### Inviting someone
+
+Choose **Invite** in People:
+
+1. **Team.** Pick one of your teams or create one.
+2. **Who.** **Create a link** for anyone, or **Pick a person** you already know from a team.
+3. **What they may reach on this machine and with which role.** **Chosen projects** (one or more repositories or workspaces) offers Viewer only, and says why: an agent started in a workspace can still reach the rest of the machine. Higher roles need **Whole machine**. Claudette refuses anything higher than Viewer for chosen projects before the invite is sent.
+4. **Show this device to the team** (on by default) lets your teammates see and open this machine.
+
+The role and scope are a proposal. Nobody gets access until they join and you choose **Confirm access** for them under **Manage**, which shows their fingerprint first.
+
+A link is shown once and works once. It holds a secret, so Claudette never logs it or saves it: it lives in the dialog until you close it and goes to the clipboard only when you choose **Copy link**. Your own fingerprint shows beside it; send both, ideally over different channels.
+
+### Joining a team
+
+- **An invite addressed to you** appears in People with **Accept** and **Decline**. If you already know the inviter, their fingerprint shows before you accept; otherwise it shows after, so you can compare it with them.
+- **A link someone sent you**: choose **Join with a link**, paste it and choose **Check link**. Claudette shows the inviter's fingerprint from the link before you join. Compare it with them, then choose **Join**. A link for another relay is refused.
+
+If the relay's records don't match the fingerprint in the link, joining is refused and nothing is pinned. Until a link's join succeeds, the fingerprint it names is held only tentatively, so a made-up link can't stop a genuine invite from the same person later.
+
+### Forgetting an old fingerprint
+
+Once a link has joined successfully, its fingerprint is bound to that person on this device, and a later link naming a different fingerprint for them is refused. **Join with a link** then shows both fingerprints and offers **Forget the old fingerprint**. Do that only after confirming with the person, over another channel, that they changed their identity. Forgetting applies to this device only: it removes the binding, not a fingerprint already pinned for them or anything on the relay.
+
+### When a teammate's identity changes
+
+If a pinned teammate's account shows a different fingerprint, People shows a warning with the old and the new fingerprint, and **Open** stays disabled for all their devices. Claudette refuses the connection too, whatever starts it. Compare the new fingerprint with them over another channel, type it, and choose **Accept the new identity**. Nothing is accepted automatically.
+
+### Opening a teammate's machine
+
+Choose **Open** next to a device a teammate shows to the team. The session runs through the relay, end-to-end encrypted, and you see only what they granted you. It is never saved, so nothing reconnects it later.
+
+### Connected people
+
+**Manage** in People, and the people count under a shared workspace's chat tabs (beside **Here now** when others are present), show who can reach this machine:
+
+- everyone you granted access, with their fingerprint, role and scope; change a role (Viewer only for chosen projects) or **Remove** them, which ends their sessions and stops the agents they started (see [Sharing a machine with other people](#sharing-a-machine-with-other-people));
+- their live sessions, each with **End session**;
+- **Ask me before anyone joins this machine**, and each waiting request with **Let them in** and **Refuse**;
+- teammates who joined through one of your invites, waiting for **Confirm access**.
+
+Opened from a workspace, the list is narrowed to the people who can see that workspace.
+
 ## Sharing a machine with other people
 
-A machine can let people from other relay accounts in. The rules below are in place on the host now, but two things are still missing:
-
-- **Other accounts can't connect over a relay yet.** The relay-side support for reaching another account's devices arrives in a later release. Until then, these rules only govern connections that tests make over an in-process relay.
-- **There are no controls yet.** Granting access, seeing who is connected and answering join requests arrive with the People panel.
+A machine can let people from other relay accounts in. You invite them and manage their access from [People](#people); this section is what the host enforces whichever way they connect.
 
 What the host enforces:
 
@@ -149,6 +203,6 @@ See [Wake-ups when an agent needs you](/claudette/features/mobile-app/#wake-ups-
 
 ## Self-host a relay
 
-The relay is a small Phoenix service backed by Postgres, shipped as one Docker image. Build it, configure it and create invite codes as described in [`relay/README.md`](https://github.com/utensils/claudette/blob/main/relay/README.md) in the Claudette repository. Run it behind a TLS-terminating reverse proxy, run one node, and switch on the features you want (`RELAY_FEATURE_PIPE` for relayed sessions, `RELAY_FEATURE_INVITE_CODES` or `RELAY_FEATURE_OIDC` for sign-in, `RELAY_FEATURE_PUSH` with your own APNs or FCM credentials for phone wake-ups).
+The relay is a small Phoenix service backed by Postgres, shipped as one Docker image. Build it, configure it and create invite codes as described in [`relay/README.md`](https://github.com/utensils/claudette/blob/main/relay/README.md) in the Claudette repository. Run it behind a TLS-terminating reverse proxy, run one node, and switch on the features you want (`RELAY_FEATURE_PIPE` for relayed sessions, `RELAY_FEATURE_TEAMS` for [People](#people), `RELAY_FEATURE_INVITE_CODES` or `RELAY_FEATURE_OIDC` for sign-in, `RELAY_FEATURE_PUSH` with your own APNs or FCM credentials for phone wake-ups).
 
 The wire protocol is documented in [`relay/PROTOCOL.md`](https://github.com/utensils/claudette/blob/main/relay/PROTOCOL.md).
