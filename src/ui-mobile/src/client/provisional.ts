@@ -301,10 +301,19 @@ export const USAGE_FEATURE = {
   planLimits: "plan_limits",
   modelList: "model_list",
   photoAttachments: "photo_attachments",
+  /** `RangeUsage.by_model` (#1240); both hosts. */
+  usageByModel: "usage_by_model",
 } as const;
 
-/** Reserved for cost by model; no host advertises it yet. */
-export const USAGE_BY_MODEL_FEATURE = "usage_by_model";
+/** Same as `USAGE_FEATURE.usageByModel`. */
+export const USAGE_BY_MODEL_FEATURE = USAGE_FEATURE.usageByModel;
+
+/** One row of `RangeUsage.by_model`: a window's cost that went to one model. */
+export interface ModelCost {
+  /** The model id the desktop shows (`claude-opus-5-5`, or one this phone has never seen); `null` for cost with no model recorded. */
+  model: string | null;
+  cost_usd: number;
+}
 
 /** One window of `get_usage_summary` (local calendar days). */
 export interface RangeUsage {
@@ -316,6 +325,8 @@ export interface RangeUsage {
   output_tokens: number;
   /** 0 to 1. */
   cache_hit_rate: number;
+  /** Only from hosts advertising `usage_by_model`: `cost_usd` split by model, most expensive first; sums to `cost_usd`. */
+  by_model?: ModelCost[];
 }
 
 export interface UsageSummary {

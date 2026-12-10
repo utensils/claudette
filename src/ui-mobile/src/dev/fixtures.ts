@@ -205,20 +205,20 @@ export const WORKSPACES = [
   workspace("ws-8", "repo-2", "Old experiment with a very long workspace name that must wrap", "spike/very-long-branch-name-that-keeps-going-and-going", { status: "Archived" }),
 ];
 
-const range = (cost: number, sessions: number, success: number, input: number, output: number, byModel: [string, number][]) => ({
+const range = (cost: number, sessions: number, success: number, input: number, output: number, byModel: [string | null, number][]) => ({
   cost_usd: cost,
   sessions,
   success_rate: success,
   input_tokens: input,
   output_tokens: output,
   cache_hit_rate: 0.6,
-  // Not A3's shape yet (`usage_by_model` is reserved): the by-model section reads this when a host advertises it.
-  by_model: byModel.map(([model, cost]) => ({ model, cost })),
+  // `usage_by_model`: sums to `cost_usd`. Codex is $0 because its cost is an estimate the figure leaves out; `null` is cost with no model recorded.
+  by_model: byModel.map(([model, cost_usd]) => ({ model, cost_usd })),
 });
 
 export const USAGE_SUMMARY = {
-  today: range(41.2, 9, 0.78, 900_000, 300_000, [["claude-opus-5-5", 26.1], ["claude-sonnet-5-5", 9.4], ["gpt-6.2-sol", 5.3], ["claude-haiku-5-5", 0.4]]),
-  "30d": range(812.55, 214, 0.74, 21_000_000, 6_400_000, [["claude-opus-5-5", 502.0], ["claude-sonnet-5-5", 190.3], ["gpt-6.2-sol", 118.0], ["claude-haiku-5-5", 2.25]]),
+  today: range(41.2, 9, 0.78, 900_000, 300_000, [["claude-opus-5-5", 26.1], ["claude-sonnet-5-5", 9.4], [null, 5.3], ["claude-haiku-5-5", 0.4], ["gpt-6.2-sol", 0]]),
+  "30d": range(812.55, 214, 0.74, 21_000_000, 6_400_000, [["claude-opus-5-5", 502.0], ["claude-sonnet-5-5", 190.3], [null, 118.0], ["claude-haiku-5-5", 2.25], ["gpt-6.2-sol", 0]]),
 };
 
 /** The three providers as the desktop reports them: Claude read, Codex read, Antigravity not loaded yet. */

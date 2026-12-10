@@ -1,16 +1,10 @@
 import { arr, asRecord, bool, num, str } from "../client/decode";
-import type { ModelList, PlanWindow, ProviderPlanLimits } from "../client";
+import type { ModelCost, ModelList, PlanWindow, ProviderPlanLimits } from "../client";
 
 // Defensive readers for A3's replies (#1208). The wire types are A3's own, in `client/provisional.ts`; these
 // read them field by field so that a reply the screen cannot understand is reported instead of shown as zeros.
 
 export type UsageRangeKey = "today" | "30d";
-
-/** One row of cost by model. A GUESS: A3 reserves `usage_by_model` and has not fixed a shape. */
-export interface ModelCost {
-  model: string;
-  cost: number | null;
-}
 
 /** One window as shown: a field the host left out stays null rather than becoming zero. */
 export interface ShownRange {
@@ -19,7 +13,7 @@ export interface ShownRange {
   /** 0 to 1, or null when the host sent none. */
   success_rate: number | null;
   tokens: number;
-  /** Only when the host advertises `usage_by_model`; shape guessed (see `ModelCost`). */
+  /** `null` when the host sent none (it does not serve `usage_by_model`). */
   by_model: ModelCost[] | null;
 }
 
@@ -33,9 +27,10 @@ function decodeRange(raw: unknown): ShownRange | null {
   if (cost === null || sessions === null) return null;
   const byModel = Array.isArray(o.by_model)
     ? o.by_model.flatMap((r): ModelCost[] => {
+        // A row without a dollar figure is dropped; a missing or non-string model reads as "no model recorded".
         const row = asRecord(r);
-        const model = row && str(row, "model");
-        return row && model ? [{ model, cost: num(row, "cost") ?? num(row, "cost_usd") }] : [];
+        const cost = row && num(row, "cost_usd");
+        return row && cost !== null ? [{ model: str(row, "model"), cost_usd: cost }] : [];
       })
     : null;
   return {
