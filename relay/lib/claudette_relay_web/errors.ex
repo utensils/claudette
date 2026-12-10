@@ -41,7 +41,11 @@ defmodule ClaudetteRelayWeb.Errors do
     not_reachable: 403,
     quota_exceeded: 403,
     mailbox_full: 409,
-    item_too_large: 413
+    item_too_large: 413,
+    page_too_large: 413,
+    revision_conflict: 409,
+    too_many_pages: 409,
+    page_taken_down: 410
   }
 
   @messages %{
@@ -86,7 +90,11 @@ defmodule ClaudetteRelayWeb.Errors do
     too_many_invites: "Too many open invites for this team",
     too_many_push_registrations: "Too many devices in this account have wake-ups on",
     mailbox_full: "A recipient has too many pending items",
-    item_too_large: "The item is too large"
+    item_too_large: "The item is too large",
+    page_too_large: "The page is too large",
+    revision_conflict: "The page changed; read its revision and retry",
+    too_many_pages: "Too many pages, or too many page bytes, for this account",
+    page_taken_down: "The relay operator took this page down"
   }
 
   @doc "A human-readable message for a code."

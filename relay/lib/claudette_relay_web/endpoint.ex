@@ -20,6 +20,9 @@ defmodule ClaudetteRelayWeb.Endpoint do
     ],
     longpoll: false
 
+  # Page paths belong to the content host only, and are never logged here.
+  plug ClaudetteRelayWeb.Plugs.NoPagePaths
+
   plug Plug.Static,
     at: "/",
     from: :claudette_relay,

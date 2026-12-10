@@ -41,6 +41,16 @@ config :claudette_relay, ClaudetteRelayWeb.Endpoint,
   secret_key_base: String.duplicate("dev-only-not-a-secret-", 4),
   watchers: []
 
+# The content host (PROTOCOL.md 22.2) runs as a second origin: by default
+# http://127.0.0.1:4001 next to the relay's http://localhost:4000, a
+# different host, so the relay accepts it. CONTENT_PORT and CONTENT_HOST
+# (config/runtime.exs) change both; RELAY_FEATURE_PAGES=true turns pages on.
+config :claudette_relay, ClaudetteRelayWeb.ContentEndpoint, http: [ip: {127, 0, 0, 1}]
+
+config :claudette_relay, :pages,
+  content_host: "http://127.0.0.1:4001",
+  cdn_hosts: ["cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com"]
+
 # ## SSL Support
 #
 # In order to use HTTPS in development, a self-signed

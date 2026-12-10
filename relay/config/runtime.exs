@@ -18,10 +18,18 @@ import Config
 # script that automatically sets the env var above.
 if System.get_env("PHX_SERVER") do
   config :claudette_relay, ClaudetteRelayWeb.Endpoint, server: true
+  config :claudette_relay, ClaudetteRelayWeb.ContentEndpoint, server: true
 end
 
 config :claudette_relay, ClaudetteRelayWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
+
+# The content host's port (PROTOCOL.md 22.2). Its public origin is
+# CONTENT_HOST, below.
+if config_env() != :test do
+  config :claudette_relay, ClaudetteRelayWeb.ContentEndpoint,
+    http: [port: String.to_integer(System.get_env("CONTENT_PORT", "4001"))]
+end
 
 # Feature switches and pipe limits for the capability document. Unset
 # variables keep the defaults from config/config.exs. Tests use those defaults
@@ -84,6 +92,11 @@ if config_env() != :test do
     raise "RELAY_MAILBOX_MAX_EXPIRY_SECONDS must be at most 2592000 (30 days)"
   end
 
+  # 22.7: the operator may lower the page expiry, never raise it.
+  if limits.page_max_expiry_seconds > 2_592_000 do
+    raise "RELAY_PAGE_MAX_EXPIRY_SECONDS may not exceed 2592000 (30 days)"
+  end
+
   config :claudette_relay, :features, features
   config :claudette_relay, :limits, limits
 
@@ -98,6 +111,36 @@ if config_env() != :test do
         raise "RELAY_MAILBOX_DIR is required when RELAY_FEATURE_MAILBOX is on"
       end
   end
+
+  # Pages (PROTOCOL.md 22). CONTENT_HOST is the content host's hostname
+  # (served as https://<host>) or its origin; it must not be the relay's
+  # host. Without it pages stay off. PAGES_CDN_HOSTS (comma-separated) are
+  # the hosts a page may load scripts, styles, fonts and images from.
+  pages = Application.get_env(:claudette_relay, :pages, [])
+
+  pages =
+    case System.get_env("CONTENT_HOST") do
+      nil -> pages
+      "" -> Keyword.put(pages, :content_host, nil)
+      host -> Keyword.put(pages, :content_host, String.trim(host))
+    end
+
+  pages =
+    case System.get_env("PAGES_CDN_HOSTS") do
+      nil ->
+        pages
+
+      value ->
+        hosts = value |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+
+        if bad = Enum.find(hosts, &(not ClaudetteRelay.Pages.ContentHost.valid_cdn_host?(&1))) do
+          raise "PAGES_CDN_HOSTS must list lowercase hostnames only, got: #{inspect(bad)}"
+        end
+
+        Keyword.put(pages, :cdn_hosts, hosts)
+    end
+
+  config :claudette_relay, :pages, pages
 
   if origin = System.get_env("RELAY_ORIGIN") do
     config :claudette_relay, :relay_origin, origin
@@ -314,6 +357,10 @@ if config_env() == :prod do
   if System.get_env("DNS_CLUSTER_QUERY") do
     raise "DNS_CLUSTER_QUERY is set, but the relay runs as a single node; unset it"
   end
+
+  # The content host listens on every interface too (CONTENT_PORT); its
+  # public origin is CONTENT_HOST, behind the same TLS-terminating proxy.
+  config :claudette_relay, ClaudetteRelayWeb.ContentEndpoint, http: [ip: {0, 0, 0, 0, 0, 0, 0, 0}]
 
   config :claudette_relay, ClaudetteRelayWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],

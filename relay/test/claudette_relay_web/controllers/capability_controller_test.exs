@@ -22,7 +22,8 @@ defmodule ClaudetteRelayWeb.CapabilityControllerTest do
                "teams" => false,
                "oidc" => false,
                "invite_codes" => false,
-               "mailbox" => false
+               "mailbox" => false,
+               "pages" => false
              },
              "limits" => %{
                "pipe_max_bytes" => 1_073_741_824,
@@ -33,7 +34,11 @@ defmodule ClaudetteRelayWeb.CapabilityControllerTest do
                "mailbox_max_recipients" => 256,
                "mailbox_max_expiry_seconds" => 2_592_000,
                "mailbox_account_stored_bytes" => 268_435_456,
-               "mailbox_pending_per_device" => 500
+               "mailbox_pending_per_device" => 500,
+               "page_max_bytes" => 8_388_608,
+               "page_max_expiry_seconds" => 2_592_000,
+               "account_live_pages" => 100,
+               "account_page_bytes" => 268_435_456
              }
            }
   end
@@ -55,7 +60,7 @@ defmodule ClaudetteRelayWeb.CapabilityControllerTest do
       assert features[name] == false, name
     end
 
-    for name <- ~w(pipe direct_wss teams invite_codes mailbox) do
+    for name <- ~w(pipe direct_wss teams invite_codes mailbox pages) do
       assert features[name] == true, name
     end
   end
@@ -78,6 +83,38 @@ defmodule ClaudetteRelayWeb.CapabilityControllerTest do
     body = build_conn() |> get("/.well-known/claudette-relay") |> json_response(200)
     assert body["features"]["oidc"] == true
     assert body["oidc"] == %{"display_name" => "Acme SSO"}
+  end
+
+  test "pages is reported, with its content origin, only when switched on and configured",
+       %{conn: conn} do
+    body = conn |> get("/.well-known/claudette-relay") |> json_response(200)
+    assert body["features"]["pages"] == false
+    refute Map.has_key?(body, "pages")
+
+    with_env(:features, Map.new(Capabilities.features(), &{&1, true}))
+
+    body = build_conn() |> get("/.well-known/claudette-relay") |> json_response(200)
+    assert body["features"]["pages"] == true
+    assert body["pages"] == %{"content_origin" => "https://pages.example.net"}
+
+    # 22.2: a content host on the relay's own host, on any port, keeps pages off.
+    for host <- [
+          "relay.example.com",
+          "https://relay.example.com:8443",
+          "https://RELAY.example.com"
+        ] do
+      with_env(:pages, content_host: host, cdn_hosts: [])
+      body = build_conn() |> get("/.well-known/claudette-relay") |> json_response(200)
+      assert body["features"]["pages"] == false, host
+      refute Map.has_key?(body, "pages")
+    end
+
+    # No content host, or one that is not https (outside localhost): off.
+    for host <- [nil, "http://pages.example.net", "https://pages.example.net/sub"] do
+      with_env(:pages, content_host: host, cdn_hosts: [])
+      body = build_conn() |> get("/.well-known/claudette-relay") |> json_response(200)
+      assert body["features"]["pages"] == false, inspect(host)
+    end
   end
 
   test "reports configured limits", %{conn: conn} do

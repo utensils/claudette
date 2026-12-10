@@ -73,6 +73,19 @@ defmodule ClaudetteRelayWeb.Router do
     get "/sent", MailboxController, :sent
   end
 
+  # Pages (22.5): feature_disabled before the token check, so it is the
+  # answer whether or not a token is sent.
+  pipeline :pages do
+    plug ClaudetteRelayWeb.Plugs.Feature, :pages
+  end
+
+  scope "/api/v1", ClaudetteRelayWeb.API do
+    pipe_through [:api, :pages, :bearer]
+
+    get "/pages", PageController, :index
+    post "/pages", PageController, :publish
+  end
+
   scope "/api", ClaudetteRelayWeb.API do
     pipe_through :api
 

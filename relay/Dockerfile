@@ -97,6 +97,8 @@ USER nobody
 # The release listens on $PORT (default 4000). See relay/README.md for the
 # required environment.
 EXPOSE 4000
+# The content host for pages (CONTENT_PORT, PROTOCOL.md 22.2).
+EXPOSE 4001
 
 # If using an environment that doesn't automatically reap zombie processes, it is
 # advised to add an init process such as tini via `apt-get install`
