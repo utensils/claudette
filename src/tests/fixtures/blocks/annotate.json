@@ -1,0 +1,300 @@
+{
+  "valid": [
+    {
+      "image": "shots/home.png",
+      "alt": "Home page",
+      "pins": [
+        {
+          "x": 10,
+          "y": 20,
+          "text": "Logo"
+        }
+      ]
+    },
+    {
+      "image": "shots/home.png",
+      "pins": [
+        {
+          "x": 10,
+          "y": 20,
+          "text": "Logo"
+        }
+      ]
+    },
+    {
+      "image": "shots/home.png",
+      "alt": "Home page",
+      "pins": [
+        {
+          "x": 0,
+          "y": 100,
+          "text": "edge"
+        },
+        {
+          "x": 99.5,
+          "y": 0.5,
+          "text": "corner"
+        }
+      ]
+    },
+    {
+      "image": "shots/home.png",
+      "alt": "Home page",
+      "pins": [
+        {
+          "x": 0,
+          "y": 0,
+          "text": "p"
+        },
+        {
+          "x": 1,
+          "y": 1,
+          "text": "p"
+        },
+        {
+          "x": 2,
+          "y": 2,
+          "text": "p"
+        },
+        {
+          "x": 3,
+          "y": 3,
+          "text": "p"
+        },
+        {
+          "x": 4,
+          "y": 4,
+          "text": "p"
+        },
+        {
+          "x": 5,
+          "y": 5,
+          "text": "p"
+        },
+        {
+          "x": 6,
+          "y": 6,
+          "text": "p"
+        },
+        {
+          "x": 7,
+          "y": 7,
+          "text": "p"
+        },
+        {
+          "x": 8,
+          "y": 8,
+          "text": "p"
+        },
+        {
+          "x": 9,
+          "y": 9,
+          "text": "p"
+        },
+        {
+          "x": 10,
+          "y": 10,
+          "text": "p"
+        },
+        {
+          "x": 11,
+          "y": 11,
+          "text": "p"
+        }
+      ]
+    }
+  ],
+  "invalid": [
+    {
+      "json": {
+        "image": "data:image/png;base64,AAAA",
+        "alt": "Home page",
+        "pins": [
+          {
+            "x": 10,
+            "y": 20,
+            "text": "Logo"
+          }
+        ]
+      },
+      "field": "image"
+    },
+    {
+      "json": {
+        "alt": "Home page",
+        "pins": [
+          {
+            "x": 10,
+            "y": 20,
+            "text": "Logo"
+          }
+        ]
+      },
+      "field": "image"
+    },
+    {
+      "json": {
+        "image": "shots/home.png",
+        "alt": "",
+        "pins": [
+          {
+            "x": 10,
+            "y": 20,
+            "text": "Logo"
+          }
+        ]
+      },
+      "field": "alt"
+    },
+    {
+      "json": {
+        "image": "shots/home.png",
+        "alt": "Home page",
+        "pins": []
+      },
+      "field": "pins"
+    },
+    {
+      "json": {
+        "image": "shots/home.png",
+        "alt": "Home page",
+        "pins": [
+          {
+            "x": 0,
+            "y": 0,
+            "text": "p"
+          },
+          {
+            "x": 1,
+            "y": 1,
+            "text": "p"
+          },
+          {
+            "x": 2,
+            "y": 2,
+            "text": "p"
+          },
+          {
+            "x": 3,
+            "y": 3,
+            "text": "p"
+          },
+          {
+            "x": 4,
+            "y": 4,
+            "text": "p"
+          },
+          {
+            "x": 5,
+            "y": 5,
+            "text": "p"
+          },
+          {
+            "x": 6,
+            "y": 6,
+            "text": "p"
+          },
+          {
+            "x": 7,
+            "y": 7,
+            "text": "p"
+          },
+          {
+            "x": 8,
+            "y": 8,
+            "text": "p"
+          },
+          {
+            "x": 9,
+            "y": 9,
+            "text": "p"
+          },
+          {
+            "x": 10,
+            "y": 10,
+            "text": "p"
+          },
+          {
+            "x": 11,
+            "y": 11,
+            "text": "p"
+          },
+          {
+            "x": 12,
+            "y": 12,
+            "text": "p"
+          }
+        ]
+      },
+      "field": "pins"
+    },
+    {
+      "json": {
+        "image": "shots/home.png",
+        "alt": "Home page",
+        "pins": [
+          {
+            "x": 101,
+            "y": 0,
+            "text": "p"
+          }
+        ]
+      },
+      "field": "pins[0].x"
+    },
+    {
+      "json": {
+        "image": "shots/home.png",
+        "alt": "Home page",
+        "pins": [
+          {
+            "x": 1,
+            "y": -1,
+            "text": "p"
+          }
+        ]
+      },
+      "field": "pins[0].y"
+    },
+    {
+      "json": {
+        "image": "shots/home.png",
+        "alt": "Home page",
+        "pins": [
+          {
+            "x": "1",
+            "y": 1,
+            "text": "p"
+          }
+        ]
+      },
+      "field": "pins[0].x"
+    },
+    {
+      "json": {
+        "image": "shots/home.png",
+        "alt": "Home page",
+        "pins": [
+          {
+            "x": 1,
+            "y": 1
+          }
+        ]
+      },
+      "field": "pins[0].text"
+    },
+    {
+      "json": {
+        "image": "/tmp/a.png",
+        "pins": [
+          {
+            "x": 1,
+            "y": 1,
+            "text": "t"
+          }
+        ]
+      },
+      "field": "image"
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import type {
 } from "../../../types/documents";
 import type { Workspace } from "../../../types/workspace";
 import "../../../i18n";
+import { DRAFT_LIFECYCLE } from "../lifecycleFixture";
 
 const mocks = vi.hoisted(() => ({
   getDocument: vi.fn(),
@@ -121,6 +122,7 @@ function record(patch: Partial<DocumentRecord> = {}): DocumentRecord {
     provenance: author(),
     created_at: "2026-12-09T10:00:00.000000Z",
     updated_at: "2026-12-09T12:00:00.000000Z",
+    ...DRAFT_LIFECYCLE,
     ...patch,
   };
 }

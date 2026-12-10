@@ -9,15 +9,15 @@ use crate::model::{
 };
 
 use super::error::DocumentError;
-use super::rows::{DOC_COLUMNS, read_document, with_tags};
+use super::rows::{DOC_COLUMN_COUNT, DOC_COLUMNS, read_document, with_tags};
 use super::store::DocumentStore;
 
 /// Private-use characters FTS5 wraps matches in; stripped from indexed text.
 pub(crate) const MARK_START: char = '\u{E000}';
 pub(crate) const MARK_END: char = '\u{E001}';
 
-/// The current version's provenance, joined on to every result (columns
-/// 16 to 20, after the document columns and the snippet).
+/// The current version's provenance, joined on to every result (the five
+/// columns after the document columns and the snippet).
 const CURRENT_COLUMNS: &str =
     "cv.harness, cv.repository_id, cv.repository_name, cv.workspace_id, cv.workspace_name";
 const CURRENT_JOIN: &str = "LEFT JOIN document_versions cv
@@ -25,11 +25,11 @@ const CURRENT_JOIN: &str = "LEFT JOIN document_versions cv
 
 fn read_current(r: &rusqlite::Row<'_>) -> rusqlite::Result<DocumentProvenance> {
     Ok(DocumentProvenance {
-        harness: r.get(16)?,
-        repository_id: r.get(17)?,
-        repository_name: r.get(18)?,
-        workspace_id: r.get(19)?,
-        workspace_name: r.get(20)?,
+        harness: r.get(DOC_COLUMN_COUNT + 1)?,
+        repository_id: r.get(DOC_COLUMN_COUNT + 2)?,
+        repository_name: r.get(DOC_COLUMN_COUNT + 3)?,
+        workspace_id: r.get(DOC_COLUMN_COUNT + 4)?,
+        workspace_name: r.get(DOC_COLUMN_COUNT + 5)?,
         ..Default::default()
     })
 }
@@ -136,6 +136,9 @@ fn build_filters(q: &DocumentSearch) -> Result<Filters, DocumentError> {
     if let Some(p) = q.pinned {
         f.push("d.pinned = ?", i64::from(p));
     }
+    if let Some(status) = q.status {
+        f.push("d.status = ?", status.as_str().to_string());
+    }
     f.push("d.archived = ?", i64::from(q.archived.unwrap_or(false)));
     Ok(f)
 }
@@ -207,7 +210,7 @@ impl DocumentStore<'_> {
         let rows = stmt.query_map(rusqlite::params_from_iter(f.params.iter()), |r| {
             Ok((
                 read_document(r)?,
-                r.get::<_, Option<String>>(15)?,
+                r.get::<_, Option<String>>(DOC_COLUMN_COUNT)?,
                 read_current(r)?,
             ))
         })?;
@@ -257,7 +260,8 @@ pub fn results_json(
         .into_iter()
         .map(|h| {
             let d = h.document;
-            serde_json::json!({
+            let meta = super::lifecycle::meta_json(&d);
+            let mut v = serde_json::json!({
                 "id": d.id,
                 "title": d.title,
                 "description": d.description,
@@ -266,7 +270,11 @@ pub fn results_json(
                 "updated_at": d.updated_at,
                 "url": super::store::document_url(&d.id, d.current_version),
                 "snippet": h.snippet.map(|s| s.text),
-            })
+            });
+            if let Some(o) = v.as_object_mut() {
+                o.extend(meta);
+            }
+            v
         })
         .collect();
     serde_json::json!({

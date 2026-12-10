@@ -20,6 +20,7 @@ use std::sync::{Arc, OnceLock};
 
 use std::path::PathBuf;
 
+use claudette::documents::csp::SchemeShape;
 use claudette::documents::protocol::{
     self, DocumentHtmlSource, DocumentResponse, MAIN_WEBVIEW, ServePolicy, Unavailable,
     WebviewHardening,
@@ -162,7 +163,13 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, db_path: PathBuf) -> tau
                     let policy = ServePolicy {
                         cdn_hosts: source.cdn_allowlist(),
                         frame_ancestors: app_origins(&app),
+                        shape: SchemeShape::current(),
                     };
+                    // Read only for the kit's URL: in debug builds it is a
+                    // file read.
+                    let kit = protocol::is_kit_url(&uri)
+                        .then(crate::doc_kit::kit_js)
+                        .flatten();
                     let response = protocol::serve_request(
                         &webview_label,
                         available,
@@ -170,6 +177,7 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, db_path: PathBuf) -> tau
                         &uri,
                         source.as_ref(),
                         &policy,
+                        kit.as_deref(),
                     );
                     responder.respond(to_http(response));
                 });
@@ -573,6 +581,19 @@ impl DocumentHtmlSource for DebugDocuments {
         probe.or_else(|| self.store.html(document_id, version))
     }
 
+    /// Probes have no resources; stored versions keep theirs (#1220).
+    fn resources(&self, document_id: &str, version: u32) -> Option<String> {
+        let is_probe = self
+            .probes
+            .lock()
+            .is_ok_and(|p| p.contains_key(&(document_id.to_string(), version)));
+        if is_probe {
+            None
+        } else {
+            self.store.resources(document_id, version)
+        }
+    }
+
     fn cdn_allowlist(&self) -> Vec<String> {
         self.store.cdn_allowlist()
     }
@@ -628,5 +649,33 @@ mod tests {
         assert_eq!(state.get(), Err(Unavailable::WebRtcNotDisabled));
         assert!(state.0.set(Ok(())).is_err(), "the first decision is final");
         assert_eq!(state.get(), Err(Unavailable::WebRtcNotDisabled));
+    }
+
+    /// The dev wrapper hands on a stored version's resources (#1220), and
+    /// none for a probe.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn debug_source_forwards_resources_but_not_for_probes() {
+        struct Store;
+        impl DocumentHtmlSource for Store {
+            fn html(&self, _: &str, _: u32) -> Option<String> {
+                Some("<p>stored</p>".into())
+            }
+            fn resources(&self, _: &str, _: u32) -> Option<String> {
+                Some("{}".into())
+            }
+        }
+        let debug = DebugDocuments {
+            probes: Default::default(),
+            store: Arc::new(Store),
+        };
+        assert_eq!(debug.resources("d", 1).as_deref(), Some("{}"));
+        debug
+            .probes
+            .lock()
+            .unwrap()
+            .insert(("d".into(), 1), "<p>probe</p>".into());
+        assert_eq!(debug.resources("d", 1), None);
+        assert_eq!(debug.resources("d", 2).as_deref(), Some("{}"));
     }
 }

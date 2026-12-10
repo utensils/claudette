@@ -1,0 +1,1199 @@
+{
+  "valid": [
+    {
+      "columns": [
+        {
+          "key": "test",
+          "label": "Test"
+        },
+        {
+          "key": "p50",
+          "unit": "ms",
+          "align": "right",
+          "tone": "lower-is-better"
+        }
+      ],
+      "rows": [
+        {
+          "test": "a",
+          "p50": 1
+        },
+        {
+          "test": "b",
+          "p50": null
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "key": "test",
+          "label": "Test"
+        },
+        {
+          "key": "p50",
+          "unit": "ms",
+          "align": "right",
+          "tone": "lower-is-better"
+        }
+      ],
+      "source": "reports/latency.csv"
+    },
+    {
+      "columns": [
+        {
+          "key": "test",
+          "label": "Test"
+        },
+        {
+          "key": "p50",
+          "unit": "ms",
+          "align": "right",
+          "tone": "lower-is-better"
+        }
+      ],
+      "source": " reports/latency.json "
+    },
+    {
+      "columns": [
+        {
+          "key": "test",
+          "label": "Test"
+        },
+        {
+          "key": "p50",
+          "unit": "ms",
+          "align": "right",
+          "tone": "lower-is-better"
+        }
+      ],
+      "rows": [
+        {
+          "test": "a",
+          "p50": 1
+        },
+        {
+          "test": "b",
+          "p50": null
+        }
+      ],
+      "source": {
+        "label": "Nightly run 412"
+      },
+      "as_of": "2026-12-09"
+    },
+    {
+      "columns": [
+        {
+          "key": "test",
+          "label": "Test"
+        },
+        {
+          "key": "p50",
+          "unit": "ms",
+          "align": "right",
+          "tone": "lower-is-better"
+        }
+      ],
+      "rows": [
+        {
+          "test": "a",
+          "p50": 1
+        },
+        {
+          "test": "b",
+          "p50": null
+        }
+      ],
+      "sort": {
+        "key": "p50",
+        "dir": "desc"
+      },
+      "limit": 10,
+      "caption": "Latency"
+    },
+    {
+      "columns": [
+        {
+          "key": "test",
+          "label": "Test"
+        },
+        {
+          "key": "p50",
+          "unit": "ms",
+          "align": "right",
+          "tone": "lower-is-better"
+        }
+      ],
+      "rows": []
+    },
+    {
+      "columns": [
+        {
+          "key": "test",
+          "label": "Test"
+        },
+        {
+          "key": "p50",
+          "unit": "ms",
+          "align": "right",
+          "tone": "lower-is-better"
+        }
+      ],
+      "rows": [
+        {
+          "test": true,
+          "p50": 2.5,
+          "other": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "columns": [
+        {
+          "key": "test",
+          "label": "Test"
+        },
+        {
+          "key": "p50",
+          "unit": "ms",
+          "align": "right",
+          "tone": "lower-is-better"
+        }
+      ],
+      "rows": [
+        {
+          "test": "a",
+          "p50": 1
+        },
+        {
+          "test": "b",
+          "p50": null
+        }
+      ],
+      "as_of": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "columns": [
+        {
+          "key": "c0"
+        },
+        {
+          "key": "c1"
+        },
+        {
+          "key": "c2"
+        },
+        {
+          "key": "c3"
+        },
+        {
+          "key": "c4"
+        },
+        {
+          "key": "c5"
+        },
+        {
+          "key": "c6"
+        },
+        {
+          "key": "c7"
+        },
+        {
+          "key": "c8"
+        },
+        {
+          "key": "c9"
+        },
+        {
+          "key": "c10"
+        },
+        {
+          "key": "c11"
+        },
+        {
+          "key": "c12"
+        },
+        {
+          "key": "c13"
+        },
+        {
+          "key": "c14"
+        },
+        {
+          "key": "c15"
+        },
+        {
+          "key": "c16"
+        },
+        {
+          "key": "c17"
+        },
+        {
+          "key": "c18"
+        },
+        {
+          "key": "c19"
+        }
+      ],
+      "rows": []
+    }
+  ],
+  "invalid": [
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "rows": [
+          {
+            "test": "a",
+            "p50": 1
+          },
+          {
+            "test": "b",
+            "p50": null
+          }
+        ],
+        "source": "a.csv"
+      },
+      "field": "source"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "source": "/etc/passwd"
+      },
+      "field": "source"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "source": "../secrets.csv"
+      },
+      "field": "source"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "source": "https://example.com/a.csv"
+      },
+      "field": "source"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ]
+      },
+      "field": "rows"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "rows": [
+          {
+            "test": "a",
+            "p50": 1
+          },
+          {
+            "test": "b",
+            "p50": null
+          }
+        ],
+        "source": {
+          "label": "https://example.com"
+        }
+      },
+      "field": "source.label"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "rows": [
+          {
+            "test": "a",
+            "p50": 1
+          },
+          {
+            "test": "b",
+            "p50": null
+          }
+        ],
+        "source": {
+          "label": ""
+        }
+      },
+      "field": "source.label"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "source": {
+          "label": "Nightly"
+        }
+      },
+      "field": "rows"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "rows": [
+          {
+            "test": "a",
+            "p50": 1
+          },
+          {
+            "test": "b",
+            "p50": null
+          }
+        ],
+        "source": 3
+      },
+      "field": "source"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "rows": [
+          {
+            "test": "a",
+            "p50": [
+              1
+            ]
+          }
+        ]
+      },
+      "field": "rows[0].p50"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "rows": [
+          {
+            "test": "a",
+            "p50": 1
+          },
+          {
+            "test": "b",
+            "p50": null
+          }
+        ],
+        "sort": {
+          "key": "nope"
+        }
+      },
+      "field": "sort.key"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "rows": [
+          {
+            "test": "a",
+            "p50": 1
+          },
+          {
+            "test": "b",
+            "p50": null
+          }
+        ],
+        "limit": 0
+      },
+      "field": "limit"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "a"
+          },
+          {
+            "key": "a"
+          }
+        ],
+        "rows": [
+          {
+            "test": "a",
+            "p50": 1
+          },
+          {
+            "test": "b",
+            "p50": null
+          }
+        ]
+      },
+      "field": "columns[1].key"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "a",
+            "tone": "up"
+          }
+        ],
+        "rows": [
+          {
+            "test": "a",
+            "p50": 1
+          },
+          {
+            "test": "b",
+            "p50": null
+          }
+        ]
+      },
+      "field": "columns[0].tone"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "rows": [
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {}
+        ]
+      },
+      "field": "rows"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "test",
+            "label": "Test"
+          },
+          {
+            "key": "p50",
+            "unit": "ms",
+            "align": "right",
+            "tone": "lower-is-better"
+          }
+        ],
+        "rows": [
+          {
+            "test": "a",
+            "p50": 1
+          },
+          {
+            "test": "b",
+            "p50": null
+          }
+        ],
+        "as_of": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "field": "as_of"
+    },
+    {
+      "json": {
+        "columns": [
+          {
+            "key": "c0"
+          },
+          {
+            "key": "c1"
+          },
+          {
+            "key": "c2"
+          },
+          {
+            "key": "c3"
+          },
+          {
+            "key": "c4"
+          },
+          {
+            "key": "c5"
+          },
+          {
+            "key": "c6"
+          },
+          {
+            "key": "c7"
+          },
+          {
+            "key": "c8"
+          },
+          {
+            "key": "c9"
+          },
+          {
+            "key": "c10"
+          },
+          {
+            "key": "c11"
+          },
+          {
+            "key": "c12"
+          },
+          {
+            "key": "c13"
+          },
+          {
+            "key": "c14"
+          },
+          {
+            "key": "c15"
+          },
+          {
+            "key": "c16"
+          },
+          {
+            "key": "c17"
+          },
+          {
+            "key": "c18"
+          },
+          {
+            "key": "c19"
+          },
+          {
+            "key": "c20"
+          }
+        ],
+        "rows": []
+      },
+      "field": "columns"
+    }
+  ]
+}

@@ -49,6 +49,7 @@ describe("recorded document tool calls", () => {
           title,
           byteSize: RECORDED_HTML.length,
           warnings: [],
+          notes: [],
         });
       });
 

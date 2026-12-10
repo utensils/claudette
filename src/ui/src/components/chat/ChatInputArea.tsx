@@ -896,7 +896,11 @@ export function ChatInputArea({
           }}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          placeholder={composerEnvPlaceholder}
+          placeholder={
+            docRefs.count > 0 && composerMode === "prompt" && !isRunning
+              ? t("composer_placeholder_with_refs")
+              : composerEnvPlaceholder
+          }
         />
       </div>
       <div className={styles.inputControls}>

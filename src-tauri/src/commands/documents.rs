@@ -14,9 +14,9 @@ use claudette::documents::error::DocumentError;
 use claudette::documents::export::{ExportedDocument, clear_temp_dir, export_dir};
 use claudette::documents::store::DocumentStore;
 use claudette::model::{
-    DiffKind, Document, DocumentDiff, DocumentFacets, DocumentMetaResult, DocumentMetaUpdate,
-    DocumentSearch, DocumentSearchHit, DocumentVersion, DocumentVersionContent,
-    DocumentWriteResult,
+    DecisionFilter, DiffKind, Document, DocumentAcceptResult, DocumentDecision, DocumentDiff,
+    DocumentFacets, DocumentMetaResult, DocumentMetaUpdate, DocumentSearch, DocumentSearchHit,
+    DocumentVersion, DocumentVersionContent, DocumentWriteResult,
 };
 
 use crate::document_events::{DocumentChangedPayload, emit_document_changed};
@@ -74,6 +74,16 @@ pub async fn documents_facets(
     state: State<'_, AppState>,
 ) -> Result<DocumentFacets, String> {
     with_store(&state, move |s| s.facets(archived.unwrap_or(false))).await
+}
+
+/// The decisions of every document's current version, newest first, for
+/// the Decisions view.
+#[tauri::command]
+pub async fn documents_decisions(
+    filter: DecisionFilter,
+    state: State<'_, AppState>,
+) -> Result<Vec<DocumentDecision>, String> {
+    with_store(&state, move |s| s.decisions(&filter)).await
 }
 
 #[tauri::command]
@@ -200,6 +210,44 @@ pub async fn documents_update_meta(
     Ok(r)
 }
 
+/// Accept, then announce the accepted document and the one it superseded
+/// (if any) through `emit`; nothing when the accept fails.
+fn accept_and_notify(
+    store: &DocumentStore<'_>,
+    id: &str,
+    expected_version: u32,
+    mut emit: impl FnMut(DocumentChangedPayload),
+) -> Result<DocumentAcceptResult, DocumentError> {
+    let r = store.accept(id, expected_version)?;
+    for d in std::iter::once(&r.document).chain(r.superseded.as_ref()) {
+        emit(DocumentChangedPayload::from_user(DocumentChange {
+            document_id: d.id.clone(),
+            version: d.current_version,
+            kind: DocumentChangeKind::Meta,
+        }));
+    }
+    Ok(r)
+}
+
+/// The user accepts a document (D5). `expected_version` is the version the
+/// user is viewing; a newer current version fails with a version conflict.
+/// GUI only: there is no agent tool, IPC method or remote route for this, so
+/// an agent can only propose it.
+#[tauri::command]
+pub async fn documents_accept(
+    id: String,
+    expected_version: u32,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<DocumentAcceptResult, String> {
+    with_store(&state, move |s| {
+        accept_and_notify(s, &id, expected_version, |p| {
+            emit_document_changed(&app, &p)
+        })
+    })
+    .await
+}
+
 /// The file name the export dialog should offer, e.g. `weekly-report-v3.html`.
 #[tauri::command]
 pub async fn documents_export_file_name(
@@ -223,7 +271,10 @@ pub async fn documents_export_html(
     path: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let exported = with_store(&state, move |s| s.export_html(&id, number)).await?;
+    let exported = with_store(&state, move |s| {
+        s.export_html_with_kit(&id, number, crate::doc_kit::kit_js().as_deref())
+    })
+    .await?;
     tokio::fs::write(&path, exported.html)
         .await
         .map_err(|e| format!("Could not write {path}: {e}"))
@@ -238,7 +289,12 @@ pub async fn documents_open_in_browser(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let path = with_store(&state, move |s| {
-        s.write_temp_export(&id, number, &export_dir())
+        s.write_temp_export_with_kit(
+            &id,
+            number,
+            &export_dir(),
+            crate::doc_kit::kit_js().as_deref(),
+        )
     })
     .await?;
     super::shell::opener::open(&path.to_string_lossy())
@@ -248,7 +304,8 @@ pub async fn documents_open_in_browser(
 /// Once boot is confirmed (like the checkpoint maintenance, so a slow disk
 /// never delays the rollback window), on a blocking thread: remove files no
 /// committed row points at (D21) and the files "Open in browser" left in the
-/// export folder. The orphan walk keeps the store's write lock, which the
+/// export folder, then index the decisions of documents written before the
+/// decisions index existed (#1221; reads do it too, this only gets ahead). The orphan walk keeps the store's write lock, which the
 /// blob rules rely on. Failures are logged and never fatal. Touches only the
 /// app's own data folder, so it cannot trigger a macOS permission prompt.
 pub fn spawn_startup_sweep(
@@ -259,11 +316,19 @@ pub fn spawn_startup_sweep(
         boot.wait_until_acknowledged().await;
         let _ = tokio::task::spawn_blocking(move || {
             match Database::open(&db_path) {
-                Ok(db) => match DocumentStore::open_default(&db).sweep_orphans() {
-                    Ok(0) => {}
-                    Ok(n) => tracing::info!(target: "claudette::documents", removed = n, "swept orphaned document files"),
-                    Err(e) => tracing::warn!(target: "claudette::documents", error = %e, "orphaned document sweep failed"),
-                },
+                Ok(db) => {
+                    let store = DocumentStore::open_default(&db);
+                    match store.sweep_orphans() {
+                        Ok(0) => {}
+                        Ok(n) => tracing::info!(target: "claudette::documents", removed = n, "swept orphaned document files"),
+                        Err(e) => tracing::warn!(target: "claudette::documents", error = %e, "orphaned document sweep failed"),
+                    }
+                    match store.index_pending_decisions() {
+                        Ok(o) if o.indexed == 0 && o.failed == 0 => {}
+                        Ok(o) => tracing::info!(target: "claudette::documents", indexed = o.indexed, failed = o.failed, "indexed document decisions"),
+                        Err(e) => tracing::warn!(target: "claudette::documents", error = %e, "indexing document decisions failed"),
+                    }
+                }
                 Err(e) => tracing::warn!(target: "claudette::documents", error = %e, "orphaned document sweep could not open the database"),
             }
             if let Err(e) = clear_temp_dir(&export_dir()) {
@@ -343,6 +408,51 @@ mod tests {
         // A stale base is refused and emits nothing.
         let mut refused = Vec::new();
         assert!(restore_and_notify(&store, &id, 1, 2, |p| refused.push(p)).is_err());
+        assert!(refused.is_empty());
+    }
+
+    /// Accepting a document that supersedes another announces both, once
+    /// each; a refused accept announces nothing.
+    #[test]
+    fn accept_announces_both_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("claudette.db")).unwrap();
+        let store = DocumentStore::new(&db, dir.path().join("documents"));
+        let create = |title: &str| {
+            store
+                .create(
+                    &NewDocument {
+                        title: Some(title.into()),
+                        html: "<p>x</p>".into(),
+                        ..Default::default()
+                    },
+                    &agent(),
+                )
+                .unwrap()
+                .document
+                .id
+        };
+        let old = create("Old");
+        let new = create("New");
+        store
+            .update_meta(
+                &new,
+                &DocumentMetaUpdate {
+                    supersedes: Some(old.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let mut emitted = Vec::new();
+        let r = accept_and_notify(&store, &new, 1, |p| emitted.push(p)).unwrap();
+        assert_eq!(r.superseded.unwrap().id, old);
+        let ids: Vec<&str> = emitted.iter().map(|p| p.document_id.as_str()).collect();
+        assert_eq!(ids, vec![new.as_str(), old.as_str()]);
+        assert!(emitted.iter().all(|p| p.kind == DocumentChangeKind::Meta));
+
+        let mut refused = Vec::new();
+        assert!(accept_and_notify(&store, &new, 1, |p| refused.push(p)).is_err());
         assert!(refused.is_empty());
     }
 }

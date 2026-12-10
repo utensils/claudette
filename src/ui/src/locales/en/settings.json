@@ -145,7 +145,7 @@
   "appearance_extended_tool_call_output": "Extended tool call output",
   "appearance_extended_tool_call_output_desc": "Add expandable, copyable input details under tool call rows. Off by default.",
   "appearance_rich_blocks": "Draw data blocks",
-  "appearance_rich_blocks_desc": "Lets agents show metrics, charts, tables and status lists in chat. Off shows the raw JSON and stops prompting agents to use them.",
+  "appearance_rich_blocks_desc": "Lets agents show numbers, decisions, plans, screenshots and code as drawn blocks in chat. Off shows the raw JSON and stops prompting agents to use them.",
   "appearance_interface_font": "Interface font",
   "appearance_interface_font_desc": "Font for UI text. Themes may set a default.",
   "appearance_custom_interface_font": "Custom interface font",

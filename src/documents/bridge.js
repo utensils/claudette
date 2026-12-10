@@ -1,12 +1,16 @@
 // Claudette document bridge. Injected into every served document and never
 // stored. It runs in a sandboxed frame with an opaque origin, so the only way
-// it can reach the app is postMessage. It sends exactly three kinds of
+// it can reach the app is postMessage. It sends exactly four kinds of
 // message, and none of them is trusted: the document's own scripts share this
 // window and can post anything, so the app validates every message.
 //
 //   height     { height }    the document's height in CSS pixels
 //   selection  { quote }     the selected text ("" when cleared)
 //   open-link  { url }       an http(s) link the user clicked
+//   choice     { optionId, optionName, caption }
+//                            Choose clicked in a cd-choice block (the kit
+//                            dispatches "claudette-doc-choice" on the
+//                            document; see documentChoice.ts)
 //
 // The app never sends anything back.
 (function (CONFIG) {
@@ -94,4 +98,19 @@
     },
     true
   );
+
+  // ---- choice ---------------------------------------------------------------
+  // The app puts the pick in the chat composer as a pill; it never sends it.
+  document.addEventListener("claudette-doc-choice", function (event) {
+    var d = event && event.detail;
+    if (!d || typeof d !== "object") return;
+    if (
+      typeof d.optionId !== "string" ||
+      typeof d.optionName !== "string" ||
+      typeof d.caption !== "string"
+    ) {
+      return;
+    }
+    post("choice", { optionId: d.optionId, optionName: d.optionName, caption: d.caption });
+  });
 })(__CLAUDETTE_BRIDGE_CONFIG__);

@@ -7,6 +7,7 @@ mod app_info;
 mod boot_probation;
 mod claude_teammate_bridge;
 mod commands;
+mod doc_kit;
 mod doc_protocol;
 mod document_events;
 mod ipc;
@@ -1212,6 +1213,7 @@ fn main() {
             commands::files::workspace_ops::read_workspace_file_for_viewer,
             commands::files::workspace_ops::read_workspace_file_bytes,
             commands::files::workspace_ops::read_workspace_file_at_revision,
+            commands::files::code_excerpt::read_workspace_code_excerpt,
             commands::files::workspace_ops::write_workspace_file,
             commands::files::workspace_ops::resolve_workspace_path,
             commands::files::workspace_ops::open_workspace_path,
@@ -1536,6 +1538,7 @@ fn main() {
             commands::documents::documents_search,
             commands::documents::documents_count,
             commands::documents::documents_facets,
+            commands::documents::documents_decisions,
             commands::documents::documents_get,
             commands::documents::documents_get_version,
             commands::documents::documents_versions,
@@ -1544,6 +1547,7 @@ fn main() {
             commands::documents::documents_set_pinned,
             commands::documents::documents_set_archived,
             commands::documents::documents_update_meta,
+            commands::documents::documents_accept,
             commands::documents::documents_export_file_name,
             commands::documents::documents_export_html,
             commands::documents::documents_open_in_browser,

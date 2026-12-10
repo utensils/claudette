@@ -6,12 +6,15 @@ import {
   setDocumentArchived,
   setDocumentPinned,
 } from "../../../services/tauri/documents";
-import { Button, LoadingLabel } from "../../ui";
+import { Button, LoadingLabel, SegmentedControl } from "../../ui";
 import { DocumentReview } from "../review/DocumentReview";
 import { DocumentCard } from "./DocumentCard";
 import { rememberLibraryScroll, takeLibraryReturn } from "./libraryReturn";
+import { DecisionsView } from "./DecisionsView";
+import { currentRepositoryId } from "./decisionsModel";
 import { LibraryFilters } from "./LibraryFilters";
 import { gridColumns, hasActiveFilters, nextItemIndex } from "./libraryModel";
+import type { DocumentsLibraryTab } from "../../../stores/slices/documentsSlice";
 import styles from "./DocumentsLibrary.module.css";
 
 /** Narrowest a grid card gets, and the gap between cards (see the CSS). */
@@ -44,6 +47,13 @@ function LibraryBrowser() {
   const refreshFacets = useAppStore((s) => s.refreshDocumentsFacets);
   const openDocumentInLibrary = useAppStore((s) => s.openDocumentInLibrary);
   const addToast = useAppStore((s) => s.addToast);
+  const tab = useAppStore((s) => s.documentsLibraryTab);
+  const setTab = useAppStore((s) => s.setDocumentsLibraryTab);
+  const decisionFilters = useAppStore((s) => s.documentsDecisionFilters);
+  const setDecisionFilters = useAppStore((s) => s.setDocumentsDecisionFilters);
+  const repoId = useAppStore((s) =>
+    currentRepositoryId(s.selectedWorkspaceId, s.selectedRepositoryId, s.workspaces),
+  );
 
   // Show what is there now, then refresh in case events were missed while
   // the library was closed.
@@ -141,27 +151,48 @@ function LibraryBrowser() {
             {t("library.pinned_count", { count: facets.pinned_count })}
           </span>
         </div>
-        <LibraryFilters
-          filters={filters}
-          facets={facets}
-          view={view}
-          ranked={ranked}
-          onChange={setFilters}
-          onReset={resetFilters}
-          onViewChange={setView}
+        <SegmentedControl<DocumentsLibraryTab>
+          aria-label={t("decisions.tab_label")}
+          size="sm"
+          className={styles.tabs}
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "documents", label: t("decisions.tab_documents") },
+            { value: "decisions", label: t("decisions.tab_decisions") },
+          ]}
         />
+        {tab === "documents" && (
+          <LibraryFilters
+            filters={filters}
+            facets={facets}
+            view={view}
+            ranked={ranked}
+            onChange={setFilters}
+            onReset={resetFilters}
+            onViewChange={setView}
+          />
+        )}
       </header>
 
       <div ref={bodyRef} className={styles.body}>
-        {error !== null && (
+        {tab === "decisions" && (
+          <DecisionsView
+            filters={decisionFilters}
+            currentRepositoryId={repoId}
+            onFiltersChange={setDecisionFilters}
+            onOpen={open}
+          />
+        )}
+        {tab === "documents" && error !== null && (
           <p className={styles.error} role="alert">
             {t("library.load_failed", { message: error })}
           </p>
         )}
 
-        {empty && !settled && <LoadingLabel />}
+        {tab === "documents" && empty && !settled && <LoadingLabel />}
 
-        {empty && settled && error === null && (
+        {tab === "documents" && empty && settled && error === null && (
           <div className={styles.empty} data-testid={filtered ? "documents-no-results" : "documents-empty"}>
             <p className={styles.emptyTitle}>
               {filtered ? t("library.no_results_title") : t("library.empty_title")}
@@ -177,7 +208,7 @@ function LibraryBrowser() {
           </div>
         )}
 
-        {!empty && (
+        {tab === "documents" && !empty && (
           <>
             {(filtered || count > hits.length) && (
               <p className={styles.matches} aria-live="polite">

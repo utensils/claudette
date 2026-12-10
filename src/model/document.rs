@@ -122,6 +122,94 @@ pub struct Document {
     pub provenance: DocumentProvenance,
     pub created_at: String,
     pub updated_at: String,
+    /// Lifecycle status (D5). Documents from before it existed read as
+    /// `draft`.
+    #[serde(default)]
+    pub status: DocumentStatus,
+    /// `accepted` when an agent or the CLI asked for acceptance; only the
+    /// user accepts. Cleared by an accept or a move back to `draft`.
+    #[serde(default)]
+    pub proposed_status: Option<DocumentStatus>,
+    /// Author override; display falls back to version 1's harness.
+    #[serde(default)]
+    pub author: Option<String>,
+    /// Who the document is for. `for` on the wire.
+    #[serde(default, rename = "for")]
+    pub audience: Option<String>,
+    #[serde(default)]
+    pub reviewers: Vec<String>,
+    #[serde(default)]
+    pub links: Vec<DocumentLink>,
+    /// The document this one replaces once accepted.
+    #[serde(default)]
+    pub supersedes: Option<String>,
+    /// The accepted document that replaced this one.
+    #[serde(default)]
+    pub superseded_by: Option<String>,
+    #[serde(default)]
+    pub accepted_at: Option<String>,
+    /// The version that was current when the user accepted.
+    #[serde(default)]
+    pub accepted_version: Option<u32>,
+}
+
+/// Where a document stands in review (D5). Agents and the CLI move between
+/// `draft` and `in-review` and may propose `accepted`; only the user
+/// accepts, and only an accept marks another document `superseded`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DocumentStatus {
+    #[default]
+    Draft,
+    InReview,
+    Accepted,
+    Superseded,
+}
+
+impl DocumentStatus {
+    /// Every status, in lifecycle order.
+    pub const ALL: [Self; 4] = [
+        Self::Draft,
+        Self::InReview,
+        Self::Accepted,
+        Self::Superseded,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Draft => "draft",
+            Self::InReview => "in-review",
+            Self::Accepted => "accepted",
+            Self::Superseded => "superseded",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s)
+    }
+}
+
+/// What a [`DocumentLink`] points at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentLinkKind {
+    /// Another document, by id.
+    Document,
+    /// A file in the workspace, by relative path.
+    Workspace,
+    /// An `https://` URL.
+    Url,
+}
+
+/// A related document, workspace file or web page, shown with the
+/// document's metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentLink {
+    pub kind: DocumentLinkKind,
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// One version without its HTML. Versions are never updated or deleted.
@@ -169,6 +257,33 @@ pub enum WarningCode {
     BlockedStylesheetHost,
     BlockedFontHost,
     BlockedImageHost,
+    /// A `cd-*` tag whose JSON does not match its schema (or names no block).
+    BlockSchema,
+    /// A hex colour in CSS outside a `--cd-*` token definition.
+    RawColour,
+    /// A CSS colour that is neither a `--cd-*` token nor hex: a named colour
+    /// or a colour function.
+    StrayStyle,
+    /// `cd-metrics`, `cd-chart` or `cd-table` without a source.
+    MissingSource,
+    /// `cd-code` with a path and no commit.
+    CodeUnpinned,
+    /// `img`, `cd-annotate`, or a `cd-compare` of images, without alt text.
+    MissingAlt,
+    /// A `cd-decision` block's `supersedes` names a document the
+    /// document's `supersedes` metadata does not (#1221). Warnings sort by
+    /// code, so new codes go after the existing ones.
+    SupersedesMismatch,
+    /// The page's CSS reads a `var(--cd-…)` token, with no fallback, that it
+    /// never defines (normally by pasting `theme_css` from `doc_guide`), so
+    /// the value is empty and its text can be unreadable in dark mode. Declared
+    /// before `ResourceUnavailable`, which the store appends last.
+    MissingTheme,
+    /// A file-backed block (`cd-code`, `cd-compare`, `cd-annotate`, `cd-table`
+    /// with a path `source`) whose file could not be stored with the version
+    /// (#1220): no workspace, missing, refused, or over a size cap. The block
+    /// draws "not available in this document".
+    ResourceUnavailable,
 }
 
 /// Result of every content write (create, edit, replace, restore).
@@ -182,6 +297,10 @@ pub struct DocumentWriteResult {
     pub warnings: Vec<DocumentWarning>,
     /// HTML line diff from the previous version; `None` for version 1.
     pub diff_from_previous: Option<DiffStats>,
+    /// The document was `accepted` and this write moved it back to
+    /// `in-review`.
+    #[serde(default)]
+    pub returned_to_review: bool,
 }
 
 /// Result of a metadata, pin or archive change. Creates no version (D17).
@@ -189,6 +308,19 @@ pub struct DocumentWriteResult {
 pub struct DocumentMetaResult {
     pub document: Document,
     /// Always empty today; present so every result has `warnings` (D6).
+    pub warnings: Vec<DocumentWarning>,
+    /// Set when the change did something other than asked: a request for
+    /// `accepted` was recorded as a proposal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+}
+
+/// Result of the user accepting a document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentAcceptResult {
+    pub document: Document,
+    /// The older document this one superseded, when it still exists.
+    pub superseded: Option<Document>,
     pub warnings: Vec<DocumentWarning>,
 }
 
@@ -322,6 +454,8 @@ pub struct DocumentSearch {
     /// `None` and `Some(false)` exclude archived documents; `Some(true)`
     /// returns only archived ones.
     pub archived: Option<bool>,
+    /// Only documents in this lifecycle status; `None` matches every status.
+    pub status: Option<DocumentStatus>,
     /// Default 20, at most 200.
     pub limit: Option<u32>,
     pub offset: Option<u32>,
@@ -355,14 +489,30 @@ pub struct MatchRange {
     pub end: u32,
 }
 
-/// Metadata change. `None` leaves a field as it is; `tags` replaces the
-/// whole list.
+/// Metadata change. `None` leaves a field as it is; `tags`, `reviewers`
+/// and `links` replace the whole list; an empty `author`, `for` or
+/// `supersedes` clears it. `status` follows the agent rules (D5) whoever
+/// calls: `accepted` is recorded as a proposal and `superseded` is refused.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DocumentMetaUpdate {
     pub title: Option<String>,
     pub description: Option<String>,
     pub tags: Option<Vec<String>>,
+    pub status: Option<DocumentStatus>,
+    pub author: Option<String>,
+    #[serde(rename = "for")]
+    pub audience: Option<String>,
+    pub reviewers: Option<Vec<String>>,
+    pub links: Option<Vec<DocumentLink>>,
+    pub supersedes: Option<String>,
+}
+
+impl DocumentMetaUpdate {
+    /// True when no field is set.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Whether Claude Code's own artifacts stay available beside documents.
@@ -410,6 +560,15 @@ pub struct GuideBundle {
     pub guide_markdown: String,
     pub theme_css: String,
     pub cdn_allowlist: Vec<String>,
+    /// The rich block names a document can use.
+    #[serde(default)]
+    pub blocks: Vec<String>,
+    /// URL of the block kit script.
+    #[serde(default)]
+    pub kit: String,
+    /// The status wire values.
+    #[serde(default)]
+    pub status: Vec<DocumentStatus>,
 }
 
 /// A repository or workspace a document was written in, named as it was at
@@ -444,6 +603,24 @@ mod tests {
             removed: 1,
         };
         assert_eq!(s.summary(), "+3 \u{2212}1");
+    }
+
+    #[test]
+    fn status_wire_values_round_trip() {
+        let wire: Vec<String> = DocumentStatus::ALL
+            .iter()
+            .map(|s| {
+                serde_json::to_value(s)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(wire, ["draft", "in-review", "accepted", "superseded"]);
+        for s in DocumentStatus::ALL {
+            assert_eq!(DocumentStatus::parse(s.as_str()), Some(s));
+        }
     }
 
     #[test]

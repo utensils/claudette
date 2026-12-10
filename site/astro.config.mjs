@@ -110,6 +110,7 @@ export default defineConfig({
             { slug: 'features/workflows' },
             { slug: 'features/agent-scheduling' },
             { slug: 'features/documents' },
+            { slug: 'features/rich-blocks' },
             { slug: 'features/slash-commands' },
             { slug: 'features/pinned-prompts' },
             { slug: 'features/authentication' },

@@ -1,12 +1,12 @@
 import { useContext, useMemo, type ReactNode } from "react";
 import { StreamingContext } from "../StreamingContext";
-import { ChartBlock } from "./ChartBlock";
-import { MetricsBlock } from "./MetricsBlock";
-import { RichBlockError, RichBlockSkeleton } from "./RichBlockFrame";
-import { StatusBlock } from "./StatusBlock";
-import { TableBlock } from "./TableBlock";
-import { parseRichBlock } from "./parse";
-import type { RichBlockKind } from "./types";
+import { CodeBlockCollapsibleContext } from "../codeBlockCollapse";
+import { BlockView } from "../../blocks/BlockView";
+import { BlockHostProvider } from "../../blocks/host";
+import { RichBlockError, RichBlockSkeleton } from "../../blocks/RichBlockFrame";
+import { parseRichBlock } from "../../blocks/parse";
+import type { RichBlockKind } from "../../blocks/types";
+import { useChatBlockHost } from "./chatBlockHost";
 import { useRichBlocksEnabled } from "./useRichBlocksEnabled";
 
 interface Props {
@@ -21,30 +21,35 @@ interface Props {
  * A ```metrics / ```chart / ```table / ```status fence drawn as data UI.
  * Off by setting → the plain code block. While the message is still
  * streaming, a body that doesn't validate yet is a skeleton rather than an
- * error; once the message is complete it gets the error card.
+ * error; once the message is complete it gets the error card. The blocks
+ * themselves live in the host-agnostic kit; this is the chat's entry point
+ * and supplies their host.
  */
 export function RichBlock({ kind, source, fallback }: Props) {
   const enabled = useRichBlocksEnabled();
   const streaming = useContext(StreamingContext);
+  const host = useChatBlockHost();
   const result = useMemo(
     () => (enabled ? parseRichBlock(kind, source) : null),
     [enabled, kind, source],
   );
 
   if (!result) return <>{fallback}</>;
-  if (!result.ok) {
-    if (streaming) return <RichBlockSkeleton kind={kind} />;
-    return <RichBlockError kind={kind} error={result.error} fallback={fallback} />;
-  }
-  const spec = result.spec;
-  switch (spec.kind) {
-    case "metrics":
-      return <MetricsBlock spec={spec} fallback={fallback} />;
-    case "chart":
-      return <ChartBlock spec={spec} fallback={fallback} />;
-    case "table":
-      return <TableBlock spec={spec} fallback={fallback} />;
-    case "status":
-      return <StatusBlock spec={spec} fallback={fallback} />;
-  }
+  // A code or plan fence that is not a block stays a plain code block (D16).
+  if (!result.ok && result.notABlock) return <>{fallback}</>;
+  // Inside a block the source toggle shows the whole fence, never collapsed.
+  const expanded = (
+    <CodeBlockCollapsibleContext.Provider value={false}>{fallback}</CodeBlockCollapsibleContext.Provider>
+  );
+  return (
+    <BlockHostProvider host={host}>
+      {result.ok ? (
+        <BlockView spec={result.spec} fallback={expanded} />
+      ) : streaming ? (
+        <RichBlockSkeleton kind={kind} />
+      ) : (
+        <RichBlockError kind={kind} error={result.error} fallback={expanded} />
+      )}
+    </BlockHostProvider>
+  );
 }

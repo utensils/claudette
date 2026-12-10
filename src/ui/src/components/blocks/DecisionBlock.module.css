@@ -1,0 +1,40 @@
+.list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-3);
+  font-size: var(--type-caption-size);
+  line-height: 18px;
+}
+
+@container rich-block (max-width: 480px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+
+.term {
+  color: var(--text-dim);
+}
+
+.value {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.rejected > li::before {
+  content: none;
+}
+
+.rejected {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

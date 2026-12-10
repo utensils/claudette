@@ -19,6 +19,7 @@ import {
   DOCUMENTS_REFRESH_DELAY_MS,
   documentsFiltersToSearch,
 } from "./documentsSlice";
+import { DRAFT_LIFECYCLE } from "../../components/documents/lifecycleFixture";
 
 function hit(id: string): DocumentSearchHit {
   const document: DocumentRecord = {
@@ -40,6 +41,7 @@ function hit(id: string): DocumentSearchHit {
     },
     created_at: "2026-12-09T10:00:00.000000Z",
     updated_at: "2026-12-09T10:00:00.000000Z",
+    ...DRAFT_LIFECYCLE,
   };
   return { document, snippet: null, current: document.provenance };
 }
@@ -81,6 +83,7 @@ describe("documentsSlice", () => {
           workspaceId: "w1",
           harness: "codex",
           tag: "report",
+          status: "in-review",
           updated: "week",
           archived: true,
           pinned: true,
@@ -94,6 +97,7 @@ describe("documentsSlice", () => {
       workspace_id: "w1",
       harness: "codex",
       tags: ["report"],
+      status: "in-review",
       updated_after: "2026-12-02T12:00:00.000Z",
       archived: true,
       pinned: true,

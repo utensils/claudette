@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
-import { useTranslation } from "react-i18next";
+import { useBlockT } from "./host";
 import { RichBlockFrame } from "./RichBlockFrame";
+import { SourceLine } from "./SourceLine";
 import { metricsMarkdown } from "./copyText";
 import type { MetricTile, MetricsSpec } from "./types";
 import styles from "./MetricsBlock.module.css";
@@ -55,7 +56,7 @@ function Tile({ tile }: { tile: MetricTile }) {
 }
 
 export function MetricsBlock({ spec, fallback }: { spec: MetricsSpec; fallback: ReactNode }) {
-  const { t } = useTranslation("chat");
+  const t = useBlockT();
   const cols = { "--rb-cols": spec.items.length } as CSSProperties;
   return (
     <RichBlockFrame
@@ -63,6 +64,7 @@ export function MetricsBlock({ spec, fallback }: { spec: MetricsSpec; fallback: 
       caption={spec.caption ?? t("rich_block_caption_metrics")}
       fallback={fallback}
       copyText={() => metricsMarkdown(spec)}
+      footer={<SourceLine source={spec.source} asOf={spec.asOf} />}
     >
       <div className={styles.tiles} style={cols} data-count={spec.items.length}>
         {spec.items.map((tile, i) => (

@@ -109,6 +109,8 @@ pub(crate) const METHODS: &[&str] = &[
     "child_run.poll",
     "doc.publish",
     "doc.search",
+    "doc.meta",
+    "doc.decisions",
 ];
 
 const DEFAULT_CHAT_SNAPSHOT_LIMIT: i64 = 50;
@@ -610,7 +612,7 @@ async fn dispatch_method(
         "child_run.update" => crate::commands::chat::child_runs::ipc_update(app, params),
         "child_run.finish" => crate::commands::chat::child_runs::ipc_finish(app, params),
         "child_run.poll" => crate::commands::chat::child_runs::ipc_poll(app, params),
-        m @ ("doc.publish" | "doc.search") => {
+        m if crate::ipc_documents::is_document_method(m) => {
             crate::ipc_documents::handle(app, m, params.clone()).await
         }
         other => Err(format!("Unknown method: {other}")),

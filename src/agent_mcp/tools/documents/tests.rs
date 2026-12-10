@@ -746,6 +746,28 @@ fn doc_payloads_round_trip_with_their_kind_tag() {
     assert!(matches!(back.payload, BridgePayload::DocEdit(a) if a.base_version == 2));
 }
 
+/// `doc_search`'s `kind` argument cannot collide with the payload's own
+/// `kind` tag on the bridge.
+#[test]
+fn doc_search_kind_crosses_the_bridge() {
+    use crate::agent_mcp::protocol::BridgeRequest;
+    let payload = parse(
+        DOC_SEARCH,
+        json!({ "kind": "decisions", "query": "sqlite" }),
+    )
+    .unwrap();
+    let s = serde_json::to_string(&BridgeRequest {
+        token: "t".into(),
+        payload,
+    })
+    .unwrap();
+    let back: BridgeRequest = serde_json::from_str(&s).unwrap();
+    assert!(
+        matches!(back.payload, BridgePayload::DocSearch(a) if a.kind == Some(DocSearchKind::Decisions)),
+        "{s}"
+    );
+}
+
 /// Every page of a paged read comes from one version, even when another
 /// session writes between pages; an unpinned follow-up page is refused.
 #[cfg(not(windows))]
@@ -881,4 +903,407 @@ async fn an_empty_metadata_update_changes_nothing() {
     assert_eq!(body["error"], "invalid");
     assert_eq!(f.kinds(), vec![DocumentChangeKind::Created]);
     assert_eq!(store.get(&id).unwrap().updated_at, before);
+}
+
+/// An agent asking for `accepted` over MCP gets a proposal, not an accept,
+/// and a message saying only the user can accept; `superseded` is refused.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn an_agent_cannot_accept_over_mcp() {
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    let id = c.create("<p>x</p>").await;
+
+    let r = c
+        .ok(DOC_UPDATE_META, json!({ "id": id, "status": "accepted" }))
+        .await;
+    assert_eq!(r["status"], "draft");
+    assert_eq!(r["proposed_status"], "accepted");
+    assert_eq!(r["accepted_at"], Value::Null);
+    assert!(
+        r["message"]
+            .as_str()
+            .unwrap()
+            .contains("Only the user can accept"),
+        "{r}"
+    );
+
+    let body = c
+        .err(DOC_UPDATE_META, json!({ "id": id, "status": "superseded" }))
+        .await;
+    assert_eq!(
+        (body["error"].as_str(), body["field"].as_str()),
+        (Some("invalid"), Some("status"))
+    );
+
+    let db = f.db();
+    let d = crate::documents::store::DocumentStore::new(&db, f.sink.root.clone())
+        .get(&id)
+        .unwrap();
+    assert_eq!(d.status, crate::model::DocumentStatus::Draft);
+}
+
+/// `doc_update_meta` takes and returns the metadata; `doc_get` and
+/// `doc_search` carry it; `doc_guide` lists the blocks, kit and statuses;
+/// an edit after the user's accept says it returned to review.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn metadata_and_status_reach_every_read() {
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    let id = c.create("<p>x</p>").await;
+
+    let r = c
+        .ok(
+            DOC_UPDATE_META,
+            json!({
+                "id": id,
+                "status": "in-review",
+                "author": "Sam",
+                "for": "Ops",
+                "reviewers": ["Ana"],
+                "links": [{ "kind": "url", "target": "https://example.com", "label": "Spec" }],
+            }),
+        )
+        .await;
+    assert_eq!(r["status"], "in-review");
+    assert_eq!(r["for"], "Ops");
+
+    let got = c.ok(DOC_GET, json!({ "id": id })).await;
+    assert_eq!(got["status"], "in-review");
+    assert_eq!(got["author"], "Sam");
+    assert_eq!(got["reviewers"], json!(["Ana"]));
+    assert_eq!(got["links"][0]["label"], "Spec");
+
+    let found = c.ok(DOC_SEARCH, json!({ "scope": "all" })).await;
+    assert_eq!(found["results"][0]["status"], "in-review");
+    assert_eq!(found["results"][0]["for"], "Ops");
+
+    let guide = c.ok(DOC_GUIDE, json!({})).await;
+    assert_eq!(guide["blocks"].as_array().unwrap().len(), 11);
+    assert_eq!(guide["kit"], "claudette-doc://kit/blocks.js");
+    assert_eq!(
+        guide["status"],
+        json!(["draft", "in-review", "accepted", "superseded"])
+    );
+
+    // The user accepts in the GUI; the agent's next edit reopens review.
+    let db = f.db();
+    crate::documents::store::DocumentStore::new(&db, f.sink.root.clone())
+        .accept(&id, 1)
+        .unwrap();
+    let edited = c
+        .ok(
+            DOC_EDIT,
+            json!({
+                "id": id,
+                "base_version": 1,
+                "edits": [{ "old_string": "x", "new_string": "y" }],
+                "change_summary": "fix",
+            }),
+        )
+        .await;
+    assert_eq!(edited["status"], "in-review");
+    assert!(
+        edited["message"]
+            .as_str()
+            .unwrap()
+            .contains("returned it to in-review"),
+        "{edited}"
+    );
+}
+
+/// No document tool can accept: the tool list and the bridge payloads have
+/// no accept, and the sink never calls the store's accept.
+#[test]
+fn no_document_tool_reaches_accept() {
+    assert!(NAMES.iter().all(|n| !n.contains("accept")));
+    for src in [include_str!("../../documents.rs"), include_str!("mod.rs")] {
+        assert!(!src.contains(".accept("));
+        assert!(!src.contains("documents_accept"));
+    }
+}
+
+/// A tracing writer that keeps everything in memory.
+#[derive(Clone, Default)]
+struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+#[tokio::test]
+async fn a_secret_is_refused_through_the_bridge_and_never_echoed() {
+    use crate::secrets::SecretKind;
+    use crate::secrets::tests_support::{assert_no_slice, fake};
+
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    let secret = fake(SecretKind::GithubToken);
+    let html = format!("<h1>Setup</h1>\n<p>Use {secret} to log in.</p>");
+    let result = c
+        .call(DOC_CREATE, json!({ "title": "T", "html": html }))
+        .await;
+    assert_eq!(result["isError"], true, "{result}");
+    let body: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body["error"], "secret_detected");
+    assert_eq!(body["secret_kind"], "github_token");
+    assert_eq!(body["line"], 2);
+    assert_no_slice(&secret, &result.to_string());
+    assert!(f.kinds().is_empty(), "nothing was written");
+
+    // A replace is refused the same way and the document stays at v1.
+    let id = c.create("<p>clean</p>").await;
+    let body = c
+        .err(
+            DOC_REPLACE,
+            json!({ "id": id, "base_version": 1, "html": format!("<p>{secret}</p>"), "change_summary": "s" }),
+        )
+        .await;
+    assert_eq!(body["error"], "secret_detected");
+    assert_no_slice(&secret, &body.to_string());
+    let versions = c.ok(DOC_VERSIONS, json!({ "id": id })).await;
+    assert_eq!(
+        versions["versions"].as_array().unwrap().len(),
+        1,
+        "{versions}"
+    );
+}
+
+#[cfg(not(windows))]
+#[tokio::test]
+async fn write_replies_carry_the_publish_warnings() {
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    let r = c
+        .ok(
+            DOC_CREATE,
+            json!({
+                "title": "T",
+                "html": "<img src=\"data:image/png;base64,AAAA\">\n<cd-code data='{\"path\":\"a.rs\",\"lines\":[1,2]}'></cd-code>",
+            }),
+        )
+        .await;
+    let codes: Vec<&str> = r["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["code"].as_str().unwrap())
+        .collect();
+    // a.rs cannot be stored with the version (#1220), so the block will
+    // draw "not available".
+    assert_eq!(
+        codes,
+        vec!["code_unpinned", "missing_alt", "resource_unavailable"]
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_refused_secret_is_never_logged() {
+    use crate::agent_mcp::protocol::BridgePayload;
+    use crate::secrets::SecretKind;
+    use crate::secrets::tests_support::{assert_no_slice, fake};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("claudette.db")).unwrap();
+    db.insert_repository(&make_repo("r1", "/tmp/repo1", "repo1"))
+        .unwrap();
+    db.insert_workspace(&make_workspace("w1", "r1", "fix-bug"))
+        .unwrap();
+    // The workspace's .env holds the value the document leaks.
+    let work = tempfile::tempdir().unwrap();
+    let value = fake(SecretKind::EnvValue);
+    std::fs::write(work.path().join(".env"), format!("API_TOKEN={value}\n")).unwrap();
+    db.update_workspace_status(
+        "w1",
+        &crate::model::WorkspaceStatus::Active,
+        work.path().to_str(),
+    )
+    .unwrap();
+    let ctx = DocCallContext {
+        harness: "claude_code".into(),
+        workspace_id: "w1".into(),
+        chat_session_id: db.default_session_id_for_workspace("w1").unwrap().unwrap(),
+        chat_message_id: None,
+    };
+    let logs = LogBuffer::default();
+    let writer = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .finish();
+    let out = tracing::subscriber::with_default(subscriber, || {
+        tracing::info!("capture is live");
+        handle_document(
+            &db,
+            dir.path().join("documents"),
+            &ctx,
+            BridgePayload::DocCreate(DocCreateArgs {
+                title: "T".into(),
+                html: format!("<p>{value}</p>"),
+                description: None,
+                tags: Vec::new(),
+            }),
+        )
+    });
+    let logged = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(logged.contains("capture is live"), "the capture works");
+    assert!(!out.response.ok);
+    let reply = serde_json::to_string(&out.response).unwrap();
+    assert!(reply.contains("secret_detected"), "{reply}");
+    assert_no_slice(&value, &reply);
+    assert_no_slice(&value, &logged);
+    assert!(out.change.is_none());
+}
+
+/// `doc_search` without `kind`, or with `kind: "documents"`, replies byte
+/// for byte as it did before decisions were searchable (#1221).
+#[cfg(not(windows))]
+#[tokio::test]
+async fn doc_search_default_reply_is_byte_for_byte_unchanged() {
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    let id = c.create("<p>pinned words</p>").await;
+    let db = f.db();
+    let updated_at = crate::documents::store::DocumentStore::new(&db, f.sink.root.clone())
+        .get(&id)
+        .unwrap()
+        .updated_at;
+    // Captured from the reply before `kind` existed; only the id and the
+    // time are substituted.
+    let expected = format!(
+        r#"{{"count":1,"results":[{{"accepted_at":null,"accepted_version":null,"author":null,"current_version":1,"description":"","for":null,"id":"{id}","links":[],"proposed_status":null,"reviewers":[],"snippet":"pinned words","status":"draft","superseded_by":null,"supersedes":null,"tags":[],"title":"Plan","updated_at":"{updated_at}","url":"claudette-doc://{id}/v1"}}],"scope":"repo","warnings":[]}}"#
+    );
+    for args in [
+        json!({ "query": "pinned" }),
+        json!({ "query": "pinned", "kind": "documents" }),
+    ] {
+        let r = c.call(DOC_SEARCH, args.clone()).await;
+        assert_eq!(r["isError"], false, "{args}: {r}");
+        assert_eq!(r["content"].as_array().unwrap().len(), 1, "{args}");
+        assert_eq!(
+            r["content"][0]["text"].as_str().unwrap(),
+            expected,
+            "{args}"
+        );
+    }
+}
+
+/// `doc_search` with `kind: "decisions"` returns decision rows under the
+/// same scopes as a document search (default repo).
+#[cfg(not(windows))]
+#[tokio::test]
+async fn doc_search_finds_decisions_by_scope() {
+    use crate::documents::store::DocumentStore;
+    use crate::model::{DocumentAuthor, NewDocument, WriteOrigin, WriteSource};
+    let block = |decided: &str| {
+        format!(
+            "<script type=\"application/json\" id=\"d\">{}</script><cd-decision src=\"#d\"></cd-decision>",
+            json!({ "decided": decided, "because": "it is simpler", "rejected": ["Redis"] })
+        )
+    };
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    let id = c.create(&block("Use SQLite here")).await;
+
+    let db = f.db();
+    db.insert_repository(&make_repo("r2", "/tmp/repo2", "repo2"))
+        .unwrap();
+    db.insert_workspace(&make_workspace("w3", "r2", "elsewhere"))
+        .unwrap();
+    DocumentStore::new(&db, f.sink.root.clone())
+        .create(
+            &NewDocument {
+                title: Some("Elsewhere".into()),
+                html: block("Use SQLite there"),
+                ..Default::default()
+            },
+            &WriteOrigin {
+                source: WriteSource::Mcp,
+                author: DocumentAuthor {
+                    harness: Some("codex".into()),
+                    workspace_id: Some("w3".into()),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+
+    let r = c
+        .ok(
+            DOC_SEARCH,
+            json!({ "kind": "decisions", "query": "sqlite" }),
+        )
+        .await;
+    assert_eq!(
+        (r["kind"].as_str(), r["scope"].as_str()),
+        (Some("decisions"), Some("repo"))
+    );
+    assert_eq!(r["count"], 1, "{r}");
+    let row = &r["results"][0];
+    assert_eq!(row["decided"], "Use SQLite here");
+    assert_eq!(row["because"], "it is simpler");
+    assert_eq!(row["rejected"], json!(["Redis"]));
+    assert_eq!(row["document"], json!({ "id": id, "title": "Plan" }));
+    assert_eq!(row["status"], "draft");
+    assert_eq!(row["written_by"], "claude_code");
+    assert_eq!(row["superseded_by"], Value::Null);
+    assert_eq!(row["url"], format!("claudette-doc://{id}/v1"));
+
+    let all = c
+        .ok(
+            DOC_SEARCH,
+            json!({ "kind": "decisions", "query": "sqlite", "scope": "all" }),
+        )
+        .await;
+    assert_eq!(all["count"], 2, "{all}");
+    let none = c
+        .ok(
+            DOC_SEARCH,
+            json!({ "kind": "decisions", "query": "redis cluster" }),
+        )
+        .await;
+    assert_eq!(none["count"], 0);
+
+    let bad = c.err(DOC_SEARCH, json!({ "kind": "people" })).await;
+    assert_eq!(bad["error"], "invalid");
+
+    // `status` narrows decisions to documents with that status...
+    let accepted = c
+        .ok(
+            DOC_SEARCH,
+            json!({ "kind": "decisions", "query": "sqlite", "status": "accepted" }),
+        )
+        .await;
+    assert_eq!(accepted["count"], 0, "{accepted}");
+    let drafts = c
+        .ok(
+            DOC_SEARCH,
+            json!({ "kind": "decisions", "query": "sqlite", "status": "draft" }),
+        )
+        .await;
+    assert_eq!(drafts["count"], 1, "{drafts}");
+    // ...and is refused, before the bridge, for a document search.
+    let calls = f.sink.calls.load(Ordering::SeqCst);
+    for args in [
+        json!({ "query": "sqlite", "status": "accepted" }),
+        json!({ "kind": "documents", "status": "accepted" }),
+    ] {
+        let body = c.err(DOC_SEARCH, args.clone()).await;
+        assert_eq!(
+            (body["error"].as_str(), body["field"].as_str()),
+            (Some("invalid"), Some("status")),
+            "{args}"
+        );
+    }
+    assert_eq!(f.sink.calls.load(Ordering::SeqCst), calls);
 }

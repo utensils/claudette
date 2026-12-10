@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { useTranslation } from "react-i18next";
-import { AgentStatus } from "../../ui";
+import { useBlockT } from "./host";
+import { AgentStatusGlyph } from "../ui/AgentStatusGlyph";
 import { RichBlockFrame } from "./RichBlockFrame";
 import { statusMarkdown } from "./copyText";
 import { canonicalStatus, statusGlyph } from "./statusState";
@@ -8,7 +8,7 @@ import type { StatusSpec } from "./types";
 import styles from "./StatusBlock.module.css";
 
 export function StatusBlock({ spec, fallback }: { spec: StatusSpec; fallback: ReactNode }) {
-  const { t } = useTranslation("chat");
+  const t = useBlockT();
   return (
     <RichBlockFrame
       kind="status"
@@ -22,7 +22,7 @@ export function StatusBlock({ spec, fallback }: { spec: StatusSpec; fallback: Re
           const label = canon ? t(`rich_status_${canon}`) : item.state;
           return (
             <li key={i} className={styles.row} data-state={canon ?? "unknown"}>
-              <AgentStatus state={statusGlyph(item.state)} label={label} />
+              <AgentStatusGlyph state={statusGlyph(item.state)} label={label} />
               <span className={styles.name}>{item.name}</span>
               {item.meta && <span className={styles.meta}>{item.meta}</span>}
             </li>

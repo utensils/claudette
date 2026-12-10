@@ -22,6 +22,7 @@ import { SchedulerPage } from "../scheduler/SchedulerPage";
 import { DocumentsLibrary } from "../documents/library/DocumentsLibrary";
 import { DocumentPane } from "../documents/pane/DocumentPane";
 import { renderDocumentSelectionBar } from "../chat/documents/DocumentSelectionBar";
+import { handleDocumentChoice } from "../chat/documents/chooseFromDocument";
 import { ResizeHandle } from "./ResizeHandle";
 import { ToastContainer } from "./Toast";
 import { AppTooltip } from "../shared/AppTooltip";
@@ -215,7 +216,11 @@ export function AppLayout() {
             </div>
           </div>
           {!schedulerOpen && !documentsOpen && selectedWorkspaceId && documentPane && (
-            <DocumentPane pane={documentPane} renderSelectionActions={renderDocumentSelectionBar} />
+            <DocumentPane
+              pane={documentPane}
+              renderSelectionActions={renderDocumentSelectionBar}
+              onChoice={handleDocumentChoice}
+            />
           )}
           {!schedulerOpen && !documentsOpen && selectedWorkspaceId && (
             <>

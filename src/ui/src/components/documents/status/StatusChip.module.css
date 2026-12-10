@@ -1,0 +1,53 @@
+.chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  white-space: nowrap;
+}
+
+/* Every status has its word, and its dot differs in fill and in lightness as
+   well as hue. The colours are the --doc-status-* tokens, set per theme in
+   theme.css as four lightness steps at least 0.1 OKLab L apart (checked in
+   statusDots.test.ts): Draft is a hollow ring, In review a half-filled ring,
+   Accepted a solid dot, Superseded a small solid dot. */
+.dot {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--doc-status-superseded);
+}
+
+.chip[data-status="draft"] .dot {
+  background: transparent;
+  border: 1.5px solid var(--doc-status-draft);
+}
+
+.chip[data-status="in-review"] .dot {
+  border: 1.5px solid var(--doc-status-in-review);
+  background: linear-gradient(90deg, var(--doc-status-in-review) 50%, transparent 50%);
+}
+
+.chip[data-status="accepted"] .dot {
+  background: var(--doc-status-accepted);
+}
+
+.chip[data-status="superseded"] {
+  color: var(--text-dim);
+}
+
+.chip[data-status="superseded"] .dot {
+  width: 6px;
+  height: 6px;
+  margin: 1px;
+  background: var(--doc-status-superseded);
+}

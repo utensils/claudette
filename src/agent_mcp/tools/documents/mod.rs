@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::agent_mcp::protocol::BridgePayload;
 use crate::documents::error::DocumentError;
 use crate::documents::rules;
-use crate::model::DocumentEdit;
+use crate::model::{DocumentEdit, DocumentLink, DocumentMetaUpdate, DocumentStatus};
 
 pub const DOC_SEARCH: &str = "doc_search";
 pub const DOC_GUIDE: &str = "doc_guide";
@@ -87,6 +87,16 @@ pub enum DocScope {
     All,
 }
 
+/// What `doc_search` looks through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocSearchKind {
+    /// Documents (the default; the reply is unchanged from before `kind`).
+    Documents,
+    /// The decision blocks of each document's current version (#1221).
+    Decisions,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocSearchArgs {
@@ -97,6 +107,20 @@ pub struct DocSearchArgs {
     /// Defaults to [`DocScope::Repo`].
     #[serde(default)]
     pub scope: Option<DocScope>,
+    /// Defaults to [`DocSearchKind::Documents`]. The tool argument is
+    /// `kind`; on the bridge it travels as `search_kind`, because `kind` is
+    /// [`BridgePayload`]'s own tag.
+    #[serde(
+        default,
+        rename(serialize = "search_kind", deserialize = "kind"),
+        alias = "search_kind",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub kind: Option<DocSearchKind>,
+    /// With `kind: "decisions"` only: decisions in documents with this
+    /// status. Refused for a document search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<DocumentStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,7 +173,7 @@ pub struct DocVersionsArgs {
     pub id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DocUpdateMetaArgs {
     pub id: String,
@@ -160,6 +184,41 @@ pub struct DocUpdateMetaArgs {
     /// Replaces the whole list.
     #[serde(default)]
     pub tags: Option<Vec<String>>,
+    /// `draft` or `in-review`; `accepted` is recorded as a proposal.
+    #[serde(default)]
+    pub status: Option<DocumentStatus>,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default, rename = "for")]
+    pub audience: Option<String>,
+    /// Replaces the whole list.
+    #[serde(default)]
+    pub reviewers: Option<Vec<String>>,
+    /// Replaces the whole list.
+    #[serde(default)]
+    pub links: Option<Vec<DocumentLink>>,
+    #[serde(default)]
+    pub supersedes: Option<String>,
+}
+
+impl DocUpdateMetaArgs {
+    /// The store's update: every field but `id`.
+    pub fn into_update(self) -> (String, DocumentMetaUpdate) {
+        (
+            self.id,
+            DocumentMetaUpdate {
+                title: self.title,
+                description: self.description,
+                tags: self.tags,
+                status: self.status,
+                author: self.author,
+                audience: self.audience,
+                reviewers: self.reviewers,
+                links: self.links,
+                supersedes: self.supersedes,
+            },
+        )
+    }
 }
 
 /// `doc_guide` takes no arguments; anything passed is refused.
@@ -173,7 +232,16 @@ pub fn parse(name: &str, args: Value) -> Result<BridgePayload, DocumentError> {
     // Some clients send no `arguments` for a tool without required ones.
     let args = if args.is_null() { json!({}) } else { args };
     let payload = match name {
-        DOC_SEARCH => BridgePayload::DocSearch(from_args(name, args)?),
+        DOC_SEARCH => {
+            let a: DocSearchArgs = from_args(name, args)?;
+            if a.status.is_some() && a.kind != Some(DocSearchKind::Decisions) {
+                return Err(DocumentError::Invalid {
+                    field: "status",
+                    message: "filters decisions only: pass kind \"decisions\" with it".into(),
+                });
+            }
+            BridgePayload::DocSearch(a)
+        }
         DOC_GUIDE => {
             let NoArgs {} = from_args(name, args)?;
             BridgePayload::DocGuide
@@ -254,7 +322,11 @@ pub fn definitions() -> Vec<Value> {
             "description": "Find Claudette documents by words in their title, description, tags or \
                 visible text. With no query, lists the most recently updated. Search before \
                 creating a document, so you revise an existing one instead of duplicating it. \
-                Results carry each document's id and current version; call doc_get for the HTML.",
+                Results carry each document's id and current version; call doc_get for the HTML. \
+                With kind \"decisions\", searches the decision blocks (cd-decision) of every \
+                document's current version instead, newest first: each result has the decision, \
+                its reasons, the document's status and who superseded it. Check there before \
+                proposing a decision that may already be settled.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -265,6 +337,18 @@ pub fn definitions() -> Vec<Value> {
                         "enum": ["session", "workspace", "repo", "all"],
                         "description": "Where the documents were written: this chat session, \
                             this workspace, this repository (the default), or anywhere."
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["documents", "decisions"],
+                        "description": "documents (the default) or decisions: the query then \
+                            matches the decided, because, rejected and revisit_if text."
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": ["draft", "in-review", "accepted", "superseded"],
+                        "description": "With kind decisions only: decisions in documents with \
+                            this status, e.g. accepted for settled decisions."
                     }
                 }
             }
@@ -380,15 +464,41 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": DOC_UPDATE_META,
             "annotations": changes_metadata(),
-            "description": "Change a document's title, description or tags without creating a \
-                version. `tags` replaces the whole list. Needs no base_version.",
+            "description": "Change a document's title, description, tags, status or metadata \
+                without creating a version. Lists replace the whole list; an empty string clears \
+                author, for or supersedes. Status: you may set draft or in-review. Asking for \
+                accepted records proposed_status = accepted and leaves the status alone, because \
+                only the user accepts. superseded is never settable, and an accepted or superseded \
+                document's status cannot change. Needs no base_version.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": doc_id(),
                     "title": string("New title (at most 200 characters)."),
                     "description": string("New description (at most 2000 characters)."),
-                    "tags": tags("The new full list of tags.")
+                    "tags": tags("The new full list of tags."),
+                    "status": {
+                        "type": "string",
+                        "enum": ["draft", "in-review", "accepted"],
+                        "description": "draft or in-review; accepted only proposes acceptance to the user."
+                    },
+                    "author": string("Who wrote it, if not the agent (at most 80 characters)."),
+                    "for": string("Who it is for (at most 200 characters)."),
+                    "reviewers": tags("The new full list of reviewers (at most 10)."),
+                    "links": {
+                        "type": "array",
+                        "description": "The new full list of related links (at most 10).",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "kind": { "type": "string", "enum": ["document", "workspace", "url"] },
+                                "target": string("A document id, a path relative to the workspace, or an https:// URL."),
+                                "label": string("Optional text to show.")
+                            },
+                            "required": ["kind", "target"]
+                        }
+                    },
+                    "supersedes": string("Id of the document this one replaces once the user accepts it.")
                 },
                 "required": ["id"]
             }

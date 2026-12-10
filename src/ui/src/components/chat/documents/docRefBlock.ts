@@ -34,9 +34,9 @@ export interface DocRef {
 }
 
 /** Document ids are UUIDs (D3); anything else never reaches the prompt. */
-const DOCUMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const DOCUMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function isValidVersion(version: unknown): version is number {
+export function isValidVersion(version: unknown): version is number {
   return typeof version === "number" && Number.isSafeInteger(version) && version >= 1;
 }
 
@@ -73,7 +73,7 @@ export function makeDocRef(input: {
 }
 
 /** JSON on one line, with nothing in it that can end or forge a block. */
-function encodePayload(value: object): string {
+export function encodePayload(value: object): string {
   return JSON.stringify(value).replace(/[<>&@\u0085\u2028\u2029]/g, (ch) =>
     `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
@@ -112,7 +112,7 @@ export function composeMessageWithDocRefs(text: string, refs: readonly DocRef[])
   return body === "" ? tail : `${body}\n\n${tail}`;
 }
 
-function parsePayload(line: string): DocRef | null {
+export function parsePayload(line: string): DocRef | null {
   let raw: unknown;
   try {
     raw = JSON.parse(line);
@@ -138,7 +138,7 @@ function parsePayload(line: string): DocRef | null {
   };
 }
 
-const TRAILING_BLOCK = new RegExp(
+export const TRAILING_BLOCK = new RegExp(
   `${DOC_REF_OPEN}\\n[^\\n]*\\n([^\\n]*)\\n${DOC_REF_CLOSE}$`,
 );
 

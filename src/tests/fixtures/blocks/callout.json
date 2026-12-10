@@ -1,0 +1,116 @@
+{
+  "valid": [
+    {
+      "kind": "ask",
+      "text": "Ship the cache behind a flag?"
+    },
+    {
+      "kind": "risk",
+      "text": "Ship the cache behind a flag?",
+      "by": "Friday"
+    },
+    {
+      "kind": "note",
+      "text": "Ship the cache behind a flag?",
+      "by": null
+    },
+    {
+      "kind": "caveat",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "kind": "ask",
+      "text": "Ship the cache behind a flag?",
+      "by": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "kind": "ask",
+      "text": "Ship the cache behind a flag?",
+      "extra": "ignored"
+    },
+    {
+      "kind": "ask",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀"
+    },
+    {
+      "kind": "ask",
+      "text": "Ship it?",
+      "by": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb😀"
+    }
+  ],
+  "invalid": [
+    {
+      "json": {
+        "kind": "warn",
+        "text": "Ship the cache behind a flag?"
+      },
+      "field": "kind"
+    },
+    {
+      "json": {
+        "text": "Ship the cache behind a flag?"
+      },
+      "field": "kind"
+    },
+    {
+      "json": {
+        "kind": "ask"
+      },
+      "field": "text"
+    },
+    {
+      "json": {
+        "kind": "ask",
+        "text": "   "
+      },
+      "field": "text"
+    },
+    {
+      "json": {
+        "kind": "ask",
+        "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "field": "text"
+    },
+    {
+      "json": {
+        "kind": "ask",
+        "text": "Ship the cache behind a flag?",
+        "by": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "field": "by"
+    },
+    {
+      "json": {
+        "kind": "ask",
+        "text": "Ship the cache behind a flag?",
+        "by": 3
+      },
+      "field": "by"
+    },
+    {
+      "json": [
+        {
+          "kind": "ask",
+          "text": "Ship the cache behind a flag?"
+        }
+      ],
+      "field": ""
+    },
+    {
+      "json": {
+        "kind": "ask",
+        "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀"
+      },
+      "field": "text"
+    },
+    {
+      "json": {
+        "kind": "ask",
+        "text": "Ship it?",
+        "by": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb😀"
+      },
+      "field": "by"
+    }
+  ]
+}
