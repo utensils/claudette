@@ -145,6 +145,10 @@ pub use relay_path_stats::{
     RELAY_STATS_MAX_SESSIONS, RELAY_STATS_RETENTION_DAYS, RelayPathDelta, RelayPathUsage,
 };
 
+// Outgoing public pages and private links (#1283).
+mod relay_pages;
+pub use relay_pages::{RelayPageRow, RelayPageState};
+
 mod attribution;
 mod documents;
 pub use attribution::{AttributionRow, ClaimMessageError};

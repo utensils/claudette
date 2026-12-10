@@ -8,10 +8,14 @@ use std::time::Duration;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use zeroize::Zeroizing;
 
-/// Largest HTTP response body accepted from a relay. Device logs travel
-/// over Channels (paged at 1 MiB); the largest HTTP answer is an
-/// enrolment poll with the whole log.
+/// Largest HTTP response body accepted from a relay by default. Device
+/// logs travel over Channels (paged at 1 MiB); the largest HTTP answer is
+/// an enrolment poll with the whole log. A request may raise it through
+/// [`RequestLimits`] (a private link's blob, §22.4).
 pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The default whole-request timeout.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A secret string (token, poll secret, pipe ticket): zeroed on drop and
 /// never shown by `Debug`.
@@ -61,13 +65,47 @@ pub struct HttpRequest {
     pub bearer: Option<Secret>,
     /// JSON body. It can carry secrets, so `Debug` never shows it.
     pub body: Option<serde_json::Value>,
+    /// A binary body with its content type, sent instead of `body` (page
+    /// operations, §22.5). Never shown by `Debug` either.
+    pub binary: Option<BinaryBody>,
+    /// Per-request timeout and response cap; the defaults when unset.
+    pub limits: RequestLimits,
+}
+
+/// Limits for one request that differ from the defaults
+/// ([`REQUEST_TIMEOUT`], [`MAX_RESPONSE_BYTES`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RequestLimits {
+    pub timeout: Option<Duration>,
+    pub max_response_bytes: Option<usize>,
+}
+
+impl RequestLimits {
+    /// For a transfer of `bytes` either way: 30 s plus 1 s per 64 KiB.
+    pub fn for_transfer(bytes: usize) -> Duration {
+        REQUEST_TIMEOUT + Duration::from_secs((bytes / (64 * 1024)) as u64)
+    }
+}
+
+/// A binary request body and its `Content-Type`.
+#[derive(Clone)]
+pub struct BinaryBody {
+    pub content_type: &'static str,
+    pub bytes: Vec<u8>,
 }
 
 impl fmt::Debug for HttpRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The origin only: a content-host path holds a page id (§22.1).
+        let origin_end = self
+            .url
+            .find("://")
+            .map(|i| i + 3)
+            .and_then(|start| self.url[start..].find('/').map(|j| start + j))
+            .unwrap_or(self.url.len());
         f.debug_struct("HttpRequest")
             .field("method", &self.method)
-            .field("url", &self.url)
+            .field("origin", &&self.url[..origin_end])
             .finish_non_exhaustive()
     }
 }
@@ -102,7 +140,7 @@ impl ReqwestBackend {
     pub fn new() -> Result<Self, String> {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(30))
+            .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| e.to_string())?;
@@ -120,7 +158,18 @@ impl HttpBackend for ReqwestBackend {
         if let Some(token) = &request.bearer {
             builder = builder.bearer_auth(token.expose());
         }
-        if let Some(body) = &request.body {
+        if let Some(timeout) = request.limits.timeout {
+            builder = builder.timeout(timeout);
+        }
+        let cap = request
+            .limits
+            .max_response_bytes
+            .unwrap_or(MAX_RESPONSE_BYTES);
+        if let Some(binary) = request.binary {
+            builder = builder
+                .header(reqwest::header::CONTENT_TYPE, binary.content_type)
+                .body(binary.bytes);
+        } else if let Some(body) = &request.body {
             builder = builder.json(body);
         }
         let mut resp = builder
@@ -128,10 +177,7 @@ impl HttpBackend for ReqwestBackend {
             .await
             .map_err(|e| e.without_url().to_string())?;
         let status = resp.status().as_u16();
-        if resp
-            .content_length()
-            .is_some_and(|n| n > MAX_RESPONSE_BYTES as u64)
-        {
+        if resp.content_length().is_some_and(|n| n > cap as u64) {
             return Err("relay response too large".into());
         }
         // Read chunk by chunk and stop at the cap, so a relay that lies
@@ -142,7 +188,7 @@ impl HttpBackend for ReqwestBackend {
             .await
             .map_err(|e| e.without_url().to_string())?
         {
-            if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            if body.len() + chunk.len() > cap {
                 return Err("relay response too large".into());
             }
             body.extend_from_slice(&chunk);
@@ -165,10 +211,19 @@ mod tests {
             url: "https://r/api".into(),
             bearer: Some(Secret::new("cra_tok")),
             body: Some(serde_json::json!({"refresh_token": "crr_x"})),
+            binary: Some(BinaryBody {
+                content_type: "application/octet-stream",
+                bytes: b"bin_secret".to_vec(),
+            }),
+            limits: RequestLimits::default(),
         };
         let shown = format!("{req:?}");
         assert!(
-            !shown.contains("cra_tok") && !shown.contains("crr_x"),
+            shown.contains("https://r") && !shown.contains("/api"),
+            "{shown}"
+        );
+        assert!(
+            !shown.contains("cra_tok") && !shown.contains("crr_x") && !shown.contains("bin_secret"),
             "{shown}"
         );
     }
@@ -232,6 +287,8 @@ mod tests {
                 url: format!("http://{addr}/api/v1/account"),
                 bearer: Some(Secret::new("cra_abc")),
                 body: Some(serde_json::json!({"k": "v"})),
+                binary: None,
+                limits: RequestLimits::default(),
             })
             .await
             .unwrap();
@@ -243,6 +300,8 @@ mod tests {
                 url: format!("http://{addr}/.well-known/claudette-relay"),
                 bearer: None,
                 body: None,
+                binary: None,
+                limits: RequestLimits::default(),
             })
             .await
             .unwrap();
@@ -284,6 +343,8 @@ mod tests {
                 url: format!("http://{addr}/.well-known/claudette-relay"),
                 bearer: None,
                 body: None,
+                binary: None,
+                limits: RequestLimits::default(),
             })
             .await
             .unwrap_err();

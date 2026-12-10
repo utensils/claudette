@@ -1526,6 +1526,10 @@ fn main() {
             commands::relay_contacts::relay_contact_forget_binding,
             commands::relay_contacts::relay_team_invite,
             commands::relay_contacts::relay_connect_contact,
+            commands::relay_pages::relay_page_publish,
+            commands::relay_pages::relay_page_republish,
+            commands::relay_pages::relay_page_unpublish,
+            commands::relay_pages::relay_pages,
             // Usage
             commands::usage::get_claude_code_usage,
             commands::usage::get_session_usage,

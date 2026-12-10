@@ -222,6 +222,12 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_contact_forget_binding",
     "relay_team_invite",
     "relay_connect_contact",
+    // Public pages and private links (#1283, D79): only the person at the
+    // machine starts one.
+    "relay_page_publish",
+    "relay_page_republish",
+    "relay_page_unpublish",
+    "relay_pages",
 ];
 
 /// Local-socket IPC methods only the `claudette` CLI on this machine may

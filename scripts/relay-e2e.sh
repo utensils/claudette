@@ -30,7 +30,9 @@
 #                 host runs as a second origin on another free port and
 #                 another host name, http://localhost:<port>, while the relay
 #                 is http://127.0.0.1:<port> (PROTOCOL.md 22.2). The suite
-#                 gets it as RELAY_E2E_CONTENT_URL.
+#                 gets it as RELAY_E2E_CONTENT_URL. When this checkout's relay
+#                 runs with pages on, the script sets RELAY_E2E_EXPECT_PAGES=1,
+#                 so the pages test fails rather than skips without them.
 #
 # Needs: Postgres on localhost:5432, user and password postgres (as
 # relay/config/dev.exs), mix (Elixir from relay/mise.toml), cargo, curl,
@@ -46,6 +48,11 @@ relay_dir="$(cd "${RELAY_DIR:-$root/relay}" && pwd)"
 case "${RELAY_FEATURE_PUSH:-true}" in
   false|0) ;;
   *) if [ -z "${RELAY_DIR:-}" ]; then export RELAY_E2E_EXPECT_PUSH=1; fi ;;
+esac
+# Likewise pages: with them on, this checkout's relay must offer them.
+case "${RELAY_FEATURE_PAGES:-true}" in
+  false|0) ;;
+  *) if [ -z "${RELAY_DIR:-}" ]; then export RELAY_E2E_EXPECT_PAGES=1; fi ;;
 esac
 # Fixed by relay/config/dev.exs.
 pg_url_base="postgres://postgres:postgres@localhost:5432"

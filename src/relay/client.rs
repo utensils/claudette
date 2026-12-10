@@ -246,11 +246,11 @@ pub struct CreatedTicket {
 // Fields the teams module (`super::teams`) reads are `pub(super)`.
 pub(super) struct Inner {
     pub(super) origin: RelayOrigin,
-    http: Arc<dyn HttpBackend>,
+    pub(super) http: Arc<dyn HttpBackend>,
     /// `None` while the relay has been unreachable since start (degraded
     /// mode); filled by the retry task or the first call that needs it.
     pub(super) discovery: RwLock<Option<Discovery>>,
-    api: RelayApi,
+    pub(super) api: RelayApi,
     pub(super) identity: Arc<DeviceIdentity>,
     tokens: TokenManager,
     pub(super) pins: PinStore,
@@ -1163,7 +1163,7 @@ fn check_head(log: &VerifiedLog, head: &WireHead) -> Result<(), RelayError> {
 
 impl Inner {
     /// The discovery document, fetching it if the client started offline.
-    async fn ensure_discovery(&self) -> Result<Discovery, RelayError> {
+    pub(super) async fn ensure_discovery(&self) -> Result<Discovery, RelayError> {
         if let Some(d) = self.discovery.read().expect("lock").clone() {
             return Ok(d);
         }
@@ -1217,7 +1217,7 @@ impl Inner {
 
     /// Run `f` with an access token; on a token error, rotate once and
     /// retry.
-    async fn with_token<T, F, Fut>(&self, f: F) -> Result<T, RelayError>
+    pub(super) async fn with_token<T, F, Fut>(&self, f: F) -> Result<T, RelayError>
     where
         F: Fn(Secret) -> Fut,
         Fut: std::future::Future<Output = Result<T, RelayError>>,

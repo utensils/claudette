@@ -66,6 +66,8 @@ pub struct FakeState {
     pub tamper_tokens: Option<TokenTamper>,
     /// Every HTTP request fails as if the relay were unreachable.
     pub unreachable: bool,
+    /// Answer the next refresh with this status and error code.
+    pub refresh_error: Option<(u16, String)>,
     /// `browser_url` returned by `POST /login/oidc`.
     pub oidc_browser_url: Option<String>,
     pub access: HashMap<String, AccessRec>,
@@ -110,6 +112,8 @@ pub struct FakeState {
     pub oidc_polls: Vec<tokio::time::Instant>,
     /// Teams, invites and team presence (`fake_teams`).
     pub teams_fake: super::fake_teams::TeamsFake,
+    /// Pages and the content host (`fake_pages`).
+    pub pages_fake: super::fake_pages::PagesFake,
 }
 
 impl FakeState {
@@ -163,7 +167,7 @@ impl FakeState {
         })
     }
 
-    fn access(&self, token: Option<&str>) -> Option<AccessRec> {
+    pub(super) fn access(&self, token: Option<&str>) -> Option<AccessRec> {
         let rec = self.access.get(token?)?;
         if rec.expired || self.revoked_families.contains(&rec.family) {
             return None;
@@ -201,7 +205,7 @@ pub struct FakeRelay {
     pub state: Arc<Mutex<FakeState>>,
 }
 
-fn err(status: u16, code: &str) -> HttpResponse {
+pub(super) fn err(status: u16, code: &str) -> HttpResponse {
     HttpResponse {
         status,
         body: json!({"error": {"code": code, "message": code}})
@@ -210,7 +214,7 @@ fn err(status: u16, code: &str) -> HttpResponse {
     }
 }
 
-fn ok(v: Value) -> HttpResponse {
+pub(super) fn ok(v: Value) -> HttpResponse {
     HttpResponse {
         status: 200,
         body: v.to_string().into_bytes(),
@@ -256,6 +260,11 @@ impl FakeRelay {
         };
         let bearer = req.bearer.as_ref().map(|b| b.expose().to_string());
         let mut st = self.lock();
+        if let Some(resp) =
+            super::fake_pages::route(&self.origin, &mut st, req, &path, bearer.as_deref())
+        {
+            return resp;
+        }
         match (req.method, path.as_str()) {
             (Method::Get, "/.well-known/claudette-relay") => {
                 st.discovery_fetches += 1;
@@ -273,6 +282,9 @@ impl FakeRelay {
             }
             (Method::Post, "/api/v1/tokens/refresh") => {
                 st.refresh_calls += 1;
+                if let Some((status, code)) = st.refresh_error.take() {
+                    return err(status, &code);
+                }
                 let token = s("refresh_token");
                 let Some(rec) = st.refresh.get(&token).cloned() else {
                     return err(401, "token_invalid");
@@ -508,7 +520,25 @@ impl HttpBackend for FakeRelay {
         if self.lock().unreachable {
             return Err("connection refused".into());
         }
-        Ok(self.handle(&request))
+        let response = self.handle(&request);
+        if request.url.ends_with("/api/v1/pages") {
+            let gate = {
+                let mut st = self.lock();
+                match request.method {
+                    Method::Post if st.pages_fake.drop_answers > 0 => {
+                        st.pages_fake.drop_answers -= 1;
+                        return Err("connection reset".into());
+                    }
+                    Method::Get => st.pages_fake.list_gate.take(),
+                    _ => None,
+                }
+            };
+            if let Some(gate) = gate {
+                gate.arrived.notify_one();
+                gate.release.notified().await;
+            }
+        }
+        Ok(response)
     }
 }
 

@@ -15,6 +15,7 @@
 mod contacts;
 mod error;
 mod origin;
+mod pages;
 mod requests;
 mod status;
 mod teams;
@@ -29,6 +30,7 @@ use uuid::Uuid;
 
 pub use contacts::LinkPreview;
 pub use error::{RelayUiError, code};
+pub use pages::CONFIRMATION_REQUIRED;
 pub use status::{
     AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, SignInView, StopView,
     TicketView,
@@ -135,6 +137,12 @@ pub struct RelayControl {
     state: Mutex<State>,
     /// Serializes start, stop and URL changes.
     lifecycle: tokio::sync::Mutex<()>,
+    /// Serializes the page operations, so a list never reconciles rows
+    /// against a relay answer that predates a publish (#1283). A `list`
+    /// can therefore wait behind an upload: up to about 5 minutes for an
+    /// 8 MiB page sent twice (30 s + 1 s per 64 KiB each), plus its
+    /// clean-up. The UI (#1284) must show a loading state.
+    pages_lock: tokio::sync::Mutex<()>,
 }
 
 /// Whether this device's verified own pin shows it revoked. The relay's
@@ -196,6 +204,7 @@ impl RelayControl {
                 log_problem: None,
             }),
             lifecycle: tokio::sync::Mutex::new(()),
+            pages_lock: tokio::sync::Mutex::new(()),
         }))
     }
 
@@ -946,6 +955,11 @@ impl RelayControl {
             // device learned about them (expected fingerprints, refusals,
             // quarantined teams): a teammate pinned as another account
             // would otherwise block enrolling into that account later.
+            // `relay_pages` rows are kept on purpose: a published page
+            // stays live on the relay until it expires, and its row is how
+            // this device names it for an unpublish once it enrols in that
+            // account again, under its new identity (any device of the
+            // account can unpublish it too).
             origin::forget(&db, &departure, reset_settings)?;
             if reset_settings {
                 let keys = [SETTING_URL, SETTING_ENABLED]
