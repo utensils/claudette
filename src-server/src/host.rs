@@ -115,7 +115,7 @@ pub async fn authorize_session_call(
         // Revisions a diff request names: worked out or checked with git.
         remote_access::confine_scoped_call(call, &db_path).await?
     };
-    if !matches!(method, "steer_queued_chat_message" | "send_chat_message") {
+    if method != "steer_queued_chat_message" && !remote_access::is_prompt_method(method) {
         return Ok(call);
     }
     // Hosts disagree on which spelling wins, so every one present is

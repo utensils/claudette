@@ -498,7 +498,7 @@ async fn handle_request<L: SessionLink>(
     // The chat the host acts on, read as that host reads it: only it is
     // stopped later, not another chat a second spelling names (#1178).
     let prompted_chat: Option<String> =
-        if matches!(method, "send_chat_message" | "steer_queued_chat_message") {
+        if method == "steer_queued_chat_message" || remote_access::is_prompt_method(method) {
             host.prompted_chat(method, &params)
         } else {
             None
@@ -544,7 +544,7 @@ async fn handle_request<L: SessionLink>(
                 }
             }
         }
-        ("send_chat_message" | "steer_queued_chat_message", Ok(_)) => {
+        (m, Ok(_)) if m == "steer_queued_chat_message" || remote_access::is_prompt_method(m) => {
             if let Some(chat) = prompted_chat
                 && !session.track_prompt(&chat, &caller.scope)
             {

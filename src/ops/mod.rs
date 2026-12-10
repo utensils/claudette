@@ -14,6 +14,8 @@
 
 pub mod changes;
 pub mod inbox;
+pub mod photos;
+pub mod usage;
 pub mod workspace;
 pub mod workspace_sleep;
 

@@ -445,6 +445,17 @@ fn authorize_role(
     })
 }
 
+/// Methods that send a prompt to an agent: each gets the permission
+/// clamp below and the running-without-approval check
+/// ([`check_prompt`]) at every acceptor. A new prompting method must be
+/// listed here, or it skips both.
+pub const PROMPT_METHODS: &[&str] = &["send_chat_message", "send_chat_photos"];
+
+/// Whether `method` sends a prompt ([`PROMPT_METHODS`]).
+pub fn is_prompt_method(method: &str) -> bool {
+    PROMPT_METHODS.contains(&method)
+}
+
 /// Rules that depend on params, not just the method name.
 fn check_params(
     caller: &CallerContext,
@@ -459,7 +470,7 @@ fn check_params(
         }
         // A scoped caller is clamped whatever its role (D67, defence in
         // depth: a scoped grant is Viewer, which cannot prompt at all).
-        "send_chat_message" if !may_bypass_approval(caller) => {
+        m if is_prompt_method(m) && !may_bypass_approval(caller) => {
             clamp_permission_level(params);
             Ok(())
         }

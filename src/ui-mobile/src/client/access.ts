@@ -56,6 +56,12 @@ export const METHOD_ROLE: Readonly<Record<string, Role>> = {
   stop_agent: "approver",
   restore_workspace: "operator",
   create_pull_request: "operator",
+  // Usage area (`src/model/capabilities/usage.rs`): account-wide spend and
+  // limits are Owner only.
+  list_models: "collaborator",
+  send_chat_photos: "collaborator",
+  get_usage_summary: "owner",
+  get_plan_limits: "owner",
 };
 
 /** Whether `role` may call `method`. An unknown role allows everything. */

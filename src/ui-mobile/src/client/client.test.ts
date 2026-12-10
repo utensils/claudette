@@ -4,7 +4,7 @@ import { MobileClient } from "./client";
 import { CONNECTION_STATE_EVENT } from "./connection";
 import { RpcFailure } from "./errors";
 import { MockHost, wireQuestion, type HostProfile } from "./mockHost";
-import { CHANGES_FEATURE, INBOX_CHANGED_EVENT, INBOX_FEATURE, INBOX_METHOD } from "./provisional";
+import { CHANGES_FEATURE, INBOX_CHANGED_EVENT, INBOX_FEATURE, INBOX_METHOD, modelOptions } from "./provisional";
 
 const C = "conn-1";
 
@@ -528,5 +528,37 @@ describe("the role in the capabilities reply", () => {
     held[0].resolve({ features: [FEATURE.chat], role: "viewer" });
     await settle();
     expect(session.effectiveRole()).toBe("approver");
+  });
+});
+
+describe("the model list", () => {
+  it("flattens each backend's models into pickable options", () => {
+    const backend = {
+      kind: "ollama",
+      default_model: "llama3",
+      supports_thinking: false,
+      supports_effort: false,
+      supports_fast_mode: false,
+      reasoning: "claude",
+    };
+    const options = modelOptions({
+      default_backend_id: "anthropic",
+      backends: [
+        { ...backend, id: "anthropic", label: "Claude Code", kind: "anthropic", models: [] },
+        {
+          ...backend,
+          id: "ollama",
+          label: "Ollama",
+          models: [
+            { id: "llama3", label: "Llama 3", context_window_tokens: 8192 },
+            { id: "qwen", label: "Qwen", context_window_tokens: 32768 },
+          ],
+        },
+      ],
+    });
+    expect(options).toEqual([
+      { backend_id: "ollama", model: "llama3", display_name: "Ollama · Llama 3" },
+      { backend_id: "ollama", model: "qwen", display_name: "Ollama · Qwen" },
+    ]);
   });
 });

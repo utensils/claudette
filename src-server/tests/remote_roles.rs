@@ -580,3 +580,33 @@ async fn a_client_claiming_a_higher_role_gains_nothing() {
     assert_eq!(resp["error"]["code"], FORBIDDEN_RPC_CODE, "{resp}");
     assert!(!f.host.saw("spawn_pty"));
 }
+
+/// `send_chat_photos` prompts the agent like `send_chat_message`, so it
+/// gets the same clamp and the same running-without-approval refusal.
+#[tokio::test]
+async fn a_collaborator_photo_send_is_confined_like_a_prompt() {
+    let f = setup().await;
+    let t = connect_as(&f, "collaborator-token").await;
+    let resp = send(
+        &t,
+        "send_chat_photos",
+        json!({"chat_session_id": "c", "content": "hi", "message_id": "m", "photos": []}),
+    )
+    .await;
+    assert!(resp.get("error").is_none(), "{resp}");
+    assert_eq!(
+        f.host.params_of("send_chat_photos")["permission_level"],
+        "standard"
+    );
+    let resp = send(
+        &t,
+        "send_chat_photos",
+        json!({"chat_session_id": "bypass", "content": "hi", "message_id": "m2",
+               "permission_level": "readonly", "photos": []}),
+    )
+    .await;
+    assert_eq!(
+        resp["error"]["data"]["reason"], "running_without_approval",
+        "{resp}"
+    );
+}
