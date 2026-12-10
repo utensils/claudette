@@ -144,11 +144,6 @@ export interface BaseMethods {
     result: CreatedWorkspace;
   };
   archive_workspace: { params: { workspace_id: string; delete_branch?: boolean }; result: unknown };
-  /** A3 (#1208): `send_chat_message`'s params plus up to four photos; desktop only. */
-  send_chat_photos: {
-    params: SendChatMessageParams & { photos: { data_base64: string }[] };
-    result: { ok: boolean; duplicate?: boolean };
-  };
 }
 
 /** `create_workspace`'s reply (both hosts). */

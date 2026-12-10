@@ -1,9 +1,9 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { BASELINE_FEATURES } from "../../client";
+import { BASELINE_FEATURES, USAGE_BY_MODEL_FEATURE, USAGE_FEATURE } from "../../client";
 import { DESKTOP_FEATURES } from "../../client/mockHost";
-import { USAGE_BY_MODEL_FEATURE, USAGE_SUMMARY_FEATURE } from "../../client/usageContract";
+
 import { MACHINE, setup } from "../../test/harness";
 import { planLimits, USAGE_SUMMARY } from "../../dev/fixtures";
 import { resetsIn, UsageScreen } from "./UsageScreen";
@@ -177,7 +177,7 @@ describe("plan limits", () => {
   });
 
   it("is absent on a host that does not serve plan limits, and the cost still shows", async () => {
-    const { host, renderUi } = await setup({ features: [...BASELINE_FEATURES, USAGE_SUMMARY_FEATURE] });
+    const { host, renderUi } = await setup({ features: [...BASELINE_FEATURES, USAGE_FEATURE.usageSummary] });
     renderUi(ui());
     expect(await screen.findByText("$41.20")).toBeInTheDocument();
     expect(screen.queryByText("Plan limits")).not.toBeInTheDocument();

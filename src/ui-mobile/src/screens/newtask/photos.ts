@@ -1,4 +1,4 @@
-import { PHOTO_LIMITS } from "../../client/usageContract";
+import { PHOTO_LIMITS } from "../../client";
 
 export interface Photo {
   id: string;

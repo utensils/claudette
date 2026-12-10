@@ -80,15 +80,12 @@ export interface InboxWire {
   summary?: Json;
 }
 
-/** What the mock desktop advertises. `usage_summary` and `model_list` are A3's final feature names (#1208). */
+/** What the mock desktop advertises. */
 export const DESKTOP_FEATURES = [
   ...BASELINE_FEATURES,
   INBOX_FEATURE,
   ...Object.values(CHANGES_FEATURE),
-  // Not the provisional `models`: A3 serves `model_list`, with a different reply shape.
-  ...Object.values(USAGE_FEATURE).filter((f) => f !== USAGE_FEATURE.models),
-  "usage_summary",
-  "model_list",
+  ...Object.values(USAGE_FEATURE),
   FACTORIES_FEATURE,
 ].sort();
 // The headless server serves commits and churn, not pull requests.

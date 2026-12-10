@@ -1,4 +1,4 @@
-import type { ProviderPlanLimits } from "../client/usageContract";
+import type { ProviderPlanLimits } from "../client";
 import { MockHost, wirePermission, wirePlan, wireQuestion, wireRunning, type HostProfile } from "../client/mockHost";
 
 // Canned data for the mock host: screen work in a browser (`?mock=desktop`),

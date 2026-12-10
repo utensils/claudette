@@ -6,6 +6,8 @@ import { TextArea } from "../../components/TextArea";
 import {
   FEATURE,
   errorMessage,
+  PHOTO_LIMITS,
+  USAGE_FEATURE,
   newMessageId,
   useCan,
   useConnectionStatus,
@@ -13,12 +15,7 @@ import {
   useSession,
 } from "../../client";
 import { CLAUDE_CODE_BACKEND_ID, CLAUDE_CODE_MODELS } from "../../client/claudeModels";
-import {
-  MODEL_LIST_FEATURE,
-  PHOTO_ATTACHMENTS_FEATURE,
-  PHOTO_LIMITS,
-  decodeModelList,
-} from "../../client/usageContract";
+import { decodeModelList } from "../wire";
 import { ConnectionBanner } from "../../shell/ConnectionBanner";
 import { Notice } from "../../shell/Notice";
 import { PhaseNotice } from "../../shell/PhaseNotice";
@@ -71,9 +68,9 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
   const connected = status?.state === "connected";
   const canCreate = useCan(id, FEATURE.chat, "create_workspace");
   const canSend = useCan(id, FEATURE.chat, "send_chat_message");
-  const modelsOn = useFeatureGate(id, MODEL_LIST_FEATURE) === "supported";
-  const photosGate = useFeatureGate(id, PHOTO_ATTACHMENTS_FEATURE) === "supported";
-  const canPhotos = useCan(id, PHOTO_ATTACHMENTS_FEATURE, "send_chat_photos");
+  const modelsOn = useFeatureGate(id, USAGE_FEATURE.modelList) === "supported";
+  const photosGate = useFeatureGate(id, USAGE_FEATURE.photoAttachments) === "supported";
+  const canPhotos = useCan(id, USAGE_FEATURE.photoAttachments, "send_chat_photos");
 
   const repos = useHostData(id, (s) => s.rpc.call("load_initial_data", {}), { enabled: gate === "supported" && canCreate });
   const models = useHostData(

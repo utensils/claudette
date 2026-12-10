@@ -3,17 +3,16 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import i18n from "../../i18n";
 import { Card, Chip, Meter, ModelChip, PillButton, PillRow, SectionHeader, SegmentedControl } from "../../design";
-import { useCan, useConnectionStatus, useFeatureGate, type ParamsOf } from "../../client";
 import {
-  PLAN_LIMITS_FEATURE,
   USAGE_BY_MODEL_FEATURE,
-  USAGE_SUMMARY_FEATURE,
-  decodePlanLimits,
-  decodeUsageSummary,
+  USAGE_FEATURE,
+  useCan,
+  useConnectionStatus,
+  useFeatureGate,
+  type ParamsOf,
   type ProviderPlanLimits,
-  type RangeUsage,
-  type UsageRangeKey,
-} from "../../client/usageContract";
+} from "../../client";
+import { decodePlanLimits, decodeUsageSummary, type ShownRange, type UsageRangeKey } from "../wire";
 import { ConnectionBanner } from "../../shell/ConnectionBanner";
 import { Notice } from "../../shell/Notice";
 import { PhaseNotice } from "../../shell/PhaseNotice";
@@ -48,10 +47,10 @@ export function UsageScreen({ machine, onPairAgain }: UsageScreenProps) {
   const { t } = useTranslation("usage");
   const { t: tShell } = useTranslation("shell");
   const id = machine.id;
-  const gate = useFeatureGate(id, USAGE_SUMMARY_FEATURE);
+  const gate = useFeatureGate(id, USAGE_FEATURE.usageSummary);
   const status = useConnectionStatus(id);
-  const canView = useCan(id, USAGE_SUMMARY_FEATURE, "get_usage_summary");
-  const limitsOn = useFeatureGate(id, PLAN_LIMITS_FEATURE) === "supported";
+  const canView = useCan(id, USAGE_FEATURE.usageSummary, "get_usage_summary");
+  const limitsOn = useFeatureGate(id, USAGE_FEATURE.planLimits) === "supported";
   const byModelOn = useFeatureGate(id, USAGE_BY_MODEL_FEATURE) === "supported";
   const [range, setRange] = useState<UsageRangeKey>("today");
   const now = useNow();
@@ -93,6 +92,7 @@ export function UsageScreen({ machine, onPairAgain }: UsageScreenProps) {
           </div>
         ) : null}
         <SegmentedControl className={segmented.fix} label={t("range")} value={range} onChange={setRange} options={RANGES.map((r) => ({ value: r, label: t(`range_${r}`) }))} />
+        {range === "today" ? <p className={styles.note}>{t("today_note", { name: machine.name })}</p> : null}
         <Kpis data={data} />
         {byModelOn ? <ByModel data={data} range={range} /> : null}
         {limitsOn ? <PlanLimits state={limits} now={now} /> : null}
@@ -121,12 +121,12 @@ export function UsageScreen({ machine, onPairAgain }: UsageScreenProps) {
   );
 }
 
-function Kpis({ data }: { data: RangeUsage }) {
+function Kpis({ data }: { data: ShownRange }) {
   const { t } = useTranslation("usage");
   const tiles: [string, string][] = [
     [t("kpi_cost"), money(data.cost_usd)],
     [t("kpi_sessions"), String(data.sessions)],
-    [t("kpi_success"), percent(data.success_rate)],
+    [t("kpi_success"), data.success_rate === null ? t("none") : percent(data.success_rate)],
     [t("kpi_tokens"), compact(data.tokens)],
   ];
   return (
@@ -143,7 +143,7 @@ function Kpis({ data }: { data: RangeUsage }) {
   );
 }
 
-function ByModel({ data, range }: { data: RangeUsage; range: UsageRangeKey }) {
+function ByModel({ data, range }: { data: ShownRange; range: UsageRangeKey }) {
   const { t } = useTranslation("usage");
   const rows = (data.by_model ?? []).filter((r) => r.cost !== null && r.cost > 0);
   const total = rows.reduce((sum, r) => sum + (r.cost ?? 0), 0);

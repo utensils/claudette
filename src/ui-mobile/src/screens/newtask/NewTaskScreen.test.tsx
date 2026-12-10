@@ -1,9 +1,9 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { BASELINE_FEATURES } from "../../client";
+import { BASELINE_FEATURES, PHOTO_LIMITS } from "../../client";
 import { DESKTOP_FEATURES } from "../../client/mockHost";
-import { PHOTO_LIMITS } from "../../client/usageContract";
+
 import { MACHINE, setup } from "../../test/harness";
 import { admit, slugFrom, titleFrom } from "./photos";
 import { NewTaskScreen, type NewTaskScreenProps } from "./NewTaskScreen";

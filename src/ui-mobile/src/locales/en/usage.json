@@ -5,6 +5,8 @@
   "owner_title": "Usage is for the owner",
   "owner_body": "Only the owner of {{name}} can see spend and plan limits. This phone is paired with a lower role.",
   "range": "Usage range",
+  "none": "—",
+  "today_note": "Today is {{name}}'s calendar day.",
   "range_today": "Today",
   "range_30d": "30 days",
   "kpis": "Usage totals",
