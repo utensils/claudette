@@ -129,7 +129,7 @@ export function WorkspaceRow({ row, now, actions, busy, swiped, onSwiped, onOpen
       >
         <button type="button" className={styles.main} onClick={onOpen}>
           <span className={styles.glyph}>
-            <StatusGlyph state={row.glyph} size="lg" label={t(`state_${row.kind}`)} />
+            <StatusGlyph state={row.glyph} size="lg" label={t(`state_${row.kind}`)} decorative={line === t(`state_${row.kind}`)} />
           </span>
           <span className={styles.text}>
             <span className={styles.title}>{row.name}</span>

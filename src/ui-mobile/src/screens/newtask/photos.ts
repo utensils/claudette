@@ -68,3 +68,11 @@ export function titleFrom(description: string): string {
 export function megabytes(bytes: number): string {
   return String(Math.round((bytes / (1024 * 1024)) * 100) / 100);
 }
+
+/** Under a megabyte a size is shown in kilobytes (never "0 MB"). */
+export const isSmall = (bytes: number): boolean => bytes < 1024 * 1024;
+
+/** Kilobytes, at least 1. */
+export function kilobytes(bytes: number): string {
+  return String(Math.max(1, Math.round(bytes / 1024)));
+}

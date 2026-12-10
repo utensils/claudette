@@ -452,12 +452,16 @@ function CheckChip({ status }: { status: string | null }) {
   return <Chip variant={known?.variant ?? "neutral"}>{known ? t(known.key) : status}</Chip>;
 }
 
+const PR_STATE_KEY = { open: "pr_state_open", draft: "pr_state_draft", merged: "pr_state_merged", closed: "pr_state_closed" } as const;
+
 function PullRequestCard({ pr, isNew }: { pr: PullRequest; isNew: boolean | null }) {
   const { t } = useTranslation("changes");
+  const stateKey = PR_STATE_KEY[pr.state as keyof typeof PR_STATE_KEY];
+  const prStateLabel = (state: string) => (stateKey ? t(stateKey) : state);
   return (
     <Card as="section">
       <Chip variant={pr.state === "merged" ? "ok" : pr.state === "closed" ? "bad" : "neutral"} icon="pull-request">
-        {t("pr_state", { number: pr.number, state: pr.state })}
+        {t("pr_state", { number: pr.number, state: prStateLabel(pr.state) })}
       </Chip>
       <h2 className={styles.prTitle}>{pr.title}</h2>
       <p className={styles.prLink}>{t("pr_branches", { branch: pr.branch, base: pr.base })}</p>

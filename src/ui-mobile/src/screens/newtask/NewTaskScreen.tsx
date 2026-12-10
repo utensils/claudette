@@ -22,7 +22,7 @@ import { Screen } from "../../shell/Screen";
 import { screenPhase, useHostData } from "../../shell/useHostData";
 import type { ActiveConnection } from "../../types";
 import { alreadyStored, failed, freshIdState, settled, takeId } from "../../shell/messageId";
-import { admit, readBase64, megabytes, slugFrom, titleFrom, type Photo, type PhotoProblem } from "./photos";
+import { admit, readBase64, isSmall, kilobytes, megabytes, slugFrom, titleFrom, type Photo, type PhotoProblem } from "./photos";
 import styles from "./NewTask.module.css";
 
 export interface NewTaskScreenProps {
@@ -58,7 +58,7 @@ const DEFAULT_CHOICE = "";
  */
 export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: NewTaskScreenProps) {
   const { t } = useTranslation("newtask");
-  const mb = (bytes: number) => t("size_mb", { value: megabytes(bytes) });
+  const mb = (bytes: number) => (isSmall(bytes) ? t("size_kb", { value: kilobytes(bytes) }) : t("size_mb", { value: megabytes(bytes) }));
   const { t: tShell } = useTranslation("shell");
   const id = machine.id;
   const session = useSession(id);

@@ -72,6 +72,21 @@ describe("states", () => {
     expect(await screen.findByText("$41.20")).toBeInTheDocument();
   });
 
+  it("labels Today as the desktop's day", async () => {
+    const { renderUi } = await setup();
+    renderUi(ui());
+    expect(await screen.findByText("Today is Studio's calendar day.")).toBeInTheDocument();
+  });
+
+  it("shows a dash, not 0%, when the host sends no success rate", async () => {
+    const range = { cost_usd: 1, sessions: 2, input_tokens: 3, output_tokens: 4, cache_hit_rate: 0 };
+    const { renderUi } = await setup({ configure: (h) => h.reply("get_usage_summary", () => ({ today: range, "30d": range })) });
+    renderUi(ui());
+    await screen.findByText("$1.00");
+    expect(within(tile("Success")).getByText("\u2014")).toBeInTheDocument();
+    expect(screen.queryByText("0%")).not.toBeInTheDocument();
+  });
+
   it("reports a reply it cannot read instead of showing zeros", async () => {
     const { renderUi } = await setup({ configure: (h) => h.reply("get_usage_summary", () => ({ nonsense: true })) });
     renderUi(ui());

@@ -25,6 +25,7 @@
   "add_photos": "Add photos",
   "photo_remove": "Remove {{name}}",
   "photo_metadata": "Photos are sent with their metadata, including location if the photo has it.",
+  "size_kb": "{{value}} KB",
   "size_mb": "{{value}} MB",
   "photo_limits": "Up to {{count}} photos, {{each}} each, {{total}} in all.",
   "photo_skipped": "Photo not added",

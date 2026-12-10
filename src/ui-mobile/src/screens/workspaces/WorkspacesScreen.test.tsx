@@ -120,6 +120,15 @@ describe("states", () => {
     held.forEach((h) => h.reject("stop"));
   });
 
+  it("names a needs-you row once: the state is not read twice", async () => {
+    const { renderUi } = await setup();
+    renderUi(ui());
+    await screen.findByText("Saved payment methods");
+    const name = openButton("Saved payment methods").getAttribute("aria-label") ?? openButton("Saved payment methods").textContent ?? "";
+    expect(name.match(/Asks a question/g)).toHaveLength(1);
+    expect(within(openButton("Saved payment methods")).queryByLabelText("Asks a question")).not.toBeInTheDocument();
+  });
+
   it("works without churn on a host that lacks it", async () => {
     const { host, renderUi } = await setup({ features: [...BASELINE_FEATURES, INBOX_FEATURE] });
     renderUi(ui());

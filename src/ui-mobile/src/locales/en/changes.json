@@ -76,6 +76,10 @@
   "pr_draft": "Open as draft",
   "pr_open": "Open PR",
   "pr_failed": "No pull request was opened",
+  "pr_state_open": "open",
+  "pr_state_draft": "draft",
+  "pr_state_merged": "merged",
+  "pr_state_closed": "closed",
   "pr_state": "#{{number}} · {{state}}",
   "pr_branches": "{{branch}} into {{base}}",
   "pr_existing": "This branch already had this pull request, so nothing new was opened."

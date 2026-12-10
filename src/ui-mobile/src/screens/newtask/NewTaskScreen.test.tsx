@@ -330,6 +330,14 @@ describe("start", () => {
 });
 
 describe("photos", () => {
+  it("shows a small photo in KB, not 0 MB", async () => {
+    const { renderUi } = await setup();
+    renderUi(ui());
+    await userEvent.upload(await waitFor(() => fileInput()), [file("tiny.png", 2048)]);
+    expect(await screen.findByText("2 KB")).toBeInTheDocument();
+    expect(screen.queryByText(/^0(\.0+)? MB$/)).not.toBeInTheDocument();
+  });
+
   it("attaches photos, lists them, removes one, and sends them with the first message once", async () => {
     const onStarted = vi.fn();
     const { host, renderUi } = await setup();
