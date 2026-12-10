@@ -59,6 +59,8 @@ export class ConnectionSession {
   private upPeriod = 0;
   private syncing: Promise<void> | null = null;
   private refreshing: Promise<void> | null = null;
+  /** Asked to refresh while one was under way: run once more after it. */
+  private refreshAgain = false;
 
   constructor(
     transport: Transport,
@@ -123,26 +125,35 @@ export class ConnectionSession {
   /**
    * Ask `capabilities` again on a live link, because the role may have
    * changed (a relayed session's `relay-role-changed`, or a refusal naming
-   * another role). Only once capabilities are known and no sync is under
-   * way; one at a time; it neither counts as a link-up nor refetches the
-   * Inbox. Gating stays on the current answer meanwhile and if this fails.
+   * another role). Runs once capabilities are known, or after asking for
+   * them failed (a retry), and never during a sync. One at a time: a
+   * request while one is under way runs once more after it, so the last
+   * change always gets an answer. It neither counts as a link-up nor
+   * refetches the Inbox; gating stays on the current answer meanwhile and
+   * if this fails.
    */
   refreshCapabilities(): Promise<void> {
-    if (this.refreshing) return this.refreshing;
-    if (this.syncing || this.capabilities.get().status !== "known") return Promise.resolve();
+    if (this.refreshing) {
+      this.refreshAgain = true;
+      return this.refreshing;
+    }
+    const status = this.capabilities.get().status;
+    if (this.syncing || (status !== "known" && status !== "failed")) return Promise.resolve();
+    this.refreshAgain = false;
     const period = this.upPeriod;
     const previous = currentCapabilities(this.capabilities.get());
-    const run = this.fetchCapabilities(previous)
-      .then((next) => {
-        // A link-up since then owns the answer.
-        if (period !== this.upPeriod || this.syncing || next.status !== "known") return;
-        this.capabilities.set(next);
-      })
-      .finally(() => {
-        if (this.refreshing === run) this.refreshing = null;
-      });
-    this.refreshing = run;
-    return run;
+    const phase = this.fetchCapabilities(previous).then((next) => {
+      // A link-up since then owns the answer.
+      if (period !== this.upPeriod || this.syncing || next.status !== "known") return;
+      this.capabilities.set(next);
+    });
+    this.refreshing = phase;
+    return phase.then(() => {
+      this.refreshing = null;
+      if (!this.refreshAgain) return;
+      this.refreshAgain = false;
+      return this.refreshCapabilities();
+    });
   }
 
   private async sync(period: number): Promise<void> {
