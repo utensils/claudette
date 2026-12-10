@@ -40,7 +40,7 @@
   "action_stop": "Stop",
   "action_stop_hint": "Stop the running agent",
   "action_archive": "Archive",
-  "action_archive_hint": "Remove the worktree; the workspace can be restored",
+  "action_archive_hint": "Archive the workspace; it can be restored",
   "action_restore": "Restore",
   "action_restore_hint": "Bring the workspace back",
   "cancel": "Cancel",
@@ -48,6 +48,6 @@
   "confirm_stop_body": "The running agent stops. Its work so far stays in the workspace.",
   "confirm_stop_button": "Stop agent",
   "confirm_archive_title": "Archive {{name}}?",
-  "confirm_archive_body": "The workspace is archived and its worktree is removed from the desktop. You can restore it from Archived.",
+  "confirm_archive_body": "The workspace is archived and the desktop tries to remove its worktree. A worktree with uncommitted changes can stay on disk. You can restore the workspace from Archived.",
   "confirm_archive_button": "Archive"
 }

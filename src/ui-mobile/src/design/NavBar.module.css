@@ -38,7 +38,11 @@
 
 .trailing {
   display: flex;
-  flex: none;
+  /* May shrink to the bar's width, so a wide control (the machine pill at the
+     largest text size) wraps inside the screen instead of running off it. */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;

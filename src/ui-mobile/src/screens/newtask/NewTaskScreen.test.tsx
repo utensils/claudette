@@ -5,6 +5,7 @@ import { BASELINE_FEATURES, PHOTO_LIMITS } from "../../client";
 import { DESKTOP_FEATURES } from "../../client/mockHost";
 
 import { MACHINE, setup } from "../../test/harness";
+import { forgetSessions, recallSession } from "../../chat/sessionSettings";
 import { storingHost } from "../../test/storingHost";
 import { admit, slugFrom, titleFrom } from "./photos";
 import { NewTaskScreen, type NewTaskScreenProps } from "./NewTaskScreen";
@@ -126,6 +127,37 @@ describe("model and repository", () => {
     await userEvent.click(start());
     await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1));
     expect(host.rpcCalls("send_chat_message")[0].params).toMatchObject({ backend_id: "codex", model: "gpt-6.2-sol" });
+  });
+
+  it("lists the models in the order the chat's model sheet lists them", async () => {
+    const { renderUi } = await setup();
+    renderUi(ui());
+    await userEvent.click(await screen.findByRole("button", { name: /Model/ }));
+    const list = within(screen.getByRole("dialog")).getByRole("list", { name: "Models" });
+    expect(within(list).getAllByRole("listitem").slice(1, 5).map((li) => li.textContent)).toEqual([
+      "Opus 5.5 · Claude Code",
+      "Sonnet 5 · Claude Code",
+      "Haiku 4.5 · Claude Code",
+      "Fable 5.2 · Claude Code",
+    ]);
+  });
+
+  it("remembers the plan mode and model it started the session with, for the chat", async () => {
+    forgetSessions();
+    const onStarted = vi.fn();
+    const { host, renderUi } = await setup();
+    renderUi(ui({ onStarted }));
+    await userEvent.click(await screen.findByRole("switch", { name: "Plan first" }));
+    await userEvent.click(await screen.findByRole("button", { name: /Model/ }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByText("Haiku 4.5 · Claude Code"));
+    await describe_("Go");
+    await userEvent.click(start());
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const chatId = String(host.rpcCalls("send_chat_message")[0].params.chat_session_id);
+    expect(recallSession(MACHINE.id, chatId)).toEqual({
+      plan: true,
+      model: { backend_id: "anthropic", model: "haiku", label: "Haiku 4.5 · Claude Code" },
+    });
   });
 
   it("sends no model when the default is kept, and hides the picker on a host without a model list", async () => {

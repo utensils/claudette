@@ -6,6 +6,13 @@
   background: var(--app-bg);
 }
 
+/* Stands in for a header: the content scrolls below the status bar, not under it. */
+.inset {
+  flex: none;
+  height: var(--safe-top);
+  background: var(--app-bg);
+}
+
 .content {
   display: flex;
   flex: 1;

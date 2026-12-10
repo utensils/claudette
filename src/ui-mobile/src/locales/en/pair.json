@@ -1,6 +1,6 @@
 {
   "title": "Pair with Claudette",
-  "body": "On your computer, open Settings › Remote and show the pairing code.",
+  "body": "On your computer, click Share this machine in the sidebar and show the pairing code.",
   "scan": "Scan QR code",
   "scan_preview_only": "Scanning needs the phone app. You can enter the code instead.",
   "scan_unavailable": "Scanning is not available here. Enter the code instead.",

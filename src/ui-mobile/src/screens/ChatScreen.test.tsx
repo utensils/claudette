@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ACP_PERMISSION_OPTIONS, chatSnapshot, optionalQuestionSnapshot } from "../dev/fixtures";
+import { forgetSessions, rememberSession } from "../chat/sessionSettings";
 import { MACHINE, setup } from "../test/harness";
 import { ChatScreen } from "./ChatScreen";
 
@@ -265,11 +266,57 @@ describe("the composer", () => {
     const { host, renderUi } = await setup();
     renderUi(ui());
     await screen.findByText(FIRST);
-    await userEvent.click(screen.getByRole("button", { name: "Plan off" }));
+    await userEvent.click(screen.getByRole("button", { name: "Plan" }));
     expect(screen.getByRole("button", { name: "Plan on" })).toBeInTheDocument();
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Plan it{Enter}");
     await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1));
     expect(host.rpcCalls("send_chat_message")[0].params.plan_mode).toBe(true);
+  });
+
+  it("shows neutral Plan and Model chips for a session whose settings the phone does not know, and sends neither", async () => {
+    forgetSessions();
+    const { host, renderUi } = await setup();
+    renderUi(ui());
+    await screen.findByText(FIRST);
+    expect(screen.getByRole("button", { name: "Plan" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Model" })).toBeInTheDocument();
+    expect(screen.queryByText("Plan off")).not.toBeInTheDocument();
+    expect(screen.queryByText("Default model")).not.toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Hi{Enter}");
+    await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1));
+    const params = host.rpcCalls("send_chat_message")[0].params;
+    expect(params).not.toHaveProperty("plan_mode");
+    expect(params).not.toHaveProperty("model");
+  });
+
+  it("shows the plan mode and model the phone started the session with, and keeps sending them", async () => {
+    forgetSessions();
+    rememberSession(MACHINE.id, "chat-1", { plan: true, model: { backend_id: "anthropic", model: "haiku", label: "Haiku 4.5 · Claude Code" } });
+    const { host, renderUi } = await setup();
+    renderUi(ui());
+    await screen.findByText(FIRST);
+    expect(screen.getByRole("button", { name: "Plan on" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Haiku 4.5 · Claude Code" })).toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Next{Enter}");
+    await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1));
+    expect(host.rpcCalls("send_chat_message")[0].params).toMatchObject({ plan_mode: true, model: "haiku", backend_id: "anthropic" });
+  });
+
+  it("lists the Claude Code models first in the model sheet, as New task does", async () => {
+    forgetSessions();
+    const { renderUi } = await setup();
+    renderUi(ui());
+    await screen.findByText(FIRST);
+    await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+    const list = await within(screen.getByRole("dialog")).findByRole("list", { name: "Model" });
+    await waitFor(() => expect(within(list).getAllByRole("listitem").length).toBeGreaterThan(4));
+    expect(within(list).getAllByRole("listitem").slice(0, 5).map((li) => li.textContent)).toEqual([
+      "Default model",
+      "Opus 5.5 · Claude Code",
+      "Sonnet 5 · Claude Code",
+      "Haiku 4.5 · Claude Code",
+      "Fable 5.2 · Claude Code",
+    ]);
   });
 
   it("cannot send while the link is down", async () => {

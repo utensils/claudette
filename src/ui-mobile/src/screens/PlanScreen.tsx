@@ -15,6 +15,7 @@ import { parsePlan, type ParsedPlan, type PlanRisk } from "../chat/plan";
 import { pendingFromSnapshot, planOf } from "../chat/pending";
 import { ConnectionBanner } from "../shell/ConnectionBanner";
 import { Notice } from "../shell/Notice";
+import { rememberSession } from "../chat/sessionSettings";
 import { Screen } from "../shell/Screen";
 import type { ActiveConnection } from "../types";
 import styles from "./PlanScreen.module.css";
@@ -97,6 +98,8 @@ export function PlanScreen({ machine, chatSessionId, toolUseId, title, onBack, o
           approved,
           reason: approved ? undefined : feedback.trim() || undefined,
         });
+        // An approved plan leaves plan mode: the chat's next message must not put the agent back in it.
+        if (approved) rememberSession(machine.id, chatSessionId, { plan: false });
         void session.inbox.refresh();
         onBack();
       } catch (e) {
@@ -111,7 +114,7 @@ export function PlanScreen({ machine, chatSessionId, toolUseId, title, onBack, o
         setBusy(false);
       }
     },
-    [session, chatSessionId, toolUseId, feedback, onBack],
+    [session, machine.id, chatSessionId, toolUseId, feedback, onBack],
   );
 
   let body;

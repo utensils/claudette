@@ -301,6 +301,8 @@ function FilesTab({ files, filePath, onSelect, diff, diffLoading, diffError, hun
   const { t } = useTranslation("changes");
   if (files.files.length === 0) return <Notice glyph="done" title={t("empty_files_title")} body={t("empty_files_body")} />;
   const hunks = diff && !diff.is_binary ? diff.hunks : [];
+  // The host counts no lines for a file git does not track yet (it lists +0 -0), so it gets a marker, not zeros.
+  const untracked = new Set((files.staged_files?.untracked ?? []).map((u) => u.path));
   return (
     <>
       <ul className={styles.list} aria-label={t("files_list")}>
@@ -315,10 +317,14 @@ function FilesTab({ files, filePath, onSelect, diff, diffLoading, diffError, hun
                   <span className={styles.name}>{name}</span>
                   {dir ? <span className={styles.sub}>{dir}</span> : null}
                 </span>
-                <span className={styles.counts}>
-                  <span className={styles.added}>+{f.additions ?? 0}</span>
-                  <span className={styles.removed}>−{f.deletions ?? 0}</span>
-                </span>
+                {untracked.has(f.path) ? (
+                  <Chip variant="neutral">{t("untracked")}</Chip>
+                ) : (
+                  <span className={styles.counts}>
+                    <span className={styles.added}>+{f.additions ?? 0}</span>
+                    <span className={styles.removed}>−{f.deletions ?? 0}</span>
+                  </span>
+                )}
               </button>
             </li>
           );

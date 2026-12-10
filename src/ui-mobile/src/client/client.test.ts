@@ -4,7 +4,8 @@ import { MobileClient } from "./client";
 import { CONNECTION_STATE_EVENT } from "./connection";
 import { RpcFailure } from "./errors";
 import { MockHost, wireQuestion, type HostProfile } from "./mockHost";
-import { CHANGES_FEATURE, INBOX_CHANGED_EVENT, INBOX_FEATURE, INBOX_METHOD, modelOptions } from "./provisional";
+import { CHANGES_FEATURE, INBOX_CHANGED_EVENT, INBOX_FEATURE, INBOX_METHOD } from "./provisional";
+import { modelChoices } from "./claudeModels";
 
 const C = "conn-1";
 
@@ -532,7 +533,7 @@ describe("the role in the capabilities reply", () => {
 });
 
 describe("the model list", () => {
-  it("flattens each backend's models into pickable options", () => {
+  it("lists the Claude Code models first, then each other backend's, labelled model then backend", () => {
     const backend = {
       kind: "ollama",
       default_model: "llama3",
@@ -541,7 +542,7 @@ describe("the model list", () => {
       supports_fast_mode: false,
       reasoning: "claude",
     };
-    const options = modelOptions({
+    const options = modelChoices({
       default_backend_id: "anthropic",
       backends: [
         { ...backend, id: "anthropic", label: "Claude Code", kind: "anthropic", models: [] },
@@ -557,8 +558,12 @@ describe("the model list", () => {
       ],
     });
     expect(options).toEqual([
-      { backend_id: "ollama", model: "llama3", display_name: "Ollama · Llama 3" },
-      { backend_id: "ollama", model: "qwen", display_name: "Ollama · Qwen" },
+      { id: "anthropic/opus", backend_id: "anthropic", model: "opus", label: "Opus 5.5 · Claude Code" },
+      { id: "anthropic/sonnet", backend_id: "anthropic", model: "sonnet", label: "Sonnet 5 · Claude Code" },
+      { id: "anthropic/haiku", backend_id: "anthropic", model: "haiku", label: "Haiku 4.5 · Claude Code" },
+      { id: "anthropic/claude-fable-5-2", backend_id: "anthropic", model: "claude-fable-5-2", label: "Fable 5.2 · Claude Code" },
+      { id: "ollama/llama3", backend_id: "ollama", model: "llama3", label: "Llama 3 · Ollama" },
+      { id: "ollama/qwen", backend_id: "ollama", model: "qwen", label: "Qwen · Ollama" },
     ]);
   });
 });

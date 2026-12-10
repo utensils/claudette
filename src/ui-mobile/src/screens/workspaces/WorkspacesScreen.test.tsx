@@ -241,6 +241,33 @@ describe("stop, archive and restore", () => {
     await waitFor(() => expect(screen.queryByText("Saved payment methods")).not.toBeInTheDocument());
   });
 
+  it("does not promise the worktree is removed, since the host leaves a dirty one on disk", async () => {
+    const { renderUi } = await setup();
+    renderUi(ui());
+    await screen.findByText("Saved payment methods");
+    swipe(rowOf("Saved payment methods"));
+    await userEvent.click(within(rowOf("Saved payment methods")).getByRole("button", { name: "Archive" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("The workspace is archived and the desktop tries to remove its worktree. A worktree with uncommitted changes can stay on disk. You can restore the workspace from Archived.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/its worktree is removed/)).not.toBeInTheDocument();
+  });
+
+  it("shows the host's whole reason when Restore fails", async () => {
+    const reason = "Git command failed: Preparing worktree (checking out 'sean/plan') fatal: '/tmp/claudette-dev/qa-repo/plan' already exists";
+    const { renderUi } = await setup({
+      configure: (h) =>
+        h.reply("restore_workspace", () => {
+          throw reason;
+        }),
+    });
+    renderUi(ui());
+    await screen.findByText("Saved payment methods");
+    await userEvent.click(screen.getByRole("radio", { name: /Archived/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Actions for Old experiment/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Restore/ }));
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+  });
+
   it("the actions sheet is the non-swipe way to Archive, with the same confirmation", async () => {
     const { host, renderUi } = await setup();
     renderUi(ui());

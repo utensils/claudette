@@ -41,6 +41,13 @@ describe("PairScreen", () => {
     expect(onOpen).toHaveBeenCalledWith({ id: "saved-1", name: "Studio" });
   });
 
+  it("tells the user where the pairing code is on the desktop: Share this machine in the sidebar", async () => {
+    const { renderUi } = await setup({ connect: false });
+    renderUi(ui());
+    expect(await screen.findByText("On your computer, click Share this machine in the sidebar and show the pairing code.")).toBeInTheDocument();
+    expect(screen.queryByText(/Settings › Remote/)).not.toBeInTheDocument();
+  });
+
   it("scans first: a scanned pairing code pairs and opens the new machine", async () => {
     setScannerLoader(async () => plugin());
     const onOpen = vi.fn();

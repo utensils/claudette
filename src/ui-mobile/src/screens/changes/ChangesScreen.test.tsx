@@ -51,6 +51,26 @@ describe("states", () => {
     expect(screen.getByText(/branch|fix\/webhook-sig/)).toBeInTheDocument();
   });
 
+  it("marks an untracked file New, not +0 -0, and keeps counts on the others", async () => {
+    const notes = { path: "notes.txt", status: "Added", additions: 0, deletions: 0 };
+    const edited = { path: "edit.rs", status: "Modified", additions: 3, deletions: 1 };
+    const { renderUi } = await setup({
+      configure: (h) =>
+        h.reply("load_diff_files", () => ({
+          files: [edited, notes],
+          merge_base: "abc",
+          staged_files: { committed: [], staged: [], unstaged: [edited], untracked: [notes] },
+        })),
+    });
+    renderUi(ui());
+    const row = await screen.findByRole("button", { name: /^notes\.txt,/ });
+    expect(within(row).getByText("New")).toBeInTheDocument();
+    expect(within(row).queryByText("+0")).not.toBeInTheDocument();
+    const other = screen.getByRole("button", { name: /^edit\.rs,/ });
+    expect(within(other).getByText("+3")).toBeInTheDocument();
+    expect(within(other).queryByText("New")).not.toBeInTheDocument();
+  });
+
   it("says so when nothing changed", async () => {
     const { renderUi } = await setup({ configure: (h) => h.reply("load_diff_files", () => ({ files: [], merge_base: "abc", staged_files: null })) });
     renderUi(ui());
