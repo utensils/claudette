@@ -246,3 +246,51 @@ fn clear_flags_send_empty_lists_and_conflict_with_values() {
     assert!(parse(&["meta", "d1", "--clear-reviewers", "--reviewer", "Sam"]).is_err());
     assert!(parse(&["meta", "d1", "--clear-links", "--link", "url:https://x.io"]).is_err());
 }
+
+#[test]
+fn a_secret_refusal_prints_kind_line_and_hint() {
+    let body = json!({
+        "error": "secret_detected",
+        "message": "Line 4 holds what looks like a GitHub token. Documents never store secrets, so nothing was saved.",
+        "secret_kind": "github_token",
+        "line": 4,
+        "hint": "Take the secret out of the HTML (refer to it by name instead), then retry.",
+    });
+    let err = ipc::CallError::Server(RpcError {
+        code: -1,
+        message: body.to_string(),
+        data: None,
+    });
+    assert_eq!(
+        render_error(err, false).to_string(),
+        "Line 4 holds what looks like a GitHub token. Documents never store secrets, so nothing \
+         was saved.\n  Take the secret out of the HTML (refer to it by name instead), then retry."
+    );
+}
+
+#[test]
+fn the_cores_refusal_renders_without_the_secret() {
+    use claudette::documents::error::DocumentError;
+    use claudette::secrets::{EnvValues, find};
+
+    // Fake, assembled from pieces.
+    let token = ["gh", "p_", &"Fake0".repeat(8)].concat();
+    let found = find(&format!("<p>a</p>\n<p>{token}</p>"), &EnvValues::empty()).unwrap();
+    let body = serde_json::to_string(&DocumentError::SecretDetected(found).body()).unwrap();
+    let call = || {
+        ipc::CallError::Server(RpcError {
+            code: -1,
+            message: body.clone(),
+            data: None,
+        })
+    };
+    for json in [false, true] {
+        let text = render_error(call(), json).to_string();
+        assert!(text.contains("Line 2"), "{text}");
+        let chars: Vec<char> = token.chars().collect();
+        for w in chars.windows(6) {
+            let slice: String = w.iter().collect();
+            assert!(!text.contains(&slice), "holds {slice:?}: {text}");
+        }
+    }
+}

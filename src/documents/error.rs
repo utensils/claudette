@@ -40,6 +40,9 @@ pub enum DocumentError {
     Io(std::io::Error),
     /// Stored HTML is missing or does not match its row.
     Corrupt(String),
+    /// The HTML holds what looks like a secret (D9). Nothing was saved.
+    /// Carries the kind and line only, never the matched text.
+    SecretDetected(crate::secrets::SecretFinding),
 }
 
 impl DocumentError {
@@ -58,6 +61,7 @@ impl DocumentError {
             Self::Conflict(_) => "version_conflict",
             Self::EditFailed { .. } => "edit_failed",
             Self::Disabled { .. } => "documents_disabled",
+            Self::SecretDetected(_) => "secret_detected",
             Self::Db(_) | Self::Io(_) | Self::Corrupt(_) => "internal",
         }
     }
@@ -73,10 +77,20 @@ impl DocumentError {
             matches: None,
             conflict: None,
             hint: None,
+            secret_kind: None,
+            line: None,
         };
         match self {
             Self::Invalid { field, .. } => body.field = Some(field),
             Self::Disabled { reason } => body.reason = *reason,
+            Self::SecretDetected(found) => {
+                body.secret_kind = Some(found.kind.as_str());
+                body.line = Some(found.line);
+                body.hint = Some(
+                    "Take the secret out of the HTML (refer to it by name instead), then retry."
+                        .into(),
+                );
+            }
             Self::EditFailed { index, matches } => {
                 body.index = Some(*index);
                 body.matches = Some(*matches);
@@ -144,6 +158,13 @@ impl fmt::Display for DocumentError {
             Self::Db(e) => write!(f, "Database error: {e}"),
             Self::Io(e) => write!(f, "File error: {e}"),
             Self::Corrupt(msg) => write!(f, "Stored document is damaged: {msg}"),
+            Self::SecretDetected(found) => write!(
+                f,
+                "Line {} holds what looks like {}. Documents never store secrets, so nothing \
+                 was saved.",
+                found.line,
+                found.kind.describe()
+            ),
         }
     }
 }
@@ -189,4 +210,10 @@ pub struct DocumentErrorBody {
     pub conflict: Option<DocumentConflict>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// For `secret_detected`: the kind of secret ([`crate::secrets::SecretKind::as_str`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secret_kind: Option<&'static str>,
+    /// For `secret_detected`: the 1-based line of the HTML it is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
 }

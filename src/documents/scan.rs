@@ -7,6 +7,12 @@ use std::collections::BTreeSet;
 use super::html::{Token, tokenize};
 use crate::model::{DocumentWarning, WarningCode};
 
+/// The shared block kit documents load (rich blocks D3). Served by the app,
+/// never a CDN, so never reported as a blocked host.
+pub const KIT_BLOCKS_URL: &str = "claudette-doc://kit/blocks.js";
+/// The same kit as WebView2 on Windows addresses custom schemes.
+pub const KIT_BLOCKS_URL_WINDOWS: &str = "http://claudette-doc.localhost/kit/blocks.js";
+
 /// Hosts D5 adds for one directive on top of the allowlist.
 const EXTRA_STYLE_HOSTS: &[&str] = &["fonts.googleapis.com"];
 const EXTRA_FONT_HOSTS: &[&str] = &["fonts.gstatic.com"];
@@ -80,6 +86,9 @@ fn classify(url: &str) -> Target {
         return Target::Ignored;
     }
     let lower = u.to_ascii_lowercase();
+    if lower == KIT_BLOCKS_URL || lower == KIT_BLOCKS_URL_WINDOWS {
+        return Target::Ignored;
+    }
     if lower.starts_with("data:") {
         return Target::Inline { scheme: "data" };
     }
@@ -512,7 +521,7 @@ fn read_url_fn(css: &str, from: usize, closers: &mut Closers<'_>) -> Option<Stri
     Some(value.to_string())
 }
 
-fn strip_css_comments(css: &str) -> String {
+pub(crate) fn strip_css_comments(css: &str) -> String {
     let mut out = String::with_capacity(css.len());
     let mut rest = css;
     while let Some(p) = rest.find("/*") {
@@ -707,6 +716,26 @@ mod tests {
                 (WarningCode::BlockedScriptHost, Some("re.example".into())),
                 (WarningCode::BlockedScriptHost, Some("dyn.example".into())),
             ]
+        );
+    }
+
+    #[test]
+    fn the_block_kit_is_never_a_blocked_host() {
+        let html = format!(
+            r#"<script type="module" src="{KIT_BLOCKS_URL}"></script>
+               <script type="module" src="{KIT_BLOCKS_URL_WINDOWS}"></script>
+               <script type="module">import "{KIT_BLOCKS_URL_WINDOWS}";</script>"#
+        );
+        let r = scan(&html, &allow());
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        assert!(r.hosts.is_empty(), "{:?}", r.hosts);
+        // Only that one file: anything else on the host still warns.
+        assert_eq!(
+            codes(r#"<script src="http://claudette-doc.localhost/kit/other.js"></script>"#),
+            vec![(
+                WarningCode::BlockedScriptHost,
+                Some("claudette-doc.localhost".into())
+            )]
         );
     }
 

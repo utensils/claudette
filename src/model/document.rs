@@ -257,6 +257,19 @@ pub enum WarningCode {
     BlockedStylesheetHost,
     BlockedFontHost,
     BlockedImageHost,
+    /// A `cd-*` tag whose JSON does not match its schema (or names no block).
+    BlockSchema,
+    /// A hex colour in CSS outside a `--cd-*` token definition.
+    RawColour,
+    /// A CSS colour that is neither a `--cd-*` token nor hex: a named colour
+    /// or a colour function.
+    StrayStyle,
+    /// `cd-metrics`, `cd-chart` or `cd-table` without a source.
+    MissingSource,
+    /// `cd-code` with a path and no commit.
+    CodeUnpinned,
+    /// `img`, `cd-compare` or `cd-annotate` without alt text.
+    MissingAlt,
 }
 
 /// Result of every content write (create, edit, replace, restore).

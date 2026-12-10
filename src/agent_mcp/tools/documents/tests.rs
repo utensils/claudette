@@ -1001,3 +1001,139 @@ fn no_document_tool_reaches_accept() {
         assert!(!src.contains("documents_accept"));
     }
 }
+
+/// A tracing writer that keeps everything in memory.
+#[derive(Clone, Default)]
+struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+#[tokio::test]
+async fn a_secret_is_refused_through_the_bridge_and_never_echoed() {
+    use crate::secrets::SecretKind;
+    use crate::secrets::tests_support::{assert_no_slice, fake};
+
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    let secret = fake(SecretKind::GithubToken);
+    let html = format!("<h1>Setup</h1>\n<p>Use {secret} to log in.</p>");
+    let result = c
+        .call(DOC_CREATE, json!({ "title": "T", "html": html }))
+        .await;
+    assert_eq!(result["isError"], true, "{result}");
+    let body: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body["error"], "secret_detected");
+    assert_eq!(body["secret_kind"], "github_token");
+    assert_eq!(body["line"], 2);
+    assert_no_slice(&secret, &result.to_string());
+    assert!(f.kinds().is_empty(), "nothing was written");
+
+    // A replace is refused the same way and the document stays at v1.
+    let id = c.create("<p>clean</p>").await;
+    let body = c
+        .err(
+            DOC_REPLACE,
+            json!({ "id": id, "base_version": 1, "html": format!("<p>{secret}</p>"), "change_summary": "s" }),
+        )
+        .await;
+    assert_eq!(body["error"], "secret_detected");
+    assert_no_slice(&secret, &body.to_string());
+    let versions = c.ok(DOC_VERSIONS, json!({ "id": id })).await;
+    assert_eq!(
+        versions["versions"].as_array().unwrap().len(),
+        1,
+        "{versions}"
+    );
+}
+
+#[cfg(not(windows))]
+#[tokio::test]
+async fn write_replies_carry_the_publish_warnings() {
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    let r = c
+        .ok(
+            DOC_CREATE,
+            json!({
+                "title": "T",
+                "html": "<img src=\"data:image/png;base64,AAAA\">\n<cd-code data='{\"path\":\"a.rs\",\"lines\":[1,2]}'></cd-code>",
+            }),
+        )
+        .await;
+    let codes: Vec<&str> = r["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, vec!["code_unpinned", "missing_alt"]);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_refused_secret_is_never_logged() {
+    use crate::agent_mcp::protocol::BridgePayload;
+    use crate::secrets::SecretKind;
+    use crate::secrets::tests_support::{assert_no_slice, fake};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("claudette.db")).unwrap();
+    db.insert_repository(&make_repo("r1", "/tmp/repo1", "repo1"))
+        .unwrap();
+    db.insert_workspace(&make_workspace("w1", "r1", "fix-bug"))
+        .unwrap();
+    // The workspace's .env holds the value the document leaks.
+    let work = tempfile::tempdir().unwrap();
+    let value = fake(SecretKind::EnvValue);
+    std::fs::write(work.path().join(".env"), format!("API_TOKEN={value}\n")).unwrap();
+    db.update_workspace_status(
+        "w1",
+        &crate::model::WorkspaceStatus::Active,
+        work.path().to_str(),
+    )
+    .unwrap();
+    let ctx = DocCallContext {
+        harness: "claude_code".into(),
+        workspace_id: "w1".into(),
+        chat_session_id: db.default_session_id_for_workspace("w1").unwrap().unwrap(),
+        chat_message_id: None,
+    };
+    let logs = LogBuffer::default();
+    let writer = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .finish();
+    let out = tracing::subscriber::with_default(subscriber, || {
+        tracing::info!("capture is live");
+        handle_document(
+            &db,
+            dir.path().join("documents"),
+            &ctx,
+            BridgePayload::DocCreate(DocCreateArgs {
+                title: "T".into(),
+                html: format!("<p>{value}</p>"),
+                description: None,
+                tags: Vec::new(),
+            }),
+        )
+    });
+    let logged = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(logged.contains("capture is live"), "the capture works");
+    assert!(!out.response.ok);
+    let reply = serde_json::to_string(&out.response).unwrap();
+    assert!(reply.contains("secret_detected"), "{reply}");
+    assert_no_slice(&value, &reply);
+    assert_no_slice(&value, &logged);
+    assert!(out.change.is_none());
+}

@@ -46,6 +46,7 @@ pub mod rpc;
 pub mod scheduling;
 pub mod scheduling_calendar;
 pub mod scm;
+pub mod secrets;
 pub mod session_dirs;
 pub mod slash_commands;
 pub mod snapshot;

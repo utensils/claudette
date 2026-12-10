@@ -41,6 +41,7 @@ Don't: write raw colours or `<style>` rules that colour with anything but theme 
 - Title: at most 200 characters (trimmed). Description: at most 2000. Change summary: at most 255.
 - Tags: at most 40 characters each, trimmed and deduplicated case-insensitively. Passing `tags` replaces the whole list.
 - A single `doc_edit` call takes at most 200 edits.
+- A document that contains an API key, token, private key or a value from the workspace's `.env` files is refused with `secret_detected` and nothing is saved; refer to secrets by name instead.
 
 ## Warnings
 

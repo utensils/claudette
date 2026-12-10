@@ -82,7 +82,7 @@ A `doc_create`, `doc_edit` or `doc_replace` call shows as a card instead of a to
 | **Revision** | `v1 → v2`, the number of lines added and removed (`+N −M`), and the agent's change summary | **Open v2**, **Compare** |
 | **Conflict** | **v2 is stale**: someone saved a newer version first, so the edit was not saved. When the agent retries and succeeds, the card adds the comparison. | **Compare v2 → v3** |
 
-A **Published** or **Revision** card whose version has warnings is in a blocked-host state: it lists the warnings, **Open** becomes **Open anyway**, and **Allow host** appears for each host that is not on the allowlist.
+A **Published** or **Revision** card whose version has any warnings (host warnings, or the [writing checks](#warnings)) is shown in a warning state: it lists the warnings, **Open** becomes **Open anyway**, and **Allow host** appears for each host that is not on the allowlist.
 
 **Document not saved** appears when a call fails with a documented error, and **This document is no longer available** appears if the document can no longer be read. The other five tools, such as `doc_search` and `doc_get`, appear as ordinary tool rows with a one-line summary.
 
@@ -167,7 +167,7 @@ The default CDN hosts are `cdn.jsdelivr.net`, `cdnjs.cloudflare.com` and `unpkg.
 
 ### Warnings
 
-When a version is saved, Claudette scans it and returns a list of warnings to the agent. The document is saved anyway, and a warning means something in it will not load. Warnings are raised for:
+When a version is saved, Claudette scans it and returns a list of warnings to the agent. The document is saved anyway. A host warning means something in it will not load. Host warnings are raised for:
 
 - a script, stylesheet, font or image from a host that is not on the allowlist (a **blocked-host warning**);
 - a script, stylesheet, font or image loaded over `http://`, which never loads;
@@ -176,6 +176,36 @@ When a version is saved, Claudette scans it and returns a list of warnings to th
 - an absolute-address `import` inside an inline module script.
 
 A blocked-host warning means the document tried to load from a host that is not on the list, so that part of the page will be missing or unstyled. The card names the host. Choose **Allow host** to add it to the allowlist for every document (a dialog confirms first), then reopen the document. The agent also sees the warning and normally fixes the page.
+
+Claudette's own block kit (`claudette-doc://kit/blocks.js`) is served by the app and never raises a blocked-host warning.
+
+The same scan also checks how the document is written. These warnings do not stop a part of the page from loading; they point at something the agent should fix:
+
+| Warning | Raised for |
+|---|---|
+| `block_schema` | A `cd-*` block whose JSON does not match its schema, or a `cd-` tag that is not a block. The warning names the tag, its line and the failing field. The block shows its error in place. |
+| `raw_colour` | A hex colour in a `<style>` block or `style` attribute, other than in a `--cd-*` theme token. |
+| `stray_style` | Any other colour that does not come from a `--cd-*` token, such as `red` or `rgb(…)`. |
+| `missing_source` | A `cd-metrics`, `cd-chart` or `cd-table` block that does not say where its numbers come from. |
+| `code_unpinned` | A `cd-code` block with no `commit`. The warning names the workspace's current commit, which the block will be pinned to. If the write has no workspace, the warning says so. |
+| `missing_alt` | An `<img>` with no `alt` attribute, or a `cd-compare` or `cd-annotate` block with no `alt`. `alt=""` counts as alt text for a decorative image. |
+
+The theme stylesheet from `doc_guide`, pasted as is, raises none of these warnings.
+
+### Secrets are refused
+
+A write is refused outright when the HTML holds what looks like a secret. Nothing is saved: no version, no file and no search entry. The checks look for:
+
+- AWS access key ids, and AWS secret access keys written next to their label;
+- GitHub tokens, `sk-` API keys (Anthropic, OpenAI and others) and Slack tokens;
+- PEM private key blocks and JWT bearer tokens;
+- secret values from the `.env*` files at the root of the workspace the write came from. Only that folder is read, never its subfolders, and example files such as `.env.example`, `.env.sample`, `.env.template`, `.env.dist` and `.env.defaults` are skipped. A value counts when it is at least 8 characters long and either:
+  - its name looks secret (it contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASS`, `PWD`, `CREDENTIAL`, `AUTH`, `PRIVATE`, `SIGNATURE` or `DSN`), or it is a URL with a password in it; or
+  - it is at least 20 characters long and is not a plain path, a plain URL, a number, `true`/`false` or a single lower-case word.
+
+  So `NODE_ENV=production` never refuses a document that mentions "production". A write that comes from no workspace skips this check.
+
+The error code is `secret_detected`. The error names the kind of secret and its line, never the value itself, and nothing about the match is logged. Restoring an earlier version is never refused.
 
 ## From the command line
 
@@ -199,7 +229,7 @@ claudette doc meta <id> --status in-review --reviewer Sam
 | `--summary` | The change summary for this version. |
 | `--base-version <N>` | With `--id`, save only if `N` is still the current version. Otherwise nothing is saved, the versions written since are listed, and the command exits with an error. |
 
-It prints `published <id> v<n> · claudette-doc://<id>/v<n>` followed by one `warning:` line per warning. Documents published from a terminal record the workspace whose worktree contains the current directory, when there is one.
+It prints `published <id> v<n> · claudette-doc://<id>/v<n>` followed by one `warning:` line per warning. If the HTML holds what looks like a secret, nothing is saved: the command prints the kind of secret and its line, and exits with an error. Documents published from a terminal record the workspace whose worktree contains the current directory, when there is one.
 
 **`doc search [query]`** searches across every repository and workspace and prints one line per document: id, current version, title and tags. `--tag` keeps only documents with every tag given. It works while publishing is switched off.
 

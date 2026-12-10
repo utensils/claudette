@@ -511,3 +511,56 @@ fn an_accept_method_is_refused_for_every_caller() {
     assert_eq!(doc.status, claudette::model::DocumentStatus::Draft);
     assert_eq!(doc.accepted_at, None);
 }
+
+/// A fake `.env` value and a fake GitHub token, built from pieces so no
+/// scanner finds a token in the repository.
+fn fake_env_value() -> String {
+    ["fake-", "env-", "value-", "42"].concat()
+}
+
+fn fake_github_token() -> String {
+    ["gh", "p_", &"Fake0".repeat(8)].concat()
+}
+
+fn assert_no_slice(secret: &str, text: &str) {
+    let chars: Vec<char> = secret.chars().collect();
+    for w in chars.windows(6) {
+        let slice: String = w.iter().collect();
+        assert!(!text.contains(&slice), "output holds {slice:?}");
+    }
+}
+
+#[test]
+fn a_secret_refuses_the_publish_and_saves_nothing() {
+    let f = Fixture::new();
+    let token = fake_github_token();
+    let err = f
+        .publish(json!({ "html": format!("<p>a</p>\n<p>{token}</p>"), "title": "T" }))
+        .unwrap_err();
+    let body = error_body(&err);
+    assert_eq!(body["error"], "secret_detected");
+    assert_eq!(body["secret_kind"], "github_token");
+    assert_eq!(body["line"], 2);
+    assert_no_slice(&token, &err);
+    let all = f.search(json!({})).unwrap();
+    assert_eq!(all["count"], 0, "nothing was saved: {all}");
+}
+
+#[test]
+fn an_env_value_refuses_only_inside_its_workspace() {
+    let f = Fixture::new();
+    let value = fake_env_value();
+    std::fs::write(f.worktree.join(".env"), format!("SECRET={value}\n")).unwrap();
+    let html = format!("<p>{value}</p>");
+    let inside = f
+        .publish(json!({ "html": html, "title": "T", "cwd": f.worktree.join("src").display().to_string() }))
+        .unwrap_err();
+    assert_eq!(error_body(&inside)["error"], "secret_detected");
+    assert_eq!(error_body(&inside)["secret_kind"], "env_value");
+    assert_no_slice(&value, &inside);
+    // From outside any workspace there is no .env to match.
+    let outside = f.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&outside).unwrap();
+    f.publish(json!({ "html": html, "title": "T", "cwd": outside.display().to_string() }))
+        .unwrap();
+}
