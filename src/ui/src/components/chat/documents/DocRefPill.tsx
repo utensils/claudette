@@ -2,12 +2,15 @@ import { useTranslation } from "react-i18next";
 import { Icon } from "../../ui";
 import { revealInvisible, truncateForDisplay, type DocRef } from "./docRefBlock";
 import { isChoiceRef, type ChoiceRef, type MessageRef } from "./composerRefs";
+import { useDocumentRecord } from "./useDocumentRecord";
 import styles from "./DocRefPill.module.css";
 
 /** Characters of the quote shown in a pill; the full quote is the tooltip. */
 const QUOTE_DISPLAY = 80;
 const CAPTION_DISPLAY = 48;
 const TITLE_DISPLAY = 48;
+/** The document title in a choice pill, after the option and caption. */
+const CHOICE_DOC_DISPLAY = 32;
 
 /**
  * One document reference: title, version and, for "Ask about this", the
@@ -71,7 +74,9 @@ export function DocRefPill({
 
 /**
  * One picked option of a choice block: "Choose B · Catch up once from
- * "Missed runs"". Every value is untrusted and rendered only as React text.
+ * "Missed runs"", then, for a block in a document, the document's title and
+ * the version that was shown. Every value is untrusted and rendered only as
+ * React text.
  */
 export function ChoiceRefPill({
   choice,
@@ -85,7 +90,11 @@ export function ChoiceRefPill({
   const { t } = useTranslation("documents");
   const option = `${revealInvisible(choice.optionId)} · ${revealInvisible(choice.optionName)}`;
   const caption = revealInvisible(choice.caption);
-  const full = t("ask.choice_title", { option, caption });
+  const docTitle = useChoiceDocumentTitle(choice.documentId);
+  const full =
+    choice.documentId === null || choice.version === null
+      ? t("ask.choice_title", { option, caption })
+      : t("ask.choice_title_in_document", { option, caption, title: docTitle, version: choice.version });
   const label = (
     <>
       <span className={styles.icon} aria-hidden="true">
@@ -95,6 +104,12 @@ export function ChoiceRefPill({
         {t("ask.choice_prefix")} <bdi className={styles.title}>{truncateForDisplay(option, TITLE_DISPLAY)}</bdi>{" "}
         <bdi>{t("ask.choice_from", { caption: truncateForDisplay(caption, CAPTION_DISPLAY) })}</bdi>
       </span>
+      {choice.version !== null && (
+        <span className={styles.choiceDoc}>
+          <bdi className={styles.choiceDocTitle}>{truncateForDisplay(docTitle, CHOICE_DOC_DISPLAY)}</bdi>
+          <span className={styles.version}>{t("ask.pill_version", { version: choice.version })}</span>
+        </span>
+      )}
     </>
   );
   return (
@@ -119,6 +134,16 @@ export function ChoiceRefPill({
       )}
     </span>
   );
+}
+
+/** The title of the document a choice came from, for display; a short word
+ *  while it loads or when it cannot be read. */
+function useChoiceDocumentTitle(documentId: string | null): string {
+  const { t } = useTranslation("documents");
+  const lookup = useDocumentRecord(documentId);
+  // A record can be absent even when "found" (a mocked or empty reply).
+  const title = lookup.state === "found" ? (lookup.record as { title?: unknown } | null)?.title : undefined;
+  return typeof title === "string" && title.trim() !== "" ? revealInvisible(title) : t("ask.choice_document");
 }
 
 /** A row of pills; renders nothing without references. */

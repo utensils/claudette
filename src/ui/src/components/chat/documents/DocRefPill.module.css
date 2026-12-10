@@ -144,3 +144,22 @@ button.open:hover .title {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The document a choice came from: shrinks before the option does, and keeps
+   its version visible. */
+.choiceDoc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 40%;
+  flex-shrink: 2;
+}
+
+.choiceDocTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}

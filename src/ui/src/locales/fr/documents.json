@@ -241,6 +241,8 @@
     "choice_prefix": "Choisir",
     "choice_from": "dans « {{caption}} »",
     "choice_title": "Choisir {{option}} dans « {{caption}} »",
+    "choice_title_in_document": "Choisir {{option}} dans « {{caption}} », document {{title}}, version {{version}}",
+    "choice_document": "document",
     "pills_label_mixed": "Références de ce message",
     "held_for_command_mixed": "Les documents et les choix ne sont pas envoyés avec les commandes. Ils restent ici pour votre prochain message.",
     "refs_count_mixed_one": "{{count}} référence",

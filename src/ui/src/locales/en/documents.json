@@ -229,6 +229,8 @@
     "choice_prefix": "Choose",
     "choice_from": "from “{{caption}}”",
     "choice_title": "Choose {{option}} from “{{caption}}”",
+    "choice_title_in_document": "Choose {{option}} from “{{caption}}” in {{title}}, version {{version}}",
+    "choice_document": "document",
     "pills_label_mixed": "References in this message",
     "held_for_command_mixed": "Documents and choices aren't sent with commands. They stay here for your next message.",
     "refs_count_mixed_one": "{{count}} reference",
