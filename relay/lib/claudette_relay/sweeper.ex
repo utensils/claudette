@@ -25,6 +25,8 @@ defmodule ClaudetteRelay.Sweeper do
       devices that are no longer active, items whose sender is no longer
       active, and items left with no delivery go too; revocation already
       deletes them, and this catches any left over.
+    * Pages go, with their reports, at their last signed `expires_at`
+      (22.6). Every lookup already treats an expired page as unknown.
   """
   use GenServer
 
@@ -83,7 +85,8 @@ defmodule ClaudetteRelay.Sweeper do
     Map.new([
       {"recent_connects", connects},
       {"push_registrations", ClaudetteRelay.Push.sweep_inactive()},
-      {"mailbox_items", ClaudetteRelay.Mailbox.sweep(now)} | expired
+      {"mailbox_items", ClaudetteRelay.Mailbox.sweep(now)},
+      {"pages", ClaudetteRelay.Pages.sweep(now)} | expired
     ])
   end
 

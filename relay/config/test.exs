@@ -21,6 +21,17 @@ config :claudette_relay, ClaudetteRelayWeb.Endpoint,
   secret_key_base: String.duplicate("test-only-not-a-secret-", 4),
   server: false
 
+# The content host (22.2) is called directly by tests, never served.
+config :claudette_relay, ClaudetteRelayWeb.ContentEndpoint,
+  http: [ip: {127, 0, 0, 1}, port: 4003],
+  server: false
+
+# Pages are off (the feature flag) until a test switches them on; the
+# content host is a separate origin from the test relay_origin below.
+config :claudette_relay, :pages,
+  content_host: "https://pages.example.net",
+  cdn_hosts: ["cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com"]
+
 # Print only warnings and errors during test
 config :logger, level: :warning
 

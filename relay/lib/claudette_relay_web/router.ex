@@ -73,6 +73,19 @@ defmodule ClaudetteRelayWeb.Router do
     get "/sent", MailboxController, :sent
   end
 
+  # Pages (22.5, D88): feature_disabled first, before the Accept and token
+  # checks, so it is the answer whatever the request sends.
+  pipeline :pages do
+    plug ClaudetteRelayWeb.Plugs.Feature, :pages
+  end
+
+  scope "/api/v1", ClaudetteRelayWeb.API do
+    pipe_through [:pages, :api, :bearer]
+
+    get "/pages", PageController, :index
+    post "/pages", PageController, :publish
+  end
+
   scope "/api", ClaudetteRelayWeb.API do
     pipe_through :api
 

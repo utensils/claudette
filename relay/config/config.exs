@@ -28,7 +28,9 @@ config :claudette_relay, :features, %{
   teams: false,
   oidc: false,
   invite_codes: false,
-  mailbox: false
+  mailbox: false,
+  # Phase 3 pages (PROTOCOL.md 22): also needs a valid CONTENT_HOST.
+  pages: false
 }
 
 config :claudette_relay, :limits, %{
@@ -43,7 +45,13 @@ config :claudette_relay, :limits, %{
   mailbox_max_recipients: 256,
   mailbox_max_expiry_seconds: 2_592_000,
   mailbox_account_stored_bytes: 268_435_456,
-  mailbox_pending_per_device: 500
+  mailbox_pending_per_device: 500,
+  # Pages (PROTOCOL.md 22.7). page_max_expiry_seconds may be lowered, never
+  # raised above 30 days.
+  page_max_bytes: 8_388_608,
+  page_max_expiry_seconds: 2_592_000,
+  account_live_pages: 100,
+  account_page_bytes: 268_435_456
 }
 
 # The relay's canonical origin (PROTOCOL.md 2.4), signed into every device
@@ -138,7 +146,13 @@ config :claudette_relay, :rate_limits,
   mailbox_list_device: {60, 60},
   mailbox_fetch_device: {600, 60},
   mailbox_ack_device: {600, 60},
-  mailbox_withdraw_device: {60, 60}
+  mailbox_withdraw_device: {60, 60},
+  # Pages (22): publish, republish and unpublish together per account; the
+  # listing per device; content-host page loads and reports per IP.
+  pages_post_account: {30, 3_600},
+  pages_list_device: {60, 60},
+  content_load_ip: {300, 60},
+  page_report_ip: {10, 3_600}
 
 # Seconds an IP stays blocked after too many failed invite or enrolment codes.
 config :claudette_relay, :failed_code_block_s, 3_600
@@ -168,6 +182,24 @@ config :claudette_relay, :push_max_registrations_per_account, 10
 # Production reads the directory from RELAY_MAILBOX_DIR.
 config :claudette_relay, :mailbox_storage, ClaudetteRelay.Mailbox.DiskStorage
 config :claudette_relay, :mailbox_dir, nil
+
+# Pages (PROTOCOL.md 22). content_host: CONTENT_HOST, a hostname or an
+# origin (ClaudetteRelay.Pages.ContentHost); nil keeps pages off. cdn_hosts:
+# PAGES_CDN_HOSTS, the hosts a page's scripts and styles may load from (the
+# app's default allowlist, D5).
+config :claudette_relay, :pages,
+  content_host: nil,
+  cdn_hosts: ["cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com"]
+
+# The content host (22.2): a second endpoint with no session, no cookies and
+# no request logging (page ids are secrets and travel in its paths).
+config :claudette_relay, ClaudetteRelayWeb.ContentEndpoint,
+  url: [host: "localhost"],
+  adapter: Bandit.PhoenixAdapter,
+  # Content.Router answers its own crashes (a fixed 500 with the 22.2
+  # headers); this is the last resort for a crash before it.
+  render_errors: [formats: [json: ClaudetteRelayWeb.ErrorJSON], layout: false, log: false],
+  debug_errors: false
 
 # Configure the endpoint
 config :claudette_relay, ClaudetteRelayWeb.Endpoint,

@@ -25,6 +25,12 @@
 #                 When this checkout's relay runs with push on, the script
 #                 sets RELAY_E2E_EXPECT_PUSH=1, so the push test fails rather
 #                 than skips if the relay does not offer it.
+#   RELAY_FEATURE_PAGES
+#                 Whether the relay offers pages (default: true). Its content
+#                 host runs as a second origin on another free port and
+#                 another host name, http://localhost:<port>, while the relay
+#                 is http://127.0.0.1:<port> (PROTOCOL.md 22.2). The suite
+#                 gets it as RELAY_E2E_CONTENT_URL.
 #
 # Needs: Postgres on localhost:5432, user and password postgres (as
 # relay/config/dev.exs), mix (Elixir from relay/mise.toml), cargo, curl,
@@ -151,11 +157,16 @@ invite="$(relay_env mix relay.invite.create --uses 50 --expires-in 1h | sed -n '
 #    and the bind, so retry a few times.
 set -m
 url=""
+content_url=""
 for attempt in 1 2 3; do
   port="$(free_port)"
   url="http://127.0.0.1:$port"
-  log "starting relay on $url (attempt $attempt)"
+  # The content host: a second origin, on another port and host name.
+  content_port="$(free_port)"
+  content_url="http://localhost:$content_port"
+  log "starting relay on $url, content host on $content_url (attempt $attempt)"
   relay_env PORT="$port" RELAY_ORIGIN="$url" \
+    CONTENT_PORT="$content_port" CONTENT_HOST="$content_url" RELAY_FEATURE_PAGES="${RELAY_FEATURE_PAGES:-true}" \
     RELAY_FEATURE_PIPE=true RELAY_FEATURE_DIRECT_WSS=true RELAY_FEATURE_INVITE_CODES=true RELAY_FEATURE_TEAMS="${RELAY_FEATURE_TEAMS:-true}" \
     RELAY_FEATURE_PUSH="${RELAY_FEATURE_PUSH:-true}" RELAY_PUSH_ADAPTER=test \
     mix phx.server </dev/null >>"$relay_log" 2>&1 &
@@ -191,6 +202,7 @@ test_log="$work/tests.log"
 set -m
 (
   RELAY_E2E_URL="$url" \
+  RELAY_E2E_CONTENT_URL="$content_url" \
   RELAY_E2E_INVITE="$invite" \
   RELAY_E2E_DATABASE_URL="$pg_url_base/$db" \
   RELAY_E2E_PSQL="$(command -v psql)" \
