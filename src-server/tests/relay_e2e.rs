@@ -1179,7 +1179,16 @@ async fn a_teammate_connects_to_a_scoped_grant() {
     let host = account.relay_host.client();
 
     // Sean's team; the host shares itself; Kim redeems Sean's link.
-    let team = account.desktop.create_team("E2E Platform").await.unwrap();
+    // `RELAY_FEATURE_TEAMS=false make relay-e2e` runs against a relay
+    // without teams: there is nothing to test here then.
+    let team = match account.desktop.create_team("E2E Platform").await {
+        Ok(team) => team,
+        Err(claudette::relay::RelayError::FeatureDisabled(_)) => {
+            eprintln!("teams are off at this relay: skipped");
+            return;
+        }
+        Err(e) => panic!("create_team: {e}"),
+    };
     host.share_device_with_team(team, true).await.unwrap();
     let invite = account
         .desktop

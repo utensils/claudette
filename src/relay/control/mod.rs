@@ -908,7 +908,7 @@ impl RelayControl {
         self.wipe_here(true).await
     }
 
-    /// Stop everything, then delete the key, and the tokens and own pins
+    /// Stop everything, then delete the key, and the tokens and every pin
     /// for every relay this instance used (they share the key); with
     /// `reset_settings`, also the relay settings. The keychain goes first: if it fails, nothing else is
     /// deleted, so a retry finds the same state (keeping the old key would
@@ -950,8 +950,13 @@ impl RelayControl {
             .await
             .map_err(|e| self.fail(RelayUiError::new(code::KEYCHAIN, e.to_string())))?
             .map_err(|e| self.fail(RelayError::from(e)))?;
-            for (origin, account) in db.relay_own_pins().map_err(db_error)? {
-                db.relay_pin_delete(&origin, &account).map_err(db_error)?;
+            // Every pin on those relays goes, teammates' too, with what this
+            // device learned about them (expected fingerprints, refusals,
+            // quarantined teams): a teammate pinned as another account
+            // would otherwise block enrolling into that account later.
+            // `origins` is every relay with a pin, plus the current one.
+            for origin in &origins {
+                db.relay_forget_origin(origin.as_str()).map_err(db_error)?;
             }
             if reset_settings {
                 let db = open_db(&self.db_path)?;

@@ -238,3 +238,133 @@ fn presence_for_a_team_that_is_gone_is_dropped() {
     ts.on_presence(team, "presence_state", &frame);
     assert!(ts.lock().presence.is_empty(), "not joined");
 }
+
+#[test]
+fn a_version_2_link_names_the_inviter_and_team() {
+    let k = b64(&[0xcc; 32]);
+    let a = "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e";
+    let t = "0190f5a6-0000-7000-8000-000000000001";
+    let text = link(&format!("v=2&k={k}&fp={FP}&a={a}&t={t}"));
+    let parsed = InviteLink::parse(&text).unwrap();
+    assert_eq!(parsed.inviter_account_id, Some(Uuid::parse_str(a).unwrap()));
+    assert_eq!(parsed.team_id, Some(Uuid::parse_str(t).unwrap()));
+    assert_eq!(parsed.url().expose(), text);
+    // Version 1 ignores `a` and `t`; version 2 requires both, as ids; an
+    // unknown version is refused.
+    let v1 = InviteLink::parse(&link(&format!("k={k}&fp={FP}&a={a}&t={t}"))).unwrap();
+    assert_eq!((v1.inviter_account_id, v1.team_id), (None, None));
+    for bad in [
+        format!("v=2&k={k}&fp={FP}&t={t}"),
+        format!("v=2&k={k}&fp={FP}&a={a}"),
+        format!("v=2&k={k}&fp={FP}&a=nope&t={t}"),
+        format!("v=3&k={k}&fp={FP}&a={a}&t={t}"),
+    ] {
+        let err = InviteLink::parse(&link(&bad)).unwrap_err();
+        assert!(!err.to_string().contains(&k), "{err}");
+    }
+}
+
+/// #1227 P3: the client refuses an expired invite itself, in both checks,
+/// once `expires_at` plus the clock skew allowance has passed.
+#[test]
+fn an_expired_invite_is_refused_by_the_client() {
+    use sha2::{Digest, Sha256};
+
+    use super::invite::{RedeemReply, Redeemed, check_inviter, check_redeemed_record};
+    use super::wire::Inviter;
+    use crate::relay::device_log::{DeviceKind, DeviceRecord, RecordBody, VerifiedLog};
+    use crate::relay::encoding::CLOCK_SKEW_MS;
+    use crate::relay::error::RelayError;
+    use crate::relay::layouts::{InviteAudience, TeamInviteRecord};
+    use crate::relay::tests::{T0, account, device_a, origin};
+
+    let a = device_a();
+    let p = a.public_identity();
+    let root = DeviceRecord {
+        account_id: account(),
+        seq: 0,
+        prev_hash: [0; 32],
+        created_at: T0,
+        signer: p.ed25519_public,
+        subject: p.ed25519_public,
+        body: RecordBody::Add {
+            x25519_pub: p.x25519_public,
+            binding_sig: p.binding_signature,
+            kind: DeviceKind::Desktop,
+            name: "Sean's Mac".into(),
+        },
+    }
+    .sign(&a);
+    let log = VerifiedLog::verify(account(), &[root]).unwrap();
+    let team = Uuid::parse_str("0190f5a6-0000-7000-8000-000000000001").unwrap();
+    let link = InviteLink::parse(&link(&format!(
+        "k={}&fp={}",
+        b64(&[0xcc; 32]),
+        crate::relay::device_log::fingerprint_digits(&log.account_fingerprint())
+    )))
+    .unwrap();
+    let expires_at = T0 + 1_000;
+    let rec = TeamInviteRecord {
+        relay_origin: origin().as_str().to_string(),
+        invite_id: link.invite_id,
+        team_id: team,
+        inviter_account_id: account(),
+        inviter_device_id: p.ed25519_public,
+        audience: InviteAudience::Link {
+            secret_hash: Sha256::digest([0xcc; 32]).into(),
+        },
+        expires_at,
+    };
+    let record = rec.to_bytes();
+    let reply = RedeemReply {
+        team_id: team,
+        name: "Platform".into(),
+        signature: a.sign(&record),
+        record,
+        inviter: Inviter {
+            account_id: account(),
+            display_name: "Sean".into(),
+        },
+    };
+    let how = Redeemed::Link(&link);
+    let own = Uuid::new_v4();
+    let fp = link.inviter_fingerprint.clone();
+    let last_ok = expires_at + CLOCK_SKEW_MS;
+    for now in [expires_at, last_ok] {
+        check_redeemed_record(&reply, &how, &origin(), own, now).unwrap();
+        check_inviter(&rec, &reply.record, &reply.signature, &log, Some(&fp), now).unwrap();
+    }
+    let expired = RelayError::Mismatch("team invite expired");
+    assert_eq!(
+        check_redeemed_record(&reply, &how, &origin(), own, last_ok + 1).unwrap_err(),
+        expired
+    );
+    assert_eq!(
+        check_inviter(
+            &rec,
+            &reply.record,
+            &reply.signature,
+            &log,
+            Some(&fp),
+            last_ok + 1
+        )
+        .unwrap_err(),
+        expired
+    );
+}
+
+/// A sync pins on first use only if no redeem ran at any point since it
+/// started, even one that already ended.
+#[test]
+fn a_redeem_during_a_sync_withholds_first_use_pins() {
+    let teams = std::sync::Arc::new(TeamsState::new());
+    let token = teams.first_use_token();
+    assert!(teams.may_pin_since(token));
+    let hold = teams.begin_redeem();
+    assert_eq!(teams.first_use_token(), None, "none while a redeem runs");
+    assert!(!teams.may_pin_since(token));
+    drop(hold);
+    assert!(!teams.may_pin_since(token), "a redeem ran meanwhile");
+    let later = teams.first_use_token();
+    assert!(later.is_some() && teams.may_pin_since(later));
+}

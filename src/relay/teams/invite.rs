@@ -19,7 +19,9 @@ use zeroize::Zeroizing;
 
 use crate::device_identity::DeviceIdentity;
 use crate::relay::device_log::{VerifiedLog, check_fingerprint, fingerprint_digits};
-use crate::relay::encoding::{RelayOrigin, b64, b64_decode, b64_decode_fixed, parse_uuid};
+use crate::relay::encoding::{
+    CLOCK_SKEW_MS, RelayOrigin, b64, b64_decode, b64_decode_fixed, parse_uuid,
+};
 use crate::relay::error::RelayError;
 use crate::relay::http::Secret;
 use crate::relay::layouts::{InviteAudience, TeamInviteRecord, verify_device_signature};
@@ -31,15 +33,25 @@ use super::wire::Inviter;
 /// clock skew on top, so this is accepted from any clock it would accept.
 pub const INVITE_TTL_MS: u64 = 7 * 24 * 3600 * 1000;
 
-/// A link invite as the recipient pastes it:
-/// `https://<relay>/i/<invite_id>#k=<secret>&fp=<30 digits>`.
+/// A link invite as the recipient pastes it (§12.3). Version 2:
+/// `https://<relay>/i/<invite_id>#v=2&k=<secret>&fp=<30 digits>&a=<inviter
+/// account id>&t=<team id>`. A version 1 link (no `v`) has only `k` and
+/// `fp`; it still parses, and is redeemed on the stricter path (D71).
 pub struct InviteLink {
     pub origin: RelayOrigin,
     pub invite_id: Uuid,
     secret: Zeroizing<[u8; 32]>,
     /// The inviter's account fingerprint, 30 digits without spaces.
     pub inviter_fingerprint: String,
+    /// The account `fp` belongs to (version 2). Bound before redeeming, so
+    /// the relay cannot point the fingerprint at another account.
+    pub inviter_account_id: Option<Uuid>,
+    /// The team the invite is for (version 2).
+    pub team_id: Option<Uuid>,
 }
+
+/// The link format this client writes.
+pub const INVITE_LINK_VERSION: u32 = 2;
 
 impl fmt::Debug for InviteLink {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -48,6 +60,8 @@ impl fmt::Debug for InviteLink {
             .field("invite_id", &self.invite_id)
             .field("secret", &"<redacted>")
             .field("inviter_fingerprint", &self.inviter_fingerprint)
+            .field("inviter_account_id", &self.inviter_account_id)
+            .field("team_id", &self.team_id)
             .finish()
     }
 }
@@ -74,11 +88,14 @@ impl InviteLink {
             return Err(not_a_link("unexpected query"));
         }
         let fragment = url.fragment().ok_or_else(|| not_a_link("no fragment"))?;
-        let (mut k, mut fp) = (None, None);
+        let (mut v, mut k, mut fp, mut a, mut t) = (None, None, None, None, None);
         for (key, val) in url::form_urlencoded::parse(fragment.as_bytes()) {
             let slot = match key.as_ref() {
+                "v" => &mut v,
                 "k" => &mut k,
                 "fp" => &mut fp,
+                "a" => &mut a,
+                "t" => &mut t,
                 _ => continue,
             };
             if slot.is_some() {
@@ -93,11 +110,23 @@ impl InviteLink {
         if fp.len() != 30 || !fp.bytes().all(|b| b.is_ascii_digit()) {
             return Err(not_a_link("inviter fingerprint"));
         }
+        let uuid = |field: &'static str, val: Option<Zeroizing<String>>| {
+            let val = val.ok_or_else(|| not_a_link(field))?;
+            parse_uuid(field, &val).map_err(|_| not_a_link(field))
+        };
+        let (inviter_account_id, team_id) = match v.as_deref().map(String::as_str) {
+            // Version 1: `a` and `t` are not part of it, so they are not read.
+            None => (None, None),
+            Some("2") => (Some(uuid("inviter account", a)?), Some(uuid("team", t)?)),
+            Some(_) => return Err(not_a_link("unsupported version")),
+        };
         Ok(Self {
             origin,
             invite_id,
             secret,
             inviter_fingerprint: fp.to_string(),
+            inviter_account_id,
+            team_id,
         })
     }
 
@@ -108,13 +137,15 @@ impl InviteLink {
     /// The link text. It holds the secret: show it to the user once.
     pub fn url(&self) -> Secret {
         let k = Zeroizing::new(b64(&self.secret[..]));
-        Secret::new(format!(
-            "{}/i/{}#k={}&fp={}",
-            self.origin.as_str(),
-            self.invite_id,
-            k.as_str(),
-            self.inviter_fingerprint
-        ))
+        let base = format!("{}/i/{}", self.origin.as_str(), self.invite_id);
+        Secret::new(match (self.inviter_account_id, self.team_id) {
+            (Some(a), Some(t)) => format!(
+                "{base}#v={INVITE_LINK_VERSION}&k={}&fp={}&a={a}&t={t}",
+                k.as_str(),
+                self.inviter_fingerprint
+            ),
+            _ => format!("{base}#k={}&fp={}", k.as_str(), self.inviter_fingerprint),
+        })
     }
 }
 
@@ -166,6 +197,8 @@ pub(crate) fn new_invite(
                     invite_id,
                     secret,
                     inviter_fingerprint: fingerprint_digits(account_fingerprint),
+                    inviter_account_id: Some(inviter_account_id),
+                    team_id: Some(team_id),
                 }),
             )
         }
@@ -242,14 +275,35 @@ impl Redeemed<'_> {
 /// The checks on a redeemed invite that need no inviter log: the record
 /// parses exactly, is for this relay, this invite, the team the relay
 /// named and the inviter it named; and either its secret hash is the
-/// SHA-256 of the link's secret, or it targets this account.
+/// SHA-256 of the link's secret, or it targets this account. A version 2
+/// link also names the inviter account and the team, which both the record
+/// and the reply must match. The record must not have expired (`now`, with
+/// the clock skew allowance of §2.5).
 pub(crate) fn check_redeemed_record(
     reply: &RedeemReply,
     how: &Redeemed<'_>,
     origin: &RelayOrigin,
     own_account: Uuid,
+    now: u64,
 ) -> Result<TeamInviteRecord, RelayError> {
     let rec = TeamInviteRecord::parse(&reply.record)?;
+    check_not_expired(&rec, now)?;
+    if let Redeemed::Link(link) = how {
+        if link
+            .inviter_account_id
+            .is_some_and(|a| a != rec.inviter_account_id || a != reply.inviter.account_id)
+        {
+            return Err(RelayError::Mismatch(
+                "team invite inviter is not the link's",
+            ));
+        }
+        if link
+            .team_id
+            .is_some_and(|t| t != rec.team_id || t != reply.team_id)
+        {
+            return Err(RelayError::Mismatch("team invite team is not the link's"));
+        }
+    }
     if rec.relay_origin != origin.as_str() {
         return Err(RelayError::Mismatch("team invite is for another relay"));
     }
@@ -275,6 +329,16 @@ pub(crate) fn check_redeemed_record(
     Ok(rec)
 }
 
+/// An invite is refused once `expires_at` plus the clock skew allowance
+/// (§2.5, as the relay allows it) has passed. The relay enforces this too;
+/// the client does not rely on it.
+fn check_not_expired(rec: &TeamInviteRecord, now: u64) -> Result<(), RelayError> {
+    if rec.expires_at.saturating_add(CLOCK_SKEW_MS) < now {
+        return Err(RelayError::Mismatch("team invite expired"));
+    }
+    Ok(())
+}
+
 /// The checks against the inviter's verified log, in §12.3's order: the
 /// account fingerprint the link carries (a hard failure), then the
 /// record's signature under `inviter_device_id`, which must be active in
@@ -286,7 +350,9 @@ pub(crate) fn check_inviter(
     signature: &[u8; 64],
     inviter_log: &VerifiedLog,
     expected_fingerprint: Option<&str>,
+    now: u64,
 ) -> Result<(), RelayError> {
+    check_not_expired(rec, now)?;
     if inviter_log.account_id() != rec.inviter_account_id {
         return Err(RelayError::Mismatch("team invite inviter log"));
     }

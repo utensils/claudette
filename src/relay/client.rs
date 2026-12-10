@@ -824,9 +824,17 @@ impl RelayClient {
         if Some(contact.account_id) == self.own_account() {
             return Err(RelayError::Mismatch("first contact with the own account"));
         }
+        // What a refused invite or a link's fingerprint decided about this
+        // account (§12.3, D71) holds here too.
+        super::teams::may_pin_first(&self.inner, contact.account_id, contact.log())?;
+        let pin =
+            self.inner
+                .pins
+                .pin_first(contact.log(), false, contact.display_name.as_deref())?;
         self.inner
             .pins
-            .pin_first(contact.log(), false, contact.display_name.as_deref())
+            .set_verified_by(contact.account_id, super::pins::VerifiedBy::Compared)?;
+        Ok(pin)
     }
 
     /// After a pinned account reported `identity_changed`: fetch its full

@@ -383,8 +383,8 @@ fn vector_signatures_verify_strictly_and_a_flipped_bit_fails() {
 /// The `team-invite` vector (§12.3) that the relay pins in
 /// `relay/test/claudette_relay/protocol/team_invite_test.exs` (#1166): a
 /// link invite by device A whose secret is 32 bytes of `0xcc`, 194 bytes.
-/// §19 has no vector of its own yet, so this one keeps the two sides on
-/// the same bytes.
+/// §19 lists the same vector, so the client, the relay and the document
+/// all stay on the same bytes.
 #[test]
 fn vector_team_invite_link_record_and_signature() {
     use sha2::{Digest, Sha256};
@@ -426,6 +426,27 @@ fn vector_team_invite_link_record_and_signature() {
     );
     verify_device_signature(&a.public_identity().ed25519_public, &bytes, &sig).unwrap();
     assert_eq!(TeamInviteRecord::parse(&bytes).unwrap(), record);
+
+    // §19's version 2 link for this invite.
+    let url = "https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004\
+               #v=2&k=zMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMw\
+               &fp=805508403813966578202400048639\
+               &a=0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e\
+               &t=0190f5a6-0000-7000-8000-000000000001";
+    let link = crate::relay::teams::InviteLink::parse(url).unwrap();
+    let fingerprint_digits = crate::relay::device_log::fingerprint_digits;
+    assert_eq!(link.invite_id, record.invite_id);
+    assert_eq!(link.inviter_account_id, Some(record.inviter_account_id));
+    assert_eq!(link.team_id, Some(record.team_id));
+    assert_eq!(
+        link.inviter_fingerprint,
+        fingerprint_digits(&a.public_identity().fingerprint)
+    );
+    assert_eq!(
+        Sha256::digest(link.secret()).as_slice(),
+        secret_hash.as_slice()
+    );
+    assert_eq!(link.url().expose(), url);
 }
 
 /// Parsing is exact, and exactly one of target and secret hash is set.

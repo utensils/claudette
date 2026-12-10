@@ -18,13 +18,25 @@ use crate::remote_access::Role;
 
 /// An invite this device created. `url` is set for a link invite only:
 /// it holds the secret, so the UI shows it once and stores it nowhere.
-#[derive(Debug, Clone, Serialize)]
+/// `Debug` leaves the URL out.
+#[derive(Clone, Serialize)]
 pub struct InviteView {
     pub invite_id: String,
     pub team_id: String,
     pub url: Option<String>,
     /// Unix time in milliseconds.
     pub expires_at_ms: u64,
+}
+
+impl std::fmt::Debug for InviteView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InviteView")
+            .field("invite_id", &self.invite_id)
+            .field("team_id", &self.team_id)
+            .field("url", &self.url.as_ref().map(|_| "<redacted>"))
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish()
+    }
 }
 
 /// Parse a role proposal from the UI (`viewer` ... `owner`). Anything else
@@ -196,5 +208,24 @@ impl RelayControl {
         client
             .contact_fingerprint_matches(account, typed)
             .map_err(|e| self.fail(e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::InviteView;
+
+    #[test]
+    fn an_invite_view_never_prints_its_url() {
+        let v = InviteView {
+            invite_id: "i".into(),
+            team_id: "t".into(),
+            url: Some("https://relay.example/invite/x#k=SECRETSECRET&fp=ab".into()),
+            expires_at_ms: 1,
+        };
+        let shown = format!("{v:?} {v:#?}");
+        assert!(!shown.contains("SECRETSECRET"), "{shown}");
+        assert!(!shown.contains("relay.example"), "{shown}");
+        assert!(shown.contains("<redacted>"), "{shown}");
     }
 }

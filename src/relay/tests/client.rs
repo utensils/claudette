@@ -841,7 +841,25 @@ async fn cross_account_first_contact_then_trust() {
         crate::relay::AccountStatus::FirstContact(_)
     ));
 
+    // A fingerprint an invite link bound to this account holds here too.
+    let digits = crate::relay::device_log::fingerprint_digits;
+    a.client
+        .inner
+        .pins
+        .expect_fingerprint(g, &digits(&device_mallory().public_identity().fingerprint))
+        .unwrap();
+    assert!(a.client.trust_on_first_use(&contact).is_err());
+    assert!(a.client.pin(g).unwrap().is_none());
+    a.client
+        .inner
+        .pins
+        .expect_fingerprint(g, &digits(&contact.account_fingerprint))
+        .unwrap();
     a.client.trust_on_first_use(&contact).unwrap();
+    assert_eq!(
+        a.client.inner.pins.trust(g).unwrap().verified_by.as_deref(),
+        Some("compared")
+    );
     deliver_offer(&phoenix, &c, g);
     let offer = next_offer(&mut a).await;
     let verified = a.client.verify_offer(&offer).await.unwrap();

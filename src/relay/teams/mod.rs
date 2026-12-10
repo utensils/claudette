@@ -59,7 +59,7 @@ use super::device_log::VerifiedLog;
 use super::device_log::{DeviceKind, Pin, TrustError, WireHead, check_fingerprint};
 use super::encoding::{b64, b64_decode_fixed, now_ms, serialize_uuid};
 use super::error::{ErrorCode, RelayError};
-use super::pins::PinCheck;
+use super::pins::{PinCheck, VerifiedBy};
 use super::signaling::{OnlineDevice, PresenceTracker};
 use crate::remote_access::Role;
 
@@ -121,6 +121,9 @@ pub struct ContactView {
     pub status: ContactStatus,
     /// A role this device proposed when it invited this account (#1126).
     pub proposed_role: Option<Role>,
+    /// For a pinned contact, how its pin was confirmed: an invite link's
+    /// fingerprint, an out-of-band comparison, or trust on first use.
+    pub verified_by: Option<VerifiedBy>,
 }
 
 /// A member of a team.
@@ -217,13 +220,20 @@ struct St {
     /// use: the team it joins lists the inviter before the invite's checks
     /// (the link fingerprint above all) have run.
     redeeming: usize,
-    /// Account fingerprints that links named for their inviters. An
-    /// unpinned account listed here is pinned only if its log matches,
-    /// even when it is met through a team rather than the redeem.
-    link_fingerprints: HashMap<Uuid, String>,
-    /// Inviters whose invite failed its checks. Never pinned on first use
-    /// in this process, even if leaving the team failed.
-    refused_inviters: HashMap<Uuid, RelayError>,
+    /// Bumped by every redeem that begins. A sync pins on first use only if
+    /// no redeem ran at any point since it started: one that ended
+    /// meanwhile may have quarantined a team this sync already read.
+    redeems_begun: u64,
+    /// How each pinned teammate was confirmed, from `relay_contact_trust`.
+    /// The link fingerprints and refusals that bind first-use pins are
+    /// persisted there too (D71), not kept here.
+    verified_by: HashMap<Uuid, VerifiedBy>,
+    /// Bumped each time a sync is asked for; `covered` is the highest
+    /// request a finished sync started after (tests wait on it).
+    requested: u64,
+    /// The teams listed before a link redeem whose outcome could not be
+    /// read. The next sync quarantines every team not in it (D71).
+    quarantine_baseline: Option<HashSet<Uuid>>,
 }
 
 /// Holds off first-use pinning while a redeem runs ([`St::redeeming`]).
@@ -242,6 +252,8 @@ impl Drop for RedeemGuard {
 pub struct TeamsState {
     st: Mutex<St>,
     snapshot: watch::Sender<TeamsSnapshot>,
+    /// The highest sync request a finished sync covers ([`St::requested`]).
+    covered: watch::Sender<u64>,
     wake: Notify,
     worker: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -257,6 +269,7 @@ impl TeamsState {
         Self {
             st: Mutex::new(St::default()),
             snapshot: watch::channel(TeamsSnapshot::default()).0,
+            covered: watch::channel(0).0,
             wake: Notify::new(),
             worker: Mutex::new(None),
         }
@@ -276,11 +289,36 @@ impl TeamsState {
 
     /// Ask the worker to re-read `team_list` and re-check teammates.
     pub fn request_sync(&self) {
+        self.lock().requested += 1;
         self.wake.notify_one();
     }
 
+    /// Wait until a sync that started after every request made so far has
+    /// finished (or given up). Used by tests instead of sleeping.
+    #[cfg(test)]
+    pub(crate) async fn synced(&self) {
+        let want = self.lock().requested;
+        let mut rx = self.covered.subscribe();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            rx.wait_for(|c| *c >= want),
+        )
+        .await
+        .expect("timed out waiting for a teams sync")
+        .expect("teams state dropped");
+    }
+
+    /// Publish only when the snapshot changed, so a sync that found
+    /// nothing new wakes no subscriber.
     fn publish(&self, st: &St) {
-        self.snapshot.send_replace(build_snapshot(st));
+        let next = build_snapshot(st);
+        self.snapshot.send_if_modified(|cur| {
+            if *cur == next {
+                return false;
+            }
+            *cur = next;
+            true
+        });
     }
 
     pub(super) fn start_worker(&self, inner: Arc<Inner>, channels: &Arc<ChannelsClient>) {
@@ -492,43 +530,52 @@ impl TeamsState {
     }
 
     pub(super) fn begin_redeem(self: &Arc<Self>) -> RedeemGuard {
-        self.lock().redeeming += 1;
+        let mut st = self.lock();
+        st.redeeming += 1;
+        st.redeems_begun += 1;
+        drop(st);
         RedeemGuard(Arc::clone(self))
     }
 
-    pub(super) fn expect_fingerprint(&self, account_id: Uuid, fingerprint: &str) {
-        self.lock()
-            .link_fingerprints
-            .insert(account_id, fingerprint.to_string());
-    }
-
-    fn refuse_inviter(&self, account_id: Uuid, error: RelayError) {
+    /// Show `account_id` as refused at once (the refusal itself is
+    /// persisted by the caller, through the pin store).
+    fn show_refused(&self, account_id: Uuid, error: RelayError) {
         let mut st = self.lock();
-        st.refused_inviters.insert(account_id, error.clone());
         st.contacts.insert(account_id, Contact::Refused(error));
         st.epoch += 1;
         self.publish(&st);
     }
 
-    fn lift_refusal(&self, account_id: Uuid) {
-        self.lock().refused_inviters.remove(&account_id);
+    /// Quarantine, at the next sync, every team not in `before`. Two
+    /// pending baselines keep their intersection (the stricter).
+    fn quarantine_new_since(&self, before: HashSet<Uuid>) {
+        let mut st = self.lock();
+        st.quarantine_baseline = Some(match st.quarantine_baseline.take() {
+            Some(b) => b.intersection(&before).copied().collect(),
+            None => before,
+        });
+        drop(st);
+        self.request_sync();
     }
 
-    fn redeeming(&self) -> bool {
-        self.lock().redeeming > 0
+    /// A redeem joined `team_id`: a pending baseline must not quarantine it.
+    pub(super) fn joined_by_redeem(&self, team_id: Uuid) {
+        if let Some(b) = self.lock().quarantine_baseline.as_mut() {
+            b.insert(team_id);
+        }
     }
 
-    /// Whether `log` may be pinned on first use for `account_id`: not a
-    /// refused inviter, and the fingerprint a link named, if any.
-    fn may_pin_first(&self, account_id: Uuid, log: &VerifiedLog) -> Result<(), RelayError> {
+    /// A token for [`Self::may_pin_since`], taken before a sync reads
+    /// anything: `None` while a redeem runs.
+    fn first_use_token(&self) -> Option<u64> {
         let st = self.lock();
-        if let Some(e) = st.refused_inviters.get(&account_id) {
-            return Err(e.clone());
-        }
-        if let Some(fp) = st.link_fingerprints.get(&account_id) {
-            check_fingerprint(fp, &log.account_fingerprint())?;
-        }
-        Ok(())
+        (st.redeeming == 0).then_some(st.redeems_begun)
+    }
+
+    /// Whether no redeem has run since `token` was taken.
+    fn may_pin_since(&self, token: Option<u64>) -> bool {
+        let st = self.lock();
+        token.is_some_and(|t| st.redeeming == 0 && st.redeems_begun == t)
     }
 
     fn set_contact(&self, account_id: Uuid, contact: Contact) {
@@ -538,6 +585,12 @@ impl TeamsState {
         self.publish(&st);
         drop(st);
         self.request_sync();
+    }
+
+    fn set_verified_by(&self, account_id: Uuid, how: VerifiedBy) {
+        let mut st = self.lock();
+        st.verified_by.insert(account_id, how);
+        self.publish(&st);
     }
 }
 
@@ -565,7 +618,15 @@ fn proposed_role(
         .min()
 }
 
-fn contact_view(account_id: Uuid, name: &str, c: &Contact, proposed: Option<Role>) -> ContactView {
+fn contact_view(
+    account_id: Uuid,
+    name: &str,
+    c: &Contact,
+    proposed: Option<Role>,
+    verified_by: Option<VerifiedBy>,
+) -> ContactView {
+    let verified_by =
+        matches!(c, Contact::Pinned(_)).then(|| verified_by.unwrap_or(VerifiedBy::FirstUse));
     let (fingerprint, status) = match c {
         Contact::Pinned(pin) => (Some(pin.log().account_fingerprint()), ContactStatus::Pinned),
         Contact::IdentityChanged {
@@ -593,6 +654,7 @@ fn contact_view(account_id: Uuid, name: &str, c: &Contact, proposed: Option<Role
         fingerprint,
         status,
         proposed_role: proposed,
+        verified_by,
     }
 }
 
@@ -682,7 +744,13 @@ fn build_snapshot(st: &St) -> TeamsSnapshot {
         .filter(|(a, _)| Some(**a) != own)
         .filter_map(|(a, name)| {
             let c = st.contacts.get(a)?;
-            Some(contact_view(*a, name, c, st.proposed.get(a).copied()))
+            Some(contact_view(
+                *a,
+                name,
+                c,
+                st.proposed.get(a).copied(),
+                st.verified_by.get(a).copied(),
+            ))
         })
         .collect();
     TeamsSnapshot {
@@ -720,11 +788,17 @@ async fn run_worker(
         let Some(ch) = channels.upgrade() else { return };
         // A sync overtaken by a push is redone at once, a few times at
         // most; after that the next wake-up does it.
+        let started = inner.teams.lock().requested;
         for _ in 0..MAX_STALE_SYNCS {
             if sync(&inner, &ch).await != Synced::Stale {
                 break;
             }
         }
+        inner.teams.covered.send_if_modified(|c| {
+            let moved = started > *c;
+            *c = (*c).max(started);
+            moved
+        });
     }
 }
 
@@ -763,7 +837,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         .push(&inner.device_topic(), "team_list", json!({}))
         .await
         .and_then(|r| TeamList::parse(&r));
-    let list = match reply {
+    let mut list = match reply {
         Ok(l) => l,
         Err(e) => {
             let mut st = teams.lock();
@@ -779,6 +853,57 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         }
     };
     let own_pin = inner.pins.load(own).ok().flatten();
+    let first_use = teams.first_use_token();
+    // Teams a failed link redeem may have joined (§12.3, D71): never
+    // shown, never a source of first-use pins, and left again.
+    // Nothing is quarantined or left while a redeem runs or after one ran
+    // during this sync: it may be joining one of these teams right now
+    // (the guard's drop asks for the next sync).
+    let settled = teams.may_pin_since(first_use);
+    let baseline = teams.lock().quarantine_baseline.clone().filter(|_| settled);
+    if let Some(before) = &baseline {
+        for t in list.teams.iter().filter(|t| !before.contains(&t.team_id)) {
+            if let Err(e) = inner.pins.quarantine(t.team_id) {
+                let mut st = teams.lock();
+                st.error = Some(e.to_string());
+                teams.publish(&st);
+                return Synced::Done;
+            }
+        }
+        let mut st = teams.lock();
+        if st.quarantine_baseline.as_ref() == Some(before) {
+            st.quarantine_baseline = None;
+        }
+    }
+    let quarantined = match inner.pins.quarantined() {
+        Ok(q) => q,
+        Err(e) => {
+            let mut st = teams.lock();
+            st.error = Some(e.to_string());
+            teams.publish(&st);
+            return Synced::Done;
+        }
+    };
+    let mut to_quit = Vec::new();
+    list.teams.retain(|t| {
+        let keep = !quarantined.contains(&t.team_id);
+        if !keep && settled {
+            to_quit.push(t.team_id);
+        }
+        keep
+    });
+    for t in to_quit {
+        if let Err(e) = ch
+            .push(
+                &inner.device_topic(),
+                "team_leave",
+                json!({"team_id": t.to_string()}),
+            )
+            .await
+        {
+            tracing::warn!(target: "claudette::relay", team = %t, error = %e, "could not leave a quarantined team");
+        }
+    }
 
     // Every other account, once, with the relay's hints.
     let mut accounts: Vec<(Uuid, String, Option<WireHead>)> = Vec::new();
@@ -791,8 +916,24 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
     }
     let previous = teams.lock().contacts.clone();
     let mut contacts = HashMap::new();
+    let mut verified_by = HashMap::new();
     for (account, name, head) in accounts {
-        let c = check_contact(inner, ch, account, name, head, previous.get(&account)).await;
+        let c = check_contact(
+            inner,
+            ch,
+            account,
+            name,
+            head,
+            previous.get(&account),
+            first_use,
+        )
+        .await;
+        if matches!(c, Contact::Pinned(_))
+            && let Ok(row) = inner.pins.trust(account)
+            && let Some(how) = row.verified_by.as_deref().and_then(VerifiedBy::parse)
+        {
+            verified_by.insert(account, how);
+        }
         contacts.insert(account, c);
     }
 
@@ -809,6 +950,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         st.error = None;
         st.list = list;
         st.contacts = contacts;
+        st.verified_by = verified_by;
         // A team that dropped off the list may be rejoined if it returns.
         st.closed.retain(|t| listed.contains(t));
         let to_join: Vec<Uuid> = listed
@@ -849,18 +991,58 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
     Synced::Done
 }
 
+/// Whether `log` may be pinned on first use for `account_id`, from what
+/// is persisted about it (§12.3, D71): not an account whose invite was
+/// refused, and the fingerprint an invite link named for it, if any.
+/// Returns how the pin would be confirmed.
+pub(in crate::relay) fn may_pin_first(
+    inner: &Inner,
+    account_id: Uuid,
+    log: &VerifiedLog,
+) -> Result<VerifiedBy, RelayError> {
+    let trust = inner.pins.trust(account_id)?;
+    if trust.refused_reason.is_some() {
+        return Err(RelayError::Mismatch(
+            "a team invite from this account was refused",
+        ));
+    }
+    match trust.expected_fingerprint {
+        Some(fp) => {
+            check_fingerprint(&fp, &log.account_fingerprint())?;
+            Ok(VerifiedBy::Link)
+        }
+        None => Ok(VerifiedBy::FirstUse),
+    }
+}
+
 /// Pin an account met through a team for the first time, from its verified
-/// log (§6.7, D66), unless [`TeamsState::may_pin_first`] objects.
-/// `pin_first` keeps a pin stored meanwhile and checks this log against
-/// it, so a pin for another root is never replaced (`identity_changed`).
+/// log (§6.7, D66), unless [`may_pin_first`] objects. `pin_first` keeps a
+/// pin stored meanwhile and checks this log against it, so a pin for
+/// another root is never replaced (`identity_changed`).
 pub(super) fn pin_teammate(
     inner: &Inner,
     account_id: Uuid,
     log: &VerifiedLog,
     display_name: Option<&str>,
-) -> Result<Pin, RelayError> {
-    inner.teams.may_pin_first(account_id, log)?;
-    inner.pins.pin_first(log, false, display_name)
+) -> Result<(Pin, VerifiedBy), RelayError> {
+    let how = may_pin_first(inner, account_id, log)?;
+    let pin = inner.pins.pin_first(log, false, display_name)?;
+    // A stored confirmation (a comparison, say) is not downgraded.
+    let how = match inner
+        .pins
+        .trust(account_id)?
+        .verified_by
+        .as_deref()
+        .and_then(VerifiedBy::parse)
+    {
+        Some(stored) if how == VerifiedBy::FirstUse => stored,
+        _ => {
+            inner.pins.set_verified_by(account_id, how)?;
+            how
+        }
+    };
+    inner.teams.set_verified_by(account_id, how);
+    Ok((pin, how))
 }
 
 /// Check one teammate's log against its pin. The relay's `head` only
@@ -872,6 +1054,7 @@ async fn check_contact(
     name: String,
     head: Option<WireHead>,
     previous: Option<&Contact>,
+    first_use: Option<u64>,
 ) -> Contact {
     let pin = match inner.pins.load(account) {
         Ok(p) => p,
@@ -893,12 +1076,13 @@ async fn check_contact(
     };
     match checked {
         Ok(PinCheck::Pinned(p)) => Contact::Pinned(p),
-        // A redeem in flight decides about its inviter first.
-        Ok(PinCheck::Unpinned(_)) if inner.teams.redeeming() => {
+        // A redeem that ran during this sync decides about its inviter
+        // (and may quarantine the team) first; the next sync pins.
+        Ok(PinCheck::Unpinned(_)) if !inner.teams.may_pin_since(first_use) => {
             Contact::Unavailable("waiting for a team invite to be checked".into())
         }
         Ok(PinCheck::Unpinned(log)) => match pin_teammate(inner, account, &log, Some(&name)) {
-            Ok(pin) => Contact::Pinned(pin),
+            Ok((pin, _)) => Contact::Pinned(pin),
             Err(e @ RelayError::Db(_)) => Contact::Unavailable(e.to_string()),
             Err(e) => Contact::Refused(e),
         },
