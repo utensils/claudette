@@ -10,6 +10,8 @@ export interface ConnectionBannerProps {
   name: string;
   /** Leave this machine and pair again (auth failures). */
   onPairAgain: () => void;
+  /** When the screen's own data last arrived (Unix ms); the Inbox's time by default. */
+  updatedAt?: number | null;
 }
 
 /**
@@ -17,11 +19,12 @@ export interface ConnectionBannerProps {
  * offline with the time the kept data was last updated, or refused. Renders
  * nothing while connected. A screen shows it above content it keeps.
  */
-export function ConnectionBanner({ connectionId, name, onPairAgain }: ConnectionBannerProps) {
+export function ConnectionBanner({ connectionId, name, onPairAgain, updatedAt: screenUpdatedAt }: ConnectionBannerProps) {
   const { t } = useTranslation("shell");
   const client = useMobileClient();
   const status = useConnectionStatus(connectionId);
-  const updatedAt = useInbox(connectionId).updatedAt;
+  const inboxUpdatedAt = useInbox(connectionId).updatedAt;
+  const updatedAt = screenUpdatedAt === undefined ? inboxUpdatedAt : screenUpdatedAt;
   const now = useNow();
   // A connection the client has not heard of yet is connecting.
   const state = status?.state ?? "connecting";

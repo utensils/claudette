@@ -120,7 +120,7 @@ describe("actions", () => {
     await userEvent.click(inCard("Order history pagination", "Review plan"));
     expect(onReviewPlan).toHaveBeenCalledWith({
       chatSessionId: "chat-2",
-      workspaceId: "ws-1",
+      workspaceId: "ws-4",
       toolUseId: "tool-p",
       title: "Order history pagination",
     });

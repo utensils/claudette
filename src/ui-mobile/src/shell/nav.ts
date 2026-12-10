@@ -2,10 +2,12 @@ import type { ActiveConnection } from "../types";
 
 export type Tab = "inbox" | "workspaces" | "factories" | "usage";
 
-/** A screen pushed over the tabs. D2 adds workspace and changes here. */
+/** A screen pushed over the tabs. */
 export type Pushed =
   | { kind: "chat"; chatSessionId: string; workspaceId: string; title: string | null }
-  | { kind: "plan"; chatSessionId: string; workspaceId: string; toolUseId: string; title: string | null };
+  | { kind: "plan"; chatSessionId: string; workspaceId: string; toolUseId: string; title: string | null }
+  | { kind: "changes"; workspaceId: string; name: string; branch: string; worktreePath: string | null; base: string | null; archived: boolean }
+  | { kind: "newtask" };
 
 export type Route =
   | { kind: "pair" }
