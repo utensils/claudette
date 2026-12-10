@@ -468,7 +468,12 @@ fn accept_is_not_reachable_over_ipc_or_remote() {
             !src.contains("documents_accept"),
             "{name} names documents_accept"
         );
-        assert!(!src.contains(".accept(&"), "{name} calls an accept");
+        // A socket's `.accept()` takes no argument; the store's takes an id.
+        assert_eq!(
+            src.matches(".accept(").count(),
+            src.matches(".accept()").count(),
+            "{name} calls an accept with an argument"
+        );
     }
     assert!(
         crate::ipc::METHODS.iter().all(|m| !m.contains("accept")),

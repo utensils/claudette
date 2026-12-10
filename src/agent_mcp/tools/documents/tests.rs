@@ -996,8 +996,8 @@ async fn metadata_and_status_reach_every_read() {
 #[test]
 fn no_document_tool_reaches_accept() {
     assert!(NAMES.iter().all(|n| !n.contains("accept")));
-    let sink = include_str!("../../documents.rs");
-    assert!(!sink.contains(".accept("));
-    let tools = include_str!("mod.rs");
-    assert!(!tools.contains(".accept("));
+    for src in [include_str!("../../documents.rs"), include_str!("mod.rs")] {
+        assert!(!src.contains(".accept("));
+        assert!(!src.contains("documents_accept"));
+    }
 }
