@@ -22,6 +22,14 @@ The **Status** card shows the relay's version and which features it offers. Sign
 
 The first time you open the Relay settings with the relay on, Claudette creates this device's key in the OS keychain (your system may ask for permission). At later launches the keychain is used only if this device is already in an account.
 
+### One identity per relay
+
+This device has a separate key for each relay it uses, so two relays can't tell that they're talking to the same device. If you change the **Relay URL**, Claudette uses the key, account, people and settings it has for that relay; a relay it hasn't used before gets a new key and starts signed out. Changing back to a relay you used earlier picks up where you left off, with no need to sign in or add the device again. Claudette connects to one relay at a time.
+
+**Direct connections** and **Ask me before anyone joins this machine** (under People) are saved per relay too. A relay you haven't used before starts with their defaults.
+
+A device that was already in an account before Claudette kept a key per relay keeps using its existing key with that relay, so nothing has to be added again. Any other relay gets a key of its own.
+
 ## Sign in
 
 The first device you sign in creates your account and becomes its first device.
@@ -86,8 +94,8 @@ The counters stay on this computer. Nothing is sent to the relay or anywhere els
 
 **Remove relay from this device** works offline and needs no relay. It's shown whenever this device holds account data from a relay, even with the relay turned off. It asks first, then:
 - stops the relay here;
-- deletes this device's relay key, its tokens and its copy of the account's device list, for every relay this device used (they share the key);
-- turns the relay off and clears the relay URL and Direct connections.
+- deletes this device's key for the configured relay, its tokens and its copy of the account's device list (each relay has its own key, so accounts on other relays stay; with no relay URL saved, it does this for every relay);
+- turns the relay off and clears the relay URL and that relay's settings.
 
 It leaves the [connection counters](#connection-counters): they hold no relay account data, and they age out after 90 days.
 

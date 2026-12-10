@@ -87,3 +87,18 @@ pub(crate) fn make_chat_msg(
         author: None,
     }
 }
+
+/// An in-memory database migrated up to, not including, migration `id`:
+/// the schema a release before that migration had.
+pub(crate) fn migrated_before(id: &str) -> Database {
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    Database::configure_connection(&mut conn, true).unwrap();
+    let db = Database { conn };
+    let migrations = crate::migrations::MIGRATIONS;
+    let pos = migrations
+        .iter()
+        .position(|m| m.id == id)
+        .unwrap_or_else(|| panic!("{id} registered"));
+    db.migrate_with(&migrations[..pos]).unwrap();
+    db
+}

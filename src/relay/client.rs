@@ -133,8 +133,11 @@ impl RelaySettings {
 pub struct RelayDeps {
     pub http: Arc<dyn HttpBackend>,
     pub store: Arc<dyn SecretStore>,
-    /// Keychain account of the device identity (see
-    /// [`crate::device_identity::keychain_account`]).
+    /// The instance's base keychain account (see
+    /// [`crate::device_identity::keychain_account`]). The relay tokens are
+    /// filed under an account derived from it ([`token_account`]), and so
+    /// is the device key of each relay origin
+    /// ([`super::identities::identity_account`]): one key per relay.
     pub identity_account: String,
     pub db_path: PathBuf,
     pub app_version: String,
@@ -301,8 +304,9 @@ impl RelayClient {
         Self::start(settings, deps()?).await.map(Some)
     }
 
-    /// Discovery, then the device identity (created on first use), stored
-    /// tokens and the own pin. Does not open the control socket; see
+    /// Discovery, then this relay's device identity (created on first use;
+    /// one per relay origin, see [`super::identities`]), stored tokens and
+    /// the own pin. Does not open the control socket; see
     /// [`RelayClient::connect`].
     ///
     /// An unreachable relay does not fail the start: the client starts
@@ -326,7 +330,9 @@ impl RelayClient {
             |d| d.version,
         );
         let store = Arc::clone(&deps.store);
-        let account = deps.identity_account.clone();
+        // This relay's own key (#1176): database only, then the keychain.
+        let account =
+            super::identities::identity_account_at(&deps.db_path, &deps.identity_account, &origin)?;
         let identity = tokio::task::spawn_blocking(move || {
             DeviceIdentity::load_or_create_in(store.as_ref(), &account)
         })

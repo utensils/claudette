@@ -14,6 +14,7 @@
 
 mod contacts;
 mod error;
+mod origin;
 mod requests;
 mod status;
 mod teams;
@@ -41,7 +42,6 @@ use super::device_log::{DeviceKind, Pin, RevokeReason};
 use super::encoding::{RelayOrigin, b64_decode_fixed};
 use super::enrol::{EnrolQr, UserConfirmed};
 use super::signaling::RelayEvent;
-use super::tokens::token_account;
 use super::{
     ApprovedEnrolment, EnrolmentStatus, EnrolmentWaiter, OwnDevice, RelayClient, RelayDeps,
     RelayError, RelaySettings, SETTING_DIRECT, SETTING_ENABLED, SETTING_URL, TicketInput,
@@ -167,7 +167,7 @@ impl RelayControl {
         let url = get(SETTING_URL)?.unwrap_or_default();
         // Parsed exactly as the host and guest paths do (#1150).
         let direct = direct_connections_enabled(&db);
-        let local_account = !db.relay_own_pins().map_err(db_error)?.is_empty();
+        let local_account = origin::has_local_account(&db, &url)?;
         Ok(Arc::new(Self {
             db_path,
             device_name,
@@ -211,9 +211,11 @@ impl RelayControl {
 
     fn publish(&self) {
         // Database only; a failed read keeps the last value.
-        if let Ok(own) = open_db(&self.db_path).and_then(|db| db.relay_own_pins().map_err(db_error))
+        let url = self.lock().url.clone();
+        if let Ok(local) = open_db(&self.db_path)
+            .and_then(|db| origin::has_local_account(&db, &url).map_err(RelayUiError::from))
         {
-            self.lock().local_account = !own.is_empty();
+            self.lock().local_account = local;
         }
         let status = self.status();
         self.hooks.status_changed(&status);
@@ -434,14 +436,19 @@ impl RelayControl {
         };
         let changed = {
             let _guard = self.lifecycle.lock().await;
-            let same = self.lock().url == canonical;
-            if same {
+            let old = self.lock().url.clone();
+            if old == canonical {
                 false
             } else {
-                self.write_setting(SETTING_URL, &canonical)?;
+                // Stop the old relay's client and host before its settings
+                // are parked: the per-relay settings move with the URL
+                // (#1176).
                 self.teardown().await;
+                let db = open_db(&self.db_path)?;
+                origin::switch_url(&db, &old, &canonical)?;
                 let mut st = self.lock();
                 st.url = canonical.clone();
+                st.direct = direct_connections_enabled(&db);
                 st.error = None;
                 true
             }
@@ -910,44 +917,27 @@ impl RelayControl {
         self.wipe_here(true).await
     }
 
-    /// Stop everything, then delete the key, and the tokens and every pin
-    /// for every relay this instance used (they share the key); with
-    /// `reset_settings`, also the relay settings. The keychain goes first: if it fails, nothing else is
+    /// Stop everything, then delete the configured relay's device key and
+    /// tokens and every pin on it (each relay has its own key, #1176; with
+    /// no relay URL saved, every relay's); with `reset_settings`, also the
+    /// relay settings. The keychain goes first: if it fails, nothing else is
     /// deleted, so a retry finds the same state (keeping the old key would
     /// leave a device that can never enrol again).
     async fn wipe_here(self: &Arc<Self>, reset_settings: bool) -> Result<(), RelayUiError> {
         let restart = {
             let _guard = self.lifecycle.lock().await;
             self.teardown().await;
-            // The key is one per instance and shared by every relay this
-            // instance used, so every origin's tokens and own pins go.
             let db = open_db(&self.db_path)?;
-            let mut origins: Vec<RelayOrigin> = db
-                .relay_pin_origins()
-                .map_err(db_error)?
-                .iter()
-                .filter_map(|o| RelayOrigin::parse(o).ok())
-                .collect();
-            if let Ok(current) = RelayOrigin::parse(&self.lock().url)
-                && !origins.contains(&current)
-            {
-                origins.push(current);
-            }
             let deps = (self.deps)().map_err(|e| self.fail(e))?;
+            let url = self.lock().url.clone();
+            let departure = origin::departure(&db, &deps.identity_account, &url)?;
             let store = Arc::clone(&deps.store);
-            let identity = deps.identity_account.clone();
-            let tokens: Vec<String> = origins
-                .iter()
-                .map(|o| token_account(&identity, o))
-                .collect();
+            let items = departure.keychain_items.clone();
             tokio::task::spawn_blocking(move || {
-                for t in &tokens {
-                    store.delete(t)?;
-                }
                 // Deleting an identity item is otherwise never done: the
                 // client using it was just stopped, and the next start
                 // creates a new key.
-                store.delete(&identity)
+                items.iter().try_for_each(|item| store.delete(item))
             })
             .await
             .map_err(|e| self.fail(RelayUiError::new(code::KEYCHAIN, e.to_string())))?
@@ -956,13 +946,12 @@ impl RelayControl {
             // device learned about them (expected fingerprints, refusals,
             // quarantined teams): a teammate pinned as another account
             // would otherwise block enrolling into that account later.
-            // `origins` is every relay with a pin, plus the current one.
-            for origin in &origins {
-                db.relay_forget_origin(origin.as_str()).map_err(db_error)?;
-            }
+            origin::forget(&db, &departure, reset_settings)?;
             if reset_settings {
-                let db = open_db(&self.db_path)?;
-                for key in [SETTING_URL, SETTING_ENABLED, SETTING_DIRECT] {
+                let keys = [SETTING_URL, SETTING_ENABLED]
+                    .into_iter()
+                    .chain(origin::PER_RELAY_SETTINGS.iter().copied());
+                for key in keys {
                     db.delete_app_setting(key).map_err(db_error)?;
                 }
                 let mut st = self.lock();

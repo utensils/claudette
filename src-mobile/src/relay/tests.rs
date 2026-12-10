@@ -716,11 +716,12 @@ async fn a_missing_key_reports_removed_and_reset_recovers() {
     // device-only key is not (the store is empty).
     let (relay, _, store) = scripted();
     let old_account = install_account(&install_id(&path).unwrap());
+    let old_key = relay_key_account(&path);
 
     let e = relay.devices(&path).await.unwrap_err();
     assert_eq!(e, KEY_MISSING);
     assert!(
-        store.get(&old_account).unwrap().is_none(),
+        store.get(&old_key).unwrap().is_none() && store.get(&old_account).unwrap().is_none(),
         "the missing key must not be silently replaced"
     );
     let s = relay.status(&path).unwrap();
@@ -742,8 +743,7 @@ async fn a_key_the_account_does_not_list_reports_removed() {
     let (relay, _, store) = scripted();
     // A key is present, but the pinned own log never listed it (as after a
     // revoke that this phone learned about).
-    let account = install_account(&install_id(&path).unwrap());
-    DeviceIdentity::load_or_create_in(store.as_ref(), &account).unwrap();
+    DeviceIdentity::load_or_create_in(store.as_ref(), &relay_key_account(&path)).unwrap();
 
     assert_eq!(relay.devices(&path).await.unwrap_err(), NOT_IN_ACCOUNT);
     assert_eq!(
@@ -759,9 +759,13 @@ async fn reset_deletes_the_old_key_and_tokens() {
     enrolled(&path);
     let (relay, _, store) = scripted();
     let account = install_account(&install_id(&path).unwrap());
+    let key = relay_key_account(&path);
+    assert_ne!(key, account, "the relay's own key, not the install's base");
     let tokens =
         claudette::relay::tokens::token_account(&account, &RelayOrigin::parse(ORIGIN).unwrap());
-    store.set(&account, b"key").unwrap();
+    store.set(&key, b"key").unwrap();
+    // A key from before per-relay keys (#1176) goes too.
+    store.set(&account, b"old key").unwrap();
     store.set(&tokens, b"tokens").unwrap();
     // Items reset must not touch: a desktop instance's identity on the same
     // keychain (desktop fallback) and another install's key and tokens.
@@ -775,6 +779,7 @@ async fn reset_deletes_the_old_key_and_tokens() {
 
     relay.reset(&path).await.unwrap();
 
+    assert!(store.get(&key).unwrap().is_none());
     assert!(store.get(&account).unwrap().is_none());
     assert!(store.get(&tokens).unwrap().is_none());
     for item in [&desktop, &other, &other_tokens] {
@@ -826,9 +831,7 @@ fn only_a_refusing_relay_marks_the_enrolment_removed() {
 /// Enrol this install for real: its own key is the root of a pinned own
 /// log, so the client starts and opens its socket.
 fn enrolled_with_key(path: &Path, store: &MemoryStore) {
-    let identity =
-        DeviceIdentity::load_or_create_in(store, &install_account(&install_id(path).unwrap()))
-            .unwrap();
+    let identity = DeviceIdentity::load_or_create_in(store, &relay_key_account(path)).unwrap();
     let account = Uuid::new_v4();
     let entry = root_entry(&identity, account, DeviceKind::Mobile, "Phone", 1).unwrap();
     let log = VerifiedLog::verify(account, &[entry]).unwrap();
@@ -894,4 +897,15 @@ async fn a_revoked_phone_is_reported_at_once() {
     relay.turn_off(&path).await.unwrap();
     relay.turn_on(&path).unwrap();
     assert!(relay.status(&path).unwrap().removed.is_none());
+}
+
+/// The keychain account of this install's key for the test relay: its own
+/// per-relay account (#1176), since the install was never enrolled before.
+fn relay_key_account(path: &Path) -> String {
+    claudette::relay::identities::identity_account_at(
+        path,
+        &install_account(&install_id(path).unwrap()),
+        &RelayOrigin::parse(ORIGIN).unwrap(),
+    )
+    .unwrap()
 }

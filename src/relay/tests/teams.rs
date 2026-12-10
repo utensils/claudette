@@ -24,14 +24,26 @@ pub(super) fn enable_teams(phoenix: &FakePhoenix) {
     phoenix.relay.lock().discovery["features"]["teams"] = json!(true);
 }
 
-/// A keychain holding `identity`'s seeds, so tests can sign as it.
-fn store_for(seed: [u8; 32], x25519: [u8; 32], instance: &str) -> MemoryStore {
+/// A keychain holding `identity`'s seeds as `instance`'s key for `origin`,
+/// so tests can sign as it.
+fn store_for(
+    seed: [u8; 32],
+    x25519: [u8; 32],
+    instance: &str,
+    origin: &crate::relay::encoding::RelayOrigin,
+) -> MemoryStore {
     let store = MemoryStore::new();
     let mut item = vec![1u8];
     item.extend_from_slice(&seed);
     item.extend_from_slice(&x25519);
     store
-        .set(&format!("relay-device-identity:{instance}"), &item)
+        .set(
+            &crate::relay::identities::origin_account(
+                &format!("relay-device-identity:{instance}"),
+                origin,
+            ),
+            &item,
+        )
         .unwrap();
     store
 }
@@ -63,7 +75,12 @@ async fn member(
 
 /// Sean on test device A.
 pub(super) async fn sean(phoenix: &FakePhoenix) -> (Device, Uuid) {
-    let store = store_for(seq(0x00), seq(0x20), "aaaaaaaaaaaaaaaa");
+    let store = store_for(
+        seq(0x00),
+        seq(0x20),
+        "aaaaaaaaaaaaaaaa",
+        &phoenix.relay.origin,
+    );
     let (d, a) = member(phoenix, "aaaaaaaaaaaaaaaa", store, "KQMX2345", "Sean").await;
     assert_eq!(
         d.client.device_id(),
@@ -74,7 +91,12 @@ pub(super) async fn sean(phoenix: &FakePhoenix) -> (Device, Uuid) {
 
 /// Kim on test device B.
 pub(super) async fn kim(phoenix: &FakePhoenix) -> (Device, Uuid) {
-    let store = store_for(seq(0x40), seq(0x60), "bbbbbbbbbbbbbbbb");
+    let store = store_for(
+        seq(0x40),
+        seq(0x60),
+        "bbbbbbbbbbbbbbbb",
+        &phoenix.relay.origin,
+    );
     let (d, a) = member(phoenix, "bbbbbbbbbbbbbbbb", store, "KQMX2346", "Kim").await;
     assert_eq!(
         d.client.device_id(),
@@ -491,7 +513,12 @@ async fn restart_kim(phoenix: &FakePhoenix, b: Device) -> Device {
     let client = crate::relay::RelayClient::start_if_enabled(&path, move || {
         Ok(crate::relay::client::RelayDeps {
             http: std::sync::Arc::new(relay),
-            store: std::sync::Arc::new(store_for(seq(0x40), seq(0x60), "bbbbbbbbbbbbbbbb")),
+            store: std::sync::Arc::new(store_for(
+                seq(0x40),
+                seq(0x60),
+                "bbbbbbbbbbbbbbbb",
+                &phoenix.relay.origin,
+            )),
             identity_account: "relay-device-identity:bbbbbbbbbbbbbbbb".into(),
             db_path,
             app_version: "0.31.0-test".into(),

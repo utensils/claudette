@@ -20,10 +20,11 @@ use crate::relay::control::{
 use crate::relay::device_log::{RevokeReason, VerifiedLog};
 use crate::relay::encoding::{b64, b64_decode_fixed};
 use crate::relay::enrol::UserConfirmed;
+use crate::relay::identities::origin_account;
 use crate::relay::tokens::token_account;
 
 #[derive(Default)]
-struct Hooks {
+pub(super) struct Hooks {
     started: Mutex<u32>,
     stopped: Mutex<u32>,
     last: Mutex<Option<RelayStatus>>,
@@ -53,7 +54,7 @@ fn db_with(dir: &Path, enabled: Option<&str>, url: &str) -> PathBuf {
     path
 }
 
-fn channels() -> ChannelsConfig {
+pub(super) fn channels() -> ChannelsConfig {
     ChannelsConfig {
         heartbeat: Duration::from_secs(2),
         reply_timeout: Duration::from_secs(3),
@@ -472,7 +473,9 @@ async fn only_the_verified_pin_says_revoked() {
 /// tokens and closes its socket, so B cannot read the log that shows it.
 /// B keeps its pin, Sign out fails and forgets nothing, and "Remove relay
 /// from this device" works locally: not enrolled afterwards, relay
-/// settings reset, and the next start makes a new key.
+/// settings reset, and the next start makes a new key. Only this relay's
+/// key, tokens and pins go: each relay has its own key (#1176), so another
+/// relay's enrolment here is left alone.
 #[tokio::test]
 async fn a_refused_device_removes_the_relay_locally() {
     let phoenix = FakePhoenix::start().await;
@@ -480,18 +483,20 @@ async fn a_refused_device_removes_the_relay_locally() {
     let b = join(&phoenix, &a, "7777777777777777", "Laptop").await;
     let before = b.control.status();
     let b_id = device_bytes(&before);
-    let old_key = b.store.get(&b.identity_account).unwrap().unwrap().to_vec();
-
-    // The key is shared by every relay this instance used: give B an own
-    // pin and tokens on a second relay too. Another instance's key and
-    // tokens in the same keychain must stay; another account's pin goes
-    // with this relay's data (#1227 P2-B).
     let origin = phoenix.relay.origin.clone();
+    let key_here = origin_account(&b.identity_account, &origin);
+    let old_key = b.store.get(&key_here).unwrap().unwrap().to_vec();
+
+    // B is enrolled with a second relay too, with that relay's own key and
+    // tokens: they stay (#1176). Another instance's key and tokens in the
+    // same keychain must stay; another account's pin on this relay goes
+    // with this relay's data (#1227 P2-B).
     let second =
         crate::relay::encoding::RelayOrigin::parse("https://second-relay.example.com").unwrap();
     let other_instance = "relay-device-identity:another-data-dir";
     let tokens_here = token_account(&b.identity_account, &origin);
     let tokens_second = token_account(&b.identity_account, &second);
+    let key_second = origin_account(&b.identity_account, &second);
     let tokens_other = token_account(other_instance, &origin);
     // A real pin of another account: a third device signs in on its own.
     let other = root(&phoenix, "8888888888888888").await;
@@ -530,6 +535,7 @@ async fn a_refused_device_removes_the_relay_locally() {
         "B holds tokens"
     );
     b.store.set(&tokens_second, b"second-relay-tokens").unwrap();
+    b.store.set(&key_second, b"second-relay-key").unwrap();
     b.store.set(other_instance, b"another-key").unwrap();
     b.store.set(&tokens_other, b"another-tokens").unwrap();
 
@@ -588,15 +594,20 @@ async fn a_refused_device_removes_the_relay_locally() {
     assert_ne!(s.phase, RelayPhase::Enrolled);
     assert!(!s.enabled);
     assert!(
-        b.store.get(&b.identity_account).unwrap().is_none(),
+        b.store.get(&key_here).unwrap().is_none(),
         "the old key is deleted"
     );
     let db = Database::open(&b.db_path).unwrap();
     assert_eq!(db.get_app_setting(SETTING_URL).unwrap(), None);
     assert_eq!(db.get_app_setting(SETTING_ENABLED).unwrap(), None);
-    assert!(
-        db.relay_own_pins().unwrap().is_empty(),
-        "own pins on every relay are gone"
+    assert_eq!(
+        db.relay_own_pins()
+            .unwrap()
+            .into_iter()
+            .map(|(o, _)| o)
+            .collect::<Vec<_>>(),
+        vec![second.as_str().to_string()],
+        "this relay's own pin is gone; the second relay's stays"
     );
     // Other accounts' pins go too (#1227 P2-B): one left behind would be
     // read as a teammate's when this device later enrols into that account.
@@ -620,9 +631,15 @@ async fn a_refused_device_removes_the_relay_locally() {
         b.store.get(&tokens_here).unwrap().is_none(),
         "tokens deleted"
     );
-    assert!(
-        b.store.get(&tokens_second).unwrap().is_none(),
-        "on every relay"
+    assert_eq!(
+        b.store.get(&tokens_second).unwrap().unwrap().to_vec(),
+        b"second-relay-tokens".to_vec(),
+        "the second relay's tokens stay"
+    );
+    assert_eq!(
+        b.store.get(&key_second).unwrap().unwrap().to_vec(),
+        b"second-relay-key".to_vec(),
+        "and its key"
     );
     assert_eq!(
         b.store.get(other_instance).unwrap().unwrap().to_vec(),
@@ -633,7 +650,11 @@ async fn a_refused_device_removes_the_relay_locally() {
         b.store.get(&tokens_other).unwrap().is_some(),
         "and its tokens"
     );
-    assert!(!s.local_account);
+    // No relay URL is saved now, so any relay's enrolment counts.
+    assert!(
+        s.local_account,
+        "the second relay's enrolment is still here"
+    );
 
     // Enabling the relay again starts a client with a new key.
     b.control
@@ -644,10 +665,7 @@ async fn a_refused_device_removes_the_relay_locally() {
     let s = wait_for(&b.control, "B restarted", |s| s.device_id.is_some()).await;
     assert_eq!(s.phase, RelayPhase::SignedOut);
     assert_ne!(s.device_id, before.device_id, "a new key");
-    assert_ne!(
-        b.store.get(&b.identity_account).unwrap().unwrap().to_vec(),
-        old_key
-    );
+    assert_ne!(b.store.get(&key_here).unwrap().unwrap().to_vec(), old_key);
     a.control.shutdown().await;
     b.control.shutdown().await;
 }
