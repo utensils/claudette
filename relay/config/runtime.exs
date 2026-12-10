@@ -96,6 +96,114 @@ if config_env() != :test do
 
   config :claudette_relay, :trusted_proxies, trusted_proxies
 
+  # Push wake (PROTOCOL.md 13). Credentials come only from the environment,
+  # as a file path (*_FILE) or base64 (*_BASE64), never from the repo. No
+  # credentials: push is reported off. Error messages never include a value.
+  read_secret = fn name ->
+    file = System.get_env(name <> "_FILE")
+    b64 = System.get_env(name <> "_BASE64")
+
+    cond do
+      file && b64 ->
+        raise "set only one of #{name}_FILE and #{name}_BASE64"
+
+      file ->
+        case File.read(file) do
+          {:ok, contents} ->
+            contents
+
+          {:error, reason} ->
+            raise "#{name}_FILE could not be read: #{:file.format_error(reason)}"
+        end
+
+      b64 ->
+        case Base.decode64(String.trim(b64)) do
+          {:ok, contents} -> contents
+          :error -> raise "#{name}_BASE64 is not valid base64"
+        end
+
+      true ->
+        nil
+    end
+  end
+
+  require_all = fn group, values ->
+    missing = for {name, nil} <- values, do: name
+
+    cond do
+      missing == [] -> :all
+      length(missing) == length(values) -> :none
+      true -> raise "#{group} is partly configured; also set #{Enum.join(missing, ", ")}"
+    end
+  end
+
+  apns_key = read_secret.("RELAY_APNS_KEY")
+
+  apns_values = [
+    {"RELAY_APNS_KEY_FILE or RELAY_APNS_KEY_BASE64", apns_key},
+    {"RELAY_APNS_KEY_ID", System.get_env("RELAY_APNS_KEY_ID")},
+    {"RELAY_APNS_TEAM_ID", System.get_env("RELAY_APNS_TEAM_ID")},
+    {"RELAY_APNS_TOPIC", System.get_env("RELAY_APNS_TOPIC")}
+  ]
+
+  apns =
+    case require_all.("APNs", apns_values) do
+      :none ->
+        nil
+
+      :all ->
+        if :public_key.pem_decode(apns_key) == [],
+          do: raise("the APNs key is not a PEM private key (the .p8 file from Apple)")
+
+        %{
+          key: apns_key,
+          key_identifier: System.get_env("RELAY_APNS_KEY_ID"),
+          team_id: System.get_env("RELAY_APNS_TEAM_ID"),
+          topic: System.get_env("RELAY_APNS_TOPIC")
+        }
+    end
+
+  fcm =
+    case read_secret.("RELAY_FCM_SERVICE_ACCOUNT") do
+      nil ->
+        nil
+
+      json ->
+        service_account =
+          case Jason.decode(json) do
+            {:ok, %{"private_key" => _, "client_email" => _} = sa} -> sa
+            _ -> raise "the FCM service account is not a service account JSON key"
+          end
+
+        project_id =
+          System.get_env("RELAY_FCM_PROJECT_ID") || service_account["project_id"] ||
+            raise "set RELAY_FCM_PROJECT_ID (the service account names no project)"
+
+        %{service_account: service_account, project_id: project_id}
+    end
+
+  push =
+    case System.get_env("RELAY_PUSH_ADAPTER", "pigeon") do
+      "pigeon" ->
+        if apns || fcm, do: %{adapter: :pigeon, apns: apns, fcm: fcm}
+
+      "test" ->
+        if config_env() == :prod,
+          do: raise("RELAY_PUSH_ADAPTER=test is for development and CI only")
+
+        # Sends nothing; records each wake in memory (ClaudetteRelay.Push.TestSender).
+        %{
+          adapter: :test,
+          apns: %{topic: System.get_env("RELAY_APNS_TOPIC", "dev.claudette.mobile")},
+          fcm: %{project_id: "test"}
+        }
+
+      other ->
+        raise "RELAY_PUSH_ADAPTER must be pigeon or test, got: #{inspect(other)}"
+    end
+
+  config :claudette_relay, :push, push
+
   oidc_issuer = System.get_env("RELAY_OIDC_ISSUER")
 
   if features.oidc and is_nil(oidc_issuer) do

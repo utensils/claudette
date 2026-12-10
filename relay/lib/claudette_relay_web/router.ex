@@ -63,6 +63,16 @@ defmodule ClaudetteRelayWeb.Router do
     get "/v1", PipeController, :upgrade
   end
 
+  # Development only (never compiled into a release): what the push test
+  # sender recorded, for the end-to-end harness (scripts/relay-e2e.sh).
+  if Application.compile_env(:claudette_relay, :dev_routes) do
+    scope "/dev", ClaudetteRelayWeb do
+      pipe_through :api
+
+      get "/push/deliveries", DevPushController, :index
+    end
+  end
+
   # Browser pages: OIDC sign-in (5.3), the enrolment QR landing page (6.4)
   # and team invite links (12.3).
   scope "/", ClaudetteRelayWeb do
