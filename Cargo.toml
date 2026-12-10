@@ -94,6 +94,14 @@ zeroize = "1"
 # (`src/relay/session/`, relay/PROTOCOL.md §10). Only the primitives that
 # pattern needs; curve25519-dalek is the one x25519-dalek already uses.
 snow = { version = "0.10", default-features = false, features = ["std", "use-curve25519", "use-chacha20poly1305", "use-blake2", "use-getrandom"] }
+# Mailbox body sealing (`src/relay/mailbox/`, relay/PROTOCOL.md §21.2).
+# The exact version `snow` already pulls in, with no extra features, so it
+# adds no crate to the tree.
+chacha20poly1305 = { version = "=0.11.0", default-features = false }
+# Private-link sealing, AES-256-GCM (relay/PROTOCOL.md §22.4). Already in
+# the tree as rustls's crypto provider (see `rustls` above); the features
+# are the ones rustls enables, so nothing new is built.
+aws-lc-rs = { version = "1.16", default-features = false, features = ["aws-lc-sys"] }
 # Platform-independent keychain API. Each OS's store crate is a
 # target-specific dependency below, so a build carries only its own.
 keyring-core = "1"

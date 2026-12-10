@@ -303,7 +303,7 @@ pub fn verify_binding(
 /// with it gives the all-zero shared secret whatever our scalar
 /// (RFC 7748 §6.1). Detected with x25519-dalek's `was_contributory`
 /// using a fixed throwaway scalar.
-fn is_low_order_x25519(x25519_public: &[u8; 32]) -> bool {
+pub(crate) fn is_low_order_x25519(x25519_public: &[u8; 32]) -> bool {
     let probe = StaticSecret::from([0x5a; 32]);
     !probe
         .diffie_hellman(&X25519Public::from(*x25519_public))
