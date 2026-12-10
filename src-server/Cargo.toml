@@ -50,3 +50,6 @@ async-trait = "0.1"
 [dev-dependencies]
 claudette = { path = "..", features = ["relay-test-support"] }
 tempfile = "3"
+# The relay e2e suite reads the content host's response headers (#1285).
+# Already in the tree through `claudette`.
+reqwest = { version = "0.13", default-features = false }
