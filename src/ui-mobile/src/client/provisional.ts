@@ -1,31 +1,43 @@
 import { arr, asRecord, num, str, type Json } from "./decode";
 
-// PROVISIONAL: everything here (except A2, whose server side is in) is
-// typed from issues #1184 (A1, inbox), #1186 (A3, usage) and #1187 (A4,
-// factories), whose server side has not merged. When one merges, change its names and wire
+// PROVISIONAL: everything here except A1 (inbox, #1184) and A2 (changes,
+// #1185), whose server sides are in, is typed from issues #1186 (A3, usage)
+// and #1187 (A4, factories), whose server side has not merged. When one merges, change its names and wire
 // shapes here (and its fixtures in ./mockHost.ts); nothing else in the
 // client names them. Features listed here are gated like any other, so a
 // host that lacks them (every host today) hides them.
 
-// ---------- A1: inbox (#1184) ----------
+// ---------- A1: inbox (#1184), the host's real contract ----------
+// Method `get_inbox` (params `{}` or `{summary_only: true}`), a full
+// snapshot to refetch on every connect, change event and answer failure.
 
 export const INBOX_FEATURE = "inbox";
-export const INBOX_METHOD = "inbox_feed";
-/** The change event: carries no content; the client refetches. */
+export const INBOX_METHOD = "get_inbox";
+/** The change event, payload `{workspace_id}` only: the client refetches. */
 export const INBOX_CHANGED_EVENT = "inbox-changed";
 
-/** A1's "no longer pending" error, which answering a gone item returns. */
+/**
+ * Whether an answer RPC's error means the item is gone (answered from
+ * another client, or its agent ended). Mirrors
+ * `claudette::ops::inbox::is_no_longer_pending`.
+ */
 export function isNoLongerPendingMessage(message: string): boolean {
-  return /no longer pending/i.test(message);
+  return (
+    message.startsWith("No pending permission request for tool_use_id ") ||
+    message.startsWith("No pending MCP interaction for tool_use_id ") ||
+    message === "Session not found" ||
+    message === "Agent session is not active"
+  );
 }
 
 interface ItemContext {
-  /** Stable across refetches: kind, chat session and tool use. */
+  /** The host's `<chat_session_id>:<tool_use_id>`, stable while it waits. */
   id: string;
   workspaceId: string;
   workspaceName: string | null;
   repositoryName: string | null;
   chatSessionId: string;
+  chatSessionName: string | null;
   /** The id the answer RPC takes. */
   toolUseId: string;
   /** Unix ms, when the host says. */
@@ -69,8 +81,9 @@ export interface InboxFeed {
   summary: { running: number; needsYou: number; serverTime: number | null };
 }
 
-export function inboxItemId(kind: NeedsYouKind, chatSessionId: string, toolUseId: string): string {
-  return `${kind}:${chatSessionId}:${toolUseId}`;
+/** The host's item id, for a reply that lacks one. */
+export function inboxItemId(chatSessionId: string, toolUseId: string): string {
+  return `${chatSessionId}:${toolUseId}`;
 }
 
 /** A time as Unix ms, from a number or an RFC 3339 string. */
@@ -110,10 +123,12 @@ function decodeNeedsYou(raw: unknown): NeedsYouItem | null {
   const workspaceId = str(o, "workspace_id");
   if (!chatSessionId || !toolUseId || !workspaceId) return null;
   const base = {
+    id: str(o, "id") ?? inboxItemId(chatSessionId, toolUseId),
     workspaceId,
     workspaceName: str(o, "workspace_name"),
     repositoryName: str(o, "repository_name"),
     chatSessionId,
+    chatSessionName: str(o, "chat_session_name"),
     toolUseId,
     waitingSince: time(o, "waiting_since"),
   };
@@ -122,20 +137,19 @@ function decodeNeedsYou(raw: unknown): NeedsYouItem | null {
       const questions = arr(o, "questions")
         .map(decodeQuestion)
         .filter((q): q is AgentQuestion => q !== null);
-      return { ...base, id: inboxItemId(kind, chatSessionId, toolUseId), kind, questions };
+      return { ...base, kind, questions };
     }
     case "plan":
       return {
         ...base,
-        id: inboxItemId(kind, chatSessionId, toolUseId),
         kind,
-        planFile: str(o, "plan_file"),
+        // Absent for callers scoped to part of the machine.
+        planFile: str(o, "plan_file_path"),
         stepCount: num(o, "step_count"),
       };
     case "permission":
       return {
         ...base,
-        id: inboxItemId(kind, chatSessionId, toolUseId),
         kind,
         toolName: str(o, "tool_name") ?? "",
         target: str(o, "target"),
@@ -151,15 +165,16 @@ function decodeRunning(raw: unknown): RunningItem | null {
   const chatSessionId = o && str(o, "chat_session_id");
   const workspaceId = o && str(o, "workspace_id");
   if (!o || !chatSessionId || !workspaceId) return null;
+  const tool = asRecord(o.latest_tool);
   return {
     id: chatSessionId,
     workspaceId,
     workspaceName: str(o, "workspace_name"),
     chatSessionId,
-    title: str(o, "title"),
+    title: str(o, "chat_session_name"),
     startedAt: time(o, "started_at"),
-    latestTool: str(o, "latest_tool"),
-    latestTarget: str(o, "latest_target"),
+    latestTool: tool && str(tool, "name"),
+    latestTarget: tool && str(tool, "target"),
   };
 }
 
@@ -318,9 +333,9 @@ export const FACTORY_UPDATED_EVENT = "factory-updated";
 
 // ---------- Method table ----------
 
-/** Params and results of the provisional methods. Names are guesses until each area merges. */
+/** Params and results of the area methods. A1's and A2's are real; the rest are guesses until each area merges. */
 export interface ProvisionalMethods {
-  inbox_feed: { params: Record<string, never>; result: unknown };
+  get_inbox: { params: { summary_only?: boolean }; result: unknown };
   list_workspace_commits: {
     params: { workspace_id: string; limit?: number };
     result: WorkspaceCommits;

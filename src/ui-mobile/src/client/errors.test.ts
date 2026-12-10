@@ -13,10 +13,10 @@ describe("toRpcError", () => {
   });
 
   it("classifies host strings", () => {
-    expect(toRpcError("Unknown method: inbox_feed")).toEqual({
+    expect(toRpcError("Unknown method: get_inbox")).toEqual({
       kind: "unknown_method",
-      method: "inbox_feed",
-      message: "Unknown method: inbox_feed",
+      method: "get_inbox",
+      message: "Unknown method: get_inbox",
     });
     expect(toRpcError("Forbidden: submit_plan_approval needs the Approver role; this device is a Viewer")).toEqual({
       kind: "forbidden",
@@ -24,7 +24,16 @@ describe("toRpcError", () => {
       required: "approver",
       actual: "viewer",
     });
-    expect(toRpcError("This item is no longer pending.").kind).toBe("no_longer_pending");
+    // The hosts' "no longer pending" wordings (claudette::ops::inbox::is_no_longer_pending).
+    for (const gone of [
+      "No pending permission request for tool_use_id tu-1 (pending: [])",
+      "No pending MCP interaction for tool_use_id tu-1",
+      "Session not found",
+      "Agent session is not active",
+    ]) {
+      expect(toRpcError(gone).kind).toBe("no_longer_pending");
+    }
+    expect(toRpcError("Pending tool for tu-1 is ExitPlanMode, not AskUserQuestion").kind).toBe("server");
     expect(toRpcError("Workspace not found")).toEqual({ kind: "server", message: "Workspace not found" });
   });
 
