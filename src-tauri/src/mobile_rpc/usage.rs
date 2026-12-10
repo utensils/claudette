@@ -394,6 +394,35 @@ mod tests {
         }
     }
 
+    /// Source guard: `send_once` keeps the message on
+    /// `photos::SESSION_LOST` because `send.rs` returns that exact text
+    /// after handing the prompt to the agent. If the text there changes,
+    /// this fails rather than letting a retry run the prompt twice.
+    #[test]
+    fn session_lost_matches_the_send_paths_text() {
+        let src = include_str!("../commands/chat/send.rs");
+        let lost = format!("ok_or(\"{}\")", photos::SESSION_LOST);
+        let handed_off: Vec<usize> = src
+            .match_indices("ps.send_turn_with_uuid(")
+            .map(|(i, _)| i)
+            .collect();
+        assert!(
+            handed_off.len() >= 2,
+            "send_turn_with_uuid call sites moved"
+        );
+        for at in &handed_off[1..] {
+            let after = &src[*at..];
+            let next_lookup = after
+                .find("agents.get_mut(&chat_session_id)")
+                .expect("a session lookup after the hand-off");
+            assert!(
+                after[next_lookup..]
+                    .starts_with(&format!("agents.get_mut(&chat_session_id).{lost}")),
+                "send.rs no longer returns {lost} after the hand-off"
+            );
+        }
+    }
+
     #[test]
     fn message_id_and_count_are_checked_before_decoding() {
         let five: Vec<_> = (0..5).map(|_| json!({"data_base64": "!!"})).collect();

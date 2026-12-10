@@ -262,9 +262,19 @@ pub enum SendOutcome {
     AlreadySent,
 }
 
+/// The desktop send path's error when the chat's agent session vanished
+/// while it ran (`send.rs`, `ok_or("Session lost")`). The send path has no
+/// typed error, and it uses this text both before and after it hands the
+/// prompt to the agent. So it is treated as "may have reached the agent":
+/// the persisted message is kept and a retry answers
+/// [`SendOutcome::AlreadySent`] rather than risk running the prompt twice.
+/// A source-guard test on the desktop side fails if the text changes.
+pub const SESSION_LOST: &str = "Session lost";
+
 /// Run `send` at most once per (`chat_session_id`, `message_id`): a repeat
-/// of a successful send is [`SendOutcome::AlreadySent`]; a failed send
-/// leaves nothing behind, so a retry runs `send` again.
+/// of a successful send is [`SendOutcome::AlreadySent`]. A failed send
+/// leaves nothing behind, so a retry runs `send` again, except
+/// [`SESSION_LOST`], which keeps the message (see there).
 pub async fn send_once<F, Fut>(
     once: &SendOnce,
     db_path: &std::path::Path,
@@ -285,6 +295,15 @@ where
     };
     match send().await {
         Ok(()) => Ok(SendOutcome::Sent),
+        Err(e) if e == SESSION_LOST => {
+            tracing::warn!(
+                target: "claudette::chat",
+                chat_session_id,
+                "photo send lost its session; keeping the message so a retry is not run twice"
+            );
+            drop(guard);
+            Err(OpsError::Other(e))
+        }
         Err(e) => {
             match Database::open(db_path) {
                 Ok(db) => guard.discard_failed(&db),
@@ -451,11 +470,11 @@ mod tests {
         let once = SendOnce::new();
         let err = send_once(&once, &path, &chat, "m1", || async {
             persist(&path, "m1");
-            Err("Session lost".to_string())
+            Err("Failed to spawn the agent".to_string())
         })
         .await
         .unwrap_err();
-        assert!(err.to_string().contains("Session lost"));
+        assert!(err.to_string().contains("Failed to spawn"));
         let db = Database::open(&path).unwrap();
         assert_eq!(db.chat_session_of_message("m1").unwrap(), None);
 
@@ -468,6 +487,38 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(out, SendOutcome::Sent);
+        assert_eq!(runs.into_inner(), 1);
+    }
+
+    /// "Session lost" may come after the agent has the prompt, so the
+    /// message is kept and a retry is answered as already sent, without
+    /// running the send again.
+    #[tokio::test]
+    async fn a_lost_session_keeps_the_message_and_the_retry_is_a_duplicate() {
+        let (_d, path, chat) = chat_db();
+        let once = SendOnce::new();
+        let runs = AtomicUsize::new(0);
+        let err = send_once(&once, &path, &chat, "m1", || async {
+            runs.fetch_add(1, Ordering::SeqCst);
+            persist(&path, "m1");
+            Err(SESSION_LOST.to_string())
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(err.to_string(), SESSION_LOST);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(
+            db.chat_session_of_message("m1").unwrap(),
+            Some(chat.clone())
+        );
+
+        let out = send_once(&once, &path, &chat, "m1", || async {
+            runs.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(out, SendOutcome::AlreadySent);
         assert_eq!(runs.into_inner(), 1);
     }
 
