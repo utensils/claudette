@@ -151,6 +151,18 @@ describe("the connection", () => {
   });
 });
 
+  it("shows what it loaded again after a trip away and a dropped link, with its own 'last updated'", async () => {
+    const { host, renderUi } = await setup();
+    const first = renderUi(ui());
+    await screen.findByText("Saved payment methods");
+    first.unmount();
+    act(() => host.drop("saved-1"));
+    renderUi(ui());
+    expect(await screen.findByText("Saved payment methods")).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing loaded yet/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Last updated (just now|\d+ (seconds?|minutes?)|a moment)/i)).toBeInTheDocument();
+  });
+
 describe("opening", () => {
   it("opens the chat the inbox knows for a row that needs you", async () => {
     const onOpenChat = vi.fn();

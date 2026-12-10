@@ -98,7 +98,7 @@ export function WorkspacesScreen({ machine, onPairAgain, onOpenChat, onOpenChang
       }
       return { initial, churn };
     },
-    { enabled: gate === "supported" },
+    { enabled: gate === "supported", cache: "workspaces" },
   );
 
   const [chosen, setChosen] = useState<Segment | null>(null);

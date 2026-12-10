@@ -63,7 +63,7 @@ export function UsageScreen({ machine, onPairAgain }: UsageScreenProps) {
       if (!decoded) throw new Error(t("unreadable"));
       return decoded;
     },
-    { enabled },
+    { enabled, cache: "usage-summary" },
   );
   const limits = useHostData(
     id,
@@ -72,7 +72,7 @@ export function UsageScreen({ machine, onPairAgain }: UsageScreenProps) {
       if (!decoded) throw new Error(t("unreadable"));
       return decoded;
     },
-    { enabled: enabled && limitsOn },
+    { enabled: enabled && limitsOn, cache: "plan-limits" },
   );
 
   const phase = screenPhase({ gate, linkState: status?.state, hasData: summary.data !== null, error: summary.error });

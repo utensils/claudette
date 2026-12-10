@@ -71,7 +71,7 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
   const photosGate = useFeatureGate(id, USAGE_FEATURE.photoAttachments) === "supported";
   const canPhotos = useCan(id, USAGE_FEATURE.photoAttachments, "send_chat_photos");
 
-  const repos = useHostData(id, (s) => s.rpc.call("load_initial_data", {}), { enabled: gate === "supported" && canCreate });
+  const repos = useHostData(id, (s) => s.rpc.call("load_initial_data", {}), { enabled: gate === "supported" && canCreate, cache: "initial" });
   const models = useHostData(
     id,
     async (s) => {
@@ -79,7 +79,7 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
       if (!list) throw new Error(t("models_unreadable"));
       return list;
     },
-    { enabled: gate === "supported" && modelsOn },
+    { enabled: gate === "supported" && modelsOn, cache: "models" },
   );
 
   const [repoId, setRepoId] = useState<string | null>(null);

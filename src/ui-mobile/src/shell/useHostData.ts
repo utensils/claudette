@@ -1,5 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorMessage, useConnectionStatus, useFeatureGate, useLinkUps, useSession, type ConnectionSession, type FeatureGate } from "../client";
+import {
+  errorMessage,
+  useConnectionStatus,
+  useFeatureGate,
+  useLinkUps,
+  useMobileClient,
+  useSession,
+  type ConnectionSession,
+  type FeatureGate,
+} from "../client";
+
+interface Kept {
+  data: unknown;
+  fetchedAt: number;
+}
+
+/** Last good data per client, connection and screen, so a tab that unmounts (a push, a tab change) shows it again on return. */
+const kept = new WeakMap<object, Map<string, Kept>>();
 
 /** What a screen that holds host data needs: the data kept, why the last fetch failed, and when it arrived. */
 export interface HostData<T> {
@@ -21,13 +38,24 @@ export interface HostData<T> {
 export function useHostData<T>(
   connectionId: string,
   load: (session: ConnectionSession) => Promise<T>,
-  options: { enabled?: boolean; key?: string } = {},
+  options: { enabled?: boolean; key?: string; cache?: string } = {},
 ): HostData<T> {
-  const { enabled = true, key = "" } = options;
+  const { enabled = true, key = "", cache } = options;
+  const client = useMobileClient();
   const session = useSession(connectionId);
+  const cacheKey = cache === undefined ? null : `${connectionId}\u0000${cache}`;
+  const store = (): Map<string, Kept> | null => {
+    if (cacheKey === null) return null;
+    let m = kept.get(client);
+    if (!m) kept.set(client, (m = new Map()));
+    return m;
+  };
   const connected = useConnectionStatus(connectionId)?.state === "connected";
   const linkUps = useLinkUps(connectionId);
-  const [state, setState] = useState<Omit<HostData<T>, "refresh">>({ data: null, error: null, loading: false, fetchedAt: null });
+  const [state, setState] = useState<Omit<HostData<T>, "refresh">>(() => {
+    const k = cacheKey === null ? undefined : store()?.get(cacheKey);
+    return { data: (k?.data as T | undefined) ?? null, error: null, loading: false, fetchedAt: k?.fetchedAt ?? null };
+  });
   const loadRef = useRef(load);
   loadRef.current = load;
   const latest = useRef(0);
@@ -38,11 +66,14 @@ export function useHostData<T>(
     setState((s) => ({ ...s, loading: true }));
     try {
       const data = await loadRef.current(session);
-      if (alive.current && id === latest.current) setState({ data, error: null, loading: false, fetchedAt: Date.now() });
+      const fetchedAt = Date.now();
+      // Keep it even if the screen has gone: the next visit starts from it.
+      if (cacheKey !== null && id === latest.current) store()?.set(cacheKey, { data, fetchedAt });
+      if (alive.current && id === latest.current) setState({ data, error: null, loading: false, fetchedAt });
     } catch (e) {
       if (alive.current && id === latest.current) setState((s) => ({ ...s, error: errorMessage(e), loading: false }));
     }
-  }, [session]);
+  }, [session, cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!connected || !enabled) return;

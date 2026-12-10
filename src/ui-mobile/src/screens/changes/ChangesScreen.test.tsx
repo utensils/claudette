@@ -6,7 +6,6 @@ import { MACHINE, setup } from "../../test/harness";
 import { storingHost } from "../../test/storingHost";
 import { hunkRange, quoteHunk } from "./format";
 import { ChangesScreen, type ChangesScreenProps } from "./ChangesScreen";
-import { fileDiff } from "../../dev/fixtures";
 
 const TARGET = { workspaceId: "ws-3", name: "Webhook signature check", branch: "fix/webhook-sig", worktreePath: "/tmp/ws-3", base: "main", archived: false };
 

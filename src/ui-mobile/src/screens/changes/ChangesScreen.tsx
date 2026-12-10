@@ -72,9 +72,9 @@ export function ChangesScreen({ machine, target, onBack, onPairAgain, onOpenChat
   const canChat = useCan(id, FEATURE.chat, "create_chat_session");
   const now = useNow();
 
-  const files = useHostData<DiffFilesResult>(id, (s) => s.rpc.call("load_diff_files", { workspace_id: target.workspaceId }), { enabled: diffGate === "supported" });
-  const commits = useHostData<WorkspaceCommits>(id, (s) => s.rpc.call("list_workspace_commits", { workspace_id: target.workspaceId }), { enabled: commitsOn });
-  const checks = useHostData<PrStatus>(id, (s) => s.rpc.call("get_pr_status", { workspace_id: target.workspaceId }), { enabled: checksOn });
+  const files = useHostData<DiffFilesResult>(id, (s) => s.rpc.call("load_diff_files", { workspace_id: target.workspaceId }), { enabled: diffGate === "supported", cache: `files:${target.workspaceId}` });
+  const commits = useHostData<WorkspaceCommits>(id, (s) => s.rpc.call("list_workspace_commits", { workspace_id: target.workspaceId }), { enabled: commitsOn, cache: `commits:${target.workspaceId}` });
+  const checks = useHostData<PrStatus>(id, (s) => s.rpc.call("get_pr_status", { workspace_id: target.workspaceId }), { enabled: checksOn, cache: `checks:${target.workspaceId}` });
 
   const [tab, setTab] = useState<Tab>("files");
   const [filePath, setFilePath] = useState<string | null>(null);

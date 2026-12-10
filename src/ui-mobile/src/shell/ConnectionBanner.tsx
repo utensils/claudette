@@ -10,7 +10,7 @@ export interface ConnectionBannerProps {
   name: string;
   /** Leave this machine and pair again (auth failures). */
   onPairAgain: () => void;
-  /** When the screen's own data last arrived (Unix ms); the Inbox's time by default. */
+  /** When the screen's own data last arrived (Unix ms), or null if it has none; the Inbox's time by default. */
   updatedAt?: number | null;
 }
 
@@ -30,7 +30,8 @@ export function ConnectionBanner({ connectionId, name, onPairAgain, updatedAt: s
   const state = status?.state ?? "connecting";
   if (state === "connected") return null;
 
-  const lastUpdated = updatedAt ?? status?.last_data_at ?? null;
+  // A screen that passes its own time (even null: nothing loaded) is not given the link's time instead.
+  const lastUpdated = screenUpdatedAt === undefined ? (updatedAt ?? status?.last_data_at ?? null) : updatedAt;
   const updated = lastUpdated === null ? t("banner_last_updated_never") : t("banner_last_updated", { when: longAgo(t, lastUpdated, now) });
 
   let chip: "warn" | "bad" = "warn";
