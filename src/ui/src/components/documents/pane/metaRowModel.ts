@@ -37,7 +37,6 @@ export function hasMeta(record: DocumentRecord): boolean {
     m.links.length > 0 ||
     record.supersedes !== null ||
     record.superseded_by !== null ||
-    record.accepted_at !== null ||
-    record.proposed_status === "accepted"
+    (record.status === "accepted" && record.accepted_version !== null)
   );
 }

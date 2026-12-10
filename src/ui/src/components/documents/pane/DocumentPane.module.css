@@ -256,3 +256,11 @@
   /* The title takes the room; the chip keeps its word. */
   flex: none;
 }
+
+.proposed {
+  flex: none;
+  color: var(--text-dim);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  white-space: nowrap;
+}

@@ -12,9 +12,12 @@
   white-space: nowrap;
 }
 
-/* Every status has its word. The dot differs in fill and lightness as well as
-   hue: Draft is a hollow ring, In review the amber warning colour, Accepted
-   the green done colour, Superseded the dimmest grey. */
+/* Every status has its word, and its dot differs in fill and lightness as
+   well as hue: Draft is a hollow ring in the dim text colour, In review a
+   half-filled ring in the full warning colour, Accepted a solid dot in the
+   done colour pulled toward the background (so it sits at a different
+   lightness from the warning amber in every theme), Superseded a small solid
+   dot in the dimmest text colour. */
 .dot {
   display: inline-block;
   flex: none;
@@ -31,11 +34,12 @@
 }
 
 .chip[data-status="in-review"] .dot {
-  background: var(--accent-warning);
+  border: 1.5px solid var(--accent-warning);
+  background: linear-gradient(90deg, var(--accent-warning) 50%, transparent 50%);
 }
 
 .chip[data-status="accepted"] .dot {
-  background: var(--accent-success);
+  background: color-mix(in srgb, var(--accent-success) 70%, var(--app-bg));
 }
 
 .chip[data-status="superseded"] {
@@ -43,5 +47,8 @@
 }
 
 .chip[data-status="superseded"] .dot {
+  width: 6px;
+  height: 6px;
+  margin: 1px;
   background: var(--text-faint);
 }

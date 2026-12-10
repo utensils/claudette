@@ -380,6 +380,21 @@ describe("blocked host card", () => {
     expect(container.textContent).toContain("and 1 more warning");
   });
 
+  it("treats a code it does not know as a note, not the blocked state", async () => {
+    const activity = docActivity(
+      "claude_code",
+      "doc_create",
+      createInput(),
+      wrapResult("claude_code", [
+        createdBody({ warnings: [{ code: "something_new", message: "a future check" }, { code: "", message: "no code" }] }),
+      ]),
+    );
+    const { container } = await renderUi(<ToolActivityRow activity={activity} searchQuery="" />);
+    await flush();
+    expect([...container.querySelectorAll("button")].some((b) => b.textContent === "Open anyway")).toBe(false);
+    expect(container.querySelector('[data-testid="document-card-notes"]')?.textContent).toBe("2 publish notes");
+  });
+
   it("keeps the blocked state for a host warning that arrives with check notes", async () => {
     const activity = docActivity(
       "claude_code",

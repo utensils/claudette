@@ -48,3 +48,12 @@ export function clipText(text: string, max = MAX_META_TEXT): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
+
+/** An agent or the CLI asked for acceptance and the user has not decided. */
+export function isAcceptanceProposed(record: DocumentRecord | null): boolean {
+  return (
+    record !== null &&
+    record.proposed_status === "accepted" &&
+    (record.status === "draft" || record.status === "in-review")
+  );
+}

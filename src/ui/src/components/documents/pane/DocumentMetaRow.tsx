@@ -45,12 +45,10 @@ export function DocumentMetaRow({ record }: { record: DocumentRecord }) {
       </span>,
     );
   }
-  if (record.accepted_version !== null && record.accepted_at !== null) {
+  if (record.status === "accepted" && record.accepted_version !== null) {
     parts.push(
       <span key="accepted">{t("lifecycle.accepted_at_version", { version: record.accepted_version })}</span>,
     );
-  } else if (record.proposed_status === "accepted") {
-    parts.push(<span key="proposed">{t("lifecycle.acceptance_requested")}</span>);
   }
   if (m.links.length > 0) {
     parts.push(

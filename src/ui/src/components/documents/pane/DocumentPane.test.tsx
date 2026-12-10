@@ -731,6 +731,40 @@ describe("DocumentPane status and Mark accepted", () => {
   });
 });
 
+describe("DocumentPane proposed acceptance", () => {
+  it("says so in the header while an agent's request is open, with Mark accepted still offered", async () => {
+    serveDocuments({ status: "in-review", proposed_status: "accepted" });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    expect(document.querySelector('[data-testid="document-proposed"]')?.textContent).toBe(
+      "Acceptance requested",
+    );
+    expect(acceptButton()).not.toBeNull();
+  });
+
+  it("shows it for a document that was accepted before, edited back to in review, and proposed again", async () => {
+    serveDocuments({
+      status: "in-review",
+      proposed_status: "accepted",
+      accepted_at: "2026-12-08T00:00:00Z",
+      accepted_version: 1,
+    });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    expect(document.querySelector('[data-testid="document-proposed"]')).not.toBeNull();
+    // The earlier accept is not claimed as the current state.
+    expect(document.querySelector('[data-testid="document-meta-row"]')).toBeNull();
+  });
+
+  it("says nothing without a proposal or once accepted", async () => {
+    serveDocuments({ status: "accepted", proposed_status: "accepted", accepted_at: "2026-12-08T00:00:00Z", accepted_version: 2 });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    expect(document.querySelector('[data-testid="document-proposed"]')).toBeNull();
+    expect(document.querySelector('[data-testid="document-meta-row"]')?.textContent).toBe("Accepted at v2");
+  });
+});
+
 describe("DocumentPane metadata row", () => {
   it("shows author, audience, reviewers and links as clipped text", async () => {
     const long = "x".repeat(300);

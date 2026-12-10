@@ -35,7 +35,12 @@ export function useAcceptDocument(
         const fresh = await getDocument(documentId).catch(() => null);
         if (fresh !== null && fresh.current_version > shown) {
           addToast(t("lifecycle.accept_newer"));
-          openDocumentPane(documentId, fresh.current_version, useAppStore.getState().documentPane?.compareTo ?? null);
+          // Only while this document is still the one open in the pane: the
+          // user may have closed it or moved on while the accept ran.
+          const open = useAppStore.getState().documentPane;
+          if (open !== null && open.documentId === documentId) {
+            openDocumentPane(documentId, fresh.current_version, open.compareTo);
+          }
         } else {
           addToast(t("lifecycle.accept_failed"));
         }

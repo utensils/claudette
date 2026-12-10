@@ -65,24 +65,17 @@ export type DocCardModel =
       message: string;
     };
 
-/** The publish checks that only advise (D28). Any other warning, the
- *  `blocked_*_host` ones included, keeps the card's blocked state; an unknown
- *  or empty code stays blocking, as before these checks existed. */
-const NOTE_CODES: ReadonlySet<string> = new Set([
-  "block_schema",
-  "raw_colour",
-  "stray_style",
-  "missing_source",
-  "code_unpinned",
-  "missing_alt",
-]);
+/** Only a `blocked_*_host` warning puts the card in its blocked state
+ *  (D28). Every other warning, the publish checks' codes and any code added
+ *  later, is advice and shows as a quiet count. */
+const BLOCKED_HOST_CODE = /^blocked_.+_host$/;
 
 /** Split a result's warnings into the ones that block (shown as a warning
- *  with "Open anyway") and the check notes (a quiet count). */
+ *  with "Open anyway") and the notes (a quiet count). */
 export function splitWarnings(all: DocWarning[]): { warnings: DocWarning[]; notes: DocWarning[] } {
   return {
-    warnings: all.filter((w) => !NOTE_CODES.has(w.code)),
-    notes: all.filter((w) => NOTE_CODES.has(w.code)),
+    warnings: all.filter((w) => BLOCKED_HOST_CODE.test(w.code)),
+    notes: all.filter((w) => !BLOCKED_HOST_CODE.test(w.code)),
   };
 }
 
