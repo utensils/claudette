@@ -510,6 +510,7 @@ fn an_accept_method_is_refused_for_every_caller() {
     let doc = DocumentStore::new(&f.db(), f.root()).get(id).unwrap();
     assert_eq!(doc.status, claudette::model::DocumentStatus::Draft);
     assert_eq!(doc.accepted_at, None);
+}
 
 /// A fake `.env` value and a fake GitHub token, built from pieces so no
 /// scanner finds a token in the repository.

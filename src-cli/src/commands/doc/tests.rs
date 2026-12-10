@@ -245,7 +245,9 @@ fn clear_flags_send_empty_lists_and_conflict_with_values() {
     );
     assert!(parse(&["meta", "d1", "--clear-reviewers", "--reviewer", "Sam"]).is_err());
     assert!(parse(&["meta", "d1", "--clear-links", "--link", "url:https://x.io"]).is_err());
+}
 
+#[test]
 fn a_secret_refusal_prints_kind_line_and_hint() {
     let body = json!({
         "error": "secret_detected",
