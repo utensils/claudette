@@ -14,12 +14,15 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!--
-      No backups and no device-to-device transfer. A paired server's session
-      token and pinned certificate fingerprint are in the app's private data
-      directory (src/storage.rs); like the iOS Keychain items, they must stay
-      on this phone. After moving to a new phone, pair again. allowBackup
-      covers Android 11 and earlier and adb; the extraction rules cover
-      cloud backup and device transfer on Android 12 and later, where
+      No backups and no device-to-device transfer. The app's secrets (paired
+      servers' session tokens, the relay device key and relay tokens) are
+      encrypted with a key that never leaves this phone's Keystore
+      (src/android.rs), so a copy of the app's files on another phone could
+      not be read; and like the iOS Keychain items they are meant to stay on
+      this phone. The relay's pins (relay/relay.sqlite) must not come back
+      without that key either. After moving to a new phone, pair again.
+      allowBackup covers Android 11 and earlier and adb; the extraction rules
+      cover cloud backup and device transfer on Android 12 and later, where
       allowBackup alone still permits a transfer.
     -->
     <application

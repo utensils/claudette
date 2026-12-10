@@ -12,3 +12,9 @@
 -keep class com.google.android.gms.internal.mlkit_common.** { *; }
 -keep class com.google.android.gms.internal.mlkit_vision_common.** { *; }
 -keep class com.google.android.gms.internal.mlkit_vision_barcode.** { *; }
+
+# rustls-platform-verifier's Kotlin half is only ever called from Rust
+# through JNI, which R8 cannot see: without this rule a release build strips
+# it as dead code and the first relay connection fails. From the crate's
+# README. `scripts/android.sh verify` checks the class is in the APK.
+-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }

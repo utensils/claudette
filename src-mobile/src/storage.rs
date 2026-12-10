@@ -5,18 +5,20 @@
 //! session token and the pinned TLS certificate fingerprint) live depends
 //! on the build (#1181):
 //!
-//! - **iOS:** the Keychain, one item per server (account
-//!   `paired-connection:<id>`, service
+//! - **iOS and Android:** the platform's keystore, one item per server
+//!   (account `paired-connection:<id>`, service
 //!   [`claudette::device_identity::KEYCHAIN_SERVICE`]), through the same
-//!   Protected Data store the relay keeps its device key in
-//!   ([`crate::relay::platform_store`]). The file keeps no secret.
-//! - **Everywhere else** (the desktop fallback build, Android): inline in
-//!   the file, as before. The desktop fallback must not touch the macOS
-//!   keychain at launch (`AGENTS.md`, macOS privacy-prompt contract), and
-//!   Android has no vetted Keystore store yet.
+//!   store the relay keeps its device key in
+//!   ([`crate::relay::platform_store`]): the Keychain's Protected Data
+//!   store on iOS, the Android Keystore store on Android. The file keeps
+//!   no secret.
+//! - **Everywhere else** (the desktop fallback build): inline in the file,
+//!   as before. The desktop fallback must not touch the macOS keychain at
+//!   launch (`AGENTS.md`, macOS privacy-prompt contract).
 //!
-//! **Migration.** A file written before #1181 has the secrets inline. On
-//! iOS, every load that finds inline secrets copies them to the Keychain,
+//! **Migration.** A file written before #1181 (or by an Android build
+//! from before it had a store) has the secrets inline. On iOS and Android,
+//! every load that finds inline secrets copies them to the keystore,
 //! reads each item back, and only then rewrites the file without them
 //! (write to `connections.json.tmp`, sync, rename). If the app dies at any
 //! point, the file still holds the secrets until the rename, the Keychain
@@ -138,8 +140,8 @@ pub fn secret_account(id: &str) -> String {
     format!("paired-connection:{id}")
 }
 
-/// This build's backend: the iOS Keychain on iOS, the file everywhere else.
-/// Opens no keychain off iOS.
+/// This build's backend: the iOS Keychain on iOS, the Android Keystore on
+/// Android, the file everywhere else. Opens no keychain on a desktop.
 pub fn platform_backend() -> Result<SecretBackend, String> {
     #[cfg(target_os = "ios")]
     {
@@ -147,7 +149,13 @@ pub fn platform_backend() -> Result<SecretBackend, String> {
             .map(SecretBackend::Keychain)
             .map_err(|e| format!("The iOS Keychain is not available: {e}"))
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        crate::relay::platform_store()
+            .map(SecretBackend::Keychain)
+            .map_err(|e| format!("The Android Keystore is not available: {e}"))
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         Ok(SecretBackend::File)
     }

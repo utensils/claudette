@@ -270,8 +270,16 @@ apply_project_config() {
   cp -R "$out/android/." "$res/"
   note "launcher icons generated from ${icon_source#"$repo_root"/} on $app_bg"
 
-  # Tracked files copied over the generated ones (the theme, backup rules).
+  # Tracked files copied over the generated ones (the theme, backup rules,
+  # the adaptive icon, claudette.gradle and its ProGuard rules).
   cp -R "$mobile/android/app/." "$android/app/"
+  # claudette.gradle adds the Gradle dependency the app's Rust code needs
+  # (the platform certificate verifier's Kotlin half). The generated build
+  # file has to apply it; appended once, after everything the template sets.
+  [ -f "$android/app/claudette.gradle" ] || die "src-mobile/android/app/claudette.gradle is missing"
+  if ! grep -qF 'apply(from = "claudette.gradle")' "$gradle"; then
+    printf '\n// Added by scripts/android.sh (apply_project_config).\napply(from = "claudette.gradle")\n' >> "$gradle"
+  fi
   printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="app_bg">%s</color>\n</resources>\n' "$app_bg" \
     > "$res/values/claudette_colors.xml"
 
@@ -697,6 +705,16 @@ verify_apk() {
     if grep -qE 'android:usesCleartextTraffic\([^)]*\)=true' <<<"$manifest"; then
       fail "a release build allows cleartext traffic"
     fi
+  fi
+
+  # The platform certificate verifier's Kotlin half, which the Rust code
+  # calls through JNI (relay connections fail without it). A release build
+  # keeps it only because of android/app/proguard-claudette.pro.
+  unzip -q -o "$apk" 'classes*.dex' -d "$work" 2>/dev/null || fail "$apk has no classes.dex"
+  if LC_ALL=C grep -qa 'Lorg/rustls/platformverifier/CertificateVerifier;' "$work"/classes*.dex 2>/dev/null; then
+    note "certificate verifier = org.rustls.platformverifier.CertificateVerifier is in the APK"
+  else
+    fail "the APK has no org.rustls.platformverifier.CertificateVerifier: claudette.gradle was not applied, or R8 removed the class"
   fi
 
   unzip -q -o "$apk" 'lib/*' -d "$work" 2>/dev/null || fail "$apk has no native libraries"

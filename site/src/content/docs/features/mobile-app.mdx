@@ -62,7 +62,7 @@ See [Remote Workspaces — Headless Server](/claudette/features/remote-workspace
 If you run a relay (an optional, self-hosted service; see [Relay](/claudette/features/relay/) for its status), the phone can join your relay account and open your machines from anywhere, not only from the same network. Hosts without the relay, including older Claudette versions, keep pairing the way described above; nothing about QR pairing changes.
 
 :::note[iPhone only]
-Relay support needs a secure place for the phone's device key. On iPhone that is the iOS Keychain. Android has no supported Keystore storage yet, so the Android build shows **Relay sign-in is not available on Android yet** and keeps direct QR pairing only. The key is never written to a file instead.
+Relay support needs a secure place for the phone's device key. On iPhone that is the iOS Keychain; on Android it is the Android Keystore. The key is never written to a plain file instead.
 :::
 
 ### Add the phone to your account
@@ -121,7 +121,6 @@ Only the desktop app accepts photos for now. A headless server doesn't, and the 
 
 These are tracked but intentionally out of scope for the first release:
 
-- **No relay on Android.** See [Over a relay](#over-a-relay).
 - **No agent runtime on the phone.** All `claude` subprocesses run on the paired desktop or server — the phone is a thin remote-control client. (This is what makes a single-codebase Tauri Mobile build feasible.)
 - **No terminal / file editor / voice.** These desktop features stay on the desktop. The phone reads diffs (see **Changes**) but never edits files, and has no in-app voice capture.
 - **Factories are read and decide only.** The phone shows [factories](/claudette/features/factories/) and answers their owner decisions, but cannot create, pause or edit one, raise a budget or open a pull request from a decision. You can still chat in a factory worker's or the lead's session.
@@ -210,10 +209,13 @@ make android-smoke    # installs and launches it, then fails unless the app show
 
 ### What works on Android
 
-Pairing with a QR code or a pasted code, and everything after it, works as on iPhone. Two things differ:
+Pairing with a QR code or a pasted code, the relay, and everything after them work as on iPhone. What differs is where secrets are kept:
 
-- **No relay.** See [Over a relay](#over-a-relay).
-- **The session token is kept in a file** in the app's private storage, which other apps cannot read, instead of a keystore. The app turns Android's backup and device-to-device transfer off, so as on iPhone the token never leaves the phone: after moving to a new phone, pair with each server again.
+- **Session tokens, the relay device key and relay tokens are in the Android Keystore's keeping.** Each is encrypted with a key that the Keystore creates and never hands out, and stored in the app's private storage, which other apps cannot read. No lock-screen prompt is needed to read them, so the app can reconnect by itself, as on iPhone.
+- **Nothing is backed up or transferred.** The app turns Android's backup and device-to-device transfer off, so as on iPhone a secret never leaves the phone: after moving to a new phone, pair with each server and add the phone to your relay account again.
+- **Uninstalling removes everything**, including the Keystore key. On iPhone, Keychain items can outlive an uninstall.
+
+Relay connections check the relay's certificate against Android's own trust store, the same one the browser uses.
 
 The app asks for the camera when you tap **Scan QR code**, and for nothing else. It targets Android 16 (API level 36): an app that targets Android 17 needs a new permission, with its own prompt, to reach computers on the local network, and the app does not ask for it yet.
 

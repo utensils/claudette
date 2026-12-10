@@ -7,13 +7,16 @@
 //! and that server: direct WSS for QR pairing, or a relayed session
 //! (#1122, `relay`) to a machine in the user's relay account. The only
 //! SQLite it opens is the relay's small `relay/relay.sqlite` (pins and
-//! settings, no secrets); the relay key lives in the OS keychain.
+//! settings, no secrets); the relay key lives in the OS keychain (the
+//! Keychain on iOS, the Android Keystore on Android).
 //!
 //! The full feature set is built up across Phases 5–8 of the mobile
 //! foundation work; this scaffold ships just enough to compile and boot
 //! an empty webview so `cargo tauri ios dev` produces a runnable app
 //! before any screens exist.
 
+#[cfg(target_os = "android")]
+pub mod android;
 pub mod commands;
 pub mod direct;
 pub mod link;
