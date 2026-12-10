@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { readWorkspaceFile, readWorkspaceFileBytes } from "../../../services/tauri";
+import { readWorkspaceCodeExcerpt, readWorkspaceFile, readWorkspaceFileBytes } from "../../../services/tauri";
+import { focusChatPrompt } from "../../../utils/focusTargets";
 import { useAppStore } from "../../../stores/useAppStore";
 import { SpecError } from "../../blocks/fields";
 import type { BlockHost, TranslateParams } from "../../blocks/host";
@@ -15,11 +16,11 @@ const IMAGE_MIME: Record<string, string> = {
 };
 
 /**
- * The transcript's `BlockHost`: files come from the selected workspace,
- * strings from the `chat` namespace, the clipboard from Tauri. Choose,
- * open-in-editor and code excerpts arrive with the chat wiring (the chat-wiring issue) and
- * the code-excerpt command (the code-excerpt issue); until then the blocks that need them
- * hide the control or report the read as unavailable.
+ * The transcript's `BlockHost`: files and code excerpts come from the
+ * selected workspace only (never a URL), strings from the `chat` namespace,
+ * the clipboard from Tauri. Choose adds a reply pill to the selected
+ * session's composer (the user sends it); open-in-editor opens the in-app
+ * file tab at the line.
  */
 export function useChatBlockHost(): BlockHost {
   const { t: translate } = useTranslation("chat");
@@ -27,6 +28,9 @@ export function useChatBlockHost(): BlockHost {
   // typed-key signature is widened here once.
   const t = translate as unknown as (key: string, params?: TranslateParams) => string;
   const selectedId = useAppStore((s) => s.selectedWorkspaceId);
+  const sessionId = useAppStore((s) =>
+    s.selectedWorkspaceId ? (s.selectedSessionIdByWorkspaceId[s.selectedWorkspaceId] ?? null) : null,
+  );
   // Keyed on the workspace so a mounted block re-reads when it changes.
   return useMemo<BlockHost>(() => {
     const workspaceId = (path: string): string => {
@@ -46,9 +50,19 @@ export function useChatBlockHost(): BlockHost {
         const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
         return `data:${IMAGE_MIME[ext] ?? "application/octet-stream"};base64,${file.bytes_b64}`;
       },
-      readCodeExcerpt: () => Promise.reject(new Error("code excerpts are not wired into chat yet")),
+      readCodeExcerpt: ({ path, commit, from, to, diffFrom }) =>
+        readWorkspaceCodeExcerpt(workspaceId(path), path, from, to, { commit, diffFrom }),
+      openFile: selectedId
+        ? (path, line) => useAppStore.getState().openFileTab(selectedId, path, { startLine: line, endLine: line })
+        : undefined,
+      choose: sessionId
+        ? ({ optionId, optionName, caption }) => {
+            useAppStore.getState().addComposerChoice(sessionId, { optionId, optionName, caption });
+            focusChatPrompt();
+          }
+        : undefined,
       now: () => new Date(),
       copyText: (text) => writeText(text),
     };
-  }, [t, selectedId]);
+  }, [t, selectedId, sessionId]);
 }

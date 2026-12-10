@@ -16,6 +16,7 @@ import {
   MAX_DOC_REFS_PER_MESSAGE,
   parseMessageDocRefs,
 } from "./docRefBlock";
+import { parseMessageRefs } from "./composerRefs";
 import { DOCUMENT_MENTION_DEBOUNCE_MS } from "./useDocumentMentions";
 
 const DOC = "3f1c2a4e-9b7d-4c1a-8e2f-0a1b2c3d4e5f";
@@ -232,6 +233,29 @@ describe("composer document pills and mentions", () => {
     });
     expect(useAppStore.getState().composerDocRefs[A]).toBeUndefined();
     expect(container.querySelector('[data-testid="doc-ref-pill"]')).toBeNull();
+  });
+
+  it("sends a Choose pill with the note, shows it in the composer, then clears it", async () => {
+    useAppStore.getState().addComposerChoice(A, {
+      optionId: "B",
+      optionName: "Catch up once",
+      caption: "Missed runs · three options",
+    });
+    const onSend = vi.fn(async (_content: string) => {});
+    const { container } = await renderUi(<Composer sessionId={A} onSend={onSend} />);
+    expect(container.querySelector('[data-testid="choice-ref-pill"]')?.textContent).toContain(
+      "Catch up once",
+    );
+    const ta = textarea(container);
+    expect(ta.placeholder).toBe("Add a note, or press Return to send");
+    await type(ta, "behind a setting");
+    await key(ta, "Enter");
+    const sent = onSend.mock.calls[0]![0];
+    expect(parseMessageRefs(sent)).toEqual({
+      text: "behind a setting",
+      refs: [expect.objectContaining({ optionId: "B", optionName: "Catch up once" })],
+    });
+    expect(useAppStore.getState().composerDocRefs[A]).toBeUndefined();
   });
 
   it("keeps the pills in the composer for a slash command", async () => {

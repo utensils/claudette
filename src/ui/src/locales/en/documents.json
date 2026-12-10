@@ -224,6 +224,9 @@
     "held_for_command": "Documents aren't sent with commands. They stay here for your next message.",
     "already_attached": "That document is already in this message.",
     "refs_count_one": "{{count}} document reference",
-    "refs_count_other": "{{count}} document references"
+    "refs_count_other": "{{count}} document references",
+    "choice_prefix": "Choose",
+    "choice_from": "from “{{caption}}”",
+    "choice_title": "Choose {{option}} from “{{caption}}”"
   }
 }

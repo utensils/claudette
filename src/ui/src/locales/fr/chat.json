@@ -719,5 +719,6 @@
   "rich_block_code_show_pinned": "voir la version épinglée",
   "rich_block_code_open": "Ouvrir dans l'éditeur",
   "rich_block_code_missing": "{{path}} n'existe pas à {{commit}}",
-  "rich_block_code_region": "Code de {{path}}"
+  "rich_block_code_region": "Code de {{path}}",
+  "composer_placeholder_with_refs": "Ajoutez une note, ou appuyez sur Entrée pour envoyer"
 }

@@ -137,3 +137,10 @@ button.open:hover .title {
   white-space: nowrap;
   vertical-align: middle;
 }
+
+.choiceText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -256,11 +256,14 @@ describe("code", () => {
   it("draws diff lines when the host returns them", async () => {
     const diff: CodeExcerpt = {
       ...EXCERPT,
-      diff_lines: [
-        { kind: "context", n: 41, text: "a" },
-        { kind: "del", text: "b" },
-        { kind: "add", n: 42, text: "c" },
-      ],
+      diff: {
+        from: "abcdef0",
+        lines: [
+          { kind: "context", old_n: 41, new_n: 41, text: "a" },
+          { kind: "remove", old_n: 42, text: "b" },
+          { kind: "add", new_n: 42, text: "c" },
+        ],
+      },
     };
     const c = await render("code", { ...SPEC, diff: { from: "abcdef0" } }, makeHost({ readCodeExcerpt: async () => diff }));
     expect(c.querySelectorAll("[data-kind='add']")).toHaveLength(1);
