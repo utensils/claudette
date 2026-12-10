@@ -59,6 +59,16 @@ const ERROR_KEYS = {
   request_changed: "relay_error_request_changed",
   fingerprint_bound: "relay_error_fingerprint_bound",
   scoped_role_too_high: "relay_error_scoped_role_too_high",
+  // Person grants (issues 1126 and 1268): `GrantError` in src/relay/grants.rs.
+  not_pinned: "relay_error_not_pinned",
+  own_account: "relay_error_own_account",
+  grant_fingerprint_mismatch: "relay_error_grant_fingerprint_mismatch",
+  no_grant: "relay_error_no_grant",
+  no_proposal: "relay_error_no_proposal",
+  proposal_expired: "relay_error_proposal_expired",
+  proposal_wrong_person: "relay_error_proposal_wrong_person",
+  proposal_not_in_team: "relay_error_proposal_not_in_team",
+  proposal_existing_member: "relay_error_proposal_existing_member",
   unknown: "relay_error_unknown",
 } as const satisfies Record<string, SettingsKey>;
 

@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanupUi, renderUi } from "../ui/test-render";
+import { actUi, cleanupUi, renderUi } from "../ui/test-render";
 import { useAppStore } from "../../stores/useAppStore";
 import { SEAN, TEAM, makeTeamsStatus } from "./peopleFixtures";
-import { buttonByText, choose, click, settle } from "./testUtils";
+import { buttonByText, choose, click, settle, typeInto } from "./testUtils";
 
 const services = vi.hoisted(() => ({
   relayCreateTeam: vi.fn(),
@@ -111,6 +111,48 @@ describe("InviteDialog", () => {
     expect(clipboard.writeText).toHaveBeenCalledWith(SECRET);
     await click(buttonByText("people_done"));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("asks before Escape or the backdrop drops a link that was never copied", async () => {
+    const onClose = await open();
+    await click(radio("people_scope_machine"));
+    await click(buttonByText("people_invite_create_link"));
+    await settle();
+    await actUi(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="people-invite-close-uncopied"]')).not.toBeNull();
+    await click(buttonByText("people_cancel"));
+    expect(document.querySelector('[data-testid="people-invite-link"]')).not.toBeNull();
+    await click(document.querySelector('[role="dialog"]')!.parentElement!);
+    await click(buttonByText("people_invite_close_anyway"));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("focuses the team first and reuses a team it created when a later step fails", async () => {
+    services.relayCreateTeam.mockResolvedValue("new-team");
+    services.relayInvite.mockRejectedValueOnce({ code: "unreachable", message: "x" });
+    await renderUi(
+      <InviteDialog
+        status={makeTeamsStatus(undefined, {
+          teams: { available: true, teams: [], invites: [], contacts: [], error: null },
+        })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(document.activeElement?.id).toBe("people-team");
+    await typeInto(document.querySelector<HTMLInputElement>('input[aria-label="people_team_name"]')!, "Home");
+    await click(radio("people_scope_machine"));
+    await click(buttonByText("people_invite_create_link"));
+    await settle();
+    expect(document.body.textContent).toContain("relay_error_unreachable");
+    await click(buttonByText("people_invite_create_link"));
+    await settle();
+    expect(services.relayCreateTeam).toHaveBeenCalledTimes(1);
+    expect(services.relayInvite).toHaveBeenLastCalledWith("new-team", null, "viewer", {
+      kind: "whole_machine",
+    });
   });
 
   it("invites a known teammate without a link", async () => {

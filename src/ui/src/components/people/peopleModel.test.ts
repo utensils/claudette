@@ -85,16 +85,33 @@ describe("peopleModel", () => {
 
   it("matches open proposals to a teammate who joined: targeted first, none once granted", () => {
     const now = 1000;
-    const p = (id: string, target: string | null, expires = 5000, team: string | null = TEAM) => ({
+    const p = (
+      id: string,
+      target: string | null,
+      expires = 5000,
+      team: string | null = TEAM,
+      prior: string[] | null = target === null ? [KIM] : null,
+    ) => ({
       invite_id: id,
       role: "viewer" as const,
       scope: whole,
       expires_at_ms: expires,
       team_id: team,
       target_account_id: target,
+      prior_member_ids: prior,
     });
     const people = makePeople({
-      proposals: [p("link", null), p("for-sean", SEAN), p("for-kim", KIM), p("old", null, 10), p("other", null, 5000, "t2")],
+      proposals: [
+        p("link", null),
+        p("for-sean", SEAN),
+        p("for-kim", KIM),
+        p("old", null, 10),
+        p("other", null, 5000, "t2"),
+        // issue 1268: a link made while Sean was already in the team, and one
+        // that does not record who was: never offered for Sean.
+        p("before-sean", null, 5000, TEAM, [KIM, SEAN]),
+        p("unrecorded", null, 5000, TEAM, null),
+      ],
     });
     const status = makeTeamsStatus();
     expect(proposalsFor(SEAN, status, people, now).map((x) => x.invite_id)).toEqual(["for-sean", "link"]);

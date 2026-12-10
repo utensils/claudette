@@ -143,9 +143,39 @@ export function verifiedByKey(v: RelayVerifiedBy): (typeof VERIFIED_KEYS)[RelayV
   return VERIFIED_KEYS[v];
 }
 
+const VERIFIED_HINT_KEYS = {
+  link: "people_verified_link_hint",
+  compared: "people_verified_compared_hint",
+  first_use: "people_verified_first_use_hint",
+} as const satisfies Record<RelayVerifiedBy, string>;
+
+/** What each way of verifying means, for the badge's tooltip. */
+export function verifiedByHintKey(
+  v: RelayVerifiedBy,
+): (typeof VERIFIED_HINT_KEYS)[RelayVerifiedBy] {
+  return VERIFIED_HINT_KEYS[v];
+}
+
+const TRANSPORT_KEYS = {
+  pipe: "people_transport_pipe",
+  direct: "people_transport_direct",
+} as const;
+
+/** The label for a session's transport; an unknown one shows as is. */
+export function transportKey(
+  transport: string,
+): (typeof TRANSPORT_KEYS)[keyof typeof TRANSPORT_KEYS] | null {
+  return transport in TRANSPORT_KEYS
+    ? TRANSPORT_KEYS[transport as keyof typeof TRANSPORT_KEYS]
+    : null;
+}
+
 /** Open invite proposals this teammate may have joined through, for the
  *  host to confirm: a targeted invite for them first, then link invites
- *  for a team they are in. Nothing once they already hold a grant. */
+ *  for a team they are in that they were not already in when the link was
+ *  made (issue 1268). A link proposal that does not record who was there is
+ *  offered to nobody; core refuses the same. Nothing once they already
+ *  hold a grant. */
 export function proposalsFor(
   accountId: string,
   status: RelayStatus | null,
@@ -163,7 +193,12 @@ export function proposalsFor(
     (p) => p.expires_at_ms > now && p.team_id !== null && teams.has(p.team_id),
   );
   const targeted = open.filter((p) => p.target_account_id === accountId);
-  const links = open.filter((p) => p.target_account_id === null);
+  const links = open.filter(
+    (p) =>
+      p.target_account_id === null &&
+      p.prior_member_ids !== null &&
+      !p.prior_member_ids.includes(accountId),
+  );
   return [...targeted, ...links];
 }
 

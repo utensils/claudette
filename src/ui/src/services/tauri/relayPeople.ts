@@ -11,8 +11,9 @@ import type {
 } from "../../types/relay";
 
 // Teams, teammates and the host's people (issues 1125, 1126 and 1128). Every
-// command is local-only on the Rust side. Team commands reject with a
-// `RelayUiError` ({code, message}); people commands reject with a string.
+// command is local-only on the Rust side, and each rejects with a
+// `RelayUiError` ({code, message}, plus both fingerprints when a link's
+// binding contradicts an account's log).
 // An invite link holds a secret: these wrappers never log or keep it.
 
 /** Read a pasted invite link without redeeming it (no secret returned). */
@@ -100,7 +101,8 @@ export function relayAnswerJoinRequest(id: string, approve: boolean): Promise<bo
 }
 
 /** Turn an invite's proposal into a grant for the teammate who joined,
- *  after the user compared `fingerprint`. */
+ *  after the user typed the `fingerprint` they read out. Core refuses
+ *  anyone the invite was not for (issue 1268). */
 export function relayConfirmInviteGrant(
   inviteId: string,
   accountId: string,
@@ -119,4 +121,9 @@ export function relayGrantPerson(
   displayName: string | null,
 ): Promise<RelayPersonGrant> {
   return invoke("relay_grant_person", { accountId, fingerprint, role, scope, displayName });
+}
+
+/** Drop an invite's proposal without granting anything. */
+export function relayDismissProposal(inviteId: string): Promise<boolean> {
+  return invoke("relay_dismiss_invite_proposal", { inviteId });
 }

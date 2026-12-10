@@ -31,12 +31,26 @@ function PeopleBody() {
   const status = useAppStore((s) => s.relayStatus);
   const { people, refresh } = useRelayPeople();
   const [dialog, setDialog] = useState<"invite" | "join" | null>(null);
+  // The user's toggle, and how many waiting requests they last hid: a new
+  // request opens the host's people again on its own.
   const [showHost, setShowHost] = useState(false);
+  const [hiddenWaiting, setHiddenWaiting] = useState(0);
   if (!status) return null;
   const groups = teamGroups(status);
   const changes = identityChanges(status);
   const connected = people?.connected.filter((s) => !s.own_account).length ?? 0;
   const waiting = people?.join_requests.length ?? 0;
+  // Requests answered meanwhile lower the mark, so the next one reopens.
+  if (hiddenWaiting > waiting) setHiddenWaiting(waiting);
+  const expanded = showHost || waiting > hiddenWaiting;
+  const toggleHost = () => {
+    if (expanded) {
+      setShowHost(false);
+      setHiddenWaiting(waiting);
+    } else {
+      setShowHost(true);
+    }
+  };
 
   return (
     <div className={styles.section} data-testid="people-section">
@@ -74,16 +88,11 @@ function PeopleBody() {
             {t("people_connected", { count: connected })}
             {waiting > 0 ? ` · ${t("people_waiting", { count: waiting })}` : ""}
           </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-expanded={showHost || waiting > 0}
-            onClick={() => setShowHost(!showHost)}
-          >
-            {showHost ? t("people_hide") : t("people_manage")}
+          <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={toggleHost}>
+            {expanded ? t("people_hide") : t("people_manage")}
           </Button>
         </div>
-        {(showHost || waiting > 0) && (
+        {expanded && (
           <ConnectedPeople status={status} people={people} refresh={refresh} />
         )}
       </div>

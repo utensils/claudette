@@ -3,21 +3,32 @@ import { useTranslation } from "react-i18next";
 import {
   relayAnswerJoinRequest,
   relayConfirmInviteGrant,
+  relayDismissProposal,
   relayEndSession,
   relayRemovePerson,
   relaySetAskBeforeJoin,
   relaySetPersonRole,
 } from "../../services/tauri";
 import type {
+  RelayContact,
   RelayGrantScope,
+  RelayInviteProposal,
   RelayPeople,
   RelayPersonGrant,
   RelayRole,
   RelayStatus,
+  RelayUiError,
 } from "../../types/relay";
 import { Button, Switch } from "../ui";
 import { ConfirmButton } from "../settings/sections/relay/ConfirmButton";
-import { connectedToWorkspace, personName, proposalsFor, rolesForScope } from "./peopleModel";
+import { relayErrorText, toRelayUiError } from "../relay/relayModel";
+import {
+  connectedToWorkspace,
+  personName,
+  proposalsFor,
+  rolesForScope,
+  transportKey,
+} from "./peopleModel";
 import styles from "./People.module.css";
 
 export interface WorkspaceFilter {
@@ -54,7 +65,8 @@ export function ConnectedPeople({
   filter?: WorkspaceFilter | null;
 }) {
   const { t } = useTranslation("sidebar");
-  const [error, setError] = useState<string | null>(null);
+  const { t: tSettings } = useTranslation("settings");
+  const [error, setError] = useState<RelayUiError | null>(null);
   if (!people) return null;
 
   const run = async (f: () => Promise<unknown>) => {
@@ -62,7 +74,7 @@ export function ConnectedPeople({
     try {
       await f();
     } catch (e) {
-      setError(typeof e === "string" ? e : String((e as { message?: string }).message ?? e));
+      setError(toRelayUiError(e));
     } finally {
       refresh();
     }
@@ -83,6 +95,12 @@ export function ConnectedPeople({
     scope.kind === "whole_machine"
       ? t("people_scope_machine")
       : t("people_scope_count", { count: scope.targets.length });
+  const transportLabel = (transport: string) => {
+    const key = transportKey(transport);
+    return key ? t(key) : transport;
+  };
+  const teamName = (id: string | null) =>
+    status?.teams.teams.find((x) => x.team_id === id)?.name ?? "";
 
   return (
     <div className={styles.stack} data-testid="connected-people">
@@ -116,42 +134,16 @@ export function ConnectedPeople({
         </div>
       ))}
 
-      {toConfirm.map(({ contact, proposals }) => {
-        const p = proposals[0];
-        return (
-          <div key={contact.account_id} className={styles.card} data-testid="people-confirm-grant">
-            <div className={styles.hint}>
-              {t("people_confirm_grant", {
-                name: contact.display_name,
-                role: t(`people_role_${p.role}`),
-                scope: scopeLabel(p.scope),
-              })}
-            </div>
-            <div className={styles.inline}>
-              <span className={styles.hint}>{t("people_fingerprint")}</span>
-              <span className={styles.fingerprint}>{contact.fingerprint}</span>
-            </div>
-            <div className={styles.actions}>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() =>
-                  void run(() =>
-                    relayConfirmInviteGrant(
-                      p.invite_id,
-                      contact.account_id,
-                      contact.fingerprint ?? "",
-                      contact.display_name,
-                    ),
-                  )
-                }
-              >
-                {t("people_confirm_grant_action")}
-              </Button>
-            </div>
-          </div>
-        );
-      })}
+      {toConfirm.map(({ contact, proposals }) => (
+        <ConfirmGrantCard
+          key={contact.account_id}
+          contact={contact}
+          proposal={proposals[0]}
+          team={teamName(proposals[0].team_id)}
+          scope={scopeLabel(proposals[0].scope)}
+          run={run}
+        />
+      ))}
 
       {grants.length === 0 && sessions.length === 0 && (
         <div className={styles.hint}>{t("people_nobody")}</div>
@@ -200,7 +192,10 @@ export function ConnectedPeople({
               {live.map((s) => (
                 <div key={s.session_id} className={styles.device}>
                   <span className={styles.deviceName}>
-                    {t("people_session", { device: s.device_name, transport: s.transport })}
+                    {t("people_session", {
+                      device: s.device_name,
+                      transport: transportLabel(s.transport),
+                    })}
                   </span>
                   <Button size="sm" variant="ghost" onClick={() => void run(() => relayEndSession(s.session_id))}>
                     {t("people_end_session")}
@@ -211,7 +206,78 @@ export function ConnectedPeople({
           </div>
         );
       })}
-      {error && <div className={styles.error}>{error}</div>}
+      {error && <div className={styles.error}>{relayErrorText(tSettings, error)}</div>}
+    </div>
+  );
+}
+
+/**
+ * Confirm the access an invite proposed for a teammate who joined (issue
+ * 1268). A link names nobody, so the card says only that someone in the
+ * team may have used it; the name is the relay's, unverified. The host
+ * types the fingerprint the person reads out, and core grants only if it
+ * matches and the person is someone the invite could have been for.
+ */
+function ConfirmGrantCard({
+  contact,
+  proposal,
+  team,
+  scope,
+  run,
+}: {
+  contact: RelayContact;
+  proposal: RelayInviteProposal;
+  team: string;
+  scope: string;
+  run: (f: () => Promise<unknown>) => Promise<void>;
+}) {
+  const { t } = useTranslation("sidebar");
+  const [typed, setTyped] = useState("");
+  const isLink = proposal.target_account_id === null;
+  const vars = { name: contact.display_name, team, role: t(`people_role_${proposal.role}`), scope };
+  return (
+    <div className={styles.card} data-testid="people-confirm-grant">
+      <div className={styles.hint}>
+        {isLink ? t("people_confirm_grant_link", vars) : t("people_confirm_grant_targeted", vars)}
+      </div>
+      <div className={styles.hint}>{t("people_name_unverified", { name: contact.display_name })}</div>
+      <div className={styles.hint}>{t("people_confirm_grant_compare")}</div>
+      <input
+        className={styles.input}
+        value={typed}
+        onChange={(e) => setTyped(e.target.value)}
+        aria-label={t("people_confirm_grant_label")}
+        placeholder={t("people_compare_placeholder")}
+        autoComplete="off"
+        spellCheck={false}
+        data-testid="people-confirm-fingerprint"
+      />
+      <div className={styles.actions}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => void run(() => relayDismissProposal(proposal.invite_id))}
+        >
+          {t("people_dismiss")}
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={!typed.trim()}
+          onClick={() =>
+            void run(() =>
+              relayConfirmInviteGrant(
+                proposal.invite_id,
+                contact.account_id,
+                typed.trim(),
+                contact.display_name,
+              ),
+            )
+          }
+        >
+          {t("people_confirm_grant_action")}
+        </Button>
+      </div>
     </div>
   );
 }

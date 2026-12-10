@@ -41,10 +41,17 @@ export function InviteDialog({
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmClose, setConfirmClose] = useState(false);
 
   const close = () => {
     setCreated(null);
     onClose();
+  };
+  // A created link is shown only once: closing (Escape, the backdrop, the
+  // close button) before copying it asks first; Done always closes.
+  const requestClose = () => {
+    if (created?.url && !copied) setConfirmClose(true);
+    else close();
   };
 
   // People already met through a team, other than this account.
@@ -58,7 +65,13 @@ export function InviteDialog({
     setBusy(true);
     setError(null);
     try {
-      const team = teamId === NEW_TEAM ? await relayCreateTeam(teamName.trim()) : teamId;
+      let team = teamId;
+      if (team === NEW_TEAM) {
+        team = await relayCreateTeam(teamName.trim());
+        // A retry after a later step failed reuses this team, never makes
+        // a second one.
+        setTeamId(team);
+      }
       const selfShared = teams
         .find((x) => x.team_id === team)
         ?.devices.some((d) => d.is_self);
@@ -82,7 +95,7 @@ export function InviteDialog({
 
   if (created) {
     return (
-      <Modal title={t("people_invite_title")} onClose={close}>
+      <Modal title={t("people_invite_title")} onClose={requestClose}>
         <div className={styles.stack} data-testid="people-invite-created">
           {created.url ? (
             <>
@@ -109,6 +122,19 @@ export function InviteDialog({
             <div className={styles.hint}>{t("people_invite_sent")}</div>
           )}
           {error && <div className={styles.error}>{error}</div>}
+          {confirmClose && (
+            <div className={styles.warning} role="alert" data-testid="people-invite-close-uncopied">
+              <div className={styles.hint}>{t("people_invite_close_uncopied")}</div>
+              <div className={styles.actions}>
+                <Button size="sm" variant="ghost" onClick={() => setConfirmClose(false)}>
+                  {t("people_cancel")}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={close}>
+                  {t("people_invite_close_anyway")}
+                </Button>
+              </div>
+            </div>
+          )}
           <div className={styles.actions}>
             <Button variant="ghost" onClick={close}>
               {t("people_done")}
@@ -128,6 +154,7 @@ export function InviteDialog({
         <select
           id="people-team"
           className={styles.select}
+          autoFocus
           value={teamId}
           onChange={(e) => setTeamId(e.target.value)}
         >

@@ -3,12 +3,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupUi, renderUi } from "../ui/test-render";
 import type { RelayPeople, RelayPersonGrant, RelaySessionSummary } from "../../types/relay";
-import { SEAN, SEAN_FP, TEAM, makePeople, makeTeamsStatus } from "./peopleFixtures";
-import { buttonByText, buttonsByText, choose, click, settle } from "./testUtils";
+import type { RelayInviteProposal } from "../../types/relay";
+import { KIM, NEW_FP, SEAN, SEAN_FP, TEAM, makePeople, makeTeamsStatus } from "./peopleFixtures";
+import { buttonByText, buttonsByText, choose, click, settle, typeInto } from "./testUtils";
 
 const services = vi.hoisted(() => ({
   relayAnswerJoinRequest: vi.fn(() => Promise.resolve()),
-  relayConfirmInviteGrant: vi.fn(() => Promise.resolve()),
+  relayConfirmInviteGrant: vi.fn<(...args: unknown[]) => Promise<unknown>>(() => Promise.resolve()),
+  relayDismissProposal: vi.fn(() => Promise.resolve(true)),
   relayEndSession: vi.fn(() => Promise.resolve()),
   relayRemovePerson: vi.fn(() => Promise.resolve()),
   relaySetAskBeforeJoin: vi.fn(() => Promise.resolve()),
@@ -124,25 +126,81 @@ describe("ConnectedPeople", () => {
     expect(services.relayAnswerJoinRequest).toHaveBeenCalledWith("r1", true);
   });
 
-  it("asks to confirm the grant proposed in an invite once the teammate joined", async () => {
-    await render(
-      makePeople({
-        proposals: [
-          {
-            invite_id: "i1",
-            role: "viewer",
-            scope: { kind: "whole_machine" },
-            expires_at_ms: Date.now() + 60_000,
-            team_id: TEAM,
-            target_account_id: SEAN,
-          },
-        ],
-      }),
-    );
-    expect(document.querySelector('[data-testid="people-confirm-grant"]')?.textContent).toContain(SEAN_FP);
+  const proposal = (overrides: Partial<RelayInviteProposal> = {}): RelayInviteProposal => ({
+    invite_id: "i1",
+    role: "viewer",
+    scope: { kind: "whole_machine" },
+    expires_at_ms: Date.now() + 60_000,
+    team_id: TEAM,
+    target_account_id: SEAN,
+    prior_member_ids: null,
+    ...overrides,
+  });
+  const card = () => document.querySelector('[data-testid="people-confirm-grant"]');
+  const fingerprintInput = () =>
+    document.querySelector<HTMLInputElement>('[data-testid="people-confirm-fingerprint"]')!;
+
+  it("confirms a targeted invite only with the fingerprint the host typed", async () => {
+    await render(makePeople({ proposals: [proposal()] }));
+    expect(card()?.textContent).toContain("people_confirm_grant_targeted");
+    expect(card()?.textContent).toContain("people_name_unverified");
+    // The fingerprint is not shown to click through: the host types it.
+    expect(card()?.textContent).not.toContain(SEAN_FP);
+    expect(buttonByText("people_confirm_grant_action").disabled).toBe(true);
+    await typeInto(fingerprintInput(), ` ${SEAN_FP} `);
     await click(buttonByText("people_confirm_grant_action"));
     await settle();
     expect(services.relayConfirmInviteGrant).toHaveBeenCalledWith("i1", SEAN, SEAN_FP, "Sean");
+  });
+
+  it("sends core the fingerprint typed, never the pinned one, for it to compare", async () => {
+    await render(makePeople({ proposals: [proposal()] }));
+    await typeInto(fingerprintInput(), NEW_FP);
+    await click(buttonByText("people_confirm_grant_action"));
+    await settle();
+    expect(services.relayConfirmInviteGrant).toHaveBeenCalledWith("i1", SEAN, NEW_FP, "Sean");
+  });
+
+  it("words a link proposal as someone in the team who may have used it", async () => {
+    await render(makePeople({ proposals: [proposal({ target_account_id: null, prior_member_ids: [KIM] })] }));
+    expect(card()?.textContent).toContain("people_confirm_grant_link");
+    expect(card()?.textContent).toContain('"team":"Platform"');
+    expect(card()?.textContent).toContain("people_name_unverified");
+  });
+
+  it("never offers a link to someone who was in the team when it was made", async () => {
+    await render(
+      makePeople({ proposals: [proposal({ target_account_id: null, prior_member_ids: [KIM, SEAN] })] }),
+    );
+    expect(card()).toBeNull();
+  });
+
+  it("dismisses a proposal without granting", async () => {
+    await render(makePeople({ proposals: [proposal()] }));
+    await click(buttonByText("people_dismiss"));
+    await settle();
+    expect(services.relayDismissProposal).toHaveBeenCalledWith("i1");
+    expect(services.relayConfirmInviteGrant).not.toHaveBeenCalled();
+  });
+
+  it("shows a refused confirmation through its error code", async () => {
+    services.relayConfirmInviteGrant.mockRejectedValueOnce({
+      code: "proposal_existing_member",
+      message: "already a member",
+    });
+    const { c } = await render(makePeople({ proposals: [proposal()] }));
+    await typeInto(fingerprintInput(), SEAN_FP);
+    await click(buttonByText("people_confirm_grant_action"));
+    await settle();
+    expect(c.textContent).toContain("relay_error_proposal_existing_member");
+    expect(c.textContent).not.toContain("already a member");
+  });
+
+  it("labels a session's transport", async () => {
+    const { c } = await render(
+      makePeople({ grants: [grant({ kind: "whole_machine" })], connected: [session] }),
+    );
+    expect(c.textContent).toContain('"transport":"people_transport_pipe"');
   });
 
   it("narrows to the people who can see one workspace", async () => {

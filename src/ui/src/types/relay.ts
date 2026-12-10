@@ -98,6 +98,9 @@ export interface RelayTicket {
 export interface RelayUiError {
   code: string;
   message: string;
+  /** A log whose fingerprint contradicts the one a link bound: both, for
+   *  the user to compare and forget the binding (issue 1268). */
+  fingerprints?: { bound: string; served: string };
 }
 
 export interface RelayStatus {
@@ -173,7 +176,15 @@ export type RelayVerifiedBy = "link" | "compared" | "first_use";
 export type RelayContactStatus =
   | { state: "pinned" }
   | { state: "identity_changed"; pinned_fingerprint: string; new_fingerprint: string }
-  | { state: "refused"; code: string; message: string }
+  | {
+      state: "refused";
+      code: string;
+      message: string;
+      /** Set when a link binding blocks this teammate (issue 1268): the bound
+       *  fingerprint and the one the relay serves. */
+      bound_fingerprint?: string;
+      served_fingerprint?: string;
+    }
   | { state: "unavailable"; message: string };
 
 export interface RelayContact {
@@ -290,6 +301,10 @@ export interface RelayInviteProposal {
   expires_at_ms: number;
   team_id: string | null;
   target_account_id: string | null;
+  /** A team link's members when it was created (issue 1268): none of them can
+   *  be the person who used it. `null` for targeted invites and for
+   *  proposals written before this was recorded. */
+  prior_member_ids: string[] | null;
 }
 
 /** What a live session may see (`remote_access::scope::Scope`). */

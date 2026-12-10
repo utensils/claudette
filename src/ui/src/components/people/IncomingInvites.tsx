@@ -1,9 +1,15 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { relayAcceptInvite, relayDeclineInvite } from "../../services/tauri";
-import type { RelayJoinedTeam, RelayPendingInvite, RelayStatus } from "../../types/relay";
+import type {
+  RelayJoinedTeam,
+  RelayPendingInvite,
+  RelayStatus,
+  RelayUiError,
+} from "../../types/relay";
 import { Button } from "../ui";
 import { relayErrorText, toRelayUiError } from "../relay/relayModel";
+import { BindingConflict } from "./BindingConflict";
 import { FingerprintCompare } from "./FingerprintCompare";
 import { contactOf } from "./peopleModel";
 import styles from "./People.module.css";
@@ -17,7 +23,8 @@ export function IncomingInvites({ status }: { status: RelayStatus }) {
   const { t } = useTranslation("sidebar");
   const { t: tSettings } = useTranslation("settings");
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // The failed invite's inviter goes with the error, for "forget".
+  const [error, setError] = useState<{ error: RelayUiError; inviter: string } | null>(null);
   const [joined, setJoined] = useState<RelayJoinedTeam | null>(null);
   const invites = status.teams.invites;
   if (invites.length === 0 && !joined) return null;
@@ -29,7 +36,7 @@ export function IncomingInvites({ status }: { status: RelayStatus }) {
       if (accept) setJoined(await relayAcceptInvite(invite.invite_id));
       else await relayDeclineInvite(invite.invite_id);
     } catch (e) {
-      setError(relayErrorText(tSettings, toRelayUiError(e)));
+      setError({ error: toRelayUiError(e), inviter: invite.inviter.account_id });
     } finally {
       setBusy(null);
     }
@@ -73,7 +80,15 @@ export function IncomingInvites({ status }: { status: RelayStatus }) {
           </div>
         );
       })}
-      {error && <div className={`${styles.error} ${styles.group}`}>{error}</div>}
+      {error && <div className={`${styles.error} ${styles.group}`}>{relayErrorText(tSettings, error.error)}</div>}
+      {error?.error.fingerprints && (
+        <BindingConflict
+          accountId={error.inviter}
+          bound={error.error.fingerprints.bound}
+          served={error.error.fingerprints.served}
+          onForgotten={() => setError(null)}
+        />
+      )}
       {joined && (
         <div className={styles.card} data-testid="people-joined">
           <div className={styles.hint}>

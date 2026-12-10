@@ -5,8 +5,9 @@ import type { RelayTeamDevice } from "../../types/relay";
 import { Button } from "../ui";
 import { relayConnectionId, relayErrorText, toRelayUiError } from "../relay/relayModel";
 import { connectRelayContact, disconnectRelayDevice } from "../sidebar/relayConnectionActions";
+import { BindingConflict } from "./BindingConflict";
 import { FingerprintCompare } from "./FingerprintCompare";
-import { contactBlock, type TeammateView, verifiedByKey } from "./peopleModel";
+import { contactBlock, type TeammateView, verifiedByHintKey, verifiedByKey } from "./peopleModel";
 import styles from "./People.module.css";
 
 /**
@@ -63,7 +64,11 @@ export function TeammateRow({ mate }: { mate: TeammateView }) {
           {mate.displayName}
         </button>
         {contact?.verified_by && (
-          <span className={styles.badge} data-testid="people-verified-by">
+          <span
+            className={styles.badge}
+            title={t(verifiedByHintKey(contact.verified_by))}
+            data-testid="people-verified-by"
+          >
             {t(verifiedByKey(contact.verified_by))}
           </span>
         )}
@@ -124,14 +129,21 @@ export function TeammateRow({ mate }: { mate: TeammateView }) {
           ) : (
             <span className={styles.hint}>{t("people_not_verified_yet")}</span>
           )}
-          {contact?.status.state === "refused" && (
-            <span className={styles.error}>
-              {relayErrorText(tSettings, {
-                code: contact.status.code,
-                message: contact.status.message,
-              })}
-            </span>
-          )}
+          {contact?.status.state === "refused" &&
+            (contact.status.bound_fingerprint && contact.status.served_fingerprint ? (
+              <BindingConflict
+                accountId={mate.accountId}
+                bound={contact.status.bound_fingerprint}
+                served={contact.status.served_fingerprint}
+              />
+            ) : (
+              <span className={styles.error}>
+                {relayErrorText(tSettings, {
+                  code: contact.status.code,
+                  message: contact.status.message,
+                })}
+              </span>
+            ))}
         </div>
       )}
     </div>

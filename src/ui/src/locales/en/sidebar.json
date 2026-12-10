@@ -307,5 +307,21 @@
   "people_remove": "Remove",
   "people_remove_question": "Remove {{name}}? Their sessions end and the agents they started stop.",
   "people_session": "{{device}} ({{transport}})",
-  "people_end_session": "End session"
+  "people_end_session": "End session",
+  "people_confirm_grant_link": "Someone in {{team}} may have used your invite link. If it was {{name}}, give them {{role}} on {{scope}}?",
+  "people_confirm_grant_targeted": "{{name}} joined {{team}} through your invite. Give them {{role}} on {{scope}}?",
+  "people_confirm_grant_compare": "Ask them to read out their fingerprint and type it here. Access is given only if it matches.",
+  "people_confirm_grant_label": "Fingerprint they read out to you",
+  "people_dismiss": "Dismiss",
+  "people_binding_refused": "An invite link you used named another fingerprint for this person, so this device refuses them. If the link was wrong, or they really changed their identity, compare their fingerprint with them over another channel, then forget the link's fingerprint.",
+  "people_binding_link": "Fingerprint in the link",
+  "people_binding_served": "Fingerprint their account has now",
+  "people_forget_link_fp": "Forget the link's fingerprint",
+  "people_transport_pipe": "through the relay",
+  "people_transport_direct": "direct",
+  "people_verified_link_hint": "Their fingerprint matched the one in an invite link you used.",
+  "people_verified_compared_hint": "You compared their fingerprint with them.",
+  "people_verified_first_use_hint": "Trusted the first time this device saw them. Compare fingerprints with them to be sure.",
+  "people_invite_close_uncopied": "You haven't copied the link, and it's shown only once. Close anyway?",
+  "people_invite_close_anyway": "Close anyway"
 }
