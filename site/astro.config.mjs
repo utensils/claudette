@@ -134,6 +134,7 @@ export default defineConfig({
             { slug: 'features/mobile-app' },
             { slug: 'features/cli-client' },
             { slug: 'features/relay' },
+            { slug: 'features/sharing-documents' },
           ],
         },
         {
