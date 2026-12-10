@@ -27,7 +27,9 @@ import {
 import { ResizeHandle } from "../../layout/ResizeHandle";
 import { DocumentFrame, type DocumentSelection } from "../DocumentFrame";
 import { LoadingLabel } from "../../ui";
+import { DocumentMetaRow } from "./DocumentMetaRow";
 import { DocumentPaneHeader } from "./DocumentPaneHeader";
+import { useAcceptDocument } from "./useAcceptDocument";
 import { DocumentSourceView } from "./DocumentSourceView";
 import { computePaneLayout, DOCUMENT_PANE_MIN_WIDTH } from "./paneLayout";
 import { useDocumentPaneData } from "./useDocumentPaneData";
@@ -64,7 +66,15 @@ export function DocumentPane(props: DocumentPaneProps) {
   const visible = useAppStore(selectVisibleDocumentPane);
   const workspaceId = useAppStore((s) => s.documentPaneWorkspaceId);
   if (visible === null) return null;
-  return <DocumentPaneView {...props} pane={visible} workspaceId={workspaceId} />;
+  // Keyed: another document is a new view, so a record never pairs with the wrong id.
+  return (
+    <DocumentPaneView
+      key={visible.documentId}
+      {...props}
+      pane={visible}
+      workspaceId={workspaceId}
+    />
+  );
 }
 
 interface Measured {
@@ -129,6 +139,7 @@ function DocumentPaneView({
   const sidebarVisible = useAppStore((s) => s.sidebarVisible);
 
   const { record, latest, shown, error, reload } = useDocumentPaneData(pane, workspaceId);
+  const { accept, accepting } = useAcceptDocument(documentId, shown, reload);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [selection, setSelection] = useState<DocumentSelection | null>(null);
   const titleId = useId();
@@ -349,7 +360,10 @@ function DocumentPaneView({
             );
           }}
           onClose={close}
+          onAccept={accept}
+          accepting={accepting}
         />
+        {record && <DocumentMetaRow record={record} />}
         <div className={styles.body}>
           {body}
           {selection !== null && renderSelectionActions && (

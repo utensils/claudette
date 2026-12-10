@@ -103,6 +103,8 @@ const NON_THEMEABLE_ROOT_TOKENS = new Set<string>([
   // Derived composites — defined in :root via var(), no per-theme override expected.
   "context-meter-normal", "context-meter-warn", "context-meter-near-full", "context-meter-critical",
   "metric-negative", "metric-negative-soft",
+  // Document status marks: literals per built-in theme, derived for user themes.
+  "doc-status-draft", "doc-status-in-review", "doc-status-accepted", "doc-status-superseded",
   // git-gutter-modified is set per-theme but not exposed via the user JSON allowlist yet.
   "git-gutter-modified",
 ]);

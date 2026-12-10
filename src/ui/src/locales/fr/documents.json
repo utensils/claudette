@@ -245,5 +245,30 @@
     "refs_count_mixed_one": "{{count}} référence",
     "refs_count_mixed_many": "{{count}} de références",
     "refs_count_mixed_other": "{{count}} références"
+  },
+  "lifecycle": {
+    "status_draft": "Brouillon",
+    "status_in_review": "En revue",
+    "status_accepted": "Accepté",
+    "status_superseded": "Remplacé",
+    "filter_status": "Statut",
+    "any_status": "Tous les statuts",
+    "accept": "Marquer comme accepté",
+    "accepting": "Acceptation…",
+    "accept_newer": "Une version plus récente existe. Elle s'affiche maintenant ; relisez-la avant d'accepter.",
+    "accept_failed": "Impossible de marquer ce document comme accepté.",
+    "written_by": "Rédigé par {{name}}",
+    "for": "pour {{name}}",
+    "reviewed_by": "relu par {{names}}",
+    "reviewed_by_more": "relu par {{names}} et {{count}} autre(s)",
+    "links": "liens",
+    "replaces": "Remplace",
+    "replaced_by": "Remplacé par",
+    "document_unavailable": "un document qui n'est plus disponible",
+    "accepted_at_version": "Accepté en v{{version}}",
+    "acceptance_requested": "Acceptation demandée",
+    "notes_one": "{{count}} remarque de publication",
+    "notes_many": "{{count}} de remarques de publication",
+    "notes_other": "{{count}} remarques de publication"
   }
 }

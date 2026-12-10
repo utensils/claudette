@@ -82,7 +82,7 @@ A `doc_create`, `doc_edit` or `doc_replace` call shows as a card instead of a to
 | **Revision** | `v1 → v2`, the number of lines added and removed (`+N −M`), and the agent's change summary | **Open v2**, **Compare** |
 | **Conflict** | **v2 is stale**: someone saved a newer version first, so the edit was not saved. When the agent retries and succeeds, the card adds the comparison. | **Compare v2 → v3** |
 
-A **Published** or **Revision** card whose version has any warnings (host warnings, or the [writing checks](#warnings)) is shown in a warning state: it lists the warnings, **Open** becomes **Open anyway**, and **Allow host** appears for each host that is not on the allowlist.
+A **Published** or **Revision** card whose version has a blocked-host warning (a script, stylesheet, font or image host that is not on the allowlist) is in a blocked state: it lists the warnings, **Open** becomes **Open anyway**, and **Allow host** appears for each host. The advisory [writing checks](#warnings) (a block that does not match its schema, raw colours, a number without a source, code without a commit, an image without alt text) do not block the card: they show as a quiet count such as **2 publish notes** that expands to the messages.
 
 **Document not saved** appears when a call fails with a documented error, and **This document is no longer available** appears if the document can no longer be read. The other five tools, such as `doc_search` and `doc_get`, appear as ordinary tool rows with a one-line summary.
 
@@ -92,14 +92,17 @@ Previews on cards and in the library are the document itself, shown small and no
 
 **Open** on a card shows the document in a pane to the right of the chat. The document fills the pane and scrolls inside it. Drag the handle to resize the pane. When the window is too narrow for both, the pane covers the chat and **Back to chat** replaces the close button.
 
-The pane header has:
+The pane header wraps onto a second line when the pane is narrow. It has:
 
-- the title and a version chip. Choose a version from the chip to look at an older one.
+- the title, a version chip (choose a version from it to look at an older one) and a status chip: a dot and the word **Draft**, **In review**, **Accepted** or **Superseded**.
+- **Mark accepted**, the only place a document becomes Accepted. It is offered only for the current version of a **Draft** or **In review** document, and it accepts the version you are looking at. If a newer version was saved meanwhile, nothing is accepted: you are told, and the pane shows the newer version.
 - **History**, which opens the document's [review view](#reviewing-versions).
 - **View source**, which shows the stored HTML as plain text.
 - **Open in browser**.
 - **More actions**: **Export HTML…**, **Pin** or **Unpin**, **Archive** or **Unarchive**.
 - **Close**.
+
+Under the header, a line shows who wrote the document (documents written by an agent show **Written by** with the agent's name unless the metadata sets another author), who it is for, who reviewed it and its links, from the document's metadata. It also names the document it replaces or the one that replaced it, by title. A document link opens that document, a workspace link opens the file in the workspace the document was written in (plain text once that workspace is gone), and a web link asks for confirmation first, like [links inside a document](#links-inside-a-document). Long values are shortened and nothing in this line is treated as markup.
 
 The pane belongs to the workspace you opened it in: it disappears when you switch to another workspace and returns when you come back.
 
@@ -131,8 +134,8 @@ To refer to a whole document, type `@` and part of its title in the composer. Fi
 The **Documents** button in the sidebar header (a document icon with a count badge, shown as 99+ above 99) opens the library in place of the chat. Click it again to go back.
 
 - **Search** covers title, description, tags and the document's visible text, and highlights matches. Results are ordered by best match while you search, otherwise by most recently updated.
-- **Filters**: **Repository**, **Workspace**, **Made by** (the agent, including **CLI**), **Tag**, **Updated** (**Any time**, **Past 24 hours**, **Past 7 days**, **Past 30 days**), **Pinned** and **Archived**. The choices list only values that documents actually have. **Clear filters** resets them.
-- **Grid view** and **List view**, with live previews on cards.
+- **Filters**: **Repository**, **Workspace**, **Made by** (the agent, including **CLI**), **Tag**, **Status** (**Any status**, **Draft**, **In review**, **Accepted**, **Superseded**), **Updated** (**Any time**, **Past 24 hours**, **Past 7 days**, **Past 30 days**), **Pinned** and **Archived**. The Repository, Workspace, Made by and Tag choices list only values that documents actually have; Status always offers all four. **Clear filters** resets them.
+- **Grid view** and **List view**, with live previews on cards. Each card shows its status.
 - **Pin** marks a document and counts it in the header. Pinned documents are not moved to the top.
 - **Archive** hides a document from the library. Turn on the **Archived** filter to see archived documents, and **Unarchive** to bring one back.
 - Each card has a menu with **Pin**, **Archive** and **Open in browser**. Click a card to open its review view.

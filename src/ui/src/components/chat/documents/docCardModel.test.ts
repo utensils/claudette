@@ -81,6 +81,7 @@ describe("docCardModel", () => {
         byteSize: CREATE_HTML.length,
         libraries: ["chart.js"],
         warnings: [],
+        notes: [],
       });
     });
 
@@ -96,6 +97,7 @@ describe("docCardModel", () => {
         removed: 1,
         changeSummary: "Add p99 to the latency toggle",
         warnings: [],
+        notes: [],
       });
     });
 

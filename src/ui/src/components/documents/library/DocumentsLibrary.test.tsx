@@ -186,6 +186,25 @@ describe("DocumentsLibrary", () => {
     expect(filters()).toMatchObject({ pinned: true, archived: true });
   });
 
+  it("filters by status, lists the four statuses, and shows each document's status word", async () => {
+    setStore([hit("a", { status: "accepted" }), hit("b", { status: "superseded" })]);
+    await renderUi(<DocumentsLibrary />);
+    expect(optionLabels(select("Status"))).toEqual([
+      "Any status",
+      "Draft",
+      "In review",
+      "Accepted",
+      "Superseded",
+    ]);
+    const words = [...document.querySelectorAll('[data-testid="document-status"]')].map((n) => n.textContent);
+    expect(words).toEqual(["Accepted", "Superseded"]);
+
+    await change(select("Status"), "in-review");
+    expect(useAppStore.getState().documentsFilters.status).toBe("in-review");
+    await change(select("Status"), "");
+    expect(useAppStore.getState().documentsFilters.status).toBeNull();
+  });
+
   it("debounces the search box into the filters", async () => {
     setStore([hit("a")]);
     await renderUi(<DocumentsLibrary />);
