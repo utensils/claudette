@@ -325,6 +325,7 @@ fn search(
         let rows = store.decisions(&DecisionFilter {
             query: a.query,
             tags: a.tags,
+            status: a.status,
             scope,
             limit: Some(DECISIONS_PER_SEARCH),
             ..Default::default()

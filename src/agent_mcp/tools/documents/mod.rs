@@ -117,6 +117,10 @@ pub struct DocSearchArgs {
         skip_serializing_if = "Option::is_none"
     )]
     pub kind: Option<DocSearchKind>,
+    /// With `kind: "decisions"` only: decisions in documents with this
+    /// status. Refused for a document search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<DocumentStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,7 +232,16 @@ pub fn parse(name: &str, args: Value) -> Result<BridgePayload, DocumentError> {
     // Some clients send no `arguments` for a tool without required ones.
     let args = if args.is_null() { json!({}) } else { args };
     let payload = match name {
-        DOC_SEARCH => BridgePayload::DocSearch(from_args(name, args)?),
+        DOC_SEARCH => {
+            let a: DocSearchArgs = from_args(name, args)?;
+            if a.status.is_some() && a.kind != Some(DocSearchKind::Decisions) {
+                return Err(DocumentError::Invalid {
+                    field: "status",
+                    message: "filters decisions only: pass kind \"decisions\" with it".into(),
+                });
+            }
+            BridgePayload::DocSearch(a)
+        }
         DOC_GUIDE => {
             let NoArgs {} = from_args(name, args)?;
             BridgePayload::DocGuide
@@ -330,6 +343,12 @@ pub fn definitions() -> Vec<Value> {
                         "enum": ["documents", "decisions"],
                         "description": "documents (the default) or decisions: the query then \
                             matches the decided, because, rejected and revisit_if text."
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": ["draft", "in-review", "accepted", "superseded"],
+                        "description": "With kind decisions only: decisions in documents with \
+                            this status, e.g. accepted for settled decisions."
                     }
                 }
             }

@@ -38,7 +38,7 @@ Agents see these as `mcp__claudette__doc_*`.
 
 | Tool | What it does | Arguments |
 |---|---|---|
-| `doc_search` | Finds documents by words in the title, description, tags or visible text. With no query, lists the most recently updated. With `kind: "decisions"`, searches decisions instead (see [Decisions](#decisions)). | `query`, `tags` (all must match), `scope`: `session`, `workspace`, `repo` (default) or `all`, `kind`: `documents` (default) or `decisions` |
+| `doc_search` | Finds documents by words in the title, description, tags or visible text. With no query, lists the most recently updated. With `kind: "decisions"`, searches decisions instead (see [Decisions](#decisions)). | `query`, `tags` (all must match), `scope`: `session`, `workspace`, `repo` (default) or `all`, `kind`: `documents` (default) or `decisions`; with `decisions` only, `status` (`draft`, `in-review`, `accepted` or `superseded`) |
 | `doc_guide` | Returns the writing guide, the theme stylesheet to inline, the allowed CDN hosts, the rich block names, the block kit's address and the status values. Called once per session. | none |
 | `doc_create` | Publishes a new document as version 1. | `title`, `html`, optional `description`, `tags` |
 | `doc_edit` | Revises a document with exact find-and-replace edits, saved as a new version. The preferred way to change a document. | `id`, `base_version`, `edits` (each `old_string` and `new_string`), `change_summary` |
@@ -74,7 +74,7 @@ Claudette keeps an index of the valid `cd-decision` blocks in the current versio
 - `written_at`: when the version that holds the decision was written;
 - `superseded_by`: the id and title of the accepted document that replaced this one, if any.
 
-The query matches words in `decided`, `because`, `rejected` and `revisit_if`; every word must appear. `scope` and `tags` work as for documents, and archived documents are left out. Without `kind`, or with `kind: "documents"`, `doc_search` returns documents exactly as before.
+The query matches words in `decided`, `because`, `rejected` and `revisit_if`; every word must appear. `scope` and `tags` work as for documents, `status` keeps decisions in documents with that status (for example `accepted` for settled ones; it is refused without `kind: "decisions"`), and archived documents are left out. Without `kind`, or with `kind: "documents"`, `doc_search` returns documents exactly as before.
 
 Blocks that fail the decision schema are not indexed. The index follows every new version, edit, replace and restore. Documents from before the index existed are indexed the first time decisions are listed (and in the background shortly after the app starts); a document whose file is missing counts as having no decisions until its next version.
 

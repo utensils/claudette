@@ -1271,4 +1271,34 @@ async fn doc_search_finds_decisions_by_scope() {
 
     let bad = c.err(DOC_SEARCH, json!({ "kind": "people" })).await;
     assert_eq!(bad["error"], "invalid");
+
+    // `status` narrows decisions to documents with that status...
+    let accepted = c
+        .ok(
+            DOC_SEARCH,
+            json!({ "kind": "decisions", "query": "sqlite", "status": "accepted" }),
+        )
+        .await;
+    assert_eq!(accepted["count"], 0, "{accepted}");
+    let drafts = c
+        .ok(
+            DOC_SEARCH,
+            json!({ "kind": "decisions", "query": "sqlite", "status": "draft" }),
+        )
+        .await;
+    assert_eq!(drafts["count"], 1, "{drafts}");
+    // ...and is refused, before the bridge, for a document search.
+    let calls = f.sink.calls.load(Ordering::SeqCst);
+    for args in [
+        json!({ "query": "sqlite", "status": "accepted" }),
+        json!({ "kind": "documents", "status": "accepted" }),
+    ] {
+        let body = c.err(DOC_SEARCH, args.clone()).await;
+        assert_eq!(
+            (body["error"].as_str(), body["field"].as_str()),
+            (Some("invalid"), Some("status")),
+            "{args}"
+        );
+    }
+    assert_eq!(f.sink.calls.load(Ordering::SeqCst), calls);
 }
