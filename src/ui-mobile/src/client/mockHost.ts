@@ -227,10 +227,8 @@ export class MockHost implements Transport {
   relayDevices: Json[] = [];
   /** What `resume_connections` does; nothing by default. */
   onResume: () => void = () => {};
-  /** The desktop's factories; decisions announce `factory-updated` on `factoryConnection`. */
-  readonly factories = new FactoryFixture((id) => this.factoryUpdated(this.factoryConnection, id));
-  /** The connection the factory fixture's events name. */
-  factoryConnection = "saved-1";
+  /** The desktop's factories; a decision announces `factory-updated` on the caller's connection. */
+  readonly factories = new FactoryFixture((c, id) => this.factoryUpdated(c, id));
 
   constructor(options: MockHostOptions = {}) {
     const profile = options.profile ?? "desktop";
@@ -594,8 +592,8 @@ export class MockHost implements Transport {
       factory_portfolio: () => this.factories.portfolio(),
       factory_get_overview: (p) => this.factories.overview(p),
       factory_task_review_rounds: (p) => this.factories.reviewRounds(p),
-      factory_owner_action_complete: (p) => this.factories.complete(p),
-      factory_review_loop_answer: (p) => this.factories.answer(p),
+      factory_owner_action_complete: (p, c) => this.factories.complete(p, c),
+      factory_review_loop_answer: (p, c) => this.factories.answer(p, c),
     };
   }
 }

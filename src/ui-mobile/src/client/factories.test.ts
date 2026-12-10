@@ -14,7 +14,7 @@ import {
 import { APPROVAL_ACTION_ID, CHECKOUT_ID, LEAD_ASK_ACTION_ID, LOOP_ASK_ACTION_ID, LOOP_TASK_ID } from "./factoryFixtures";
 import { MockHost, type HostProfile } from "./mockHost";
 
-const C = "saved-1";
+const C = "conn-1";
 
 async function connected(profile: HostProfile, features?: string[]) {
   const host = new MockHost({ profile, features });

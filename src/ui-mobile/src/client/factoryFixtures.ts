@@ -194,8 +194,10 @@ export class FactoryFixture {
   private rounds: ReviewRoundDetail[] = loopRounds();
   private nextEvent = 100;
 
-  /** Told the factory a decision changed, as the host's event does. */
-  constructor(private readonly onChanged: (factoryId: string) => void = () => {}) {}
+  /** Told which factory a decision changed, and on which connection, as the host's event does. */
+  constructor(
+    private readonly onChanged: (connectionId: string, factoryId: string) => void = () => {},
+  ) {}
 
   portfolio(): FactoriesPortfolio {
     const rows = [...this.overviews.values()].map(row);
@@ -217,7 +219,7 @@ export class FactoryFixture {
     return str(params, "task_id") === LOOP_TASK_ID ? structuredClone(this.rounds) : [];
   }
 
-  complete(params: Json): FactoryEvent {
+  complete(params: Json, connectionId: string): FactoryEvent {
     const factoryId = str(params, "factory_id") ?? "";
     const actionId = num(params, "action_id");
     const o = this.overviews.get(factoryId);
@@ -229,19 +231,20 @@ export class FactoryFixture {
     if (index < 0) throw `owner action ${actionId} is already done`;
     const [item] = o.needs_you.splice(index, 1);
     const note = str(params, "note") ?? "";
-    this.changed(factoryId);
+    this.changed(connectionId, factoryId);
     return {
       id: this.nextEvent++,
       factory_id: factoryId,
       task_id: item.task_id,
       kind: "owner_action_done",
-      body: note ? `Owner action done: ${item.summary}\n${note}` : `Owner action done: ${item.summary}`,
+      // The host stores the owner's note as the body.
+      body: note,
       data: { action_id: actionId },
       created_at: new Date().toISOString(),
     };
   }
 
-  answer(params: Json): ReviewLoopAnswerOutcome {
+  answer(params: Json, connectionId: string): ReviewLoopAnswerOutcome {
     const factoryId = str(params, "factory_id") ?? "";
     const taskId = str(params, "task_id") ?? "";
     const answer = str(params, "answer") as ReviewLoopAnswer;
@@ -257,7 +260,7 @@ export class FactoryFixture {
     );
     const o = this.overviews.get(factoryId);
     if (o) o.needs_you = o.needs_you.filter((n) => n.event_id !== waiting.ask_action_id);
-    this.changed(factoryId);
+    this.changed(connectionId, factoryId);
     return {
       task_id: taskId,
       round: waiting.round,
@@ -267,7 +270,7 @@ export class FactoryFixture {
     };
   }
 
-  private changed(factoryId: string): void {
-    queueMicrotask(() => this.onChanged(factoryId));
+  private changed(connectionId: string, factoryId: string): void {
+    queueMicrotask(() => this.onChanged(connectionId, factoryId));
   }
 }

@@ -112,6 +112,8 @@ struct Fx {
     approval_id: i64,
     /// The lead's question, on no task.
     ask_id: i64,
+    /// In review, under the review role's loop: see [`Fx::waiting_round`].
+    loop_task: FactoryTask,
 }
 
 fn repo(id: &str, path: &str) -> Repository {
@@ -285,6 +287,7 @@ fn fx() -> Fx {
         }
     }
     let approve_task = task("Saved payment methods");
+    let loop_task = task("Order history pagination");
 
     let approval_id = add_owner_action(
         &db,
@@ -326,6 +329,7 @@ fn fx() -> Fx {
         approve_task,
         approval_id,
         ask_id,
+        loop_task,
         dir,
     }
 }
@@ -351,6 +355,56 @@ impl Fx {
             .iter()
             .filter(|e| e.kind == FactoryEventKind::OwnerActionDone)
             .count()
+    }
+
+    /// Round 1 of `loop_task` resolved at the loop's cap with its ask
+    /// open, as the review loop engine writes it. Returns the ask's id.
+    fn waiting_round(&self) -> i64 {
+        use claudette::factory::review_rounds::{
+            self as rounds, REVIEW_LOOP_ASK, REVIEW_ROUND_RESOLVED, RoundOpened,
+        };
+        let db = self.db();
+        let mut factory = db.get_factory(&self.factory.id).unwrap().unwrap();
+        for role in &mut factory.recipe.roles {
+            if role.kind == RoleKind::Review {
+                role.review_loop = Some(Default::default());
+            }
+        }
+        db.update_factory(&factory).unwrap();
+        let opened = RoundOpened {
+            round: 1,
+            role_id: "review".into(),
+            loop_on: true,
+            ..Default::default()
+        };
+        let task = &self.loop_task.id;
+        let key = rounds::claim_round(&db, &factory.id, task, &opened)
+            .unwrap()
+            .unwrap();
+        db.insert_factory_event(
+            &factory.id,
+            Some(task),
+            Some(&key),
+            FactoryEventKind::Note,
+            "resolved",
+            Some(&json!({
+                "event": REVIEW_ROUND_RESOLVED,
+                "record": {"round": 1, "counts": true,
+                           "step": {"step": "ask_owner", "reason": {"kind": "round_cap", "rounds": 1}}},
+                "loop_on": true, "open_blocking": 1,
+            })),
+        )
+        .unwrap();
+        db.insert_factory_event(
+            &factory.id,
+            Some(task),
+            Some(&key),
+            FactoryEventKind::OwnerAction,
+            "Review loop: 1 round done, 1 blocking finding left",
+            Some(&json!({"event": REVIEW_LOOP_ASK, "round": 1})),
+        )
+        .unwrap()
+        .id
     }
 
     async fn overview(&self) -> Value {
@@ -675,6 +729,76 @@ async fn a_review_loop_ask_is_not_completed_as_a_plain_action() {
     assert_eq!(f.done_events(), 0);
 }
 
+/// A review loop's ask: the rounds name it, an Owner's answer closes it
+/// with the desktop's side effects (`answer_factory_review_loop` runs the
+/// same `answer_review_loop_with`), and a second answer is the pinned
+/// "not waiting" refusal that writes and announces nothing. Concurrent
+/// answers are pinned in core (`concurrent_answers_grant_exactly_one_round`).
+#[tokio::test]
+async fn answering_a_review_loop_ask_answers_it_once_as_the_desktop_does() {
+    let f = fx();
+    let ask = f.waiting_round();
+    let rounds = f
+        .remote(
+            Role::Viewer,
+            "factory_task_review_rounds",
+            json!({"factory_id": f.factory.id, "task_id": f.loop_task.id}),
+        )
+        .await
+        .unwrap();
+    let waiting = rounds
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["waiting"] == true)
+        .unwrap_or_else(|| panic!("no waiting round: {rounds}"));
+    assert_eq!(waiting["ask_action_id"], json!(ask), "{waiting}");
+    assert!(
+        waiting["options"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("accept")),
+        "{waiting}"
+    );
+    let o = f.overview().await;
+    assert!(
+        o["needs_you"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["event_id"] == json!(ask) && n["task_id"] == json!(f.loop_task.id)),
+        "{o}"
+    );
+
+    let params = json!({"factory_id": f.factory.id, "task_id": f.loop_task.id, "answer": "accept"});
+    let v = f
+        .remote(Role::Owner, "factory_review_loop_answer", params.clone())
+        .await
+        .unwrap();
+    assert_eq!(v["closed_action_id"], json!(ask), "{v}");
+    assert_eq!(
+        (v["answer"].as_str(), v["round"].as_u64()),
+        (Some("accept"), Some(1))
+    );
+    let id = &f.factory.id;
+    assert_eq!(
+        f.calls(),
+        [format!("factory_updated {id}"), format!("wake_lead {id}")]
+    );
+
+    let e = f
+        .remote(Role::Owner, "factory_review_loop_answer", params)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&e), "review_loop_not_waiting");
+    assert!(
+        e.message
+            .ends_with("is not waiting on you: no review round is waiting on an answer"),
+        "{e:?}"
+    );
+    assert_eq!(f.calls().len(), 2);
+}
+
 /// An answer to a loop with no round waiting (answered from the desktop,
 /// or a second tap) is the pinned "not waiting" refusal, never a second
 /// answer.
@@ -727,6 +851,7 @@ fn the_review_loop_refusal_texts_are_pinned() {
 #[tokio::test]
 async fn no_contract_reply_carries_a_host_path() {
     let f = fx();
+    f.waiting_round();
     let id = f.factory.id.clone();
     let replies = [
         f.remote(Role::Viewer, "factory_portfolio", json!({}))
@@ -736,11 +861,15 @@ async fn no_contract_reply_carries_a_host_path() {
         f.remote(
             Role::Viewer,
             "factory_task_review_rounds",
-            json!({"factory_id": id, "task_id": f.approve_task.id}),
+            json!({"factory_id": id, "task_id": f.loop_task.id}),
         )
         .await
         .unwrap(),
     ];
+    assert!(
+        !replies[2].as_array().unwrap().is_empty(),
+        "no round to check"
+    );
     let root = f.dir.path().to_string_lossy().into_owned();
     fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
         match v {
