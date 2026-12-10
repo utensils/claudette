@@ -53,37 +53,15 @@ repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 mobile="$repo_root/src-mobile"
 apple="$mobile/gen/apple"
 
-# The app's dark background, --app-bg in src/ui-mobile/src/design/theme.css.
-# The icon is drawn on it, and ios/LaunchScreen.storyboard uses it too.
-app_bg="#1c1815"
-icon_source="$repo_root/assets/logo.png"
-
 die() { echo "ios-sim: $*" >&2; exit 1; }
 usage() { sed -n '2,38p' "$0" >&2; }
 
 [ "$(uname -s)" = Darwin ] || die "iOS builds need macOS with Xcode"
 
-# mise's toolchain exposes `tauri` (npm CLI); the Nix devshell exposes
-# `cargo tauri` / `cargo-tauri`. Same resolution order as scripts/dev.sh.
-#
-# `tauri ios init` writes the command that started it into the Xcode
-# project's "Build Rust Code" phase, which Xcode runs from gen/apple. The
-# npm CLI started bare records `node <path relative to cwd>`, which does not
-# resolve from there; started as a package script (`bun run tauri`) it
-# records `bun tauri`, which bun resolves from any directory under
-# src-mobile/ through src-mobile/package.json. Callers must run this from
-# src-mobile/.
-run_tauri() {
-  if command -v tauri >/dev/null 2>&1; then
-    bun run --silent tauri "$@"
-  elif cargo tauri --version >/dev/null 2>&1; then
-    cargo tauri "$@"
-  elif command -v cargo-tauri >/dev/null 2>&1; then
-    cargo-tauri "$@"
-  else
-    die "no Tauri CLI found; run \`make setup\` (mise) or enter the Nix devshell"
-  fi
-}
+# run_tauri, use_selected_rust, mobile_version, and the branding values
+# app_bg and icon_source: shared with android.sh.
+# shellcheck source=scripts/_mobile-common.sh
+. "$repo_root/scripts/_mobile-common.sh"
 
 # `tauri ios init` installs missing Apple tools itself with brew (and gem
 # with sudo for CocoaPods), which changes the machine behind your back:
@@ -118,16 +96,6 @@ cmd_setup() {
   check_apple_tools
   rustup target add aarch64-apple-ios aarch64-apple-ios-sim
   (cd "$repo_root/src/ui-mobile" && bun install --frozen-lockfile)
-}
-
-# The marketing version: src-mobile/Cargo.toml's `version` line, the line
-# nightly.yml stamps and scripts/check-cargo-version-sync.sh checks.
-mobile_version() {
-  local v
-  v="$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$mobile/Cargo.toml" | head -1)"
-  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] \
-    || die "no semver \`version\` in src-mobile/Cargo.toml (found \"$v\")"
-  echo "$v"
 }
 
 # Configuration merged over tauri.conf.json for init and build. A pre-release
@@ -190,18 +158,6 @@ cmd_init() {
   rm -rf "$apple"
   (cd "$mobile" && run_tauri ios init --ci --skip-targets-install --config "$config")
   apply_branding
-}
-
-# The CLI hands xcodebuild only PATH, TMPDIR, CARGO_*, RUST_* and TAURI_*
-# (tauri-cli src/mobile/mod.rs `env_vars`), so RUSTUP_HOME and
-# RUSTUP_TOOLCHAIN (how mise selects its pinned Rust) never reach the
-# "Build Rust Code" phase, and the rustup proxy there falls back to
-# ~/.rustup. Put the selected toolchain's real binaries first on PATH.
-use_selected_rust() {
-  if command -v rustup >/dev/null 2>&1; then
-    PATH="$(dirname "$(rustup which cargo)"):$PATH"
-    export PATH
-  fi
 }
 
 cmd_build() {
