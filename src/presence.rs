@@ -42,8 +42,17 @@ pub const REPORT_INTERVAL: Duration = Duration::from_secs(10);
 /// How long "typing" lasts after the last keystroke report.
 pub const TYPING_TTL: Duration = Duration::from_secs(6);
 
-/// How often the hub looks for expired reports.
+/// How often the hub looks for expired reports, and publishes changes
+/// held back by [`MIN_PUBLISH_GAP`].
 const SWEEP_INTERVAL: Duration = Duration::from_secs(2);
+
+/// The least time between two events one participant causes. A change
+/// that comes sooner is published by the next sweep instead, so a caller
+/// that reports in a tight loop cannot flood the event bus.
+pub const MIN_PUBLISH_GAP: Duration = Duration::from_millis(250);
+
+/// Longest workspace or chat id a report may name. Real ids are UUIDs.
+pub const MAX_ID_LEN: usize = 128;
 
 /// What a participant says it is doing, in one workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -62,10 +71,49 @@ impl PresenceReport {
     pub fn from_params(params: &Value) -> Result<Self, String> {
         let mut report: PresenceReport =
             serde_json::from_value(params.clone()).map_err(|e| format!("invalid presence: {e}"))?;
-        if report.workspace_id.is_empty() {
+        report.chat_session_id = report.chat_session_id.filter(|c| !c.is_empty());
+        report.checked_shape()
+    }
+
+    /// Refuse a report with no workspace or with an over-long id.
+    fn checked_shape(self) -> Result<Self, String> {
+        if self.workspace_id.is_empty() {
             return Err("missing workspace_id".into());
         }
-        report.chat_session_id = report.chat_session_id.filter(|c| !c.is_empty());
+        if self.workspace_id.len() > MAX_ID_LEN
+            || self
+                .chat_session_id
+                .as_ref()
+                .is_some_and(|c| c.len() > MAX_ID_LEN)
+        {
+            return Err("invalid presence: id too long".into());
+        }
+        Ok(self)
+    }
+
+    /// Check the report against the host's database: the workspace must
+    /// exist, and a chat that is not in it is dropped. Every report goes
+    /// through this, the host's own user's included, so presence only ever
+    /// names real workspaces and never pairs a workspace with another
+    /// workspace's chat.
+    pub fn checked(self, db: &Database) -> Result<Self, String> {
+        let mut report = self.checked_shape()?;
+        let exists = db
+            .scope_workspace(&report.workspace_id)
+            .map_err(|e| e.to_string())?
+            .is_some();
+        if !exists {
+            return Err("no such workspace".into());
+        }
+        if let Some(chat) = report.chat_session_id.as_deref() {
+            let in_workspace = db
+                .scope_chat_workspace(chat)
+                .map_err(|e| e.to_string())?
+                .is_some_and(|ws| ws == report.workspace_id);
+            if !in_workspace {
+                report.chat_session_id = None;
+            }
+        }
         Ok(report)
     }
 
@@ -128,6 +176,10 @@ impl Entry {
 #[derive(Debug, Default)]
 pub struct PresenceBoard {
     entries: BTreeMap<String, Entry>,
+    /// When each participant last caused an event ([`MIN_PUBLISH_GAP`]).
+    last_publish: BTreeMap<String, Instant>,
+    /// Workspaces whose change was held back, for the next sweep.
+    pending: BTreeSet<String>,
 }
 
 impl PresenceBoard {
@@ -136,7 +188,29 @@ impl PresenceBoard {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.pending.is_empty()
+    }
+
+    /// What `key`'s change to `changed` publishes now: all of it, unless
+    /// `key` caused an event less than [`MIN_PUBLISH_GAP`] ago, in which
+    /// case it waits for [`Self::expire`].
+    fn gate(&mut self, key: &str, changed: Vec<String>, now: Instant) -> Vec<String> {
+        if changed.is_empty() {
+            return changed;
+        }
+        let recent = self
+            .last_publish
+            .get(key)
+            .is_some_and(|at| now.saturating_duration_since(*at) < MIN_PUBLISH_GAP);
+        if recent {
+            self.pending.extend(changed);
+            return Vec::new();
+        }
+        self.last_publish.insert(key.to_string(), now);
+        for ws in &changed {
+            self.pending.remove(ws);
+        }
+        changed
     }
 
     /// Everyone in `workspace_id` at `now`.
@@ -180,28 +254,36 @@ impl PresenceBoard {
         };
         let after = (entry.workspace_id.clone(), entry.shown(key, now));
         self.entries.insert(key.to_string(), entry);
-        match before {
+        let changed = match before {
             Some(before) if before == after => Vec::new(),
             Some((old_ws, _)) if old_ws != after.0 => vec![old_ws, after.0],
             _ => vec![after.0],
-        }
+        };
+        self.gate(key, changed, now)
     }
 
-    /// Participant `key` left. Returns the workspace it was in.
-    pub fn leave(&mut self, key: &str) -> Vec<String> {
-        self.entries
+    /// Participant `key` left. Returns the workspace it was in, unless
+    /// that change is held back like a report's.
+    pub fn leave(&mut self, key: &str, now: Instant) -> Vec<String> {
+        let changed = self
+            .entries
             .remove(key)
             .map(|e| vec![e.workspace_id])
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let changed = self.gate(key, changed, now);
+        self.last_publish.remove(key);
+        changed
     }
 
     /// Drop expired reports and stale "typing". Returns the workspaces
     /// whose presence changed.
     pub fn expire(&mut self, now: Instant) -> Vec<String> {
-        let mut changed = BTreeSet::new();
-        self.entries.retain(|_, e| {
+        let mut changed = std::mem::take(&mut self.pending);
+        let mut gone = Vec::new();
+        self.entries.retain(|key, e| {
             if e.until <= now {
                 changed.insert(e.workspace_id.clone());
+                gone.push(key.clone());
                 return false;
             }
             if e.typing_until.is_some_and(|t| t <= now) {
@@ -210,6 +292,9 @@ impl PresenceBoard {
             }
             true
         });
+        for key in gone {
+            self.last_publish.remove(&key);
+        }
         changed.into_iter().collect()
     }
 }
@@ -258,25 +343,32 @@ impl PresenceHub {
         }
     }
 
-    /// Record a report and return the reported workspace's presence.
+    /// Record a report and return the reported workspace's presence. The
+    /// report is checked against `db` first ([`PresenceReport::checked`]):
+    /// an unknown workspace or an over-long id is refused, a chat outside
+    /// the workspace dropped.
     pub fn report(
         self: &Arc<Self>,
         key: &str,
         author: Option<Author>,
         report: PresenceReport,
-    ) -> WorkspacePresence {
+        db: &Database,
+    ) -> Result<WorkspacePresence, String> {
+        let report = report.checked(db)?;
         let now = Instant::now();
         let workspace_id = report.workspace_id.clone();
         let changed = self.board().report(key, author, report, now);
         self.publish_changed(changed, now);
         self.ensure_sweeper();
-        self.board().snapshot(&workspace_id, now)
+        Ok(self.board().snapshot(&workspace_id, now))
     }
 
     /// Participant `key` left.
-    pub fn leave(&self, key: &str) {
-        let changed = self.board().leave(key);
-        self.publish_changed(changed, Instant::now());
+    pub fn leave(self: &Arc<Self>, key: &str) {
+        let now = Instant::now();
+        let changed = self.board().leave(key, now);
+        self.publish_changed(changed, now);
+        self.ensure_sweeper();
     }
 
     /// Everyone in `workspace_id` now.
@@ -327,8 +419,10 @@ pub fn participant_key(caller: &CallerContext) -> String {
 /// Serve `presence.update` and `presence.leave` for a remote caller, on
 /// any host. The identity comes from `caller`, never from `params`. The
 /// call already passed the role and scope checks, so the workspace is in
-/// the caller's scope; a chat that is not in that workspace is dropped.
-/// `presence.update` answers `{"you": <key>, "presence": <workspace>}`.
+/// the caller's scope; [`PresenceHub::report`] checks it exists and drops
+/// a chat that is not in it. A host without a database (`db` `None`)
+/// serves no presence. `presence.update` answers
+/// `{"you": <key>, "presence": <workspace>}`.
 pub fn serve_remote_call(
     hub: &Arc<PresenceHub>,
     db: Option<&Database>,
@@ -339,16 +433,9 @@ pub fn serve_remote_call(
     let key = participant_key(caller);
     match method {
         "presence.update" => {
-            let mut report = PresenceReport::from_params(params)?.clamp_to(Some(caller.role));
-            if let Some(chat) = report.chat_session_id.as_deref() {
-                let in_workspace = db
-                    .and_then(|db| db.scope_chat_workspace(chat).ok().flatten())
-                    .is_some_and(|ws| ws == report.workspace_id);
-                if !in_workspace {
-                    report.chat_session_id = None;
-                }
-            }
-            let presence = hub.report(&key, Some(Author::from_caller(caller)), report);
+            let db = db.ok_or("presence is unavailable on this host")?;
+            let report = PresenceReport::from_params(params)?.clamp_to(Some(caller.role));
+            let presence = hub.report(&key, Some(Author::from_caller(caller)), report, db)?;
             Ok(json!({ "you": key, "presence": presence }))
         }
         "presence.leave" => {
@@ -357,11 +444,6 @@ pub fn serve_remote_call(
         }
         _ => Err(format!("Unknown method: {method}")),
     }
-}
-
-/// Whether `method` is one [`serve_remote_call`] serves.
-pub fn is_presence_method(method: &str) -> bool {
-    matches!(method, "presence.update" | "presence.leave")
 }
 
 #[cfg(test)]

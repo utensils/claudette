@@ -26,4 +26,8 @@ pub enum Author {
         #[serde(default)]
         own_account: bool,
     },
+    /// An author of a kind this release does not know (a later release's
+    /// factory or agent attribution, say). Shown as "another device".
+    #[serde(other)]
+    Other,
 }

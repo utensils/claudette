@@ -32,6 +32,9 @@ pub const AGENT_CONTEXT_SETTING: &str = "relay_name_authors_for_agent";
 /// Longest name the agent context carries.
 const MAX_NAME_CHARS: usize = 48;
 
+/// Longest device or account name stored for an author.
+pub const MAX_STORED_NAME_CHARS: usize = 64;
+
 /// What an attributed call did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -80,12 +83,16 @@ impl Author {
                 account_id: account_id.clone(),
                 account_fingerprint: caller.account_fingerprint.clone().unwrap_or_default(),
                 device_id: device_id.clone(),
-                device_name: caller.client_name.clone(),
-                display_name: caller.display_name.clone(),
+                device_name: stored_name(&caller.client_name),
+                display_name: caller
+                    .display_name
+                    .as_deref()
+                    .map(stored_name)
+                    .filter(|n| !n.is_empty()),
                 own_account: caller.own_account,
             },
             _ => Author::PairedDevice {
-                device_name: caller.client_name.clone(),
+                device_name: stored_name(&caller.client_name),
             },
         }
     }
@@ -128,6 +135,9 @@ impl Author {
                     )
                 }
             }
+            Author::Other => "[Claudette: this message was sent from another device, not by \
+                 the person at this computer.]"
+                .to_string(),
         }
     }
 
@@ -135,8 +145,48 @@ impl Author {
         match self {
             Author::PairedDevice { .. } => "paired_device",
             Author::Relay { .. } => "relay",
+            // Never recorded: `from_caller` does not produce it, and the
+            // database refuses kinds it does not know.
+            Author::Other => "other",
         }
     }
+}
+
+/// Unicode format characters (bidi controls and isolates, zero-width
+/// characters, the BOM, tag characters): invisible, and able to make a
+/// name display as something else.
+fn is_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0001}'
+            | '\u{E0020}'..='\u{E007F}'
+    )
+}
+
+/// A device or account name as stored for an author: control and format
+/// characters dropped, whitespace collapsed, at most
+/// [`MAX_STORED_NAME_CHARS`] characters.
+pub fn stored_name(name: &str) -> String {
+    let kept: String = name
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !c.is_control() && !is_format_char(*c))
+        .collect();
+    kept.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_STORED_NAME_CHARS)
+        .collect()
 }
 
 /// The start of a fingerprint, enough to tell accounts apart at a glance:
@@ -157,7 +207,9 @@ pub fn clean_name(name: &str) -> String {
     let kept: String = name
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| !c.is_control() && !matches!(c, '"' | '[' | ']' | '\\' | '`'))
+        .filter(|c| {
+            !c.is_control() && !is_format_char(*c) && !matches!(c, '"' | '[' | ']' | '\\' | '`')
+        })
         .collect();
     kept.split_whitespace()
         .collect::<Vec<_>>()
@@ -238,6 +290,7 @@ fn row_for(author: &Author, chat: &str, action: Action) -> AttributionRow {
     };
     match author {
         Author::PairedDevice { device_name } => row.device_name = device_name.clone(),
+        Author::Other => {}
         Author::Relay {
             account_id,
             account_fingerprint,
@@ -257,9 +310,13 @@ fn row_for(author: &Author, chat: &str, action: Action) -> AttributionRow {
     row
 }
 
-/// The author a stored row names.
+/// The author a stored row names. A kind this release does not know is
+/// [`Author::Other`], never mistaken for a known one.
 pub fn author_of_row(row: &AttributionRow) -> Author {
     match row.author_kind.as_str() {
+        "paired_device" => Author::PairedDevice {
+            device_name: row.device_name.clone(),
+        },
         "relay" => Author::Relay {
             account_id: row.account_id.clone().unwrap_or_default(),
             account_fingerprint: row.account_fingerprint.clone().unwrap_or_default(),
@@ -268,9 +325,7 @@ pub fn author_of_row(row: &AttributionRow) -> Author {
             display_name: row.display_name.clone(),
             own_account: row.own_account,
         },
-        _ => Author::PairedDevice {
-            device_name: row.device_name.clone(),
-        },
+        _ => Author::Other,
     }
 }
 
@@ -307,9 +362,10 @@ pub fn claim(
             Ok(()) => {}
             Err(ClaimMessageError::Taken) => return Err(ClaimError::MessageIdTaken),
             // A chat that does not exist fails its foreign key: the host
-            // refuses the call too, so let it give its own error.
+            // refuses the call too, so let it give its own error. Any
+            // other constraint failure is an error.
             Err(ClaimMessageError::Db(rusqlite::Error::SqliteFailure(e, _)))
-                if e.code == rusqlite::ErrorCode::ConstraintViolation =>
+                if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY =>
             {
                 return Ok(None);
             }
@@ -393,7 +449,11 @@ pub fn with_agent_context(db: &Database, message_id: &str, prompt: String) -> St
     }
     match db.message_attributions(&[message_id]) {
         Ok(rows) => match rows.get(message_id) {
-            Some(row) => format!("{}\n\n{prompt}", author_of_row(row).agent_context_line()),
+            Some(row) => format!(
+                "{}\n\n{}",
+                author_of_row(row).agent_context_line(),
+                neutralize_context_lines(&prompt)
+            ),
             None => prompt,
         },
         Err(e) => {
@@ -401,6 +461,30 @@ pub fn with_agent_context(db: &Database, message_id: &str, prompt: String) -> St
             prompt
         }
     }
+}
+
+/// The marker every line [`Author::agent_context_line`] writes starts with.
+const CONTEXT_MARKER: &str = "[claudette:";
+
+/// `prompt` with every line that starts like an author line defused, so
+/// a remote sender cannot write a second, fake one. Such a line gets a
+/// visible prefix; everything else is unchanged.
+fn neutralize_context_lines(prompt: &str) -> String {
+    prompt
+        .split('\n')
+        .map(|line| {
+            let start = line.trim_start();
+            let marked = start
+                .get(..CONTEXT_MARKER.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(CONTEXT_MARKER));
+            if marked {
+                format!("(quoted by the sender) {line}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]

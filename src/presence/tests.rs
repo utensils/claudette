@@ -56,10 +56,12 @@ fn moving_to_another_workspace_updates_both() {
     let mut board = PresenceBoard::new();
     let t0 = Instant::now();
     board.report("a", None, report("w1"), t0);
-    assert_eq!(board.report("a", None, report("w2"), t0), vec!["w1", "w2"]);
-    assert!(board.snapshot("w1", t0).participants.is_empty());
-    assert_eq!(board.leave("a"), vec!["w2"]);
-    assert!(board.leave("a").is_empty());
+    let t1 = t0 + MIN_PUBLISH_GAP;
+    assert_eq!(board.report("a", None, report("w2"), t1), vec!["w1", "w2"]);
+    assert!(board.snapshot("w1", t1).participants.is_empty());
+    let t2 = t1 + MIN_PUBLISH_GAP;
+    assert_eq!(board.leave("a", t2), vec!["w2"]);
+    assert!(board.leave("a", t2).is_empty());
 }
 
 #[test]
@@ -117,9 +119,10 @@ fn a_remote_report_uses_the_callers_identity_not_its_params() {
     let sink = Arc::clone(&published);
     let hub = PresenceHub::new(move |p| sink.lock().unwrap().push(p.clone()));
     let caller = guest(Role::Collaborator);
+    let db = crate::db::test_support::setup_db_with_workspace();
     let out = serve_remote_call(
         &hub,
-        None,
+        Some(&db),
         &caller,
         "presence.update",
         &json!({
@@ -140,9 +143,16 @@ fn a_remote_report_uses_the_callers_identity_not_its_params() {
     assert_eq!(p["in_terminal"], false);
     assert_eq!(published.lock().unwrap().len(), 1);
 
-    serve_remote_call(&hub, None, &caller, "presence.leave", &json!({})).unwrap();
+    serve_remote_call(&hub, Some(&db), &caller, "presence.leave", &json!({})).unwrap();
     assert!(hub.snapshot("w1").participants.is_empty());
+    // Leaving right after a report is held back like a report, and the
+    // next sweep publishes it.
+    assert_eq!(published.lock().unwrap().len(), 1);
+    let now = Instant::now();
+    let changed = hub.board().expire(now);
+    hub.publish_changed(changed, now);
     assert_eq!(published.lock().unwrap().len(), 2);
+    assert!(published.lock().unwrap()[1].participants.is_empty());
 }
 
 #[test]
@@ -184,15 +194,18 @@ async fn the_hub_expires_reports_and_publishes_the_change() {
     let published = Arc::new(Mutex::new(Vec::<WorkspacePresence>::new()));
     let sink = Arc::clone(&published);
     let hub = PresenceHub::new(move |p| sink.lock().unwrap().push(p.clone()));
-    hub.report("a", None, report("w1"));
+    let db = crate::db::test_support::setup_db_with_workspace();
+    hub.report("a", None, report("w1"), &db).unwrap();
     assert_eq!(published.lock().unwrap().len(), 1);
     // The sweeper runs on the paused clock, but expiry reads Instant::now,
     // so this only checks the sweeper keeps running and stops when empty.
     tokio::time::sleep(SWEEP_INTERVAL * 2).await;
     hub.leave("a");
+    // The leave may be held back (`MIN_PUBLISH_GAP` of real time); the
+    // sweeper publishes it either way, then stops.
+    tokio::time::sleep(SWEEP_INTERVAL * 2).await;
     let last = published.lock().unwrap().last().cloned().unwrap();
     assert!(last.participants.is_empty());
-    tokio::time::sleep(SWEEP_INTERVAL * 2).await;
     assert!(!hub.sweeping.load(Ordering::Acquire));
 }
 
@@ -205,4 +218,107 @@ fn droppable_events_are_only_presence() {
     assert!(!is_droppable(
         &json!({"event": "agent-stream", "payload": {}})
     ));
+}
+
+#[test]
+fn a_participant_reporting_in_a_loop_is_coalesced() {
+    let mut board = PresenceBoard::new();
+    let t0 = Instant::now();
+    assert_eq!(board.report("a", None, report("w1"), t0), vec!["w1"]);
+    let typing = PresenceReport {
+        typing: true,
+        ..report("w1")
+    };
+    // A change sooner than the gap is held back, not lost...
+    let soon = t0 + MIN_PUBLISH_GAP / 2;
+    assert!(board.report("a", None, typing.clone(), soon).is_empty());
+    assert!(board.snapshot("w1", soon).participants[0].typing);
+    // ...and the next sweep publishes it.
+    assert_eq!(board.expire(soon), vec!["w1"]);
+    assert!(board.expire(soon).is_empty());
+    // A thousand reports in the gap publish nothing more.
+    for i in 0..1000u32 {
+        let at = t0 + MIN_PUBLISH_GAP / 2 + Duration::from_micros(u64::from(i));
+        let r = PresenceReport {
+            typing: i % 2 == 0,
+            ..report("w1")
+        };
+        assert!(board.report("a", None, r, at).is_empty());
+    }
+    assert_eq!(board.expire(t0 + MIN_PUBLISH_GAP), vec!["w1"]);
+    // Another participant is not held back by "a".
+    assert_eq!(board.report("b", None, report("w1"), soon), vec!["w1"]);
+}
+
+#[test]
+fn reports_with_long_ids_are_refused() {
+    let long = "w".repeat(MAX_ID_LEN + 1);
+    assert!(PresenceReport::from_params(&json!({ "workspace_id": long })).is_err());
+    assert!(
+        PresenceReport::from_params(&json!({"workspace_id": "w1", "chat_session_id": long}))
+            .is_err()
+    );
+    assert!(
+        PresenceReport::from_params(&json!({ "workspace_id": "w".repeat(MAX_ID_LEN) })).is_ok()
+    );
+}
+
+#[test]
+fn reports_for_unknown_workspaces_are_refused_for_everyone() {
+    let db = crate::db::test_support::setup_db_with_workspace();
+    let published = Arc::new(Mutex::new(Vec::<WorkspacePresence>::new()));
+    let sink = Arc::clone(&published);
+    let hub = PresenceHub::new(move |p| sink.lock().unwrap().push(p.clone()));
+    // The host's own user...
+    assert!(
+        hub.report(LOCAL_PARTICIPANT, None, report("made-up"), &db)
+            .is_err()
+    );
+    // ...and a guest, even an Owner of the whole machine.
+    let err = serve_remote_call(
+        &hub,
+        Some(&db),
+        &guest(Role::Owner),
+        "presence.update",
+        &json!({"workspace_id": "made-up"}),
+    )
+    .unwrap_err();
+    assert!(err.contains("no such workspace"), "{err}");
+    // A host without a database serves no presence.
+    assert!(
+        serve_remote_call(
+            &hub,
+            None,
+            &guest(Role::Owner),
+            "presence.update",
+            &json!({"workspace_id": "w1"}),
+        )
+        .is_err()
+    );
+    assert!(published.lock().unwrap().is_empty());
+    assert!(hub.snapshot("made-up").participants.is_empty());
+}
+
+#[test]
+fn the_local_report_drops_a_chat_from_another_workspace() {
+    let db = crate::db::test_support::setup_db_with_workspace();
+    db.insert_workspace(&crate::db::test_support::make_workspace(
+        "w2", "r1", "other",
+    ))
+    .unwrap();
+    let chat_w2 = db.default_session_id_for_workspace("w2").unwrap().unwrap();
+    let hub = PresenceHub::new(|_| {});
+    let shown = hub
+        .report(
+            LOCAL_PARTICIPANT,
+            None,
+            PresenceReport {
+                chat_session_id: Some(chat_w2),
+                ..report("w1")
+            },
+            &db,
+        )
+        .unwrap();
+    assert_eq!(shown.participants[0].key, LOCAL_PARTICIPANT);
+    assert_eq!(shown.participants[0].chat_session_id, None);
 }

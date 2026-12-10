@@ -10,16 +10,23 @@
 -- message. For a relay author, `account_fingerprint` is the verified
 -- identity (the pinned device log), `device_name` comes from that log, and
 -- `display_name` is what the relay supplied: shown, but never trusted.
+--
+-- `action` and `author_kind` have no CHECK: the Rust side
+-- (`db::attribution`) validates them, so a later release can add kinds
+-- without rebuilding the table. Author kinds: `paired_device`, `relay`,
+-- and, reserved for factory and agent attribution, `agent` (`session_id`
+-- is the sending chat session) and `factory` (`session_id` is the factory
+-- run). A reader that does not know a kind shows "another device".
+-- `device_name` is NULL for authors that are not devices.
 CREATE TABLE IF NOT EXISTS chat_attributions (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     chat_session_id     TEXT    NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
-    action              TEXT    NOT NULL
-        CHECK (action IN ('prompt', 'steer', 'answer', 'approval', 'plan_approval')),
+    action              TEXT    NOT NULL,
     message_id          TEXT,
     tool_use_id         TEXT,
-    author_kind         TEXT    NOT NULL CHECK (author_kind IN ('paired_device', 'relay')),
+    author_kind         TEXT    NOT NULL,
     session_id          TEXT,
-    device_name         TEXT    NOT NULL,
+    device_name         TEXT,
     account_id          TEXT,
     account_fingerprint TEXT,
     device_id           TEXT,

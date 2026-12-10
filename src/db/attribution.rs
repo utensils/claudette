@@ -12,13 +12,15 @@ use super::Database;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttributionRow {
     pub chat_session_id: String,
-    /// `prompt`, `steer`, `answer`, `approval` or `plan_approval`.
+    /// One of [`ACTIONS`].
     pub action: String,
     pub message_id: Option<String>,
     pub tool_use_id: Option<String>,
-    /// `paired_device` or `relay`.
+    /// One of [`AUTHOR_KINDS`]. Rows written by a later release may hold
+    /// a kind this one does not know.
     pub author_kind: String,
     pub session_id: Option<String>,
+    /// Empty for authors that are not devices (stored as NULL).
     pub device_name: String,
     pub account_id: Option<String>,
     pub account_fingerprint: Option<String>,
@@ -41,6 +43,20 @@ impl From<rusqlite::Error> for ClaimMessageError {
     }
 }
 
+/// The actions a row may record. The table has no CHECK on `action`, so
+/// [`Database`] validates it here.
+pub const ACTIONS: &[&str] = &["prompt", "steer", "answer", "approval", "plan_approval"];
+
+/// The author kinds a row may record. `agent` and `factory` are reserved
+/// for factory and agent attribution; nothing writes them yet. The table
+/// has no CHECK on `author_kind`, so a later release can add kinds without
+/// rebuilding it.
+pub const AUTHOR_KINDS: &[&str] = &["paired_device", "relay", "agent", "factory"];
+
+fn invalid(what: &str, value: &str) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(format!("invalid attribution {what}: {value:?}").into())
+}
+
 const COLS: &str = "chat_session_id, action, message_id, tool_use_id, author_kind, session_id, \
      device_name, account_id, account_fingerprint, device_id, display_name, own_account";
 
@@ -52,7 +68,7 @@ fn parse_row(row: &rusqlite::Row) -> rusqlite::Result<AttributionRow> {
         tool_use_id: row.get(3)?,
         author_kind: row.get(4)?,
         session_id: row.get(5)?,
-        device_name: row.get(6)?,
+        device_name: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
         account_id: row.get(7)?,
         account_fingerprint: row.get(8)?,
         device_id: row.get(9)?,
@@ -63,6 +79,12 @@ fn parse_row(row: &rusqlite::Row) -> rusqlite::Result<AttributionRow> {
 
 impl Database {
     fn insert_attribution(&self, row: &AttributionRow, or_ignore: bool) -> rusqlite::Result<usize> {
+        if !ACTIONS.contains(&row.action.as_str()) {
+            return Err(invalid("action", &row.action));
+        }
+        if !AUTHOR_KINDS.contains(&row.author_kind.as_str()) {
+            return Err(invalid("author kind", &row.author_kind));
+        }
         let verb = if or_ignore {
             "INSERT OR IGNORE"
         } else {
@@ -80,7 +102,7 @@ impl Database {
                 row.tool_use_id,
                 row.author_kind,
                 row.session_id,
-                row.device_name,
+                Some(row.device_name.as_str()).filter(|n| !n.is_empty()),
                 row.account_id,
                 row.account_fingerprint,
                 row.device_id,
