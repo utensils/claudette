@@ -22,6 +22,10 @@ export type NavAction =
   | { type: "push"; screen: Pushed }
   | { type: "pop" };
 
+function sameScreen(a: Pushed, b: Pushed): boolean {
+  return Object.keys({ ...a, ...b }).every((k) => (a as Record<string, unknown>)[k] === (b as Record<string, unknown>)[k]);
+}
+
 /** The navigation state machine. Pure, so a test can walk it. */
 export function navigate(route: Route, action: NavAction): Route {
   switch (action.type) {
@@ -34,8 +38,13 @@ export function navigate(route: Route, action: NavAction): Route {
     case "tab":
       // Choosing a tab leaves whatever was pushed over the old one.
       return route.kind === "main" ? { ...route, tab: action.tab, stack: [] } : route;
-    case "push":
-      return route.kind === "main" ? { ...route, stack: [...route.stack, action.screen] } : route;
+    case "push": {
+      if (route.kind !== "main") return route;
+      // A second tap on the same row pushes nothing: the same screen is already on top.
+      const top = route.stack[route.stack.length - 1];
+      if (top && sameScreen(top, action.screen)) return route;
+      return { ...route, stack: [...route.stack, action.screen] };
+    }
     case "pop":
       return route.kind === "main" ? { ...route, stack: route.stack.slice(0, -1) } : route;
   }

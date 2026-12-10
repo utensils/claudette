@@ -35,4 +35,14 @@ describe("navigate", () => {
     expect(navigate({ kind: "pair" }, { type: "relay", enrolLink: "x" })).toEqual({ kind: "relay", enrolLink: "x" });
     expect(navigate({ kind: "relay" }, { type: "pair" })).toEqual({ kind: "pair" });
   });
+
+  it("ignores a push identical to the screen on top, so a double tap opens one chat", () => {
+    const open: Route = { kind: "main", machine: { id: "m", name: "Studio" } as never, tab: "workspaces", stack: [] };
+    const once = navigate(open, { type: "push", screen: chat });
+    const twice = navigate(once, { type: "push", screen: { ...chat } });
+    expect(twice).toBe(once);
+    expect(twice).toMatchObject({ stack: [chat] });
+    const other = navigate(twice, { type: "push", screen: { ...chat, chatSessionId: "another" } });
+    expect(other).toMatchObject({ stack: [chat, { chatSessionId: "another" }] });
+  });
 });
