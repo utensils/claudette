@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Merged by Gradle into the AndroidManifest.xml the Tauri CLI generates under
+  gen/android/. `make android-init` copies this file to
+  gen/android/app/src/debug/ and app/src/release/ (the two build types), so
+  it applies to every variant without editing the generated manifest. gen/
+  is regenerated from scratch, so every manifest setting the app needs lives
+  here.
+
+  Permissions are not listed here: INTERNET is in the generated manifest and
+  CAMERA comes from tauri-plugin-barcode-scanner's own manifest (the QR
+  scanner on the pairing screen). `scripts/android.sh verify` checks the
+  merged list.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+      No backups and no device-to-device transfer. A paired server's session
+      token and pinned certificate fingerprint are in the app's private data
+      directory (src/storage.rs); like the iOS Keychain items, they must stay
+      on this phone. After moving to a new phone, pair again. allowBackup
+      covers Android 11 and earlier and adb; the extraction rules cover
+      cloud backup and device transfer on Android 12 and later, where
+      allowBackup alone still permits a transfer.
+    -->
+    <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules" />
+</manifest>
