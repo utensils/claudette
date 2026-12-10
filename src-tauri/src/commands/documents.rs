@@ -205,9 +205,10 @@ pub async fn documents_update_meta(
 fn accept_and_notify(
     store: &DocumentStore<'_>,
     id: &str,
+    expected_version: u32,
     mut emit: impl FnMut(DocumentChangedPayload),
 ) -> Result<DocumentAcceptResult, DocumentError> {
-    let r = store.accept(id)?;
+    let r = store.accept(id, expected_version)?;
     for d in std::iter::once(&r.document).chain(r.superseded.as_ref()) {
         emit(DocumentChangedPayload::from_user(DocumentChange {
             document_id: d.id.clone(),
@@ -218,16 +219,21 @@ fn accept_and_notify(
     Ok(r)
 }
 
-/// The user accepts a document (D5). GUI only: there is no agent tool, IPC
-/// method or remote route for this, so an agent can only propose it.
+/// The user accepts a document (D5). `expected_version` is the version the
+/// user is viewing; a newer current version fails with a version conflict.
+/// GUI only: there is no agent tool, IPC method or remote route for this, so
+/// an agent can only propose it.
 #[tauri::command]
 pub async fn documents_accept(
     id: String,
+    expected_version: u32,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<DocumentAcceptResult, String> {
     with_store(&state, move |s| {
-        accept_and_notify(s, &id, |p| emit_document_changed(&app, &p))
+        accept_and_notify(s, &id, expected_version, |p| {
+            emit_document_changed(&app, &p)
+        })
     })
     .await
 }
@@ -412,14 +418,14 @@ mod tests {
             .unwrap();
 
         let mut emitted = Vec::new();
-        let r = accept_and_notify(&store, &new, |p| emitted.push(p)).unwrap();
+        let r = accept_and_notify(&store, &new, 1, |p| emitted.push(p)).unwrap();
         assert_eq!(r.superseded.unwrap().id, old);
         let ids: Vec<&str> = emitted.iter().map(|p| p.document_id.as_str()).collect();
         assert_eq!(ids, vec![new.as_str(), old.as_str()]);
         assert!(emitted.iter().all(|p| p.kind == DocumentChangeKind::Meta));
 
         let mut refused = Vec::new();
-        assert!(accept_and_notify(&store, &new, |p| refused.push(p)).is_err());
+        assert!(accept_and_notify(&store, &new, 1, |p| refused.push(p)).is_err());
         assert!(refused.is_empty());
     }
 }

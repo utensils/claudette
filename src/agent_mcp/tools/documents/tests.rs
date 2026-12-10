@@ -968,7 +968,7 @@ async fn metadata_and_status_reach_every_read() {
     // The user accepts in the GUI; the agent's next edit reopens review.
     let db = f.db();
     crate::documents::store::DocumentStore::new(&db, f.sink.root.clone())
-        .accept(&id)
+        .accept(&id, 1)
         .unwrap();
     let edited = c
         .ok(

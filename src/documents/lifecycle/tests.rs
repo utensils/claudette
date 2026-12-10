@@ -55,6 +55,12 @@ impl Fixture {
             .id
     }
 
+    /// The user accepts the version that is current.
+    fn accept(&self, id: &str) -> Result<DocumentAcceptResult, DocumentError> {
+        let v = self.get(id).current_version;
+        self.store().accept(id, v)
+    }
+
     fn get(&self, id: &str) -> Document {
         self.store().get(id).unwrap()
     }
@@ -186,14 +192,14 @@ fn accept_records_the_version_and_refuses_twice() {
     let id = f.create("Plan");
     f.edit(&id);
     f.set_status(&id, Accepted).unwrap();
-    let r = f.store().accept(&id).unwrap();
+    let r = f.accept(&id).unwrap();
     assert_eq!(r.document.status, Accepted);
     assert_eq!(r.document.proposed_status, None);
     assert_eq!(r.document.accepted_version, Some(2));
     assert!(r.document.accepted_at.is_some());
     assert_eq!(r.superseded, None);
 
-    let err = f.store().accept(&id).unwrap_err();
+    let err = f.accept(&id).unwrap_err();
     assert!(matches!(
         err,
         DocumentError::Invalid {
@@ -214,7 +220,7 @@ fn accept_with_supersedes_links_both_documents() {
     let new = f.create("New");
     f.set_supersedes(&new, &old);
 
-    let r = f.store().accept(&new).unwrap();
+    let r = f.accept(&new).unwrap();
     let older = r.superseded.expect("the older document comes back");
     assert_eq!(older.id, old);
     assert_eq!(older.status, Superseded);
@@ -222,7 +228,7 @@ fn accept_with_supersedes_links_both_documents() {
     assert_eq!(f.get(&old).superseded_by.as_deref(), Some(new.as_str()));
     assert_eq!(f.get(&new).status, Accepted);
     // A superseded document cannot be accepted or have its status changed.
-    assert!(f.store().accept(&old).is_err());
+    assert!(f.accept(&old).is_err());
     assert!(f.set_status(&old, InReview).is_err());
 }
 
@@ -243,7 +249,7 @@ fn accept_with_supersedes_is_atomic() {
         )
         .unwrap();
 
-    assert!(f.store().accept(&new).is_err());
+    assert!(f.accept(&new).is_err());
     let older = f.get(&old);
     assert_eq!(older.status, Draft);
     assert_eq!(older.superseded_by, None);
@@ -260,9 +266,9 @@ fn accept_is_refused_when_the_older_one_is_superseded_by_another() {
     let second = f.create("Second");
     f.set_supersedes(&first, &old);
     f.set_supersedes(&second, &old);
-    f.store().accept(&first).unwrap();
+    f.accept(&first).unwrap();
 
-    let err = f.store().accept(&second).unwrap_err();
+    let err = f.accept(&second).unwrap_err();
     assert!(
         matches!(
             err,
@@ -284,9 +290,9 @@ fn reaccept_after_an_edit_keeps_the_supersede() {
     let old = f.create("Old");
     let new = f.create("New");
     f.set_supersedes(&new, &old);
-    f.store().accept(&new).unwrap();
+    f.accept(&new).unwrap();
     f.edit(&new);
-    let r = f.store().accept(&new).unwrap();
+    let r = f.accept(&new).unwrap();
     assert_eq!(r.document.accepted_version, Some(2));
     assert_eq!(
         r.superseded.unwrap().superseded_by.as_deref(),
@@ -307,7 +313,7 @@ fn accept_goes_ahead_when_the_older_one_is_gone() {
             params![new, gone],
         )
         .unwrap();
-    let r = f.store().accept(&new).unwrap();
+    let r = f.accept(&new).unwrap();
     assert_eq!(r.document.status, Accepted);
     assert_eq!(r.superseded, None);
 }
@@ -320,7 +326,7 @@ fn editing_an_accepted_document_returns_it_to_review() {
     let old = f.create("Old");
     let new = f.create("New");
     f.set_supersedes(&new, &old);
-    f.store().accept(&new).unwrap();
+    f.accept(&new).unwrap();
 
     let r = f.edit(&new);
     assert!(r.returned_to_review);
@@ -368,7 +374,7 @@ fn supersedes_must_name_another_document_and_is_fixed_after_accept() {
         );
     }
     set(&old).unwrap();
-    f.store().accept(&new).unwrap();
+    f.accept(&new).unwrap();
     assert!(set("").is_err());
     // Re-sending the same value is not a change.
     assert!(set(&old).is_ok());
@@ -445,4 +451,25 @@ fn metadata_round_trips() {
         )
         .unwrap();
     assert_eq!(f.get(&id).author, None);
+}
+
+/// The accept names the version the user is viewing; if another one became
+/// current since, it is a version conflict and nothing changes.
+#[test]
+fn accept_of_a_stale_version_is_a_conflict() {
+    let f = Fixture::new();
+    let id = f.create("Plan");
+    f.edit(&id);
+    let err = f.store().accept(&id, 1).unwrap_err();
+    match err {
+        DocumentError::Conflict(c) => {
+            assert_eq!((c.base_version, c.current_version), (1, 2));
+        }
+        other => panic!("expected a conflict, got {other}"),
+    }
+    assert_eq!(f.get(&id).status, Draft);
+    assert_eq!(
+        f.store().accept(&id, 2).unwrap().document.accepted_version,
+        Some(2)
+    );
 }

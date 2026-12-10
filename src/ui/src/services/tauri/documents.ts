@@ -92,10 +92,16 @@ export function updateDocumentMeta(
   return invoke("documents_update_meta", { id, update });
 }
 
-/** The user accepts the document (from `draft` or `in-review`). When it
- *  supersedes another, that one becomes `superseded` in the same step. */
-export function acceptDocument(id: string): Promise<DocumentAcceptResult> {
-  return invoke("documents_accept", { id });
+/** The user accepts the document (from `draft` or `in-review`).
+ *  `expectedVersion` is the version the user is viewing; if another version
+ *  became current since, the call fails with a version conflict and nothing
+ *  changes. When the document supersedes another, that one becomes
+ *  `superseded` in the same step. */
+export function acceptDocument(
+  id: string,
+  expectedVersion: number,
+): Promise<DocumentAcceptResult> {
+  return invoke("documents_accept", { id, expectedVersion });
 }
 
 /** The file name a save dialog should offer, e.g. `weekly-report-v3.html`. */

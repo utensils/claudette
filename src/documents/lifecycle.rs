@@ -249,11 +249,21 @@ impl DocumentStore<'_> {
     /// the proposal. When `supersedes` names a document that still exists,
     /// that document becomes `superseded` with `superseded_by` set to this
     /// one, in the same transaction; refused if it is already superseded by
-    /// a different document. GUI only: never wire this to an agent tool, the
-    /// IPC socket or a remote route.
-    pub fn accept(&self, id: &str) -> Result<DocumentAcceptResult, DocumentError> {
+    /// a different document. `expected_version` is the version the user is
+    /// looking at; if another version became current since, nothing changes
+    /// and the result is a version conflict. GUI only: never wire this to an
+    /// agent tool, the IPC socket or a remote route.
+    pub fn accept(
+        &self,
+        id: &str,
+        expected_version: u32,
+    ) -> Result<DocumentAcceptResult, DocumentError> {
         let tx = self.begin()?;
         let doc = load_document(&tx, id)?;
+        if doc.current_version != expected_version {
+            drop(tx);
+            return Err(self.conflict(id, expected_version));
+        }
         match doc.status {
             DocumentStatus::Accepted => {
                 return Err(DocumentError::invalid(

@@ -456,7 +456,7 @@ impl<'a> DocumentStore<'a> {
 
     /// Build the conflict for a stale base, reading after the write
     /// transaction ended so it shows what the caller missed.
-    fn conflict(&self, id: &str, base_version: u32) -> DocumentError {
+    pub(crate) fn conflict(&self, id: &str, base_version: u32) -> DocumentError {
         match self.build_conflict(id, base_version) {
             Ok(c) => DocumentError::Conflict(Box::new(c)),
             Err(e) => e,
