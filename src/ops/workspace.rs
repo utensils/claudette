@@ -1199,9 +1199,10 @@ pub struct RestoreOutput {
 /// When archive kept the worktree because it held uncommitted work,
 /// `git::restore_worktree` reuses that directory instead of adding one.
 ///
-/// No state guard is performed: callers claim the row out of `Archived`
-/// first (`Database::try_claim_archived_for_restore`). Calling `restore`
-/// on a workspace whose worktree is already in place re-adopts it.
+/// A workspace that already has a worktree is refused. A row a caller
+/// claimed out of `Archived` first
+/// (`Database::try_claim_archived_for_restore`) is `Active` with no
+/// worktree path, and passes.
 pub async fn restore(
     db: &mut Database,
     hooks: &dyn OpsHooks,
@@ -1219,6 +1220,14 @@ pub async fn restore(
         .iter()
         .find(|r| r.id == ws.repository_id)
         .ok_or_else(|| OpsError::NotFound("Repository not found".to_string()))?;
+
+    // `git::restore_worktree` reuses an existing worktree on this branch,
+    // so a workspace that still has one must be turned away here.
+    if ws.worktree_path.is_some() {
+        return Err(OpsError::Validation(
+            "Workspace is not archived".to_string(),
+        ));
+    }
 
     let workspace_id = ws.id.clone();
     let branch_name = ws.branch_name.clone();
@@ -1837,6 +1846,34 @@ mod tests {
         .expect("restore reuses the kept worktree");
         assert_eq!(std::path::Path::new(&restored.worktree_path), path);
         assert!(path.join("notes.txt").exists());
+    }
+
+    /// Restore reuses an existing worktree, so it must still refuse a
+    /// workspace that was never archived.
+    #[tokio::test]
+    async fn restore_refuses_a_workspace_that_still_has_its_worktree() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let worktree_base = tempfile::tempdir().unwrap();
+        let hooks = RecordingHooks::default();
+        let created = create_feature_workspace(&mut db, &hooks, worktree_base.path(), &repo).await;
+
+        let result = restore(
+            &mut db,
+            &hooks,
+            worktree_base.path(),
+            RestoreParams {
+                workspace_id: &created.workspace.id,
+            },
+        )
+        .await;
+
+        assert!(matches!(result, Err(OpsError::Validation(_))));
+        assert!(
+            !hooks
+                .changes()
+                .iter()
+                .any(|(_, kind)| *kind == WorkspaceChangeKind::Restored)
+        );
     }
 
     async fn create_feature_workspace(

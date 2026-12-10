@@ -33,7 +33,7 @@ pub async fn remove_or_reclaim_worktree(
     let Err(refusal) = remove_worktree(repo_path, worktree_path, false).await else {
         return Ok(WorktreeRemoval::Removed);
     };
-    if !is_registered_worktree(repo_path, worktree_path).await {
+    if !is_this_repositorys_worktree(repo_path, worktree_path).await {
         return Err(refusal);
     }
     // -X: only files git ignores. -d: whole ignored directories.
@@ -140,21 +140,31 @@ pub async fn surviving_worktree(repo_path: &str, expected: &Path, branch: &str) 
     }
 }
 
-async fn is_registered_worktree(repo_path: &str, worktree_path: &str) -> bool {
+/// Whether `worktree_path` is a linked worktree of this repository: the
+/// repository lists it, and git run inside the directory names the same
+/// main checkout and the same path. A listing alone is not enough, because
+/// a stale entry can point at a directory that now holds something else.
+async fn is_this_repositorys_worktree(repo_path: &str, worktree_path: &str) -> bool {
     let Ok(wanted) = Path::new(worktree_path).canonicalize() else {
         return false;
     };
-    let main = Path::new(repo_path).canonicalize().ok();
-    if Some(&wanted) == main.as_ref() {
-        return false;
-    }
-    let Ok(worktrees) = list_worktrees(repo_path).await else {
+    let same = |path: &str, other: &Path| Path::new(path).canonicalize().is_ok_and(|p| p == other);
+    let (Ok(listed), Ok(inside)) = (
+        list_worktrees(repo_path).await,
+        list_worktrees(worktree_path).await,
+    ) else {
         return false;
     };
-    worktrees
-        .iter()
-        .filter_map(|wt| Path::new(&wt.path).canonicalize().ok())
-        .any(|path| path == wanted)
+    let (Some(ours), Some(theirs)) = (listed.first(), inside.first()) else {
+        return false;
+    };
+    let Ok(main) = Path::new(&ours.path).canonicalize() else {
+        return false;
+    };
+    main != wanted
+        && same(&theirs.path, &main)
+        && listed.iter().any(|wt| same(&wt.path, &wanted))
+        && inside.iter().any(|wt| same(&wt.path, &wanted))
 }
 
 #[cfg(test)]
@@ -243,6 +253,22 @@ mod tests {
 
         assert!(result.is_err());
         assert!(stray.join("target").exists());
+    }
+
+    /// The repository still lists the path, but another repository lives
+    /// there now. Its ignored files are not ours to delete.
+    #[tokio::test]
+    async fn stale_registration_over_another_repository_is_never_cleaned() {
+        let (repo, _base, wt_path) = repo_with_worktree("claudette/stale").await;
+        let wt = Path::new(&wt_path);
+        std::fs::remove_file(wt.join(".git")).unwrap();
+        run_git(&wt_path, &["init", "-b", "main"]).await.unwrap();
+        write_build_output(&wt_path);
+
+        let result = remove_or_reclaim_worktree(repo.path().to_str().unwrap(), &wt_path).await;
+
+        assert!(result.is_err());
+        assert!(wt.join("target/debug/big.o").exists());
     }
 
     #[tokio::test]
