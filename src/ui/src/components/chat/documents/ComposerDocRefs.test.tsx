@@ -258,6 +258,21 @@ describe("composer document pills and mentions", () => {
     expect(useAppStore.getState().composerDocRefs[A]).toBeUndefined();
   });
 
+  it("words the held-back note for a mix of documents and choices", async () => {
+    const s = useAppStore.getState();
+    s.addComposerDocRef(A, { documentId: DOC, title: "Plan", version: 2, quote: "q" });
+    s.addComposerChoice(A, { optionId: "B", optionName: "n", caption: "c" });
+    const { container } = await renderUi(<Composer sessionId={A} onSend={vi.fn(async () => {})} />);
+    expect(container.querySelector('[role="list"]')?.getAttribute("aria-label")).toBe(
+      "References in this message",
+    );
+    await type(textarea(container), "/compact");
+    await key(textarea(container), "Escape");
+    expect(container.querySelector('[data-testid="doc-ref-held-note"]')?.textContent).toBe(
+      "Documents and choices aren't sent with commands. They stay here for your next message.",
+    );
+  });
+
   it("keeps the pills in the composer for a slash command", async () => {
     useAppStore
       .getState()

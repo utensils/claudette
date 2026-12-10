@@ -33,6 +33,7 @@ import { StreamingContext } from "../StreamingContext";
 import { MessageMarkdown } from "../MessageMarkdown";
 import { useAppStore } from "../../../stores/useAppStore";
 import { CHAT_RICH_BLOCK_KINDS, isRichBlockKind } from "./types";
+import { ChooseAvailableContext } from "./ChooseAvailableContext";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -159,6 +160,35 @@ describe("old transcripts keep their plain code blocks (D16)", () => {
     }
   }
 
+  const NOT_JSON = "Which one do you prefer? I think the second.\n\nIt is simpler.";
+  for (const lang of ["callout", "choice", "decision", "compare", "annotate", "code", "plan"]) {
+    for (const streaming of [true, false]) {
+      it(`renders a ${lang} fence that is not JSON as a plain code block ${streaming ? "while streaming" : "once settled"}`, async () => {
+        const c = await render(markdown(fence(lang, NOT_JSON), streaming));
+        expect(c.querySelector("[data-rich-block]")).toBeNull();
+        expect(c.querySelector("[role='alert']")).toBeNull();
+        expect(c.querySelector("[aria-busy]")).toBeNull();
+        expect(c.querySelector(`pre code.language-${lang}`)?.textContent).toContain("Which one");
+      });
+    }
+    it(`still shows the error card for ${lang} JSON that fails its schema`, async () => {
+      const c = await render(markdown(fence(lang, { nonsense: true })));
+      if (lang === "code" || lang === "plan") {
+        // These two stay plain until the object names `path` / `steps`.
+        expect(c.querySelector("[data-rich-block]")).toBeNull();
+      } else {
+        expect(c.querySelector("[role='alert']")).toBeTruthy();
+      }
+    });
+  }
+
+  it("keeps the error card for the four original kinds with a body that is not JSON", async () => {
+    for (const lang of ["metrics", "chart", "table", "status"]) {
+      const c = await render(markdown(fence(lang, NOT_JSON)));
+      expect(c.querySelector("[role='alert']")?.textContent, lang).toContain("Not valid JSON");
+    }
+  });
+
   it("still shows an error card for a code fence that names a path but is not valid", async () => {
     const c = await render(markdown(fence("code", { path: "src/a.rs" })));
     expect(c.querySelector("[role='alert']")).toBeTruthy();
@@ -184,6 +214,14 @@ describe("Choose", () => {
     await click(c.querySelector("[data-choose='B']"));
     const pills = useAppStore.getState().composerDocRefs[SESSION] ?? [];
     expect(pills.map((p) => ("optionId" in p ? p.optionId : null))).toEqual(["B"]);
+  });
+
+  it("offers no Choose buttons where no composer is on screen (Files preview)", async () => {
+    const c = await render(
+      <ChooseAvailableContext.Provider value={false}>{markdown(fence("choice", CHOICE))}</ChooseAvailableContext.Provider>,
+    );
+    expect(c.querySelector("[data-rich-block='choice']")).toBeTruthy();
+    expect(c.querySelector("[data-choose]")).toBeNull();
   });
 
   it("offers no Choose buttons without a session to write to", async () => {
@@ -243,6 +281,13 @@ describe("code blocks", () => {
     await click(Array.from(c.querySelectorAll("button")).find((b) => b.textContent === "show current"));
     expect(c.textContent).toContain("fresh();");
     expect(c.textContent).not.toContain("old();");
+  });
+
+  it("shows the error frame, not a thrown error, when there is no workspace to read from", async () => {
+    useAppStore.setState({ selectedWorkspaceId: null });
+    const c = await render(markdown(fence("code", SPEC)));
+    expect(mocks.readWorkspaceCodeExcerpt).not.toHaveBeenCalled();
+    expect(c.querySelector("[data-rich-block='code'][data-rich-block-state='error']")).toBeTruthy();
   });
 
   it("shows the error frame when the service rejects", async () => {

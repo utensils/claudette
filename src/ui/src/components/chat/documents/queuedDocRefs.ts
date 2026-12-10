@@ -1,4 +1,4 @@
-import { composeMessageWithRefs, parseMessageRefs } from "./composerRefs";
+import { composeMessageWithRefs, isChoiceRef, parseMessageRefs } from "./composerRefs";
 
 /**
  * Queued messages hold the composed text (typed text plus document blocks).
@@ -7,6 +7,11 @@ import { composeMessageWithRefs, parseMessageRefs } from "./composerRefs";
 export function splitQueuedContent(content: string): { text: string; refCount: number } {
   const parsed = parseMessageRefs(content);
   return { text: parsed.text, refCount: parsed.refs.length };
+}
+
+/** How many of a queued message's references are choices. */
+export function countQueuedChoices(content: string): number {
+  return parseMessageRefs(content).refs.filter(isChoiceRef).length;
 }
 
 /** The queued message after its typed text was edited: same references. */

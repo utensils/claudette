@@ -51,14 +51,26 @@ export const LIMITS = {
   asOf: 40,
 } as const;
 
+const NEW_KINDS: ReadonlySet<RichBlockKind> = new Set<RichBlockKind>([
+  "callout",
+  "choice",
+  "decision",
+  "plan",
+  "compare",
+  "annotate",
+  "code",
+]);
+
 /** Parse and validate the JSON body of a rich block fence. Never throws. */
 export function parseRichBlock(kind: RichBlockKind, source: string): ParseResult<RichBlockSpec> {
   let data: unknown;
   try {
     data = JSON.parse(source);
   } catch (e) {
-    // A code or plan fence that is not JSON at all is ordinary code (D16).
-    if (kind === "code" || kind === "plan") return { ok: false, error: "Not a block", notABlock: true };
+    // A fence of a kind older transcripts may already hold, with a body that
+    // is not JSON at all, is ordinary code (D1, D16). The four original kinds
+    // keep their error card.
+    if (NEW_KINDS.has(kind)) return { ok: false, error: "Not a block", notABlock: true };
     const detail = e instanceof Error ? e.message : String(e);
     return { ok: false, error: `Not valid JSON: ${detail}`, field: "" };
   }

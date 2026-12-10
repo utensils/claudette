@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
+import { ChooseAvailableContext } from "./ChooseAvailableContext";
 import { useTranslation } from "react-i18next";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { readWorkspaceCodeExcerpt, readWorkspaceFile, readWorkspaceFileBytes } from "../../../services/tauri";
@@ -28,6 +29,8 @@ export function useChatBlockHost(): BlockHost {
   // typed-key signature is widened here once.
   const t = translate as unknown as (key: string, params?: TranslateParams) => string;
   const selectedId = useAppStore((s) => s.selectedWorkspaceId);
+  // False where no composer is on screen to receive a pick (Files tab preview).
+  const chooseAvailable = useContext(ChooseAvailableContext);
   const sessionId = useAppStore((s) =>
     s.selectedWorkspaceId ? (s.selectedSessionIdByWorkspaceId[s.selectedWorkspaceId] ?? null) : null,
   );
@@ -50,12 +53,12 @@ export function useChatBlockHost(): BlockHost {
         const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
         return `data:${IMAGE_MIME[ext] ?? "application/octet-stream"};base64,${file.bytes_b64}`;
       },
-      readCodeExcerpt: ({ path, commit, from, to, diffFrom }) =>
+      readCodeExcerpt: async ({ path, commit, from, to, diffFrom }) =>
         readWorkspaceCodeExcerpt(workspaceId(path), path, from, to, { commit, diffFrom }),
       openFile: selectedId
         ? (path, line) => useAppStore.getState().openFileTab(selectedId, path, { startLine: line, endLine: line })
         : undefined,
-      choose: sessionId
+      choose: sessionId && chooseAvailable
         ? ({ optionId, optionName, caption }) => {
             useAppStore.getState().addComposerChoice(sessionId, { optionId, optionName, caption });
             focusChatPrompt();
@@ -64,5 +67,5 @@ export function useChatBlockHost(): BlockHost {
       now: () => new Date(),
       copyText: (text) => writeText(text),
     };
-  }, [t, selectedId, sessionId]);
+  }, [t, selectedId, sessionId, chooseAvailable]);
 }

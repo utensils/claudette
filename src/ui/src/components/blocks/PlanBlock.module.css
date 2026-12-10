@@ -35,6 +35,24 @@
   white-space: nowrap;
 }
 
+.tickShort {
+  display: none;
+}
+
+@container rich-block (max-width: 380px) {
+  .plan {
+    --plan-name: 72px;
+  }
+
+  .plan[data-unit="day"] .tickFull {
+    display: none;
+  }
+
+  .plan[data-unit="day"] .tickShort {
+    display: inline;
+  }
+}
+
 .steps {
   margin: 0;
   padding: 0;

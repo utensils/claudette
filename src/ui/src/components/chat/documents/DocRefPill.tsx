@@ -136,7 +136,11 @@ export function DocRefPillList({
   const { t } = useTranslation("documents");
   if (refs.length === 0) return null;
   return (
-    <div className={`${styles.list} ${className ?? ""}`} role="list" aria-label={t("ask.pills_label")}>
+    <div
+      className={`${styles.list} ${className ?? ""}`}
+      role="list"
+      aria-label={t(refs.some(isChoiceRef) ? "ask.pills_label_mixed" : "ask.pills_label")}
+    >
       {refs.map((ref, i) =>
         isChoiceRef(ref) ? (
           <ChoiceRefPill
@@ -160,13 +164,13 @@ export function DocRefPillList({
 }
 
 /** A compact "N document references" chip, where pills do not fit. */
-export function DocRefCountChip({ count }: { count: number }) {
+export function DocRefCountChip({ count, choices = 0 }: { count: number; choices?: number }) {
   const { t } = useTranslation("documents");
   if (count === 0) return null;
   return (
     <span className={styles.countChip} data-testid="doc-ref-count">
       <Icon name="docs" size={14} />
-      {t("ask.refs_count", { count })}
+      {t(choices > 0 ? "ask.refs_count_mixed" : "ask.refs_count", { count })}
     </span>
   );
 }

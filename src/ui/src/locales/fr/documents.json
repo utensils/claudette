@@ -239,6 +239,11 @@
     "refs_count_other": "{{count}} références de documents",
     "choice_prefix": "Choisir",
     "choice_from": "dans « {{caption}} »",
-    "choice_title": "Choisir {{option}} dans « {{caption}} »"
+    "choice_title": "Choisir {{option}} dans « {{caption}} »",
+    "pills_label_mixed": "Références de ce message",
+    "held_for_command_mixed": "Les documents et les choix ne sont pas envoyés avec les commandes. Ils restent ici pour votre prochain message.",
+    "refs_count_mixed_one": "{{count}} référence",
+    "refs_count_mixed_many": "{{count}} de références",
+    "refs_count_mixed_other": "{{count}} références"
   }
 }

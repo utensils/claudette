@@ -38,9 +38,8 @@ describe("callout", () => {
   it("accepts text at the limit and ignores unknown keys and null", () => {
     expect(ok("callout", { kind: "note", text: "x".repeat(400), by: null, extra: 1 })).toMatchObject({ level: "note" });
   });
-  it("reports invalid JSON at the root", () => {
-    const r = parse("callout", "{nope");
-    expect(r).toMatchObject({ ok: false, field: "" });
+  it("treats a body that is not JSON as not a block (old transcripts stay plain)", () => {
+    expect(parse("callout", "{nope")).toMatchObject({ ok: false, notABlock: true });
   });
 });
 
@@ -155,10 +154,29 @@ describe("D16: code and plan fences that are not blocks", () => {
     expect(parse("code", { path: 5 })).not.toHaveProperty("notABlock");
     expect(parse("plan", { steps: "x" })).toMatchObject({ ok: false, field: "caption" });
   });
-  it("other kinds still report invalid JSON as an error", () => {
-    expect(parse("chart", "{")).toMatchObject({ ok: false, field: "" });
-    expect(parse("chart", "{")).not.toHaveProperty("notABlock");
-  });
+  it.each(["callout", "choice", "decision", "compare", "annotate"] as const)(
+    "%s: a body that is not JSON is not a block (old transcripts stay plain)",
+    (kind) => {
+      for (const body of ["{nope", "Which one do you prefer?", ""]) {
+        expect(parse(kind, body)).toMatchObject({ ok: false, notABlock: true });
+      }
+    },
+  );
+  it.each(["callout", "choice", "decision", "compare", "annotate", "code", "plan"] as const)(
+    "%s: JSON that parses but fails the schema is still a validation error",
+    (kind) => {
+      const bad = parse(kind, kind === "code" ? { path: 5 } : kind === "plan" ? { steps: "x" } : { nonsense: 1 });
+      expect(bad).toMatchObject({ ok: false });
+      expect(bad).not.toHaveProperty("notABlock");
+    },
+  );
+  it.each(["metrics", "chart", "table", "status"] as const)(
+    "%s: the original kinds keep reporting invalid JSON as an error",
+    (kind) => {
+      expect(parse(kind, "{")).toMatchObject({ ok: false, field: "" });
+      expect(parse(kind, "{")).not.toHaveProperty("notABlock");
+    },
+  );
 });
 
 describe("compare", () => {

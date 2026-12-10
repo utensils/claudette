@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { SlashCommand } from "../../../services/tauri";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { ComposerDocRef } from "../../../stores/slices/composerDocRefsSlice";
-import { composeMessageWithRefs, parseMessageRefs, type MessageRef } from "./composerRefs";
+import { composeMessageWithRefs, isChoiceRef, parseMessageRefs, type MessageRef } from "./composerRefs";
 import { holdsDocRefsBack } from "./docRefSendPolicy";
 import { DocRefPillList } from "./DocRefPill";
 import styles from "./DocRefPill.module.css";
@@ -135,7 +135,7 @@ export function ComposerDocRefStrip({
       />
       {heldBack && (
         <p className={styles.heldNote} role="status" data-testid="doc-ref-held-note">
-          {t("ask.held_for_command")}
+          {t(refs.some(isChoiceRef) ? "ask.held_for_command_mixed" : "ask.held_for_command")}
         </p>
       )}
     </div>
