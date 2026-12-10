@@ -14,9 +14,9 @@ use claudette::documents::error::DocumentError;
 use claudette::documents::export::{ExportedDocument, clear_temp_dir, export_dir};
 use claudette::documents::store::DocumentStore;
 use claudette::model::{
-    DiffKind, Document, DocumentAcceptResult, DocumentDiff, DocumentFacets, DocumentMetaResult,
-    DocumentMetaUpdate, DocumentSearch, DocumentSearchHit, DocumentVersion, DocumentVersionContent,
-    DocumentWriteResult,
+    DecisionFilter, DiffKind, Document, DocumentAcceptResult, DocumentDecision, DocumentDiff,
+    DocumentFacets, DocumentMetaResult, DocumentMetaUpdate, DocumentSearch, DocumentSearchHit,
+    DocumentVersion, DocumentVersionContent, DocumentWriteResult,
 };
 
 use crate::document_events::{DocumentChangedPayload, emit_document_changed};
@@ -74,6 +74,16 @@ pub async fn documents_facets(
     state: State<'_, AppState>,
 ) -> Result<DocumentFacets, String> {
     with_store(&state, move |s| s.facets(archived.unwrap_or(false))).await
+}
+
+/// The decisions of every document's current version, newest first, for
+/// the Decisions view.
+#[tauri::command]
+pub async fn documents_decisions(
+    filter: DecisionFilter,
+    state: State<'_, AppState>,
+) -> Result<Vec<DocumentDecision>, String> {
+    with_store(&state, move |s| s.decisions(&filter)).await
 }
 
 #[tauri::command]
@@ -286,7 +296,8 @@ pub async fn documents_open_in_browser(
 /// Once boot is confirmed (like the checkpoint maintenance, so a slow disk
 /// never delays the rollback window), on a blocking thread: remove files no
 /// committed row points at (D21) and the files "Open in browser" left in the
-/// export folder. The orphan walk keeps the store's write lock, which the
+/// export folder, then index the decisions of documents written before the
+/// decisions index existed (#1221; reads do it too, this only gets ahead). The orphan walk keeps the store's write lock, which the
 /// blob rules rely on. Failures are logged and never fatal. Touches only the
 /// app's own data folder, so it cannot trigger a macOS permission prompt.
 pub fn spawn_startup_sweep(
@@ -297,11 +308,19 @@ pub fn spawn_startup_sweep(
         boot.wait_until_acknowledged().await;
         let _ = tokio::task::spawn_blocking(move || {
             match Database::open(&db_path) {
-                Ok(db) => match DocumentStore::open_default(&db).sweep_orphans() {
-                    Ok(0) => {}
-                    Ok(n) => tracing::info!(target: "claudette::documents", removed = n, "swept orphaned document files"),
-                    Err(e) => tracing::warn!(target: "claudette::documents", error = %e, "orphaned document sweep failed"),
-                },
+                Ok(db) => {
+                    let store = DocumentStore::open_default(&db);
+                    match store.sweep_orphans() {
+                        Ok(0) => {}
+                        Ok(n) => tracing::info!(target: "claudette::documents", removed = n, "swept orphaned document files"),
+                        Err(e) => tracing::warn!(target: "claudette::documents", error = %e, "orphaned document sweep failed"),
+                    }
+                    match store.index_pending_decisions() {
+                        Ok(o) if o.indexed == 0 && o.failed == 0 => {}
+                        Ok(o) => tracing::info!(target: "claudette::documents", indexed = o.indexed, failed = o.failed, "indexed document decisions"),
+                        Err(e) => tracing::warn!(target: "claudette::documents", error = %e, "indexing document decisions failed"),
+                    }
+                }
                 Err(e) => tracing::warn!(target: "claudette::documents", error = %e, "orphaned document sweep could not open the database"),
             }
             if let Err(e) = clear_temp_dir(&export_dir()) {

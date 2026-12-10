@@ -294,3 +294,68 @@ fn the_cores_refusal_renders_without_the_secret() {
         }
     }
 }
+
+#[test]
+fn decisions_output_is_one_line_per_decision() {
+    let value = json!({ "count": 2, "kind": "decisions", "results": [
+        { "decided": "Use Postgres", "status": "accepted", "written_at": "2026-12-09T10:00:00.000000Z",
+          "document": { "id": "b", "title": "New plan" }, "superseded_by": null },
+        { "decided": "Use MySQL", "status": "superseded", "written_at": "2026-12-01T10:00:00.000000Z",
+          "document": { "id": "a", "title": "Old plan" },
+          "superseded_by": { "id": "b", "title": "New plan" } },
+    ]});
+    assert_eq!(
+        render_decisions(&value),
+        "2026-12-09  accepted  Use Postgres  \u{b7} New plan (b)\n\
+         2026-12-01  superseded  Use MySQL  \u{b7} Old plan (a)  \u{b7} superseded by New plan (b)\n"
+    );
+    assert_eq!(
+        render_decisions(&json!({ "count": 0, "results": [] })),
+        "no decisions\n"
+    );
+}
+
+/// `--decisions` switches the search; `--status` needs it and takes only
+/// the four statuses; plain `doc search` parses as before.
+#[test]
+fn decision_search_flags_parse_and_misuse_is_refused() {
+    let Ok(Action::Search {
+        query,
+        decisions,
+        status,
+        ..
+    }) = parse(&["search", "sqlite", "--decisions", "--status", "accepted"])
+    else {
+        panic!("did not parse");
+    };
+    assert_eq!(
+        (query.as_deref(), decisions, status.as_deref()),
+        (Some("sqlite"), true, Some("accepted"))
+    );
+    assert!(matches!(
+        parse(&["search", "flake"]),
+        Ok(Action::Search {
+            decisions: false,
+            status: None,
+            ..
+        })
+    ));
+    assert!(parse(&["search", "--status", "accepted"]).is_err());
+    assert!(parse(&["search", "--decisions", "--status", "done"]).is_err());
+}
+
+/// An app from before `doc.decisions` answers "Unknown method"; the CLI
+/// says to update the app. Other errors render as before.
+#[test]
+fn decisions_against_an_older_app_says_to_update_it() {
+    let old_app = ipc::CallError::Server(RpcError {
+        code: -1,
+        message: "Unknown method: doc.decisions".into(),
+        data: None,
+    });
+    let msg = render_decisions_error(old_app, false).to_string();
+    assert!(msg.starts_with("Unknown method: doc.decisions"), "{msg}");
+    assert!(msg.contains("update the Claudette app"), "{msg}");
+    let other = render_decisions_error(conflict_error(), false).to_string();
+    assert!(!other.contains("update the Claudette app"), "{other}");
+}

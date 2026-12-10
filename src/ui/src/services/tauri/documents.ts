@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   DiffKind,
   DocumentAcceptResult,
+  DocumentDecision,
+  DocumentDecisionFilter,
   DocumentDiff,
   DocumentFacets,
   DocumentMetaResult,
@@ -37,6 +39,13 @@ export function countDocuments(query: DocumentSearch): Promise<number> {
  *  have (archived ones when `archived`, the rest otherwise). */
 export function getDocumentFacets(archived = false): Promise<DocumentFacets> {
   return invoke("documents_facets", { archived });
+}
+
+/** The decisions of every document's current version, newest first. */
+export function listDocumentDecisions(
+  filter: DocumentDecisionFilter = {},
+): Promise<DocumentDecision[]> {
+  return invoke("documents_decisions", { filter });
 }
 
 export function getDocument(id: string): Promise<DocumentRecord> {

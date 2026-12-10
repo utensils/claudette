@@ -72,8 +72,16 @@ pub enum Action {
         documents with every tag given. Prints one line per document: id, \
         current version, title, tags. With --json, prints the result \
         object. Works while publishing is switched off in Settings.\n\n\
-        Example:\n  \
-        claudette doc search flake --tag ci --json"
+        With --decisions, searches the decision blocks (cd-decision) of \
+        every document's current version instead, newest first: QUERY words \
+        must each appear in the decision, its reasons, the rejected options \
+        or the revisit-if text. --status keeps decisions in documents with \
+        that status. Prints one line per decision: date, document status, \
+        the decision, then the document's title and id (and what superseded \
+        it).\n\n\
+        Examples:\n  \
+        claudette doc search flake --tag ci --json\n  \
+        claudette doc search --decisions sqlite --status accepted"
     )]
     Search {
         /// Words to search for.
@@ -81,6 +89,16 @@ pub enum Action {
         /// Only documents with this tag; repeat to require several.
         #[arg(long = "tag")]
         tags: Vec<String>,
+        /// Search decision blocks instead of documents.
+        #[arg(long)]
+        decisions: bool,
+        /// With --decisions: only decisions in documents with this status.
+        #[arg(
+            long,
+            requires = "decisions",
+            value_parser = ["draft", "in-review", "accepted", "superseded"]
+        )]
+        status: Option<String>,
     },
     /// Set a document's status and metadata without a new version.
     #[command(
@@ -174,7 +192,29 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
                 print!("{}", render_published(&value));
             }
         }
-        Action::Search { query, tags } => {
+        Action::Search {
+            query,
+            tags,
+            decisions: true,
+            status,
+        } => {
+            let info = discovery::read_app_info()?;
+            let params = json!({ "query": query, "tags": tags, "status": status });
+            let value = ipc::call(&info, "doc.decisions", params)
+                .await
+                .map_err(|e| render_decisions_error(e, json))?;
+            if json {
+                output::print_json(&value)?;
+            } else {
+                print!("{}", render_decisions(&value));
+            }
+        }
+        Action::Search {
+            query,
+            tags,
+            decisions: false,
+            ..
+        } => {
             let info = discovery::read_app_info()?;
             let params = json!({ "query": query, "tags": tags });
             let value = ipc::call(&info, "doc.search", params)
@@ -368,6 +408,53 @@ fn render_hits(value: &Value) -> String {
         out.push('\n');
     }
     out
+}
+
+/// One line per decision: `<date>  <status>  <decided>  · <title> (<id>)`,
+/// plus `superseded by <title> (<id>)` when it was.
+fn render_decisions(value: &Value) -> String {
+    let Some(results) = value.get("results").and_then(Value::as_array) else {
+        return "(unexpected response shape; try --json)\n".into();
+    };
+    if results.is_empty() {
+        return "no decisions\n".into();
+    }
+    let mut out = String::new();
+    for r in results {
+        let s = |p: &str| r.pointer(p).and_then(Value::as_str).unwrap_or("?");
+        let date = s("/written_at").get(..10).unwrap_or("?");
+        out.push_str(&format!(
+            "{date}  {}  {}  \u{b7} {} ({})",
+            s("/status"),
+            s("/decided"),
+            s("/document/title"),
+            s("/document/id")
+        ));
+        if r.get("superseded_by").is_some_and(|v| !v.is_null()) {
+            out.push_str(&format!(
+                "  \u{b7} superseded by {} ({})",
+                s("/superseded_by/title"),
+                s("/superseded_by/id")
+            ));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// [`render_error`], plus a hint when the app predates `doc.decisions`.
+fn render_decisions_error(e: ipc::CallError, json: bool) -> Box<dyn Error> {
+    if let ipc::CallError::Server(err) = &e
+        && err.message.contains("Unknown method: doc.decisions")
+    {
+        return format!(
+            "{}. This version of the Claudette app cannot search decisions; update the \
+             Claudette app.",
+            err.message
+        )
+        .into();
+    }
+    render_error(e, json)
 }
 
 /// Turn an IPC failure into the text `error:` prints. The app sends the

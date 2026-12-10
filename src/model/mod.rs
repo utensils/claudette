@@ -11,6 +11,7 @@ mod checkpoint;
 pub mod code_excerpt;
 pub mod diff;
 mod document;
+mod document_decision;
 mod end_reason;
 pub mod factory;
 pub mod factory_overview;
@@ -46,6 +47,7 @@ pub use document::{
     SearchScope, SearchSnippet, WarningCode, WriteOrigin, WriteSource,
 };
 pub use document::{DocumentAcceptResult, DocumentLink, DocumentLinkKind, DocumentStatus};
+pub use document_decision::{DecisionFilter, DocumentDecision, DocumentRef};
 pub use end_reason::EndReason;
 pub use factory::{
     BlockingFinding, DeliveryMode, Factory, FactoryEvent, FactoryEventKind, FactoryLease,

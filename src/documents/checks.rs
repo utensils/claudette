@@ -6,8 +6,8 @@
 //!   [`DocumentError::SecretDetected`], which names the kind and line only.
 //! - Everything else is a [`DocumentWarning`] saved with the version, next
 //!   to the host warnings from [`super::scan`]: `block_schema`,
-//!   `raw_colour`, `stray_style`, `missing_source`, `code_unpinned` and
-//!   `missing_alt`.
+//!   `raw_colour`, `stray_style`, `missing_source`, `code_unpinned`,
+//!   `missing_alt` and `supersedes_mismatch`.
 //!
 //! Nothing here logs: a log line about a match could carry the secret.
 
@@ -46,6 +46,42 @@ pub struct PublishContext {
     /// Refuse the write when a secret is found. Off only for a restore,
     /// which copies a version already stored.
     pub refuse_secrets: bool,
+    /// The document's `supersedes` metadata, which a decision block's
+    /// `supersedes` should match. Empty for a new document.
+    pub supersedes: SupersedesMeta,
+}
+
+/// A document's `supersedes` metadata, as the decision-block check needs it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SupersedesMeta {
+    pub value: Option<String>,
+    /// It can no longer change: the document has been accepted or is
+    /// superseded (D25), so `doc_update_meta` would refuse it.
+    pub fixed: bool,
+    /// The blocks' `supersedes` targets the metadata could be set to: other
+    /// documents that exist. Only these are suggested in a warning.
+    pub settable: std::collections::BTreeSet<String>,
+}
+
+impl SupersedesMeta {
+    pub fn of(doc: &crate::model::Document) -> Self {
+        Self {
+            value: doc.supersedes.clone(),
+            fixed: doc.accepted_at.is_some()
+                || doc.status == crate::model::DocumentStatus::Superseded,
+            settable: Default::default(),
+        }
+    }
+}
+
+/// The trimmed `supersedes` of each valid decision block, in order.
+pub fn decision_supersedes(extraction: &Extraction) -> impl Iterator<Item = &str> {
+    extraction
+        .blocks
+        .iter()
+        .filter(|b| b.kind == BlockKind::Decision && b.is_valid())
+        .filter_map(|b| b.json.as_ref()?.get("supersedes")?.as_str())
+        .map(str::trim)
 }
 
 impl PublishContext {
@@ -54,6 +90,7 @@ impl PublishContext {
         Self {
             workspace: Workspace::None,
             refuse_secrets: true,
+            supersedes: SupersedesMeta::default(),
         }
     }
 
@@ -66,6 +103,7 @@ impl PublishContext {
         Self {
             workspace,
             refuse_secrets: true,
+            supersedes: SupersedesMeta::default(),
         }
     }
 }
@@ -81,25 +119,37 @@ pub enum Head {
 /// Run every check on `html`. A secret is an error; the rest are returned
 /// as warnings, in a stable order (by code, then by position).
 pub fn run(html: &str, ctx: &PublishContext) -> Result<Vec<DocumentWarning>, DocumentError> {
-    let extraction = blocks::extract(html);
+    run_extracted(html, &blocks::extract(html), ctx)
+}
+
+/// [`run`] on blocks the caller already extracted from `html`.
+pub fn run_extracted(
+    html: &str,
+    extraction: &Extraction,
+    ctx: &PublishContext,
+) -> Result<Vec<DocumentWarning>, DocumentError> {
     if ctx.refuse_secrets {
         let env = match &ctx.workspace {
             Workspace::Root(root) => EnvValues::load(root),
             _ => EnvValues::empty(),
         };
-        if let Some(found) = find_secret(html, &extraction, &env) {
+        if let Some(found) = find_secret(html, extraction, &env) {
             return Err(DocumentError::SecretDetected(found));
         }
     }
     let mut head = None;
-    let warnings = warnings(html, &extraction, &mut || {
+    let mut head = || {
         head.get_or_insert_with(|| match &ctx.workspace {
             Workspace::Root(root) => head_commit(root),
             Workspace::None | Workspace::Missing => Head::NoWorkspace,
         })
         .clone()
-    });
-    Ok(warnings)
+    };
+    let mut out = Warnings::default();
+    block_warnings(extraction, &mut head, &mut out);
+    supersedes_warnings(extraction, &ctx.supersedes, &mut out);
+    page_warnings(html, &mut out);
+    Ok(out.finish())
 }
 
 /// `git rev-parse HEAD` in `root`.
@@ -190,8 +240,9 @@ fn json_strings(v: &Value) -> Box<dyn Iterator<Item = &str> + '_> {
 
 // ---- Warnings ----
 
-/// The warnings for `html`. `head` is called at most once, and only when a
-/// `cd-code` block has no commit.
+/// The warnings that depend on `html` alone (not `supersedes_mismatch`,
+/// which needs the document's metadata). `head` is called at most once,
+/// and only when a `cd-code` block has no commit.
 pub fn warnings(
     html: &str,
     extraction: &Extraction,
@@ -303,6 +354,62 @@ fn block_warnings(extraction: &Extraction, head: &mut dyn FnMut() -> Head, out: 
             }
             _ => {}
         }
+    }
+}
+
+/// `supersedes_mismatch`: a valid decision block names a document its
+/// `supersedes` metadata does not. The lifecycle reads the metadata only,
+/// so the block alone replaces nothing.
+fn supersedes_warnings(extraction: &Extraction, meta: &SupersedesMeta, out: &mut Warnings) {
+    let current = meta
+        .value
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    for b in &extraction.blocks {
+        if b.kind != BlockKind::Decision || !b.is_valid() {
+            continue;
+        }
+        let Some(named) = b
+            .json
+            .as_ref()
+            .and_then(|j| j.get("supersedes"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+        else {
+            continue;
+        };
+        if current == Some(named) {
+            continue;
+        }
+        let line = b.line;
+        let has = match current {
+            Some(c) => format!("is \"{c}\""),
+            None => "is not set".to_string(),
+        };
+        let fix = if meta.fixed {
+            "The metadata can no longer change, because the document has been accepted or is \
+             superseded, so correct or remove the block's supersedes."
+                .to_string()
+        } else if meta.settable.contains(named) {
+            format!(
+                "Only the metadata decides what this document replaces. To make it replace \
+                 \"{named}\", set its supersedes metadata (doc_update_meta, or claudette doc \
+                 meta <id> --supersedes {named}); otherwise correct the block."
+            )
+        } else {
+            "The block and the metadata disagree, and only the metadata decides what this \
+             document replaces; the block names no other existing document."
+                .to_string()
+        };
+        out.push(
+            WarningCode::SupersedesMismatch,
+            b.offset,
+            format!(
+                "<cd-decision> on line {line} supersedes \"{named}\", but the document's \
+                 supersedes metadata {has}. {fix}"
+            ),
+        );
     }
 }
 

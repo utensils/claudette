@@ -1,4 +1,5 @@
-//! IPC methods `doc.publish`, `doc.search` (#1092) and `doc.meta` (#1215):
+//! IPC methods `doc.publish`, `doc.search` (#1092), `doc.meta` (#1215) and
+//! `doc.decisions` (#1221):
 //! the CLI's way into the document store, under the same rules as the agent
 //! tools. There is deliberately no method that accepts a document: only the
 //! user does that, from the GUI (D5).
@@ -19,8 +20,8 @@ use claudette::documents::error::DocumentError;
 use claudette::documents::settings;
 use claudette::documents::store::DocumentStore;
 use claudette::model::{
-    DocumentAuthor, DocumentLink, DocumentMetaUpdate, DocumentSearch, DocumentStatus,
-    DocumentWriteResult, NewDocument, SearchScope, WriteOrigin, WriteSource,
+    DecisionFilter, DocumentAuthor, DocumentLink, DocumentMetaUpdate, DocumentSearch,
+    DocumentStatus, DocumentWriteResult, NewDocument, SearchScope, WriteOrigin, WriteSource,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,6 +32,7 @@ use crate::document_events::{DocumentChangedPayload, emit_document_changed};
 pub(crate) const PUBLISH: &str = "doc.publish";
 pub(crate) const SEARCH: &str = "doc.search";
 pub(crate) const META: &str = "doc.meta";
+pub(crate) const DECISIONS: &str = "doc.decisions";
 /// Harness label stored on versions the CLI publishes (issue: "CLI").
 const CLI_HARNESS: &str = "CLI";
 
@@ -103,6 +105,7 @@ pub(crate) fn route(
         PUBLISH => publish(db, root, params).map(|p| (p.value, Some((p.change, p.workspace_id)))),
         SEARCH => search(db, root, params).map(|v| (v, None)),
         META => meta(db, root, params).map(|(v, change)| (v, Some((change, None)))),
+        DECISIONS => decisions(db, root, params).map(|v| (v, None)),
         other => Err(format!("Unknown method: {other}")),
     }
 }
@@ -129,6 +132,18 @@ struct SearchParams {
     query: Option<String>,
     #[serde(default)]
     tags: Vec<String>,
+}
+
+/// `doc.decisions`: `claudette doc search --decisions`. A method of its own
+/// rather than a flag on `doc.search`, whose params deny unknown fields, so
+/// plain `doc search` keeps working between a CLI and app a version apart.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionsParams {
+    query: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+    status: Option<DocumentStatus>,
 }
 
 /// `doc.meta`: the lifecycle metadata `claudette doc meta` sets. Status
@@ -310,6 +325,31 @@ pub(crate) fn search(db: &Database, root: PathBuf, params: Value) -> Result<Valu
         })
         .map_err(|e| body(&e))?;
     Ok(claudette::documents::search::results_json(hits, "all"))
+}
+
+/// The decisions of every document's current version, newest first. Like
+/// `doc.search`, works while publishing is switched off.
+pub(crate) fn decisions(db: &Database, root: PathBuf, params: Value) -> Result<Value, String> {
+    let p: DecisionsParams = if params.is_null() {
+        DecisionsParams::default()
+    } else {
+        serde_json::from_value(params).map_err(bad_params)?
+    };
+    if let Some(reason) = settings::unavailable_reason() {
+        return Err(body(&DocumentError::Disabled {
+            reason: Some(reason),
+        }));
+    }
+    let rows = DocumentStore::new(db, root)
+        .list_decisions(&DecisionFilter {
+            query: p.query,
+            tags: p.tags,
+            status: p.status,
+            scope: SearchScope::All,
+            ..Default::default()
+        })
+        .map_err(|e| body(&e))?;
+    Ok(claudette::documents::decisions::results_json(rows, "all"))
 }
 
 /// Source `cli`, harness `CLI`, and the workspace the CLI ran in, if any.

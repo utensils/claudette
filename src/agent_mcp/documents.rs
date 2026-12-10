@@ -17,16 +17,20 @@ use serde_json::{Value, json};
 use crate::agent_backend::AgentBackendRuntimeHarness;
 use crate::agent_mcp::protocol::{BridgePayload, BridgeResponse};
 use crate::agent_mcp::tools::documents::{
-    DEFAULT_GET_BYTES, DocGetArgs, DocScope, DocSearchArgs, DocVersionsArgs,
+    DEFAULT_GET_BYTES, DocGetArgs, DocScope, DocSearchArgs, DocSearchKind, DocVersionsArgs,
 };
 use crate::db::Database;
 use crate::documents::error::DocumentError;
 use crate::documents::store::{DocumentStore, document_url};
 use crate::documents::{guide, lifecycle, settings};
 use crate::model::{
-    DocumentAuthor, DocumentMetaResult, DocumentSearch, DocumentWriteResult, NewDocument,
-    SearchScope, WriteOrigin, WriteSource,
+    DecisionFilter, DocumentAuthor, DocumentMetaResult, DocumentSearch, DocumentWriteResult,
+    NewDocument, SearchScope, WriteOrigin, WriteSource,
 };
+
+/// Decisions `doc_search` returns per call; the search default for
+/// documents, so a reply stays small.
+const DECISIONS_PER_SEARCH: u32 = crate::documents::search::DEFAULT_LIMIT;
 
 /// Who is calling, from the bridge sink's own state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -317,6 +321,17 @@ fn search(
             }
         },
     };
+    if a.kind == Some(DocSearchKind::Decisions) {
+        let rows = store.list_decisions(&DecisionFilter {
+            query: a.query,
+            tags: a.tags,
+            status: a.status,
+            scope,
+            limit: Some(DECISIONS_PER_SEARCH),
+            ..Default::default()
+        })?;
+        return Ok((crate::documents::decisions::results_json(rows, used), None));
+    }
     let hits = store.search(&DocumentSearch {
         query: a.query,
         tags: a.tags,

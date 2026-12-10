@@ -270,6 +270,10 @@ pub enum WarningCode {
     CodeUnpinned,
     /// `img`, `cd-compare` or `cd-annotate` without alt text.
     MissingAlt,
+    /// A `cd-decision` block's `supersedes` names a document the
+    /// document's `supersedes` metadata does not (#1221). Keep last: warnings
+    /// sort by code.
+    SupersedesMismatch,
 }
 
 /// Result of every content write (create, edit, replace, restore).

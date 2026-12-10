@@ -225,6 +225,7 @@ fn warnings_written_by_the_previous_release_still_read() {
         (WarningCode::MissingSource, "missing_source"),
         (WarningCode::CodeUnpinned, "code_unpinned"),
         (WarningCode::MissingAlt, "missing_alt"),
+        (WarningCode::SupersedesMismatch, "supersedes_mismatch"),
     ] {
         assert_eq!(serde_json::to_value(code).unwrap(), wire);
     }

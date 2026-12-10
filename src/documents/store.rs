@@ -11,7 +11,8 @@
 //!    lock; re-check that `base_version` is still current; insert the
 //!    version row (the `UNIQUE(document_id, number)` index and an insert
 //!    trigger back the check); stage the file and rename it into place;
-//!    update the document and its search row; commit. A failure before the
+//!    update the document, its decisions index ([`super::decisions`]) and
+//!    its search row; commit. A failure before the
 //!    rename leaves nothing; a failure after it removes the renamed file. A
 //!    crash after the rename leaves a file with no row, which is never served
 //!    (see [`super::blob`]). Staging and renaming stay under the lock because
@@ -29,10 +30,11 @@ use crate::model::{
 };
 
 use super::blob::BlobDir;
-use super::checks::{self, PublishContext};
+use super::checks::{self, PublishContext, SupersedesMeta};
+use super::decisions::{self, IndexedDecision};
 use super::error::DocumentError;
 use super::rows::{self, load_document, load_version, now, resolve_provenance};
-use super::{diff, html, lifecycle, rules, scan, settings};
+use super::{blocks, diff, html, lifecycle, rules, scan, settings};
 
 /// URL scheme the app serves documents on.
 pub const URL_SCHEME: &str = "claudette-doc";
@@ -74,19 +76,30 @@ struct Prepared {
     word_count: u64,
     hosts: Vec<String>,
     warnings: Vec<DocumentWarning>,
+    /// The valid decision blocks, for the decisions index.
+    decisions: Vec<IndexedDecision>,
 }
 
 impl Prepared {
     /// Limits, the publish checks (a secret refuses the write here, before
-    /// anything is staged), visible text and host scan. Never called under
-    /// the lock.
+    /// anything is staged), visible text, host scan and decision blocks.
+    /// Never called under the lock.
+    /// `settable` says whether the document's `supersedes` metadata could
+    /// be set to an id (for the `supersedes_mismatch` wording).
     fn new(
         html: String,
         allowlist: &[String],
         ctx: &PublishContext,
+        settable: &dyn Fn(&str) -> bool,
     ) -> Result<Self, DocumentError> {
         rules::check_html(&html)?;
-        let checked = checks::run(&html, ctx)?;
+        let extraction = blocks::extract(&html);
+        let mut ctx = ctx.clone();
+        ctx.supersedes.settable = checks::decision_supersedes(&extraction)
+            .filter(|t| settable(t))
+            .map(str::to_string)
+            .collect();
+        let checked = checks::run_extracted(&html, &extraction, &ctx)?;
         let text = html::visible_text(&html);
         let found = scan::scan(&html, allowlist);
         let mut warnings = found.warnings;
@@ -97,6 +110,7 @@ impl Prepared {
             text,
             hosts: found.hosts,
             warnings,
+            decisions: decisions::from_extraction(&extraction),
             html,
         })
     }
@@ -207,6 +221,7 @@ impl<'a> DocumentStore<'a> {
             new.html.clone(),
             &settings::cdn_allowlist(self.db),
             &self.publish_context(&origin.author),
+            &|t| self.document_exists(t),
         )?;
 
         let id = uuid::Uuid::new_v4().to_string();
@@ -246,6 +261,7 @@ impl<'a> DocumentStore<'a> {
             },
             &at,
         )?;
+        decisions::write_index(&tx, &id, 1, &prepared.decisions)?;
         reindex(&tx, &id)?;
         let document = load_document(&tx, &id)?;
         tx.commit()?;
@@ -346,6 +362,14 @@ impl<'a> DocumentStore<'a> {
         )
     }
 
+    /// Whether a document with this id exists (read without the lock; it
+    /// only words a warning).
+    fn document_exists(&self, id: &str) -> bool {
+        self.conn()
+            .query_row("SELECT 1 FROM documents WHERE id = ?1", [id], |_| Ok(()))
+            .is_ok()
+    }
+
     /// The workspace a write's checks run against: the author's worktree,
     /// if the write names a workspace and it still has one.
     fn publish_context(&self, author: &DocumentAuthor) -> PublishContext {
@@ -391,7 +415,14 @@ impl<'a> DocumentStore<'a> {
         // Phase 1, no lock. Versions are immutable, so reading the base and
         // the restored version outside the transaction is safe; the base
         // check is repeated under the lock.
-        let seen = load_document(self.conn(), id)?.current_version;
+        let seen_doc = load_document(self.conn(), id)?;
+        let seen = seen_doc.current_version;
+        // The supersedes check reads the metadata as it was here; it only
+        // words a warning.
+        let ctx = &PublishContext {
+            supersedes: SupersedesMeta::of(&seen_doc),
+            ..ctx.clone()
+        };
         let base_version = match base {
             Base::Exact(n) if n != seen => return Err(self.conflict(id, n)),
             Base::Exact(n) => n,
@@ -418,7 +449,9 @@ impl<'a> DocumentStore<'a> {
                 self.version_html(id, number)?
             }
         };
-        let prepared = Prepared::new(new_html, &settings::cdn_allowlist(self.db), ctx)?;
+        let prepared = Prepared::new(new_html, &settings::cdn_allowlist(self.db), ctx, &|t| {
+            t != id && self.document_exists(t)
+        })?;
 
         // Phase 2, under the lock.
         let tx = self.begin()?;
@@ -444,6 +477,7 @@ impl<'a> DocumentStore<'a> {
             }
             other => other?,
         };
+        decisions::write_index(&tx, id, number, &prepared.decisions)?;
         // New content on an accepted document needs review again (D5); a
         // superseded one keeps its status.
         tx.execute(

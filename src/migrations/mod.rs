@@ -379,4 +379,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261209231521_document_lifecycle.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261210011606_document_decisions",
+        sql: include_str!("20261210011606_document_decisions.sql"),
+        legacy_version: None,
+    },
 ];

@@ -72,7 +72,10 @@ export type WarningCode =
   | "stray_style"
   | "missing_source"
   | "code_unpinned"
-  | "missing_alt";
+  | "missing_alt"
+  /** A `cd-decision` block's `supersedes` differs from the document's
+   *  `supersedes` metadata. */
+  | "supersedes_mismatch";
 
 export interface DocumentWarning {
   code: WarningCode;
@@ -184,6 +187,55 @@ export interface DocumentSearch {
   /** Default 20, at most 200. */
   limit?: number | null;
   offset?: number | null;
+}
+
+/** Which decisions `listDocumentDecisions` returns. Every field is
+ *  optional; results are newest first. */
+export interface DocumentDecisionFilter {
+  /** Words that must each appear in `decided`, `because`, `rejected` or
+   *  `revisit_if` (ASCII case-insensitive). */
+  query?: string | null;
+  /** Only decisions in documents with this status. */
+  status?: DocumentStatus | null;
+  /** Only documents with a version written in this repository. */
+  repository_id?: string | null;
+  scope?: SearchScope;
+  /** The document must carry every one of these. */
+  tags?: string[];
+  /** Unset or false excludes archived documents; true returns only them. */
+  archived?: boolean | null;
+  /** Default 50, at most 500. */
+  limit?: number | null;
+  offset?: number | null;
+}
+
+/** A document by id and title. */
+export interface DocumentRef {
+  id: string;
+  title: string;
+}
+
+/** One `cd-decision` block of a document's current version. */
+export interface DocumentDecision {
+  document: DocumentRef;
+  /** The document's status; decisions have none of their own. */
+  status: DocumentStatus;
+  /** The document's current version, which holds the block. */
+  version: number;
+  /** 0-based position among the document's decision blocks. */
+  position: number;
+  decided: string;
+  because: string;
+  rejected: string[];
+  revisit_if: string | null;
+  /** The block's own `supersedes`, display only. */
+  supersedes: string | null;
+  /** The author override, else the harness that wrote version 1. */
+  written_by: string | null;
+  /** When `version` was written (RFC 3339). */
+  written_at: string;
+  /** The accepted document that replaced this one. */
+  superseded_by: DocumentRef | null;
 }
 
 export interface MatchRange {
