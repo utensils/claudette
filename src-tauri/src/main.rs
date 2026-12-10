@@ -1507,6 +1507,7 @@ fn main() {
             commands::relay_people::relay_answer_join_request,
             commands::relay_people::relay_propose_invite_grant,
             commands::relay_people::relay_confirm_invite_grant,
+            commands::relay_people::relay_dismiss_invite_proposal,
             commands::presence::presence_report_local,
             commands::presence::presence_leave_local,
             commands::relay_teams::relay_team_create,

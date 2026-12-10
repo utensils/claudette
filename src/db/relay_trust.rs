@@ -111,6 +111,24 @@ impl Database {
         )? > 0)
     }
 
+    /// Drop the binding of `fingerprint` to this account if it is still
+    /// tentative (the relay refused the link that named it). Returns
+    /// whether one was dropped.
+    pub fn relay_trust_drop_tentative(
+        &self,
+        relay_origin: &str,
+        account_id: &str,
+        fingerprint: &str,
+    ) -> Result<bool, rusqlite::Error> {
+        Ok(self.conn.execute(
+            "UPDATE relay_contact_trust
+                SET expected_fingerprint = NULL, updated_at = datetime('now')
+              WHERE relay_origin = ?1 AND account_id = ?2 AND expected_fingerprint = ?3
+                AND expected_confirmed = 0",
+            params![relay_origin, account_id, fingerprint],
+        )? > 0)
+    }
+
     /// Forget the fingerprint bound to this account, confirmed or not (the
     /// user's local "forget this binding"). Pins, refusals and
     /// `verified_by` are kept. Returns whether one was bound.
@@ -164,16 +182,62 @@ impl Database {
         Ok(())
     }
 
+    /// Quarantine a team. It is no longer a known team (#1268).
     pub fn relay_quarantine_add(
         &self,
         relay_origin: &str,
         team_id: &str,
     ) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT OR IGNORE INTO relay_team_quarantine (relay_origin, team_id) VALUES (?1, ?2)",
             params![relay_origin, team_id],
         )?;
+        tx.execute(
+            "DELETE FROM relay_known_teams WHERE relay_origin = ?1 AND team_id = ?2",
+            params![relay_origin, team_id],
+        )?;
+        tx.commit()
+    }
+
+    /// Remember teams this account was seen in (#1268).
+    pub fn relay_known_teams_add(
+        &self,
+        relay_origin: &str,
+        team_ids: &[String],
+    ) -> Result<(), rusqlite::Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        for t in team_ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO relay_known_teams (relay_origin, team_id) VALUES (?1, ?2)",
+                params![relay_origin, t],
+            )?;
+        }
+        tx.commit()
+    }
+
+    /// Forget a known team (the user left it).
+    pub fn relay_known_team_remove(
+        &self,
+        relay_origin: &str,
+        team_id: &str,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "DELETE FROM relay_known_teams WHERE relay_origin = ?1 AND team_id = ?2",
+            params![relay_origin, team_id],
+        )?;
         Ok(())
+    }
+
+    pub fn relay_known_teams_list(
+        &self,
+        relay_origin: &str,
+    ) -> Result<Vec<String>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT team_id FROM relay_known_teams WHERE relay_origin = ?1 ORDER BY team_id",
+        )?;
+        stmt.query_map(params![relay_origin], |r| r.get(0))?
+            .collect()
     }
 
     pub fn relay_quarantine_remove(
@@ -215,8 +279,8 @@ impl Database {
     }
 
     /// Forget everything about other accounts and teams on `relay_origin`:
-    /// every pin (own or not) with its entries, trust rows and quarantined
-    /// teams. Used when this device is removed from its account there.
+    /// every pin (own or not) with its entries, trust rows, quarantined and
+    /// known teams. Used when this device is removed from its account there.
     pub fn relay_forget_origin(&self, relay_origin: &str) -> Result<(), rusqlite::Error> {
         let tx = self.conn.unchecked_transaction()?;
         for sql in [
@@ -224,6 +288,7 @@ impl Database {
             "DELETE FROM relay_pins WHERE relay_origin = ?1",
             "DELETE FROM relay_contact_trust WHERE relay_origin = ?1",
             "DELETE FROM relay_team_quarantine WHERE relay_origin = ?1",
+            "DELETE FROM relay_known_teams WHERE relay_origin = ?1",
         ] {
             tx.execute(sql, params![relay_origin])?;
         }
@@ -330,6 +395,83 @@ mod tests {
         assert_eq!(
             db.relay_quarantine_list(other).unwrap(),
             vec![A.to_string()]
+        );
+    }
+}
+
+/// Upgrades over a database written by the previous migrations (#1268).
+#[cfg(test)]
+mod upgrade_tests {
+    use rusqlite::{Connection, params};
+
+    use crate::db::Database;
+    use crate::migrations::MIGRATIONS;
+
+    const O: &str = "https://relay.example.com";
+
+    /// A database migrated up to, not including, `id`.
+    fn before(id: &str) -> Database {
+        let mut conn = Connection::open_in_memory().unwrap();
+        Database::configure_connection(&mut conn, true).unwrap();
+        let db = Database { conn };
+        let pos = MIGRATIONS
+            .iter()
+            .position(|m| m.id == id)
+            .unwrap_or_else(|| panic!("{id} registered"));
+        db.migrate_with(&MIGRATIONS[..pos]).unwrap();
+        db
+    }
+
+    /// 041000 backfills `expected_confirmed`: a pin confirmed through a
+    /// link had its binding checked (1); a binding on a pin confirmed any
+    /// other way, or with no pin, is tentative (0). Rows survive.
+    #[test]
+    fn the_binding_confirmed_migration_backfills_link_verified_bindings() {
+        let db = before("20261210041000_relay_binding_confirmed");
+        let rows = [
+            ("a1", Some("111"), Some("link")),
+            ("a2", Some("222"), Some("first_use")),
+            ("a3", Some("333"), None),
+            ("a4", None, Some("link")),
+        ];
+        for (account, fp, by) in rows {
+            db.conn()
+                .execute(
+                    "INSERT INTO relay_contact_trust
+                       (relay_origin, account_id, expected_fingerprint, verified_by)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![O, account, fp, by],
+                )
+                .unwrap();
+        }
+        db.migrate_with(MIGRATIONS).unwrap();
+        let load = |a: &str| db.relay_trust_load(O, a).unwrap().unwrap();
+        assert!(load("a1").expected_confirmed);
+        assert_eq!(load("a1").expected_fingerprint.as_deref(), Some("111"));
+        assert!(!load("a2").expected_confirmed);
+        assert!(!load("a3").expected_confirmed);
+        assert_eq!(load("a3").expected_fingerprint.as_deref(), Some("333"));
+        assert!(!load("a4").expected_confirmed, "no binding to confirm");
+        assert_eq!(load("a4").verified_by.as_deref(), Some("link"));
+    }
+
+    /// 041300 adds the known teams, empty, next to an existing quarantine.
+    #[test]
+    fn the_known_teams_migration_starts_empty() {
+        let db = before("20261210041300_relay_known_teams");
+        db.conn()
+            .execute(
+                "INSERT INTO relay_team_quarantine (relay_origin, team_id) VALUES (?1, 't1')",
+                params![O],
+            )
+            .unwrap();
+        db.migrate_with(MIGRATIONS).unwrap();
+        assert!(db.relay_known_teams_list(O).unwrap().is_empty());
+        assert_eq!(db.relay_quarantine_list(O).unwrap(), vec!["t1".to_string()]);
+        db.relay_known_teams_add(O, &["t2".to_string()]).unwrap();
+        assert_eq!(
+            db.relay_known_teams_list(O).unwrap(),
+            vec!["t2".to_string()]
         );
     }
 }

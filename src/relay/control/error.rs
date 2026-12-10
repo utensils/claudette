@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use crate::relay::RelayError;
+use crate::relay::device_log::TrustError;
 use crate::relay::layouts::DenyReason;
 use crate::relay::session::SessionError;
 
@@ -15,6 +16,20 @@ use crate::relay::session::SessionError;
 pub struct RelayUiError {
     pub code: String,
     pub message: String,
+    /// For a log whose fingerprint contradicts the one a link bound (or
+    /// named): both, for the user to compare and, if the person really
+    /// changed identity, forget the binding (#1268). Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprints: Option<ErrorFingerprints>,
+}
+
+/// The two fingerprints a refused link binding is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ErrorFingerprints {
+    /// The fingerprint a link bound or named.
+    pub bound: String,
+    /// The fingerprint of the log the relay served.
+    pub served: String,
 }
 
 impl RelayUiError {
@@ -22,6 +37,7 @@ impl RelayUiError {
         Self {
             code: code.to_string(),
             message: message.into(),
+            fingerprints: None,
         }
     }
 }
@@ -67,6 +83,37 @@ pub mod code {
     pub const REQUEST_CHANGED: &str = "request_changed";
     /// A role above Viewer for chosen workspaces or repositories (D67).
     pub const SCOPED_ROLE_TOO_HIGH: &str = "scoped_role_too_high";
+    /// Person grants (#1126, #1268): see [`crate::relay::grants::GrantError`].
+    pub const NOT_PINNED: &str = "not_pinned";
+    pub const OWN_ACCOUNT: &str = "own_account";
+    pub const GRANT_FINGERPRINT_MISMATCH: &str = "grant_fingerprint_mismatch";
+    pub const NO_GRANT: &str = "no_grant";
+    pub const NO_PROPOSAL: &str = "no_proposal";
+    pub const PROPOSAL_EXPIRED: &str = "proposal_expired";
+    pub const PROPOSAL_WRONG_PERSON: &str = "proposal_wrong_person";
+    pub const PROPOSAL_NOT_IN_TEAM: &str = "proposal_not_in_team";
+    pub const PROPOSAL_EXISTING_MEMBER: &str = "proposal_existing_member";
+}
+
+impl From<crate::relay::grants::GrantError> for RelayUiError {
+    fn from(e: crate::relay::grants::GrantError) -> Self {
+        use crate::relay::grants::GrantError as G;
+        let c = match &e {
+            G::NotPinned => code::NOT_PINNED,
+            G::OwnAccount => code::OWN_ACCOUNT,
+            G::EmptyScope | G::UnknownTarget(_) => code::INVALID_REQUEST,
+            G::FingerprintMismatch => code::GRANT_FINGERPRINT_MISMATCH,
+            G::NoGrant => code::NO_GRANT,
+            G::NoProposal(_) => code::NO_PROPOSAL,
+            G::ProposalExpired => code::PROPOSAL_EXPIRED,
+            G::ScopedRoleTooHigh(_) => code::SCOPED_ROLE_TOO_HIGH,
+            G::WrongPerson => code::PROPOSAL_WRONG_PERSON,
+            G::NotInTeam => code::PROPOSAL_NOT_IN_TEAM,
+            G::ExistingMember => code::PROPOSAL_EXISTING_MEMBER,
+            G::Db(_) => code::DATABASE,
+        };
+        Self::new(c, e.to_string())
+    }
 }
 
 impl From<RelayError> for RelayUiError {
@@ -96,7 +143,20 @@ impl From<RelayError> for RelayUiError {
             // confirmed: the §16 code.
             other => other.code().unwrap_or(code::PROTOCOL).to_string(),
         };
-        Self { code: c, message }
+        let fingerprints = match &e {
+            RelayError::Trust(TrustError::FingerprintMismatch { expected, actual }) => {
+                Some(ErrorFingerprints {
+                    bound: crate::relay::device_log::format_fingerprint(expected),
+                    served: crate::relay::device_log::format_fingerprint(actual),
+                })
+            }
+            _ => None,
+        };
+        Self {
+            code: c,
+            message,
+            fingerprints,
+        }
     }
 }
 
@@ -122,7 +182,11 @@ impl From<SessionError> for RelayUiError {
             | SessionError::UnknownFrame(_)
             | SessionError::Protocol(_) => code::PROTOCOL.into(),
         };
-        Self { code: c, message }
+        Self {
+            code: c,
+            message,
+            fingerprints: None,
+        }
     }
 }
 

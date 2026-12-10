@@ -60,6 +60,10 @@ pub struct InviteProposalRow {
     /// `None` for proposals written without them.
     pub team_id: Option<String>,
     pub target_account_id: Option<String>,
+    /// For a team link invite: a JSON array of the account ids the team
+    /// had when the invite was created (#1268). `None` for targeted
+    /// invites and for proposals written without it.
+    pub prior_members_json: Option<String>,
 }
 
 /// A workspace as scoping needs it.
@@ -83,6 +87,7 @@ fn proposal_row(
         expires_at_ms: row.get(4)?,
         team_id: row.get(5)?,
         target_account_id: row.get(6)?,
+        prior_members_json: row.get(7)?,
     })
 }
 
@@ -241,8 +246,8 @@ impl Database {
         self.conn.execute(
             "INSERT OR REPLACE INTO relay_invite_proposals
                (relay_origin, invite_id, role, whole_machine, targets, expires_at_ms,
-                team_id, target_account_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                team_id, target_account_id, prior_members_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 proposal.relay_origin,
                 proposal.invite_id,
@@ -252,6 +257,7 @@ impl Database {
                 proposal.expires_at_ms,
                 proposal.team_id,
                 proposal.target_account_id,
+                proposal.prior_members_json,
             ],
         )?;
         Ok(())
@@ -265,7 +271,7 @@ impl Database {
         self.conn
             .query_row(
                 "SELECT invite_id, role, whole_machine, targets, expires_at_ms, team_id,
-                        target_account_id
+                        target_account_id, prior_members_json
                  FROM relay_invite_proposals WHERE relay_origin = ?1 AND invite_id = ?2",
                 params![relay_origin, invite_id],
                 |row| proposal_row(relay_origin, row),
@@ -280,7 +286,7 @@ impl Database {
     ) -> Result<Vec<InviteProposalRow>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
             "SELECT invite_id, role, whole_machine, targets, expires_at_ms, team_id,
-                    target_account_id
+                    target_account_id, prior_members_json
              FROM relay_invite_proposals WHERE relay_origin = ?1
              ORDER BY created_at, invite_id",
         )?;
@@ -452,5 +458,102 @@ mod tests {
             Some("w1")
         );
         assert!(db.scope_chat_workspace("nope").unwrap().is_none());
+    }
+}
+
+/// Upgrades over a database written by the previous migrations (#1268).
+#[cfg(test)]
+mod upgrade_tests {
+    use rusqlite::{Connection, params};
+    use uuid::Uuid;
+
+    use crate::db::Database;
+    use crate::migrations::MIGRATIONS;
+    use crate::relay::encoding::RelayOrigin;
+    use crate::relay::grants::{GrantError, PersonGrants};
+
+    const O: &str = "https://relay.example.com";
+
+    /// A database file at `path` migrated up to, not including, `id`.
+    fn before(path: &std::path::Path, id: &str) -> Database {
+        let mut conn = Connection::open(path).unwrap();
+        Database::configure_connection(&mut conn, true).unwrap();
+        let db = Database { conn };
+        let pos = MIGRATIONS
+            .iter()
+            .position(|m| m.id == id)
+            .unwrap_or_else(|| panic!("{id} registered"));
+        db.migrate_with(&MIGRATIONS[..pos]).unwrap();
+        db
+    }
+
+    fn far() -> i64 {
+        i64::try_from(crate::relay::encoding::now_ms()).unwrap() + 3_600_000
+    }
+
+    /// 041100: a proposal written before it loads with no team and no
+    /// target, is still listed, and is confirmed as before (#1126).
+    #[test]
+    fn an_old_proposal_loads_without_team_or_target_and_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.db");
+        let invite = Uuid::new_v4().to_string();
+        {
+            let db = before(&path, "20261210041100_relay_invite_proposal_team");
+            db.conn()
+                .execute(
+                    "INSERT INTO relay_invite_proposals
+                       (relay_origin, invite_id, role, whole_machine, expires_at_ms)
+                     VALUES (?1, ?2, 'viewer', 1, ?3)",
+                    params![O, invite, far()],
+                )
+                .unwrap();
+        }
+        let grants = PersonGrants::new(path.clone(), RelayOrigin::parse(O).unwrap());
+        let open = grants.open_proposals().unwrap();
+        assert_eq!(open.len(), 1, "not dropped");
+        assert_eq!(open[0].invite_id, invite);
+        assert_eq!(open[0].team_id, None);
+        assert_eq!(open[0].target_account_id, None);
+        assert_eq!(open[0].prior_member_ids, None);
+        let row = Database::open(&path)
+            .unwrap()
+            .relay_invite_proposal_get(O, &invite)
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.team_id, None);
+        assert_eq!(row.prior_members_json, None);
+    }
+
+    /// 041200: a team link proposal written before it has no record of who
+    /// was already in the team. It is listed, but cannot be confirmed for
+    /// anyone (fail closed): the host re-invites instead.
+    #[test]
+    fn an_old_team_link_proposal_has_no_prior_members_and_confirms_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.db");
+        let (invite, team, kim) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        {
+            let db = before(&path, "20261210041200_relay_invite_proposal_members");
+            db.conn()
+                .execute(
+                    "INSERT INTO relay_invite_proposals
+                       (relay_origin, invite_id, role, whole_machine, expires_at_ms, team_id)
+                     VALUES (?1, ?2, 'viewer', 1, ?3, ?4)",
+                    params![O, invite.to_string(), far(), team.to_string()],
+                )
+                .unwrap();
+        }
+        let grants = PersonGrants::new(path, RelayOrigin::parse(O).unwrap());
+        let open = grants.open_proposals().unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].team_id, Some(team.to_string()));
+        assert_eq!(open[0].prior_member_ids, None);
+        assert_eq!(
+            grants
+                .confirm_invite(invite, kim, "1", None, None, Some(&[kim]))
+                .unwrap_err(),
+            GrantError::ExistingMember
+        );
     }
 }

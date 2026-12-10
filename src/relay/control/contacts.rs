@@ -14,7 +14,7 @@ use super::error::{RelayUiError, code};
 use super::teams::{InviteView, parse_role};
 use super::{RelayControl, client_app_version, open_db};
 use crate::relay::device_log::format_fingerprint;
-use crate::relay::grants::{GrantError, GrantScope, PersonGrants};
+use crate::relay::grants::{GrantScope, PersonGrants};
 use crate::relay::session::{ConnectOptions, RelayTransport, SessionTimings};
 use crate::relay::teams::{ContactStatus, InviteLink};
 use crate::relay::{RelayError, direct_connections_enabled};
@@ -54,15 +54,6 @@ impl LinkPreview {
 fn id(field: &str, text: &str) -> Result<Uuid, RelayUiError> {
     crate::relay::encoding::parse_uuid("id", text)
         .map_err(|_| RelayUiError::new(code::INVALID_REQUEST, format!("{field} is not a valid id")))
-}
-
-fn grant_error(e: GrantError) -> RelayUiError {
-    let c = match &e {
-        GrantError::ScopedRoleTooHigh(_) => code::SCOPED_ROLE_TOO_HIGH,
-        GrantError::EmptyScope | GrantError::UnknownTarget(_) => code::INVALID_REQUEST,
-        _ => code::DATABASE,
-    };
-    RelayUiError::new(c, e.to_string())
 }
 
 impl RelayControl {
@@ -120,7 +111,35 @@ impl RelayControl {
         let target = account_id.map(|a| id("account_id", a)).transpose()?;
         let role = parse_role(role)?;
         let grants = PersonGrants::new(self.db_path.clone(), client.origin().clone());
-        grants.check_proposal(role, &scope).map_err(grant_error)?;
+        grants
+            .check_proposal(role, &scope)
+            .map_err(RelayUiError::from)?;
+        // Who is in the team before the invite exists (#1268): none of them
+        // can be the person who uses a link. Read fresh, with the cached
+        // list as well, so a member missing from one read still counts.
+        let prior = if target.is_none() {
+            let mut members: std::collections::HashSet<Uuid> = client
+                .team_member_ids(team)
+                .await
+                .map_err(|e| self.fail(e))?
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            if let Some(t) = client
+                .teams_snapshot()
+                .teams
+                .iter()
+                .find(|t| t.team_id == team)
+            {
+                members.extend(t.members.iter().map(|m| m.account_id));
+            }
+            if let Some(own) = client.own_account() {
+                members.insert(own);
+            }
+            members.into_iter().collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let created = match target {
             Some(a) => client.create_targeted_invite(team, a, None).await,
             None => client.create_link_invite(team, None).await,
@@ -131,17 +150,59 @@ impl RelayControl {
                 created.invite_id,
                 team,
                 target,
+                &prior,
                 role,
                 scope,
                 created.expires_at,
             )
-            .map_err(grant_error)?;
+            .map_err(RelayUiError::from)?;
         Ok(InviteView {
             invite_id: created.invite_id.to_string(),
             team_id: created.team_id.to_string(),
             url: created.url.as_ref().map(|u| u.expose().to_string()),
             expires_at_ms: created.expires_at,
         })
+    }
+
+    /// The host user confirms `account_id` for invite `invite_id`'s proposal
+    /// after comparing `fingerprint` with them (#1126, #1268). For a team
+    /// invite, the team's members are read fresh from the relay: the
+    /// proposal is for its target, or for someone who joined after a link
+    /// was created, and never for anyone else
+    /// ([`PersonGrants::confirm_invite`]).
+    pub async fn confirm_invite_grant(
+        &self,
+        grants: &PersonGrants,
+        sessions: Option<&crate::relay::session::SessionRegistry>,
+        invite_id: &str,
+        account_id: &str,
+        fingerprint: &str,
+        display_name: Option<String>,
+    ) -> Result<crate::relay::grants::PersonGrant, RelayUiError> {
+        let invite = id("invite_id", invite_id)?;
+        let account = id("account_id", account_id)?;
+        // An expired or missing proposal: `confirm_invite` names which.
+        let proposal = grants.invite_proposal(invite).map_err(RelayUiError::from)?;
+        let members = match proposal.as_ref().and_then(|p| p.team_id.as_deref()) {
+            Some(team) => {
+                let client = self.client()?;
+                client
+                    .team_member_ids(id("team_id", team)?)
+                    .await
+                    .map_err(|e| self.fail(e))?
+            }
+            None => None,
+        };
+        grants
+            .confirm_invite(
+                invite,
+                account,
+                fingerprint,
+                display_name,
+                sessions,
+                members.as_deref(),
+            )
+            .map_err(RelayUiError::from)
     }
 
     /// Open a relayed session to `device_id`, a device a teammate,
@@ -179,7 +240,7 @@ impl RelayControl {
                     "this person's identity changed: compare and accept the new fingerprint first",
                 ));
             }
-            ContactStatus::Refused { code, message } => {
+            ContactStatus::Refused { code, message, .. } => {
                 return Err(RelayUiError::new(code, message.clone()));
             }
             ContactStatus::Unavailable { message } => {

@@ -185,3 +185,153 @@ async fn people_flow_through_the_control() {
     a.control.shutdown().await;
     b.control.shutdown().await;
 }
+
+/// #1268 P2-A: "Confirm access" grants only the person an invite was for.
+/// A link's proposal records who was already in the team, so a member who
+/// was there before it was made (Kim) cannot be confirmed for it; someone
+/// who joined through it (Lee) can. A targeted proposal is for its target
+/// only, and only once the team lists them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn confirm_grants_only_the_person_an_invite_was_for() {
+    let phoenix = FakePhoenix::start().await;
+    phoenix.relay.lock().discovery["features"]["teams"] = json!(true);
+    let a = root_with(&phoenix, "d1d1d1d1d1d1d1d1", "KQMX2345", "Sean").await;
+    let b = root_with(&phoenix, "d2d2d2d2d2d2d2d2", "KQMX2346", "Kim").await;
+    let c = root_with(&phoenix, "d3d3d3d3d3d3d3d3", "KQMX2347", "Lee").await;
+    let sean = a.control.status().account.unwrap();
+    let kim = b.control.status().account.unwrap();
+    let lee = c.control.status().account.unwrap();
+    let team = a.control.team_create("Platform").await.unwrap();
+    wait_for(&a.control, "the team", |s| s.teams.teams.len() == 1).await;
+    let grants = PersonGrants::new(
+        a.db_path.clone(),
+        RelayOrigin::parse(phoenix.relay.origin.as_str()).unwrap(),
+    );
+
+    // Kim joins first, through a link with no proposal of interest.
+    let first = a.control.team_invite_link(&team, None).await.unwrap();
+    b.control
+        .team_redeem_link(first.url.as_ref().unwrap())
+        .await
+        .unwrap();
+    let pinned = |s: &crate::relay::control::RelayStatus, who: &str| {
+        s.teams
+            .contacts
+            .iter()
+            .any(|c| c.account_id.to_string() == who && c.status == ContactStatus::Pinned)
+    };
+    wait_for(&a.control, "Kim pinned", |s| pinned(s, &kim.account_id)).await;
+
+    // A link made now records Sean and Kim as already there.
+    let link = a
+        .control
+        .team_invite(&team, None, "operator", GrantScope::WholeMachine)
+        .await
+        .unwrap();
+    let p = grants.invite_proposal(Uuid::parse_str(&link.invite_id).unwrap());
+    let prior = p.unwrap().unwrap().prior_member_ids.unwrap();
+    assert!(prior.contains(&sean.account_id), "{prior:?}");
+    assert!(prior.contains(&kim.account_id), "{prior:?}");
+
+    // Kim, a member before the link existed, cannot be confirmed for it,
+    // whatever fingerprint is given.
+    let err = a
+        .control
+        .confirm_invite_grant(
+            &grants,
+            None,
+            &link.invite_id,
+            &kim.account_id,
+            &kim.fingerprint,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, code::PROPOSAL_EXISTING_MEMBER);
+    // Lee is not in the team yet.
+    let err = a
+        .control
+        .confirm_invite_grant(
+            &grants,
+            None,
+            &link.invite_id,
+            &lee.account_id,
+            &lee.fingerprint,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, code::PROPOSAL_NOT_IN_TEAM);
+
+    // Lee joins through the link: Lee can be confirmed.
+    c.control
+        .team_redeem_link(link.url.as_ref().unwrap())
+        .await
+        .unwrap();
+    wait_for(&a.control, "Lee pinned", |s| pinned(s, &lee.account_id)).await;
+    let grant = a
+        .control
+        .confirm_invite_grant(
+            &grants,
+            None,
+            &link.invite_id,
+            &lee.account_id,
+            &lee.fingerprint,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(grant.account_id, lee.account_id);
+    assert!(
+        grants
+            .list()
+            .unwrap()
+            .iter()
+            .all(|g| g.account_id != kim.account_id)
+    );
+
+    // A targeted invite to Lee's account... is for Lee alone: Kim, though
+    // in the team, is the wrong person.
+    let team2 = a.control.team_create("Infra").await.unwrap();
+    wait_for(&a.control, "Infra", |s| s.teams.teams.len() == 2).await;
+    let targeted = a
+        .control
+        .team_invite(
+            &team2,
+            Some(&lee.account_id),
+            "viewer",
+            GrantScope::WholeMachine,
+        )
+        .await
+        .unwrap();
+    let err = a
+        .control
+        .confirm_invite_grant(
+            &grants,
+            None,
+            &targeted.invite_id,
+            &kim.account_id,
+            &kim.fingerprint,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, code::PROPOSAL_WRONG_PERSON);
+    // Lee has not accepted, so the team does not list Lee yet.
+    let err = a
+        .control
+        .confirm_invite_grant(
+            &grants,
+            None,
+            &targeted.invite_id,
+            &lee.account_id,
+            &lee.fingerprint,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, code::PROPOSAL_NOT_IN_TEAM);
+    a.control.shutdown().await;
+    b.control.shutdown().await;
+    c.control.shutdown().await;
+}

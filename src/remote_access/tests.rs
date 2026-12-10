@@ -970,6 +970,7 @@ mod scoping {
             "relay_set_ask_before_join",
             "relay_answer_join_request",
             "relay_confirm_invite_grant",
+            "relay_dismiss_invite_proposal",
             "relay_propose_invite_grant",
         ] {
             assert!(LOCAL_ONLY_METHODS.contains(&m), "{m}");

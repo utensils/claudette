@@ -162,7 +162,7 @@ pub(super) fn report_head(
 /// Sean's team "Platform" with Kim in it through a link invite. Sean's
 /// device is shared; Kim pinned Sean through the link and Sean accepted
 /// Kim's fingerprint.
-async fn platform(phoenix: &FakePhoenix) -> (Device, Uuid, Device, Uuid, Uuid) {
+pub(super) async fn platform(phoenix: &FakePhoenix) -> (Device, Uuid, Device, Uuid, Uuid) {
     enable_teams(phoenix);
     let (a, sean_id) = sean(phoenix).await;
     let (b, kim_id) = kim(phoenix).await;
@@ -445,6 +445,23 @@ async fn a_link_fingerprint_binds_a_first_use_pin_through_the_team() {
     .await;
     assert!(s.teams[0].devices.is_empty());
     assert!(b.client.pin(sean_id).unwrap().is_none(), "nothing pinned");
+    // Both fingerprints, formatted, for the user to compare (#1268).
+    let ContactStatus::Refused {
+        bound_fingerprint,
+        served_fingerprint,
+        ..
+    } = contact(&s, sean_id).unwrap().status.clone()
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        bound_fingerprint,
+        Some(crate::relay::device_log::format_fingerprint(&wrong))
+    );
+    assert_eq!(
+        served_fingerprint.as_deref(),
+        Some(device_a().public_identity().fingerprint.as_str())
+    );
 
     // With the right fingerprint the same path pins.
     // (A bound fingerprint is never replaced; start over for this path.)

@@ -12,20 +12,28 @@ use serde::Serialize;
 use tauri::AppHandle;
 use uuid::Uuid;
 
+use claudette::relay::control::{RelayUiError, code, parse_role};
 use claudette::relay::grants::{GrantScope, InviteProposal, PersonGrant};
 use claudette::relay::session::{JoinRequest, SessionSummary};
 use claudette::remote_access::Role;
 
 use crate::relay_people::{approvals, grants};
+use crate::relay_ui::control;
 
-type R<T> = Result<T, String>;
+/// Errors carry a stable `code` the People UI localizes (#1268).
+type R<T> = Result<T, RelayUiError>;
 
-fn account(id: &str) -> R<Uuid> {
-    Uuid::parse_str(id).map_err(|_| format!("{id:?} is not an account id"))
+fn id(field: &str, text: &str) -> R<Uuid> {
+    Uuid::parse_str(text)
+        .map_err(|_| RelayUiError::new(code::INVALID_REQUEST, format!("{field} is not a valid id")))
+}
+
+fn account(text: &str) -> R<Uuid> {
+    id("account_id", text)
 }
 
 fn role(r: &str) -> R<Role> {
-    r.parse()
+    parse_role(r)
 }
 
 /// Everything the People controls show.
@@ -46,11 +54,11 @@ pub struct RelayPeople {
 pub async fn relay_list_people(app: AppHandle) -> R<RelayPeople> {
     let (g, sessions) = grants(&app).await?;
     Ok(RelayPeople {
-        grants: g.list().map_err(|e| e.to_string())?,
+        grants: g.list().map_err(RelayUiError::from)?,
         connected: sessions.map(|s| s.list()).unwrap_or_default(),
         join_requests: approvals(&app).pending(),
         ask_before_join: g.ask_before_join(),
-        proposals: g.open_proposals().map_err(|e| e.to_string())?,
+        proposals: g.open_proposals().map_err(RelayUiError::from)?,
     })
 }
 
@@ -59,7 +67,7 @@ pub async fn relay_list_people(app: AppHandle) -> R<RelayPeople> {
 pub async fn relay_person_fingerprint(app: AppHandle, account_id: String) -> R<String> {
     let (g, _) = grants(&app).await?;
     g.account_fingerprint(account(&account_id)?)
-        .map_err(|e| e.to_string())
+        .map_err(RelayUiError::from)
 }
 
 /// Grant (or replace) a person's role and scope. `fingerprint` is the
@@ -82,7 +90,7 @@ pub async fn relay_grant_person(
         display_name,
         sessions.as_deref(),
     )
-    .map_err(|e| e.to_string())
+    .map_err(RelayUiError::from)
 }
 
 #[tauri::command]
@@ -97,7 +105,7 @@ pub async fn relay_set_person_role(
         self::role(&role)?,
         sessions.as_deref(),
     )
-    .map_err(|e| e.to_string())
+    .map_err(RelayUiError::from)
 }
 
 /// Remove a person's access; their sessions end at once.
@@ -105,21 +113,21 @@ pub async fn relay_set_person_role(
 pub async fn relay_remove_person(app: AppHandle, account_id: String) -> R<bool> {
     let (g, sessions) = grants(&app).await?;
     g.revoke(account(&account_id)?, sessions.as_deref())
-        .map_err(|e| e.to_string())
+        .map_err(RelayUiError::from)
 }
 
 /// End one live session (`ended_by_host`), keeping the person's grant.
 #[tauri::command]
 pub async fn relay_end_session(app: AppHandle, session_id: String) -> R<bool> {
     let (_, sessions) = grants(&app).await?;
-    let id = Uuid::parse_str(&session_id).map_err(|e| e.to_string())?;
+    let id = id("session_id", &session_id)?;
     Ok(sessions.is_some_and(|s| s.end_by_host(&id)))
 }
 
 #[tauri::command]
 pub async fn relay_set_ask_before_join(app: AppHandle, enabled: bool) -> R<()> {
     let (g, _) = grants(&app).await?;
-    g.set_ask_before_join(enabled).map_err(|e| e.to_string())
+    g.set_ask_before_join(enabled).map_err(RelayUiError::from)
 }
 
 /// Approve or refuse a waiting connect. `false` when it is no longer
@@ -140,13 +148,16 @@ pub async fn relay_propose_invite_grant(
     expires_at_ms: u64,
 ) -> R<InviteProposal> {
     let (g, _) = grants(&app).await?;
-    let id = Uuid::parse_str(&invite_id).map_err(|e| e.to_string())?;
+    let id = id("invite_id", &invite_id)?;
     g.propose_for_invite(id, self::role(&role)?, scope, expires_at_ms)
-        .map_err(|e| e.to_string())
+        .map_err(RelayUiError::from)
 }
 
 /// The host user confirms the person who accepted an invite: only now is
-/// the grant created.
+/// the grant created. A team invite's proposal is checked against the
+/// team as the relay lists it now: its target only, or for a link, only
+/// someone who joined after the link was made (#1268). `fingerprint` is
+/// the one the host user compared.
 #[tauri::command]
 pub async fn relay_confirm_invite_grant(
     app: AppHandle,
@@ -156,15 +167,26 @@ pub async fn relay_confirm_invite_grant(
     display_name: Option<String>,
 ) -> R<PersonGrant> {
     let (g, sessions) = grants(&app).await?;
-    let id = Uuid::parse_str(&invite_id).map_err(|e| e.to_string())?;
-    g.confirm_invite(
-        id,
-        account(&account_id)?,
-        &fingerprint,
-        display_name,
-        sessions.as_deref(),
-    )
-    .map_err(|e| e.to_string())
+    control(&app)?
+        .confirm_invite_grant(
+            &g,
+            sessions.as_deref(),
+            &invite_id,
+            &account_id,
+            &fingerprint,
+            display_name,
+        )
+        .await
+}
+
+/// Drop an invite's proposal without granting anything (#1268): the host
+/// user does not recognise who joined, or no longer wants to grant it.
+/// `false` when there was none.
+#[tauri::command]
+pub async fn relay_dismiss_invite_proposal(app: AppHandle, invite_id: String) -> R<bool> {
+    let (g, _) = grants(&app).await?;
+    g.discard_invite(id("invite_id", &invite_id)?)
+        .map_err(RelayUiError::from)
 }
 
 #[cfg(test)]
@@ -187,6 +209,7 @@ mod tests {
             relay_answer_join_request,
             relay_propose_invite_grant,
             relay_confirm_invite_grant,
+            relay_dismiss_invite_proposal,
         );
         let names = [
             "relay_list_people",
@@ -199,6 +222,7 @@ mod tests {
             "relay_answer_join_request",
             "relay_propose_invite_grant",
             "relay_confirm_invite_grant",
+            "relay_dismiss_invite_proposal",
         ];
         for name in names {
             assert!(

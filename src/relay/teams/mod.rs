@@ -56,7 +56,9 @@ pub use wire::{
 use super::channels::{ChannelEvent, ChannelsClient};
 use super::client::{Inner, fetch_log_with};
 use super::device_log::VerifiedLog;
-use super::device_log::{DeviceKind, Pin, TrustError, WireHead, check_fingerprint};
+use super::device_log::{
+    DeviceKind, Pin, TrustError, WireHead, check_fingerprint, format_fingerprint,
+};
 use super::encoding::{b64, b64_decode_fixed, now_ms, serialize_uuid};
 use super::error::{ErrorCode, RelayError};
 use super::pins::{PinCheck, VerifiedBy};
@@ -101,8 +103,18 @@ pub enum ContactStatus {
         new_fingerprint: String,
     },
     /// Pinned, and the relay served a log the pin refuses: a substituted
-    /// key, a rollback or a fork (`code` is the §16 code).
-    Refused { code: String, message: String },
+    /// key, a rollback or a fork (`code` is the §16 code). Or never pinned
+    /// because a link binding contradicts the log: then the bound and the
+    /// served fingerprints are both here, for the user to compare and
+    /// forget the binding (#1268).
+    Refused {
+        code: String,
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bound_fingerprint: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        served_fingerprint: Option<String>,
+    },
     /// The log could not be read or is empty on the relay. Nothing is
     /// concluded and the pin is kept.
     Unavailable { message: String },
@@ -645,13 +657,24 @@ fn contact_view(
                 new_fingerprint: new_fingerprint.clone(),
             },
         ),
-        Contact::Refused(e) => (
-            None,
-            ContactStatus::Refused {
-                code: refusal_code(e).to_string(),
-                message: e.to_string(),
-            },
-        ),
+        Contact::Refused(e) => {
+            let (bound_fingerprint, served_fingerprint) = match e {
+                RelayError::Trust(TrustError::FingerprintMismatch { expected, actual }) => (
+                    Some(format_fingerprint(expected)),
+                    Some(format_fingerprint(actual)),
+                ),
+                _ => (None, None),
+            };
+            (
+                None,
+                ContactStatus::Refused {
+                    code: refusal_code(e).to_string(),
+                    message: e.to_string(),
+                    bound_fingerprint,
+                    served_fingerprint,
+                },
+            )
+        }
         Contact::Unavailable(m) => (None, ContactStatus::Unavailable { message: m.clone() }),
     };
     ContactView {
@@ -944,6 +967,12 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
     }
 
     let listed: HashSet<Uuid> = list.teams.iter().map(|t| t.team_id).collect();
+    // Teams seen while no redeem was being decided are known from now on:
+    // a relay hiding one later cannot make it look new to a failing redeem
+    // (#1268). Quarantined teams were filtered out above.
+    if settled && let Err(e) = inner.pins.remember_teams(&listed) {
+        tracing::warn!(target: "claudette::relay", error = %e, "could not remember the account's teams");
+    }
     let (to_join, to_leave) = {
         let mut st = teams.lock();
         if st.epoch != epoch {
@@ -999,22 +1028,34 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
 
 /// Whether `log` may be pinned on first use for `account_id`, from what
 /// is persisted about it (§12.3, D71): not an account whose invite was
-/// refused, and the fingerprint an invite link named for it, if any.
+/// refused, and the fingerprint an invite link bound to it, if any.
 /// Returns how the pin would be confirmed.
+///
+/// A link the relay refused outright leaves no binding (#1268), so a
+/// made-up link cannot block anyone here. When a refusal stands and a
+/// different fingerprint is bound, both are reported, for the user to
+/// compare them and forget the binding.
 pub(in crate::relay) fn may_pin_first(
     inner: &Inner,
     account_id: Uuid,
     log: &VerifiedLog,
 ) -> Result<VerifiedBy, RelayError> {
     let trust = inner.pins.trust(account_id)?;
+    let served = log.account_fingerprint();
     if trust.refused_reason.is_some() {
-        return Err(RelayError::Mismatch(
-            "a team invite from this account was refused",
-        ));
+        return Err(match trust.expected_fingerprint {
+            Some(bound) if check_fingerprint(&bound, &served).is_err() => {
+                RelayError::Trust(TrustError::FingerprintMismatch {
+                    expected: format_fingerprint(&bound),
+                    actual: served,
+                })
+            }
+            _ => RelayError::Mismatch("a team invite from this account was refused"),
+        });
     }
     match trust.expected_fingerprint {
-        Some(fp) => {
-            check_fingerprint(&fp, &log.account_fingerprint())?;
+        Some(bound) => {
+            check_fingerprint(&bound, &served)?;
             Ok(VerifiedBy::Link)
         }
         None => Ok(VerifiedBy::FirstUse),

@@ -799,13 +799,13 @@ async fn an_invite_creates_a_grant_only_once_the_host_confirms() {
     // A confirmation with the wrong fingerprint grants nothing either.
     assert_eq!(
         w.grants
-            .confirm_invite(invite, w.kim_account, "1", None, None)
+            .confirm_invite(invite, w.kim_account, "1", None, None, None)
             .unwrap_err(),
         GrantError::FingerprintMismatch
     );
     let grant = w
         .grants
-        .confirm_invite(invite, w.kim_account, &w.kim_fingerprint, None, None)
+        .confirm_invite(invite, w.kim_account, &w.kim_fingerprint, None, None, None)
         .unwrap();
     assert_eq!(grant.role, Role::Viewer);
     assert!(
@@ -861,6 +861,7 @@ async fn a_team_invite_proposal_names_its_team_and_target() {
                 invite,
                 team,
                 Some(w.kim_account),
+                &[],
                 Role::Collaborator,
                 a_only(),
                 expires,
@@ -875,6 +876,7 @@ async fn a_team_invite_proposal_names_its_team_and_target() {
             invite,
             team,
             Some(w.kim_account),
+            &[],
             Role::Viewer,
             a_only(),
             expires,
@@ -890,18 +892,162 @@ async fn a_team_invite_proposal_names_its_team_and_target() {
             link_invite,
             team,
             None,
+            &[],
             Role::Operator,
             GrantScope::WholeMachine,
             1,
         )
         .unwrap();
     assert_eq!(w.grants.open_proposals().unwrap(), vec![p]);
+    // A targeted proposal confirms only its target, and only once the team
+    // lists them.
+    assert_eq!(
+        w.grants
+            .confirm_invite(invite, w.kim_account, &w.kim_fingerprint, None, None, None)
+            .unwrap_err(),
+        GrantError::NotInTeam
+    );
     let grant = w
         .grants
-        .confirm_invite(invite, w.kim_account, &w.kim_fingerprint, None, None)
+        .confirm_invite(
+            invite,
+            w.kim_account,
+            &w.kim_fingerprint,
+            None,
+            None,
+            Some(&[w.kim_account]),
+        )
         .unwrap();
     assert_eq!(grant.role, Role::Viewer);
     assert!(w.grants.open_proposals().unwrap().is_empty(), "used up");
+}
+
+/// #1268: "Confirm access" on a team invite grants only the person it was
+/// for. A targeted proposal is for its target alone; a link's only for
+/// someone the team lists now who was not a member when it was made.
+#[tokio::test]
+async fn a_team_invite_proposal_confirms_only_the_person_it_was_for() {
+    let w = World::new().await;
+    let team = Uuid::new_v4();
+    let expires = claudette::relay::encoding::now_ms() + 60_000;
+    let (sam, owner) = (Uuid::new_v4(), Uuid::new_v4());
+
+    // Targeted at Sam: Kim, though in the team, is the wrong person.
+    let targeted = Uuid::new_v4();
+    w.grants
+        .propose_for_team_invite(
+            targeted,
+            team,
+            Some(sam),
+            &[],
+            Role::Viewer,
+            GrantScope::WholeMachine,
+            expires,
+        )
+        .unwrap();
+    assert_eq!(
+        w.grants
+            .confirm_invite(
+                targeted,
+                w.kim_account,
+                &w.kim_fingerprint,
+                None,
+                None,
+                Some(&[sam, w.kim_account]),
+            )
+            .unwrap_err(),
+        GrantError::WrongPerson
+    );
+
+    // A link made while Kim was already a member: not for Kim.
+    let link = Uuid::new_v4();
+    let p = w
+        .grants
+        .propose_for_team_invite(
+            link,
+            team,
+            None,
+            &[owner, w.kim_account],
+            Role::Viewer,
+            GrantScope::WholeMachine,
+            expires,
+        )
+        .unwrap();
+    assert_eq!(
+        p.prior_member_ids,
+        Some(vec![owner.to_string(), w.kim_account.to_string()])
+    );
+    assert_eq!(
+        w.grants
+            .confirm_invite(
+                link,
+                w.kim_account,
+                &w.kim_fingerprint,
+                None,
+                None,
+                Some(&[owner, w.kim_account]),
+            )
+            .unwrap_err(),
+        GrantError::ExistingMember
+    );
+    assert!(w.grants.list().unwrap().is_empty(), "nothing granted");
+
+    // A link made before Kim joined: Kim, once listed, may be confirmed;
+    // not before.
+    let fresh = Uuid::new_v4();
+    w.grants
+        .propose_for_team_invite(
+            fresh,
+            team,
+            None,
+            &[owner],
+            Role::Viewer,
+            GrantScope::WholeMachine,
+            expires,
+        )
+        .unwrap();
+    assert_eq!(
+        w.grants
+            .confirm_invite(
+                fresh,
+                w.kim_account,
+                &w.kim_fingerprint,
+                None,
+                None,
+                Some(&[owner]),
+            )
+            .unwrap_err(),
+        GrantError::NotInTeam
+    );
+    // The fingerprint as typed: spacing does not matter.
+    let typed = w.kim_fingerprint.replace(' ', "");
+    let grant = w
+        .grants
+        .confirm_invite(
+            fresh,
+            w.kim_account,
+            &typed,
+            None,
+            None,
+            Some(&[owner, w.kim_account]),
+        )
+        .unwrap();
+    assert_eq!(grant.role, Role::Viewer);
+    // Refusals leave the proposal; only the confirmation uses it up.
+    let mut open: Vec<_> = w
+        .grants
+        .open_proposals()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.invite_id)
+        .collect();
+    open.sort();
+    let mut want = vec![targeted.to_string(), link.to_string()];
+    want.sort();
+    assert_eq!(open, want);
+    // Dismissing drops one without granting.
+    assert!(w.grants.discard_invite(link).unwrap());
+    assert!(!w.grants.discard_invite(link).unwrap());
 }
 
 /// D67: until agents are confined, a grant of chosen workspaces or
