@@ -306,6 +306,7 @@ impl<'a> Seeder<'a> {
                 cache_read_tokens: None,
                 cache_creation_tokens: None,
                 scheduled_task_id: None,
+                author: None,
             })
             .map_err(err)?;
         self.sql(

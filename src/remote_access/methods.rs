@@ -58,6 +58,10 @@ pub const REMOTE_METHODS: &[(&str, Role)] = &[
     ("factory_portfolio", Role::Viewer),
     ("factory_proposal_get", Role::Viewer),
     ("factory_proposal_list", Role::Viewer),
+    // Workspace presence (#1127): any role may say it is looking. The host
+    // drops "typing" below Collaborator and "in a terminal" below Operator.
+    ("presence.update", Role::Viewer),
+    ("presence.leave", Role::Viewer),
     // Collaborator: prompts and answers.
     ("send_chat_message", Role::Collaborator),
     ("steer_queued_chat_message", Role::Collaborator),

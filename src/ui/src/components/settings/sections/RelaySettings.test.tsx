@@ -26,6 +26,8 @@ const services = vi.hoisted(() => ({
   relaySignOut: vi.fn((): Promise<void> => Promise.resolve()),
   relayRemoveHere: vi.fn(() => Promise.resolve()),
   openUrl: vi.fn(() => Promise.resolve()),
+  getAppSetting: vi.fn((): Promise<string | null> => Promise.resolve(null)),
+  setAppSetting: vi.fn(() => Promise.resolve()),
 }));
 vi.mock("../../../services/tauri", () => services);
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => undefined)) }));
@@ -84,6 +86,15 @@ describe("RelaySettings", () => {
     const toggle = c.querySelector<HTMLButtonElement>("[role='switch'][aria-label='relay_enabled']");
     await actUi(() => toggle?.click());
     expect(services.setRelayEnabled).toHaveBeenCalledWith(true);
+  });
+
+  it("naming authors for the agent is off by default and saves the relay_ setting", async () => {
+    const c = await render(makeStatus({ enabled: false, phase: "off" }));
+    expect(services.getAppSetting).toHaveBeenCalledWith("relay_name_authors_for_agent");
+    const toggle = c.querySelector<HTMLButtonElement>("[role='switch'][aria-label='relay_name_authors']");
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
+    await actUi(() => toggle?.click());
+    expect(services.setAppSetting).toHaveBeenCalledWith("relay_name_authors_for_agent", "true");
   });
 
   it("starts the client once when opened with the relay on", async () => {

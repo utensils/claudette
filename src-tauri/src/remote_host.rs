@@ -58,6 +58,8 @@ const FORWARDED_EVENTS: &[&str] = &[
     "pty-exit",
     // The factory board's refresh signal; `{factory_id}`.
     "factory-updated",
+    // Who is in which workspace (#1127), from `crate::presence`.
+    claudette::presence::PRESENCE_EVENT,
 ];
 
 /// Capacity of the outbound event bus. Matches the standalone server.
@@ -194,6 +196,16 @@ impl RpcHost for TauriRpcHost {
         // param: below Owner, every method here runs as not the owner's.
         let serve = async {
             match method {
+                "presence.update" | "presence.leave" => {
+                    let db = Database::open(&self.state().db_path).ok();
+                    claudette::presence::serve_remote_call(
+                        &crate::presence::hub(app),
+                        db.as_ref(),
+                        &caller,
+                        method,
+                        &params,
+                    )
+                }
                 "load_initial_data" => {
                     to_value(commands::data::load_initial_data(self.state()).await?)
                 }
@@ -368,6 +380,10 @@ impl RpcHost for TauriRpcHost {
 
     fn prompted_chat(&self, method: &str, params: &Value) -> Option<String> {
         desktop_prompted_chat(method, params)
+    }
+
+    fn caller_left(&self, caller: &claudette::remote_access::CallerContext) {
+        crate::presence::hub(&self.app).leave(&claudette::presence::participant_key(caller));
     }
 }
 

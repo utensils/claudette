@@ -978,6 +978,7 @@ async fn handle_get_chat_snapshot(
         .list_chat_messages_page(&chat_session_id, limit + 1, before_message_id.as_deref())
         .map_err(|e| e.to_string())?;
     let has_more = trim_peeked_message_page(&mut messages, limit);
+    claudette::attribution::attach_authors(&db, &mut messages);
     let agents = state.agents.read().await;
     let pending_controls = pending_controls_for_session(agents.get(&chat_session_id));
     let session = hydrate_session(session, &agents);
@@ -1986,6 +1987,7 @@ pub(crate) mod tests {
             cache_read_tokens: None,
             cache_creation_tokens: None,
             scheduled_task_id: None,
+            author: None,
         }
     }
 

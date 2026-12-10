@@ -52,6 +52,8 @@ pub struct ServerState {
     /// authenticated connection subscribes, so activity started from one
     /// client (desktop, phone) is visible on all of them.
     pub events: broadcast::Sender<serde_json::Value>,
+    /// Who is in which workspace (#1127), published on [`Self::events`].
+    pub presence: Arc<claudette::presence::PresenceHub>,
 }
 
 /// Capacity of [`ServerState::events`]. Agent streams are bursty; a
@@ -122,11 +124,25 @@ pub struct PtyHandle {
     pub child: Mutex<Box<dyn portable_pty::Child + Send>>,
 }
 
+/// A presence hub that publishes on `events`.
+fn presence_hub(
+    events: &broadcast::Sender<serde_json::Value>,
+) -> Arc<claudette::presence::PresenceHub> {
+    let events = events.clone();
+    claudette::presence::PresenceHub::new(move |presence| {
+        let _ = events.send(serde_json::json!({
+            "event": claudette::presence::PRESENCE_EVENT,
+            "payload": presence,
+        }));
+    })
+}
+
 impl ServerState {
     /// Construct a `ServerState` without plugin discovery. Used by tests
     /// that don't exercise the env-provider path; production callers
     /// should use `new_with_plugins`.
     pub fn new(db_path: PathBuf, worktree_base_dir: PathBuf) -> Self {
+        let events = broadcast::channel(EVENT_CHANNEL_CAPACITY).0;
         Self {
             db_path,
             worktree_base_dir: RwLock::new(worktree_base_dir),
@@ -136,7 +152,8 @@ impl ServerState {
             plugins: None,
             env_cache: Arc::new(EnvCache::new()),
             claude_flag_defs: RwLock::new(None),
-            events: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
+            presence: presence_hub(&events),
+            events,
         }
     }
 
@@ -149,6 +166,7 @@ impl ServerState {
         worktree_base_dir: PathBuf,
         plugins: PluginRegistry,
     ) -> Self {
+        let events = broadcast::channel(EVENT_CHANNEL_CAPACITY).0;
         Self {
             db_path,
             worktree_base_dir: RwLock::new(worktree_base_dir),
@@ -158,7 +176,8 @@ impl ServerState {
             plugins: Some(RwLock::new(plugins)),
             env_cache: Arc::new(EnvCache::new()),
             claude_flag_defs: RwLock::new(None),
-            events: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
+            presence: presence_hub(&events),
+            events,
         }
     }
 
@@ -667,7 +686,7 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
                     return;
                 }
             };
-            let result = host.dispatch_rpc(call).await;
+            let result = crate::host::dispatch_attributed(&*host, call).await;
             track_connection_ptys(&opened_ptys, method, closing_pty, result.as_ref().ok());
             send_message(&writer, &handler::rpc_envelope_with_data(id, result)).await;
         });
@@ -691,5 +710,6 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
         }
     }
 
+    host.caller_left(&caller);
     tracing::info!(target: "claudette::ws", peer = %addr, "disconnected");
 }

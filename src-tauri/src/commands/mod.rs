@@ -32,6 +32,7 @@ pub mod pinned_prompts;
 pub mod plan;
 pub mod plugin;
 pub mod plugins_runtime;
+pub mod presence;
 pub mod relay;
 pub mod relay_people;
 pub mod remote;

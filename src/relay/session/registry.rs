@@ -154,6 +154,9 @@ pub struct GuestIdentity {
     pub device_name: String,
     pub device_fingerprint: String,
     pub account_fingerprint: String,
+    /// The account name the relay supplied with the offer. Unverified:
+    /// shown next to `account_fingerprint`, never trusted (#1127).
+    pub display_name: Option<String>,
 }
 
 /// A logical session (§11.3).
@@ -242,6 +245,11 @@ impl LogicalSession {
             scope,
             b64(&self.guest.device_id),
             self.guest.account_id.to_string(),
+        )
+        .with_account_identity(
+            self.guest.account_fingerprint.clone(),
+            self.guest.display_name.clone(),
+            self.guest.own_account,
         )
     }
 

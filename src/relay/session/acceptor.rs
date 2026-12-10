@@ -474,6 +474,7 @@ pub(crate) fn decide(
             device_name: offer.guest.name.clone(),
             device_fingerprint: offer.guest.fingerprint(),
             account_fingerprint: offer.guest_account_fingerprint.clone(),
+            display_name: Some(offer.display_name.clone()).filter(|n| !n.trim().is_empty()),
         },
         role,
         scope,

@@ -78,6 +78,13 @@ pub trait RpcHost: Send + Sync + 'static {
         let _ = method;
         chat_id_preferring(params, "chat_session_id", "session_id")
     }
+
+    /// `caller` disconnected for good (a paired socket closed, a relayed
+    /// session ended): drop what it left behind, such as its presence
+    /// (#1127). Must not block.
+    fn caller_left(&self, caller: &CallerContext) {
+        let _ = caller;
+    }
 }
 
 /// `params[first]`, or `params[second]` when `first` is absent, as a
@@ -115,6 +122,10 @@ pub async fn authorize_session_call(
     params: serde_json::Value,
     owns_pty: &(dyn Fn(u64) -> bool + Sync),
 ) -> Result<AuthorizedCall, AccessDenied> {
+    // A prompt or steer gets its message id now, so its author can be
+    // recorded against the message it creates (#1127).
+    let mut params = params;
+    claudette::attribution::normalize_params(method, &mut params);
     let call = if caller.scope.is_machine() {
         remote_access::authorize(caller, method, params)?
     } else {
@@ -161,6 +172,49 @@ pub async fn authorize_session_call(
     Ok(call)
 }
 
+/// Run an authorized call on `host`, recording its author when it is a
+/// prompt, steer, answer or approval (#1127). The author comes from the
+/// call's caller. A prompt whose message id is already taken is refused
+/// before it runs. Hosts without a database ([`RpcHost::db_path`]) record
+/// nothing.
+pub async fn dispatch_attributed(
+    host: &dyn RpcHost,
+    call: AuthorizedCall,
+) -> Result<serde_json::Value, claudette::rpc::RpcError> {
+    let pending = match host.db_path() {
+        Some(db_path) if claudette::attribution::Action::of_method(call.method()).is_some() => {
+            let chat = attributed_chat(host, call.method(), call.params());
+            claudette::attribution::claim(
+                &db_path,
+                call.caller(),
+                call.method(),
+                call.params(),
+                chat.as_deref(),
+            )
+            .map_err(|e| claudette::rpc::RpcError {
+                code: -1,
+                message: e.to_string(),
+                data: None,
+            })?
+        }
+        _ => None,
+    };
+    let result = host.dispatch_rpc(call).await;
+    if let Some(pending) = pending {
+        pending.finish(result.is_ok());
+    }
+    result
+}
+
+/// The chat an attributed call acts on, read as `host` reads it.
+fn attributed_chat(host: &dyn RpcHost, method: &str, params: &serde_json::Value) -> Option<String> {
+    if matches!(method, "send_chat_message" | "steer_queued_chat_message") {
+        host.prompted_chat(method, params)
+    } else {
+        chat_id_preferring(params, "chat_session_id", "session_id")
+    }
+}
+
 /// The result a caller receives: listings narrowed to its scope
 /// ([`scope::filter_result`]). Unchanged for the whole machine. A scoped
 /// caller on a host whose database cannot be read gets nothing.
@@ -188,8 +242,22 @@ pub struct StandaloneHost {
 #[async_trait::async_trait]
 impl RpcHost for StandaloneHost {
     async fn dispatch(&self, call: AuthorizedCall) -> Result<serde_json::Value, String> {
-        let (_caller, method, params) = call.into_parts();
-        crate::handler::dispatch(&self.state, &method, params).await
+        let (caller, method, params) = call.into_parts();
+        // Methods served here rather than by `handler::dispatch`
+        // (`tests/remote_method_coverage.rs` reads these arms too).
+        match method.as_str() {
+            "presence.update" | "presence.leave" => {
+                let db = Database::open(&self.state.db_path).ok();
+                claudette::presence::serve_remote_call(
+                    &self.state.presence,
+                    db.as_ref(),
+                    &caller,
+                    &method,
+                    &params,
+                )
+            }
+            _ => crate::handler::dispatch(&self.state, &method, params).await,
+        }
     }
 
     fn subscribe(&self) -> broadcast::Receiver<serde_json::Value> {
@@ -202,6 +270,12 @@ impl RpcHost for StandaloneHost {
 
     fn db_path(&self) -> Option<PathBuf> {
         Some(self.state.db_path.clone())
+    }
+
+    fn caller_left(&self, caller: &CallerContext) {
+        self.state
+            .presence
+            .leave(&claudette::presence::participant_key(caller));
     }
 }
 

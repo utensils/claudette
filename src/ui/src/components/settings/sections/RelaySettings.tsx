@@ -7,6 +7,7 @@ import { relayErrorText } from "../../relay/relayModel";
 import type { RelayUiError } from "../../../types/relay";
 import { SettingGroup } from "../SettingRow";
 import { RelayAccount } from "./relay/RelayAccount";
+import { RelayAttributionGroup } from "./relay/RelayAttributionGroup";
 import { RelayRemoveHere } from "./relay/RelayRemoveHere";
 import { RelayConnectionGroup } from "./relay/RelayConnectionGroup";
 import { RelaySignIn } from "./relay/RelaySignIn";
@@ -82,6 +83,7 @@ export function RelaySettings() {
           <RelayRemoveHere run={run} busy={busy} />
         </SettingGroup>
       )}
+      <RelayAttributionGroup />
     </div>
   );
 }

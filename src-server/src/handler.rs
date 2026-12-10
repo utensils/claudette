@@ -743,9 +743,10 @@ async fn handle_load_chat_history(
     chat_session_id: &str,
 ) -> Result<serde_json::Value, String> {
     let db = open_db(state)?;
-    let messages = db
+    let mut messages = db
         .list_chat_messages_for_session(chat_session_id)
         .map_err(|e| e.to_string())?;
+    claudette::attribution::attach_authors(&db, &mut messages);
     Ok(serde_json::to_value(messages).unwrap_or_default())
 }
 
@@ -809,6 +810,7 @@ async fn handle_send_chat_message(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
     db.insert_chat_message(&user_msg)
         .map_err(|e| e.to_string())?;
@@ -827,6 +829,8 @@ async fn handle_send_chat_message(
         mentioned_files.as_deref().unwrap_or(&[]),
     )
     .await;
+    // Name who sent it, when the user asked for that (#1127).
+    let prompt = claudette::attribution::with_agent_context(&db, &user_msg.id, prompt);
 
     // Build workspace env vars for the agent subprocess.
     let repo_path = repo.as_ref().map(|r| r.path.as_str()).unwrap_or("");
@@ -1453,6 +1457,7 @@ async fn handle_stop_agent(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
     db.insert_chat_message(&msg).map_err(|e| e.to_string())?;
     Ok(json!(null))
@@ -1728,6 +1733,7 @@ async fn dispatch_queued_message(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
     db.insert_chat_message(&user_msg)
         .map_err(|e| e.to_string())?;
@@ -1739,6 +1745,7 @@ async fn dispatch_queued_message(
         &queued.mentioned_files,
     )
     .await;
+    let prompt = claudette::attribution::with_agent_context(&db, &user_msg.id, prompt);
     let turn_handle = ps_arc.send_turn(&prompt, &[]).await?;
 
     {
@@ -2387,8 +2394,10 @@ mod tests {
                 "authorize_session_call(&*host, &caller, method, params, &owns)",
             ),
         ] {
+            // `dispatch_attributed` records the author around
+            // `dispatch_rpc` (#1127); pinned below.
             let dispatched = src
-                .find("let result = host.dispatch_rpc(call).await;")
+                .find("let result = crate::host::dispatch_attributed(&*host, call).await;")
                 .unwrap_or_else(|| panic!("{name} does not dispatch_rpc the checked call"));
             let checked = src
                 .find(check)
@@ -2399,6 +2408,13 @@ mod tests {
                 "{name}"
             );
         }
+        let host = include_str!("host.rs");
+        let attributed = &host[host.find("pub async fn dispatch_attributed(").unwrap()..];
+        let attributed = &attributed[..attributed.find("\n}\n").unwrap()];
+        assert!(
+            attributed.contains("host.dispatch_rpc(call).await"),
+            "dispatch_attributed does not dispatch_rpc the checked call"
+        );
     }
 
     /// The turn bridge cannot run in a unit test; pin its one usage call:

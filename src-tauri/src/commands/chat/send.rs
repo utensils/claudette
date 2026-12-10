@@ -374,6 +374,7 @@ fn post_agent_auth_failure_message(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
 
     match Database::open(db_path).and_then(|db| db.insert_chat_message(&message)) {
@@ -669,8 +670,11 @@ pub async fn load_chat_history(
     state: State<'_, AppState>,
 ) -> Result<Vec<ChatMessage>, String> {
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    db.list_chat_messages_for_session(&session_id)
-        .map_err(|e| e.to_string())
+    let mut messages = db
+        .list_chat_messages_for_session(&session_id)
+        .map_err(|e| e.to_string())?;
+    claudette::attribution::attach_authors(&db, &mut messages);
+    Ok(messages)
 }
 
 /// Load a page of chat history starting from the newest messages.
@@ -695,9 +699,10 @@ pub async fn load_chat_history_page(
         .count_chat_messages_for_session(&session_id)
         .map_err(|e| e.to_string())?;
 
-    let messages = db
+    let mut messages = db
         .list_chat_messages_page(&session_id, limit, before_message_id.as_deref())
         .map_err(|e| e.to_string())?;
+    claudette::attribution::attach_authors(&db, &mut messages);
 
     // `has_more` reflects whether older rows exist beyond the cursor — never
     // just `messages.len() == limit`, which over-reports on sessions whose
@@ -846,6 +851,7 @@ fn prepare_user_send(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id,
+        author: None,
     };
 
     let mut att_models: Vec<claudette::model::Attachment> = Vec::new();
@@ -1060,6 +1066,9 @@ pub async fn steer_queued_chat_message(
         mentioned_files.as_deref().unwrap_or(&[]),
     )
     .await;
+    // Name who sent it, when the user asked for that (#1127).
+    let prompt =
+        claudette::attribution::with_agent_context(&db, &prepared_user_send.user_msg.id, prompt);
 
     if let Err(e) = persist_user_send(&db, &prepared_user_send) {
         cleanup_failed_steer_persistence(
@@ -1801,6 +1810,9 @@ pub async fn send_chat_message(
         mentioned_files.as_deref().unwrap_or(&[]),
     )
     .await;
+    // Name who sent it, when the user asked for that (#1127).
+    let expanded_user_content =
+        claudette::attribution::with_agent_context(&db, &user_msg.id, expanded_user_content);
 
     // Cross-harness migration: if `prepare_cross_harness_migration` queued
     // a prelude on this session, prepend the prior-conversation transcript
@@ -2012,6 +2024,7 @@ pub async fn send_chat_message(
                 cache_read_tokens: None,
                 cache_creation_tokens: None,
                 scheduled_task_id: None,
+                author: None,
             };
             if let Err(err) = db.insert_chat_message(&warning) {
                 // Logging-only: a missing warning shouldn't block the turn.
@@ -3080,6 +3093,7 @@ pub async fn send_chat_message(
                     cache_read_tokens: None,
                     cache_creation_tokens: None,
                     scheduled_task_id: None,
+                    author: None,
                 };
                 let _ = db.insert_chat_message(&msg);
             }
@@ -3716,6 +3730,7 @@ mod tests {
             cache_read_tokens: None,
             cache_creation_tokens: None,
             scheduled_task_id: None,
+            author: None,
         }
     }
 

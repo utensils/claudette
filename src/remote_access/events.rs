@@ -37,6 +37,9 @@ pub const REMOTE_EVENTS: &[(&str, Role)] = &[
     // The factory board's refresh signal (`{factory_id}`); the same role as
     // the factory reads it prompts.
     ("factory-updated", Role::Viewer),
+    // Who is viewing, typing or in a terminal, per workspace (#1127).
+    // Names and flags only, never terminal content.
+    (crate::presence::PRESENCE_EVENT, Role::Viewer),
     // Operator: terminal output, from any terminal on the machine
     // (including the local user's own).
     ("pty-output", Role::Operator),
@@ -56,4 +59,11 @@ pub fn required_role(event: &str) -> Role {
 pub fn may_receive(role: Role, envelope: &serde_json::Value) -> bool {
     let event = envelope.get("event").and_then(|e| e.as_str()).unwrap_or("");
     role >= required_role(event)
+}
+
+/// Events a transport may drop when a guest falls behind without telling
+/// it to resync: each one is superseded by the next (presence is reported
+/// again within seconds), so losing one costs nothing.
+pub fn is_droppable(envelope: &serde_json::Value) -> bool {
+    envelope.get("event").and_then(|e| e.as_str()) == Some(crate::presence::PRESENCE_EVENT)
 }
