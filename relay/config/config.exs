@@ -27,14 +27,23 @@ config :claudette_relay, :features, %{
   push: false,
   teams: false,
   oidc: false,
-  invite_codes: false
+  invite_codes: false,
+  mailbox: false
 }
 
 config :claudette_relay, :limits, %{
   pipe_max_bytes: 1_073_741_824,
   pipe_max_seconds: 14_400,
   pipe_frame_max_bytes: 65_535,
-  account_daily_pipe_bytes: 10_737_418_240
+  account_daily_pipe_bytes: 10_737_418_240,
+  # Mailbox (PROTOCOL.md 21.10). The item cap must be a body bucket (a power
+  # of two from 64 KiB to 8 MiB) and the expiry at most 30 days; runtime.exs
+  # refuses anything else.
+  mailbox_item_max_bytes: 8_388_608,
+  mailbox_max_recipients: 256,
+  mailbox_max_expiry_seconds: 2_592_000,
+  mailbox_account_stored_bytes: 268_435_456,
+  mailbox_pending_per_device: 500
 }
 
 # The relay's canonical origin (PROTOCOL.md 2.4), signed into every device
@@ -88,7 +97,12 @@ config :claudette_relay, :policy,
   members_per_team: 100,
   open_invites_per_team: 50,
   # Open targeted invites addressed to one account, across all teams.
-  open_invites_per_target: 20
+  open_invites_per_target: 20,
+  # Mailbox (21.6, 21.10): pending deliveries per (sender account, recipient
+  # device), fetches per (item, device), and items per sent-list reply.
+  mailbox_pending_per_sender_device: 50,
+  mailbox_fetches_per_item: 3,
+  mailbox_sent_page_items: 1_000
 
 # Rate limits (PROTOCOL.md section 15): {count, window in seconds}. Enforced
 # in-process per node (ClaudetteRelay.RateLimit).
@@ -117,7 +131,14 @@ config :claudette_relay, :rate_limits,
   # and wakes delivered per target device.
   push_register_device: {30, 3_600},
   push_wake_account: {30, 3_600},
-  push_wake_device: {1, 60}
+  push_wake_device: {1, 60},
+  # Mailbox (21.6): posts per sender account; list (pending and sent
+  # together), fetch, ack and withdraw per device.
+  mailbox_post_account: {60, 3_600},
+  mailbox_list_device: {60, 60},
+  mailbox_fetch_device: {600, 60},
+  mailbox_ack_device: {600, 60},
+  mailbox_withdraw_device: {60, 60}
 
 # Seconds an IP stays blocked after too many failed invite or enrolment codes.
 config :claudette_relay, :failed_code_block_s, 3_600
@@ -142,6 +163,11 @@ config :claudette_relay, :push_test_sender, false
 # How many devices of one account may hold a push registration (PROTOCOL.md
 # 13.1). Also bounds how many pushes one wake sends.
 config :claudette_relay, :push_max_registrations_per_account, 10
+
+# Mailbox body storage (PROTOCOL.md 21; ClaudetteRelay.Mailbox.Storage).
+# Production reads the directory from RELAY_MAILBOX_DIR.
+config :claudette_relay, :mailbox_storage, ClaudetteRelay.Mailbox.DiskStorage
+config :claudette_relay, :mailbox_dir, nil
 
 # Configure the endpoint
 config :claudette_relay, ClaudetteRelayWeb.Endpoint,
@@ -174,7 +200,11 @@ config :phoenix, :filter_parameters, [
   "entry",
   "invite",
   "binding_sig",
-  "password"
+  "password",
+  # Mailbox (21.6): item ids and the sent-list cursor, like invite ids
+  # (12.3). Request paths still carry the id, as they do for invites.
+  "item_id",
+  "before"
 ]
 
 # Configure Elixir's Logger

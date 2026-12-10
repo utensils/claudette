@@ -10,6 +10,13 @@ defmodule ClaudetteRelayWeb.Router do
     plug ClaudetteRelayWeb.Plugs.Bearer
   end
 
+  # The mailbox (21.6) answers JSON and binary items, so it does not use
+  # :api's JSON-only Accept check.
+  pipeline :mailbox do
+    plug ClaudetteRelayWeb.Plugs.ClientIp
+    plug ClaudetteRelayWeb.Plugs.Bearer
+  end
+
   pipeline :browser do
     plug :accepts, ["html"]
   end
@@ -50,6 +57,18 @@ defmodule ClaudetteRelayWeb.Router do
     post "/enrolments", EnrolmentController, :create
     post "/tokens/revoke", TokenController, :revoke
     post "/socket/nonce", SocketController, :nonce
+  end
+
+  # Phase 3 mailbox (21.6): device-bound token, `mailbox` on.
+  scope "/api/v1/mailbox", ClaudetteRelayWeb.API do
+    pipe_through :mailbox
+
+    post "/items", MailboxController, :create
+    get "/items", MailboxController, :index
+    get "/items/:item_id", MailboxController, :show
+    post "/items/:item_id/ack", MailboxController, :ack
+    delete "/items/:item_id", MailboxController, :delete
+    get "/sent", MailboxController, :sent
   end
 
   scope "/api", ClaudetteRelayWeb.API do

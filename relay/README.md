@@ -15,6 +15,7 @@ An optional, self-hosted service that lets you reach your own Claudette machines
 | `GET /.well-known/claudette-relay` | Capability document: protocol name, supported protocol versions, relay version, feature flags and pipe limits. Clients hide what the relay lacks. |
 | `GET /healthz` | `200 {"status":"ok"}` when the app is up and can reach Postgres, `503` otherwise. Served over plain HTTP for load balancers. |
 | `/api/v1/...` | The JSON API: sign-in, tokens, account, device log root, enrolment, socket nonces ([`PROTOCOL.md`](PROTOCOL.md) 5 and 6). |
+| `/api/v1/mailbox/...` | The mailbox: end-to-end encrypted document items held for a set of desktops until each acknowledges its copy, the sender withdraws the item, or it expires (21). Off unless `RELAY_FEATURE_MAILBOX` is on. |
 | `/socket/v1/websocket` | The control socket (Phoenix Channels, serializer `2.0.0`): presence, events, signalling, teams (7, 8, 12). |
 | `/pipe/v1` | The blind pipe: a plain WebSocket that pairs two ends by ticket and forwards binary frames unchanged (9). |
 | `/login/oidc/...`, `/enrol`, `/i/<invite_id>` | Small browser pages for OIDC sign-in, enrolment links and team invite links. The invite page only says to open the link in Claudette. |
@@ -55,11 +56,17 @@ docker run -d --env-file relay.env -p 4000:4000 claudette-relay
 | `PORT` | no | `4000` | HTTP port inside the container |
 | `POOL_SIZE` | no | `10` | Postgres connections |
 | `ECTO_IPV6` | no | | `true` to reach Postgres over IPv6 |
-| `RELAY_FEATURE_PIPE`, `RELAY_FEATURE_DIRECT_WSS`, `RELAY_FEATURE_IROH`, `RELAY_FEATURE_PUSH`, `RELAY_FEATURE_TEAMS`, `RELAY_FEATURE_OIDC`, `RELAY_FEATURE_INVITE_CODES` | no | `false` | Feature switches (`true`/`false`/`1`/`0`). A feature is advertised only when it is switched on **and** this relay version implements it. |
+| `RELAY_FEATURE_PIPE`, `RELAY_FEATURE_DIRECT_WSS`, `RELAY_FEATURE_IROH`, `RELAY_FEATURE_PUSH`, `RELAY_FEATURE_TEAMS`, `RELAY_FEATURE_OIDC`, `RELAY_FEATURE_INVITE_CODES`, `RELAY_FEATURE_MAILBOX` | no | `false` | Feature switches (`true`/`false`/`1`/`0`). A feature is advertised only when it is switched on **and** this relay version implements it. |
 | `RELAY_PIPE_MAX_BYTES` | no | `1073741824` | Bytes one pipe may carry before it is closed |
 | `RELAY_PIPE_MAX_SECONDS` | no | `14400` | Seconds one pipe may stay open |
 | `RELAY_ACCOUNT_DAILY_PIPE_BYTES` | no | `10737418240` | Pipe bytes per account per day, charged to the account that opened the connection |
 | `RELAY_ACCOUNT_MAX_PIPES` | no | `8` | Concurrent pipes (and pending connects) per account |
+| `RELAY_MAILBOX_DIR` | with the mailbox | | Directory for mailbox item bodies (ciphertext only, up to 8 MiB each). It must be writable by the release user (`nobody` in the image) and kept across restarts, for example a mounted volume. Required when `RELAY_FEATURE_MAILBOX` is on. |
+| `RELAY_MAILBOX_ITEM_MAX_BYTES` | no | `8388608` | Largest item body. A power of two from `65536` to `8388608`. |
+| `RELAY_MAILBOX_MAX_RECIPIENTS` | no | `256` | Recipient devices per item |
+| `RELAY_MAILBOX_MAX_EXPIRY_SECONDS` | no | `2592000` | Longest item lifetime; at most 30 days |
+| `RELAY_MAILBOX_ACCOUNT_STORED_BYTES` | no | `268435456` | Item bytes one sender account may have stored at once |
+| `RELAY_MAILBOX_PENDING_PER_DEVICE` | no | `500` | Unacknowledged items one device may hold |
 | `RELAY_ORIGIN` | no | `https://PHX_HOST` | The origin clients sign over (`https://host[:port]`). Set it when the public URL differs from `PHX_HOST`. |
 | `RELAY_TRUSTED_PROXIES` | no | | Comma-separated proxy IPs whose `X-Forwarded-For` is trusted for per-IP rate limits. Unset: the peer address is used. |
 | `RELAY_OIDC_ISSUER` | with OIDC | | Issuer URL (discovery at `/.well-known/openid-configuration`). Required when `RELAY_FEATURE_OIDC` is on. |

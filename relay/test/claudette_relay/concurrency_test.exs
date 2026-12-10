@@ -469,4 +469,97 @@ defmodule ClaudetteRelay.ConcurrencyTest do
            ) ==
              4
   end
+
+  ## Mailbox (21.6)
+
+  defp mailbox_pair do
+    s = account_with_root(TestDevice.new("Sam's Mac"), "Sam")
+    r = account_with_root(TestDevice.new("Rae's Mac"), "Rae")
+    r2 = TestDevice.new("Rae's Studio")
+    enrol(r.account_id, r.root, r2)
+    now = DateTime.utc_now()
+
+    Repo.insert!(%ClaudetteRelay.Schemas.RecentConnect{
+      id: Ecto.UUID.generate(),
+      request_id: Ecto.UUID.generate(),
+      guest_account_id: s.account_id,
+      guest_device_id: s.root.ed_pub,
+      host_account_id: r.account_id,
+      host_device_id: r.root.ed_pub,
+      offered_at: now,
+      accepted_at: now
+    })
+
+    ctx = %{account_id: s.account_id, account_bin: bin(s.account_id), device_id: s.root.ed_pub}
+    {s, r, r2, ctx}
+  end
+
+  defp mailbox_post(ctx, item),
+    do: ClaudetteRelay.Mailbox.post(ctx, item.body, System.system_time(:millisecond))
+
+  test "a mailbox item is fetched at most 3 times per device" do
+    {s, r, _r2, ctx} = mailbox_pair()
+    item = ClaudetteRelay.TestMailbox.item(s.root, s.account_id, [r.root.ed_pub])
+    {:ok, _} = mailbox_post(ctx, item)
+
+    results = race(fn _ -> ClaudetteRelay.Mailbox.fetch(r.root.ed_pub, item.item_id) end)
+    assert oks(results) == 3
+    assert Enum.count(results, &match?({:error, {:rate_limited, _}}, &1)) == @racers - 3
+  end
+
+  test "the last two acks of an item, racing, delete it exactly once" do
+    {s, r, r2, ctx} = mailbox_pair()
+
+    for _ <- 1..5 do
+      item = ClaudetteRelay.TestMailbox.item(s.root, s.account_id, [r.root.ed_pub, r2.ed_pub])
+      {:ok, _} = mailbox_post(ctx, item)
+      devices = {r.root.ed_pub, r2.ed_pub}
+
+      assert race(fn i -> ClaudetteRelay.Mailbox.ack(elem(devices, i - 1), item.item_id) end, 2) ==
+               [:ok, :ok]
+
+      refute Repo.exists?(
+               from i in ClaudetteRelay.Schemas.MailboxItem, where: i.id == ^item.item_id
+             )
+    end
+  end
+
+  test "identical mailbox posts, racing, store one item and all succeed" do
+    {s, r, _r2, ctx} = mailbox_pair()
+    item = ClaudetteRelay.TestMailbox.item(s.root, s.account_id, [r.root.ed_pub])
+
+    results = race(fn _ -> mailbox_post(ctx, item) end)
+    assert oks(results) == @racers
+    assert results |> Enum.uniq() |> length() == 1
+    assert Repo.aggregate(ClaudetteRelay.Schemas.MailboxItem, :count) == 1
+    assert Repo.aggregate(ClaudetteRelay.Schemas.MailboxDelivery, :count) == 1
+  end
+
+  test "the per (sender account, device) cap is exact under concurrent posts" do
+    {s, r, _r2, ctx} = mailbox_pair()
+    cap = 5
+    policy = Application.fetch_env!(:claudette_relay, :policy)
+
+    Application.put_env(
+      :claudette_relay,
+      :policy,
+      Keyword.put(policy, :mailbox_pending_per_sender_device, cap)
+    )
+
+    on_exit(fn -> Application.put_env(:claudette_relay, :policy, policy) end)
+
+    results =
+      race(
+        fn _ ->
+          mailbox_post(
+            ctx,
+            ClaudetteRelay.TestMailbox.item(s.root, s.account_id, [r.root.ed_pub])
+          )
+        end,
+        cap + 10
+      )
+
+    assert oks(results) == cap
+    assert Enum.count(results, &match?({:error, {:mailbox_full, _}}, &1)) == 10
+  end
 end

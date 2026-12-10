@@ -68,8 +68,32 @@ if config_env() != :test do
         {key, parse_limit.("RELAY_#{String.upcase(to_string(key))}", default)}
     end)
 
+  # Mailbox caps (PROTOCOL.md 21.10): the item cap is a body bucket, and the
+  # operator may lower the expiry but never raise it past 30 days.
+  item_max = limits.mailbox_item_max_bytes
+
+  unless item_max in Enum.map(16..23, &Bitwise.bsl(1, &1)) do
+    raise "RELAY_MAILBOX_ITEM_MAX_BYTES must be a power of two from 65536 to 8388608"
+  end
+
+  if limits.mailbox_max_expiry_seconds > 2_592_000 do
+    raise "RELAY_MAILBOX_MAX_EXPIRY_SECONDS must be at most 2592000 (30 days)"
+  end
+
   config :claudette_relay, :features, features
   config :claudette_relay, :limits, limits
+
+  # Where mailbox bodies are stored. Needed only with the mailbox on; dev
+  # keeps its default under relay/tmp.
+  case System.get_env("RELAY_MAILBOX_DIR") do
+    dir when is_binary(dir) and dir != "" ->
+      config :claudette_relay, :mailbox_dir, dir
+
+    _ ->
+      if config_env() == :prod and features.mailbox do
+        raise "RELAY_MAILBOX_DIR is required when RELAY_FEATURE_MAILBOX is on"
+      end
+  end
 
   if origin = System.get_env("RELAY_ORIGIN") do
     config :claudette_relay, :relay_origin, origin

@@ -35,7 +35,13 @@ defmodule ClaudetteRelayWeb.Errors do
     clock_skew: 400,
     seq_conflict: 409,
     device_log_invalid: 400,
-    rate_limited: 429
+    rate_limited: 429,
+    # Mailbox (21.6). not_reachable and quota_exceeded are Channels errors
+    # elsewhere; these statuses apply only where they are sent over HTTP.
+    not_reachable: 403,
+    quota_exceeded: 403,
+    mailbox_full: 409,
+    item_too_large: 413
   }
 
   @messages %{
@@ -78,7 +84,9 @@ defmodule ClaudetteRelayWeb.Errors do
     too_many_teams: "Too many teams for this account",
     team_full: "The team has too many members",
     too_many_invites: "Too many open invites for this team",
-    too_many_push_registrations: "Too many devices in this account have wake-ups on"
+    too_many_push_registrations: "Too many devices in this account have wake-ups on",
+    mailbox_full: "A recipient has too many pending items",
+    item_too_large: "The item is too large"
   }
 
   @doc "A human-readable message for a code."
@@ -111,6 +119,16 @@ defmodule ClaudetteRelayWeb.Errors do
   @doc "Sends the HTTP error for `code` with an explicit status (where a section says so)."
   def send_error(conn, code, status) when is_atom(code) do
     send_json(conn, status, %{code: Atom.to_string(code), message: message(code)})
+  end
+
+  @doc """
+  Sends the HTTP error for `code` with extra fields in the error object, for
+  example `device_ids` on `not_reachable` and `mailbox_full` (21.6), or a
+  `message` that replaces the default.
+  """
+  def send_error_fields(conn, code, fields) when is_atom(code) and is_map(fields) do
+    error = Map.merge(%{code: Atom.to_string(code), message: message(code)}, fields)
+    send_json(conn, Map.get(@status, code, 400), error)
   end
 
   defp send_json(conn, status, error) do

@@ -21,6 +21,9 @@ if System.get_env("RELAY_E2E") == "1" do
     login_ip_hour: {10_000, 3_600}
 end
 
+# Mailbox bodies (PROTOCOL.md 21) under relay/tmp, which is gitignored.
+config :claudette_relay, :mailbox_dir, Path.expand("../tmp/mailbox", __DIR__)
+
 # For development, we disable any cache and enable
 # debugging and code reloading.
 #

@@ -44,3 +44,9 @@ config :claudette_relay, :relay_origin, "https://relay.example.com"
 # Polling as fast as tests like; the slow_down test sets its own interval.
 # No background sweeper: tests call ClaudetteRelay.Sweeper.sweep/1 directly.
 config :claudette_relay, :timeouts, login_interval_s: 0, sweep_interval_ms: nil
+
+# Mailbox bodies go under relay/tmp (gitignored), one directory per test
+# partition.
+config :claudette_relay,
+       :mailbox_dir,
+       Path.expand("../tmp/mailbox_test#{System.get_env("MIX_TEST_PARTITION")}", __DIR__)
