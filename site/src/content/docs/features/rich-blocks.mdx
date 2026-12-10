@@ -1,0 +1,244 @@
+---
+title: Rich blocks
+description: Agents show numbers, decisions, plans, screenshots and code as drawn blocks in chat, and the same blocks work inside documents.
+---
+
+A rich block is a piece of an agent's answer that Claudette draws as interface instead of text: a row of metrics, a chart, a table, a status list, or one of the seven blocks that help an agent hand you a decision. The agent writes a fenced code block whose tag is the block name, holding JSON, and the transcript draws it. The same eleven blocks work inside [documents](/claudette/features/documents/#rich-blocks-in-a-document), where they are written as `cd-*` tags.
+
+The agent still answers in prose and puts a sentence before each block saying what it shows. Claudette tells every agent about the blocks in the system prompt, so they work with any provider. The prompt gives one-line shapes for `callout`, `choice`, `code` and `plan`. The full shapes of all eleven blocks, with limits and an example of each, are in the resource `claudette://rich-blocks` on Claudette's MCP server, for harnesses that read MCP resources.
+
+To turn rich blocks off, switch off **Settings → Appearance → Draw data blocks**. The transcript then shows the blocks as raw JSON, and new agent sessions are no longer told about them or offered the `claudette://rich-blocks` resource. A session that is already running keeps its system prompt until it restarts.
+
+The examples on this page follow one scenario: should a scheduled routine that missed its time catch up when the machine wakes, or should a background helper keep it on time? Every number is made up.
+
+## The eleven blocks
+
+| Block | Shows | Used for |
+|---|---|---|
+| [`callout`](#callout) | One ask, risk, note or caveat | Opening a decision |
+| [`choice`](#choice) | Two to four options on the same criteria | Asking you to pick |
+| [`decision`](#decision) | A settled decision and why | Recording what was decided |
+| [`plan`](#plan) | Steps against days or weeks, with a line for today | A rollout or schedule |
+| [`compare`](#compare) | Two images or two text files | Before and after |
+| [`annotate`](#annotate) | A screenshot with numbered pins | Pointing at parts of a screen |
+| [`code`](#code) | Lines of a workspace file at a commit | Citing code instead of pasting it |
+| [`metrics`](#metrics) | One to four headline numbers | A result at a glance |
+| [`chart`](#chart) | A bar or line chart | A trend or a comparison |
+| [`table`](#table) | Rows under columns | Exact values |
+| [`status`](#status) | Named items and their state | Progress of a checklist |
+
+### How many blocks an answer carries
+
+One block per answer is the default. A decision answer may carry a callout, a choice and one supporting block. Four is the most in any answer. Agents are told this rule in the system prompt and in the resource.
+
+### Limits and invalid blocks
+
+Each block has limits, such as the length of a text field or the number of options. Going past one is an error that names the field. Text in a block is plain text: no HTML and no Markdown. A path in a block is relative to the workspace: no URL, no absolute path and no `..`.
+
+While an answer is still streaming, an unfinished block shows a placeholder. A finished block whose JSON parses but breaks a rule shows a card naming the field that is wrong, with the agent's JSON below it, so nothing the agent wrote is lost.
+
+A fence that is not JSON at all stays an ordinary code block, with no error card, for `callout`, `choice`, `decision`, `plan`, `compare`, `annotate` and `code`. That keeps older transcripts, where `code` or `plan` was only the name of a language, looking as they did. For `metrics`, `chart`, `table` and `status`, a fence that cannot be read shows the error card.
+
+## Blocks that help you decide
+
+### callout
+
+The ask, a risk, a note or a caveat, in a sentence or two. The kind is shown as a word and a glyph, never by colour alone. `text` is at most 400 characters and the optional `by` (a deadline or an owner) at most 40. An agent opens a decision answer with a callout of kind `ask`.
+
+````md
+```callout
+{ "kind": "ask", "text": "Should a routine that missed its time run when the laptop wakes?", "by": "Friday" }
+```
+````
+
+### choice
+
+Two to four options set against the same criteria, as a small table. One option may be marked `recommended`, and the agent also says in prose which one it recommends. Each option has an `id` of up to 8 characters, unique in the block, and one cell per criterion.
+
+````md
+```choice
+{
+  "caption": "Missed runs",
+  "criteria": ["When it runs", "Extra process", "Effort"],
+  "options": [
+    { "id": "a", "name": "Catch up once on wake", "cells": ["Once, at wake", "None", "2 days"], "recommended": true },
+    { "id": "b", "name": "Background helper", "cells": ["On time, even asleep", "One helper", "6 days"] }
+  ]
+}
+```
+````
+
+Each option has a **Choose** button. Choosing writes a reply and never stops the agent:
+
+- It puts a pill in the composer (`Choose a · Catch up once on wake from "Missed runs"`) and moves focus there. Nothing is sent.
+- Add a note if you like and press Return to send, or remove the pill with its close button. The agent keeps working in the meantime.
+- Choosing another option of the same block replaces the pill. The sent message shows the pill again.
+- Choose is not shown where there is no composer, such as a file or diff preview.
+
+### decision
+
+A settled decision, kept as a record. Claudette indexes the decisions in [documents](/claudette/features/documents/#decisions) so agents and you can find them later. In chat, the optional `supersedes` is shown only; a document replaces another through its metadata, not through this field.
+
+````md
+```decision
+{
+  "decided": "Catch up once on wake",
+  "because": "It needs no extra process and misses at most one run",
+  "rejected": ["Background helper", "Run every missed run"],
+  "revisit_if": "Routines must fire on time while the machine sleeps"
+}
+```
+````
+
+### plan
+
+Steps laid out against days or weeks, with a line for today. With `unit` set to `day`, each step has `days` (1 to 14) and a `start` that is either a number of days from today or a weekday name (`Mon` to `Sun`). With `unit` set to `week`, each step has `weeks` (1 to 12) and a number for `start`. At most one step has `visible: true`: the step you will see happen. Claudette's coral marks that step and nothing else in the plan.
+
+````md
+```plan
+{
+  "caption": "Catch-up rollout",
+  "unit": "day",
+  "steps": [
+    { "name": "Build catch-up behind a flag", "start": 0, "days": 3 },
+    { "name": "Turn on for staff", "start": "Thu", "days": 1, "visible": true },
+    { "name": "Turn on for everyone", "start": 5, "days": 2 }
+  ]
+}
+```
+````
+
+A plan has 1 to 12 steps. The line for today comes from your clock.
+
+### compare
+
+Two images, or two text files, side by side or on a slider (`"mode": "slider"`). Both paths are images (`png`, `jpg`, `jpeg`, `gif` or `webp`) or both are text files. Give `alt` text for images, one entry for each side.
+
+````md
+```compare
+{
+  "before": "screenshots/routines-before.png",
+  "after": "screenshots/routines-after.png",
+  "labels": ["Before", "After"],
+  "alt": ["Routines list with no missed-run row", "Routines list with a missed-run row"],
+  "mode": "slider"
+}
+```
+````
+
+### annotate
+
+A screenshot with numbered pins. `x` and `y` are percentages of the image's width and height, from the top left. A block has 1 to 12 pins.
+
+````md
+```annotate
+{
+  "image": "screenshots/routines-after.png",
+  "alt": "Routines list after the change",
+  "pins": [
+    { "x": 12, "y": 18, "text": "Missed runs now get their own row" },
+    { "x": 78, "y": 40, "text": "Run now catches up once" }
+  ]
+}
+```
+````
+
+### code
+
+Lines of a workspace file, pinned to a commit, so the lines stay what the agent saw. The agent cites code with this block instead of pasting it. `lines` is 1-based and inclusive, up to 200 lines, and `highlight` marks lines inside it. `diff` with a `from` commit shows the lines as a change since that commit.
+
+````md
+```code
+{ "path": "src/scheduler/catch_up.rs", "commit": "eb25768c", "lines": [40, 72], "highlight": [55, 60] }
+```
+````
+
+The block shows the pinned lines and says whether they are unchanged or have changed at `HEAD`. **show current** swaps to the lines at `HEAD` and **show pinned** swaps back. **Open in editor** opens the file in a tab at the first cited line. A path that does not exist at that commit says so. It reads the workspace you have selected only.
+
+## Blocks that show data
+
+### metrics
+
+One to four headline numbers, each with an optional change, a tone (`better`, `worse` or `neutral`) and a sparkline `series` of numbers. A bare list of tiles works. The object form adds a `caption`, a `source` and an `as_of`.
+
+````md
+```metrics
+{
+  "tiles": [
+    { "label": "Missed runs per week", "value": 14, "delta": "−9", "tone": "better", "series": [31, 26, 23, 14] },
+    { "label": "Late wake-ups", "value": "6%", "delta": "+1%", "tone": "worse" }
+  ],
+  "source": "Scheduler log, last 4 weeks",
+  "as_of": "2026-12-09"
+}
+```
+````
+
+### chart
+
+A `bar` or `line` chart with up to three series, one value for each `x`. The title states the finding, and `highlight` can mark one point.
+
+````md
+```chart
+{
+  "type": "bar",
+  "title": "Missed runs fell once catch-up was on",
+  "x": ["Mon", "Tue", "Wed", "Thu"],
+  "series": [{ "name": "Missed runs", "values": [9, 8, 2, 1], "unit": "runs" }],
+  "highlight": { "x": "Wed", "label": "Catch-up on" },
+  "source": "Scheduler log",
+  "as_of": "2026-12-09"
+}
+```
+````
+
+### table
+
+Columns with optional units, monospace cells and a tone for signed change columns (`higher-is-better` or `lower-is-better`), plus an optional `sort` and `limit`. Inline rows are limited to 500.
+
+````md
+```table
+{
+  "caption": "Routines that miss the most",
+  "columns": [
+    { "key": "routine", "label": "Routine", "mono": true },
+    { "key": "missed", "label": "Missed", "unit": "runs" },
+    { "key": "delta", "label": "Change", "unit": "runs", "tone": "lower-is-better" }
+  ],
+  "rows": [
+    { "routine": "nightly-backup", "missed": 5, "delta": -2 },
+    { "routine": "weekly-report", "missed": 3, "delta": 1 }
+  ],
+  "sort": { "key": "missed", "dir": "desc" },
+  "source": { "label": "Scheduler log, last 4 weeks" }
+}
+```
+````
+
+For larger tables (more than about 30 rows), the agent can point at a CSV or JSON file in the workspace instead of inlining the rows: `"source": "reports/missed-runs.csv"`. That path both loads the rows and is the source shown. Absolute paths, paths that leave the workspace and URLs are refused. Inline rows with a text `source` are an error; to cite where inline rows came from, use `{ "label": "…" }` as above.
+
+### status
+
+A list of named items, each `done`, `failed`, `running`, `queued`, `needs-you` or `skipped`, with optional detail text.
+
+````md
+```status
+{
+  "items": [
+    { "name": "Unit tests", "state": "done", "meta": "412 passed" },
+    { "name": "Lint", "state": "failed", "meta": "3 errors" },
+    { "name": "Deploy preview", "state": "queued" }
+  ]
+}
+```
+````
+
+### Where the numbers come from
+
+Metrics, chart and table blocks end with a quiet line that says where the numbers come from, and when: **from** the `source`, then **as of** the `as_of` (at most 40 characters). A block with no source shows **No source given**, so a number is never presented as if it had one. A source is a label, shown and never fetched. A label that looks like a link (`https://…`, `data:`, `file:` or `mailto:`) is an error.
+
+Transcripts written before sources existed now show **No source given** under their metrics, chart and table blocks. That is intended.
+
+## In documents
+
+A document draws the same blocks as custom elements (`<cd-callout>`, `<cd-choice>` and so on) from a script Claudette serves. The tags, how a block takes its JSON, and the checks that run when a document is saved are on the [Documents](/claudette/features/documents/#rich-blocks-in-a-document) page.

@@ -19,7 +19,7 @@ Claudette tells every agent about documents when they are on. The note is short:
 
 | What the agent wants to hand over | What it uses |
 |---|---|
-| A few numbers inside its reply | A [data block](/claudette/features/agent-configuration/#data-blocks-in-chat) |
+| A few numbers inside its reply | A [rich block](/claudette/features/rich-blocks/) |
 | A file that already exists on disk | `send_to_user` |
 | A page you will want to reopen, search and ask it to revise | A document |
 | A page on claude.ai (Claude Code only, if you allow it) | A Claude artifact |
@@ -188,15 +188,34 @@ A document that uses rich blocks gets Claudette's block kit copied into the file
 
 ## Rich blocks in a document
 
-A document can draw the same rich blocks as the chat, as custom elements: `cd-callout`, `cd-choice`, `cd-decision`, `cd-plan`, `cd-compare`, `cd-annotate`, `cd-code`, `cd-metrics`, `cd-chart`, `cd-table` and `cd-status`. The page loads Claudette's block kit from the app, never from a CDN:
+A document can draw the same [rich blocks](/claudette/features/rich-blocks/) as the chat, as custom elements, one tag for each block:
+
+| Tag | Block |
+|---|---|
+| `cd-callout`, `cd-choice`, `cd-decision` | The ask, options on shared criteria, and a settled decision |
+| `cd-plan`, `cd-compare`, `cd-annotate`, `cd-code` | A schedule, two images or files, a pinned screenshot, lines of code |
+| `cd-metrics`, `cd-chart`, `cd-table`, `cd-status` | Numbers, a chart, rows, and item states |
+
+The JSON inside a tag is the one described for that block on the [Rich blocks](/claudette/features/rich-blocks/) page. The page loads Claudette's block kit from the app, never from a CDN, with a classic script tag:
 
 ```html
 <script src="claudette-doc://kit/blocks.js"></script>
 
-<cd-callout kind="ask" by="Friday">Approve the rollout plan.</cd-callout>
-<cd-metrics data='{"tiles":[{"label":"p50","value":"118 ms"}],"source":"Grafana"}'></cd-metrics>
-<cd-chart src="#deploys"></cd-chart>
-<script type="application/json" id="deploys">{"type":"bar","x":["W1","W2"],"series":[{"name":"Deploys","values":[4,9]}]}</script>
+<cd-callout kind="ask" by="Friday">Should a routine that missed its time run when the laptop wakes?</cd-callout>
+
+<cd-choice src="#missed-runs"></cd-choice>
+<script type="application/json" id="missed-runs">
+{
+  "caption": "Missed runs",
+  "criteria": ["When it runs", "Extra process", "Effort"],
+  "options": [
+    { "id": "a", "name": "Catch up once on wake", "cells": ["Once, at wake", "None", "2 days"], "recommended": true },
+    { "id": "b", "name": "Background helper", "cells": ["On time, even asleep", "One helper", "6 days"] }
+  ]
+}
+</script>
+
+<cd-metrics data='{"tiles":[{"label":"Missed runs per week","value":14}],"source":"Scheduler log, last 4 weeks"}'></cd-metrics>
 ```
 
 - Load the kit with a plain `<script src>` as above. A `<script type="module">` kit does not load.
@@ -205,6 +224,8 @@ A document can draw the same rich blocks as the chat, as custom elements: `cd-ca
 - Blocks follow the document theme in light and dark even if the page never pasted the theme stylesheet. The page's own CSS cannot restyle them, and theirs does not leak onto the page.
 - Coral marks only the plan step users will see (and the recommended option's Choose button, once Choose works in documents). Everything else uses the document's own colours.
 - Choose buttons, **Open in editor** and copy are not shown in a document yet. Blocks that read workspace files (`cd-code`, `cd-compare`, `cd-annotate`, and `cd-table` with a file `source`) show "not available in this document" for now.
+
+{/* Blocks that read workspace files, and Choose inside a document, are documented in a separate change. */}
 
 ## Isolation
 
@@ -232,10 +253,11 @@ A blocked-host warning means the document tried to load from a host that is not 
 
 Claudette's own block kit (`claudette-doc://kit/blocks.js`) is served by the app and never raises a blocked-host warning.
 
-The same scan also checks how the document is written. These warnings do not stop a part of the page from loading; they point at something the agent should fix:
+Every code a write can return is in this table. The first group is the host warnings above, the rest check how the document is written; none of the second group stops a part of the page from loading, they point at something the agent should fix.
 
 | Warning | Raised for |
 |---|---|
+| `blocked_script_host`, `blocked_stylesheet_host`, `blocked_font_host`, `blocked_image_host` | A resource of that kind that will not load: its host is not on the allowlist, it uses `http://`, a relative address, or a `data:` or `blob:` address where one cannot load. The block kit loaded as a module is reported as `blocked_script_host`. |
 | `block_schema` | A `cd-*` block whose JSON does not match its schema, or a `cd-` tag that is not a block. The warning names the tag, its line and the failing field. The block shows its error in place. |
 | `raw_colour` | A hex colour in a `<style>` block or `style` attribute, other than in a `--cd-*` theme token. |
 | `stray_style` | Any other colour that does not come from a `--cd-*` token, such as `red` or `rgb(…)`. |
@@ -243,6 +265,8 @@ The same scan also checks how the document is written. These warnings do not sto
 | `code_unpinned` | A `cd-code` block with no `commit`. The warning names the workspace's current commit, which the block will be pinned to. If the write has no workspace, the warning says so. |
 | `missing_alt` | An `<img>` with no `alt` attribute, or a `cd-compare` or `cd-annotate` block with no `alt`. `alt=""` counts as alt text for a decorative image. |
 | `supersedes_mismatch` | A `cd-decision` block whose `supersedes` names a document the document's own `supersedes` metadata does not (or the metadata is empty). When the block names another existing document, the warning says to set the metadata (`doc_update_meta` or `claudette doc meta --supersedes`). When it names no other existing document, it only says the two disagree; once the document has been accepted, or is superseded, and the metadata can no longer change, it says to correct the block. |
+
+A search for decisions can also carry a `decisions_incomplete` warning; see [Decisions](#decisions).
 
 The theme stylesheet from `doc_guide`, pasted as is, raises none of these warnings.
 
@@ -253,11 +277,7 @@ A write is refused outright when the HTML holds what looks like a secret. Nothin
 - AWS access key ids, and AWS secret access keys written next to their label;
 - GitHub tokens, `sk-` API keys (Anthropic, OpenAI and others) and Slack tokens;
 - PEM private key blocks and JWT bearer tokens;
-- secret values from the `.env*` files at the root of the workspace the write came from. Only that folder is read, never its subfolders, and example files such as `.env.example`, `.env.sample`, `.env.template`, `.env.dist` and `.env.defaults` are skipped. A value counts when it is at least 8 characters long and either:
-  - its name looks secret (it contains `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASS`, `PWD`, `CREDENTIAL`, `AUTH`, `PRIVATE`, `SIGNATURE` or `DSN`), or it is a URL with a password in it; or
-  - it is at least 20 characters long and is not a plain path, a plain URL, a number, `true`/`false` or a single lower-case word.
-
-  So `NODE_ENV=production` never refuses a document that mentions "production". A write that comes from no workspace skips this check.
+- secret values from the `.env*` files at the root of the workspace the write came from, matched exactly. Only values that look like secrets count, and example files such as `.env.example` are skipped. So an ordinary setting like `NODE_ENV=production` does not refuse a document that mentions "production". A write that comes from no workspace skips this check.
 
 The error code is `secret_detected`. The error names the kind of secret and its line, never the value itself, and nothing about the match is logged. Restoring an earlier version is never refused.
 
