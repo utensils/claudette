@@ -138,14 +138,22 @@ impl RelayState {
         };
         self.wait_ready(&client).await?;
         let last = get(db_path, SETTING_LAST_HOST)?;
-        // On a cold wake presence usually arrives after ready: wait for the
-        // last machine to show up online (bounded) before choosing.
-        let devices = settled_presence(client.presence(), |devices| {
-            wake_target(last.as_deref(), devices.clone()).is_some()
-        })
-        .await;
-        Ok(wake_target(last.as_deref(), devices))
+        Ok(settled_wake_target(client.presence(), last.as_deref()).await)
     }
+}
+
+/// The machine a wake reopens, once presence shows it. On a cold wake
+/// presence usually arrives after ready, so this waits (bounded) for the
+/// last machine to show up online before choosing.
+pub(crate) async fn settled_wake_target(
+    presence: tokio::sync::watch::Receiver<Vec<OwnDevice>>,
+    last_host: Option<&str>,
+) -> Option<OwnDevice> {
+    let devices = settled_presence(presence, |devices| {
+        wake_target(last_host, devices.clone()).is_some()
+    })
+    .await;
+    wake_target(last_host, devices)
 }
 
 #[cfg(test)]
@@ -283,12 +291,10 @@ mod tests {
                 .unwrap();
             tx
         });
-        let devices = settled_presence(rx, |devices| {
-            wake_target(Some("mac"), devices.clone()).is_some()
-        })
-        .await;
         assert_eq!(
-            wake_target(Some("mac"), devices).map(|d| d.device_id),
+            settled_wake_target(rx, Some("mac"))
+                .await
+                .map(|d| d.device_id),
             Some("mac".into())
         );
         drop(later.await.unwrap());
