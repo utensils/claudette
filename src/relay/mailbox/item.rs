@@ -17,6 +17,7 @@ use super::header::{
 use super::wrap::{WRAP_LEN, WrapError, unwrap_key, wrap_key};
 use super::{MAX_EXPIRY_MS, MAX_RECIPIENTS, PHASE3_MAX_ORIGIN_LEN, SKEW_MS};
 use crate::device_identity::{DeviceIdentity, is_low_order_x25519};
+use crate::relay::device_log::VerifiedLog;
 use crate::relay::encoding::{EncodingError, LayoutReader, LayoutWriter, RelayOrigin};
 use crate::relay::layouts::{SignatureError, verify_device_signature};
 
@@ -30,13 +31,53 @@ pub struct Recipient {
 
 /// The sender device as the recipient's step 2 found it (§21.9): the
 /// account whose validated log it looked up, and a device active in that
-/// log now with its X25519 key. [`ItemDelivery::open`] refuses an item
-/// whose header names another account or device.
+/// log now with its X25519 key. Built only by [`SenderDevice::from_log`].
+/// [`ItemDelivery::open`] refuses an item whose header names another
+/// account or device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SenderDevice {
-    pub account_id: Uuid,
-    pub device_id: [u8; 32],
-    pub x25519_pub: [u8; 32],
+    account_id: Uuid,
+    device_id: [u8; 32],
+    x25519_pub: [u8; 32],
+}
+
+impl SenderDevice {
+    /// `device_id` as an active device of the validated `log`, with the
+    /// log's account and the device's X25519 key (binding checked when the
+    /// log was validated). `None` when it is not active in the log now.
+    pub fn from_log(log: &VerifiedLog, device_id: &[u8; 32]) -> Option<Self> {
+        let device = log.state().active_device(device_id)?;
+        Some(Self {
+            account_id: log.account_id(),
+            device_id: device.device_id,
+            x25519_pub: device.x25519_pub,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_testing(
+        account_id: Uuid,
+        device_id: [u8; 32],
+        x25519_pub: [u8; 32],
+    ) -> Self {
+        Self {
+            account_id,
+            device_id,
+            x25519_pub,
+        }
+    }
+
+    pub fn account_id(&self) -> Uuid {
+        self.account_id
+    }
+
+    pub fn device_id(&self) -> &[u8; 32] {
+        &self.device_id
+    }
+
+    pub fn x25519_pub(&self) -> &[u8; 32] {
+        &self.x25519_pub
+    }
 }
 
 /// What the sender seals (§21.3). The sender device is the identity passed
@@ -362,19 +403,18 @@ pub enum OpenError {
 
 impl OpenError {
     /// Until when the replay record of an item dropped with this error is
-    /// kept (§21.9 "Replays and versions"): `first_seen_ms` + 30 days, or
-    /// `expires_at` + 120 s when that is sooner and `expires_at` has been
-    /// validated. It has been only for [`OpenError::Expired`] and for
-    /// errors at step 5 or later; before that (including
-    /// `CreatedInFuture` and `BadExpiry`, also step 4) `expires_at` is
-    /// unchecked and may be anything, so it is ignored. `header` is `None`
-    /// when the item did not parse.
+    /// kept (§21.9 "Replays and versions"). Once step 4 has validated
+    /// `expires_at` (for [`OpenError::Expired`] and for errors at step 5
+    /// or later), `expires_at` + 120 s, which is already bounded by
+    /// `created_at` + 30 days. Before that (including `CreatedInFuture`
+    /// and `BadExpiry`, also step 4) `expires_at` may be anything, so the
+    /// record is kept `first_seen_ms` + 30 days. `header` is `None` when
+    /// the item did not parse.
     pub fn retain_until(&self, header: Option<&MailboxHeader>, first_seen_ms: u64) -> u64 {
-        let cap = first_seen_ms.saturating_add(MAX_EXPIRY_MS);
         let validated = matches!(self, Self::Expired) || self.step() >= 5;
         match header {
-            Some(h) if validated => cap.min(h.expires_at.saturating_add(SKEW_MS)),
-            _ => cap,
+            Some(h) if validated => h.expires_at.saturating_add(SKEW_MS),
+            _ => first_seen_ms.saturating_add(MAX_EXPIRY_MS),
         }
     }
 
@@ -539,12 +579,12 @@ pub struct OpenedItem {
 
 impl OpenedItem {
     /// Until when the replay record of this accepted item is kept: its
-    /// validated `expires_at` + 120 s, and never past `first_seen_ms` + 30
-    /// days (§21.9).
-    pub fn retain_until(&self, first_seen_ms: u64) -> u64 {
-        first_seen_ms
-            .saturating_add(MAX_EXPIRY_MS)
-            .min(self.header.expires_at.saturating_add(SKEW_MS))
+    /// validated `expires_at` + 120 s (§21.9). Step 4 bounded `expires_at`
+    /// to `created_at` + 30 days, and `created_at` to 120 s past the
+    /// recipient's clock, so this is never more than 30 days and 4
+    /// minutes away.
+    pub fn retain_until(&self) -> u64 {
+        self.header.expires_at.saturating_add(SKEW_MS)
     }
 }
 

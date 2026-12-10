@@ -261,11 +261,23 @@ fn aes_key(key: &LinkKey) -> LessSafeKey {
 /// (§22.4) with a fresh random nonce. Republishing in place reseals under
 /// the same key; this draws a new nonce every call.
 pub fn seal_link(key: &LinkKey, page_id: &PageId, html: &[u8]) -> Result<Vec<u8>, LinkError> {
+    let mut nonce = [0u8; NONCE_LEN];
+    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    seal_link_with(key, page_id, html, nonce)
+}
+
+/// The one sealing path, for [`seal_link`] and (through
+/// [`seal_link_with_nonce`]) the §19 vector. Private: a nonce reused
+/// under one key breaks AES-GCM.
+fn seal_link_with(
+    key: &LinkKey,
+    page_id: &PageId,
+    html: &[u8],
+    nonce: [u8; NONCE_LEN],
+) -> Result<Vec<u8>, LinkError> {
     if html.len() > PAGE_MAX_BYTES - MIN_LINK_BLOB_LEN {
         return Err(LinkError::TooLarge);
     }
-    let mut nonce = [0u8; NONCE_LEN];
-    rand::rngs::OsRng.fill_bytes(&mut nonce);
     let mut blob = Vec::with_capacity(MIN_LINK_BLOB_LEN + html.len());
     blob.push(LINK_VERSION);
     blob.extend_from_slice(&nonce);
@@ -285,7 +297,7 @@ pub fn seal_link(key: &LinkKey, page_id: &PageId, html: &[u8]) -> Result<Vec<u8>
 }
 
 /// [`seal_link`] with a fixed nonce, to reproduce the §19 blob. Tests
-/// only: a reused nonce under one key breaks AES-GCM.
+/// only.
 #[cfg(test)]
 pub(super) fn seal_link_with_nonce(
     key: &LinkKey,
@@ -293,18 +305,7 @@ pub(super) fn seal_link_with_nonce(
     html: &[u8],
     nonce: [u8; NONCE_LEN],
 ) -> Result<Vec<u8>, LinkError> {
-    let mut blob = vec![LINK_VERSION];
-    blob.extend_from_slice(&nonce);
-    let mut sealed = html.to_vec();
-    aes_key(key)
-        .seal_in_place_append_tag(
-            Nonce::assume_unique_for_key(nonce),
-            Aad::from(link_aad(page_id)),
-            &mut sealed,
-        )
-        .map_err(|_| LinkError::Encrypt)?;
-    blob.extend_from_slice(&sealed);
-    Ok(blob)
+    seal_link_with(key, page_id, html, nonce)
 }
 
 /// Open a `link_blob` (§22.4): the app's side of what the browser reader

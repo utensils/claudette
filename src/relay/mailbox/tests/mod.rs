@@ -9,6 +9,7 @@ use uuid::Uuid;
 use super::body::DocumentBody;
 use super::item::{Recipient, SealRequest, SealedItem, SenderDevice, seal_item_for_testing};
 use crate::device_identity::DeviceIdentity;
+use crate::relay::device_log::{DeviceKind, DeviceRecord, LogEntry, RecordBody, VerifiedLog};
 use crate::relay::encoding::RelayOrigin;
 use crate::relay::tests::identity;
 
@@ -59,14 +60,36 @@ pub(super) fn ed(d: &DeviceIdentity) -> [u8; 32] {
     d.public_identity().ed25519_public
 }
 
-/// A as the recipient's step 2 would find it.
-pub(super) fn sender_a() -> SenderDevice {
+/// A validated log whose only entry is A's self-signed root.
+pub(super) fn log_of_a() -> VerifiedLog {
     let a = device_a();
-    SenderDevice {
+    let p = a.public_identity();
+    let record = DeviceRecord {
         account_id: account(),
-        device_id: ed(&a),
-        x25519_pub: x25519(&a),
+        seq: 0,
+        prev_hash: [0; 32],
+        created_at: CREATED_AT - 1_000_000,
+        signer: p.ed25519_public,
+        subject: p.ed25519_public,
+        body: RecordBody::Add {
+            x25519_pub: p.x25519_public,
+            binding_sig: p.binding_signature,
+            kind: DeviceKind::Desktop,
+            name: "Studio Mac".into(),
+        },
     }
+    .to_bytes();
+    let entry = LogEntry {
+        seq: 0,
+        signature: a.sign(&record),
+        record,
+    };
+    VerifiedLog::verify(account(), &[entry]).unwrap()
+}
+
+/// A as the recipient's step 2 finds it: active in its validated log.
+pub(super) fn sender_a() -> SenderDevice {
+    SenderDevice::from_log(&log_of_a(), &ed(&device_a())).unwrap()
 }
 
 pub(super) fn origin() -> RelayOrigin {

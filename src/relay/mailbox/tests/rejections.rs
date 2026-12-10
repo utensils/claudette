@@ -180,10 +180,7 @@ fn wrong_recipient_is_rejected() {
             &device_b(),
             &origin(),
             &item_id(),
-            &SenderDevice {
-                x25519_pub: x25519(&device_c()),
-                ..sender_a()
-            },
+            &SenderDevice::new_for_testing(account(), ed(&device_a()), x25519(&device_c())),
             NOW
         )
         .map(|_| ()),
@@ -314,10 +311,7 @@ fn weak_keys_are_rejected() {
                 &device_b(),
                 &origin(),
                 &item_id(),
-                &SenderDevice {
-                    x25519_pub: weak,
-                    ..sender_a()
-                },
+                &SenderDevice::new_for_testing(account(), ed(&device_a()), weak),
                 NOW
             )
             .map(|_| ()),
@@ -342,10 +336,7 @@ fn weak_keys_are_rejected() {
     });
     let mut weak_id = [0; 32];
     weak_id[0] = 1;
-    let as_header_says = SenderDevice {
-        device_id: weak_id,
-        ..sender_a()
-    };
+    let as_header_says = SenderDevice::new_for_testing(account(), weak_id, x25519(&device_a()));
     assert_eq!(
         ItemDelivery::parse(&weak_sender)
             .unwrap()
@@ -994,11 +985,7 @@ fn a_sender_other_than_the_validated_one_is_rejected() {
     let claims_a = craft_by(&d, &padded_of(&doc), |_| {}, &CONTENT_KEY);
     let delivery = ItemDelivery::parse(&claims_a).unwrap();
     assert_eq!(delivery.header().sender_account_id, account());
-    let d_as_found = SenderDevice {
-        account_id: other_account,
-        device_id: ed(&d),
-        x25519_pub: x25519(&d),
-    };
+    let d_as_found = SenderDevice::new_for_testing(other_account, ed(&d), x25519(&d));
     let err = delivery
         .open(&device_b(), &origin(), &item_id(), &d_as_found, NOW)
         .unwrap_err();
@@ -1006,10 +993,7 @@ fn a_sender_other_than_the_validated_one_is_rejected() {
     assert_eq!(err.step(), 2);
     // Without the binding it would open: the same item with the header's
     // own account passes every other step.
-    let as_header_says = SenderDevice {
-        account_id: account(),
-        ..d_as_found
-    };
+    let as_header_says = SenderDevice::new_for_testing(account(), ed(&d), x25519(&d));
     assert!(
         delivery
             .open(&device_b(), &origin(), &item_id(), &as_header_says, NOW)
@@ -1018,10 +1002,8 @@ fn a_sender_other_than_the_validated_one_is_rejected() {
     // A's real item, with the caller's lookup naming another device of A.
     let item = vector_item();
     let to_b = ItemDelivery::parse(&delivery_for(&item, &device_b())).unwrap();
-    let other_device = SenderDevice {
-        device_id: ed(&device_c()),
-        ..sender_a()
-    };
+    let other_device =
+        SenderDevice::new_for_testing(account(), ed(&device_c()), x25519(&device_a()));
     assert_eq!(
         to_b.open(&device_b(), &origin(), &item_id(), &other_device, NOW)
             .map(|_| ()),
@@ -1083,7 +1065,8 @@ fn retention_ignores_an_unvalidated_expiry() {
         u64::MAX
     );
 
-    // Expired and step 5 or later: the validated expiry, when sooner.
+    // Expired and step 5 or later: the validated expiry, with no 30-day
+    // cap from the first sighting (it is bounded by created_at already).
     let item = vector_item();
     let to_b = ItemDelivery::parse(&delivery_for(&item, &device_b())).unwrap();
     let late = EXPIRES_AT + SKEW_MS + 1;
@@ -1095,10 +1078,9 @@ fn retention_ignores_an_unvalidated_expiry() {
         err.retain_until(Some(to_b.header()), FIRST_SEEN),
         EXPIRES_AT + SKEW_MS
     );
-    // A first sighting so early that 30 days from it is sooner.
     assert_eq!(
         err.retain_until(Some(to_b.header()), CREATED_AT - MAX_EXPIRY_MS),
-        CREATED_AT
+        EXPIRES_AT + SKEW_MS
     );
     assert_eq!(
         OpenError::BodyDecrypt.retain_until(Some(to_b.header()), FIRST_SEEN),
@@ -1107,7 +1089,35 @@ fn retention_ignores_an_unvalidated_expiry() {
     let opened = to_b
         .open(&device_b(), &origin(), &item_id(), &sender_a(), NOW)
         .unwrap();
-    assert_eq!(opened.retain_until(FIRST_SEEN), EXPIRES_AT + SKEW_MS);
+    assert_eq!(opened.retain_until(), EXPIRES_AT + SKEW_MS);
+
+    // Created 120 s in the recipient's future with the longest expiry: it
+    // is accepted, and its record outlives first sight + 30 days by those
+    // 120 s plus the expiry grace, as §21.9 says.
+    let future = craft(&padded, |h| {
+        h.created_at = NOW + SKEW_MS;
+        h.expires_at = NOW + SKEW_MS + MAX_EXPIRY_MS;
+    });
+    let opened = ItemDelivery::parse(&future)
+        .unwrap()
+        .open(&device_b(), &origin(), &item_id(), &sender_a(), NOW)
+        .unwrap();
+    assert_eq!(
+        opened.retain_until(),
+        NOW + SKEW_MS + MAX_EXPIRY_MS + SKEW_MS
+    );
+    assert!(opened.retain_until() > NOW + MAX_EXPIRY_MS);
+}
+
+#[test]
+fn sender_device_from_log() {
+    let log = log_of_a();
+    let a = SenderDevice::from_log(&log, &ed(&device_a())).unwrap();
+    assert_eq!(a, sender_a());
+    assert_eq!(a.account_id(), account());
+    assert_eq!(a.x25519_pub(), &x25519(&device_a()));
+    // Not in the log.
+    assert!(SenderDevice::from_log(&log, &ed(&device_c())).is_none());
 }
 
 #[test]
