@@ -284,6 +284,37 @@ impl Teammates {
         }
     }
 
+    /// Who is in the team before a link invite exists, read as
+    /// `RelayControl::team_invite` reads it (#1268): the relay's list now,
+    /// the cached list, and the host's own account.
+    async fn prior_members(&self) -> Vec<Uuid> {
+        let host = self.host();
+        let mut members: std::collections::HashSet<Uuid> = host
+            .team_member_ids(self.team)
+            .await
+            .unwrap()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        if let Some(t) = host
+            .teams_snapshot()
+            .teams
+            .iter()
+            .find(|t| t.team_id == self.team)
+        {
+            members.extend(t.members.iter().map(|m| m.account_id));
+        }
+        members.extend(host.own_account());
+        members.into_iter().collect()
+    }
+
+    /// The team's members as the relay lists them now, which is what
+    /// `RelayControl::confirm_invite_grant` passes to
+    /// `PersonGrants::confirm_invite` (#1268).
+    async fn team_members_now(&self) -> Option<Vec<Uuid>> {
+        self.host().team_member_ids(self.team).await.unwrap()
+    }
+
     fn grant(&self, role: Role, scope: GrantScope) {
         self.account
             .relay_host
@@ -440,15 +471,23 @@ async fn an_invite_with_a_scoped_role_shows_one_workspace_until_removed() {
     let grants = s.account.relay_host.grants();
     let sessions = s.account.relay_host.sessions();
 
-    // The invite and its proposal. D67: a scoped proposal above Viewer is
+    // The invite and its proposal, recorded as `RelayControl::team_invite`
+    // records a link's: with its team and the members the team had before
+    // the link existed (#1268). D67: a scoped proposal above Viewer is
     // refused.
+    let prior = s.prior_members().await;
+    assert!(prior.contains(&s.sean), "{prior:?}");
+    assert!(!prior.contains(&s.kim_account), "{prior:?}");
     let invite = s
         .host()
         .create_link_invite(s.team, Some(Role::Viewer))
         .await
         .unwrap();
-    let refused = grants.propose_for_invite(
+    let refused = grants.propose_for_team_invite(
         invite.invite_id,
+        s.team,
+        None,
+        &prior,
         Role::Collaborator,
         s.only_alpha(),
         invite.expires_at,
@@ -461,13 +500,26 @@ async fn an_invite_with_a_scoped_role_shows_one_workspace_until_removed() {
         "a scoped Collaborator proposal is refused (D67): {refused:?}"
     );
     grants
-        .propose_for_invite(
+        .propose_for_team_invite(
             invite.invite_id,
+            s.team,
+            None,
+            &prior,
             Role::Viewer,
             s.only_alpha(),
             invite.expires_at,
         )
         .unwrap();
+    let proposal = grants.invite_proposal(invite.invite_id).unwrap().unwrap();
+    let team_text = s.team.to_string();
+    assert_eq!(proposal.team_id.as_deref(), Some(team_text.as_str()));
+    assert_eq!(proposal.target_account_id, None);
+    let recorded = proposal.prior_member_ids.clone().unwrap();
+    assert!(recorded.contains(&s.sean.to_string()), "{recorded:?}");
+    assert!(
+        !recorded.contains(&s.kim_account.to_string()),
+        "{recorded:?}"
+    );
     let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
     let joined = s.kim.redeem_invite_link(&link).await.unwrap();
     assert!(joined.inviter_verified, "the link's fingerprint matched");
@@ -492,6 +544,42 @@ async fn an_invite_with_a_scoped_role_shows_one_workspace_until_removed() {
     // Accepted but not confirmed by the host user: no access yet.
     let err = s.kim_connects().await.expect_err("not confirmed yet");
     assert!(matches!(err, SessionError::Denied(_)), "{err:?}");
+    // Confirmed against the team as the relay lists it now, as
+    // `RelayControl::confirm_invite_grant` does (#1268). The link is for
+    // nobody who was already a member (the host user), and for nobody
+    // when the team is not listed; neither refusal uses the proposal up.
+    let members = s.team_members_now().await;
+    let listed = members.clone().unwrap_or_default();
+    assert!(listed.contains(&s.kim_account), "{listed:?}");
+    let sean_fp = s
+        .host()
+        .own_pin()
+        .unwrap()
+        .unwrap()
+        .log()
+        .account_fingerprint();
+    let err = grants
+        .confirm_invite(
+            invite.invite_id,
+            s.sean,
+            &sean_fp,
+            None,
+            Some(sessions),
+            members.as_deref(),
+        )
+        .expect_err("the link is not for someone already in the team");
+    assert!(matches!(err, GrantError::ExistingMember), "{err:?}");
+    let err = grants
+        .confirm_invite(
+            invite.invite_id,
+            s.kim_account,
+            &s.kim_fp,
+            Some("Kim".into()),
+            Some(sessions),
+            None,
+        )
+        .expect_err("a team that is not listed confirms nobody");
+    assert!(matches!(err, GrantError::NotInTeam), "{err:?}");
     let grant = grants
         .confirm_invite(
             invite.invite_id,
@@ -499,6 +587,7 @@ async fn an_invite_with_a_scoped_role_shows_one_workspace_until_removed() {
             &s.kim_fp,
             Some("Kim".into()),
             Some(sessions),
+            members.as_deref(),
         )
         .unwrap();
     assert_eq!(grant.role, Role::Viewer);
@@ -1056,12 +1145,16 @@ async fn a_host_key_substituted_for_the_guest_is_refused() {
 /// accepts the secret, so Kim joins on the relay; her client then finds
 /// that the inviter's root does not have the link's fingerprint, refuses
 /// Sean persistently, quarantines the team and leaves it. Her own team is
-/// untouched. The binding outlives a restart: a later genuine link from
-/// Sean is refused before anything is sent, because a fingerprint is
-/// already bound to his account and is never overwritten (D72).
+/// untouched. The refusal, the quarantine and the link's binding outlive
+/// a restart, and the binding is kept although the relay's answer failed
+/// (D74).
 ///
-/// Lifting that lockout needs the person to type the fingerprint (D74),
-/// which is #1268, not on this base yet.
+/// The failed link's binding is tentative (#1256, #1268), so it cannot
+/// lock out the genuine link: a later genuine link from Sean replaces it,
+/// passes every check, lifts the refusal and the quarantine, and confirms
+/// Sean's real fingerprint. A confirmed binding is never replaced (D72):
+/// a link naming another fingerprint after that is refused before
+/// anything is sent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs a running relay: make relay-e2e"]
 async fn a_link_the_inviters_log_contradicts_is_refused_and_remembered() {
@@ -1146,34 +1239,87 @@ async fn a_link_the_inviters_log_contradicts_is_refused_and_remembered() {
     );
     assert!(s.kim.pin(s.sean).unwrap().is_none());
 
-    // After a restart, the binding still holds: a genuine link from Sean
-    // is refused before it reaches the relay.
+    // The failed redeem confirmed nothing: the binding is tentative.
+    assert!(!trust.expected_confirmed, "{trust:?}");
+
+    // After a restart, the refusal, the quarantine and the tentative
+    // binding all still hold.
     s.kim.shutdown().await;
     s.kim = s.kim_device.client().await;
     s.kim.connect().await.unwrap();
     s.kim.wait_ready(WAIT).await.expect("Kim back");
-    let (genuine_id, genuine) = s.link_invite().await;
+    let trust = s.kim_trust(s.sean);
+    assert!(trust.refused_reason.is_some(), "{trust:?}");
+    assert_eq!(
+        trust.expected_fingerprint.as_deref().map(fp_digits),
+        Some(wrong_fp.clone())
+    );
+    assert!(!trust.expected_confirmed, "{trust:?}");
+    assert!(s.kim_pins().quarantined().unwrap().contains(&s.team));
+    assert!(s.kim.pin(s.sean).unwrap().is_none());
+
+    // #1268 (#1256): a tentative binding does not lock out the genuine
+    // link. Sean's genuine link replaces it, passes every check, lifts the
+    // refusal and the quarantine, and confirms his real fingerprint.
+    let (_, genuine) = s.link_invite().await;
+    let joined = s.kim.redeem_invite_link(&genuine).await.unwrap();
+    assert!(joined.inviter_verified);
+    assert_eq!(
+        (joined.team_id, joined.inviter_account_id),
+        (s.team, s.sean)
+    );
+    let trust = s.kim_trust(s.sean);
+    assert!(trust.refused_reason.is_none(), "{trust:?}");
+    assert_eq!(
+        trust.expected_fingerprint.as_deref().map(fp_digits),
+        Some(sean_fp.clone())
+    );
+    assert!(trust.expected_confirmed, "{trust:?}");
+    assert_eq!(trust.verified_by.as_deref(), Some("link"));
+    assert!(s.kim.pin(s.sean).unwrap().is_some());
+    let quarantined = s.kim_pins().quarantined().unwrap();
+    assert!(!quarantined.contains(&s.team), "{quarantined:?}");
+    assert!(!quarantined.contains(&kims_team), "{quarantined:?}");
+    assert_eq!(psql(&env, &member(s.team)).await, "1");
+
+    // D72: the confirmed binding is never replaced. A link naming another
+    // fingerprint for Sean is refused before it reaches the relay.
+    let (other_id, other) = s.link_invite().await;
+    let other = InviteLink::parse(
+        &other
+            .url()
+            .expose()
+            .replace(&format!("fp={sean_fp}"), &format!("fp={wrong_fp}")),
+    )
+    .unwrap();
+    assert_eq!(
+        other.inviter_fingerprint, wrong_fp,
+        "the link was rewritten"
+    );
     let err = s
         .kim
-        .redeem_invite_link(&genuine)
+        .redeem_invite_link(&other)
         .await
-        .expect_err("another fingerprint is bound to Sean");
+        .expect_err("another fingerprint is confirmed for Sean");
     assert!(
-        matches!(err, RelayError::Mismatch(m)
-            if m == "another fingerprint is already bound to this account"),
+        matches!(err, RelayError::FingerprintBound { .. }),
         "{err:?}"
     );
     assert_eq!(
         psql(
             &env,
-            &format!("SELECT used_at IS NULL FROM team_invites WHERE id = '{genuine_id}'")
+            &format!("SELECT used_at IS NULL FROM team_invites WHERE id = '{other_id}'")
         )
         .await,
         "t",
-        "the genuine link was never sent"
+        "the link was never sent"
     );
-    assert!(s.kim_trust(s.sean).refused_reason.is_some());
-    assert!(s.kim_pins().quarantined().unwrap().contains(&s.team));
+    let trust = s.kim_trust(s.sean);
+    assert!(trust.refused_reason.is_none(), "{trust:?}");
+    assert_eq!(
+        trust.expected_fingerprint.as_deref().map(fp_digits),
+        Some(sean_fp.clone())
+    );
     s.stop().await;
 }
 
