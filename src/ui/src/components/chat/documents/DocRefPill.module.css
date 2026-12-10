@@ -144,3 +144,22 @@ button.open:hover .title {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The document a choice came from: at most 40% of the pill, its title cut
+   first, its version always visible. */
+.choiceDoc {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  max-width: 40%;
+  overflow: hidden;
+}
+
+.choiceDocTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}

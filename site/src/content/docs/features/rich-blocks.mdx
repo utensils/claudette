@@ -41,6 +41,8 @@ A fence that is not JSON at all stays an ordinary code block, with no error card
 
 ## Blocks that help you decide
 
+When you can make a decision in your own time, the agent presents it in chat as a callout and a choice, with its recommendation in prose, instead of a question sheet that blocks it; for such a decision it uses the question sheet only when it cannot continue without your answer (any other question still comes as a question sheet), and your pick reaches it as a quoted reply.
+
 ### callout
 
 The ask, a risk, a note or a caveat, in a sentence or two. The kind is shown as a word and a glyph, never by colour alone. `text` is at most 400 characters and the optional `by` (a deadline or an owner) at most 40. An agent opens a decision answer with a callout of kind `ask`.

@@ -962,6 +962,24 @@ fn resolved_json_matches_the_shared_fixture() {
 // ---- Fixtures ----
 
 #[test]
+fn fixture_documents_paste_the_guide_theme_as_is() {
+    // They are the model document an agent writes from `doc_guide`.
+    let theme = crate::documents::guide::bundle(&[]).theme_css;
+    for (name, html) in [
+        (
+            "scheduler-timing",
+            include_str!("../../tests/fixtures/documents/scheduler-timing.html"),
+        ),
+        (
+            "missed-scheduled-runs",
+            include_str!("../../tests/fixtures/documents/missed-scheduled-runs.html"),
+        ),
+    ] {
+        assert!(html.contains(&format!("<style>\n{theme}")), "{name}");
+    }
+}
+
+#[test]
 fn fixture_documents_pass_the_checks_with_exactly_the_expected_warnings() {
     let e = env();
     let store = e.store();
