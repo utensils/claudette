@@ -19,6 +19,8 @@
 //! - [`session`]: relayed sessions over the blind pipe (Noise, the
 //!   guest transport, the host's logical sessions).
 //! - [`grants`]: the host's person grants for other accounts (#1126).
+//! - [`path_stats`]: local counters of which path each session ran on
+//!   (#1130).
 //!
 //! Nothing here runs unless the relay is enabled: see
 //! [`RelayClient::start_if_enabled`].
@@ -35,6 +37,7 @@ pub mod error;
 pub mod grants;
 pub mod http;
 pub mod layouts;
+pub mod path_stats;
 pub mod pins;
 pub mod session;
 pub mod signaling;

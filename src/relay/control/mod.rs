@@ -1082,6 +1082,10 @@ impl RelayControl {
             ConnectOptions { direct_wss },
         )
         .await?;
+        // Local counters only (#1130).
+        transport.record_paths(&crate::relay::path_stats::PathStatsRecorder::for_database(
+            &self.db_path,
+        ));
         Ok((transport, name))
     }
 }

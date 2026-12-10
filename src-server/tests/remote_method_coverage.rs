@@ -254,24 +254,34 @@ fn the_list_scanner_reads_one_line_and_many() {
     assert_eq!(const_str_list(src, "B"), ["z"]);
 }
 
-/// The local-CLI-only list is exactly the desktop's `doc.*` IPC methods,
-/// so a new document method cannot slip past the coverage check above
-/// without either a row or a place on that list.
+/// The local-CLI-only list is exactly the desktop's `doc.*` IPC methods
+/// and the relay's path counters (`relay.stats`, #1130), so a new
+/// local-only method cannot slip past the coverage check above without
+/// either a row or a place on that list.
 #[test]
-fn local_cli_only_methods_are_the_desktop_document_methods() {
+fn local_cli_only_methods_are_the_desktop_document_and_relay_stats_methods() {
     let ipc = const_str_list(include_str!("../../src-tauri/src/ipc.rs"), "METHODS");
-    let mut docs: Vec<&str> = ipc
+    let mut local: Vec<&str> = ipc
         .iter()
         .map(String::as_str)
-        .filter(|m| m.starts_with("doc."))
+        .filter(|m| m.starts_with("doc.") || *m == "relay.stats")
         .collect();
-    docs.sort_unstable();
+    local.sort_unstable();
+    assert!(
+        local.contains(&"relay.stats"),
+        "relay.stats is an IPC method"
+    );
     let mut listed = LOCAL_CLI_ONLY_METHODS.to_vec();
     listed.sort_unstable();
-    assert_eq!(docs, listed);
+    assert_eq!(local, listed);
     // And the desktop refuses them for paired callers on its own too.
     let gate = include_str!("../../src-tauri/src/ipc_documents.rs");
     assert!(gate.contains("caller == Caller::PairedRemote && is_document_method(method)"));
+    let gate = include_str!("../../src-tauri/src/ipc_local_cli.rs");
+    assert!(gate.contains("caller == Caller::PairedRemote && is_local_cli_only(method)"));
+    let ipc_source = include_str!("../../src-tauri/src/ipc.rs");
+    assert!(ipc_source.contains("crate::ipc_local_cli::check_caller(caller, method)?;"));
+    assert!(ipc_source.contains("crate::ipc_local_cli::hide_from_remote(&mut value);"));
 }
 
 #[test]

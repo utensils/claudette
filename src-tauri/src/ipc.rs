@@ -109,6 +109,7 @@ pub(crate) const METHODS: &[&str] = &[
     "child_run.poll",
     "doc.publish",
     "doc.search",
+    "relay.stats",
 ];
 
 const DEFAULT_CHAT_SNAPSHOT_LIMIT: i64 = 50;
@@ -465,6 +466,7 @@ pub(crate) async fn dispatch_remote(
     let mut value = dispatch_method(app, Caller::PairedRemote, method, params).await?;
     if method == "capabilities" {
         crate::ipc_documents::hide_from_remote(&mut value);
+        crate::ipc_local_cli::hide_from_remote(&mut value);
     }
     Ok(value)
 }
@@ -477,6 +479,7 @@ async fn dispatch_method(
     params: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     crate::ipc_documents::check_caller(caller, method)?;
+    crate::ipc_local_cli::check_caller(caller, method)?;
     // Paired remote clients reach factory methods here, as "code: message".
     if let Some(result) = factory_ipc::dispatch(app, method, params).await {
         return result.map_err(|e| e.to_string());
@@ -613,6 +616,7 @@ async fn dispatch_method(
         m @ ("doc.publish" | "doc.search") => {
             crate::ipc_documents::handle(app, m, params.clone()).await
         }
+        "relay.stats" => crate::ipc_local_cli::relay_stats(app).await,
         other => Err(format!("Unknown method: {other}")),
     }
 }

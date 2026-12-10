@@ -47,6 +47,7 @@ use super::{
 };
 use crate::relay::encoding::parse_uuid;
 use crate::relay::layouts::{ConnectDecision, DenyReason};
+use crate::relay::path_stats::RelayPathKind;
 use crate::relay::signaling::{ConnectOffer, PipeReady, RelayEvent, VerifiedOffer};
 use crate::remote_access::Role;
 use crate::remote_access::scope::Scope;
@@ -589,7 +590,12 @@ async fn establish(
             config.timings.handshake,
         )
         .await?;
-        let (channel, mut inbound) = SecureChannel::start(pipe, transport, config.timings);
+        let (channel, mut inbound) = SecureChannel::start_counted(
+            pipe,
+            transport,
+            config.timings,
+            session.path_meter().bytes(RelayPathKind::Pipe),
+        );
         let Some(attachment) = registry.attach(&session) else {
             // Ended before its transport arrived (revoked, ended by the
             // host, or its grace period ran out): say why.
@@ -719,6 +725,8 @@ async fn establish(
                 let offer = offer_for(&ctx.registry, &session, &endpoint, ttl);
                 if channel.send_control(offer.to_control()).await.is_err() {
                     ctx.registry.upgrade_tokens().revoke_session(&session.id);
+                } else {
+                    session.path_meter().upgrade_offered();
                 }
             });
         }

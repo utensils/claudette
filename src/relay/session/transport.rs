@@ -45,6 +45,7 @@ use super::direct::{
 use super::engine::{Inbound, SecureChannel};
 use super::{ROLE_CHANGED_EVENT, SESSION_ENDED_EVENT, SessionTimings};
 use crate::device_identity::DeviceIdentity;
+use crate::relay::path_stats::{PathMeter, PathStatsRecorder, RelayPathKind};
 use crate::remote_access::Role;
 use crate::transport::ws::WebSocketTransport;
 use crate::transport::{EVENTS_DROPPED_EVENT, ServerEvent, Transport};
@@ -94,6 +95,9 @@ struct Shared {
     tasks: std::sync::Mutex<Vec<tokio::task::AbortHandle>>,
     /// A direct upgrade is being attempted.
     attempting: AtomicBool,
+    /// Which path the session runs on, for how long, and its bytes
+    /// (#1130).
+    meter: Arc<PathMeter>,
 }
 
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -114,6 +118,7 @@ impl Shared {
             }
             r.closed = true;
         }
+        self.meter.close();
         let _ = self.closed_tx.send(true);
     }
 
@@ -205,6 +210,7 @@ pub struct RelayTransport {
 
 impl Drop for RelayTransport {
     fn drop(&mut self) {
+        self.shared.meter.close();
         for t in lock(&self.shared.tasks).drain(..) {
             t.abort();
         }
@@ -242,7 +248,9 @@ impl RelayTransport {
         session_id: Uuid,
         timings: SessionTimings,
         direct: Option<GuestDirect>,
+        meter: Arc<PathMeter>,
     ) -> Self {
+        meter.enter(RelayPathKind::Pipe);
         let (event_tx, _) = broadcast::channel(256);
         let (closed_tx, closed_rx) = watch::channel(false);
         let role = host_hello
@@ -269,6 +277,7 @@ impl RelayTransport {
             timings,
             tasks: std::sync::Mutex::new(Vec::new()),
             attempting: AtomicBool::new(false),
+            meter,
         });
         let upgrades = direct.map(|d| {
             let (tx, rx) = mpsc::channel(1);
@@ -333,6 +342,17 @@ impl RelayTransport {
     /// after an upgrade.
     pub fn path(&self) -> watch::Receiver<TransportPath> {
         self.path.clone()
+    }
+
+    /// Keep this session's path counters through `recorder` (#1130),
+    /// including what was counted since it connected.
+    pub fn record_paths(&self, recorder: &PathStatsRecorder) {
+        self.shared.meter.record_to(recorder);
+    }
+
+    /// The session's path counters.
+    pub fn path_meter(&self) -> &Arc<PathMeter> {
+        &self.shared.meter
     }
 }
 
@@ -453,8 +473,10 @@ async fn upgrader(shared: Arc<Shared>, direct: GuestDirect, mut offers: mpsc::Re
                 continue;
             }
         };
+        shared.meter.upgrade_offered();
         last = Some(tokio::time::Instant::now());
         shared.attempting.store(true, Ordering::SeqCst);
+        shared.meter.upgrade_attempted();
         let attempt = upgrade(
             &direct.identity,
             &direct.host_device_id,
@@ -471,6 +493,11 @@ async fn upgrader(shared: Arc<Shared>, direct: GuestDirect, mut offers: mpsc::Re
             }
         };
         shared.attempting.store(false, Ordering::SeqCst);
+        if !committed {
+            // Stays on the pipe. Only the outcome is kept: an error can
+            // name a host and port.
+            shared.meter.upgrade_failed();
+        }
         if committed {
             tracing::info!(target: "claudette::relay", session = %shared.session_id, "relayed session moved to a direct connection");
             return;
@@ -498,6 +525,8 @@ async fn commit(shared: &Arc<Shared>, upgraded: Upgraded) -> bool {
         return false;
     }
     let _ = shared.path_tx.send(TransportPath::Direct);
+    ws.count_bytes(shared.meter.bytes(RelayPathKind::Direct));
+    shared.meter.upgrade_succeeded(RelayPathKind::Direct);
     let pump_task = tokio::spawn(pump(Arc::clone(shared), Arc::clone(&ws), events));
     shared.track(&pump_task);
     // The pipe closes once drained. Past the drain window, requests still

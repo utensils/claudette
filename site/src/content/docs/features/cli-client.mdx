@@ -84,7 +84,7 @@ claudette version                      # GUI app + protocol version
 Output formats vary by subcommand:
 
 - **Table by default, JSON with `--json`**: `workspace list`, `repo list`, `pr list`, `plugin list`, and `factory list`, `factory show`, `factory run list`, `factory events`, `factory owner-action list` — these have a human-readable table renderer; pass `--json` to get the raw JSON for scripting.
-- **Text by default, JSON with `--json`**: `doc publish` and `doc search` print plain lines; pass `--json` for the result object.
+- **Text by default, JSON with `--json`**: `doc publish` and `doc search` print plain lines, and `relay stats` prints a short report; pass `--json` for the result object.
 - **Always JSON**: every other IPC-backed command except `agent` (`capabilities`, `chat *`, `workspace create`, `workspace archive`, `pr show`, `plugin invoke`, `rpc`, etc.) returns JSON straight from the GUI, regardless of `--json`.
 - **Plain text**: `version` prints two human-readable lines (CLI version + GUI version when reachable). `completion <shell>` writes the generated shell-completion script to stdout.
 - **The wrapped command's output only**: `agent run` adds nothing to stdout or stderr, and `agent report` prints nothing on success.
@@ -283,6 +283,17 @@ claudette doc search flake --tag ci                                        # id,
 ```
 
 `publish` takes a UTF-8 file of up to 5,000,000 bytes and prints the id, version, `claudette-doc://` address and any warnings. `--title`, `--description` and `--tag` apply to new documents only. `search` covers every repository and workspace. Both fail with a message while documents are switched off or unavailable on the platform, except `search`, which keeps working when publishing is off. A paired remote device cannot call `doc` methods. See [Documents](/claudette/features/documents/#from-the-command-line) for the flags and exit behaviour.
+
+## Relay
+
+`relay stats` prints the [relay connection counters](/claudette/features/relay/#connection-counters) this machine keeps: per path (through the relay, direct, and iroh, which is not available yet), the sessions that used it, time, bytes received and sent, then direct upgrades offered, tried, succeeded and failed, and fallbacks to the relay.
+
+```sh
+claudette relay stats          # Report
+claudette relay stats --json   # The totals as JSON (`relay.stats`)
+```
+
+The counters never leave this machine: only the `claudette` CLI on this computer can read them, never a paired or relayed device. An app that predates the counters answers with a message asking you to update it.
 
 ## Factories
 

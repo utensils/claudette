@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use claudette::relay::path_stats::{PathBytes, RelayPathKind};
 use claudette::relay::session::direct::{
     DirectContext, UpgradeRefusal, UpgradeRequest, verify_upgrade,
 };
@@ -244,7 +245,12 @@ impl SessionLink for WsLink {
     }
 }
 
-async fn write_all(writer: &Writer, msg: Message) -> bool {
+/// Send one message, counting its payload as the session's direct bytes
+/// (#1130).
+async fn write_all(writer: &Writer, msg: Message, bytes: &PathBytes) -> bool {
+    if let Message::Text(t) = &msg {
+        bytes.add_out(t.len());
+    }
     writer.lock().await.send(msg).await.is_ok()
 }
 
@@ -253,6 +259,7 @@ async fn write_loop(
     mut out: mpsc::Receiver<Message>,
     mut end: watch::Receiver<WsEnd>,
     gone: Arc<watch::Sender<bool>>,
+    bytes: PathBytes,
 ) {
     loop {
         tokio::select! {
@@ -262,14 +269,14 @@ async fn write_loop(
                 let _ = tokio::time::timeout(CLOSE_FLUSH, async {
                     if !matches!(how, WsEnd::Abort) {
                         while let Ok(msg) = out.try_recv() {
-                            if !write_all(&writer, msg).await {
+                            if !write_all(&writer, msg, &bytes).await {
                                 return;
                             }
                         }
                     }
                     if let WsEnd::Final(v) = how {
                         let text = serde_json::to_string(&v).unwrap_or_default();
-                        let _ = write_all(&writer, Message::Text(text.into())).await;
+                        let _ = write_all(&writer, Message::Text(text.into()), &bytes).await;
                     }
                 })
                 .await;
@@ -277,7 +284,7 @@ async fn write_loop(
             }
             msg = out.recv() => match msg {
                 Some(m) => {
-                    if !write_all(&writer, m).await {
+                    if !write_all(&writer, m, &bytes).await {
                         break;
                     }
                 }
@@ -299,8 +306,12 @@ async fn read_loop(
     requests: mpsc::Sender<Value>,
     out: mpsc::Sender<Message>,
     gone: Arc<watch::Sender<bool>>,
+    bytes: PathBytes,
 ) {
     while let Some(msg) = read.next().await {
+        if let Ok(Message::Text(text)) = &msg {
+            bytes.add_in(text.len());
+        }
         match msg {
             Ok(Message::Text(text)) => match serde_json::from_str::<Value>(&text) {
                 Ok(request) => {
@@ -355,8 +366,15 @@ pub(crate) async fn serve_direct(
         end: Arc::new(end_tx),
         gone: gone.subscribe(),
     };
-    let writer_task = tokio::spawn(write_loop(writer, out_rx, end_rx, Arc::clone(&gone)));
-    let reader_task = tokio::spawn(read_loop(read, req_tx, out_tx, Arc::clone(&gone)));
+    let bytes = session.path_meter().bytes(RelayPathKind::Direct);
+    let writer_task = tokio::spawn(write_loop(
+        writer,
+        out_rx,
+        end_rx,
+        Arc::clone(&gone),
+        bytes.clone(),
+    ));
+    let reader_task = tokio::spawn(read_loop(read, req_tx, out_tx, Arc::clone(&gone), bytes));
     tracing::info!(target: "claudette::ws", peer = %addr, session = %session.id, "serving a relayed session directly");
     tokio::select! {
         _ = serve_link(

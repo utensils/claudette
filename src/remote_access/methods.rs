@@ -201,16 +201,19 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_answer_join_request",
     "relay_propose_invite_grant",
     "relay_confirm_invite_grant",
+    // Path counters (#1130): local totals, never read remotely.
+    "relay_path_stats",
 ];
 
 /// Local-socket IPC methods only the `claudette` CLI on this machine may
-/// call (documents, D14): they sit in the desktop's `ipc::METHODS` but are
-/// never remote-callable, whatever the caller's role or scope. The desktop
-/// refuses them a second time for paired callers
-/// (`ipc_documents::check_caller`). The coverage tests skip exactly these
+/// call (documents, D14; the relay's path counters, #1130): they sit in
+/// the desktop's `ipc::METHODS` but are never remote-callable, whatever
+/// the caller's role or scope. The desktop refuses them a second time for
+/// paired callers (`ipc_documents::check_caller`,
+/// `ipc_local_cli::check_caller`). The coverage tests skip exactly these
 /// when they require every IPC method to have a row, and fail if one gains
 /// a row.
-pub const LOCAL_CLI_ONLY_METHODS: &[&str] = &["doc.publish", "doc.search"];
+pub const LOCAL_CLI_ONLY_METHODS: &[&str] = &["doc.publish", "doc.search", "relay.stats"];
 
 /// The lowest role that may call `method` remotely, or `None` when no
 /// remote caller may.

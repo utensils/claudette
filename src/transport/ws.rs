@@ -9,6 +9,7 @@ use tokio::sync::{Mutex, broadcast, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::{ServerEvent, Transport};
+use crate::relay::path_stats::PathBytes;
 
 /// Deadlines that keep a silently broken link from looking connected.
 #[derive(Debug, Clone, Copy)]
@@ -54,6 +55,9 @@ pub struct WebSocketTransport {
     closed_rx: watch::Receiver<bool>,
     _reader_task: tokio::task::JoinHandle<()>,
     heartbeat_task: tokio::task::JoinHandle<()>,
+    /// Message bytes in and out, once a relayed session counts them
+    /// ([`Self::count_bytes`], #1130). Unset on other connections.
+    bytes: Arc<std::sync::OnceLock<PathBytes>>,
 }
 
 impl Drop for WebSocketTransport {
@@ -137,11 +141,13 @@ impl WebSocketTransport {
         let (event_tx, _) = broadcast::channel(256);
         let connected = Arc::new(AtomicBool::new(true));
         let (closed_tx, closed_rx) = watch::channel(false);
+        let bytes: Arc<std::sync::OnceLock<PathBytes>> = Arc::default();
 
         // Spawn reader task.
         let pending_clone = Arc::clone(&pending);
         let event_tx_clone = event_tx.clone();
         let connected_clone = Arc::clone(&connected);
+        let bytes_in = Arc::clone(&bytes);
         let reader_task = tokio::spawn(async move {
             let mut read = read;
             let mut last_heard = tokio::time::Instant::now();
@@ -162,6 +168,9 @@ impl WebSocketTransport {
                 last_heard = tokio::time::Instant::now();
                 match msg_result {
                     Ok(Message::Text(text)) => {
+                        if let Some(b) = bytes_in.get() {
+                            b.add_in(text.len());
+                        }
                         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
                             if value.get("id").is_some_and(|v| !v.is_null()) {
                                 // Response to a request.
@@ -220,9 +229,16 @@ impl WebSocketTransport {
                 closed_rx,
                 _reader_task: reader_task,
                 heartbeat_task,
+                bytes,
             },
             cert_fingerprint,
         })
+    }
+
+    /// Count the text bytes this socket carries from now on (a relayed
+    /// session's direct path, #1130). Only the first counter counts.
+    pub fn count_bytes(&self, bytes: PathBytes) {
+        let _ = self.bytes.set(bytes);
     }
 
     /// Authenticate with the remote server.
@@ -355,6 +371,9 @@ impl Transport for WebSocketTransport {
         }
 
         let text = serde_json::to_string(&req).map_err(|e| e.to_string())?;
+        if let Some(b) = self.bytes.get() {
+            b.add_out(text.len());
+        }
         {
             let mut writer = self.writer.lock().await;
             if let Err(e) = writer.send(Message::Text(text.into())).await {

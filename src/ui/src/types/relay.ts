@@ -129,3 +129,32 @@ export interface RelayConnectResult {
   connection: RemoteConnectionInfo;
   initial_data: RemoteInitialData | null;
 }
+
+/** A path a relayed session ran on (`claudette::model::RelayPathKind`). */
+export type RelayPathKind = "pipe" | "direct" | "iroh";
+
+export interface RelayPathTotals {
+  path: RelayPathKind;
+  sessions: number;
+  duration_ms: number;
+  bytes_in: number;
+  bytes_out: number;
+}
+
+/** Path counters kept on this machine (issue 1130; `relay_path_stats`). */
+export interface RelayPathStats {
+  retention: { days: number; max_sessions: number };
+  since_ms: number | null;
+  sessions: number;
+  host_sessions: number;
+  guest_sessions: number;
+  /** Always pipe, direct and iroh, in that order. */
+  paths: RelayPathTotals[];
+  upgrades: {
+    offers: number;
+    attempts: number;
+    succeeded: number;
+    failed: number;
+    fallbacks: number;
+  };
+}
