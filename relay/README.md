@@ -86,9 +86,18 @@ Phones in an account can be woken when an agent on one of the account's machines
 2. For iPhones, create an APNs key (Certificates, Identifiers & Profiles → Keys, with Apple Push Notifications service) for the team that signs the app, and set the four `RELAY_APNS_*` variables. The relay keeps one connection per APNs environment (production and sandbox); each phone says which one its token belongs to.
 3. For Android, create a Firebase service account that may send messages for the app's project and set `RELAY_FCM_SERVICE_ACCOUNT_*` (and `RELAY_FCM_PROJECT_ID` if the key names another project).
 
-A multi-line `.p8` or JSON key does not fit in a `docker --env-file` line: mount it and use the `_FILE` variable, or base64 it (`base64 -w0 AuthKey.p8`) into the `_BASE64` one. Partly configured APNs (some variables set) refuses to start, naming what is missing and never a value. With `RELAY_FEATURE_PUSH` on and no credentials, the relay starts, logs a warning and reports push off. To turn push off, set `RELAY_FEATURE_PUSH=false` or remove the credentials and restart; registered tokens stay stored, unused, until their devices are revoked.
+A multi-line `.p8` or JSON key does not fit in a `docker --env-file` line: mount it and use the `_FILE` variable, or base64 it (`base64 -w0 AuthKey.p8`) into the `_BASE64` one. An empty variable counts as unset.
 
-The relay stores each registered device's push token and deletes it when the device is revoked or the account recovered. It logs no token and no credential: any log entry that would contain part of a configured key, and any crash report from the push connections, is replaced by a fixed line.
+The relay checks the credentials at start and refuses to start, naming what is wrong and never a value, when:
+
+- APNs or FCM is partly configured (for example `RELAY_FCM_PROJECT_ID` without a service account);
+- the APNs key is not exactly one unencrypted EC P-256 private key that can sign a test token. A file with a second block (an `EC PARAMETERS` block from `openssl ecparam -genkey` without `-noout`, or a certificate appended), an RSA key or a key on another curve is refused. Use the `.p8` file as Apple gives it.
+
+With `RELAY_FEATURE_PUSH` on and no credentials, the relay starts, logs a warning and reports push off. To turn push off, set `RELAY_FEATURE_PUSH=false` or remove the credentials and restart; registered tokens stay stored, unused, until their devices are revoked.
+
+**A failing provider does not take the relay down.** The push connections (Pigeon's APNs and FCM dispatchers, and Goth, which fetches FCM's OAuth tokens) run under their own supervisor. Bad credentials, Apple or Google unreachable, or an OAuth outage restart them there; a wake that cannot be sent is logged as `push wake not delivered (<platform>): :auth` (or `:unavailable`) and the rest of the relay keeps running. If they keep failing past that supervisor's limit (100 restarts a minute), push stops until the relay is restarted, and every wake is logged as not delivered.
+
+The relay stores each registered device's push token and deletes it when the device is revoked or the account recovered. At most 10 devices per account can register; a token another account's active device holds is refused rather than moved. It logs no token and no credential: any log entry that would contain part of a configured key, and any crash report from the push connections (Pigeon, Goth), is replaced by a fixed line.
 
 For development and CI, `RELAY_PUSH_ADAPTER=test` (with `RELAY_FEATURE_PUSH=true`, no credentials needed) offers both platforms but sends nothing: it records each wake, encoded exactly as it would be sent, and `GET /dev/push/deliveries` lists them in development builds. `make relay-e2e` runs this way. Real delivery through APNs and FCM is **unverified**: no test talks to Apple or Google.
 

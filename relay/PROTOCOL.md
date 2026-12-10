@@ -1421,7 +1421,9 @@ A content-free push that brings a sleeping phone back online when an agent on on
 
 - `platform` is `apns` or `fcm`. `environment` is `production` (the default) or `sandbox`, and applies to APNs only. `token` is 16 to 4096 characters of `A-Z a-z 0-9 _ - : .`. Anything else is `invalid_request`.
 - A device registers **only itself**: the relay takes the device from the socket, never from the payload. Only an enrolled, active device has a socket (7.2), so only such a device can register. The relay stores at most one registration per device, and a new one replaces it. Sending `{"platform": null}` removes it.
-- Under the account's share lock, as for token issuance (5.1), the relay re-checks that the device is active. A device revoked meanwhile gets `device_revoked`. One token belongs to one device: registering a token another device holds moves it (a phone that enrolled again under a new key).
+- Under the account's share lock, as for token issuance (5.1), the relay re-checks that the device is active. A device revoked meanwhile gets `device_revoked`.
+- **One token belongs to one device.** Registering a token that another device of the **same account** holds moves it (a phone that enrolled again under a new key). A token held by an **active device of another account** is refused with `unauthorized` and stays where it is: only the phone knows its token, so another account presenting it must not take that phone's wakes. Once the holder is no longer active, the token is free. Registrations of one token, and of one account, are serialised, so two at once cannot both win.
+- **At most 10 devices of an account hold a registration** (15). Registering one more device gets `too_many_push_registrations`; replacing a device's own token, or removing one, is always allowed.
 - **Revocation and recovery delete the device's registration** (6.5, 5.2). The sweeper also drops any registration of a device that is no longer active.
 - A platform the operator did not configure is `feature_disabled`. The discovery document lists the configured ones in `"push": {"platforms": [...]}` (3.1).
 - The operator supplies APNs and FCM credentials in relay configuration. Without any, `push` is reported `false`. CI and the end-to-end harness use a test adapter that sends nothing. Real delivery to APNs and FCM is unverified (#1132).
@@ -1561,7 +1563,7 @@ All values are defaults, and the operator may change those marked as `limits` in
 | `POST /api/v1/tokens/nonce` | 30 per hour per IP; at most 4 outstanding nonces per (account, device), oldest evicted |
 | `POST /api/v1/tokens/device` | 30 per hour per IP; 10 per hour per device, counting only calls whose signature verifies |
 | `device_log_get` | 60 per minute per device |
-| `push_register` | 30 per hour per device |
+| `push_register` | 30 per hour per device; at most 10 devices per account with a registration (`too_many_push_registrations`) |
 | `push_wake` | 30 per hour per account (`rate_limited`); each target device is woken at most once per 60 s (skipped silently) |
 | `team_create` | 10 per hour per account |
 | `team_invite_create` | 30 per hour per account |
@@ -1597,8 +1599,9 @@ HTTP errors use the status code shown and this body:
 | `unsupported_version` | HTTP 404 on an unknown `/api/vN` | Re-fetch discovery. |
 | `not_found` | HTTP 404 | An unknown path under a supported `/api/v1`. |
 | `feature_disabled` | HTTP 404, Channels, Channels join | The endpoint, event or topic (`team:`, 7.3) belongs to a feature that is off in discovery (3.2). |
-| `unauthorized` | Channels | The device may not perform this action, for example `device_log_get` for a log it may not read (6.6), a team the caller is not in, or an owner-only team action (12.2). |
+| `unauthorized` | Channels | The device may not perform this action, for example `device_log_get` for a log it may not read (6.6), a team the caller is not in, an owner-only team action (12.2), or a push token held by another account's active device (13.1). |
 | `too_many_tickets` | Channels | 6.4 |
+| `too_many_push_registrations` | Channels: `push_register` | 13.1, 15 |
 | `invalid_request` | HTTP 400, Channels | Malformed JSON, a bad base64url value, or a wrong length. |
 | `invalid_invite`, `invite_expired` | HTTP 400 / 410 | 5.2 |
 | `invalid_invite`, `invite_expired` | Channels: `team_invite_redeem`; `invalid_invite` also for `team_invite_decline` | 12.2 |
@@ -1865,3 +1868,4 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | Link version 2 (`v`, `a`, `t` in the fragment): the link's fingerprint is bound to the inviter account before the redeem and persisted; a failed or unresolved link redeem quarantines the teams that appeared; pins record `verified_by`; the client checks invite expiry itself; §19 gains the link; the limit of the `head` shortcut is stated (D71) | 12.2, 12.3, 19 | review of #1227 |
 | Version 2 is the only link format, a link without `v=2`, `a` or `t` is malformed; a bound fingerprint is never replaced; on a failed redeem only `t` and the teams that appeared are quarantined, and only `a`, when its log contradicts `fp`, is refused: nothing the relay alone named is (D72) | 12.3, 19 | review of #1227 |
 | Push wake: `push_register` rules (own device only, re-checked active under the account share lock, one device per token, deleted on revoke and recovery, platforms in discovery); host wake `push_wake` to the sender's own account only, never another account, team or grantee, and no target can be named; exact APNs and FCM payloads and headers; limits per device and per account; dead tokens dropped; the held-connect wake of the earlier draft is not built (13.3) | 3.1, 3.2, 7.4, 13, 15, 17.1, 18 | #1132. PROTOCOL did not say whom a host may wake, so wakes are limited to the own account |
+| Push wake, after review: a token held by another account's active device is refused (`unauthorized`), not moved; at most 10 devices per account hold a registration (`too_many_push_registrations`); registrations of one token and of one account are serialised | 13.1, 15, 16 | #1132 (review of #1269) |
