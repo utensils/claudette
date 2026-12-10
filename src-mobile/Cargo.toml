@@ -59,6 +59,21 @@ apple-native-keyring-store = { version = "1", features = ["protected"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSString", "NSURL", "NSValue"] }
 
+# The Android Keystore for the same secrets the iOS Keychain holds: the
+# keyring-core store crate for Android, from the same family as the stores
+# above (D35 on #1111). It encrypts each value with a key the Keystore
+# generates and never exports, and finds the app's `Context` through the
+# `ndk-context` Tauri already initializes.
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "2"
+# To hand the platform certificate verifier (which `claudette::relay` uses
+# for relay HTTPS and the control socket) Android's JVM and `Context`; see
+# `src/android.rs`. All three are already in the tree, at these versions,
+# through `claudette` and Tauri.
+rustls-platform-verifier = "0.6"
+jni = "0.21"
+ndk-context = "0.1"
+
 [dev-dependencies]
 claudette = { path = "..", features = ["relay-test-support"] }
 tempfile = "3"

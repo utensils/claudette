@@ -1,0 +1,372 @@
+name: Android
+
+# Builds the Android app (src-mobile) from any branch, tag or commit: a debug
+# APK, or a signed release APK and AAB. Manual only: Actions > Android > Run
+# workflow. The docs are site/src/content/docs/features/mobile-app.mdx
+# ("Building the Android app") and src-mobile/README.md. The iOS counterpart
+# is testflight.yml; the two share the build scripts' common layer
+# (scripts/_mobile-common.sh), the version, and this file's shape.
+#
+# Every build step runs a script, make target or action from the checked-out
+# ref, not from this file's branch, so this file can live on main while it
+# builds another branch. The ref must have the Android tooling; each job
+# checks for it.
+#
+# Modes (the `mode` input):
+# - debug: a debug APK for phones (arm64) and emulators (arm64 and x86_64),
+#   signed by Gradle with a throwaway debug key, smoke-tested on an emulator
+#   and attached to the run. Runs in the `debug` job, which has no
+#   environment and no secrets, so it needs no approval and never runs a
+#   ref's scripts with the signing secrets.
+# - release: a release APK (installs directly on a phone) and AAB (for Google
+#   Play), signed with the release keystore, verified, smoke-tested on an
+#   emulator and attached to the run. Runs in the `release` job, in the protected `android-release`
+#   environment: the run waits for a required reviewer's approval, and only
+#   then can the job read the secrets. Nothing is uploaded to Google Play.
+#
+# Environment secrets (names only; values never reach a run: string, the log
+# or an artifact):
+#   ANDROID_KEYSTORE_BASE64    the release keystore file, base64-encoded
+#   ANDROID_KEYSTORE_PASSWORD  the keystore's password
+#   ANDROID_KEY_ALIAS          the alias of the key to sign with
+#   ANDROID_KEY_PASSWORD       that key's password (for a PKCS12 keystore,
+#                              the same as the keystore's)
+#
+# Action versions are pinned by commit SHA because this workflow handles
+# signing credentials.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit SHA to build
+        type: string
+        required: true
+        default: feat/mobile
+      mode:
+        description: debug (no secrets, no approval) / release (signed APK and AAB, attached to the run)
+        type: choice
+        options:
+          - debug
+          - release
+        default: debug
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  # versionCode: a plain integer that grows with every run. A re-run keeps
+  # its run's number, which rebuilds the same version.
+  ANDROID_BUILD_NUMBER: ${{ github.run_number }}
+
+jobs:
+  # Pins the ref to one commit before anything else runs, so a reviewer
+  # approving the release job approves that commit, whatever the branch does
+  # afterwards. No checkout, no secrets, outside the environment.
+  resolve:
+    name: Resolve the ref
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - id: resolve
+        name: Resolve the ref to a commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)" || {
+            echo "::error title=Unknown ref::$REF is not a branch, tag or commit of $GITHUB_REPOSITORY."
+            exit 1
+          }
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve $REF to a commit"; exit 1; }
+          echo "Building $REF at $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # shellcheck disable=SC2016 # the backticks are Markdown
+          {
+            echo "### Commit to build ($MODE)"
+            echo
+            printf -- '- Ref: `%s`\n- Commit: `%s`\n' "$REF" "$sha"
+            if [ "$MODE" != debug ]; then
+              echo
+              echo "Approve the release job only if this is the commit you mean to sign."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  debug:
+    name: Debug build
+    needs: resolve
+    if: inputs.mode == 'debug'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # One APK for phones and Apple silicon emulators (arm64) and for the
+      # emulator on this runner (x86_64).
+      ANDROID_TARGETS: aarch64 x86_64
+    steps:
+      - name: Check out the ref to build
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+
+      - name: Check the ref has the Android tooling
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          if ! grep -qE '^  check-log\)' scripts/android.sh 2>/dev/null || [ ! -f .github/actions/mobile-toolchain/action.yml ]; then
+            echo "::error title=Ref too old::$REF has no Android build tooling (scripts/android.sh, .github/actions/mobile-toolchain). Build a later ref."
+            exit 1
+          fi
+          echo "Building $REF at $(git rev-parse HEAD)"
+
+      # Only this job uses the cache; the release job neither restores nor
+      # saves one.
+      - name: Install the toolchain
+        uses: ./.github/actions/mobile-toolchain
+        with:
+          rust-targets: aarch64-linux-android,x86_64-linux-android
+          rust-cache-key: android-debug
+          android: "true"
+
+      - name: Set up the Android build
+        run: make RUN= android-setup 2>&1 | tee -a "$RUNNER_TEMP/android-build.log"
+
+      - name: Build the debug APK
+        run: |
+          {
+            make RUN= android-build
+            apk=src-mobile/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+            scripts/android.sh verify "$apk"
+            cp "$apk" "$RUNNER_TEMP/Claudette-debug.apk"
+          } 2>&1 | tee -a "$RUNNER_TEMP/android-build.log"
+
+      # Hardware acceleration for the emulator (from the emulator runner's
+      # README): the runner has KVM, but not for the runner's user.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Installs and launches the APK, then fails unless the app's screen
+      # shows, its QR scanner opens and nothing crashes (scripts/android.sh
+      # smoke).
+      - name: Smoke test on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: make RUN= android-smoke
+
+      - name: Attach the debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claudette-android-${{ github.run_number }}-debug
+          path: ${{ runner.temp }}/Claudette-debug.apk
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Summary
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          # shellcheck disable=SC2016 # the backticks are Markdown
+          {
+            echo "### Android debug build"
+            echo
+            printf -- '- Ref: `%s` at `%s`\n' "$REF" "$(git rev-parse --short HEAD)"
+            grep -E '^android: (versionName|versionCode|ABIs) = ' "$RUNNER_TEMP/android-build.log" \
+              | awk '!seen[$0]++' | sed -E 's/^android: (.*) = (.*)$/- \1: `\2`/' || true
+            echo "- Signed with a throwaway debug key and smoke-tested on an emulator; the APK is attached to this run for 3 days."
+            echo "- Install it with \`adb install -r Claudette-debug.apk\`. It cannot update, or be updated by, a release build: Android refuses a different signing key, so uninstall first."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # No secrets exist in this job, so the log needs no check.
+      - name: Attach the build log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claudette-android-${{ github.run_number }}-build-log
+          path: ${{ runner.temp }}/android-build.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+  release:
+    name: Release (signed)
+    needs: resolve
+    if: inputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    # Required reviewers approve each run before the job starts; the four
+    # secrets exist only in this environment.
+    environment: android-release
+    # One signed build at a time, never cancelled: run numbers are version
+    # codes, and a later run's build must not finish before an earlier one.
+    concurrency:
+      group: android-release
+      cancel-in-progress: false
+    steps:
+      # Before any checkout, so no code from the ref has run yet. Prints
+      # secret names only, never values. The format checks catch a value
+      # pasted with a trailing newline or a keystore that is not base64.
+      - name: Check the signing secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          failed=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error title=Missing secret::$name is not set in the android-release environment (Settings > Environments > android-release)."
+              failed=1
+            fi
+          done
+          [ "$failed" -eq 0 ] || exit 1
+          bad() { echo "::error title=Malformed secret::$1 $2 (value not shown)."; failed=1; }
+          for name in ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            [[ "${!name}" != *$'\n'* && "${!name}" != *$'\r'* ]] || bad "$name" "contains a line break; paste it without a trailing newline"
+          done
+          # 512 bytes is far below any real keystore; an empty or truncated
+          # paste decodes to less.
+          size="$(printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode 2>/dev/null | wc -c)" || size=0
+          [ "${size:-0}" -ge 512 ] || bad ANDROID_KEYSTORE_BASE64 "is not a base64-encoded keystore file"
+          exit "$failed"
+
+      - name: Check out the ref to build
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+
+      - name: Check the ref has the Android tooling
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          if ! grep -qE '^  check-log\)' scripts/android.sh 2>/dev/null || [ ! -f .github/actions/mobile-toolchain/action.yml ]; then
+            echo "::error title=Ref too old::$REF has no Android build tooling (scripts/android.sh, .github/actions/mobile-toolchain). Build a later ref."
+            exit 1
+          fi
+          echo "Building $REF at $(git rev-parse HEAD)"
+
+      # No Rust cache here: a cache saved by a build of any ref could
+      # otherwise feed a signed build.
+      - name: Install the toolchain
+        uses: ./.github/actions/mobile-toolchain
+        with:
+          rust-targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          android: "true"
+
+      - name: Set up the Android build
+        run: make RUN= android-setup 2>&1 | tee -a "$RUNNER_TEMP/android-build.log"
+
+      # Removed by the last step, whatever happens before it.
+      - name: Write the keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/android-signing"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-signing/release.keystore"
+
+      # `android-release` builds the app unsigned (the build never sees the
+      # passwords), signs the APK with apksigner and the AAB with jarsigner,
+      # and verifies both: version, version code, application ID, SDK
+      # levels, permissions, backups off, not debuggable, signed by this
+      # keystore's certificate, ABIs, and 16 KB page alignment.
+      - name: Build, sign and check the APK and AAB
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/android-signing/release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: make RUN= android-release 2>&1 | tee -a "$RUNNER_TEMP/android-build.log"
+
+      # The signed APK itself, launched before anyone is handed it: R8 has
+      # shrunk a release build, and a release once crashed in the QR scanner
+      # where the debug build did not. No secret is in this step's
+      # environment. See the debug job for KVM.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Smoke test the signed APK on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: make RUN= android-smoke ARGS=release
+
+      # A signed APK and AAB hold the signing certificate, which is public,
+      # and no secret, so they are attached: the APK is what testers
+      # install, the AAB is what Google Play takes.
+      - name: Attach the signed APK and AAB
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claudette-android-${{ github.run_number }}-release
+          path: |
+            src-mobile/gen/android/release/*.apk
+            src-mobile/gen/android/release/*.aab
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Summary
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          # shellcheck disable=SC2016 # the backticks are Markdown
+          {
+            echo "### Android release build"
+            echo
+            printf -- '- Ref: `%s` at `%s`\n' "$REF" "$(git rev-parse --short HEAD)"
+            grep -E '^android: (versionName|versionCode|ABIs|signing certificate SHA-256) = ' "$RUNNER_TEMP/android-build.log" \
+              | awk '!seen[$0]++' | sed -E 's/^android: (.*) = (.*)$/- \1: `\2`/' || true
+            echo "- Signed and verified; the APK and AAB are attached to this run for 30 days. Nothing was uploaded to Google Play."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The build is never given the passwords, so the log should not hold
+      # one. GitHub masks secrets on screen but not in an uploaded file, so
+      # check before attaching; if a password is found the log is not
+      # attached.
+      - id: checklog
+        name: Check the build log
+        if: always()
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ ! -f "$RUNNER_TEMP/android-build.log" ] || [ ! -f scripts/android.sh ]; then
+            echo "No build log was written."
+            exit 0
+          fi
+          scripts/android.sh check-log "$RUNNER_TEMP/android-build.log"
+
+      - name: Attach the build log
+        if: always() && steps.checklog.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claudette-android-${{ github.run_number }}-build-log
+          path: ${{ runner.temp }}/android-build.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Remove the keystore
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/android-signing"

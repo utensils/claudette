@@ -195,6 +195,65 @@ jobs:
       - name: Test (claudette-mobile)
         run: cargo test -p claudette-mobile --locked
 
+  # The Android app (src-mobile): a signed release APK for the runner's ABI,
+  # checked against tracked config and then launched on an emulator, where
+  # its QR scanner is opened. A release build because that is what ships:
+  # R8 removes code a debug build still has, and a release once crashed in
+  # the scanner for that reason. Every step is the make target a developer
+  # runs (src-mobile/README.md, "Build for Android"); the toolchain comes
+  # from mise.toml and scripts/android.sh's pins. Builds for testers are
+  # android.yml, started by hand.
+  mobile-android:
+    name: Mobile (Android)
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/mobile-toolchain
+        with:
+          rust-targets: x86_64-linux-android
+          rust-cache-key: android
+          android: "true"
+      - name: Set up the Android build
+        run: make RUN= android-setup
+      # `android-release` builds unsigned, signs, and checks the result
+      # (scripts/android.sh verify). The keystore is made here, protects
+      # nothing, and goes away with the runner.
+      - name: Build, sign and check a release APK (throwaway key)
+        env:
+          ANDROID_TARGETS: x86_64
+          ANDROID_BUILD_NUMBER: ${{ github.run_number }}
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/throwaway.p12
+          ANDROID_KEYSTORE_PASSWORD: throwaway-ci-password
+          ANDROID_KEY_ALIAS: throwaway
+          ANDROID_KEY_PASSWORD: throwaway-ci-password
+        run: |
+          keytool -genkeypair -keystore "$ANDROID_KEYSTORE_PATH" -storetype PKCS12 -alias "$ANDROID_KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 2 -storepass "$ANDROID_KEYSTORE_PASSWORD" -keypass "$ANDROID_KEY_PASSWORD" \
+            -dname "CN=Claudette CI throwaway"
+          make RUN= android-release
+      # Hardware acceleration for the emulator (from the emulator runner's
+      # README): the runner has KVM, but not for the runner's user.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      # Installs and launches the APK, then fails unless the app's screen
+      # shows, its QR scanner opens and nothing crashes (scripts/android.sh
+      # smoke).
+      - name: Smoke test on an emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: make RUN= android-smoke ARGS=release
+
   test:
     name: Test
     needs: changes
