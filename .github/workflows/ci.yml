@@ -223,6 +223,8 @@ jobs:
       - run: bunx tsc --noEmit
       - run: bun run lint:css
       - run: bun run build
+      # The documents' block kit (dist-kit/blocks.js) and its checks.
+      - run: bun run build:kit
       - run: bun run test
 
   frontend-smoke:

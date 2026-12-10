@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Block kit probe</title>
+
+<style>
+  /* No theme.css pasted: the kit's own defaults must theme the blocks. */
+  body { margin: 24px; font-family: -apple-system, sans-serif; background: Canvas; color: CanvasText; }
+  /* Hostile page CSS: none of it may reach inside a block. */
+  div, span, td, th, figure, button { border: 3px dashed; color: GrayText !important; font-family: serif !important; }
+  .block, figure { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Block kit probe</h1>
+<p>Every <code>cd-*</code> tag, inline data. The last one is invalid on purpose.</p>
+
+<cd-callout kind="ask" by="Friday">Approve the rollout plan.</cd-callout>
+<cd-callout data='{"kind":"risk","text":"The migration locks the table for about a minute."}'></cd-callout>
+
+<cd-choice src="#choice"></cd-choice>
+<script type="application/json" id="choice">
+{"caption":"Which queue?","criteria":["Cost","Ops load","Ordering"],
+ "options":[{"id":"A","name":"SQS","cells":["Low","None","Per group"],"recommended":true},
+            {"id":"B","name":"Kafka","cells":["High","Cluster","Per partition"]}]}
+</script>
+
+<cd-decision data='{"decided":"Ship behind a flag on Friday","because":"QA signed off and the flag limits blast radius","rejected":["Ship Monday","Ship without a flag"],"revisit_if":"error rate passes 1%"}'></cd-decision>
+
+<cd-plan data='{"caption":"Rollout","unit":"day","steps":[{"name":"Build","start":0,"days":2},{"name":"Beta","start":2,"days":2,"visible":true},{"name":"GA","start":4,"days":1}]}'></cd-plan>
+
+<cd-metrics data='{"tiles":[{"label":"p50","value":"118 ms","delta":"-6%","tone":"better","series":[130,126,124,120,118]},{"label":"Errors","value":"0.4%","delta":"+0.1","tone":"worse"}],"source":"Grafana, api dashboard","as_of":"9 Dec"}'></cd-metrics>
+
+<cd-chart data='{"type":"bar","caption":"Deploys per week","title":"Deploys doubled after the pipeline change","x":["W1","W2","W3","W4"],"series":[{"name":"Deploys","values":[4,5,9,10]}],"highlight":{"x":"W3","label":"Pipeline change"},"source":"CI history"}'></cd-chart>
+
+<cd-table data='{"caption":"Slowest endpoints","columns":[{"key":"path","label":"Endpoint","mono":true},{"key":"p95","label":"p95","unit":"ms","align":"right","tone":"lower-is-better"}],"rows":[{"path":"/search","p95":840},{"path":"/export","p95":610},{"path":"/login","p95":95}],"sort":{"key":"p95","dir":"desc"},"source":{"label":"APM, last 7 days"}}'></cd-table>
+
+<cd-status data='{"caption":"Release checks","items":[{"name":"Unit tests","state":"done"},{"name":"E2E","state":"running"},{"name":"Security review","state":"needs-you"}]}'></cd-status>
+
+<cd-code data='{"path":"src/documents/csp.rs","commit":"abc1234","lines":[1,20]}'></cd-code>
+<cd-compare data='{"before":"shots/before.png","after":"shots/after.png","alt":["Old header","New header"]}'></cd-compare>
+<cd-annotate data='{"image":"shots/after.png","alt":"New header","pins":[{"x":20,"y":30,"text":"Logo moved"}]}'></cd-annotate>
+
+<h2>Invalid</h2>
+<cd-choice data='{"caption":"Bad","criteria":["Cost"],"options":[{"id":"A","name":"Only one","cells":["x"]}]}'></cd-choice>
+
+<script>
+  // Results for probe.py: what each element drew, and which kit-adjacent
+  // script loads the policy refused.
+  (function () {
+    var loads = {};
+    var violations = [];
+    document.addEventListener("securitypolicyviolation", function (e) {
+      violations.push(e.effectiveDirective + " " + e.blockedURI);
+    });
+    function tryScript(name, src, module) {
+      var s = document.createElement("script");
+      if (module) s.type = "module";
+      s.src = src;
+      s.onload = function () { loads[name] = "loaded"; };
+      s.onerror = function () { loads[name] = "refused"; };
+      document.head.appendChild(s);
+    }
+    tryScript("other_kit_path", "claudette-doc://kit/other.js");
+    tryScript("a_document_as_script", location.href);
+    tryScript("kit_as_module", "claudette-doc://kit/blocks.js", true);
+    setTimeout(function () {
+      var tags = Array.prototype.map.call(document.querySelectorAll("*"), function (e) { return e.localName; })
+        .filter(function (n) { return n.indexOf("cd-") === 0; });
+      var drawn = Array.prototype.map.call(document.querySelectorAll(tags.join(",")), function (e) {
+        var r = e.shadowRoot;
+        return {
+          tag: e.localName,
+          shadow: !!r,
+          state: r && r.querySelector("[data-rich-block-state]") ? r.querySelector("[data-rich-block-state]").getAttribute("data-rich-block-state") : "drawn",
+          alert: r && r.querySelector("[role=alert]") ? r.querySelector("[role=alert]").textContent : null,
+          defined: !!customElements.get(e.localName)
+        };
+      });
+      parent.postMessage({ probe: "results", results: { drawn: drawn, loads: loads, violations: violations, origin: String(self.origin) } }, "*");
+    }, 1500);
+  })();
+</script>
+<script src="claudette-doc://kit/blocks.js"></script>
+</body>
+</html>

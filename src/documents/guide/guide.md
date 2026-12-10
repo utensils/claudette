@@ -31,6 +31,7 @@ Don't: write raw colours or `<style>` rules that colour with anything but theme 
 {{ALLOWLIST}}
 
   Google Fonts is also allowed (`fonts.googleapis.com` for CSS, `fonts.gstatic.com` for font files). Images may also be `data:` URIs or inline SVG.
+- Rich blocks: load the kit with a classic `<script src="claudette-doc://kit/blocks.js"></script>`, never `type="module"` (a module kit does not load), then write `<cd-callout>`, `<cd-chart>` and the other block tags.
 - No network calls. `fetch`, XHR, WebSockets and form posts are blocked, so put data in the page, as a JSON literal in a script if it is large.
 - The page runs in a sandboxed frame with no cookies or storage. Do not rely on `localStorage`, `alert()` or top-level navigation. Links open in a new tab.
 - Keep it lean: under 1 MB is ideal.
@@ -51,7 +52,8 @@ Every save returns a `warnings` list (possibly empty). A warning means something
 - a resource the document loads (script, stylesheet, font, image) from an `http://` URL (only `https://` loads);
 - a resource loaded from a relative URL (documents are self-contained);
 - a `data:` or `blob:` URL used for a script or stylesheet;
-- an absolute-URL `import` inside an inline module script.
+- an absolute-URL `import` inside an inline module script;
+- the block kit loaded as a module (`type="module"` or `import`).
 
 The document is saved anyway; the warning tells you what the reader will miss. Ordinary `<a href>` links are not loaded resources, so they raise no warning. Give them `target="_blank"`. The app asks the reader to confirm the destination before opening any link, so make link text honest about where it goes.
 

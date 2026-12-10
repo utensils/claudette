@@ -173,6 +173,28 @@ Opening a document from the library, **Versions** on a card, or **History** in t
 
 Both write the stored version with a Content-Security-Policy tag added, so a copy opened outside Claudette can still only load from the hosts on your allowlist. The stored document is not changed. **Open in browser** writes a temporary file in Claudette's data folder, which Claudette clears the next time it starts.
 
+A document that uses rich blocks gets Claudette's block kit copied into the file in place of its `<script src>`, so the blocks still draw outside the app.
+
+## Rich blocks in a document
+
+A document can draw the same rich blocks as the chat, as custom elements: `cd-callout`, `cd-choice`, `cd-decision`, `cd-plan`, `cd-compare`, `cd-annotate`, `cd-code`, `cd-metrics`, `cd-chart`, `cd-table` and `cd-status`. The page loads Claudette's block kit from the app, never from a CDN:
+
+```html
+<script src="claudette-doc://kit/blocks.js"></script>
+
+<cd-callout kind="ask" by="Friday">Approve the rollout plan.</cd-callout>
+<cd-metrics data='{"tiles":[{"label":"p50","value":"118 ms"}],"source":"Grafana"}'></cd-metrics>
+<cd-chart src="#deploys"></cd-chart>
+<script type="application/json" id="deploys">{"type":"bar","x":["W1","W2"],"series":[{"name":"Deploys","values":[4,9]}]}</script>
+```
+
+- Load the kit with a plain `<script src>` as above. A `<script type="module">` kit does not load.
+- A block takes its JSON from a `data` attribute, or from `src="#id"` naming a `<script type="application/json">` anywhere in the page. `cd-callout` also takes `kind`, an optional `by`, and its text.
+- The script tag can go before or after the blocks. A block whose JSON does not validate draws its error, naming the field, where it stands.
+- Blocks follow the document theme in light and dark even if the page never pasted the theme stylesheet. The page's own CSS cannot restyle them, and theirs does not leak onto the page.
+- Coral marks only the plan step users will see (and the recommended option's Choose button, once Choose works in documents). Everything else uses the document's own colours.
+- Choose buttons, **Open in editor** and copy are not shown in a document yet. Blocks that read workspace files (`cd-code`, `cd-compare`, `cd-annotate`, and `cd-table` with a file `source`) show "not available in this document" for now.
+
 ## Isolation
 
 A document is a web page written by an agent, so Claudette treats it as untrusted.
@@ -192,7 +214,8 @@ When a version is saved, Claudette scans it and returns a list of warnings to th
 - a script, stylesheet, font or image loaded over `http://`, which never loads;
 - a resource loaded from a relative address;
 - a `data:` or `blob:` address used for a script or stylesheet;
-- an absolute-address `import` inside an inline module script.
+- an absolute-address `import` inside an inline module script;
+- Claudette's block kit loaded as a module (`type="module"` or `import`), which never loads.
 
 A blocked-host warning means the document tried to load from a host that is not on the list, so that part of the page will be missing or unstyled. The card names the host. Choose **Allow host** to add it to the allowlist for every document (a dialog confirms first), then reopen the document. The agent also sees the warning and normally fixes the page.
 

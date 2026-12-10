@@ -1,4 +1,5 @@
 pub mod blob;
+pub mod block_resources;
 pub mod blocks;
 pub mod checks;
 pub mod csp;

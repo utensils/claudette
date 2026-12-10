@@ -85,8 +85,9 @@ export function CodeBlock({ spec, fallback }: { spec: CodeSpec; fallback: ReactN
       footer={
         <>
           <span>{t("rich_block_code_pinned", { sha })}</span>
-          <span aria-hidden="true">·</span>
-          {!data.exists_at_head ? (
+          {/* No HEAD to compare with (a document, D11): claim nothing. */}
+          {data.head_commit !== "" && <span aria-hidden="true">·</span>}
+          {data.head_commit === "" ? null : !data.exists_at_head ? (
             <span>{t("rich_block_code_gone_at_head")}</span>
           ) : data.changed_at_head ? (
             <>

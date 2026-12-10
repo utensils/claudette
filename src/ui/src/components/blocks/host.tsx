@@ -44,6 +44,8 @@ export interface ExcerptDiffLine {
 export interface CodeExcerpt {
   /** Full sha the lines were read at. */
   commit: string;
+  /** Empty when there is no HEAD to compare with (a document): the block
+   *  then says nothing about HEAD. */
   head_commit: string;
   lines: ExcerptLine[];
   total_lines: number;

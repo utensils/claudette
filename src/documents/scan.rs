@@ -56,10 +56,59 @@ pub fn scan(html: &str, allowlist: &[String]) -> ScanResult {
             warnings.push(w);
         }
     }
+    if loads_kit_as_module(html) {
+        warnings.push(DocumentWarning {
+            code: WarningCode::BlockedScriptHost,
+            message: format!(
+                "The block kit will not load as a module: use a classic \
+                 <script src=\"{KIT_BLOCKS_URL}\"></script>, without type=\"module\" or import."
+            ),
+            host: None,
+        });
+    }
     ScanResult {
         hosts: hosts.into_iter().collect(),
         warnings,
     }
+}
+
+/// Whether module source `js` imports the kit (`import "…"`, `from "…"`,
+/// `import("…")`). [`script_imports`] keeps only http(s) URLs, so the
+/// `claudette-doc:` shape is looked for here.
+fn imports_kit(js: &str) -> bool {
+    let b = js.as_bytes();
+    [KIT_BLOCKS_URL, KIT_BLOCKS_URL_WINDOWS].iter().any(|url| {
+        ['"', '\'', '`'].iter().any(|q| {
+            js.match_indices(&format!("{q}{url}{q}"))
+                .any(|(at, _)| follows_import(b, at))
+        })
+    })
+}
+
+/// Whether `html` loads the block kit as a module: `<script type="module"
+/// src=kit>` or an `import` of it in an inline module. Neither loads: the
+/// document's opaque origin fails the module CORS check on the kit, so only
+/// the classic form works (and only it is inlined on export).
+fn loads_kit_as_module(html: &str) -> bool {
+    let is_kit = |u: &str| {
+        let lower = u.trim().to_ascii_lowercase();
+        lower == KIT_BLOCKS_URL || lower == KIT_BLOCKS_URL_WINDOWS
+    };
+    let mut found = false;
+    let mut module = false;
+    tokenize(html, |token| match token {
+        Token::Start(tag) if tag.name == "script" => {
+            module = tag
+                .attr("type")
+                .is_some_and(|t| t.trim().eq_ignore_ascii_case("module"));
+            found |= module && tag.attr("src").is_some_and(is_kit);
+        }
+        Token::Raw { name, text } if name == "script" => {
+            found |= module && imports_kit(text);
+        }
+        _ => {}
+    });
+    found
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -722,9 +771,8 @@ mod tests {
     #[test]
     fn the_block_kit_is_never_a_blocked_host() {
         let html = format!(
-            r#"<script type="module" src="{KIT_BLOCKS_URL}"></script>
-               <script type="module" src="{KIT_BLOCKS_URL_WINDOWS}"></script>
-               <script type="module">import "{KIT_BLOCKS_URL_WINDOWS}";</script>"#
+            r#"<script src="{KIT_BLOCKS_URL}"></script>
+               <script src="{KIT_BLOCKS_URL_WINDOWS}"></script>"#
         );
         let r = scan(&html, &allow());
         assert!(r.warnings.is_empty(), "{:?}", r.warnings);
@@ -737,6 +785,39 @@ mod tests {
                 Some("claudette-doc.localhost".into())
             )]
         );
+    }
+
+    #[test]
+    fn the_block_kit_as_a_module_warns_once_with_the_classic_form() {
+        for html in [
+            format!(r#"<script type="module" src="{KIT_BLOCKS_URL}"></script>"#),
+            format!(r#"<script type=" MODULE " src="{KIT_BLOCKS_URL_WINDOWS}"></script>"#),
+            format!(r#"<script type="module">import "{KIT_BLOCKS_URL}";</script>"#),
+            format!(
+                r#"<script type="module" src="{KIT_BLOCKS_URL}"></script>
+                   <script type="module">import "{KIT_BLOCKS_URL_WINDOWS}";</script>"#
+            ),
+        ] {
+            let r = scan(&html, &allow());
+            assert_eq!(r.warnings.len(), 1, "{html}: {:?}", r.warnings);
+            let w = &r.warnings[0];
+            assert_eq!(
+                (w.code, w.host.as_deref()),
+                (WarningCode::BlockedScriptHost, None)
+            );
+            assert!(
+                w.message
+                    .contains(r#"use a classic <script src="claudette-doc://kit/blocks.js">"#),
+                "{}",
+                w.message
+            );
+            assert!(r.hosts.is_empty());
+        }
+        // A classic kit script and a module that does not import the kit are fine.
+        assert!(codes(&format!(
+            r#"<script src="{KIT_BLOCKS_URL}"></script><script type="module">const k = "{KIT_BLOCKS_URL}";</script>"#
+        ))
+        .is_empty());
     }
 
     #[test]

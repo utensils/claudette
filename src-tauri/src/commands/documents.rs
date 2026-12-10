@@ -271,7 +271,10 @@ pub async fn documents_export_html(
     path: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let exported = with_store(&state, move |s| s.export_html(&id, number)).await?;
+    let exported = with_store(&state, move |s| {
+        s.export_html_with_kit(&id, number, crate::doc_kit::kit_js().as_deref())
+    })
+    .await?;
     tokio::fs::write(&path, exported.html)
         .await
         .map_err(|e| format!("Could not write {path}: {e}"))
@@ -286,7 +289,12 @@ pub async fn documents_open_in_browser(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let path = with_store(&state, move |s| {
-        s.write_temp_export(&id, number, &export_dir())
+        s.write_temp_export_with_kit(
+            &id,
+            number,
+            &export_dir(),
+            crate::doc_kit::kit_js().as_deref(),
+        )
     })
     .await?;
     super::shell::opener::open(&path.to_string_lossy())
