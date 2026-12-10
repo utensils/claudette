@@ -3,6 +3,7 @@ import { useAppStore } from "../../../stores/useAppStore";
 import type { RelayContact, RelayStatus, RelayVerifiedBy } from "../../../types/relay";
 import type { RelayReceivedDocument } from "../../../types/relayDocuments";
 import { FingerprintCompare } from "../../people/FingerprintCompare";
+import { KeyChangeWarning } from "../../people/KeyChangeWarning";
 import { verifiedByHintKey, verifiedByKey } from "../../people/peopleModel";
 import styles from "./Sharing.module.css";
 
@@ -71,8 +72,12 @@ export function SenderTrustNotice({ doc }: { doc: RelayReceivedDocument }) {
   const trust = senderTrust(doc, status);
   if (trust.kind === "identity_changed") {
     return (
-      <div className={styles.warning} role="alert" data-testid="received-identity-changed">
-        {t("received.identity_changed")}
+      <div className={styles.section} data-testid="received-identity-changed">
+        <div className={styles.warning} role="alert">
+          {t("received.identity_changed")}
+        </div>
+        {/* The same re-verification People offers. */}
+        {trust.contact && <KeyChangeWarning contact={trust.contact} />}
       </div>
     );
   }

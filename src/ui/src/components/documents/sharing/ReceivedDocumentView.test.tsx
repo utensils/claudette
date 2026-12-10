@@ -26,7 +26,11 @@ vi.mock("../../../services/tauri/documents", () => ({
   getDocumentFacets: documents.guard,
   getDocumentsAvailability: documents.guard,
 }));
-vi.mock("../../../services/tauri", () => ({ relayCompareFingerprint: vi.fn(), openUrl: vi.fn() }));
+vi.mock("../../../services/tauri", () => ({
+  relayCompareFingerprint: vi.fn(),
+  relayReverifyContact: vi.fn(),
+  openUrl: vi.fn(),
+}));
 vi.mock("react-i18next", () => ({
   initReactI18next: { type: "3rdParty", init: () => undefined },
   useTranslation: () => ({
@@ -129,6 +133,7 @@ describe("ReceivedDocumentView", () => {
       }),
     );
     expect(c.querySelector('[data-testid="received-identity-changed"]')).not.toBeNull();
+    expect(c.querySelector('[data-testid="people-key-change"]')).not.toBeNull();
     expect(c.querySelector('[data-testid="received-unverified"]')).not.toBeNull();
   });
 

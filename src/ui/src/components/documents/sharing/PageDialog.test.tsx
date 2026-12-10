@@ -203,6 +203,29 @@ describe("PageDialog", () => {
     expect(services.relayUpdatePage).toHaveBeenLastCalledWith("p1", 3, LINK, false, 7 * 86_400);
   });
 
+  it("copying a listed address does not count as copying the private link shown", async () => {
+    services.relayListPages.mockResolvedValue({
+      available: true,
+      synced: true,
+      pages: [page({ id: "pub", mode: "public", url: "https://pages.example.invalid/p/FAKE" })],
+    });
+    const onClose = await open();
+    services.relayCreatePage.mockResolvedValue({ page: page({ id: "p2" }), link: LINK });
+    await click(create());
+    await settle();
+    await click(buttonByText("pages.copy_address"));
+    await settle();
+    expect(clipboard.writeText).toHaveBeenCalledWith("https://pages.example.invalid/p/FAKE");
+    // Update is held while the private link is uncopied, so it cannot be replaced.
+    const update = buttonByText(`pages.update:${JSON.stringify({ version: 3 })}`);
+    expect(update.disabled).toBe(true);
+    await click(buttonByText("pages.done"));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="page-close-warning"]')?.textContent).toContain(
+      "pages.close_uncopied",
+    );
+  });
+
   it("maps errors to fixed strings, never the core's text", async () => {
     services.relayCreatePage.mockRejectedValue({
       code: "publish_unconfirmed",

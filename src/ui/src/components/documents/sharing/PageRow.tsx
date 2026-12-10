@@ -29,7 +29,8 @@ export function PageRow({
   page: RelayOutgoingPage;
   version: number;
   busy: boolean;
-  onCopy: (url: string) => void;
+  /** Copies a public page's address; resolves to whether it worked. */
+  onCopy: (url: string) => Promise<boolean>;
   onUpdate: (page: RelayOutgoingPage, pasted: string | null, publicConfirmed: boolean) => void;
   onRemove: (id: string) => void;
 }) {
@@ -38,6 +39,7 @@ export function PageRow({
   const [pasted, setPasted] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [copied, setCopied] = useState<boolean | null>(null);
   const expiry = expiryLabel(page.expires_at, Date.now(), i18n.language);
   const updatable = canUpdatePage(page, version);
 
@@ -62,6 +64,7 @@ export function PageRow({
             ? t("pages.expired", { date: expiry.date })
             : t("pages.expires", { date: expiry.date })}
         </span>
+        {copied === false && <span className={styles.error}>{t("pages.copy_failed")}</span>}
         {updating && (
           <div className={styles.section}>
             <span className={styles.sectionTitle}>{t("pages.update_title", { version })}</span>
@@ -139,8 +142,14 @@ export function PageRow({
       {!updating && !removing && (
         <>
           {page.mode === "public" && page.url && page.state === "live" && (
-            <Button size="sm" variant="ghost" onClick={() => page.url && onCopy(page.url)}>
-              {t("pages.copy_address")}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                if (page.url) void onCopy(page.url).then(setCopied);
+              }}
+            >
+              {copied === true ? t("pages.copied") : t("pages.copy_address")}
             </Button>
           )}
           {updatable && (

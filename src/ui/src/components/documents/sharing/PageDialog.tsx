@@ -77,12 +77,13 @@ export function PageDialog({
   const uploadingMode = useRef<RelayPageMode | null>(null);
   const listSeq = useRef(0);
 
-  useEffect(
-    () => () => {
+  // Set in the body too: StrictMode runs the cleanup once in development.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const loadList = useCallback(() => {
     const seq = ++listSeq.current;
@@ -187,6 +188,20 @@ export function PageDialog({
       setCopyFailed(true);
     }
   };
+
+  /** A listed public page's address: its own confirmation, never the
+   *  shown link's (which would let an uncopied private link close silently). */
+  const copyAddress = async (url: string): Promise<boolean> => {
+    try {
+      await writeText(url);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  // A private link not yet copied must not be replaced by another upload.
+  const linkUncopied = shown?.mode === "private_link" && !copied;
 
   const pages = list ? pagesOfDocument(list.pages, documentId) : [];
   const canCreate = offered && !uploading && (mode === "private_link" || confirmed);
@@ -373,8 +388,8 @@ export function PageDialog({
                     key={p.id}
                     page={p}
                     version={version}
-                    busy={uploading}
-                    onCopy={(url) => void copy(url)}
+                    busy={uploading || linkUncopied}
+                    onCopy={copyAddress}
                     onUpdate={update}
                     onRemove={(id) => void remove(id)}
                   />
