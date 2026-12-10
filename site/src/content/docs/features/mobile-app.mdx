@@ -75,6 +75,7 @@ When a relay offers push, a machine in your account can wake your phone when one
 - **Nothing is in the push.** It carries only a marker that says "wake up": no workspace, chat, machine, question or name. Apple or Google, who deliver it, learn only that the relay's app got a push. The phone finds out what is waiting by connecting, as at any other time.
 - **Only your own phones.** A machine can wake only the devices of its own relay account. Teammates and people you gave access to are never woken by it, so a wake never tells them that a workspace exists or that something happened in it.
 - **At most once a minute** per phone, and not while the phone is already connected.
+- **Up to 10 devices per relay account** can have wake-ups on. To add another, turn wake-ups off on one you no longer use, or remove it from the account.
 - **Off until you turn it on.** The app asks for notification permission only when you turn wake-ups on, never at launch. Turning the relay off on the phone, removing it, or revoking the phone from another device stops the wake-ups.
 
 **Not available yet.** The app's iOS and Android side that asks for permission and receives the wake is not built, so there is no switch for it in the app yet. The relay and the machines already support it. Real delivery through Apple's and Google's push services has not been tested.
