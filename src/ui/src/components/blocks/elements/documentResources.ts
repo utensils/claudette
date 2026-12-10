@@ -1,8 +1,8 @@
 /**
  * The per-version data file-backed blocks read in a document (rich blocks
- * D11): resolved at publish, stored with the version, injected by the doc
- * scheme. Filling and injecting it is issue #1220; this module fixes the shape and
- * how the kit finds it.
+ * D11): resolved at publish (`src/documents/resources.rs`), stored with the
+ * version, injected by the doc scheme. This module fixes the shape and how
+ * the kit finds it.
  *
  * The Rust side is `BlockResources` in `src/documents/block_resources.rs`;
  * both are pinned to `src/tests/fixtures/documents/block-resources.json`.

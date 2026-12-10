@@ -202,6 +202,16 @@ fn example_env_files_are_ignored() {
 }
 
 #[test]
+fn env_file_names_match_in_any_case() {
+    for name in [".env", ".Env", ".ENV", ".ENV.LOCAL", ".EnvRc"] {
+        assert!(is_env_file_name(name), "{name}");
+    }
+    for name in [".ENV.EXAMPLE", ".Env.Sample", "env", "x.env", ".git"] {
+        assert!(!is_env_file_name(name), "{name}");
+    }
+}
+
+#[test]
 fn sk_inside_identifiers_and_short_segments_is_not_a_key() {
     let none = EnvValues::empty();
     for text in [

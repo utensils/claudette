@@ -271,9 +271,14 @@ pub enum WarningCode {
     /// `img`, `cd-compare` or `cd-annotate` without alt text.
     MissingAlt,
     /// A `cd-decision` block's `supersedes` names a document the
-    /// document's `supersedes` metadata does not (#1221). Keep last: warnings
-    /// sort by code.
+    /// document's `supersedes` metadata does not (#1221). Warnings sort by
+    /// code, so new codes go after the existing ones.
     SupersedesMismatch,
+    /// A file-backed block (`cd-code`, `cd-compare`, `cd-annotate`, `cd-table`
+    /// with a path `source`) whose file could not be stored with the version
+    /// (#1220): no workspace, missing, refused, or over a size cap. The block
+    /// draws "not available in this document".
+    ResourceUnavailable,
 }
 
 /// Result of every content write (create, edit, replace, restore).

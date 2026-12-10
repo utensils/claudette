@@ -224,6 +224,7 @@
     "copied": "Copié",
     "bar_label": "Texte sélectionné",
     "too_many": "Un message peut contenir au plus 10 documents.",
+    "no_chat_for_choice": "Ouvrez une discussion dans cet espace de travail pour répondre au choix.",
     "untitled": "Document sans titre",
     "pills_label": "Documents de ce message",
     "pill_version": "v{{version}}",

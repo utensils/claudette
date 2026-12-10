@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Missed scheduled runs</title>
+<style>
+body { margin: 0; background: var(--cd-bg); color: var(--cd-text); font: 16px/1.6 var(--cd-font-sans); }
+main { max-width: var(--cd-page-width); margin: 0 auto; padding: var(--cd-space-8) var(--cd-space-4); display: flex; flex-direction: column; gap: var(--cd-space-4); }
+.eyebrow { color: var(--cd-muted); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+h1 { margin: 0; font-size: 24px; line-height: 32px; }
+.tiles { display: grid; gap: var(--cd-space-3); grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+</style>
+</head>
+<body>
+<main>
+<div class="eyebrow">Decision · Scheduler</div>
+<h1>Catch up once on wake; don't add a background helper yet.</h1>
+<cd-callout kind="ask" by="Friday">Accept option B before the 0.25 cut.</cd-callout>
+<div class="tiles">
+<cd-metrics src="#runs-sourced"></cd-metrics>
+<cd-metrics src="#runs-unsourced"></cd-metrics>
+</div>
+<script type="application/json" id="runs-sourced">{
+  "tiles": [
+    { "label": "Missed runs · 30 days", "value": "41" },
+    { "label": "Runs within 1 min of wake", "value": "0" }
+  ],
+  "source": "scheduler_runs"
+}</script>
+<script type="application/json" id="runs-unsourced">{
+  "tiles": [
+    { "label": "Workspaces with schedules", "value": "12" }
+  ]
+}</script>
+<cd-decision src="#missed-decision"></cd-decision>
+<script type="application/json" id="missed-decision">{
+  "decided": "Catch up once per schedule on wake, keyed by run id.",
+  "because": "Fixes the common case with a scheduler-only change; nothing new to sign or install.",
+  "rejected": ["A launchd helper (C)", "Skipping missed runs (A)"],
+  "revisit_if": "Someone needs runs to fire while the app is quit.",
+  "supersedes": "{{SCHEDULER_TIMING_ID}}"
+}</script>
+<script src="claudette-doc://kit/blocks.js"></script>
+</main>
+</body>
+</html>

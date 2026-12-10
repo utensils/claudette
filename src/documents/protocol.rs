@@ -33,6 +33,12 @@ pub trait DocumentHtmlSource: Send + Sync {
     /// no such document or version (or it cannot be read).
     fn html(&self, document_id: &str, version: u32) -> Option<String>;
 
+    /// The stored resources sidecar of that version (#1220), or `None` when
+    /// it has none. Served versions without one draw their file-backed
+    /// blocks as "not available in this document". No default: a source
+    /// that wraps another must forward it, or every resolved file vanishes.
+    fn resources(&self, document_id: &str, version: u32) -> Option<String>;
+
     /// The CDN hosts the response policy allows, read per request so a
     /// Settings change applies to the next load.
     fn cdn_allowlist(&self) -> Vec<String> {
@@ -135,20 +141,42 @@ fn bridge_config(doc: DocumentRef<'_>) -> String {
 /// `html` with the bridge script inserted before the last `</body>` (any
 /// case), or appended when there is none.
 pub fn inject_bridge(html: &str, doc: DocumentRef<'_>) -> String {
-    let script = format!(
+    inject_bridge_with_resources(html, doc, None)
+}
+
+/// [`inject_bridge`], with the version's block resources (the stored
+/// sidecar, #1220) placed just before the bridge as the element the kit
+/// reads ([`super::resources::resources_element`], escaped so file content
+/// cannot close it). Nothing is added for `None` or a sidecar that is not
+/// a JSON object.
+pub fn inject_bridge_with_resources(
+    html: &str,
+    doc: DocumentRef<'_>,
+    resources: Option<&str>,
+) -> String {
+    let mut script = resources
+        .and_then(super::resources::resources_element)
+        .unwrap_or_default();
+    script.push_str(&format!(
         "<script data-claudette-bridge>{}</script>",
         BRIDGE_JS.replace("__CLAUDETTE_BRIDGE_CONFIG__", &bridge_config(doc))
-    );
+    ));
+    insert_before_body_close(html, &script)
+}
+
+/// `html` with `snippet` inserted before the last `</body>` (any case), or
+/// appended when there is none.
+pub(crate) fn insert_before_body_close(html: &str, snippet: &str) -> String {
     let lower = html.to_ascii_lowercase();
     match lower.rfind("</body") {
         Some(at) => {
-            let mut out = String::with_capacity(html.len() + script.len());
+            let mut out = String::with_capacity(html.len() + snippet.len());
             out.push_str(&html[..at]);
-            out.push_str(&script);
+            out.push_str(snippet);
             out.push_str(&html[at..]);
             out
         }
-        None => format!("{html}{script}"),
+        None => format!("{html}{snippet}"),
     }
 }
 
@@ -351,7 +379,12 @@ fn serve(
     DocumentResponse {
         status: 200,
         headers,
-        body: inject_bridge(&html, doc).into_bytes(),
+        body: inject_bridge_with_resources(
+            &html,
+            doc,
+            source.resources(doc.document_id, doc.version).as_deref(),
+        )
+        .into_bytes(),
     }
 }
 
@@ -376,6 +409,10 @@ mod tests {
                 .push((document_id.to_string(), version));
             (document_id == ID && version == 2)
                 .then(|| "<html><body><p>hi</p></body></html>".to_string())
+        }
+
+        fn resources(&self, _document_id: &str, _version: u32) -> Option<String> {
+            None
         }
     }
 
@@ -1073,6 +1110,10 @@ mod tests {
 
     impl DocumentHtmlSource for NoDocuments {
         fn html(&self, _document_id: &str, _version: u32) -> Option<String> {
+            None
+        }
+
+        fn resources(&self, _document_id: &str, _version: u32) -> Option<String> {
             None
         }
     }

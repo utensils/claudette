@@ -254,17 +254,19 @@ pub fn warnings(
     out.finish()
 }
 
+/// Warnings being collected: sorted by code then position, and capped at
+/// [`MAX_WARNINGS_PER_CODE`] per code, by [`Warnings::finish`].
 #[derive(Default)]
-struct Warnings {
+pub(crate) struct Warnings {
     items: Vec<(WarningCode, usize, String)>,
 }
 
 impl Warnings {
-    fn push(&mut self, code: WarningCode, offset: usize, message: String) {
+    pub(crate) fn push(&mut self, code: WarningCode, offset: usize, message: String) {
         self.items.push((code, offset, message));
     }
 
-    fn finish(mut self) -> Vec<DocumentWarning> {
+    pub(crate) fn finish(mut self) -> Vec<DocumentWarning> {
         self.items.sort_by_key(|(code, offset, _)| (*code, *offset));
         let mut out = Vec::new();
         let mut i = 0;

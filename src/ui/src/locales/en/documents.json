@@ -213,6 +213,7 @@
     "copied": "Copied",
     "bar_label": "Selected text",
     "too_many": "A message can carry at most 10 documents.",
+    "no_chat_for_choice": "Open a chat in this workspace to answer the choice.",
     "untitled": "Untitled document",
     "pills_label": "Documents in this message",
     "pill_version": "v{{version}}",

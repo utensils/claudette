@@ -187,10 +187,12 @@ const EXAMPLE_SEGMENTS: [&str; 5] = ["example", "sample", "template", "dist", "d
 
 /// A `.env*` file whose values are read: `.env`, `.env.local`, `.envrc`,
 /// but not `.env.example` and the like.
-fn is_env_file_name(name: &str) -> bool {
-    name.starts_with(".env")
-        && !name
-            .to_ascii_lowercase()
+pub fn is_env_file_name(name: &str) -> bool {
+    // Case-insensitive: `.ENV` and `.Env` are the same file on the default
+    // macOS and Windows file systems.
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with(".env")
+        && !lower
             .split(['.', '-', '_'])
             .any(|seg| EXAMPLE_SEGMENTS.contains(&seg))
 }

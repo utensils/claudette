@@ -6,9 +6,14 @@
  * opaque origin. Its own scripts share a window with the injected bridge, so
  * any message may be forged. A message is acted on only when it comes from
  * the mounted frame's window (`event.source`; the origin is always "null"),
- * matches the mounted document id and version, has one of three known kinds,
+ * matches the mounted document id and version, has one of four known kinds,
  * and passes the size checks below.
  */
+import {
+  MAX_CHOICE_CAPTION_LENGTH,
+  MAX_CHOICE_ID_LENGTH,
+  MAX_CHOICE_NAME_LENGTH,
+} from "../blocks/elements/documentChoice";
 
 /** The iframe `sandbox` attribute. Never add `allow-same-origin` or `allow-forms`. */
 export const DOCUMENT_FRAME_SANDBOX = "allow-scripts allow-popups";
@@ -30,7 +35,15 @@ export interface MountedDocument {
 export type DocumentFrameMessage =
   | { kind: "height"; height: number }
   | { kind: "selection"; quote: string; documentId: string; version: number }
-  | { kind: "open-link"; url: string };
+  | { kind: "open-link"; url: string }
+  | {
+      kind: "choice";
+      optionId: string;
+      optionName: string;
+      caption: string;
+      documentId: string;
+      version: number;
+    };
 
 export type DocumentFramePlatform = "mac" | "linux" | "windows";
 
@@ -87,6 +100,26 @@ export function toOpenableUrl(raw: unknown): string | null {
   return href;
 }
 
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+// Bidi embeddings, overrides and isolates: removed so a pill cannot render
+// its text in an order other than the one it was posted in.
+const BIDI_CONTROLS = /[\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * A choice field as the pill will show it: a string of 1..`max` UTF-16
+ * units with no control characters and not blank, with bidi controls
+ * removed. Anything else drops the whole message (nothing is clipped here,
+ * so the pill shows what the document posted, less the bidi controls).
+ */
+function choiceText(value: unknown, max: number): string | null {
+  if (typeof value !== "string" || value.length > max) return null;
+  const text = value.replace(BIDI_CONTROLS, "");
+  if (text.trim() === "" || CONTROL_CHARS.test(text)) return null;
+  return text;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const proto: unknown = Object.getPrototypeOf(value);
@@ -128,6 +161,20 @@ export function parseDocumentFrameMessage(
     case "open-link": {
       const url = toOpenableUrl(data.url);
       return url === null ? null : { kind: "open-link", url };
+    }
+    case "choice": {
+      const optionId = choiceText(data.optionId, MAX_CHOICE_ID_LENGTH);
+      const optionName = choiceText(data.optionName, MAX_CHOICE_NAME_LENGTH);
+      const caption = choiceText(data.caption, MAX_CHOICE_CAPTION_LENGTH);
+      if (optionId === null || optionName === null || caption === null) return null;
+      return {
+        kind: "choice",
+        optionId,
+        optionName,
+        caption,
+        documentId: mounted.documentId,
+        version: mounted.version,
+      };
     }
     default:
       return null;
@@ -174,6 +221,19 @@ export function hasUserActivation(nav: Navigator | undefined): boolean {
   const activation = (nav as (Navigator & { userActivation?: { isActive: unknown } }) | undefined)
     ?.userActivation;
   return activation?.isActive === true;
+}
+
+/**
+ * The gesture state for a Choose pick. Unlike a link, a pick is accepted
+ * where the webview has no `navigator.userActivation` ("unsupported"): its
+ * worst case is a visible pill the user can delete, and failing closed there
+ * would make Choose silently do nothing.
+ */
+export function choiceActivation(nav: Navigator | undefined): "active" | "inactive" | "unsupported" {
+  const activation = (nav as (Navigator & { userActivation?: { isActive: unknown } }) | undefined)
+    ?.userActivation;
+  if (activation === undefined || activation === null) return "unsupported";
+  return activation.isActive === true ? "active" : "inactive";
 }
 
 /**

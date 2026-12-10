@@ -74,6 +74,7 @@ Each option has a **Choose** button. Choosing writes a reply and never stops the
 - Add a note if you like and press Return to send, or remove the pill with its close button. The agent keeps working in the meantime.
 - Choosing another option of the same block replaces the pill. The sent message shows the pill again.
 - Choose is not shown where there is no composer, such as a file or diff preview.
+- In a document open beside a chat, Choose puts the same pill in that chat's composer, naming the document and version ([Choose in a document](/claudette/features/documents/#choose-in-a-document)).
 
 ### decision
 
@@ -153,9 +154,9 @@ Lines of a workspace file, pinned to a commit, so the lines stay what the agent 
 ```
 ````
 
-`commit` is optional in chat. Without it the block reads the lines at the workspace's current `HEAD` and labels them as pinned to that commit, so they can change under the reader later; agents are asked to give `commit`. In a document, a `cd-code` with no `commit` raises the [`code_unpinned`](/claudette/features/documents/#warnings) warning.
+`commit` is optional in chat. Without it the block reads the lines at the workspace's current `HEAD` and labels them as pinned to that commit, so they can change under the reader later; agents are asked to give `commit`. In a document, a `cd-code` with no `commit` raises the [`code_unpinned`](/claudette/features/documents/#warnings) warning and is pinned to the workspace's `HEAD` when the document is saved.
 
-The block shows the pinned lines and says whether they are unchanged or have changed at `HEAD`. **show current** swaps to the lines at `HEAD` and **show pinned** swaps back. **Open in editor** opens the file in a tab at the first cited line. A path that does not exist at that commit says so. It reads the workspace you have selected only.
+The block shows the pinned lines and says whether they are unchanged or have changed at `HEAD`. **show current** swaps to the lines at `HEAD` and **show pinned** swaps back. **Open in editor** opens the file in a tab at the first cited line. A path that does not exist at that commit says so. It reads the workspace you have selected only. In a document the lines are read once, when the version is saved, and stored with it; a document shows the commit they were read at and never says whether they changed at `HEAD`, and it has no **Open in editor** ([Blocks that read workspace files](/claudette/features/documents/#blocks-that-read-workspace-files)).
 
 ## Blocks that show data
 

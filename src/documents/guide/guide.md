@@ -32,6 +32,7 @@ Don't: write raw colours or `<style>` rules that colour with anything but theme 
 
   Google Fonts is also allowed (`fonts.googleapis.com` for CSS, `fonts.gstatic.com` for font files). Images may also be `data:` URIs or inline SVG.
 - Rich blocks: load the kit with a classic `<script src="claudette-doc://kit/blocks.js"></script>`, never `type="module"` (a module kit does not load), then write `<cd-callout>`, `<cd-chart>` and the other block tags.
+- `cd-code`, `cd-compare`, `cd-annotate` and a `cd-table` with a path `source` read workspace files when you save; the content is stored with that version. A file that cannot be stored (no workspace, missing, a `.env` file, over 256 KB, or 2 MB for an image) is a `resource_unavailable` warning. A secret in it refuses the save. Choose in a document puts the pick in the user's chat composer.
 - No network calls. `fetch`, XHR, WebSockets and form posts are blocked, so put data in the page, as a JSON literal in a script if it is large.
 - The page runs in a sandboxed frame with no cookies or storage. Do not rely on `localStorage`, `alert()` or top-level navigation. Links open in a new tab.
 - Keep it lean: under 1 MB is ideal.

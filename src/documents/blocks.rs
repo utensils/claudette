@@ -710,7 +710,7 @@ fn path(v: Option<&Value>, at: &str) -> R<String> {
     Ok(s.to_string())
 }
 
-fn is_image_path(p: &str) -> bool {
+pub(crate) fn is_image_path(p: &str) -> bool {
     p.rsplit_once('.')
         .is_some_and(|(_, ext)| IMAGE_EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)))
 }

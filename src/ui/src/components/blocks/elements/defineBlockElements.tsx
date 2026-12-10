@@ -30,6 +30,7 @@ import { parseRichBlock } from "../parse";
 import { parseCode, parsePlan } from "../parseDecisions";
 import { RichBlockError, RichBlockSkeleton } from "../RichBlockFrame";
 import { type ParseResult, type RichBlockKind, type RichBlockSpec } from "../types";
+import { dispatchChoice, hasParentFrame } from "./documentChoice";
 import { createDocumentBlockHost } from "./documentHost";
 import { readInjectedResources, type DocumentBlockResources } from "./documentResources";
 import { shadowStylesheet, type KitTheme } from "./shadowStyles";
@@ -58,6 +59,9 @@ export interface BlockElementOptions {
   /** The kit's strings (`rich_block_*`, `rich_status_*`) from the `en` locale. */
   strings: Readonly<Record<string, string>>;
   now?: () => Date;
+  /** Whether Choose is offered in `doc`. Default: when the document is in a
+   *  frame (the app's viewer), not when it is a top-level page (an export). */
+  canChoose?: (doc: Document) => boolean;
 }
 
 /** Where an element's JSON stands. */
@@ -159,7 +163,13 @@ export function defineBlockElements(registry: CustomElementRegistry, options: Bl
         }
         return p;
       };
-      host = createDocumentBlockHost({ t, resources, now: options.now });
+      const canChoose = options.canChoose ?? ((d: Document) => hasParentFrame(d.defaultView));
+      host = createDocumentBlockHost({
+        t,
+        resources,
+        now: options.now,
+        choose: canChoose(doc) ? (request) => dispatchChoice(doc, request) : undefined,
+      });
       hosts.set(doc, host);
     }
     return host;

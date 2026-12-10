@@ -1,8 +1,8 @@
 //! The per-version data file-backed blocks read in a document (rich blocks
 //! D11): `cd-code`, `cd-compare`, `cd-annotate` and `cd-table` with a path
 //! `source`. Resolved when a version is published and stored with it; the
-//! doc scheme injects it into the served page. Filling and injecting it is
-//! #1220; this module fixes the shape the block kit reads.
+//! doc scheme injects it into the served page. [`super::resources`] fills it;
+//! this module fixes the shape the block kit reads.
 //!
 //! The TypeScript side is `DocumentBlockResources` in
 //! `src/ui/src/components/blocks/elements/documentResources.ts`. Both are

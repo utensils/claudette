@@ -15,6 +15,7 @@ pub mod protocol;
 #[cfg(test)]
 mod publish_tests;
 pub mod read;
+pub mod resources;
 pub mod rows;
 pub mod rules;
 pub mod scan;
