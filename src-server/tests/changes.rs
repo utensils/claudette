@@ -80,6 +80,8 @@ async fn setup() -> Fixture {
             name: "feature",
             branch_prefix: "test/",
             input_values: None,
+            base_branch_override: None,
+            branch_name_override: None,
         },
     )
     .await
