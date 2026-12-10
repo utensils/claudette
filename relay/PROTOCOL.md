@@ -1604,7 +1604,7 @@ All values are defaults, and the operator may change those marked as `limits` in
 | Every other `team_*` event (`team_list`, `team_share_device`, `team_leave`, `team_rename`, `team_remove_member`, `team_invite_decline`) | 60 per minute per device |
 | `POST /api/v1/mailbox/items` (phase 3) | 60 per hour per account |
 | `GET /api/v1/mailbox/items` and `/mailbox/sent` (phase 3) | 60 per minute per device |
-| Mailbox fetch and ack (phase 3) | 600 per minute per device each, so a full inbox of 500 drains within a minute |
+| Mailbox fetch and ack (phase 3) | 600 per minute per device each, so a full inbox of 500 drains within a minute; at most 3 fetches per (item, device), then `rate_limited` (21.6) |
 | Mailbox withdraw (phase 3) | 60 per minute per device |
 | `POST /api/v1/pages` (phase 3; publish, republish and unpublish together) | 30 per hour per account |
 | `GET /api/v1/pages` (phase 3) | 60 per minute per device |
@@ -1737,7 +1737,7 @@ HTTP errors use the status code shown and this body:
 
 ### 17.4 DoS considerations
 
-The relay limits every unauthenticated endpoint per IP, and every authenticated action per device and account (15). Pipes are capped per pipe, per account and per day. The relay caps pending offers per host device (20, 15). A host verifies at most 16 offers at once, drops the rest unanswered, and drops offers from unpinned accounts unanswered and never prompts for them (8.2, D66). The relay meters every pipe frame with a 64-byte overhead (9.2), so floods of tiny frames are charged too. Signature verification happens only after cheap checks (lengths, rate limits, socket identity). Mailbox and page uploads are refused by length before they are read, and are capped per item, per recipient device, per sender account and per account's pages (21.10, 22.7); page reports are capped per IP and per page (15).
+The relay limits every unauthenticated endpoint per IP, and every authenticated action per device and account (15). Pipes are capped per pipe, per account and per day. The relay caps pending offers per host device (20, 15). A host verifies at most 16 offers at once, drops the rest unanswered, and drops offers from unpinned accounts unanswered and never prompts for them (8.2, D66). The relay meters every pipe frame with a 64-byte overhead (9.2), so floods of tiny frames are charged too. Signature verification happens only after cheap checks (lengths, rate limits, socket identity). Mailbox and page uploads are refused by length before they are read, and are capped per item, per recipient device, per sender account and per account's pages (21.10, 22.7). Mailbox egress is bounded by at most 3 fetches of each item per recipient device (21.6); page reports are capped per IP and per page (15).
 
 ## 18. Libraries
 
@@ -1755,7 +1755,7 @@ Versions were checked against crates.io, hex.pm and the projects' current docs o
 | Push (relay, phase 4) | `pigeon` | 2.1.0 (`~> 2.1`, checked on hex.pm 2026-12-10) | `Pigeon.APNS` with token (JWT, `.p8`) auth, one dispatcher per APNs environment; `Pigeon.FCM` (HTTP v1) with a `Goth` 1.4 worker for the service account. Wakes are built as `Pigeon.APNS.Notification` and `Pigeon.FCM.Notification` structs and encoded by Pigeon. |
 | iroh (phase 4) | `iroh`, `iroh-relay` | 1.6.0 | `Builder::secret_key`, `SecretKey::from_bytes`. HTTP access callout as in 14.2. The header encoding is unconfirmed. |
 | Rust Channels client | small owned client, or a vetted crate (B10) | n/a | It must speak exactly the frames in 7.1. |
-| Mailbox key wrap (phase 3) | `snow` | 0.10.3 | `Noise_K_25519_ChaChaPoly_BLAKE2s`: `HandshakePattern::K` is listed on docs.rs, and snow's `vector-tests` run the cacophony vectors, one-way patterns included In review of #1293 both wraps in 19 were reproduced byte for byte with `snow` =0.10.3, so one-way `K` works with our keys; #1279 keeps its spike as the first test (D77). One `write_message` / `read_message`, no transport mode. `read_message` does **not** reject a non-contributory ephemeral: the recipient MUST run the 4.1 test on the wrap's first 32 bytes first (21.4; `is_low_order_x25519` in `src/device_identity/`). Tests may pin the ephemeral with the `#[doc(hidden)]` `Builder::fixed_ephemeral_key_for_testing_only` to reproduce 19's wraps. Fallback if the spike fails: HPKE Auth mode, by lead decision (D77). |
+| Mailbox key wrap (phase 3) | `snow` | 0.10.3 | `Noise_K_25519_ChaChaPoly_BLAKE2s`: `HandshakePattern::K` is listed on docs.rs, and snow's `vector-tests` run the cacophony vectors, one-way patterns included. In review of #1293 both wraps in 19 were reproduced byte for byte with `snow` =0.10.3, so one-way `K` works with our keys; #1279 keeps its spike as the first test (D77). One `write_message` / `read_message`, no transport mode. `read_message` does **not** reject a non-contributory ephemeral: the recipient MUST run the 4.1 test on the wrap's first 32 bytes first (21.4; the §4.1 check in `src/device_identity/`, a private helper that #1279 must expose as `pub(crate)`). Tests may pin the ephemeral with the `#[doc(hidden)]` `Builder::fixed_ephemeral_key_for_testing_only` to reproduce 19's wraps. Fallback if the spike fails: HPKE Auth mode, by lead decision (D77). |
 | Mailbox body (phase 3) | `chacha20poly1305` | 0.11.0 (in `Cargo.lock` through `snow`) | RFC 8439 ChaCha20-Poly1305 with a 12-byte nonce. A direct dependency at the same version adds no crate tree. |
 | Private-link seal (phase 3, app) | `ring` 0.17.14 or `aws-lc-rs` 1.16.2 | both in `claudette-tauri`'s tree through `rustls` (`cargo tree -i`, 2026-12-10) | `AES_256_GCM`. #1279 picks one and records the size delta (D83). |
 | Private-link open (phase 3, browser) | WebCrypto `SubtleCrypto.decrypt` | browser built-in | `{name: "AES-GCM", iv, additionalData, tagLength: 128}`. No third-party script on the content host. |
@@ -2189,7 +2189,7 @@ K:
 - **Payload:** exactly the 32-byte `content_key`. The ephemeral key is fresh for every wrap.
 - **Wrap:** the single handshake message, exactly **80 bytes**: the ephemeral public key (32), then the encrypted payload (32) and its tag (16).
 
-The handshake is not continued: neither side calls `into_transport_mode()`, and no transport messages exist. Before it reads the message, the recipient MUST apply the X25519 test of 4.1 to the wrap's first 32 bytes (the ephemeral key) and reject a non-contributory one. `read_message` alone does not satisfy this: snow 0.10.3 accepts an all-zero `es` output and opens such a wrap (the negative vector in 19). In this repository the check is `is_low_order_x25519` in `src/device_identity/`. The recipient then reads the message with `read_message` and MUST reject a payload that is not exactly 32 bytes. Any failure is fatal for the item.
+The handshake is not continued: neither side calls `into_transport_mode()`, and no transport messages exist. Before it reads the message, the recipient MUST apply the X25519 test of 4.1 to the wrap's first 32 bytes (the ephemeral key) and reject a non-contributory one. `read_message` alone does not satisfy this: snow 0.10.3 accepts an all-zero `es` output and opens such a wrap (the negative vector in 19). In this repository that is the §4.1 check in `src/device_identity/` (`is_low_order_x25519`, today a private helper, which #1279 must expose as `pub(crate)`). The recipient then reads the message with `read_message` and MUST reject a payload that is not exactly 32 bytes. Any failure is fatal for the item.
 
 The sender's `es` and `ss` terms use the X25519 key that also serves as the Noise `KK` static key (10.1). The distinct protocol name (it is Noise's initial handshake hash and chaining key, so every derived key depends on it) and the `mailbox-wrap` prologue keep the two uses apart (4.1).
 
@@ -2248,14 +2248,14 @@ The relay checks, in this order: the body length; the framing and header parse e
 **List sent items** of the caller's account that are still stored, newest first:
 
 ```
-GET /api/v1/mailbox/sent?before=<ts_ms>
+GET /api/v1/mailbox/sent?before=<cursor>
 → 200 {"items": [{"item_id": "0190f5a8-...", "sender_device_id": "A6EH...", "created_at": 1765300200000,
                   "expires_at": 1765905000000, "padded_size": 65536,
                   "pending_device_ids": ["JUO5...", "zRSz..."]}],
-       "more": false}
+       "more": true, "next": "1765300200000.0190f5a8-0000-7000-8000-000000000001"}
 ```
 
-At most 1000 items per reply; `before` (optional) returns items created before that time, and `more` says whether older items remain. `pending_device_ids` are the recipients that have not acknowledged. The list holds no `share_id` or title, which only the sender's own records know (D86).
+Items are ordered by (`created_at`, `item_id`) descending, the `item_id` compared as its 16 bytes. At most 1000 items per reply. `more` says whether older items remain; when it is `true`, `next` is an opaque cursor (currently `<created_at>.<item_id>`) to pass as `before`, which returns the items strictly after that position in this order, so items with the same `created_at` are neither skipped nor repeated. Without `before` the list starts at the newest item. `pending_device_ids` are the recipients that have not acknowledged. The list holds no `share_id` or title, which only the sender's own records know (D86).
 
 **List pending items** for the calling device, oldest first:
 
@@ -2277,7 +2277,7 @@ GET /api/v1/mailbox/items/<item_id>
 → 404 not_found
 ```
 
-`not_found` covers an unknown, expired, withdrawn or acknowledged item and one not addressed to this device, so ids cannot be probed. Fetching does not acknowledge.
+`not_found` covers an unknown, expired, withdrawn or acknowledged item and one not addressed to this device, so ids cannot be probed. Fetching does not acknowledge. Each device may fetch each item at most **3** times; a further fetch gets `429 rate_limited`, so re-fetching an 8 MiB item cannot be used for unlimited egress (the relay, #1280, MUST enforce this). A client that has fetched an item keeps it until it has acknowledged it.
 
 **Acknowledge** after the item is stored locally or deliberately dropped (21.9):
 
@@ -2343,7 +2343,7 @@ A recipient that fetches an item MUST, in this order:
 
 Any failure in steps 1 or 3 to 8 discards the item; the client acknowledges it so the relay can delete it, and records the failure locally without the item's contents. A client never shows any part of an item that failed a step.
 
-**Replays and versions.** The client keeps every `item_id` it has accepted or dropped until that item's `expires_at` + 120 s, or 30 days after it first saw it when the item was dropped before step 4 checked its times, whichever is sooner, and ignores a repeat. Within one share (`sender_account_id`, `share_id`), the highest `doc_version` is the latest. A second item with a `doc_version` already held but a different `content_hash` is discarded, and the share is marked as having conflicting versions. The relay can still withhold or delay an item (17.2). Recipients of one item are not promised the same plaintext: ChaCha20-Poly1305 does not commit to its key, so a malicious sender can make wraps under which the one ciphertext opens to different documents for different recipients. Each recipient's check is only that the sender signed what it received.
+**Replays and versions.** The client keeps every `item_id` it has accepted or dropped until that item's `expires_at` + 120 s, or 30 days after it first saw it when the item was dropped before step 4 checked its times, whichever is sooner, and acknowledges and ignores a repeat. Within one share (`sender_account_id`, `share_id`), the highest `doc_version` is the latest. A second item with a `doc_version` already held but a different `content_hash` is discarded, and the share is marked as having conflicting versions. The relay can still withhold or delay an item (17.2). Recipients of one item are not promised the same plaintext: ChaCha20-Poly1305 does not commit to its key, so a malicious sender can make wraps under which the one ciphertext opens to different documents for different recipients. Each recipient's check is only that the sender signed what it received.
 
 ### 21.10 Caps, expiry and retention
 
