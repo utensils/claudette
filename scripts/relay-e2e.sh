@@ -2,7 +2,7 @@
 # End-to-end test of the relay (relay/) with the Rust client and a headless
 # host (#1123). Run it as `make relay-e2e`.
 #
-# 1. builds the client suite (src-server/tests/relay_e2e.rs);
+# 1. builds the client suite (src-server/tests/relay_e2e/);
 # 2. creates a throwaway Postgres database with a unique name, migrates it
 #    and mints an invite code;
 # 3. starts the relay (MIX_ENV=dev) on a free loopback port, in its own

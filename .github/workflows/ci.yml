@@ -302,7 +302,7 @@ jobs:
 
   # End to end (#1123): the relay from this commit on a throwaway Postgres
   # database, driven by the Rust client and a headless host
-  # (scripts/relay-e2e.sh, src-server/tests/relay_e2e.rs). Runs when either
+  # (scripts/relay-e2e.sh, src-server/tests/relay_e2e/). Runs when either
   # side changes. Keep the BEAM versions in step with the Relay job.
   relay-e2e:
     name: Relay e2e
