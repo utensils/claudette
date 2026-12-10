@@ -184,19 +184,24 @@ impl MetaFields {
 }
 
 /// `supersedes` names another existing document, and is fixed once the
-/// document is accepted or superseded (the accept already acted on it).
+/// document has been accepted (the accept already acted on it; a content
+/// write returns the status to in-review but keeps `accepted_at`) or is
+/// superseded.
 fn check_supersedes(
     conn: &Connection,
     doc: &Document,
     target: Option<&str>,
 ) -> Result<(), DocumentError> {
-    if matches!(
-        doc.status,
-        DocumentStatus::Accepted | DocumentStatus::Superseded
-    ) {
+    if doc.accepted_at.is_some() {
         return Err(DocumentError::invalid(
             "supersedes",
-            format!("cannot change once the document is {}", doc.status.as_str()),
+            "cannot change once the document has been accepted",
+        ));
+    }
+    if doc.status == DocumentStatus::Superseded {
+        return Err(DocumentError::invalid(
+            "supersedes",
+            "cannot change once the document is superseded",
         ));
     }
     let Some(target) = target else {
@@ -279,6 +284,7 @@ impl DocumentStore<'_> {
             }
             DocumentStatus::Draft | DocumentStatus::InReview => {}
         }
+        let at = now();
         let mut superseded = None;
         if let Some(older) = &doc.supersedes {
             match load_document(&tx, older) {
@@ -293,9 +299,9 @@ impl DocumentStore<'_> {
                     }
                     tx.execute(
                         "UPDATE documents SET status = 'superseded', superseded_by = ?2,
-                             proposed_status = NULL
+                             proposed_status = NULL, updated_at = ?3
                          WHERE id = ?1",
-                        params![older, id],
+                        params![older, id, at],
                     )?;
                     superseded = Some(older.clone());
                 }
@@ -304,7 +310,6 @@ impl DocumentStore<'_> {
                 Err(e) => return Err(e),
             }
         }
-        let at = now();
         tx.execute(
             "UPDATE documents SET status = 'accepted', proposed_status = NULL,
                  accepted_at = ?2, accepted_version = current_version, updated_at = ?2

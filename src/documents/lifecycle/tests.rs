@@ -473,3 +473,92 @@ fn accept_of_a_stale_version_is_a_conflict() {
         Some(2)
     );
 }
+
+/// The `supersedes` freeze outlives the return to review: after the user
+/// accepts A (superseding B) and an agent edits A, `supersedes` can be
+/// neither changed nor cleared.
+#[test]
+fn supersedes_stays_fixed_after_an_edit_reopens_review() {
+    let f = Fixture::new();
+    let b = f.create("B");
+    let c = f.create("C");
+    let a = f.create("A");
+    f.set_supersedes(&a, &b);
+    f.accept(&a).unwrap();
+    f.edit(&a);
+    assert_eq!(f.get(&a).status, InReview);
+
+    for target in [c.as_str(), ""] {
+        let err = f
+            .store()
+            .update_meta(
+                &a,
+                &DocumentMetaUpdate {
+                    supersedes: Some(target.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                DocumentError::Invalid {
+                    field: "supersedes",
+                    ..
+                }
+            ),
+            "{target:?}: {err}"
+        );
+    }
+    assert_eq!(f.get(&a).supersedes.as_deref(), Some(b.as_str()));
+    // Re-accepting still supersedes only B.
+    let r = f.accept(&a).unwrap();
+    assert_eq!(r.superseded.unwrap().id, b);
+    assert_eq!(f.get(&c).status, Draft);
+}
+
+/// Accepting a document whose older one is itself accepted supersedes it,
+/// and the older one's `updated_at` moves.
+#[test]
+fn accepting_over_an_accepted_document_supersedes_it() {
+    let f = Fixture::new();
+    let old = f.create("Old");
+    f.accept(&old).unwrap();
+    let before = f.get(&old).updated_at;
+    let new = f.create("New");
+    f.set_supersedes(&new, &old);
+
+    let r = f.accept(&new).unwrap();
+    let older = r.superseded.unwrap();
+    assert_eq!(older.status, Superseded);
+    assert_eq!(older.superseded_by.as_deref(), Some(new.as_str()));
+    assert!(
+        older.updated_at > before,
+        "superseded document's updated_at moves"
+    );
+    // Its own acceptance stays on record.
+    assert!(older.accepted_at.is_some());
+}
+
+/// Links a newer build stored with an extra field still read; a link of a
+/// kind this build does not know is skipped, not the whole list.
+#[test]
+fn stored_links_read_leniently() {
+    let f = Fixture::new();
+    let id = f.create("Plan");
+    f.db.documents_conn()
+        .execute(
+            "UPDATE documents SET links = ?2 WHERE id = ?1",
+            params![
+                id,
+                r#"[{"kind":"url","target":"https://a.io","label":"A","pinned":true},
+                    {"kind":"ticket","target":"T-1"},
+                    {"kind":"workspace","target":"src/x.rs"}]"#
+            ],
+        )
+        .unwrap();
+    let links = f.get(&id).links;
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].label.as_deref(), Some("A"));
+    assert_eq!(links[1].kind, DocumentLinkKind::Workspace);
+}

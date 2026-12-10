@@ -3,8 +3,8 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::model::{
-    ConflictVersion, Document, DocumentAuthor, DocumentProvenance, DocumentSource, DocumentStatus,
-    DocumentVersion, DocumentWarning,
+    ConflictVersion, Document, DocumentAuthor, DocumentLink, DocumentLinkKind, DocumentProvenance,
+    DocumentSource, DocumentStatus, DocumentVersion, DocumentWarning,
 };
 
 use super::error::DocumentError;
@@ -42,7 +42,7 @@ pub(crate) fn read_document(row: &Row<'_>) -> rusqlite::Result<Document> {
         author: row.get(17)?,
         audience: row.get(18)?,
         reviewers: read_json_list(row, 19)?,
-        links: read_json_list(row, 20)?,
+        links: read_links(row, 20)?,
         supersedes: row.get(21)?,
         superseded_by: row.get(22)?,
         accepted_at: row.get(23)?,
@@ -56,6 +56,29 @@ fn read_status(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<DocumentStat
     Ok(row
         .get::<_, Option<String>>(at)?
         .and_then(|s| DocumentStatus::parse(&s)))
+}
+
+/// Stored links, read leniently: a newer build may add fields (ignored) or
+/// kinds (that link is skipped) without losing the rest. Input from agents
+/// stays strict (`DocumentLink` denies unknown fields).
+fn read_links(row: &Row<'_>, at: usize) -> rusqlite::Result<Vec<DocumentLink>> {
+    #[derive(serde::Deserialize)]
+    struct StoredLink {
+        kind: DocumentLinkKind,
+        target: String,
+        #[serde(default)]
+        label: Option<String>,
+    }
+    let items: Vec<serde_json::Value> = read_json_list(row, at)?;
+    Ok(items
+        .into_iter()
+        .filter_map(|v| serde_json::from_value::<StoredLink>(v).ok())
+        .map(|l| DocumentLink {
+            kind: l.kind,
+            target: l.target,
+            label: l.label,
+        })
+        .collect())
 }
 
 fn read_json_list<T: serde::de::DeserializeOwned>(

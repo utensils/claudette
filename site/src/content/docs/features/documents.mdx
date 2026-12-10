@@ -62,7 +62,7 @@ Every document has a status: `draft`, `in-review`, `accepted` or `superseded`. D
 
 - You accept the version you are looking at: if a newer version was saved in the meantime, the accept is refused and nothing changes. Accepting records when and which version you accepted. If the document names an older one in `supersedes`, that one becomes `superseded` in the same step and points back at the new one. The accept is refused if the older document was already superseded by a different one.
 - Editing an accepted document (a new version from an agent, the CLI, or a restore) returns it to `in-review`, and the reply says so. Editing a superseded document leaves its status alone.
-- Metadata: `author` (up to 80 characters; shown instead of the harness that wrote version 1), `for` (who it is for, up to 200), `reviewers` (up to 10 names), `links` (up to 10 of `{kind, target, label}`, where `kind` is `document` with a document id, `workspace` with a path relative to the workspace, or `url` with an `https://` address) and `supersedes` (the id of the document this one replaces). `supersedes` cannot change once the document is accepted.
+- Metadata: `author` (up to 80 characters; shown instead of the harness that wrote version 1), `for` (who it is for, up to 200), `reviewers` (up to 10 names), `links` (up to 10 of `{kind, target, label}`, where `kind` is `document` with a document id, `workspace` with a path relative to the workspace, or `url` with an `https://` address) and `supersedes` (the id of the document this one replaces). `supersedes` cannot change once the document has been accepted, even after an edit returns it to `in-review`.
 
 ### Edit rules
 
@@ -209,7 +209,7 @@ It prints `published <id> v<n> · claudette-doc://<id>/v<n>` followed by one `wa
 |---|---|
 | `--status` | `draft` or `in-review`; `accepted` only proposes acceptance. |
 | `--author`, `--for` | Who wrote it, and who it is for. An empty value clears it. |
-| `--reviewer`, `--link` | Repeat for several; given at least once, they replace the list. A link is `kind:target[:label]`, `kind` being `document`, `workspace` or `url`. The label is what follows the last colon, unless that is a port or the `//` of a URL. |
+| `--reviewer`, `--link` | Repeat for several; given at least once, they replace the list. `--clear-reviewers` and `--clear-links` empty the list. A link is `kind:target[:label]`, `kind` being `document`, `workspace` or `url`. The label is what follows the last colon, unless that is a port or the `//` of a URL. |
 | `--supersedes <id>` | The document this one replaces once you accept it. An empty value clears it. |
 
 It prints `updated <id> · <status>`, then the proposed status and a note when there is one.

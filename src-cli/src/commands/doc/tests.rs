@@ -202,15 +202,7 @@ fn link_flags_split_kind_target_and_label() {
 
 #[test]
 fn meta_sends_only_the_flags_given() {
-    let Action::Meta {
-        id,
-        status,
-        author,
-        audience,
-        reviewers,
-        links,
-        supersedes,
-    } = parse(&[
+    let Action::Meta(args) = parse(&[
         "meta",
         "d1",
         "--status",
@@ -224,11 +216,10 @@ fn meta_sends_only_the_flags_given() {
         "--link",
         "url:https://x.io",
     ])
-    .unwrap()
-    else {
+    .unwrap() else {
         panic!("not meta");
     };
-    let p = meta_params(id, status, author, audience, reviewers, links, supersedes);
+    let p = meta_params(&args);
     assert_eq!(
         p,
         json!({
@@ -240,4 +231,18 @@ fn meta_sends_only_the_flags_given() {
         })
     );
     assert!(parse(&["meta", "d1", "--status", "done"]).is_err());
+}
+
+#[test]
+fn clear_flags_send_empty_lists_and_conflict_with_values() {
+    let Action::Meta(args) = parse(&["meta", "d1", "--clear-reviewers", "--clear-links"]).unwrap()
+    else {
+        panic!("not meta");
+    };
+    assert_eq!(
+        meta_params(&args),
+        json!({ "id": "d1", "reviewers": [], "links": [] })
+    );
+    assert!(parse(&["meta", "d1", "--clear-reviewers", "--reviewer", "Sam"]).is_err());
+    assert!(parse(&["meta", "d1", "--clear-links", "--link", "url:https://x.io"]).is_err());
 }

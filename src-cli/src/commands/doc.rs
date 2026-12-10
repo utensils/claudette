@@ -91,33 +91,49 @@ pub enum Action {
         is document (a document id), workspace (a path relative to the \
         workspace) or url (an https:// address). The label is whatever \
         follows the last colon, unless that looks like a port or the \
-        :// of a URL. An empty --author, --for or --supersedes clears it.\n\n\
+        :// of a URL. An empty --author, --for or --supersedes clears it; \
+        --clear-reviewers and --clear-links empty those lists.\n\n\
         Examples:\n  \
         claudette doc meta <id> --status in-review --reviewer Sam\n  \
         claudette doc meta <id> --link url:https://example.com/spec:Spec --supersedes <old-id>"
     )]
-    Meta {
-        /// The document's id.
-        id: String,
-        /// draft or in-review; accepted only proposes acceptance.
-        #[arg(long, value_parser = ["draft", "in-review", "accepted", "superseded"])]
-        status: Option<String>,
-        /// Who wrote it, if not the harness (up to 80 characters).
-        #[arg(long)]
-        author: Option<String>,
-        /// Who it is for (up to 200 characters).
-        #[arg(long = "for", value_name = "AUDIENCE")]
-        audience: Option<String>,
-        /// Reviewer; repeat for several. Replaces the list.
-        #[arg(long = "reviewer")]
-        reviewers: Vec<String>,
-        /// kind:target[:label]; repeat for several. Replaces the list.
-        #[arg(long = "link", value_name = "KIND:TARGET[:LABEL]", value_parser = parse_link)]
-        links: Vec<Value>,
-        /// Id of the document this one replaces once the user accepts it.
-        #[arg(long, value_name = "ID")]
-        supersedes: Option<String>,
-    },
+    Meta(MetaArgs),
+}
+
+/// `claudette doc meta` flags.
+#[derive(clap::Args)]
+pub struct MetaArgs {
+    /// The document's id.
+    pub id: String,
+    /// draft or in-review; accepted only proposes acceptance.
+    #[arg(long, value_parser = ["draft", "in-review", "accepted", "superseded"])]
+    pub status: Option<String>,
+    /// Who wrote it, if not the harness (up to 80 characters).
+    #[arg(long)]
+    pub author: Option<String>,
+    /// Who it is for (up to 200 characters).
+    #[arg(long = "for", value_name = "AUDIENCE")]
+    pub audience: Option<String>,
+    /// Reviewer; repeat for several. Replaces the list.
+    #[arg(long = "reviewer", conflicts_with = "clear_reviewers")]
+    pub reviewers: Vec<String>,
+    /// Remove every reviewer.
+    #[arg(long)]
+    pub clear_reviewers: bool,
+    /// kind:target[:label]; repeat for several. Replaces the list.
+    #[arg(
+        long = "link",
+        value_name = "KIND:TARGET[:LABEL]",
+        value_parser = parse_link,
+        conflicts_with = "clear_links"
+    )]
+    pub links: Vec<Value>,
+    /// Remove every link.
+    #[arg(long)]
+    pub clear_links: bool,
+    /// Id of the document this one replaces once the user accepts it.
+    #[arg(long, value_name = "ID")]
+    pub supersedes: Option<String>,
 }
 
 pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
@@ -166,16 +182,8 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
                 print!("{}", render_hits(&value));
             }
         }
-        Action::Meta {
-            id,
-            status,
-            author,
-            audience,
-            reviewers,
-            links,
-            supersedes,
-        } => {
-            let params = meta_params(id, status, author, audience, reviewers, links, supersedes);
+        Action::Meta(args) => {
+            let params = meta_params(&args);
             let info = discovery::read_app_info()?;
             let value = ipc::call(&info, "doc.meta", params)
                 .await
@@ -191,32 +199,33 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
 }
 
 /// The `doc.meta` params. Fields not given are left out, so they stay as
-/// they are; a repeated flag given at least once replaces its list.
-fn meta_params(
-    id: String,
-    status: Option<String>,
-    author: Option<String>,
-    audience: Option<String>,
-    reviewers: Vec<String>,
-    links: Vec<Value>,
-    supersedes: Option<String>,
-) -> Value {
+/// they are; a repeated flag given at least once replaces its list, and a
+/// `--clear-*` flag sends an empty one.
+fn meta_params(a: &MetaArgs) -> Value {
     let mut p = serde_json::Map::new();
-    p.insert("id".into(), json!(id));
+    p.insert("id".into(), json!(a.id));
     let mut put = |k: &str, v: Option<Value>| {
         if let Some(v) = v {
             p.insert(k.into(), v);
         }
     };
-    put("status", status.map(Value::from));
-    put("author", author.map(Value::from));
-    put("for", audience.map(Value::from));
+    let list = |items: Value, given: bool, clear: bool| (given || clear).then_some(items);
+    put("status", a.status.clone().map(Value::from));
+    put("author", a.author.clone().map(Value::from));
+    put("for", a.audience.clone().map(Value::from));
     put(
         "reviewers",
-        (!reviewers.is_empty()).then(|| json!(reviewers)),
+        list(
+            json!(a.reviewers),
+            !a.reviewers.is_empty(),
+            a.clear_reviewers,
+        ),
     );
-    put("links", (!links.is_empty()).then(|| json!(links)));
-    put("supersedes", supersedes.map(Value::from));
+    put(
+        "links",
+        list(json!(a.links), !a.links.is_empty(), a.clear_links),
+    );
+    put("supersedes", a.supersedes.clone().map(Value::from));
     Value::Object(p)
 }
 

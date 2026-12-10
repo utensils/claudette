@@ -77,14 +77,7 @@ pub(crate) async fn handle(app: &AppHandle, method: &str, params: Value) -> Resu
     let root = claudette::path::documents_dir();
     let (value, announce) = tokio::task::spawn_blocking(move || {
         let db = Database::open(&db_path).map_err(|e| e.to_string())?;
-        match method.as_str() {
-            PUBLISH => {
-                publish(&db, root, params).map(|p| (p.value, Some((p.change, p.workspace_id))))
-            }
-            SEARCH => search(&db, root, params).map(|v| (v, None)),
-            META => meta(&db, root, params).map(|(v, change)| (v, Some((change, None)))),
-            other => Err(format!("Unknown method: {other}")),
-        }
+        route(&db, root, &method, params)
     })
     .await
     .map_err(|e| format!("The document call failed: {e}"))??;
@@ -92,6 +85,26 @@ pub(crate) async fn handle(app: &AppHandle, method: &str, params: Value) -> Resu
         emit_document_changed(app, &DocumentChangedPayload::from_cli(change, workspace_id));
     }
     Ok(value)
+}
+
+/// A change to announce after a write, and the workspace it came from.
+type Announce = Option<(DocumentChange, Option<String>)>;
+
+/// Run one `doc.*` method on `db`. Every `doc.` method the dispatcher gets
+/// lands here, so a method that is not listed (an accept, say) is refused
+/// as unknown for every caller.
+pub(crate) fn route(
+    db: &Database,
+    root: PathBuf,
+    method: &str,
+    params: Value,
+) -> Result<(Value, Announce), String> {
+    match method {
+        PUBLISH => publish(db, root, params).map(|p| (p.value, Some((p.change, p.workspace_id)))),
+        SEARCH => search(db, root, params).map(|v| (v, None)),
+        META => meta(db, root, params).map(|(v, change)| (v, Some((change, None)))),
+        other => Err(format!("Unknown method: {other}")),
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -480,3 +480,34 @@ fn accept_is_not_reachable_over_ipc_or_remote() {
         "an IPC method mentions accept"
     );
 }
+
+/// Behaviour, not source text: an accept-shaped method changes nothing for
+/// either caller. A paired remote device is refused at the caller gate; the
+/// local CLI reaches the `doc.*` router (every `doc.` method goes there) and
+/// gets "Unknown method", and the document stays a draft.
+#[test]
+fn an_accept_method_is_refused_for_every_caller() {
+    let f = Fixture::new();
+    let (created, _) = f
+        .publish(json!({ "html": "<p>x</p>", "title": "Plan" }))
+        .unwrap();
+    let id = created["id"].as_str().unwrap();
+    for method in ["doc.accept", "doc.accept_document", "documents_accept"] {
+        let params = json!({ "id": id, "expected_version": 1 });
+        if is_document_method(method) {
+            assert!(
+                check_caller(Caller::PairedRemote, method).is_err(),
+                "{method}"
+            );
+            assert_eq!(check_caller(Caller::LocalCli, method), Ok(()));
+            let err = route(&f.db(), f.root(), method, params).unwrap_err();
+            assert!(err.contains("Unknown method"), "{method}: {err}");
+        } else {
+            // Not a doc method: the main dispatcher has no arm for it.
+            assert!(!crate::ipc::METHODS.contains(&method));
+        }
+    }
+    let doc = DocumentStore::new(&f.db(), f.root()).get(id).unwrap();
+    assert_eq!(doc.status, claudette::model::DocumentStatus::Draft);
+    assert_eq!(doc.accepted_at, None);
+}
