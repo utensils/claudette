@@ -87,3 +87,28 @@ pub(crate) fn make_chat_msg(
         author: None,
     }
 }
+
+/// An in-memory database with every migration applied except `id`: the
+/// schema an install has when `id` is the one migration it has not run
+/// yet, whatever was registered after it.
+pub(crate) fn migrated_without(id: &str) -> Database {
+    let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+    Database::configure_connection(&mut conn, true).unwrap();
+    let db = Database { conn };
+    let others: Vec<crate::migrations::Migration> = crate::migrations::MIGRATIONS
+        .iter()
+        .filter(|m| m.id != id)
+        .map(|m| crate::migrations::Migration {
+            id: m.id,
+            sql: m.sql,
+            legacy_version: m.legacy_version,
+        })
+        .collect();
+    assert_eq!(
+        others.len() + 1,
+        crate::migrations::MIGRATIONS.len(),
+        "{id} registered"
+    );
+    db.migrate_with(&others).unwrap();
+    db
+}

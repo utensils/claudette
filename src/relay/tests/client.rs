@@ -89,7 +89,10 @@ async fn start_device_a(phoenix: &FakePhoenix, instance: &str) -> Device {
     item.extend((0u8..32).map(|i| 0x20 + i));
     crate::device_identity::SecretStore::set(
         &store,
-        &format!("relay-device-identity:{instance}"),
+        &crate::relay::identities::origin_account(
+            &format!("relay-device-identity:{instance}"),
+            &phoenix.relay.origin,
+        ),
         &item,
     )
     .unwrap();

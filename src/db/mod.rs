@@ -132,6 +132,10 @@ pub use relay::{RelayPinEntryRow, RelayPinRow};
 mod relay_trust;
 pub use relay_trust::{BindOutcome, RelayTrustRow};
 
+// Per-relay device identity and settings (#1176).
+mod relay_identity;
+pub use relay_identity::{RELAY_IDENTITY_LEGACY, RELAY_IDENTITY_ORIGIN};
+
 mod relay_grants;
 pub use relay_grants::{GrantTargetKind, InviteProposalRow, PersonGrantRow, ScopedWorkspaceRow};
 

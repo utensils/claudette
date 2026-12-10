@@ -44,6 +44,7 @@ use claudette::relay::encoding::{RelayOrigin, b64_decode_fixed};
 use claudette::relay::enrol::{EnrolQr, UserConfirmed};
 use claudette::relay::error::ErrorCode;
 use claudette::relay::http::ReqwestBackend;
+use claudette::relay::identities;
 use claudette::relay::session::{ConnectOptions, RelayTransport, SessionTimings, Signaling};
 use claudette::relay::tokens::token_account;
 use claudette::relay::{
@@ -540,7 +541,9 @@ impl RelayState {
         let deps = (self.deps)(db_path.to_path_buf()).map_err(err)?;
         if existing_key {
             let store = Arc::clone(&deps.store);
-            let account = deps.identity_account.clone();
+            // This relay's key (#1176), not the install's base account.
+            let account = identities::identity_account_at(db_path, &deps.identity_account, origin)
+                .map_err(err)?;
             let found = tokio::task::spawn_blocking(move || {
                 DeviceIdentity::load(store.as_ref(), &account).map(|i| i.is_some())
             })
@@ -1022,7 +1025,11 @@ impl RelayState {
     /// device entry stays in the account until revoked from another device.
     pub async fn reset(&self, db_path: &Path) -> Result<(), String> {
         *self.flow.lock().await = None;
+        // The relay a sign-in or enrolment was under way with, when no
+        // relay URL is saved yet: its key (#1176) is this install's too.
+        let mut running = None;
         if let Some(c) = self.client.lock().await.take() {
+            running = Some(c.origin().clone());
             c.close().await;
         }
         self.set_removed(None);
@@ -1033,7 +1040,8 @@ impl RelayState {
         let origin = db
             .get_app_setting(SETTING_URL)
             .map_err(err)?
-            .and_then(|u| RelayOrigin::parse(&u).ok());
+            .and_then(|u| RelayOrigin::parse(&u).ok())
+            .or(running);
         let had_install = db
             .get_app_setting(SETTING_INSTALL_ID)
             .map_err(err)?
@@ -1043,16 +1051,26 @@ impl RelayState {
             match (self.deps)(db_path.to_path_buf()) {
                 Ok(deps) => {
                     let store = Arc::clone(&deps.store);
-                    let identity = deps.identity_account.clone();
-                    let tokens = origin.as_ref().map(|o| token_account(&identity, o));
+                    let base = deps.identity_account.clone();
+                    let tokens = origin.as_ref().map(|o| token_account(&base, o));
+                    // The relay's own key (#1176), and the install's
+                    // pre-#1176 key if the relay used that one.
+                    let mut keys = vec![base];
+                    if let Some(o) = &origin {
+                        let key =
+                            identities::identity_account_at(db_path, &keys[0], o).map_err(err)?;
+                        if key != keys[0] {
+                            keys.push(key);
+                        }
+                    }
                     let deleted = tokio::task::spawn_blocking(move || {
                         // Deleting an identity item is otherwise never done;
                         // here the install is being retired and its id
-                        // rotated, so nothing will read this item again.
+                        // rotated, so nothing will read these items again.
                         if let Some(t) = tokens {
                             store.delete(&t)?;
                         }
-                        store.delete(&identity)
+                        keys.iter().try_for_each(|k| store.delete(k))
                     })
                     .await
                     .map_err(err)?;
@@ -1078,6 +1096,9 @@ impl RelayState {
                 }
             }
         }
+        // The install id rotates, so no recorded key is this install's any
+        // more (#1176).
+        db.relay_identity_forget_all().map_err(err)?;
         for key in [
             SETTING_URL,
             SETTING_ENABLED,

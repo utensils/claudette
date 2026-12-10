@@ -129,6 +129,36 @@ impl Database {
         )? > 0)
     }
 
+    /// The user compared `fingerprint` with the person out of band (D74):
+    /// bind it as confirmed in place of any other, lift a refusal and
+    /// record `verified_by`, in one transaction (#1298). The same result as
+    /// forgetting the binding, binding and confirming `fingerprint`,
+    /// lifting the refusal and setting `verified_by` one after another,
+    /// with no moment in between where the account is unbound.
+    pub fn relay_trust_compared(
+        &self,
+        relay_origin: &str,
+        account_id: &str,
+        fingerprint: &str,
+        verified_by: &str,
+    ) -> Result<(), rusqlite::Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO relay_contact_trust
+               (relay_origin, account_id, expected_fingerprint, expected_confirmed,
+                refused_reason, verified_by)
+             VALUES (?1, ?2, ?3, 1, NULL, ?4)
+             ON CONFLICT (relay_origin, account_id) DO UPDATE
+               SET expected_fingerprint = excluded.expected_fingerprint,
+                   expected_confirmed = 1,
+                   refused_reason = NULL,
+                   verified_by = excluded.verified_by,
+                   updated_at = datetime('now')",
+            params![relay_origin, account_id, fingerprint, verified_by],
+        )?;
+        tx.commit()
+    }
+
     /// Set (`Some`) or lift (`None`) a refusal.
     pub fn relay_trust_set_refused(
         &self,
@@ -284,6 +314,61 @@ mod tests {
 
     const O: &str = "https://relay.example.com";
     const A: &str = "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e";
+
+    /// #1298: the one-transaction comparison leaves every starting state
+    /// exactly as the old five separate writes did.
+    #[test]
+    fn a_compared_fingerprint_matches_the_separate_writes_from_every_state() {
+        let fp = "1".repeat(30);
+        let other = "2".repeat(30);
+        type Setup = fn(&Database, &str);
+        let states: [(&str, Setup); 6] = [
+            ("no row", |_, _| {}),
+            ("tentative other", |db, o| {
+                db.relay_trust_set_expected(O, A, o).unwrap();
+            }),
+            ("confirmed other", |db, o| {
+                db.relay_trust_set_expected(O, A, o).unwrap();
+                assert!(db.relay_trust_confirm_expected(O, A, o).unwrap());
+            }),
+            ("refused", |db, o| {
+                db.relay_trust_set_expected(O, A, o).unwrap();
+                db.relay_trust_set_refused(O, A, Some("log contradicts link"))
+                    .unwrap();
+            }),
+            ("refused, no binding, first use", |db, _| {
+                db.relay_trust_set_refused(O, A, Some("bad")).unwrap();
+                db.relay_trust_set_verified_by(O, A, "first_use").unwrap();
+            }),
+            ("same, tentative", |db, _| {
+                db.relay_trust_set_expected(O, A, &"1".repeat(30)).unwrap();
+            }),
+        ];
+        for (name, setup) in states {
+            let old = Database::open_in_memory().unwrap();
+            setup(&old, &other);
+            old.relay_trust_forget_expected(O, A).unwrap();
+            assert_eq!(
+                old.relay_trust_set_expected(O, A, &fp).unwrap(),
+                BindOutcome::Bound
+            );
+            old.relay_trust_confirm_expected(O, A, &fp).unwrap();
+            old.relay_trust_set_refused(O, A, None).unwrap();
+            old.relay_trust_set_verified_by(O, A, "compared").unwrap();
+
+            let new = Database::open_in_memory().unwrap();
+            setup(&new, &other);
+            new.relay_trust_compared(O, A, &fp, "compared").unwrap();
+
+            let row = new.relay_trust_load(O, A).unwrap();
+            assert_eq!(row, old.relay_trust_load(O, A).unwrap(), "{name}");
+            let row = row.unwrap();
+            assert_eq!(row.expected_fingerprint.as_deref(), Some(fp.as_str()));
+            assert!(row.expected_confirmed, "{name}");
+            assert_eq!(row.refused_reason, None, "{name}");
+            assert_eq!(row.verified_by.as_deref(), Some("compared"), "{name}");
+        }
+    }
 
     #[test]
     fn trust_columns_are_set_independently() {

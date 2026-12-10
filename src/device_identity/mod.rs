@@ -69,10 +69,14 @@
 //!
 //! # Keychain item (local only, not protocol)
 //!
-//! One generic-password item per Claudette instance, service
-//! [`KEYCHAIN_SERVICE`], account [`keychain_account`] (scoped by the
-//! instance's data directory, so a dev or `--clone` instance never shares
-//! the installed app's device key), holding 65 bytes: a storage version byte (`0x01`),
+//! One generic-password item per Claudette instance and relay origin,
+//! service [`KEYCHAIN_SERVICE`]. The account is derived from the
+//! instance's [`keychain_account`] (scoped by the instance's data
+//! directory, so a dev or `--clone` instance never shares the installed
+//! app's device key) and the relay origin, so two relays never see the same
+//! key: see `crate::relay::identities` (#1176). Relays enrolled before
+//! #1176 keep the key filed under the instance account itself. Each item
+//! holds 65 bytes: a storage version byte (`0x01`),
 //! the 32-byte Ed25519 seed, then the 32-byte X25519 secret. One item
 //! means the two keys are written together; there is no state with one
 //! key stored and the other missing. The binding signature is not stored:
@@ -353,8 +357,10 @@ impl fmt::Debug for DeviceIdentity {
 }
 
 impl DeviceIdentity {
-    /// Load this install's identity from the OS keychain, creating and
-    /// storing a new one if there is none.
+    /// Load the identity filed under this instance's base account from the
+    /// OS keychain, creating and storing a new one if there is none. The
+    /// relay client does not use this: it loads the key of one relay
+    /// origin (`crate::relay::identities`).
     ///
     /// Blocks (keychain I/O, possibly an OS prompt): call it from
     /// `spawn_blocking` in async code. Only the relay-enable path

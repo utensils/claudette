@@ -10,6 +10,8 @@
 //! - [`http`], [`api`], [`discovery`], [`tokens`]: the HTTPS API, the
 //!   capability handshake, and token storage (OS keychain only) with
 //!   single-flight refresh and device-key recovery.
+//! - [`identities`]: which keychain item holds the device key for each
+//!   relay origin: one key per relay (#1176).
 //! - [`enrol`]: root, ticket, sign-in and headless enrolment with the
 //!   mandatory fingerprint checks.
 //! - [`channels`]: a small Phoenix Channels v2 client.
@@ -42,6 +44,7 @@ pub mod enrol;
 pub mod error;
 pub mod grants;
 pub mod http;
+pub mod identities;
 pub mod layouts;
 pub mod mailbox;
 pub mod path_stats;

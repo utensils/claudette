@@ -345,13 +345,19 @@ impl PinStore {
     /// fingerprint of the log the relay serves for `account_id` now (D74):
     /// lift a refusal, bind that fingerprint as confirmed in place of any
     /// other, and record the account as compared.
+    ///
+    /// One transaction (#1298): no other connection ever sees the account
+    /// unbound in between, so a concurrent sync cannot pin it on first use.
     pub fn trust_compared(&self, account_id: Uuid, fingerprint: &str) -> Result<(), RelayError> {
         let digits = super::device_log::fingerprint_digits(fingerprint);
-        self.forget_binding(account_id)?;
-        self.expect_fingerprint(account_id, &digits)?;
-        self.confirm_fingerprint(account_id, &digits)?;
-        self.lift_refusal(account_id)?;
-        self.set_verified_by(account_id, VerifiedBy::Compared)
+        self.db(|db| {
+            db.relay_trust_compared(
+                self.origin.as_str(),
+                &account_id.to_string(),
+                &digits,
+                VerifiedBy::Compared.as_str(),
+            )
+        })
     }
 
     /// Replace the fingerprint a link bound to `account_id`, if one is
