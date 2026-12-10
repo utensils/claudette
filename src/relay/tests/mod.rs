@@ -18,6 +18,7 @@ mod enrol;
 mod fake;
 mod fake_teams;
 mod pins;
+mod push;
 mod signaling;
 mod teams;
 mod tokens;

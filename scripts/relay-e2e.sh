@@ -19,6 +19,9 @@
 #   RELAY_FEATURE_TEAMS
 #                 Whether the relay offers teams (default: true). Set it to
 #                 false to check the client against a relay without them.
+#   RELAY_FEATURE_PUSH
+#                 Whether the relay offers push wakes (default: true), always
+#                 on the in-memory test adapter: no push leaves the machine.
 #
 # Needs: Postgres on localhost:5432, user and password postgres (as
 # relay/config/dev.exs), mix (Elixir from relay/mise.toml), cargo, curl,
@@ -145,6 +148,7 @@ for attempt in 1 2 3; do
   log "starting relay on $url (attempt $attempt)"
   relay_env PORT="$port" RELAY_ORIGIN="$url" \
     RELAY_FEATURE_PIPE=true RELAY_FEATURE_DIRECT_WSS=true RELAY_FEATURE_INVITE_CODES=true RELAY_FEATURE_TEAMS="${RELAY_FEATURE_TEAMS:-true}" \
+    RELAY_FEATURE_PUSH="${RELAY_FEATURE_PUSH:-true}" RELAY_PUSH_ADAPTER=test \
     mix phx.server </dev/null >>"$relay_log" 2>&1 &
   relay_pid=$!
   healthy=false

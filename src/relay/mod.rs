@@ -23,6 +23,8 @@
 //!   (#1130).
 //! - [`teams`]: teams, team presence, invites and teammates' pinned logs
 //!   (§12).
+//! - [`push`]: push-token registration and the host's content-free wake
+//!   requests (§13).
 //!
 //! Nothing here runs unless the relay is enabled: see
 //! [`RelayClient::start_if_enabled`].
@@ -41,6 +43,7 @@ pub mod http;
 pub mod layouts;
 pub mod path_stats;
 pub mod pins;
+pub mod push;
 pub mod session;
 pub mod signaling;
 pub mod teams;

@@ -544,7 +544,7 @@ async fn an_expired_access_token_is_refreshed_once_and_the_call_retried() {
 // ---- Trust checks at the client level ----
 
 /// Host A (test device A): signed in, root, connected and ready.
-async fn ready_host_a(phoenix: &FakePhoenix, instance: &str) -> (Device, uuid::Uuid) {
+pub(super) async fn ready_host_a(phoenix: &FakePhoenix, instance: &str) -> (Device, uuid::Uuid) {
     phoenix.relay.lock().invites.insert("ABCD2345".into());
     let a = start_device_a(phoenix, instance).await;
     let account = a

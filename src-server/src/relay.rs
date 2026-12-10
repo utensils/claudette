@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use claudette::db::Database;
 use claudette::relay::grants::{GrantsAccess, PersonGrants};
+use claudette::relay::push::{WAKE_MIN_INTERVAL, WakeSink, WakeWatcher, run_wake_watcher};
 use claudette::relay::session::direct::TRANSPORT_MOVED;
 use claudette::relay::session::{
     AcceptorConfig, AcceptorHandle, AttachSignal, Attachment, EventHandoff, Inbound,
@@ -629,6 +630,9 @@ pub struct RelayHost {
     direct: Option<Arc<DirectListener>>,
     /// The person grants of this relay origin (#1126).
     grants: PersonGrants,
+    /// Asks the relay to wake this account's phones when an agent needs
+    /// the user (§13.2, #1132). Idle unless the relay offers push.
+    wake: WakeWatcher,
 }
 
 impl RelayHost {
@@ -657,6 +661,7 @@ impl RelayHost {
     /// (`ended_by_host`), stop the acceptor and disconnect from the relay.
     /// Works on a shared handle and more than once.
     pub async fn stop(&self) {
+        self.wake.stop();
         // Not connectable first, so no new offer arrives while sessions
         // end. Bounded: the relay may be unreachable.
         let _ = tokio::time::timeout(
@@ -797,6 +802,11 @@ pub async fn start_relay_host_on(
     let signaling: Arc<dyn Signaling> = Arc::clone(&client) as Arc<dyn Signaling>;
     let grants = PersonGrants::new(db_path.to_path_buf(), client.origin().clone());
     let access: Arc<dyn GuestAccess> = Arc::new(GrantsAccess::new(grants.clone(), approvals));
+    let wake = run_wake_watcher(
+        Arc::clone(&client) as Arc<dyn WakeSink>,
+        host.subscribe(),
+        WAKE_MIN_INTERVAL,
+    );
     let (acceptor, direct) = start_acceptor(
         db_path,
         signaling,
@@ -813,5 +823,6 @@ pub async fn start_relay_host_on(
         acceptor,
         direct,
         grants,
+        wake,
     })
 }
