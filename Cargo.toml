@@ -127,3 +127,16 @@ harness = false
 # Probes PATH for direnv/mise/nix so env-provider integration tests
 # can compile-out when the tool isn't installed on the build host.
 which = "7"
+
+# Keep `target/` small. Every workspace is its own git worktree with its own
+# `target/`, so debug info is paid for once per worktree. Line tables keep
+# file and line numbers in panic backtraces for our crates; dependencies get
+# no debug info. To step through our crates in a debugger, override for one
+# build (dependencies stay without debug info):
+#   CARGO_PROFILE_DEV_DEBUG=full cargo build
+# The `test` profile inherits these settings.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
