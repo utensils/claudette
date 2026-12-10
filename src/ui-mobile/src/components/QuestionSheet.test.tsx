@@ -30,7 +30,7 @@ function open(questions: AgentQuestion[]) {
 const press = (name: string) => userEvent.click(screen.getByRole("button", { name }));
 
 describe("optional questions", () => {
-  it("says a question is optional, and says nothing for a required one", () => {
+  it("marks an optional question with an Optional chip", () => {
     open([NOTES]);
     expect(screen.getByText("Optional")).toBeInTheDocument();
   });

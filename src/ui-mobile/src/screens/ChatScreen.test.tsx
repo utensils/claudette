@@ -455,6 +455,21 @@ describe("optional questions and permission options in the chat", () => {
     expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true, option_id: "allow-once-id" });
   });
 
+  it("Allow once sends the allow-once id whatever order the host lists the options in, and does not depend on option names", async () => {
+    const [once, always, reject] = ACP_PERMISSION_OPTIONS;
+    const params = await allowWith(
+      { command: "git push", acpOptions: [always, reject, { ...once, name: "Allow" }] },
+      "Allow once",
+    );
+    expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true, option_id: "allow-once-id" });
+  });
+
+  it("Allow once sends no option id when a kind differs in case", async () => {
+    const [once, always] = ACP_PERMISSION_OPTIONS;
+    const params = await allowWith({ command: "git push", acpOptions: [always, { ...once, kind: "Allow_Once" }] }, "Allow once");
+    expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true });
+  });
+
   it("Allow once sends no option id when the host offers only allow once", async () => {
     const params = await allowWith({ command: "git push", acpOptions: [ACP_PERMISSION_OPTIONS[0], ACP_PERMISSION_OPTIONS[2]] }, "Allow once");
     expect(params).toEqual({ chat_session_id: "chat-1", tool_use_id: "tool-acp", approved: true });

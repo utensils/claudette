@@ -19,7 +19,7 @@ import {
 } from "../client";
 import { asRecord, str } from "../client/decode";
 import { TimelineList } from "../chat/ChatParts";
-import { pendingFromPrompt, pendingFromSnapshot, planOf, allowOnceOptionId, questionsOf, targetOf, type PendingControl } from "../chat/pending";
+import { allowOnceOptionId, pendingFromPrompt, pendingFromSnapshot, planOf, questionsOf, targetOf, type PendingControl } from "../chat/pending";
 import { applyStreamEvent, EMPTY_TURN, type LiveTurn } from "../chat/stream";
 import { buildTimeline, liveItems, persistedToolIds } from "../chat/timeline";
 import { ChoiceList } from "../components/ChoiceList";
