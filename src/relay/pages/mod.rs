@@ -200,7 +200,7 @@ impl RelayClient {
     }
 
     /// `GET /pages` (§22.5): the account's unexpired pages, live or taken
-    /// down. Entries that do not parse are skipped.
+    /// down. An entry that does not parse fails the call.
     pub async fn pages_on_relay(&self) -> Result<Vec<RemotePage>, RelayError> {
         self.require_pages().await?;
         self.page_signer()?;
@@ -211,9 +211,10 @@ impl RelayClient {
                 async move { api.pages_list(&token).await }
             })
             .await?;
-        Ok(wire
-            .into_iter()
-            .filter_map(|w| {
+        // One entry the client cannot read fails the whole list, so a
+        // caller never takes an unread page for one the relay dropped.
+        wire.into_iter()
+            .map(|w| {
                 Some(RemotePage {
                     page_id: PageId::parse(&w.page_id).ok()?,
                     mode: match w.mode.as_str() {
@@ -230,7 +231,10 @@ impl RelayClient {
                     },
                 })
             })
-            .collect())
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                RelayError::Protocol("the relay's page list has an unreadable entry".into())
+            })
     }
 
     /// A private link's current blob from the content host

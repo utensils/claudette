@@ -76,7 +76,8 @@ impl RelayControl {
         .await?)
     }
 
-    /// Republish page `id` with a newer version (D80). For a private link,
+    /// Republish page `id` with a newer version (D80). A public page needs
+    /// `relay_readable_confirmed` again. For a private link,
     /// `pasted_link` updates it in place; without it a new link is made
     /// and the old page named for the person to unpublish (D85).
     pub async fn page_republish(
@@ -84,18 +85,26 @@ impl RelayControl {
         id: &str,
         version: Option<u32>,
         pasted_link: Option<&str>,
+        relay_readable_confirmed: bool,
         expires_in_seconds: Option<u64>,
     ) -> Result<Republished, RelayUiError> {
+        let confirmed = relay_readable_confirmed.then(RelayReadable::confirmed_by_user);
         let client = self.client()?;
         let root = self.documents_root();
         let ctx = PagesContext {
             db_path: &self.db_path,
             documents_root: &root,
         };
-        Ok(
-            outgoing::republish(&client, &ctx, id, version, pasted_link, expires_in_seconds)
-                .await?,
+        Ok(outgoing::republish(
+            &client,
+            &ctx,
+            id,
+            version,
+            pasted_link,
+            confirmed,
+            expires_in_seconds,
         )
+        .await?)
     }
 
     pub async fn page_unpublish(&self, id: &str) -> Result<(), RelayUiError> {

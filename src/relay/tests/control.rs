@@ -167,7 +167,12 @@ async fn launch_touches_nothing_unless_enrolled() {
             .unwrap_err();
         assert_eq!(e.code, crate::relay::control::CONFIRMATION_REQUIRED);
         assert!(control.page_unpublish("x").await.is_err());
-        assert!(control.page_republish("x", None, None, None).await.is_err());
+        assert!(
+            control
+                .page_republish("x", None, None, false, None)
+                .await
+                .is_err()
+        );
         assert_eq!(*hooks.started.lock().unwrap(), 0);
         assert_eq!(control.status().phase, expected, "pages changed the status");
     }

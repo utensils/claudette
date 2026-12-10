@@ -218,18 +218,26 @@ fn remote_error(resp: &HttpResponse) -> RelayError {
     })
 }
 
+/// The codes a page operation may answer (§22.5) that [`ErrorCode`] has
+/// no variant for.
+const PAGE_CODES: &[&str] = &[
+    "not_found",
+    "revision_conflict",
+    "too_many_pages",
+    "page_taken_down",
+    "page_too_large",
+];
+
 /// Drop the relay's free-text message, keeping the code: for answers
-/// that must never echo anything back (pages, D83).
+/// that must never echo anything back (pages, D83). A code this client
+/// does not know is replaced by the HTTP status, so a relay cannot carry
+/// a page id in it either.
 fn without_message(e: RelayError) -> RelayError {
     match e {
         RelayError::Remote(mut r) => {
             r.message.clear();
-            // A code is an identifier; anything longer or odder is dropped.
             if let ErrorCode::Other(c) = &r.code
-                && (c.len() > 40
-                    || !c
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit()))
+                && !PAGE_CODES.contains(&c.as_str())
             {
                 r.code = ErrorCode::Other(format!("http_{}", r.status.unwrap_or(0)));
             }

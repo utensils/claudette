@@ -44,7 +44,8 @@ pub async fn relay_page_publish(
 }
 
 /// Republish page `id` with a newer version, only when the person asks
-/// (D80). For a private link, `pasted_link` (the old link, pasted back)
+/// (D80). A public page needs `relay_readable_confirmed` again. For a
+/// private link, `pasted_link` (the old link, pasted back)
 /// updates it in place; without it a new link is made and `replaces`
 /// names the old page, which stays live until unpublished (D85).
 #[tauri::command]
@@ -53,10 +54,17 @@ pub async fn relay_page_republish(
     id: String,
     version: Option<u32>,
     pasted_link: Option<String>,
+    relay_readable_confirmed: bool,
     expires_in_seconds: Option<u64>,
 ) -> R<Republished> {
     control(&app)?
-        .page_republish(&id, version, pasted_link.as_deref(), expires_in_seconds)
+        .page_republish(
+            &id,
+            version,
+            pasted_link.as_deref(),
+            relay_readable_confirmed,
+            expires_in_seconds,
+        )
         .await
 }
 

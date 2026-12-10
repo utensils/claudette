@@ -54,16 +54,23 @@ async fn wait_status(url: &str, status: u16, what: &str) {
 #[ignore = "needs a running relay: make relay-e2e"]
 async fn pages_publish_republish_unpublish_and_expire_against_the_real_relay() {
     let env = env();
-    // `RELAY_FEATURE_PAGES=false make relay-e2e` runs a relay without pages.
-    if std::env::var("RELAY_FEATURE_PAGES").as_deref() == Ok("false") {
-        eprintln!("pages are off at this relay: skipped");
-        return;
-    }
     let content_url = std::env::var("RELAY_E2E_CONTENT_URL")
         .expect("RELAY_E2E_CONTENT_URL is not set: run this suite with `make relay-e2e`");
     let device = Device::new("pages-desk", &env.origin);
     let client = sign_in_root(&env, &device, "E2E Pages").await;
-    let config = client.pages_config().expect("the relay offers pages");
+    // `RELAY_FEATURE_PAGES=false make relay-e2e`, or an older relay under
+    // RELAY_DIR, has no pages: nothing to test then. With this checkout's
+    // relay and pages on, the script sets RELAY_E2E_EXPECT_PAGES=1 and a
+    // relay without pages is a failure, not a skip.
+    let Some(config) = client.pages_config() else {
+        assert!(
+            std::env::var("RELAY_E2E_EXPECT_PAGES").as_deref() != Ok("1"),
+            "RELAY_E2E_EXPECT_PAGES=1 but the relay does not offer pages"
+        );
+        eprintln!("pages are off at this relay: skipped");
+        client.shutdown().await;
+        return;
+    };
     assert_eq!(config.content_origin.as_str(), content_url);
 
     let root = device.dir.path().join("documents");
@@ -149,9 +156,17 @@ async fn pages_publish_republish_unpublish_and_expire_against_the_real_relay() {
 
     // Republished in place with the pasted link: same key, new version.
     let v2 = new_version("<html><head></head><body><p>two</p></body></html>");
-    let republished = outgoing::republish(&client, &ctx, &private.page.id, None, Some(&link), None)
-        .await
-        .expect("private link republished in place");
+    let republished = outgoing::republish(
+        &client,
+        &ctx,
+        &private.page.id,
+        None,
+        Some(&link),
+        None,
+        None,
+    )
+    .await
+    .expect("private link republished in place");
     assert!(republished.link.is_none() && republished.replaces.is_none());
     assert_eq!(republished.page.revision, 2);
     let blob = client.fetch_link_blob(&config, &page_id).await.unwrap();

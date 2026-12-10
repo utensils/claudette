@@ -186,6 +186,7 @@ async fn the_upload_never_carries_the_link_key() {
         None,
         Some(&link),
         None,
+        None,
     )
     .await
     .unwrap();
@@ -293,6 +294,7 @@ async fn private_links_are_republished_in_place_only_with_the_pasted_link() {
         None,
         Some(&other),
         None,
+        None,
     )
     .await
     .unwrap_err();
@@ -307,6 +309,7 @@ async fn private_links_are_republished_in_place_only_with_the_pasted_link() {
         None,
         Some(&wrong),
         None,
+        None,
     )
     .await
     .unwrap_err();
@@ -319,6 +322,7 @@ async fn private_links_are_republished_in_place_only_with_the_pasted_link() {
         None,
         Some("nope"),
         None,
+        None,
     )
     .await
     .unwrap_err();
@@ -326,9 +330,17 @@ async fn private_links_are_republished_in_place_only_with_the_pasted_link() {
     assert_eq!(fx.uploads().len(), 1, "nothing uploaded for a refused link");
 
     // No link: a new page, and the old one named but still live.
-    let r = outgoing::republish(fx.client(), &fx.ctx(), &first.page.id, None, None, None)
-        .await
-        .unwrap();
+    let r = outgoing::republish(
+        fx.client(),
+        &fx.ctx(),
+        &first.page.id,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(r.replaces.as_deref(), Some(first.page.id.as_str()));
     let new_link = r.link.unwrap();
     assert_ne!(new_link.expose(), first.link.expose());
@@ -355,10 +367,25 @@ async fn republish_needs_a_newer_version_and_follows_other_devices() {
     let p = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
         .await
         .unwrap();
-    let e = outgoing::republish(fx.client(), &fx.ctx(), &p.page.id, None, None, None)
+    let e = outgoing::republish(
+        fx.client(),
+        &fx.ctx(),
+        &p.page.id,
+        None,
+        None,
+        Some(RelayReadable::confirmed_by_user()),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e, PagesError::NotNewer);
+    // New content for a public page needs the confirmation again.
+    fx.new_version("<p>unconfirmed</p>");
+    let e = outgoing::republish(fx.client(), &fx.ctx(), &p.page.id, None, None, None, None)
         .await
         .unwrap_err();
-    assert_eq!(e, PagesError::NotNewer);
+    assert_eq!(e, PagesError::ConfirmationRequired);
+    assert_eq!(fx.uploads().len(), 1);
 
     // Another device of the account republished: the stored revision is
     // stale, the relay answers 409, and the app catches up once.
@@ -370,9 +397,17 @@ async fn republish_needs_a_newer_version_and_follows_other_devices() {
         .values_mut()
         .for_each(|p| p.revision = 3);
     fx.new_version("<p>two</p>");
-    let r = outgoing::republish(fx.client(), &fx.ctx(), &p.page.id, None, None, None)
-        .await
-        .unwrap();
+    let r = outgoing::republish(
+        fx.client(),
+        &fx.ctx(),
+        &p.page.id,
+        None,
+        None,
+        Some(RelayReadable::confirmed_by_user()),
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(r.page.revision, 4);
 
     // Taken down by the operator: listed as such, never republished.
@@ -386,9 +421,17 @@ async fn republish_needs_a_newer_version_and_follows_other_devices() {
     let listed = outgoing::list(fx.client(), &fx.ctx()).await.unwrap();
     assert_eq!(listed.pages[0].state, "taken_down");
     fx.new_version("<p>three</p>");
-    let e = outgoing::republish(fx.client(), &fx.ctx(), &p.page.id, None, None, None)
-        .await
-        .unwrap_err();
+    let e = outgoing::republish(
+        fx.client(),
+        &fx.ctx(),
+        &p.page.id,
+        None,
+        None,
+        Some(RelayReadable::confirmed_by_user()),
+        None,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(e, PagesError::TakenDown);
     fx.client().close().await;
 }
@@ -435,6 +478,60 @@ async fn unpublish_and_expiry_forget_the_page() {
             .unwrap()
             .is_empty()
     );
+    fx.client().close().await;
+}
+
+/// A list entry the client cannot read fails the whole list: no page is
+/// taken for gone, and an unpublish that has to consult the list does not
+/// report success for a page that may still be live.
+#[tokio::test]
+async fn an_unreadable_list_entry_forgets_nothing() {
+    let fx = fixture("pages-unreadable").await;
+    let p = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
+        .await
+        .unwrap();
+    fx.phoenix.relay.lock().pages_fake.list_state_override = Some("suspended");
+    let listed = outgoing::list(fx.client(), &fx.ctx()).await.unwrap();
+    assert!(listed.available && !listed.synced);
+    assert_eq!(listed.pages.len(), 1);
+    // A stale revision sends unpublish down the list path.
+    fx.phoenix
+        .relay
+        .lock()
+        .pages_fake
+        .pages
+        .values_mut()
+        .for_each(|p| p.revision = 5);
+    let e = outgoing::unpublish(fx.client(), &fx.ctx(), &p.page.id)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "protocol_error");
+    assert_eq!(fx.phoenix.relay.lock().pages_fake.live(), 1);
+    assert_eq!(
+        outgoing::list(fx.client(), &fx.ctx())
+            .await
+            .unwrap()
+            .pages
+            .len(),
+        1
+    );
+    fx.client().close().await;
+}
+
+/// A publish whose answer cannot be used may still have made the page
+/// live: the app takes it down again rather than leave it unlisted.
+#[tokio::test]
+async fn a_publish_without_a_usable_answer_is_taken_down_again() {
+    let fx = fixture("pages-orphan").await;
+    fx.phoenix.relay.lock().pages_fake.answer_override = Some(b"{\"revision\": 9}".to_vec());
+    let e = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "protocol_error");
+    assert_eq!(fx.phoenix.relay.lock().pages_fake.live(), 0);
+    assert_eq!(fx.uploads().len(), 2, "the publish, then its unpublish");
+    let listed = outgoing::list(fx.client(), &fx.ctx()).await.unwrap();
+    assert!(listed.pages.is_empty());
     fx.client().close().await;
 }
 
@@ -630,6 +727,7 @@ async fn no_page_id_or_link_reaches_logs_events_or_errors() {
             &public_page.page.id,
             None,
             None,
+            Some(RelayReadable::confirmed_by_user()),
             None,
         )
         .await;
@@ -667,6 +765,7 @@ async fn no_page_id_or_link_reaches_logs_events_or_errors() {
             None,
             Some(&format!("{link}x")),
             None,
+            None,
         )
         .await
         .unwrap_err(),
@@ -679,6 +778,7 @@ async fn no_page_id_or_link_reaches_logs_events_or_errors() {
             &private.page.id,
             None,
             Some(&link),
+            None,
             None,
         )
         .await

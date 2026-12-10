@@ -62,6 +62,9 @@ pub enum PagesError {
     /// The relay is off, pages are off on it, or its content origin is
     /// unusable (§3.2, §22.2).
     PagesOff,
+    /// New content for a public page without the person's confirmation
+    /// that the relay operator can read it (§22).
+    ConfirmationRequired,
     NotEnrolled,
     UnknownDocument,
     /// No page with this handle for this relay and account.
@@ -91,6 +94,7 @@ impl PagesError {
     pub fn code(&self) -> String {
         match self {
             Self::PagesOff => "feature_disabled".into(),
+            Self::ConfirmationRequired => "confirmation_required".into(),
             Self::NotEnrolled => "not_enrolled".into(),
             Self::UnknownDocument => "unknown_document".into(),
             Self::UnknownPage => "unknown_page".into(),
@@ -119,6 +123,7 @@ impl std::fmt::Display for PagesError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let text = match self {
             Self::PagesOff => "this relay does not offer public pages or private links",
+            Self::ConfirmationRequired => "confirm that the relay operator can read a public page",
             Self::NotEnrolled => "this device is not signed in to the relay",
             Self::UnknownDocument => "the document or version does not exist",
             Self::UnknownPage => "the page no longer exists",
@@ -410,7 +415,7 @@ async fn publish_new(
         None => public_page_url(&config.content_origin, &page_id),
     }
     .ok_or(PagesError::PagesOff)?;
-    let accepted = client
+    let accepted = match client
         .page_operation(PageRequest {
             op: PageOpKind::Publish,
             page_id,
@@ -419,7 +424,27 @@ async fn publish_new(
             expires_in_ms,
             content: &body,
         })
-        .await?;
+        .await
+    {
+        Ok(a) => a,
+        // The relay refused: nothing is live.
+        Err(e @ RelayError::Remote(_)) => return Err(e.into()),
+        // No usable answer (lost, malformed): the page may be live with no
+        // row to reach it from. Take it down again, best effort.
+        Err(e) => {
+            let _ = client
+                .page_operation(PageRequest {
+                    op: PageOpKind::Unpublish,
+                    page_id,
+                    mode,
+                    revision: 1,
+                    expires_in_ms: 0,
+                    content: &[],
+                })
+                .await;
+            return Err(e.into());
+        }
+    };
     let row = RelayPageRow {
         id: Uuid::new_v4().to_string(),
         relay_origin: client.origin().as_str().to_string(),
@@ -492,7 +517,9 @@ async fn refresh_row(
 }
 
 /// Republish page `id` with version `version` (default: current), which
-/// must be newer than the page's (D80). A public page is updated in place.
+/// must be newer than the page's (D80). A public page is updated in place,
+/// and only with `confirmed`: the person confirmed again that the relay
+/// operator can read the new content (§22).
 /// A private link is updated in place only when `pasted_link` is its link;
 /// otherwise a new private link is published and the old page named in
 /// [`Republished::replaces`] (D85).
@@ -502,6 +529,7 @@ pub async fn republish(
     id: &str,
     version: Option<u32>,
     pasted_link: Option<&str>,
+    confirmed: Option<RelayReadable>,
     expires_in_seconds: Option<u64>,
 ) -> Result<Republished, PagesError> {
     let config = client.require_pages().await?;
@@ -509,6 +537,9 @@ pub async fn republish(
     let mut row = load_row(ctx, client, &account, id)?;
     if row.taken_down {
         return Err(PagesError::TakenDown);
+    }
+    if row.mode == PageMode::Public && confirmed.is_none() {
+        return Err(PagesError::ConfirmationRequired);
     }
     let expires_in_ms = expiry_ms(&config, expires_in_seconds)?;
     let (html, number, title) = export(ctx, &row.document_id, version)?;

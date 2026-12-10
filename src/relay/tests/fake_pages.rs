@@ -37,6 +37,8 @@ pub struct PagesFake {
     pub echo_secrets: bool,
     /// Pages whose `expires_at` is at or before this are gone.
     pub now_ms: u64,
+    /// List every page with this `state` instead of its own.
+    pub list_state_override: Option<&'static str>,
 }
 
 impl PagesFake {
@@ -155,7 +157,8 @@ fn list(st: &mut FakeState, bearer: Option<&str>) -> HttpResponse {
         .map(|(id, p)| {
             json!({"page_id": b64(id), "mode": mode_name(p.mode), "revision": p.revision,
                    "expires_at": p.expires_at,
-                   "state": if p.taken_down { "taken_down" } else { "live" },
+                   "state": st.pages_fake.list_state_override
+                       .unwrap_or(if p.taken_down { "taken_down" } else { "live" }),
                    "device_id": b64(&rec.device.unwrap())})
         })
         .collect();
