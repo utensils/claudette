@@ -12,6 +12,7 @@ use super::OpsError;
 use crate::agent_backend::{AgentBackendConfig, AgentBackendKind};
 use crate::metrics::{self, MetricsRange};
 use crate::model::DashboardMetrics;
+use crate::model::usage_breakdown::ModelCost;
 
 /// Usage over one window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -26,6 +27,11 @@ pub struct RangeUsage {
     pub output_tokens: u64,
     /// Cache reads over all input, 0.0 to 1.0.
     pub cache_hit_rate: f32,
+    /// `cost_usd` split by model, most expensive first; sums to `cost_usd`.
+    /// Its `None` row is cost with no model recorded. Feature
+    /// `usage_by_model`; absent from replies of hosts without it.
+    #[serde(default)]
+    pub by_model: Vec<ModelCost>,
 }
 
 impl From<DashboardMetrics> for RangeUsage {
@@ -37,6 +43,7 @@ impl From<DashboardMetrics> for RangeUsage {
             input_tokens: m.total_input_tokens_30d,
             output_tokens: m.total_output_tokens_30d,
             cache_hit_rate: m.cache_hit_rate_30d,
+            by_model: Vec::new(),
         }
     }
 }
@@ -52,12 +59,19 @@ pub struct UsageSummary {
 }
 
 /// Usage for today and the last 30 days, from the desktop dashboard's
-/// query ([`metrics::dashboard_metrics_in_range`]).
+/// query, with its cost split by model
+/// ([`metrics::dashboard_metrics_with_cost_by_model`]).
 pub fn usage_summary(db_path: &Path) -> Result<UsageSummary, OpsError> {
+    let range = |range| -> Result<RangeUsage, OpsError> {
+        let (m, by_model) = metrics::dashboard_metrics_with_cost_by_model(db_path, range)?;
+        Ok(RangeUsage {
+            by_model,
+            ..m.into()
+        })
+    };
     Ok(UsageSummary {
-        today: metrics::dashboard_metrics_in_range(db_path, Some(MetricsRange::Today))?.into(),
-        thirty_days: metrics::dashboard_metrics_in_range(db_path, Some(MetricsRange::ThirtyDays))?
-            .into(),
+        today: range(MetricsRange::Today)?,
+        thirty_days: range(MetricsRange::ThirtyDays)?,
     })
 }
 
@@ -251,8 +265,97 @@ mod tests {
             metrics::dashboard_metrics_in_range(&path, Some(MetricsRange::ThirtyDays)).unwrap();
         assert_eq!(summary.thirty_days.cost_usd, dash.cost_30d_usd);
 
+        // With no per-turn rows, all cost is the no-model row.
+        for r in [&summary.today, &summary.thirty_days] {
+            assert_eq!(r.by_model.len(), 1);
+            assert_eq!(r.by_model[0].model, None);
+            assert!((r.by_model[0].cost_usd - r.cost_usd).abs() < 1e-9);
+        }
+
         let wire = serde_json::to_value(&summary).unwrap();
         assert!(wire.get("30d").is_some() && wire.get("today").is_some());
+    }
+
+    /// Cost by model carries model ids and dollars only: none of the turn's
+    /// workspace, chat, repository or backend ids, no paths, no token
+    /// counts. Ids are the turn's recorded model, as the desktop shows it.
+    #[test]
+    fn cost_by_model_carries_only_model_ids_and_cost() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let db = Database::open(&path).unwrap();
+        seed(&db);
+        let session = db.default_session_id_for_workspace("w1").unwrap().unwrap();
+        db.upsert_turn_usage(&crate::model::TurnUsage {
+            message_id: "m1".into(),
+            chat_session_id: session.clone(),
+            workspace_id: "w1".into(),
+            repository_id: Some("r1".into()),
+            backend_id: Some("private-gateway".into()),
+            backend_kind: Some("custom".into()),
+            harness: Some("claude_code".into()),
+            model: Some("claude-opus-5-5".into()),
+            effort: Some("high".into()),
+            input_tokens: Some(123_456),
+            output_tokens: Some(7),
+            cache_read_tokens: None,
+            cache_creation_tokens: None,
+            subagent_tokens: None,
+            cost_usd: Some(1.0),
+            cost_source: Some(crate::model::CostSource::Reported),
+            duration_ms: None,
+            created_at: "2026-01-01 00:00:00".into(),
+        })
+        .unwrap();
+
+        let today = usage_summary(&path).unwrap().today;
+        let models: Vec<_> = today.by_model.iter().map(|r| r.model.as_deref()).collect();
+        assert_eq!(models, [Some("claude-opus-5-5"), None]);
+
+        let wire = serde_json::to_value(&today.by_model).unwrap();
+        for row in wire.as_array().unwrap() {
+            let mut keys: Vec<_> = row.as_object().unwrap().keys().collect();
+            keys.sort();
+            assert_eq!(keys, ["cost_usd", "model"], "{row}");
+        }
+        let text = wire.to_string();
+        for leaked in [
+            &session,
+            "w1",
+            "r1",
+            "private-gateway",
+            "custom",
+            "claude_code",
+            "/tmp",
+            "123456",
+        ] {
+            assert!(!text.contains(leaked), "{leaked} leaked: {text}");
+        }
+    }
+
+    /// A reply from a host without the feature has no `by_model`: it still
+    /// reads, as empty. A model id the reader has never seen is just a
+    /// string, and a `null` model is the no-model row.
+    #[test]
+    fn replies_with_and_without_by_model_read() {
+        let range = serde_json::json!({
+            "cost_usd": 1.0, "sessions": 1, "success_rate": 1.0,
+            "input_tokens": 1, "output_tokens": 1, "cache_hit_rate": 0.0,
+        });
+        let old: RangeUsage = serde_json::from_value(range.clone()).unwrap();
+        assert!(old.by_model.is_empty());
+
+        let mut new = range;
+        new["by_model"] = serde_json::json!([
+            {"model": "a-model-from-next-year", "cost_usd": 0.75},
+            {"model": null, "cost_usd": 0.25},
+        ]);
+        let new: RangeUsage = serde_json::from_value(new).unwrap();
+        assert_eq!(
+            new.by_model[0].model.as_deref(),
+            Some("a-model-from-next-year")
+        );
+        assert_eq!(new.by_model[1].model, None);
     }
 
     fn model(id: &str) -> AgentBackendModel {

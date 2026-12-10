@@ -15,6 +15,7 @@ mod detail;
 mod range;
 mod usage;
 
+pub use cost::dashboard_metrics_with_cost_by_model;
 pub use detail::{LIST_LIMIT, MAX_ALL_SERIES_DAYS, MetricDetailError, metric_detail};
 pub use range::MetricsRange;
 pub use usage::{WorkspaceUsageTotals, workspace_usage_totals};

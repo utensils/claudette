@@ -61,6 +61,19 @@ pub struct UsageBreakdown {
     pub rows: Vec<UsageBreakdownRow>,
 }
 
+/// Cost attributed to one model: one row of the split of the dashboard's
+/// cost figure (`crate::metrics::dashboard_metrics_with_cost_by_model`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelCost {
+    /// The model id its turns recorded (`turn_usage.model`), the id the
+    /// desktop's usage breakdown shows. `None` for cost with no model
+    /// recorded: turns before per-turn usage existed, turns that recorded
+    /// no model, and the frozen totals of deleted workspaces.
+    #[serde(default)]
+    pub model: Option<String>,
+    pub cost_usd: f64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
