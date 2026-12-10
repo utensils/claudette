@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.31.0](https://github.com/utensils/claudette/compare/v0.30.0...v0.31.0) (2026-12-10)
+
+
+### Features
+
+* **antigravity:** elevate ACP chat UX to first-class parity ([#1110](https://github.com/utensils/claudette/issues/1110)) ([6186b66](https://github.com/utensils/claudette/commit/6186b667343410f195405277153448e27a3fbe98))
+* **blocks:** decision blocks in chat and documents, document status and a Decisions view ([#1257](https://github.com/utensils/claudette/issues/1257)) ([2f360e1](https://github.com/utensils/claudette/commit/2f360e1d7455151737c337e71ea43e84b95e03ff))
+* **chat:** collapse large fenced blocks into expandable previews ([#1108](https://github.com/utensils/claudette/issues/1108)) ([4f15374](https://github.com/utensils/claudette/commit/4f153743ed2a7a075c11c24eff4c771019ed1bb6))
+* **chat:** redesign subagent rows, agents header and waiting-on pane ([#1082](https://github.com/utensils/claudette/issues/1082)) ([acaefd8](https://github.com/utensils/claudette/commit/acaefd832f5daeea111d890369f636ade3123c17))
+* **dashboard:** open a detail view from each stat tile ([#1085](https://github.com/utensils/claudette/issues/1085)) ([49d9b9a](https://github.com/utensils/claudette/commit/49d9b9a369c2f7458a30fa68d20767b7f6f4c2ff))
+* **dashboard:** wire the Success and Cost detail modals ([#1142](https://github.com/utensils/claudette/issues/1142)) ([7499a9d](https://github.com/utensils/claudette/commit/7499a9d98145864162f5a29bcccfe687b836b539))
+* **documents:** versioned HTML documents from any agent harness ([#1104](https://github.com/utensils/claudette/issues/1104)) ([eb25768](https://github.com/utensils/claudette/commit/eb25768ce9ce87e52bd8b11c7a2b04ee7373e710))
+* **factory:** software factory with oversight UI, stall causes, setup sheet and review loops ([#1083](https://github.com/utensils/claudette/issues/1083)) ([209d089](https://github.com/utensils/claudette/commit/209d08914de432f03b0720aa58ef8c363dc7021d))
+* **metrics:** add get_metric_detail for sessions, success, commits and churn ([#1086](https://github.com/utensils/claudette/issues/1086)) ([d2b708b](https://github.com/utensils/claudette/commit/d2b708bb1b4b0610631678b07c439f6a80b49efb))
+* **models:** manage several API endpoints in one card ([#1080](https://github.com/utensils/claudette/issues/1080)) ([db9869e](https://github.com/utensils/claudette/commit/db9869e0b693e119f586e4bd67471902b1a5bb1e))
+* **scheduler:** support new workspace per run, model pinning, and editing un-run tasks ([#1109](https://github.com/utensils/claudette/issues/1109)) ([3c474bc](https://github.com/utensils/claudette/commit/3c474bcecfac001b4be7064f1c345b94210e6cd9))
+
+
+### Bug Fixes
+
+* **shell:** open links without a shell on Windows ([#1101](https://github.com/utensils/claudette/issues/1101)) ([64d54d7](https://github.com/utensils/claudette/commit/64d54d710890b93242cb8928372110f65995a0b5))
+* **workspace:** reclaim build output when archiving a worktree with uncommitted work ([#1237](https://github.com/utensils/claudette/issues/1237)) ([2200eda](https://github.com/utensils/claudette/commit/2200eda1e54871edffa9e132b89698d282dfe820))
+
 ## [0.30.0](https://github.com/utensils/claudette/compare/v0.29.0...v0.30.0) (2026-12-07)
 
 
