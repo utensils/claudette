@@ -87,4 +87,20 @@ describe("RelayPathStatsGroup", () => {
     expect(services.getRelayPathStats).toHaveBeenCalledTimes(2);
     expect(c.querySelector('[data-path="pipe"]')).not.toBeNull();
   });
+
+  it("keeps the loaded totals when a refresh fails, and says it failed", async () => {
+    services.getRelayPathStats.mockResolvedValueOnce(stats());
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const c = await render();
+    expect(c.textContent).not.toContain("relay_stats_failed");
+    services.getRelayPathStats.mockRejectedValueOnce(new Error("locked"));
+    const refresh = [...c.querySelectorAll("button")].find((b) => b.textContent === "relay_stats_refresh");
+    await actUi(async () => {
+      refresh?.click();
+      await Promise.resolve();
+    });
+    expect(c.querySelector('[role="alert"]')?.textContent).toBe("relay_stats_failed");
+    expect(c.querySelector('[data-path="pipe"]')?.textContent).toContain('"count":3');
+    expect([...c.querySelectorAll("button")].filter((b) => b.textContent === "relay_stats_refresh")).toHaveLength(1);
+  });
 });

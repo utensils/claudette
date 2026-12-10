@@ -61,7 +61,7 @@ fn u(v: &Value, key: &str) -> u64 {
 
 /// `1.5 MB`, `512 B` (powers of 1000, as the app shows them).
 pub(crate) fn human_bytes(n: u64) -> String {
-    const UNITS: [&str; 5] = ["KB", "MB", "GB", "TB", "PB"];
+    const UNITS: [&str; 5] = ["kB", "MB", "GB", "TB", "PB"];
     if n < 1000 {
         return format!("{n} B");
     }
@@ -191,8 +191,8 @@ Relay connections counted on this machine (kept 90 days, at most 5000 sessions).
 Since 2025-12-10: 3 sessions (2 served here, 1 to other devices).
 
 PATH      SESSIONS       TIME    RECEIVED        SENT
-pipe             3     2m 05s      2.5 KB       999 B
-direct           2     2h 03m      3.4 MB     12.0 KB
+pipe             3     2m 05s      2.5 kB       999 B
+direct           2     2h 03m      3.4 MB     12.0 kB
 iroh*            0         0s         0 B         0 B
 
 Direct upgrades: 3 offered, 3 tried, 2 succeeded, 1 failed; 1 fell back to the relay.
@@ -221,7 +221,7 @@ Direct upgrades: 3 offered, 3 tried, 2 succeeded, 1 failed; 1 fell back to the r
     fn units() {
         assert_eq!(human_bytes(0), "0 B");
         assert_eq!(human_bytes(999), "999 B");
-        assert_eq!(human_bytes(1_000), "1.0 KB");
+        assert_eq!(human_bytes(1_000), "1.0 kB");
         assert_eq!(human_bytes(1_234_567_890), "1.2 GB");
         assert_eq!(human_duration(59_999), "59s");
         assert_eq!(human_duration(3_600_000), "1h 00m");

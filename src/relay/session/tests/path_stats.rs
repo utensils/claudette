@@ -71,7 +71,15 @@ async fn a_pipe_session_is_recorded_as_the_host_and_ends_with_the_session() {
     reg.end(&s, end_reason::ENDED_BY_HOST);
     let deltas = rec.take_pending();
     assert!(deltas.iter().all(|d| d.side == RelaySessionSide::Host));
-    assert!(deltas.iter().all(|d| d.session_id == s.id.to_string()));
+    // Privacy: the row is keyed by the meter's own id, never the logical
+    // session id (which sits next to the device and address elsewhere).
+    assert_ne!(s.path_meter().record_id(), s.id.to_string());
+    assert!(
+        deltas
+            .iter()
+            .all(|d| d.session_id == s.path_meter().record_id())
+    );
+    assert!(deltas.iter().all(|d| d.session_id != s.id.to_string()));
     let (succeeded, fallbacks, _, bytes, ended, last) = sum(&deltas);
     assert_eq!((succeeded, fallbacks), (0, 0));
     assert_eq!(bytes, [12, 0, 0]);
@@ -133,4 +141,14 @@ async fn an_unrecorded_registry_writes_nothing() {
     reg.attach(&s).unwrap();
     reg.end(&s, end_reason::ENDED_BY_HOST);
     assert!(rec.take_pending().is_empty());
+}
+
+/// Churn (#1130): a session the host accepted but no transport ever
+/// attached to leaves no row and is not counted as a session.
+#[tokio::test]
+async fn a_session_that_never_attaches_leaves_no_row() {
+    let (reg, s, rec, _dir) = recorded();
+    reg.end(&s, end_reason::ENDED_BY_HOST);
+    assert!(s.path_meter().is_closed());
+    assert!(rec.take_pending().is_empty(), "never attached: no row");
 }

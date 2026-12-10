@@ -212,7 +212,7 @@ async fn connect_impl(
     .await?;
     // Counted from the first frame; recorded once the caller asks
     // (`RelayTransport::record_paths`, #1130).
-    let meter = PathMeter::new(session_id, RelaySessionSide::Guest);
+    let meter = PathMeter::new(RelaySessionSide::Guest);
     let (channel, mut inbound) =
         SecureChannel::start_counted(pipe, transport, timings, meter.bytes(RelayPathKind::Pipe));
     let hello = json!({

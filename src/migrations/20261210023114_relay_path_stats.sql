@@ -5,8 +5,12 @@
 --
 -- One `relay_path_sessions` row per logical session and side (`host`:
 -- this machine served it; `guest`: this machine connected to another).
--- `session_id` is the random id the host chose for the session, so a
--- session that resumes after a dropped transport adds to the same row.
+-- `session_id` is a random id this machine made for the row, not the
+-- logical session id (that one is logged next to the peer address and
+-- stored next to the device in `chat_attributions`, so it could join a
+-- row to who connected). A session that resumes after a dropped
+-- transport keeps its counters and adds to the same row. A row is
+-- written only once a transport attached.
 -- No device, account, name, fingerprint or address is stored: counts and
 -- durations only.
 --

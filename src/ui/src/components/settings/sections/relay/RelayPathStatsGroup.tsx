@@ -49,6 +49,13 @@ export function RelayPathStatsGroup() {
       })
     : undefined;
 
+  // A refresh that fails keeps the totals already shown and says so
+  // (their row keeps the Refresh button).
+  const staleFailure =
+    failed && stats ? (
+      <SettingRow label={<span role="alert">{t("relay_stats_failed")}</span>} />
+    ) : null;
+
   let body;
   if (!stats) {
     body = (
@@ -124,7 +131,10 @@ export function RelayPathStatsGroup() {
 
   return (
     <div data-testid="relay-path-stats">
-      <SettingGroup title={t("relay_stats_group")}>{body}</SettingGroup>
+      <SettingGroup title={t("relay_stats_group")}>
+        {staleFailure}
+        {body}
+      </SettingGroup>
     </div>
   );
 }

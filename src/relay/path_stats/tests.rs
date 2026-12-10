@@ -12,7 +12,7 @@ use crate::db::RelayPathDelta;
 fn meter(side: RelaySessionSide) -> (Arc<PathMeter>, PathStatsRecorder, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let recorder = PathStatsRecorder::unstarted(&dir.path().join("claudette.db"));
-    let m = PathMeter::new(Uuid::new_v4(), side);
+    let m = PathMeter::new(side);
     m.record_to(&recorder);
     (m, recorder, dir)
 }
@@ -177,7 +177,7 @@ fn nothing_is_recorded_after_close() {
 #[test]
 fn counts_wait_for_a_recorder() {
     let dir = tempfile::tempdir().unwrap();
-    let m = PathMeter::new(Uuid::new_v4(), RelaySessionSide::Guest);
+    let m = PathMeter::new(RelaySessionSide::Guest);
     m.enter(RelayPathKind::Pipe);
     m.bytes(RelayPathKind::Pipe).add_in(33);
     let rec = PathStatsRecorder::unstarted(&dir.path().join("db"));
@@ -222,7 +222,7 @@ fn pending_deltas_are_written_to_the_database() {
     let db_path = dir.path().join("claudette.db");
     let rec = PathStatsRecorder::unstarted(&db_path);
     for side in [RelaySessionSide::Host, RelaySessionSide::Guest] {
-        let m = PathMeter::new(Uuid::new_v4(), side);
+        let m = PathMeter::new(side);
         m.record_to(&rec);
         m.enter(RelayPathKind::Pipe);
         m.bytes(RelayPathKind::Pipe).add_in(10);
@@ -296,7 +296,7 @@ fn recording_runs_without_any_network_driver() {
     let db_path = dir.path().join("claudette.db");
     rt.block_on(async {
         let rec = PathStatsRecorder::for_database(&db_path);
-        let m = PathMeter::new(Uuid::new_v4(), RelaySessionSide::Host);
+        let m = PathMeter::new(RelaySessionSide::Host);
         m.record_to(&rec);
         m.enter(RelayPathKind::Pipe);
         m.bytes(RelayPathKind::Pipe).add_out(64);
@@ -326,7 +326,7 @@ fn a_recorder_restarts_its_writer_on_a_new_runtime() {
             .unwrap();
         rt.block_on(async {
             let rec = PathStatsRecorder::for_database(&db_path);
-            let m = PathMeter::new(Uuid::new_v4(), RelaySessionSide::Guest);
+            let m = PathMeter::new(RelaySessionSide::Guest);
             m.record_to(&rec);
             m.enter(RelayPathKind::Pipe);
             m.close();
@@ -341,4 +341,117 @@ fn a_recorder_restarts_its_writer_on_a_new_runtime() {
         });
         drop(rt);
     }
+}
+
+/// Churn (#1130): a session that is recorded but never carried by a
+/// transport leaves no row, whatever else it counted, so a guest opening
+/// and abandoning sessions cannot push history out of the cap.
+#[test]
+fn a_session_that_never_attaches_leaves_no_row() {
+    let (m, rec, _dir) = meter(RelaySessionSide::Host);
+    m.upgrade_offered();
+    m.upgrade_failed();
+    m.leave();
+    rec.flush_live();
+    m.close();
+    assert!(rec.take_pending().is_empty(), "never attached: no row");
+}
+
+/// Privacy (#1130): each meter keys its row with an id of its own, so a
+/// row cannot be joined to the logical session id other tables and logs
+/// hold next to the device and address.
+#[test]
+fn each_meter_records_under_its_own_random_id() {
+    let (a, rec, _dir) = meter(RelaySessionSide::Host);
+    let b = PathMeter::new(RelaySessionSide::Host);
+    b.record_to(&rec);
+    assert_ne!(a.record_id(), b.record_id());
+    assert!(Uuid::parse_str(a.record_id()).is_ok());
+    a.enter(RelayPathKind::Pipe);
+    a.close();
+    let deltas = rec.take_pending();
+    assert!(deltas.iter().all(|d| d.session_id == a.record_id()));
+}
+
+/// A write that fails (the database path is a directory) keeps the
+/// deltas queued for the next try instead of losing them.
+#[test]
+fn a_failed_write_keeps_the_deltas_for_the_next_try() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = PathStatsRecorder::unstarted(dir.path());
+    let m = PathMeter::new(RelaySessionSide::Guest);
+    m.record_to(&rec);
+    m.enter(RelayPathKind::Pipe);
+    m.bytes(RelayPathKind::Pipe).add_in(42);
+    m.close();
+    assert!(rec.write_pending().is_err());
+    let kept = rec.take_pending();
+    assert!(!kept.is_empty(), "the failed write's deltas are back");
+    let t = total(&kept);
+    assert_eq!(t.paths[PIPE].bytes_in, 42);
+    assert!(t.ended);
+}
+
+/// The requeue keeps the failed deltas ahead of newer ones, and at most
+/// `MAX_QUEUED`.
+#[test]
+fn the_requeue_keeps_order_and_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = PathStatsRecorder::unstarted(dir.path());
+    let delta = |n: u64| RelayPathDelta {
+        session_id: String::new(),
+        side: RelaySessionSide::Host,
+        started_at_ms: 0,
+        at_ms: n,
+        ended: false,
+        last_path: RelayPathKind::Pipe,
+        paths: Default::default(),
+        upgrade_offers: 0,
+        upgrade_attempts: 0,
+        upgrade_successes: 0,
+        upgrade_failures: 0,
+        fallbacks: 0,
+    };
+    rec.push(delta(2));
+    rec.requeue(vec![delta(1)]);
+    let order: Vec<u64> = rec.take_pending().iter().map(|d| d.at_ms).collect();
+    assert_eq!(order, [1, 2]);
+    rec.requeue((0..MAX_QUEUED as u64 + 5).map(delta).collect());
+    let kept = rec.take_pending();
+    assert_eq!(kept.len(), MAX_QUEUED);
+    assert_eq!(kept[0].at_ms, 5, "the oldest go first");
+}
+
+/// The writer task ends once nothing is tracked or queued, and the next
+/// session starts it again.
+#[test]
+fn the_writer_stops_when_idle_and_starts_again() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("claudette.db");
+    rt.block_on(async {
+        let rec = PathStatsRecorder::for_database(&db_path);
+        assert!(!rec.writer_running(), "nothing to do yet");
+        for round in 1..=2u64 {
+            let m = PathMeter::new(RelaySessionSide::Host);
+            m.record_to(&rec);
+            assert!(
+                rec.writer_running(),
+                "round {round}: a tracked session starts it"
+            );
+            m.enter(RelayPathKind::Pipe);
+            m.close();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            while rec.writer_running() || read_stats(&db_path).unwrap().sessions < round {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "round {round}: written, then the writer stopped"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    });
 }

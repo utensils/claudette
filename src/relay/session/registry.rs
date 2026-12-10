@@ -536,7 +536,7 @@ impl SessionRegistry {
         scope: Scope,
     ) -> Arc<LogicalSession> {
         let id = Uuid::new_v4();
-        let meter = PathMeter::new(id, RelaySessionSide::Host);
+        let meter = PathMeter::new(RelaySessionSide::Host);
         if let Some(recorder) = self.recorder.get() {
             meter.record_to(recorder);
         }

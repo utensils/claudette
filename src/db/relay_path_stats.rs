@@ -37,7 +37,8 @@ impl RelayPathUsage {
 /// here is new since the previous flush.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayPathDelta {
-    /// The host-chosen logical session id (random; a resume keeps it).
+    /// The row's own random id (never the logical session id; a resume
+    /// keeps it).
     pub session_id: String,
     pub side: RelaySessionSide,
     pub started_at_ms: u64,

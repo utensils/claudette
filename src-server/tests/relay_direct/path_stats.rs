@@ -20,12 +20,18 @@ struct Totals {
     ended: bool,
 }
 
+/// Each world runs one session, so a side's deltas are that session's.
+/// They share one row id, and it is never the logical session id
+/// (privacy: that id is logged next to the peer address).
 fn totals(deltas: &[RelayPathDelta], side: RelaySessionSide, session: Uuid) -> Totals {
-    let mine: Vec<&RelayPathDelta> = deltas
-        .iter()
-        .filter(|d| d.side == side && d.session_id == session.to_string())
-        .collect();
+    let mine: Vec<&RelayPathDelta> = deltas.iter().filter(|d| d.side == side).collect();
     assert!(!mine.is_empty(), "no {side:?} deltas for the session");
+    let row = &mine[0].session_id;
+    assert!(
+        mine.iter().all(|d| &d.session_id == row),
+        "one row per session"
+    );
+    assert_ne!(*row, session.to_string(), "stored under its own id");
     let mut t = Totals {
         bytes_in: [0; 3],
         bytes_out: [0; 3],

@@ -402,6 +402,9 @@ async fn read_loop(
                     shared.channel.close().await;
                 }
                 Some(DIRECT_CANDIDATES) => {
+                    // Every offer received counts, before the probe
+                    // throttle drops any (the host counts each it sends).
+                    shared.meter.upgrade_offered();
                     // Only the latest offer matters; one being probed
                     // already holds the slot.
                     if let Some(tx) = &upgrades {
@@ -473,7 +476,6 @@ async fn upgrader(shared: Arc<Shared>, direct: GuestDirect, mut offers: mpsc::Re
                 continue;
             }
         };
-        shared.meter.upgrade_offered();
         last = Some(tokio::time::Instant::now());
         shared.attempting.store(true, Ordering::SeqCst);
         shared.meter.upgrade_attempted();

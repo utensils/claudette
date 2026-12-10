@@ -14,10 +14,18 @@
 //!
 //! **Privacy.** Nothing here talks to the network: the recorder's only
 //! output is the local database (a test scans this file for network
-//! imports). A row holds the random session id the host chose, the
-//! side, path kinds, durations, byte counts and upgrade counts: no
-//! device, account, name, fingerprint or address, and never an error
-//! message (a probe error can name a host and port).
+//! imports). A row holds a random id of its own, the side, path kinds,
+//! durations, byte counts and upgrade counts: no device, account, name,
+//! fingerprint or address, and never an error message (a probe error can
+//! name a host and port). The row's id is not the logical session id:
+//! that one appears next to the device and account in
+//! `chat_attributions` and next to the peer address in the direct
+//! listener's logs, so storing it would let a row be joined to who
+//! connected.
+//!
+//! **Churn.** A session gets a row only once a transport attaches: a
+//! guest that opens sessions and abandons them before attaching cannot
+//! push real history out of the retention cap.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,6 +41,11 @@ pub use crate::model::{RelayPathKind, RelayPathStats, RelaySessionSide};
 /// Live sessions are flushed this often, so the totals move during a long
 /// session too.
 pub const LIVE_FLUSH_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Deltas kept for a retry while the database cannot be written. Past
+/// this the oldest go: the counters are a convenience, and an unwritable
+/// database must not grow memory without bound.
+const MAX_QUEUED: usize = 10_000;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
@@ -98,6 +111,9 @@ struct Segments {
     last: RelayPathKind,
     /// Time per path not yet flushed.
     durations_ms: [u64; 3],
+    /// A transport has carried the session at least once. Nothing is
+    /// recorded before (see the module docs on churn).
+    attached: bool,
     /// The row exists (a first flush was recorded).
     written: bool,
     ended: bool,
@@ -106,7 +122,8 @@ struct Segments {
 /// One logical session's counters (see the module docs).
 #[derive(Debug)]
 pub struct PathMeter {
-    session_id: String,
+    /// This meter's own random row id, never the logical session id.
+    record_id: String,
     side: RelaySessionSide,
     started_at_ms: u64,
     bytes: [PathBytes; 3],
@@ -120,11 +137,12 @@ pub struct PathMeter {
 }
 
 impl PathMeter {
-    /// Counters for a session not yet on any path. Nothing is recorded
-    /// until [`Self::record_to`].
-    pub fn new(session_id: Uuid, side: RelaySessionSide) -> Arc<Self> {
+    /// Counters for a session not yet on any path, under a fresh random
+    /// row id (see the module docs on privacy). Nothing is recorded until
+    /// [`Self::record_to`] and the first [`Self::enter`].
+    pub fn new(side: RelaySessionSide) -> Arc<Self> {
         Arc::new(Self {
-            session_id: session_id.to_string(),
+            record_id: Uuid::new_v4().to_string(),
             side,
             started_at_ms: now_ms(),
             bytes: Default::default(),
@@ -137,6 +155,7 @@ impl PathMeter {
                 current: None,
                 last: RelayPathKind::Pipe,
                 durations_ms: [0; 3],
+                attached: false,
                 written: false,
                 ended: false,
             }),
@@ -145,13 +164,19 @@ impl PathMeter {
     }
 
     /// Record this session's counters through `recorder` from now on.
-    /// What was counted before is kept and goes out with the first flush.
-    /// Only the first recorder counts.
+    /// What was counted before is kept and goes out with the first flush
+    /// after a transport attached. Only the first recorder counts.
     pub fn record_to(self: &Arc<Self>, recorder: &PathStatsRecorder) {
         if self.recorder.set(recorder.clone()).is_ok() {
             recorder.track(self);
             self.flush();
         }
+    }
+
+    /// The id this session's row is stored under: random, and unrelated
+    /// to the logical session id.
+    pub fn record_id(&self) -> &str {
+        &self.record_id
     }
 
     /// The byte counter of `path`, for the transport on it.
@@ -195,6 +220,7 @@ impl PathMeter {
         }
         s.current = Some((path, Instant::now()));
         s.last = path;
+        s.attached = true;
         self.flush_locked(&mut s);
     }
 
@@ -243,6 +269,10 @@ impl PathMeter {
             // Nothing records yet: keep counting.
             return;
         };
+        if !s.attached {
+            // Never carried: no row (see the module docs on churn).
+            return;
+        }
         // The live segment up to now; it continues from here.
         if let Some((path, since)) = s.current {
             s.durations_ms[path.index()] += since.elapsed().as_millis() as u64;
@@ -258,7 +288,7 @@ impl PathMeter {
             };
         }
         let delta = RelayPathDelta {
-            session_id: self.session_id.clone(),
+            session_id: self.record_id.clone(),
             side: self.side,
             started_at_ms: self.started_at_ms,
             at_ms: now_ms(),
@@ -294,6 +324,9 @@ struct RecorderInner {
     wake: tokio::sync::Notify,
     live: Mutex<Vec<Weak<PathMeter>>>,
     writer_running: AtomicBool,
+    /// Start a writer task when there is work ([`PathStatsRecorder::for_database`]);
+    /// an [`PathStatsRecorder::unstarted`] one never does.
+    autostart: bool,
 }
 
 /// Writes meters' deltas to one database (see the module docs). Cheap to
@@ -303,56 +336,77 @@ pub struct PathStatsRecorder(Arc<RecorderInner>);
 
 static RECORDERS: OnceLock<Mutex<HashMap<PathBuf, PathStatsRecorder>>> = OnceLock::new();
 
-/// Clears the writer flag however its task ends (the runtime shutting
-/// down included), so the next [`PathStatsRecorder::for_database`]
-/// starts another.
-struct WriterRunning(Arc<RecorderInner>);
+/// Clears the writer flag if its task ends without doing so itself (the
+/// runtime shutting down), so the next use starts another.
+struct WriterRunning {
+    inner: Arc<RecorderInner>,
+    armed: bool,
+}
 
 impl Drop for WriterRunning {
     fn drop(&mut self) {
-        self.0.writer_running.store(false, Ordering::SeqCst);
+        if self.armed {
+            self.inner.writer_running.store(false, Ordering::SeqCst);
+        }
     }
 }
 
 impl PathStatsRecorder {
     /// The recorder for `db_path`, shared by every caller in this process
     /// (the host and the guest side). Its writer task runs on the current
-    /// Tokio runtime; with none, deltas wait for [`Self::write_pending`].
+    /// Tokio runtime while a session is tracked or a delta waits, and
+    /// starts again with the next one; with no runtime, deltas wait for
+    /// [`Self::write_pending`].
     pub fn for_database(db_path: &Path) -> Self {
-        let recorder = {
-            let mut all = lock(RECORDERS.get_or_init(Default::default));
-            all.entry(db_path.to_path_buf())
-                .or_insert_with(|| Self::unstarted(db_path))
-                .clone()
-        };
-        recorder.ensure_writer();
-        recorder
+        let mut all = lock(RECORDERS.get_or_init(Default::default));
+        all.entry(db_path.to_path_buf())
+            .or_insert_with(|| Self::new(db_path, true))
+            .clone()
     }
 
     /// A recorder with no writer task: deltas queue until
     /// [`Self::write_pending`] (or [`Self::take_pending`] in tests).
     pub fn unstarted(db_path: &Path) -> Self {
+        Self::new(db_path, false)
+    }
+
+    fn new(db_path: &Path, autostart: bool) -> Self {
         Self(Arc::new(RecorderInner {
             db_path: db_path.to_path_buf(),
             queue: Mutex::new(Vec::new()),
             wake: tokio::sync::Notify::new(),
             live: Mutex::new(Vec::new()),
             writer_running: AtomicBool::new(false),
+            autostart,
         }))
     }
 
+    /// Start the writer task unless one runs. Called after work was added
+    /// (a tracked session or a queued delta), outside the locks.
     fn ensure_writer(&self) {
+        if !self.0.autostart {
+            return;
+        }
         let Ok(rt) = tokio::runtime::Handle::try_current() else {
             return;
         };
         if self.0.writer_running.swap(true, Ordering::SeqCst) {
             return;
         }
-        let guard = WriterRunning(Arc::clone(&self.0));
+        let guard = WriterRunning {
+            inner: Arc::clone(&self.0),
+            armed: true,
+        };
         let recorder = self.clone();
         rt.spawn(async move {
-            let _guard = guard;
+            // Bind the whole guard: a field use alone would capture only
+            // the field, and the guard would drop before the task runs.
+            let mut guard = guard;
             recorder.run_writer().await;
+            // `run_writer` cleared the flag itself; a writer started since
+            // must not see it cleared again.
+            guard.armed = false;
+            drop(guard);
         });
     }
 
@@ -361,27 +415,51 @@ impl PathStatsRecorder {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         tick.tick().await;
         loop {
-            tokio::select! {
-                _ = self.0.wake.notified() => {}
-                _ = tick.tick() => self.flush_live(),
-            }
+            // Work queued before this task started is written first.
             let recorder = self.clone();
             let written = tokio::task::spawn_blocking(move || recorder.write_pending()).await;
             if let Ok(Err(e)) = written {
                 tracing::warn!(target: "claudette::relay", error = %e, "could not save relay path counters");
             }
+            if self.stop_if_idle() {
+                return;
+            }
+            tokio::select! {
+                _ = self.0.wake.notified() => {}
+                _ = tick.tick() => self.flush_live(),
+            }
         }
+    }
+
+    /// With no live session and nothing queued, clear the writer flag and
+    /// say so. Both locks are held while deciding, and [`Self::push`] and
+    /// [`Self::track`] add work under them before calling
+    /// [`Self::ensure_writer`], so work added after this sees the flag
+    /// cleared and starts a new writer.
+    fn stop_if_idle(&self) -> bool {
+        let mut live = lock(&self.0.live);
+        live.retain(still_live);
+        let queue = lock(&self.0.queue);
+        if !live.is_empty() || !queue.is_empty() {
+            return false;
+        }
+        self.0.writer_running.store(false, Ordering::SeqCst);
+        true
     }
 
     fn push(&self, delta: RelayPathDelta) {
         lock(&self.0.queue).push(delta);
         self.0.wake.notify_one();
+        self.ensure_writer();
     }
 
     fn track(&self, meter: &Arc<PathMeter>) {
-        let mut live = lock(&self.0.live);
-        live.retain(still_live);
-        live.push(Arc::downgrade(meter));
+        {
+            let mut live = lock(&self.0.live);
+            live.retain(still_live);
+            live.push(Arc::downgrade(meter));
+        }
+        self.ensure_writer();
     }
 
     /// Flush every live session's counters (the periodic flush).
@@ -399,14 +477,41 @@ impl PathStatsRecorder {
     /// Write every queued delta now, on this thread (blocking). The
     /// writer task calls it off the async threads; a host stopping calls
     /// it so the last sessions' ends are not lost on quit.
+    ///
+    /// The write is one transaction, so when opening or writing fails
+    /// nothing was stored and the deltas go back on the queue, ahead of
+    /// any queued since, for the next try.
     pub fn write_pending(&self) -> Result<(), String> {
         let deltas = std::mem::take(&mut *lock(&self.0.queue));
         if deltas.is_empty() {
             return Ok(());
         }
-        let db = Database::open(&self.0.db_path).map_err(|e| e.to_string())?;
-        db.relay_path_record(&deltas, now_ms())
+        let written = Database::open(&self.0.db_path)
             .map_err(|e| e.to_string())
+            .and_then(|db| {
+                db.relay_path_record(&deltas, now_ms())
+                    .map_err(|e| e.to_string())
+            });
+        if written.is_err() {
+            self.requeue(deltas);
+        }
+        written
+    }
+
+    /// Put `deltas` back at the front of the queue, keeping at most
+    /// [`MAX_QUEUED`] (the newest).
+    fn requeue(&self, mut deltas: Vec<RelayPathDelta>) {
+        let mut queue = lock(&self.0.queue);
+        deltas.append(&mut queue);
+        let excess = deltas.len().saturating_sub(MAX_QUEUED);
+        deltas.drain(..excess);
+        *queue = deltas;
+    }
+
+    /// Whether a writer task is running (tests).
+    #[cfg(test)]
+    fn writer_running(&self) -> bool {
+        self.0.writer_running.load(Ordering::SeqCst)
     }
 
     /// The queued deltas, taken (tests).

@@ -72,11 +72,11 @@ Direct connections are on by default. To keep every session on the relay, turn o
 
 - **Per path**: through the relay, direct, and iroh (listed for later; it is not available yet and always reads **Not used**). For each, the number of sessions that used it, the time spent on it, and the bytes received and sent. On the relay these are the encrypted bytes on this machine's pipe; on a direct connection, the messages on the socket.
 - **Sessions**: how many this machine served for your other devices and other people, and how many it opened to other machines.
-- **Direct upgrades**: offers made or received, upgrades tried, how many succeeded and failed, and how many sessions fell back to the relay after running direct. A machine serving sessions counts only the upgrades that reached it; the device that connects also counts the ones that found no path.
+- **Direct upgrades**: offers made or received (a connecting device counts every offer it receives, including ones it skips because it probed recently), upgrades tried, how many succeeded and failed, and how many sessions fell back to the relay after running direct. A machine serving sessions counts only the upgrades that reached it; the device that connects also counts the ones that found no path.
 
 The same totals are available from the command line with [`claudette relay stats`](/claudette/features/cli-client/#relay) (`--json` for scripting).
 
-The counters stay on this computer. Nothing is sent to the relay or anywhere else, and a paired or relayed device cannot read them. Each session is stored as its random session id, which side this machine was on, and counts and durations per path: no addresses, device names, accounts or error messages. The totals update when a session changes path or ends, and at least once a minute while it runs. Sessions not updated for 90 days are deleted, and at most the latest 5,000 sessions are kept.
+The counters stay on this computer. Nothing is sent to the relay or anywhere else, and a paired or relayed device cannot read them. Each session is stored under a random id made for the counters (not the session's own id, so a row can't be matched to who connected), which side this machine was on, and counts and durations per path: no addresses, device names, accounts or error messages. The totals update when a session changes path or ends, and at least once a minute while it runs. A session is counted only once it actually connects, so sessions opened and abandoned before connecting don't push older ones out. Sessions not updated for 90 days are deleted, and at most the latest 5,000 sessions are kept.
 
 ## Your devices, removing one, and signing out
 
@@ -88,6 +88,8 @@ The counters stay on this computer. Nothing is sent to the relay or anywhere els
 - stops the relay here;
 - deletes this device's relay key, its tokens and its copy of the account's device list, for every relay this device used (they share the key);
 - turns the relay off and clears the relay URL and Direct connections.
+
+It leaves the [connection counters](#connection-counters): they hold no relay account data, and they age out after 90 days.
 
 The device stays listed in your account until you remove it from another device. Adding it back makes a new key. Use it when the relay no longer accepts this device, for example after another device removed it. If **Sign out** fails because the relay refuses this device, Claudette offers this instead, with the same confirmation.
 
