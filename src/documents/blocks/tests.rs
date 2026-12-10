@@ -206,3 +206,14 @@ fn paths_follow_source_path_rules() {
         assert!(path_problem(bad).is_some(), "{bad}");
     }
 }
+
+/// Not a shared case: in chat a `code` fence without `path` is plain code
+/// (D16), so the chat parser gives no field. A `cd-code` tag is always a
+/// block, so here it fails at `path`.
+#[test]
+fn cd_code_without_a_path_fails_at_path() {
+    let e = validate(BlockKind::Code, &json!({"lines": [1, 2]})).unwrap_err();
+    assert_eq!(e.field, "path");
+    let x = extract(r#"<cd-code data='{"lines":[1,2]}'></cd-code>"#);
+    assert_eq!(x.blocks[0].result.as_ref().unwrap_err().field, "path");
+}

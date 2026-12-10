@@ -703,7 +703,7 @@ fn range(v: Option<&Value>, path: &str) -> R<(i64, i64)> {
         return fail(&index(path, 1), a.get(1), expected);
     }
     if from > to {
-        return Err(BlockFault::new(path, "starts after it ends"));
+        return Err(BlockFault::new(index(path, 1), "is before the start"));
     }
     Ok((from, to))
 }
@@ -883,17 +883,20 @@ fn code(v: &Value) -> R<()> {
     let (from, to) = range(get(o, "lines"), "lines")?;
     if to - from + 1 > MAX_CODE_LINES {
         return Err(BlockFault::new(
-            "lines",
+            "lines[1]",
             format!(
-                "spans {} lines, the most is {MAX_CODE_LINES}",
+                "makes the range {} lines, the most is {MAX_CODE_LINES}",
                 to - from + 1
             ),
         ));
     }
     if get(o, "highlight").is_some() {
         let (hf, ht) = range(get(o, "highlight"), "highlight")?;
-        if hf < from || ht > to {
-            return Err(BlockFault::new("highlight", "must lie inside lines"));
+        if hf < from {
+            return Err(BlockFault::new("highlight[0]", "is outside lines"));
+        }
+        if ht > to {
+            return Err(BlockFault::new("highlight[1]", "is outside lines"));
         }
     }
     if let Some(d) = get(o, "diff") {
@@ -911,10 +914,7 @@ type ItemsOf<'a> = (
 );
 
 /// A bare list or `{ <key>: [...] }`: the list, its path, and the object.
-fn items_of<'a>(
-    v: &'a Value,
-    keys: &[&'static str],
-) -> R<ItemsOf<'a>> {
+fn items_of<'a>(v: &'a Value, keys: &[&'static str]) -> R<ItemsOf<'a>> {
     if v.is_array() {
         return Ok((Some(v), "items", None));
     }

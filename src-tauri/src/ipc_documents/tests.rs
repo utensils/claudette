@@ -541,12 +541,8 @@ fn a_secret_refuses_the_publish_and_saves_nothing() {
     assert_eq!(body["secret_kind"], "github_token");
     assert_eq!(body["line"], 2);
     assert_no_slice(&token, &err);
-    let count: i64 = f
-        .db()
-        .conn()
-        .query_row("SELECT COUNT(*) FROM document_versions", [], |r| r.get(0))
-        .unwrap_or(0);
-    assert_eq!(count, 0);
+    let all = f.search(json!({})).unwrap();
+    assert_eq!(all["count"], 0, "nothing was saved: {all}");
 }
 
 #[test]

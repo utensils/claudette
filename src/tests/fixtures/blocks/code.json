@@ -67,15 +67,6 @@
   "invalid": [
     {
       "json": {
-        "lines": [
-          10,
-          40
-        ]
-      },
-      "field": "path"
-    },
-    {
-      "json": {
         "path": "../x.rs",
         "lines": [
           10,
@@ -141,7 +132,7 @@
           10
         ]
       },
-      "field": "lines"
+      "field": "lines[1]"
     },
     {
       "json": {
@@ -151,7 +142,7 @@
           201
         ]
       },
-      "field": "lines"
+      "field": "lines[1]"
     },
     {
       "json": {
@@ -196,7 +187,7 @@
           12
         ]
       },
-      "field": "highlight"
+      "field": "highlight[0]"
     },
     {
       "json": {
@@ -210,7 +201,7 @@
           41
         ]
       },
-      "field": "highlight"
+      "field": "highlight[1]"
     },
     {
       "json": {
@@ -257,6 +248,20 @@
         "commit": "eb25768 "
       },
       "field": "commit"
+    },
+    {
+      "json": {
+        "path": "a.rs",
+        "lines": [
+          1,
+          4
+        ],
+        "highlight": [
+          3,
+          2
+        ]
+      },
+      "field": "highlight[1]"
     }
   ]
 }
