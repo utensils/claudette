@@ -8,6 +8,7 @@ import {
 } from "../../../services/tauri/documents";
 import { Button, LoadingLabel } from "../../ui";
 import { DocumentReview } from "../review/DocumentReview";
+import { LibrarySourceSwitch, SharedWithMe } from "../sharing/SharedWithMe";
 import { DocumentCard } from "./DocumentCard";
 import { rememberLibraryScroll, takeLibraryReturn } from "./libraryReturn";
 import { LibraryFilters } from "./LibraryFilters";
@@ -19,10 +20,13 @@ const MIN_CARD_PX = 260;
 const GRID_GAP_PX = 16;
 
 /** The documents area: the review view while a document is open in it, the
- *  library otherwise. */
+ *  library otherwise, or "Shared with me" (documents received through the
+ *  relay, kept apart from the library). */
 export function DocumentsLibrary() {
   const open = useAppStore((s) => s.openDocument);
-  return open ? <DocumentReview open={open} /> : <LibraryBrowser />;
+  const source = useAppStore((s) => s.documentsLibrarySource);
+  if (open) return <DocumentReview open={open} />;
+  return source === "received" ? <SharedWithMe /> : <LibraryBrowser />;
 }
 
 /** The documents library: search, filters, and the grid or list of every
@@ -141,6 +145,7 @@ function LibraryBrowser() {
             {t("library.pinned_count", { count: facets.pinned_count })}
           </span>
         </div>
+        <LibrarySourceSwitch />
         <LibraryFilters
           filters={filters}
           facets={facets}

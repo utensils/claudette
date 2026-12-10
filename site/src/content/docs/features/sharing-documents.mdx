@@ -1,0 +1,86 @@
+---
+title: Sharing documents
+description: Share a document with your other desktops, a teammate or a team through the relay, or put it at a public page or a private link. Experimental.
+---
+
+:::caution[Experimental]
+Sharing needs a [relay](/claudette/features/relay/) that offers it. Public pages and private links are off on a relay until its operator switches them on and gives them their own host name. When the relay doesn't offer a feature, its menu items don't appear.
+:::
+
+A [document](/claudette/features/documents/) stays on the machine where it was made until you choose to send it somewhere. There are two ways to do that:
+
+- **Share** sends one version to your other desktops, a teammate, or a team. It is encrypted for the devices that receive it, and it appears under **Shared with me** in their library.
+- **Public page** and **Private link** put one version at an unlisted web address that anyone with the address can open in a browser.
+
+Only the person at the machine can do either. Agents, the `claudette` CLI and paired devices can't share a document or make a page, and nothing is sent again by itself: a newer version goes out only when you share it again or update the page.
+
+## Share a document
+
+Open a document beside the chat and choose **Share…** from the **More actions** menu, or **Share…** in the review view's actions. Sharing sends the version on screen.
+
+1. Under **Send to**, pick **My other desktops**, a person, or a team.
+2. Choose how long the relay holds it for delivery: **1 day**, **7 days** (the default) or **30 days**. A relay can set a shorter maximum.
+3. Choose **Share**.
+
+The result lists who it was sent to, and who it wasn't sent to and why. When nobody could receive it, nothing was shared. If the relay doesn't confirm a share, it may have been sent anyway: the dialog says so and offers **Withdraw**, and the send is listed as **Not confirmed** until the relay lists it, when it becomes **Sent**. Withdraw it if you didn't mean it to arrive. Only desktops receive a share: phones and headless servers have no document viewer.
+
+### Who you can share with
+
+You can share with a person only when you've confirmed their fingerprint, either through the invite link you joined by, or by comparing it with them (see [Fingerprints and how a person was verified](/claudette/features/relay/#fingerprints-and-how-a-person-was-verified)). Someone trusted on first use shows **Compare fingerprints first** instead: ask them to read out their account fingerprint, type it in, and they become available once it matches. People whose identity changed, or couldn't be checked, can't be picked.
+
+Sharing with a team sends to the members you can share with at that moment. The dialog lists who won't receive it, such as members you haven't compared yet. People who join the team later don't get anything shared before they joined.
+
+### Withdrawing a share
+
+The dialog's **Shared from this device** list shows each send of this document, with how many devices haven't fetched it yet. While a share is being sent, the list waits for it and shows as loading. **Withdraw** stops delivery to those devices. A device that already fetched it keeps its copy: it can't be recalled.
+
+### What the relay operator can see
+
+A share is encrypted on your machine for each receiving device. The relay stores it until every device has fetched it, it expires, or you withdraw it. The operator can see who sent something to whom, when, and its approximate size (rounded up to a power of two), but not the document, its title, or which document or version it is.
+
+## Shared with me
+
+Documents shared with you appear in the library under **Shared with me** (switch between **My documents** and **Shared with me** above the filters). If a version arrives again with different content, Claudette tells you and marks the document. Each shows who sent it, its version, and when the relay's copy expires. Your copy stays until you **Delete** it, even after that date.
+
+- **Kept apart.** Shared documents are stored separately from your own. They don't appear in your library's search, can't be attached to a chat, and agents can't see them. **Ask about this** isn't offered on them.
+- **Same sandbox.** They open in the same isolated viewer as your own documents (see [Isolation](/claudette/features/documents/#isolation)), checked against your own allowlist.
+- **Who sent it.** The sender's name is the one the relay supplies, not proof of who sent it. Next to it, Claudette shows how far it trusts the identity that signed the document:
+  - **Verified by link** or **Compared**: you confirmed their fingerprint.
+  - **Unverified**: they were trusted on first use. The document offers the fingerprint comparison; once it matches, the label updates.
+  - **Unverified: old key**: the document was signed with a key the sender no longer uses, because their identity changed after it was sent. Comparing their new fingerprint doesn't make the old document verified.
+  - **Identity refused**, or unverified because this device no longer knows the sender.
+  If a sender's identity changed since you added them, the document also shows People's warning, so you can check the new fingerprint there.
+- Documents from people you haven't met through a team, or whose identity was refused, are dropped without being opened.
+
+## Public pages and private links
+
+Choose **Public page or private link…** from the document's **More actions** menu or the review view. It uses the version on screen.
+
+| | Public page | Private link |
+|---|---|---|
+| What the relay stores | The document as it is | Ciphertext only |
+| Can the relay operator read it? | Yes | No, while the relay serves an honest viewer page |
+| What the reader sees | The document under a bar with your display name, your account fingerprint, the expiry and a **Report** link | The same document, decrypted in their browser, with a **Report** link |
+| Can the operator take it down? | Yes | Yes, by its address, without reading it |
+
+**Public page** asks you to confirm that the relay operator can read it, every time you make or update one.
+
+**Private link** encrypts the document on your machine with a key that is only in the link, after the `#`. Browsers don't send that part to the relay. The link is shown **once**: copy it before closing the dialog. Claudette doesn't keep it, and asks before you close the dialog without copying it.
+
+### Links are secrets
+
+Anyone who has a page's address can open it until it expires or you remove it. Treat it like a password: don't paste it anywhere public you didn't mean to. Pages are unlisted and not indexed by search engines.
+
+### Expiry, updating and removing
+
+- A page expires after **1 day**, **7 days** (the default) or **30 days**, or the relay's shorter maximum. The relay deletes it then.
+- The dialog's **Pages of this document** list shows each page with its state: **Live**, **Taken down by the relay operator**, or **Not confirmed**, when the relay didn't answer an upload. A page that isn't confirmed may be live: **Remove** it to be sure.
+- **Update to vN** puts a newer version at the same page. For a private link, paste the current link back to keep its address. Without it, a new link is made and the old one keeps working until you remove it; the dialog offers to. The update form starts on **Keep current expiry**, which leaves the page's expiry date where it is. Choosing **1 day**, **7 days** or **30 days** instead restarts the expiry from now.
+- **Remove** stops the address working at once.
+- Uploads wait for each other. While a large upload is in progress the list shows as loading; the dialog stays usable.
+
+Pages made from your other devices aren't listed on this one.
+
+## Settings
+
+Sharing and pages add no settings. They follow the relay set in **Settings > Relay**.

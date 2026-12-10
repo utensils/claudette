@@ -34,17 +34,29 @@ export type DocumentFrameMessage =
 
 export type DocumentFramePlatform = "mac" | "linux" | "windows";
 
+/** Which documents a frame loads from: the user's own, or those received
+ *  through the relay (D82), which the Rust handler looks up apart. */
+export type DocumentNamespace = "documents" | "received";
+
 /**
  * The URL a frame loads for one document version. WebView2 cannot load a
  * custom scheme directly, so Windows uses Tauri's `http://<scheme>.localhost`
- * form; the Rust handler accepts both.
+ * form; the Rust handler accepts both. A received document is under
+ * `received/` (`claudette-doc://received/<id>/v<n>`, Windows
+ * `http://claudette-doc.localhost/received/<id>/v<n>`).
  */
 export function documentFrameSrc(
   documentId: string,
   version: number,
   platform: DocumentFramePlatform,
+  namespace: DocumentNamespace = "documents",
 ): string {
   const id = encodeURIComponent(documentId);
+  if (namespace === "received") {
+    return platform === "windows"
+      ? `http://claudette-doc.localhost/received/${id}/v${version}`
+      : `claudette-doc://received/${id}/v${version}`;
+  }
   return platform === "windows"
     ? `http://claudette-doc.localhost/${id}/v${version}`
     : `claudette-doc://${id}/v${version}`;

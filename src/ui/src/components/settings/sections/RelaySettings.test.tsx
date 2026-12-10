@@ -48,8 +48,19 @@ const features = {
   teams: false,
   oidc: true,
   invite_codes: true,
+  pages: false,
+  mailbox: false,
 };
-const relay = { version: 1, relay_versions: [1], server_version: "0.1.0", features, oidc_display_name: "Okta" };
+const limits = { page_max_expiry_seconds: 2592000, mailbox_max_expiry_seconds: 2592000 };
+const relay = {
+  version: 1,
+  relay_versions: [1],
+  server_version: "0.1.0",
+  features,
+  limits,
+  oidc_display_name: "Okta",
+  pages_content_origin: null,
+};
 
 async function render(status: RelayStatus) {
   services.getRelayStatus.mockResolvedValue(status);

@@ -33,6 +33,18 @@ export interface RelayFeatures {
   teams: boolean;
   oidc: boolean;
   invite_codes: boolean;
+  /** Public pages and private links (§22). Off by default on a relay. */
+  pages: boolean;
+  /** Sharing documents through the mailbox (§21). */
+  mailbox: boolean;
+}
+
+/** The discovery limits the UI reads (`Limits`; the core sends more). */
+export interface RelayLimits {
+  /** Longest page expiry the relay accepts, at most 30 days. */
+  page_max_expiry_seconds: number;
+  /** Longest share expiry the relay accepts, at most 30 days. */
+  mailbox_max_expiry_seconds: number;
 }
 
 export interface RelayDiscovery {
@@ -40,7 +52,11 @@ export interface RelayDiscovery {
   relay_versions: number[];
   server_version: string | null;
   features: RelayFeatures;
+  limits: RelayLimits;
   oidc_display_name: string | null;
+  /** `pages.content_origin` as the relay sent it, unchecked: the core
+   *  hides pages when it is missing or unusable. */
+  pages_content_origin: string | null;
 }
 
 export interface RelayOnlineDevice {

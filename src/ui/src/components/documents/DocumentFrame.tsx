@@ -8,6 +8,7 @@ import {
   MESSAGES_PER_SECOND,
   createRateLimiter,
   documentFrameSrc,
+  type DocumentNamespace,
   hasUserActivation,
   isOpenLinkAttempt,
   parseDocumentFrameMessage,
@@ -54,6 +55,13 @@ export interface DocumentFrameProps {
    * sandbox are the same either way.
    */
   interactive?: boolean;
+  /**
+   * `"received"` loads a document received through the relay (D82) from its
+   * own namespace; `documentId` is then the received id. Same sandbox and
+   * message checks, except that selection messages are ignored: a received
+   * document never becomes agent context, so `onSelection` is never called.
+   */
+  namespace?: DocumentNamespace;
 }
 
 /**
@@ -72,14 +80,15 @@ export function DocumentFrame({
   onSelection,
   onOpenLink,
   interactive = true,
+  namespace = "documents",
 }: DocumentFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number | null>(null);
   const [pendingLink, setPendingLink] = useState<string | null>(null);
   const pendingLinkRef = useRef<string | null>(null);
   const src = useMemo(
-    () => documentFrameSrc(documentId, version, getHotkeyPlatform()),
-    [documentId, version],
+    () => documentFrameSrc(documentId, version, getHotkeyPlatform(), namespace),
+    [documentId, version, namespace],
   );
 
   // Keep the latest callbacks without re-subscribing on every render.
@@ -111,7 +120,10 @@ export function DocumentFrame({
           setHeight(message.height);
           break;
         case "selection":
-          if (!interactive) return;
+          // A received document's selection never leaves the frame: it
+          // would be a path from someone else's content into an agent
+          // prompt ("Ask about this"). Whatever the caller passed.
+          if (!interactive || namespace === "received") return;
           onSelectionRef.current?.({
             quote: message.quote,
             documentId: message.documentId,
@@ -135,7 +147,7 @@ export function DocumentFrame({
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [documentId, version, interactive]);
+  }, [documentId, version, interactive, namespace]);
 
   const closeLink = () => {
     pendingLinkRef.current = null;
