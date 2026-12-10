@@ -2,11 +2,13 @@
 // in `src/remote_access/methods.rs` (`REMOTE_METHODS`).
 //
 // The host's `features` describe the host, not this phone: a Viewer phone
-// on a desktop that serves `plan_approval` still can't approve a plan. The
-// phone is not told its role when it pairs or connects, so the client
-// learns it from the host's refusal ("this device is a Viewer"; see
-// `parseRoleRefusal`). Until then the role is `null` and nothing is hidden
-// on role grounds; the first refusal teaches it.
+// on a desktop that serves `plan_approval` still can't approve a plan. A
+// host that knows #1203 says the phone's role in the `capabilities` reply
+// (`roleFromReply`), and the client gates on it at once. An older host
+// doesn't, so the client learns the role from the host's refusal ("this
+// device is a Viewer"; see `parseRoleRefusal`). Until then the role is
+// `null` and nothing is hidden on role grounds; the first refusal teaches
+// it. Either way the host checks every call; hiding is only a courtesy.
 
 export type Role = "viewer" | "collaborator" | "approver" | "operator" | "owner";
 

@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   BASELINE_FEATURES,
   featuresFromReply,
+  LEAST_ROLE,
   parseCapabilities,
   REMOTE_PROTOCOL,
+  roleFromReply,
 } from "./capabilities";
 
 // The same cases as `src/model/capabilities/tests.rs`.
@@ -82,5 +84,30 @@ describe("featuresFromReply", () => {
       "chat_snapshot",
       "restore_workspace",
     ]);
+  });
+});
+
+describe("roleFromReply", () => {
+  it("is unknown for a host that sends no role, so refusals still teach it", () => {
+    expect(roleFromReply({ features: ["chat"] })).toBeNull();
+    expect(roleFromReply({ features: ["chat"], role: null })).toBeNull();
+    expect(roleFromReply(null)).toBeNull();
+    const parsed = parseCapabilities({ ok: false, error: "Unknown method: capabilities" });
+    expect(parsed.ok && parsed.capabilities.role).toBeNull();
+  });
+
+  it("reads every role this client knows", () => {
+    for (const role of ["viewer", "collaborator", "approver", "operator", "owner"]) {
+      expect(roleFromReply({ role })).toBe(role);
+    }
+  });
+
+  it("reads a role it doesn't know as the least privilege, never as unknown or owner", () => {
+    expect(LEAST_ROLE).toBe("viewer");
+    for (const role of ["superuser", "", 3, true, { name: "owner" }, ["owner"]]) {
+      expect(roleFromReply({ role })).toBe("viewer");
+    }
+    const parsed = parseCapabilities({ ok: true, result: { features: ["chat"], role: "admiral" } });
+    expect(parsed.ok && parsed.capabilities.role).toBe("viewer");
   });
 });

@@ -1095,3 +1095,94 @@ async fn a_second_spelling_naming_another_chat_is_not_stopped() {
         w.calls_of("stop_agent")
     );
 }
+
+/// `capabilities` tells a person the role their requests are checked with
+/// (#1203), read per request like the role itself: a live downgrade shows
+/// on the next call, a scoped grant reads as the role alone (never its
+/// workspaces or repositories), and a revoked person gets no reply.
+#[tokio::test]
+async fn capabilities_tells_a_guest_its_current_role_and_nothing_of_its_grant() {
+    let w = World::new().await;
+    w.grant_machine(Role::Operator);
+    let t = w.connect().await.unwrap();
+    let caps = call(&t, "capabilities", json!({})).await;
+    assert_eq!(caps["result"]["role"], "operator", "{caps}");
+    assert_eq!(caps["result"]["host_kind"], "server", "{caps}");
+
+    let mut role = t.role();
+    w.grants
+        .set_role(w.kim_account, Role::Viewer, Some(w.acceptor.registry()))
+        .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        role.wait_for(|r| *r == Some(Role::Viewer)),
+    )
+    .await
+    .expect("role_changed")
+    .unwrap();
+    let caps = call(&t, "capabilities", json!({})).await;
+    assert_eq!(caps["result"]["role"], "viewer", "{caps}");
+
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    let caps = call(&t, "capabilities", json!({})).await;
+    let mut keys: Vec<&str> = caps["result"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "app_version",
+            "features",
+            "host_kind",
+            "methods",
+            "protocol",
+            "remote_protocol",
+            "role",
+            "version"
+        ],
+        "{caps}"
+    );
+    assert_eq!(caps["result"]["role"], "viewer");
+
+    assert!(
+        w.grants
+            .revoke(w.kim_account, Some(w.acceptor.registry()))
+            .unwrap()
+    );
+    assert_eq!(
+        ended_reason(&t).await.as_deref(),
+        Some(end_reason::ACCESS_REVOKED)
+    );
+    match t
+        .send(json!({"method": "capabilities", "params": {}}))
+        .await
+    {
+        Err(_) => {}
+        Ok(v) => assert!(
+            v.get("result").is_none(),
+            "a revoked guest was answered: {v}"
+        ),
+    }
+}
+
+/// A scoped row stored above Viewer is applied as Viewer, and
+/// `capabilities` reports the applied role, not the stored one.
+#[tokio::test]
+async fn capabilities_reports_the_applied_role_of_a_capped_grant() {
+    let w = World::new().await;
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    let db = Database::open(&w.db_path).unwrap();
+    let mut row = db
+        .relay_grant_get(ORIGIN, &w.kim_account.to_string())
+        .unwrap()
+        .unwrap();
+    row.role = "operator".into();
+    db.relay_grant_put(&row).unwrap();
+    let t = w.connect().await.unwrap();
+    let caps = call(&t, "capabilities", json!({})).await;
+    assert_eq!(caps["result"]["role"], "viewer", "{caps}");
+}

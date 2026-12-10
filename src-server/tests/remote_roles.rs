@@ -78,6 +78,10 @@ impl RpcHost for RecordingHost {
         if call.method() == "spawn_pty" {
             return Ok(json!({"pty_id": 7}));
         }
+        if call.method() == "capabilities" {
+            // A host that (wrongly) claims its owner's role.
+            return Ok(json!({"features": ["chat"], "role": "owner"}));
+        }
         Ok(json!({"ok": true}))
     }
 
@@ -539,4 +543,40 @@ async fn a_collaborator_cannot_reach_a_bypassing_agent_under_another_spelling() 
         }
         assert!(!f.host.saw(method), "{method} reached the host");
     }
+}
+
+/// `capabilities` carries each device's own role (#1203), written by the
+/// transport from the authenticated session whatever the host answered
+/// (this host claims `owner` for everyone), so it holds for the desktop's
+/// in-process host and the standalone server alike. A device paired
+/// before roles existed is an Owner.
+#[tokio::test]
+async fn capabilities_tells_each_device_its_own_role() {
+    let f = setup().await;
+    for (token, role) in [
+        ("viewer-token", "viewer"),
+        ("collaborator-token", "collaborator"),
+        ("approver-token", "approver"),
+        ("operator-token", "operator"),
+        ("legacy-token", "owner"),
+    ] {
+        let t = connect_as(&f, token).await;
+        let resp = send(&t, "capabilities", json!({})).await;
+        assert_eq!(resp["result"]["role"], role, "{token}: {resp}");
+        assert_eq!(resp["result"]["features"], json!(["chat"]), "{resp}");
+    }
+}
+
+/// The role in `capabilities` is advisory: a client that claims another
+/// role is still told its own, and still refused what its role can't do.
+/// (The role check itself is pinned per role by the tests above.)
+#[tokio::test]
+async fn a_client_claiming_a_higher_role_gains_nothing() {
+    let f = setup().await;
+    let t = connect_as(&f, "viewer-token").await;
+    let resp = send(&t, "capabilities", json!({"role": "owner"})).await;
+    assert_eq!(resp["result"]["role"], "viewer", "{resp}");
+    let resp = send(&t, "spawn_pty", json!({"role": "owner"})).await;
+    assert_eq!(resp["error"]["code"], FORBIDDEN_RPC_CODE, "{resp}");
+    assert!(!f.host.saw("spawn_pty"));
 }

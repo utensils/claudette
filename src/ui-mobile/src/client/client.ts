@@ -1,3 +1,4 @@
+import { RELAY_ROLE_CHANGED_EVENT } from "./capabilities";
 import { asRecord, num, str } from "./decode";
 import {
   CONNECTION_RESUMED_EVENT,
@@ -30,6 +31,8 @@ import {
 //   `connected` + `connection-resumed` pair syncs once.
 // - the Inbox change event: refetch the Inbox (bursts are debounced and
 //   coalesced).
+// - a relayed session's role change: ask `capabilities` again (the reply
+//   carries the role, #1203).
 // - foreground: `resume_connections()`, then refetch the Inbox of each
 //   connected connection (joining a fetch already under way).
 //
@@ -197,6 +200,10 @@ export class MobileClient {
       this.transport.listen(INBOX_CHANGED_EVENT, (p) => {
         const id = eventConnectionId(p);
         if (id) this.onInboxChanged(id);
+      }),
+      this.transport.listen(RELAY_ROLE_CHANGED_EVENT, (p) => {
+        const id = eventConnectionId(p);
+        if (id) void this.sessions.get(id)?.refreshCapabilities();
       }),
     ]);
     const unlisteners = settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));

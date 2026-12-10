@@ -5,6 +5,12 @@ import { asRecord, num, str, strings } from "./decode";
 // The client calls `capabilities` once per connection (and after every
 // reconnect) and gates each feature on the reply's `features`.
 
+/**
+ * A relayed session's role changed (`ROLE_CHANGED_EVENT` in
+ * `src/relay/session/mod.rs`); the client asks `capabilities` again.
+ */
+export const RELAY_ROLE_CHANGED_EVENT = "relay-role-changed";
+
 /** The remote contract version this client knows (`REMOTE_PROTOCOL`). */
 export const REMOTE_PROTOCOL = 1;
 
@@ -76,10 +82,28 @@ export interface HostCapabilities {
   legacy: boolean;
   features: ReadonlySet<string>;
   /**
-   * This phone's role on the host, if the reply says (#1203 adds it). `null`
-   * from every host today; the client then infers it from refusals.
+   * This phone's role on the host, from the reply's `role` (#1203); see
+   * `roleFromReply`. `null` from a host that predates it: the client then
+   * learns the role from refusals. Advisory: the host checks every call.
    */
   role: Role | null;
+}
+
+/** The least privilege this client knows, for a role it can't read. */
+export const LEAST_ROLE: Role = "viewer";
+
+/**
+ * The reply's `role`:
+ * - absent or `null` (a host that predates it): `null`, role unknown;
+ * - a role this client knows: that role;
+ * - anything else (a role a newer host added, a non-string): the lowest
+ *   role this client knows, never "unknown", which would hide nothing.
+ */
+export function roleFromReply(result: unknown): Role | null {
+  const obj = asRecord(result);
+  const raw = obj?.role;
+  if (raw === undefined || raw === null) return null;
+  return (typeof raw === "string" && parseRole(raw)) || LEAST_ROLE;
 }
 
 /** Read a `capabilities` outcome, or the error that leaves it unknown. */
@@ -100,10 +124,7 @@ export function parseCapabilities(
       effectiveProtocol: Math.min(remoteProtocol, REMOTE_PROTOCOL),
       legacy: !Array.isArray(obj?.features),
       features: new Set(outcome.features),
-      role: (() => {
-        const role = obj && str(obj, "role");
-        return role ? parseRole(role) : null;
-      })(),
+      role: roleFromReply(obj),
     },
   };
 }

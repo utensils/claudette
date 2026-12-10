@@ -413,3 +413,120 @@ describe("role and the checking state", () => {
     expect(session.gate(FEATURE.planApproval, "get_chat_snapshot")).toBe("supported");
   });
 });
+
+describe("the role in the capabilities reply", () => {
+  async function withRole(role?: string) {
+    const host = new MockHost({ profile: "desktop", role });
+    const client = new MobileClient({ transport: host, foreground: host.foreground });
+    await client.start();
+    await client.connect(C);
+    await settle();
+    return { host, client, session: client.session(C) };
+  }
+
+  it("gates role-limited controls from the reply before any refusal", async () => {
+    const { session, host } = await withRole("collaborator");
+    expect(session.effectiveRole()).toBe("collaborator");
+    expect(session.can(FEATURE.chat, "send_chat_message")).toBe(true);
+    expect(session.can(FEATURE.planApproval, "submit_plan_approval")).toBe(false);
+    expect(host.rpcCalls("submit_plan_approval")).toHaveLength(0);
+  });
+
+  it("a host without the field: nothing hidden until a refusal teaches the role", async () => {
+    const { session } = await withRole(undefined);
+    expect(session.effectiveRole()).toBeNull();
+    expect(session.can(FEATURE.planApproval, "submit_plan_approval")).toBe(true);
+  });
+
+  it("a role from a newer host that this client doesn't know gates as a Viewer", async () => {
+    const { session } = await withRole("admiral");
+    expect(session.effectiveRole()).toBe("viewer");
+    expect(session.can(FEATURE.chat, "send_chat_message")).toBe(false);
+    expect(session.can(FEATURE.chat, "load_chat_history")).toBe(true);
+  });
+
+  it("asks again when a relayed session's role changes, without a link-up or an Inbox fetch", async () => {
+    const { session, host } = await withRole("operator");
+    const linkUps = session.linkUps.get();
+    const inboxFetches = host.rpcCalls(INBOX_METHOD).length;
+    host.roleChanged(C, "viewer");
+    await settle();
+    expect(host.rpcCalls("capabilities")).toHaveLength(2);
+    expect(session.effectiveRole()).toBe("viewer");
+    expect(session.can(FEATURE.restoreWorkspace, "restore_workspace")).toBe(false);
+    expect(session.linkUps.get()).toBe(linkUps);
+    expect(host.rpcCalls(INBOX_METHOD)).toHaveLength(inboxFetches);
+  });
+
+  it("asks again, once, when refusals name a role other than the reply's", async () => {
+    const { session, host } = await withRole("operator");
+    const held = host.hold("capabilities");
+    host.reply("restore_workspace", () => {
+      throw "Forbidden: restore_workspace needs the Operator role; this device is a Viewer";
+    });
+    for (let i = 0; i < 2; i++) {
+      await expect(session.rpc.call("restore_workspace", { workspace_id: "w" })).rejects.toBeInstanceOf(
+        RpcFailure,
+      );
+    }
+    expect(held).toHaveLength(1);
+    // The reply's role stands until the host answers again.
+    expect(session.effectiveRole()).toBe("operator");
+    held[0].resolve({ features: [FEATURE.restoreWorkspace], role: "viewer" });
+    await settle();
+    expect(session.effectiveRole()).toBe("viewer");
+    expect(session.capabilities.get().status).toBe("known");
+  });
+
+  it("a second role change during a refetch asks once more and ends on the last role", async () => {
+    const { session, host } = await withRole("viewer");
+    const held = host.hold("capabilities");
+    host.roleChanged(C, "approver");
+    await settle();
+    host.roleChanged(C, "operator");
+    await settle();
+    expect(held).toHaveLength(1);
+    held[0].resolve({ features: [FEATURE.chat], role: "approver" });
+    await settle();
+    expect(held).toHaveLength(2);
+    held[1].resolve({ features: [FEATURE.chat], role: "operator" });
+    await settle();
+    expect(held).toHaveLength(2);
+    expect(session.effectiveRole()).toBe("operator");
+  });
+
+  it("a role change retries capabilities that failed", async () => {
+    const host = new MockHost({ profile: "desktop" });
+    host.reply("capabilities", () => {
+      throw "the host is busy";
+    });
+    const client = new MobileClient({ transport: host, foreground: host.foreground });
+    await client.start();
+    await client.connect(C);
+    await settle();
+    const session = client.session(C);
+    expect(session.capabilities.get().status).toBe("failed");
+    host.reply("capabilities", () => ({ features: [FEATURE.chat] }));
+    host.roleChanged(C, "viewer");
+    await settle();
+    expect(session.capabilities.get().status).toBe("known");
+    expect(session.effectiveRole()).toBe("viewer");
+  });
+
+  it("drops a refreshed reply that a reconnect overtook", async () => {
+    const { session, host } = await withRole("operator");
+    const held = host.hold("capabilities");
+    host.roleChanged(C, "viewer");
+    await settle();
+    expect(held).toHaveLength(1);
+    host.drop(C);
+    host.reconnect(C);
+    await settle();
+    expect(held).toHaveLength(2);
+    held[1].resolve({ features: [FEATURE.chat], role: "approver" });
+    await settle();
+    held[0].resolve({ features: [FEATURE.chat], role: "viewer" });
+    await settle();
+    expect(session.effectiveRole()).toBe("approver");
+  });
+});

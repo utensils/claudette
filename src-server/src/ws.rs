@@ -10,6 +10,7 @@ use claudette::agent::PersistentSession;
 use claudette::claude_help::ClaudeFlagDef;
 use claudette::env_provider::EnvCache;
 use claudette::env_provider::types::EnvMap;
+use claudette::model::capabilities;
 use claudette::plugin_runtime::PluginRegistry;
 use claudette::remote_access::{self, CallerContext};
 use futures_util::{SinkExt, StreamExt};
@@ -669,6 +670,7 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
             };
             let result = host.dispatch(call).await;
             track_connection_ptys(&opened_ptys, method, closing_pty, &result);
+            let result = result.map(|v| capabilities::role::for_caller(&caller, method, v));
             send_message(&writer, &handler::rpc_envelope(id, result)).await;
         });
     }

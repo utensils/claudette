@@ -104,6 +104,9 @@ mod tests {
             reply["features"],
             json!(capabilities::host_features(HostKind::Desktop))
         );
+        // The caller's role is added by the remote transport (#1203); the
+        // desktop's own record (and so the CLI's reply) never claims one.
+        assert!(reply.get("role").is_none(), "{reply}");
     }
 
     /// Only mobile methods are taken from the IPC fall-through.

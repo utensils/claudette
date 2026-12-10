@@ -199,3 +199,29 @@ fn hosts_serve_what_they_name() {
     assert!(Hosts::ServerOnly.serves(HostKind::Server));
     assert!(!Hosts::ServerOnly.serves(HostKind::Desktop));
 }
+
+/// An older client reads a reply that carries the caller's `role` (#1203)
+/// exactly as before: same features, and the typed record still parses,
+/// whatever the role string.
+#[test]
+fn a_reply_with_a_role_reads_as_before_for_an_older_client() {
+    for role in ["viewer", "owner", "a_role_from_the_future"] {
+        let with_role = json!({
+            "protocol": "claudette-ws",
+            "version": 1,
+            "app_version": "1.0.0",
+            "methods": [],
+            "remote_protocol": REMOTE_PROTOCOL,
+            "host_kind": "server",
+            "features": ["chat", "diff"],
+            "role": role,
+        });
+        assert_eq!(
+            features_from_reply(Ok(&with_role)),
+            Ok(vec!["chat".to_string(), "diff".to_string()])
+        );
+        let parsed: Capabilities = serde_json::from_value(with_role).unwrap();
+        assert_eq!(parsed.role.as_deref(), Some(role));
+        assert_eq!(parsed.features.unwrap(), ["chat", "diff"]);
+    }
+}

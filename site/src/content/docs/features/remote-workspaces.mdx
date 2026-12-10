@@ -150,3 +150,4 @@ Each paired device has a role, and the machine being shared checks it on every r
 - **Terminal output needs Operator.** Output from every terminal on the shared machine, including ones opened there, is sent only to Operators and Owners.
 - **Diffs stay inside shared workspaces.** A diff request must name one of the machine's workspaces and a file inside it, whatever the device's role.
 - **Requests the machine doesn't list are refused.** A method that has no role is refused for every paired device.
+- **A device is told its role.** When it connects, the machine tells the device its role (only the role, not which workspaces a person was shared), so the mobile app hides what that role can't do instead of offering it and failing. With a machine on an older version, the app learns the role from the first refusal. Hiding is a convenience: the machine still checks every request.
