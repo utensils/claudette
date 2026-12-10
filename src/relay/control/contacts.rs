@@ -81,14 +81,34 @@ impl RelayControl {
         })
     }
 
-    /// The user's local "forget this binding" for `account_id` (#1256).
-    /// Returns whether one was bound.
-    pub fn contact_forget_binding(&self, account_id: &str) -> Result<bool, RelayUiError> {
+    /// "Forget this binding" with the fingerprint the person read out
+    /// (D74): only a fingerprint equal to the log the relay serves now
+    /// lifts a refusal and replaces the binding. `false` when nothing was
+    /// bound. Local apart from reading the log.
+    pub async fn contact_forget_binding(
+        &self,
+        account_id: &str,
+        fingerprint: &str,
+    ) -> Result<bool, RelayUiError> {
+        use crate::relay::teams::ForgetBinding;
         let client = self.client()?;
         let account = id("account_id", account_id)?;
-        client
-            .forget_link_binding(account)
-            .map_err(|e| self.fail(e))
+        match client
+            .forget_link_binding(account, fingerprint)
+            .await
+            .map_err(|e| self.fail(e))?
+        {
+            ForgetBinding::Trusted => Ok(true),
+            ForgetBinding::NothingBound => Ok(false),
+            ForgetBinding::ServedDiffers => Err(RelayUiError::new(
+                code::SERVED_KEY_DIFFERS,
+                "the relay is serving a different key than the link; nothing was changed",
+            )),
+            ForgetBinding::NoMatch => Err(RelayUiError::new(
+                code::FINGERPRINT_NOT_SERVED,
+                "that fingerprint is not the one the relay serves for this person; nothing was changed",
+            )),
+        }
     }
 
     /// Create a link invite (`account_id` `None`) or a targeted invite,

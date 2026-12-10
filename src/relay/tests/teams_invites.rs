@@ -11,13 +11,13 @@ use super::fake::FakePhoenix;
 use super::teams::{
     add_member, contact, enable_teams, kim, platform, report_head, sean, wait_teams, with_param,
 };
-use super::{device_a, device_mallory};
+use super::{device_a, device_c, device_mallory};
 use crate::relay::control::RelayUiError;
 use crate::relay::device_log::{TrustError, fingerprint_digits, format_fingerprint};
 use crate::relay::encoding::b64;
 use crate::relay::error::{ErrorCode, RelayError};
 use crate::relay::pins::VerifiedBy;
-use crate::relay::teams::{ContactStatus, InviteLink};
+use crate::relay::teams::{ContactStatus, ForgetBinding, InviteLink};
 use serde_json::json;
 
 fn redeems(p: &FakePhoenix) -> usize {
@@ -31,12 +31,12 @@ fn redeems(p: &FakePhoenix) -> usize {
 
 /// #1256 item 1: anyone can write a link naming a real account with a
 /// made-up secret and the wrong fingerprint. The relay refuses it
-/// (`invalid_invite`), and the binding it left is dropped (#1268): the
-/// genuine link from that person binds and, once its checks pass,
-/// confirms it. A confirmed binding is never replaced by another link
+/// (`invalid_invite`), and the binding it left stays only tentative
+/// (nothing the relay answers drops it, D74): the genuine link from that
+/// person replaces it and, once its checks pass, confirms it. A confirmed binding is never replaced by another link
 /// (`fingerprint_bound`, nothing sent) until the user forgets it here.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_made_up_link_leaves_no_binding_and_a_genuine_one_confirms() {
+async fn a_made_up_link_binds_only_tentatively() {
     let phoenix = FakePhoenix::start().await;
     enable_teams(&phoenix);
     let (a, sean_id) = sean(&phoenix).await;
@@ -57,10 +57,9 @@ async fn a_made_up_link_leaves_no_binding_and_a_genuine_one_confirms() {
         Some(&ErrorCode::InvalidInvite),
         "{err:?}"
     );
-    // Refused outright, the link is no evidence: its binding is dropped
-    // (#1268), so it cannot lock out a real contact.
     let trust = b.client.inner.pins.trust(sean_id).unwrap();
-    assert_eq!(trust.expected_fingerprint, None, "{trust:?}");
+    assert_eq!(trust.expected_fingerprint.as_deref(), Some(wrong.as_str()));
+    assert!(!trust.expected_confirmed, "tentative");
     assert_eq!(trust.refused_reason, None, "nobody refused");
 
     // The genuine link replaces the tentative binding and confirms it.
@@ -293,12 +292,15 @@ async fn a_targeted_accept_with_a_garbled_reply_still_quarantines() {
     b.client.shutdown().await;
 }
 
-/// #1268 P2-B: a made-up link naming Sean (wrong fingerprint, made-up
-/// secret) is refused outright by the relay and leaves nothing behind, so
-/// Sean's genuine targeted invite still works: the team is joined, not
-/// quarantined, and Sean is pinned on first use.
+/// D74: a made-up link naming Sean (wrong fingerprint, made-up secret) is
+/// refused outright by the relay, and its binding stays: nothing the relay
+/// answers weakens a binding. It blocks Sean's genuine targeted invite,
+/// naming both fingerprints. The user recovers by typing the fingerprint
+/// Sean reads out: the link's is refused as "the relay serves another
+/// key", a wrong one changes nothing, and Sean's real one is bound as
+/// compared, so his next invite pins him.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_made_up_link_does_not_lock_out_a_genuine_targeted_invite() {
+async fn a_made_up_link_is_recovered_by_typing_the_real_fingerprint() {
     let phoenix = FakePhoenix::start().await;
     enable_teams(&phoenix);
     let (a, sean_id) = sean(&phoenix).await;
@@ -317,30 +319,58 @@ async fn a_made_up_link_does_not_lock_out_a_genuine_targeted_invite() {
         .await
         .unwrap_err();
     assert_eq!(err.remote_code(), Some(&ErrorCode::InvalidInvite));
+    let sean_fp = device_a().public_identity().fingerprint.clone();
+
+    let accept = |n: u8| {
+        let (a, b) = (&a, &b);
+        async move {
+            let t = a
+                .client
+                .create_targeted_invite(team, kim_id, None)
+                .await
+                .unwrap();
+            wait_teams(b, &format!("invite {n}"), |s| {
+                s.invites.iter().any(|i| i.invite_id == t.invite_id)
+            })
+            .await;
+            b.client.accept_team_invite(t.invite_id).await
+        }
+    };
+    let err = accept(1).await.unwrap_err();
+    let fps = RelayUiError::from(err)
+        .fingerprints
+        .expect("both fingerprints");
+    assert_eq!(fps.bound, format_fingerprint(&wrong));
+    assert_eq!(fps.served, sean_fp);
+
+    assert_eq!(
+        b.client.forget_link_binding(sean_id, &wrong).await.unwrap(),
+        ForgetBinding::ServedDiffers
+    );
+    let other = device_c().public_identity().fingerprint.clone();
+    assert_eq!(
+        b.client.forget_link_binding(sean_id, &other).await.unwrap(),
+        ForgetBinding::NoMatch
+    );
+    let trust = b.client.inner.pins.trust(sean_id).unwrap();
+    assert_eq!(trust.expected_fingerprint.as_deref(), Some(wrong.as_str()));
+
     assert_eq!(
         b.client
-            .inner
-            .pins
-            .trust(sean_id)
-            .unwrap()
-            .expected_fingerprint,
-        None
+            .forget_link_binding(sean_id, &sean_fp.replace(' ', ""))
+            .await
+            .unwrap(),
+        ForgetBinding::Trusted
     );
+    let trust = b.client.inner.pins.trust(sean_id).unwrap();
+    assert_eq!(
+        trust.expected_fingerprint,
+        Some(fingerprint_digits(&sean_fp))
+    );
+    assert!(trust.expected_confirmed);
+    assert_eq!(trust.refused_reason, None);
 
-    let targeted = a
-        .client
-        .create_targeted_invite(team, kim_id, None)
-        .await
-        .unwrap();
-    wait_teams(&b, "the invite", |s| {
-        s.invites.iter().any(|i| i.invite_id == targeted.invite_id)
-    })
-    .await;
-    let joined = b
-        .client
-        .accept_team_invite(targeted.invite_id)
-        .await
-        .unwrap();
+    let joined = accept(2).await.unwrap();
     assert_eq!(joined.team_id, team);
     assert!(!b.client.inner.pins.quarantined().unwrap().contains(&team));
     let s = wait_teams(&b, "Sean pinned", |s| {
@@ -349,7 +379,7 @@ async fn a_made_up_link_does_not_lock_out_a_genuine_targeted_invite() {
     .await;
     assert_eq!(
         contact(&s, sean_id).unwrap().verified_by,
-        Some(VerifiedBy::FirstUse)
+        Some(VerifiedBy::Compared)
     );
     a.client.shutdown().await;
     b.client.shutdown().await;
@@ -359,9 +389,8 @@ async fn a_made_up_link_does_not_lock_out_a_genuine_targeted_invite() {
 /// shown and "forget this binding" unblocks them. A link with Sean's
 /// genuine secret but another fingerprint fails against his log, so Sean
 /// is refused. A teammate view and a targeted accept from Sean then carry
-/// the bound fingerprint next to the log's; forgetting the binding lifts
-/// the refusal (the user compared both and chose the log), and Sean's next
-/// targeted invite pins him on first use.
+/// the bound fingerprint next to the log's. Only typing the fingerprint of
+/// the served log lifts the refusal (D74).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_binding_that_blocks_someone_shows_both_fingerprints_until_forgotten() {
     let phoenix = FakePhoenix::start().await;
@@ -395,7 +424,7 @@ async fn a_binding_that_blocks_someone_shows_both_fingerprints_until_forgotten()
             .is_some()
     );
     // Retrying the used link is refused outright by the relay; the binding
-    // stays while the refusal does, so both fingerprints can still be shown.
+    // stays, so both fingerprints can still be shown.
     let err = b
         .client
         .redeem_invite_link(&InviteLink::parse(&edited).unwrap())
@@ -444,12 +473,36 @@ async fn a_binding_that_blocks_someone_shows_both_fingerprints_until_forgotten()
         unreachable!()
     };
     assert_eq!(bound_fingerprint, Some(format_fingerprint(&wrong)));
-    assert_eq!(served_fingerprint, Some(sean_fp));
+    assert_eq!(served_fingerprint, Some(sean_fp.clone()));
 
-    // Forget: the binding and the refusal go, and Sean pins on first use.
-    assert!(b.client.forget_link_binding(sean_id).unwrap());
+    // Forget (D74): typing the link's fingerprint keeps the refusal; typing
+    // the one Sean reads out (his served log's) lifts it, binds it as
+    // confirmed and records him as compared.
+    assert_eq!(
+        b.client.forget_link_binding(sean_id, &wrong).await.unwrap(),
+        ForgetBinding::ServedDiffers
+    );
+    assert!(
+        b.client
+            .inner
+            .pins
+            .trust(sean_id)
+            .unwrap()
+            .refused_reason
+            .is_some()
+    );
+    assert_eq!(
+        b.client
+            .forget_link_binding(sean_id, &sean_fp)
+            .await
+            .unwrap(),
+        ForgetBinding::Trusted
+    );
     let trust = b.client.inner.pins.trust(sean_id).unwrap();
-    assert_eq!(trust.expected_fingerprint, None);
+    assert_eq!(
+        trust.expected_fingerprint,
+        Some(fingerprint_digits(&sean_fp))
+    );
     assert_eq!(trust.refused_reason, None);
     // Forgetting requests a sync itself: no manual refresh here.
     let s = wait_teams(&b, "Sean pinned", |s| {
@@ -458,7 +511,7 @@ async fn a_binding_that_blocks_someone_shows_both_fingerprints_until_forgotten()
     .await;
     assert_eq!(
         contact(&s, sean_id).unwrap().verified_by,
-        Some(VerifiedBy::FirstUse)
+        Some(VerifiedBy::Compared)
     );
     a.client.shutdown().await;
     b.client.shutdown().await;
@@ -581,6 +634,143 @@ async fn accepting_a_key_change_rebinds_the_link_binding() {
         .await
         .unwrap_err();
     assert_eq!(err.code(), Some("fingerprint_bound"), "{err:?}");
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// D74, the security review's probe: the relay serves a forged log for
+/// Sean against Kim's genuine link, so Sean is refused. Forget with the
+/// link's fingerprint (Sean's real one) keeps the refusal ("the relay
+/// serves another key") and nothing is pinned; only typing the forged
+/// log's own fingerprint, which the real Sean would never read out, pins
+/// it, as compared.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forget_never_pins_a_forged_key_without_its_own_fingerprint() {
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    let (a, sean_id) = sean(&phoenix).await;
+    let (b, kim_id) = kim(&phoenix).await;
+    let team = a.client.create_team("Platform").await.unwrap();
+    let invite = a.client.create_link_invite(team, None).await.unwrap();
+    let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
+    let m = device_mallory();
+    let root = add_record(sean_id, &m, &m, 0, [0; 32], "Sean's Mac");
+    phoenix
+        .relay
+        .lock()
+        .served_logs
+        .insert(sean_id, vec![root.clone()]);
+    report_head(&phoenix, sean_id, &root);
+    let err = b.client.redeem_invite_link(&link).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            RelayError::Trust(TrustError::FingerprintMismatch { .. })
+        ),
+        "{err:?}"
+    );
+    let other = a.client.create_team("Other").await.unwrap();
+    add_member(&phoenix, other, kim_id);
+    b.client.refresh_teams();
+    wait_teams(&b, "Sean refused", |s| {
+        contact(s, sean_id).is_some_and(|c| matches!(c.status, ContactStatus::Refused { .. }))
+    })
+    .await;
+
+    assert_eq!(
+        b.client
+            .forget_link_binding(sean_id, &link.inviter_fingerprint)
+            .await
+            .unwrap(),
+        ForgetBinding::ServedDiffers
+    );
+    b.client.refresh_teams();
+    b.client.inner.teams.synced().await;
+    let s = b.client.teams_snapshot();
+    assert!(
+        matches!(
+            contact(&s, sean_id).unwrap().status,
+            ContactStatus::Refused { .. }
+        ),
+        "still refused"
+    );
+    assert!(b.client.pin(sean_id).unwrap().is_none(), "nothing pinned");
+
+    let forged = m.public_identity().fingerprint.clone();
+    assert_eq!(
+        b.client
+            .forget_link_binding(sean_id, &forged)
+            .await
+            .unwrap(),
+        ForgetBinding::Trusted
+    );
+    let s = wait_teams(&b, "the typed key pinned", |s| {
+        contact(s, sean_id).is_some_and(|c| c.status == ContactStatus::Pinned)
+    })
+    .await;
+    assert_eq!(
+        contact(&s, sean_id).unwrap().verified_by,
+        Some(VerifiedBy::Compared)
+    );
+    assert_eq!(
+        b.client.pin(sean_id).unwrap().unwrap().root(),
+        m.public_identity().ed25519_public
+    );
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// D74, the security review's downgrade probe: the relay answers Kim's
+/// genuine link with an outright refusal, then serves a forged log for
+/// Sean through another team. The link's binding was kept, so the forged
+/// log is refused and never pinned on first use.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_outright_refusal_keeps_the_binding_against_a_forged_log() {
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    let (a, sean_id) = sean(&phoenix).await;
+    let (b, kim_id) = kim(&phoenix).await;
+    let team = a.client.create_team("Platform").await.unwrap();
+    let invite = a.client.create_link_invite(team, None).await.unwrap();
+    // A secret the relay does not accept, with Sean's real fingerprint.
+    let refused = with_param(invite.url.as_ref().unwrap().expose(), "k", &b64(&[9u8; 32]));
+    let err = b
+        .client
+        .redeem_invite_link(&InviteLink::parse(&refused).unwrap())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RelayError::Remote(_)), "{err:?}");
+    assert!(
+        b.client
+            .inner
+            .pins
+            .trust(sean_id)
+            .unwrap()
+            .expected_fingerprint
+            .is_some(),
+        "kept"
+    );
+
+    let m = device_mallory();
+    let root = add_record(sean_id, &m, &m, 0, [0; 32], "Sean's Mac");
+    phoenix
+        .relay
+        .lock()
+        .served_logs
+        .insert(sean_id, vec![root.clone()]);
+    report_head(&phoenix, sean_id, &root);
+    let other = a.client.create_team("Other").await.unwrap();
+    add_member(&phoenix, other, kim_id);
+    b.client.refresh_teams();
+    let s = wait_teams(&b, "Sean refused", |s| {
+        contact(s, sean_id).is_some_and(|c| matches!(c.status, ContactStatus::Refused { .. }))
+    })
+    .await;
+    assert!(contact(&s, sean_id).unwrap().verified_by.is_none());
+    assert!(
+        b.client.pin(sean_id).unwrap().is_none(),
+        "the forged log is not pinned"
+    );
     a.client.shutdown().await;
     b.client.shutdown().await;
 }

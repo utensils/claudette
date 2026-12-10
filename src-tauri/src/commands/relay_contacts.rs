@@ -26,11 +26,19 @@ pub async fn relay_team_inspect_link(app: AppHandle, link: String) -> R<LinkPrev
     control(&app)?.team_inspect_link(&link)
 }
 
-/// Forget the fingerprint an invite link bound to `account_id` on this
-/// device (#1256). Local only: nothing is sent.
+/// "Forget this binding" (#1256, D74): `fingerprint` is the one the
+/// person read out. Only a fingerprint equal to the log the relay serves
+/// now lifts a refusal and replaces the binding. Local apart from reading
+/// that log.
 #[tauri::command]
-pub async fn relay_contact_forget_binding(app: AppHandle, account_id: String) -> R<bool> {
-    control(&app)?.contact_forget_binding(&account_id)
+pub async fn relay_contact_forget_binding(
+    app: AppHandle,
+    account_id: String,
+    fingerprint: String,
+) -> R<bool> {
+    control(&app)?
+        .contact_forget_binding(&account_id, &fingerprint)
+        .await
 }
 
 /// Invite to a team (by link, or `account_id`) and record the role and

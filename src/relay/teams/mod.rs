@@ -105,8 +105,8 @@ pub enum ContactStatus {
     /// Pinned, and the relay served a log the pin refuses: a substituted
     /// key, a rollback or a fork (`code` is the §16 code). Or never pinned
     /// because a link binding contradicts the log: then the bound and the
-    /// served fingerprints are both here, for the user to compare and
-    /// forget the binding (#1268).
+    /// served fingerprints are both here, for the user to compare. Only
+    /// typing the served fingerprint lifts it (D74, #1268).
     Refused {
         code: String,
         message: String,
@@ -118,6 +118,21 @@ pub enum ContactStatus {
     /// The log could not be read or is empty on the relay. Nothing is
     /// concluded and the pin is kept.
     Unavailable { message: String },
+}
+
+/// What the user's typed "forget this binding" did (D74).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForgetBinding {
+    /// The typed fingerprint is the served log's: any refusal is lifted,
+    /// it is bound as confirmed, and the account is recorded as compared.
+    Trusted,
+    /// The typed fingerprint is the link's, not the served log's: the relay
+    /// serves another key than the link named. Nothing changed.
+    ServedDiffers,
+    /// The typed fingerprint is neither. Nothing changed.
+    NoMatch,
+    /// Nothing was bound or refused for this account.
+    NothingBound,
 }
 
 /// A teammate (another account in at least one of the teams).
@@ -1031,10 +1046,11 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
 /// refused, and the fingerprint an invite link bound to it, if any.
 /// Returns how the pin would be confirmed.
 ///
-/// A link the relay refused outright leaves no binding (#1268), so a
-/// made-up link cannot block anyone here. When a refusal stands and a
-/// different fingerprint is bound, both are reported, for the user to
-/// compare them and forget the binding.
+/// A binding is kept whatever the relay answered to the link's redeem
+/// (D74), so a made-up link blocks its account here until the user types
+/// the fingerprint the account's owner reads out. When a refusal stands
+/// and a different fingerprint is bound, both are reported, for that
+/// comparison (`RelayClient::forget_link_binding`).
 pub(in crate::relay) fn may_pin_first(
     inner: &Inner,
     account_id: Uuid,
@@ -1082,7 +1098,8 @@ pub(super) fn pin_teammate(
         .as_deref()
         .and_then(VerifiedBy::parse)
     {
-        Some(stored) if how == VerifiedBy::FirstUse => stored,
+        // A comparison the user made outranks how this pin came about.
+        Some(stored) if how == VerifiedBy::FirstUse || stored == VerifiedBy::Compared => stored,
         _ => {
             inner.pins.set_verified_by(account_id, how)?;
             how

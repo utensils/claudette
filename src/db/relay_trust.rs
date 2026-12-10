@@ -111,24 +111,6 @@ impl Database {
         )? > 0)
     }
 
-    /// Drop the binding of `fingerprint` to this account if it is still
-    /// tentative (the relay refused the link that named it). Returns
-    /// whether one was dropped.
-    pub fn relay_trust_drop_tentative(
-        &self,
-        relay_origin: &str,
-        account_id: &str,
-        fingerprint: &str,
-    ) -> Result<bool, rusqlite::Error> {
-        Ok(self.conn.execute(
-            "UPDATE relay_contact_trust
-                SET expected_fingerprint = NULL, updated_at = datetime('now')
-              WHERE relay_origin = ?1 AND account_id = ?2 AND expected_fingerprint = ?3
-                AND expected_confirmed = 0",
-            params![relay_origin, account_id, fingerprint],
-        )? > 0)
-    }
-
     /// Forget the fingerprint bound to this account, confirmed or not (the
     /// user's local "forget this binding"). Pins, refusals and
     /// `verified_by` are kept. Returns whether one was bound.

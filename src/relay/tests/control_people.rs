@@ -128,21 +128,34 @@ async fn people_flow_through_the_control() {
     let other_secret = other.split("k=").nth(1).unwrap().split('&').next().unwrap();
     let status = serde_json::to_string(&b.control.status()).unwrap();
     assert!(!status.contains(other_secret), "{status}");
-    assert!(b.control.contact_forget_binding(&sean.account_id).unwrap());
-    assert_eq!(
+    // Forgetting takes the fingerprint Sean reads out (D74): the other
+    // link's is not what the relay serves, so nothing changes; Sean's own
+    // keeps his binding, now as a comparison. Nothing is redeemed.
+    let err = b
+        .control
+        .contact_forget_binding(&sean.account_id, &wrong)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, code::FINGERPRINT_NOT_SERVED);
+    assert!(
         b.control
-            .team_inspect_link(&other)
+            .contact_forget_binding(&sean.account_id, &sean.fingerprint)
+            .await
             .unwrap()
-            .bound_fingerprint,
-        None
     );
+    let preview = b.control.team_inspect_link(&other).unwrap();
+    assert_eq!(
+        preview.bound_fingerprint.as_deref(),
+        Some(sean.fingerprint.as_str())
+    );
+    assert!(preview.conflicts());
     assert_eq!(pushes(&phoenix, "team_invite_redeem"), sent, "local only");
     assert!(
         b.control
-            .contact_forget_binding(&Uuid::new_v4().to_string())
+            .contact_forget_binding(&Uuid::new_v4().to_string(), &sean.fingerprint)
+            .await
             .is_ok_and(|f| !f)
     );
-
     // The relay rewrites Sean's root: Kim sees an identity change, and a
     // connect to Sean's shared device is refused before anything is sent.
     let sean_id = Uuid::parse_str(&sean.account_id).unwrap();

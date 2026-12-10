@@ -333,41 +333,32 @@ impl PinStore {
         .map(|_| ())
     }
 
-    /// The user's local "forget this binding" (#1256, #1268): drop the
-    /// fingerprint bound to `account_id`, so a link with another one can be
-    /// redeemed, and lift the refusal a contradicted link left (refusals
-    /// only ever come from a link whose fingerprint the log contradicted).
-    /// The pin, if any, is kept and still checks every redeem. Returns
-    /// whether anything was bound or refused.
+    /// Drop the fingerprint bound to `account_id`, confirmed or not. A
+    /// refusal, the pin and `verified_by` are kept: only
+    /// [`Self::trust_compared`] lifts a refusal (D74). Returns whether one
+    /// was bound.
     pub fn forget_binding(&self, account_id: Uuid) -> Result<bool, RelayError> {
-        let refused = self.trust(account_id)?.refused_reason.is_some();
-        let bound = self.db(|db| {
-            db.relay_trust_forget_expected(self.origin.as_str(), &account_id.to_string())
-        })?;
-        if refused {
-            self.lift_refusal(account_id)?;
-        }
-        Ok(bound || refused)
+        self.db(|db| db.relay_trust_forget_expected(self.origin.as_str(), &account_id.to_string()))
     }
 
-    /// Drop the binding of `fingerprint` to `account_id` if it is still
-    /// tentative: the relay refused the link that named it outright, so it
-    /// is no evidence (#1268). Returns whether one was dropped.
-    pub fn drop_tentative(&self, account_id: Uuid, fingerprint: &str) -> Result<bool, RelayError> {
-        self.db(|db| {
-            db.relay_trust_drop_tentative(
-                self.origin.as_str(),
-                &account_id.to_string(),
-                fingerprint,
-            )
-        })
+    /// The user typed `fingerprint`, read out by the person, and it is the
+    /// fingerprint of the log the relay serves for `account_id` now (D74):
+    /// lift a refusal, bind that fingerprint as confirmed in place of any
+    /// other, and record the account as compared.
+    pub fn trust_compared(&self, account_id: Uuid, fingerprint: &str) -> Result<(), RelayError> {
+        let digits = super::device_log::fingerprint_digits(fingerprint);
+        self.forget_binding(account_id)?;
+        self.expect_fingerprint(account_id, &digits)?;
+        self.confirm_fingerprint(account_id, &digits)?;
+        self.lift_refusal(account_id)?;
+        self.set_verified_by(account_id, VerifiedBy::Compared)
     }
 
     /// Replace the fingerprint a link bound to `account_id`, if one is
     /// bound, with `fingerprint`, confirmed: the user accepted it after
     /// comparing it out of band (an accepted identity change, #1268), so
     /// the old binding must not refuse the person's next genuine link. An
-    /// account no link bound stays unbound.
+    /// account no link bound stays unbound. A refusal is never lifted here.
     pub fn rebind_confirmed(&self, account_id: Uuid, fingerprint: &str) -> Result<(), RelayError> {
         if self.trust(account_id)?.expected_fingerprint.is_none() {
             return Ok(());

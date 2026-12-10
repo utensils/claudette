@@ -93,6 +93,12 @@ pub mod code {
     pub const PROPOSAL_WRONG_PERSON: &str = "proposal_wrong_person";
     pub const PROPOSAL_NOT_IN_TEAM: &str = "proposal_not_in_team";
     pub const PROPOSAL_EXISTING_MEMBER: &str = "proposal_existing_member";
+    /// "Forget this binding" (D74): the typed fingerprint is the link's,
+    /// and the relay serves another key.
+    pub const SERVED_KEY_DIFFERS: &str = "served_key_differs";
+    /// "Forget this binding" (D74): the typed fingerprint is not the one
+    /// the relay serves.
+    pub const FINGERPRINT_NOT_SERVED: &str = "fingerprint_not_served";
 }
 
 impl From<crate::relay::grants::GrantError> for RelayUiError {

@@ -14,7 +14,7 @@ use super::invite::{
     new_invite,
 };
 use super::wire::TeamList;
-use super::{Contact, Proposal, TeamsSnapshot, pin_teammate};
+use super::{Contact, ForgetBinding, Proposal, TeamsSnapshot, pin_teammate};
 use crate::relay::device_log::{Pin, TrustError, check_fingerprint};
 use crate::relay::encoding::b64;
 use crate::relay::error::RelayError;
@@ -246,9 +246,6 @@ impl RelayClient {
                 json!({"invite_id": link.invite_id.to_string(), "secret": b64(link.secret())}),
             )
             .await;
-        // The relay refused the redeem itself (`invalid_invite`, say): no
-        // check ran, and the link's binding is no evidence of anything.
-        let refused_outright = matches!(r, Err(RelayError::Remote(_)));
         let checked = match r.and_then(|r| RedeemReply::parse(&r)) {
             Ok(reply) => {
                 self.verify_redeemed(
@@ -272,23 +269,11 @@ impl RelayClient {
                 self.after_redeem(j)
             }
             Err(e) => {
-                // Not while a refusal stands: its binding is what lets the
-                // user see both fingerprints and forget them.
-                let refused = self
-                    .inner
-                    .pins
-                    .trust(link.inviter_account_id)
-                    .map(|t| t.refused_reason.is_some())
-                    .unwrap_or(true);
-                if refused_outright
-                    && !refused
-                    && let Err(err) = self
-                        .inner
-                        .pins
-                        .drop_tentative(link.inviter_account_id, &link.inviter_fingerprint)
-                {
-                    tracing::warn!(target: "claudette::relay", error = %err, "could not drop a refused link's binding");
-                }
+                // The binding is kept whatever the relay answered: the relay
+                // chooses which failure the client sees, so no answer of its
+                // own may weaken a link's fingerprint (D74). A made-up link's
+                // binding is lifted only by the user's typed comparison
+                // (`forget_link_binding`).
                 // Only the link's own account is ever refused, and only when
                 // its log contradicts the link's fingerprint.
                 let contradicted =
@@ -519,17 +504,45 @@ impl RelayClient {
             .map(|fp| (fp, trust.expected_confirmed)))
     }
 
-    /// The user's local "forget this binding" (#1256): drop the fingerprint
-    /// a link bound to `account_id`, so a link naming another one can be
-    /// redeemed. Nothing is sent; the pin, if any, still checks every
-    /// redeem. Returns whether one was bound.
-    pub fn forget_link_binding(&self, account_id: Uuid) -> Result<bool, RelayError> {
-        let forgotten = self.inner.pins.forget_binding(account_id)?;
-        if forgotten {
-            tracing::info!(target: "claudette::relay", account = %account_id, "forgot an invite link's fingerprint binding");
-            self.inner.teams.request_sync();
+    /// The user's "forget this binding" (#1256, D74). It takes the
+    /// fingerprint the person read out (`typed`), and acts only when it is
+    /// the fingerprint of the log the relay serves for `account_id` now:
+    /// then any refusal is lifted, that fingerprint is bound as confirmed
+    /// and the account is recorded as compared. A refusal exists only when
+    /// a served log contradicted a link, which is what a relay substituting
+    /// a key looks like, so nothing short of that typed match lifts it.
+    /// Nothing is sent but the log read.
+    pub async fn forget_link_binding(
+        &self,
+        account_id: Uuid,
+        typed: &str,
+    ) -> Result<ForgetBinding, RelayError> {
+        let trust = self.inner.pins.trust(account_id)?;
+        if trust.expected_fingerprint.is_none() && trust.refused_reason.is_none() {
+            return Ok(ForgetBinding::NothingBound);
         }
-        Ok(forgotten)
+        let served = match self.check_account(account_id).await? {
+            AccountStatus::Pinned(pin) => pin.log().account_fingerprint(),
+            AccountStatus::FirstContact(c) => c.log().account_fingerprint(),
+        };
+        if check_fingerprint(typed, &served).is_ok() {
+            self.inner.pins.trust_compared(account_id, &served)?;
+            self.inner
+                .teams
+                .set_verified_by(account_id, VerifiedBy::Compared);
+            tracing::info!(target: "claudette::relay", account = %account_id, "replaced a link's fingerprint binding with a compared one");
+            self.inner.teams.request_sync();
+            return Ok(ForgetBinding::Trusted);
+        }
+        let names_link = trust
+            .expected_fingerprint
+            .as_deref()
+            .is_some_and(|bound| check_fingerprint(typed, bound).is_ok());
+        Ok(if names_link {
+            ForgetBinding::ServedDiffers
+        } else {
+            ForgetBinding::NoMatch
+        })
     }
 
     /// Out-of-band comparison: whether `typed` (spaces optional) is the
