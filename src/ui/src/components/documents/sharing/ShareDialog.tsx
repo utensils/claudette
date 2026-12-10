@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { relayShareDocument } from "../../../services/tauri/relayDocuments";
+import { relayShareDocument, relayWithdrawShare } from "../../../services/tauri/relayDocuments";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { RelayStatus } from "../../../types/relay";
 import type { RelayShared } from "../../../types/relayDocuments";
@@ -82,6 +82,9 @@ export function ShareDialog({
   const [error, setError] = useState<ShareErrorKey | null>(null);
   const [result, setResult] = useState<RelayShared | null>(null);
   const [sendsKey, setSendsKey] = useState(0);
+  // `share_unconfirmed`: nothing confirmed, but an item may be live.
+  const [unconfirmedSend, setUnconfirmedSend] = useState<string | null>(null);
+  const [withdrawNote, setWithdrawNote] = useState<string | null>(null);
   const offered = sharingOffered(status);
   const sendable = offered && canShareTo(choice, recipients);
 
@@ -96,9 +99,31 @@ export function ShareDialog({
       setResult(shared);
       setSendsKey((k) => k + 1);
     } catch (e) {
-      setError(shareErrorKey(errorCode(e)));
+      const code = errorCode(e);
+      setError(shareErrorKey(code));
+      const sendId =
+        code === "share_unconfirmed" && typeof e === "object" && e !== null && "send_id" in e
+          ? e.send_id
+          : null;
+      setUnconfirmedSend(typeof sendId === "string" ? sendId : null);
+      setSendsKey((k) => k + 1);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const withdrawUnconfirmed = async () => {
+    if (unconfirmedSend === null) return;
+    setWithdrawNote(null);
+    try {
+      await relayWithdrawShare(unconfirmedSend);
+      setUnconfirmedSend(null);
+      setError(null);
+      setWithdrawNote(t("share.withdrawn"));
+    } catch (e) {
+      setWithdrawNote(t(shareErrorKey(errorCode(e))));
+    } finally {
+      setSendsKey((k) => k + 1);
     }
   };
 
@@ -253,8 +278,11 @@ export function ShareDialog({
               </ul>
             </div>
           )}
+          {result.missed.some((m) => m.reason === "unconfirmed") && (
+            <span className={styles.hint}>{t("share.result_unconfirmed_hint")}</span>
+          )}
           {result.tags_truncated && <span className={styles.hint}>{t("share.tags_truncated")}</span>}
-          <ShareSends key={sendsKey} documentId={documentId} />
+          <ShareSends key={sendsKey} documentId={documentId} waiting={busy} />
           <div className={styles.actions}>
             <Button variant="ghost" onClick={() => setResult(null)}>
               {t("share.title")}
@@ -332,6 +360,23 @@ export function ShareDialog({
                 {t(error)}
               </div>
             )}
+            {unconfirmedSend !== null && (
+              <div className={styles.actions}>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => void withdrawUnconfirmed()}
+                  data-testid="share-withdraw-unconfirmed"
+                >
+                  {t("share.withdraw")}
+                </Button>
+              </div>
+            )}
+            {withdrawNote && (
+              <span className={styles.hint} role="status">
+                {withdrawNote}
+              </span>
+            )}
             <div className={styles.actions}>
               <Button variant="ghost" onClick={onClose}>
                 {t("share.cancel")}
@@ -347,7 +392,7 @@ export function ShareDialog({
             </div>
           </>
         )}
-        <ShareSends key={sendsKey} documentId={documentId} />
+        <ShareSends key={sendsKey} documentId={documentId} waiting={busy} />
       </div>
     </Modal>
   );

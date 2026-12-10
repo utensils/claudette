@@ -9,7 +9,6 @@
 // logged or put in the store.
 
 import type { DocumentWarning } from "./documents";
-import type { RelayVerifiedBy } from "./relay";
 
 /** Who a share is for (`ShareTarget`). */
 export type RelayShareTarget =
@@ -30,7 +29,9 @@ export type RelayMissedReason =
   | "no_desktops"
   | "not_reachable"
   | "mailbox_full"
-  | "not_sent";
+  | "not_sent"
+  /** The relay gave no clear answer: it may have been sent. */
+  | "unconfirmed";
 
 export interface RelayRecipientView {
   account_id: string;
@@ -74,7 +75,8 @@ export interface RelaySendView {
   recipients: number;
   created_at: number;
   expires_at: number;
-  /** `posted`, `withdrawn` or `failed`. */
+  /** `posted`, `unconfirmed` (may be stored on the relay: withdraw to be
+   *  sure), `withdrawn` or `failed`. */
   state: string;
   /** Devices that have not fetched it yet; null when unknown. */
   pending_devices: number | null;
@@ -85,6 +87,21 @@ export interface RelaySharesList {
   synced: boolean;
   sends: RelaySendView[];
 }
+
+/** `sender_trust` (`src/documents/received.rs`):
+ *  - `own`: this account, under its current root;
+ *  - `compared`, `link`, `first_use`: the sender's pin's trust now;
+ *  - `superseded`: signed by a key the sender no longer uses;
+ *  - `refused`: the account is refused now;
+ *  - `unpinned`: this device no longer pins the account. */
+export type RelaySenderTrust =
+  | "own"
+  | "compared"
+  | "link"
+  | "first_use"
+  | "superseded"
+  | "refused"
+  | "unpinned";
 
 /** A document received through the relay. Its id is local and never a
  *  document id of the user's own library. */
@@ -98,9 +115,9 @@ export interface RelayReceivedDocument {
   /** The name this device knows the sender by, if any: self-chosen. */
   sender_name: string | null;
   from_own_account: boolean;
-  /** How the sender's fingerprint was confirmed when it arrived (issue 1304).
-   *  Optional: a core without it sends nothing, which reads as unverified. */
-  sender_trust?: RelayVerifiedBy | null;
+  /** How far this device trusts the identity that sent the latest
+   *  version, worked out by the core now. Shown as given. */
+  sender_trust: RelaySenderTrust;
   relay_origin: string;
   /** A version arrived twice with different content. */
   conflicting: boolean;
@@ -136,6 +153,8 @@ export interface RelayDocumentReceived {
   id: string;
   version: number;
   new: boolean;
+  /** The version arrived again with different content. */
+  conflicting?: boolean;
 }
 
 // ---- Pages ----

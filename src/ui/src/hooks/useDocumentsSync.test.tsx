@@ -105,6 +105,14 @@ describe("useDocumentsSync", () => {
     await vi.waitFor(() => expect(useAppStore.getState().receivedDocuments).toHaveLength(1));
     // A received document never refreshes the user's own library.
     expect(mocks.searchDocuments).toHaveBeenCalledTimes(searches);
+    // A conflicting copy gets its own notice, not "shared with you".
+    useAppStore.setState({ toasts: [] } as unknown as Parameters<typeof useAppStore.setState>[0]);
+    mocks.receivedHandlers[0]({ payload: { id: "r1", version: 1, new: false, conflicting: true } });
+    await vi.waitFor(() =>
+      expect(JSON.stringify(useAppStore.getState().toasts)).toContain(
+        "arrived with content that differs",
+      ),
+    );
   });
 
   it("subscribes once, refreshes the list on a burst of events once, and unsubscribes", async () => {

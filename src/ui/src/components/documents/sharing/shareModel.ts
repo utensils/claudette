@@ -199,6 +199,7 @@ const MISSED_KEYS = {
   not_reachable: "share.missed_not_reachable",
   mailbox_full: "share.missed_mailbox_full",
   not_sent: "share.missed_not_sent",
+  unconfirmed: "share.missed_unconfirmed",
 } as const;
 
 export type MissedKey = (typeof MISSED_KEYS)[keyof typeof MISSED_KEYS] | "share.missed_unknown";
@@ -225,6 +226,7 @@ const SHARE_ERROR_KEYS = {
   mailbox_full: "share.error_mailbox_full",
   rate_limited: "share.error_rate_limited",
   not_found: "share.error_not_found",
+  share_unconfirmed: "share.error_share_unconfirmed",
 } as const;
 
 export type ShareErrorKey =

@@ -175,6 +175,63 @@ describe("ShareDialog", () => {
     expect(document.body.textContent).not.toContain("publish secret");
   });
 
+  it("offers Withdraw when the relay did not confirm a share that may be live", async () => {
+    useAppStore.setState({ relayStatus: statusWith(makeContact({ verified_by: "link" })) });
+    await open();
+    await click(personRadio());
+    services.relayShareDocument.mockRejectedValue({
+      code: "share_unconfirmed",
+      message: "x",
+      send_id: "s-maybe",
+    });
+    await click(sendButton());
+    await settle();
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+      "share.error_share_unconfirmed",
+    );
+    services.relayWithdrawShare.mockResolvedValue({ items_withdrawn: 1, pending_deliveries: 1 });
+    await click(document.querySelector('[data-testid="share-withdraw-unconfirmed"]')!);
+    await settle();
+    expect(services.relayWithdrawShare).toHaveBeenCalledWith("s-maybe");
+    expect(document.body.textContent).toContain("share.withdrawn");
+  });
+
+  it("lists an unconfirmed send with Withdraw", async () => {
+    useAppStore.setState({ relayStatus: statusWith(makeContact()) });
+    services.relayListShares.mockResolvedValue({
+      available: true,
+      synced: false,
+      sends: [
+        {
+          send_id: "s7",
+          share: "t7",
+          document_id: DOC,
+          version: 3,
+          target: { kind: "own_devices" },
+          recipients: 1,
+          created_at: 1,
+          expires_at: Date.now() + 1000,
+          state: "unconfirmed",
+          pending_devices: null,
+        },
+      ],
+    });
+    await open();
+    expect(document.body.textContent).toContain("share.send_state_unconfirmed");
+    expect(buttonByText("share.withdraw")).toBeTruthy();
+  });
+
+  it("shows the sends list as loading while it waits behind a share in flight", async () => {
+    useAppStore.setState({ relayStatus: statusWith(makeContact()) });
+    services.relayListShares.mockReturnValue(new Promise(() => {}));
+    await open();
+    expect(document.querySelector('[data-testid="share-sends"]')?.textContent).toContain(
+      "loading_label",
+    );
+    // The form is not blocked by it.
+    expect(personRadio().disabled).toBe(false);
+  });
+
   it("says sharing is off when the relay does not offer the mailbox", async () => {
     useAppStore.setState({
       relayStatus: statusWith(makeContact(), { relay: makeDiscovery({ mailbox: false }) }),

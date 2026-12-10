@@ -322,7 +322,12 @@
     "error_mailbox_full": "Les boîtes de réception des destinataires sur le relais sont pleines.",
     "error_rate_limited": "Trop de requêtes. Patientez un instant et réessayez.",
     "error_not_found": "Ce partage n’existe plus.",
-    "error_unknown": "Le partage a échoué. Réessayez."
+    "error_unknown": "Le partage a échoué. Réessayez.",
+    "missed_unconfirmed": "peut-être envoyé : le relais ne l’a pas confirmé",
+    "send_state_unconfirmed": "Non confirmé : il a peut-être été envoyé",
+    "error_share_unconfirmed": "Le relais n’a pas confirmé le partage. Il a peut-être été envoyé : retirez-le par sécurité.",
+    "result_unconfirmed_hint": "Une partie a peut-être été envoyée. Retirez-la ci-dessous pour que rien ne reste sur le relais.",
+    "sends_waiting": "En attente de la fin du partage pour actualiser."
   },
   "pages": {
     "menu_item": "Page publique ou lien privé…",
@@ -428,6 +433,12 @@
     "from_unverified": "De {{name}} (non vérifié)",
     "unverified_hint": "Ce nom vient du relais et n’a pas été vérifié. Comparez les empreintes avec l’expéditeur pour confirmer son identité.",
     "identity_changed": "L’identité de l’expéditeur a changé depuis que vous l’avez ajouté. Vérifiez-la dans Personnes avant de vous fier à ce document.",
-    "compare_title": "Comparer l’empreinte de l’expéditeur"
+    "compare_title": "Comparer l’empreinte de l’expéditeur",
+    "from_old_key": "De {{name}} (non vérifié : ancienne clé)",
+    "superseded": "Ce document a été signé avec une clé que l’expéditeur n’utilise plus. Son identité a changé après l’envoi : considérez-le comme non vérifié.",
+    "from_refused": "De {{name}} (identité refusée)",
+    "refused_hint": "Cet appareil refuse désormais l’identité de l’expéditeur. Traitez ce document avec prudence.",
+    "unpinned_hint": "Cet appareil ne connaît plus l’expéditeur. Considérez ce document comme non vérifié.",
+    "arrived_conflicting": "Un document partagé est arrivé avec un contenu différent d’une copie que vous avez déjà."
   }
 }

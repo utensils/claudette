@@ -205,12 +205,14 @@ describe("share outcome", () => {
       "not_reachable",
       "mailbox_full",
       "not_sent",
+      "unconfirmed",
     ]) {
       expect(missedReasonKey(r)).toBe(`share.missed_${r}`);
     }
     expect(missedReasonKey("new_reason")).toBe("share.missed_unknown");
     expect(shareErrorKey("feature_disabled")).toBe("share.error_feature_disabled");
     expect(shareErrorKey("whatever")).toBe("share.error_unknown");
+    expect(shareErrorKey("share_unconfirmed")).toBe("share.error_share_unconfirmed");
     expect(pageErrorKey("publish_unconfirmed")).toBe("pages.error_unconfirmed");
     expect(pageErrorKey("confirmation_required")).toBe("pages.error_confirmation_required");
     expect(pageErrorKey("whatever")).toBe("pages.error_unknown");

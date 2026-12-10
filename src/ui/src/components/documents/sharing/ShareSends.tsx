@@ -35,12 +35,15 @@ function targetText(
 
 const STATE_KEYS = {
   posted: "share.send_state_posted",
+  unconfirmed: "share.send_state_unconfirmed",
   withdrawn: "share.send_state_withdrawn",
   failed: "share.send_state_failed",
 } as const;
 
-/** This document's sends from this device, with Withdraw. */
-export function ShareSends({ documentId }: { documentId: string }) {
+/** This document's sends from this device, with Withdraw. The list can
+ *  wait behind a share in flight: it shows as loading, or as waiting while
+ *  this dialog's own share runs (`waiting`), and never blocks the dialog. */
+export function ShareSends({ documentId, waiting = false }: { documentId: string; waiting?: boolean }) {
   const { t, i18n } = useTranslation("documents");
   const status = useAppStore((s) => s.relayStatus);
   const [list, setList] = useState<RelaySharesList | null>(null);
@@ -89,6 +92,7 @@ export function ShareSends({ documentId }: { documentId: string }) {
     <div className={styles.section} data-testid="share-sends">
       <span className={styles.sectionTitle}>{t("share.sends_title")}</span>
       {list === null && loadError === null && <LoadingLabel />}
+      {waiting && list !== null && <span className={styles.hint}>{t("share.sends_waiting")}</span>}
       {loadError && <span className={styles.error}>{t(loadError)}</span>}
       {list !== null && sends.length === 0 && (
         <span className={styles.hint}>{t("share.sends_empty")}</span>
@@ -105,7 +109,7 @@ export function ShareSends({ documentId }: { documentId: string }) {
               <li key={s.send_id} className={styles.row}>
                 <div className={styles.rowMain}>
                   <span>{targetText(s, status, t)}</span>
-                  <span className={styles.rowMeta}>
+                  <span className={s.state === "unconfirmed" ? styles.error : styles.rowMeta}>
                     {stateKey ? t(stateKey) : s.state}
                     {s.state === "posted" && (
                       <>
@@ -140,7 +144,7 @@ export function ShareSends({ documentId }: { documentId: string }) {
                     </div>
                   )}
                 </div>
-                {s.state === "posted" && confirming !== s.send_id && (
+                {(s.state === "posted" || s.state === "unconfirmed") && confirming !== s.send_id && (
                   <Button
                     size="sm"
                     variant="ghost"

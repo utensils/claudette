@@ -1,99 +1,127 @@
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
-import type { RelayContact, RelayStatus, RelayVerifiedBy } from "../../../types/relay";
+import type { RelayVerifiedBy } from "../../../types/relay";
 import type { RelayReceivedDocument } from "../../../types/relayDocuments";
 import { FingerprintCompare } from "../../people/FingerprintCompare";
 import { KeyChangeWarning } from "../../people/KeyChangeWarning";
 import { verifiedByHintKey, verifiedByKey } from "../../people/peopleModel";
 import styles from "./Sharing.module.css";
 
-/** How far the sender of a received document is confirmed. */
-export type SenderTrust =
+/** How the sender line reads. The core decides `sender_trust` (it drops a
+ *  document to `superseded` when the sender's key changed since): this is
+ *  only its presentation, never this device's current trust instead. */
+export type SenderTrustView =
   | { kind: "own" }
-  | { kind: "identity_changed"; contact: RelayContact | undefined }
   | { kind: "verified"; by: Exclude<RelayVerifiedBy, "first_use"> }
-  | { kind: "unverified"; contact: RelayContact | undefined };
+  | { kind: "unverified" }
+  | { kind: "old_key" }
+  | { kind: "refused" }
+  | { kind: "unpinned" };
 
-/**
- * The sender's trust: this device's live pin first (a comparison made since
- * the document arrived counts), then the level recorded when it arrived.
- * A sender trusted on first use, or with nothing recorded, is unverified:
- * their name is whatever the relay's team list says.
- */
-export function senderTrust(doc: RelayReceivedDocument, status: RelayStatus | null): SenderTrust {
-  if (doc.from_own_account) return { kind: "own" };
-  const contact = status?.teams.contacts.find((c) => c.account_id === doc.sender_account_id);
-  if (contact?.status.state === "identity_changed") return { kind: "identity_changed", contact };
-  const by = contact?.verified_by ?? doc.sender_trust ?? null;
-  if (by === "link" || by === "compared") return { kind: "verified", by };
-  return { kind: "unverified", contact };
+export function senderTrustView(doc: RelayReceivedDocument): SenderTrustView {
+  switch (doc.sender_trust) {
+    case "own":
+      return { kind: "own" };
+    case "link":
+    case "compared":
+      return { kind: "verified", by: doc.sender_trust };
+    case "superseded":
+      return { kind: "old_key" };
+    case "refused":
+      return { kind: "refused" };
+    case "unpinned":
+      return { kind: "unpinned" };
+    default:
+      // `first_use`, or a value this build does not know: unverified.
+      return { kind: "unverified" };
+  }
 }
 
-/** The sender line: a name the sender chose, marked unverified unless its
- *  fingerprint was confirmed by a link or a comparison. */
+/** The sender line: a name the relay supplied (never proof of who sent
+ *  it), with the core's trust level. */
 export function SenderLabel({ doc }: { doc: RelayReceivedDocument }) {
   const { t } = useTranslation("documents");
   const { t: tSidebar } = useTranslation("sidebar");
-  const status = useAppStore((s) => s.relayStatus);
-  const trust = senderTrust(doc, status);
+  const trust = senderTrustView(doc);
   const name = doc.sender_name ?? t("share.unknown_person");
-  if (trust.kind === "own") {
-    return <span className={styles.badge}>{t("received.from_own")}</span>;
-  }
-  if (trust.kind === "verified") {
-    return (
-      <>
-        <span className={styles.badge} title={t("received.sender_hint")}>
-          {t("received.from", { name })}
+  switch (trust.kind) {
+    case "own":
+      return <span className={styles.badge}>{t("received.from_own")}</span>;
+    case "verified":
+      return (
+        <>
+          <span className={styles.badge} title={t("received.sender_hint")}>
+            {t("received.from", { name })}
+          </span>
+          <span className={styles.badge} title={tSidebar(verifiedByHintKey(trust.by))}>
+            {tSidebar(verifiedByKey(trust.by))}
+          </span>
+        </>
+      );
+    case "old_key":
+      return (
+        <span className={styles.badge} title={t("received.superseded")} data-testid="received-unverified">
+          {t("received.from_old_key", { name })}
         </span>
-        <span className={styles.badge} title={tSidebar(verifiedByHintKey(trust.by))}>
-          {tSidebar(verifiedByKey(trust.by))}
+      );
+    case "refused":
+      return (
+        <span className={styles.badge} title={t("received.refused_hint")} data-testid="received-unverified">
+          {t("received.from_refused", { name })}
         </span>
-      </>
-    );
+      );
+    default:
+      return (
+        <span className={styles.badge} title={t("received.unverified_hint")} data-testid="received-unverified">
+          {t("received.from_unverified", { name })}
+        </span>
+      );
   }
-  return (
-    <>
-      <span className={styles.badge} title={t("received.unverified_hint")} data-testid="received-unverified">
-        {t("received.from_unverified", { name })}
-      </span>
-      {trust.kind === "identity_changed" && (
-        <span className={styles.badge}>{tSidebar("people_identity_changed_badge")}</span>
-      )}
-    </>
-  );
 }
 
-/** Under an open received document: what to do about an unconfirmed
- *  sender. The comparison is People's own; a match records "compared". */
+/**
+ * Under an open received document: what the trust level means and what to
+ * do. A first-use sender gets People's comparison (a match upgrades the
+ * core's level); a teammate whose identity changed gets People's own
+ * re-verification. Neither changes what the label says until the core
+ * reports it.
+ */
 export function SenderTrustNotice({ doc }: { doc: RelayReceivedDocument }) {
   const { t } = useTranslation("documents");
   const status = useAppStore((s) => s.relayStatus);
-  const trust = senderTrust(doc, status);
-  if (trust.kind === "identity_changed") {
-    return (
-      <div className={styles.section} data-testid="received-identity-changed">
-        <div className={styles.warning} role="alert">
-          {t("received.identity_changed")}
-        </div>
-        {/* The same re-verification People offers. */}
-        {trust.contact && <KeyChangeWarning contact={trust.contact} />}
-      </div>
-    );
-  }
-  if (trust.kind !== "unverified") return null;
-  const comparable = trust.contact?.status.state === "pinned" && !!trust.contact.fingerprint;
+  const trust = senderTrustView(doc);
+  if (trust.kind === "own" || trust.kind === "verified") return null;
+  const contact = status?.teams.contacts.find((c) => c.account_id === doc.sender_account_id);
+  const identityChanged = contact?.status.state === "identity_changed";
+  const comparable =
+    trust.kind === "unverified" && contact?.status.state === "pinned" && !!contact.fingerprint;
+  const text =
+    trust.kind === "old_key"
+      ? t("received.superseded")
+      : trust.kind === "refused"
+        ? t("received.refused_hint")
+        : trust.kind === "unpinned"
+          ? t("received.unpinned_hint")
+          : t("received.unverified_hint");
   return (
-    <div className={styles.note} data-testid="received-compare">
-      <div className={styles.section}>
-        <span>{t("received.unverified_hint")}</span>
-        {comparable && (
-          <>
-            <span className={styles.sectionTitle}>{t("received.compare_title")}</span>
-            <FingerprintCompare accountId={doc.sender_account_id} />
-          </>
-        )}
+    <div className={styles.section} data-testid="received-compare">
+      <div className={trust.kind === "unverified" ? styles.note : styles.warning} role="note">
+        {text}
       </div>
+      {identityChanged && contact && (
+        <div data-testid="received-identity-changed">
+          <div className={styles.warning} role="alert">
+            {t("received.identity_changed")}
+          </div>
+          <KeyChangeWarning contact={contact} />
+        </div>
+      )}
+      {comparable && (
+        <>
+          <span className={styles.sectionTitle}>{t("received.compare_title")}</span>
+          <FingerprintCompare accountId={doc.sender_account_id} />
+        </>
+      )}
     </div>
   );
 }

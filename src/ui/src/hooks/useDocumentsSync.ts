@@ -32,7 +32,8 @@ export function useDocumentsSync() {
       if (disposed) return;
       const store = useAppStore.getState();
       void store.refreshReceivedDocuments();
-      if (event.payload.new) store.addToast(i18n.t("documents:received.arrived"));
+      if (event.payload.conflicting) store.addToast(i18n.t("documents:received.arrived_conflicting"));
+      else if (event.payload.new) store.addToast(i18n.t("documents:received.arrived"));
     }).catch(() => null);
     const stopPaneGuard = watchDocumentPaneWorkspace();
     return () => {

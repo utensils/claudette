@@ -305,7 +305,12 @@
     "error_mailbox_full": "The recipients' inboxes on the relay are full.",
     "error_rate_limited": "Too many requests. Wait a moment and try again.",
     "error_not_found": "That share no longer exists.",
-    "error_unknown": "Sharing failed. Try again."
+    "error_unknown": "Sharing failed. Try again.",
+    "missed_unconfirmed": "may have been sent: the relay did not confirm it",
+    "send_state_unconfirmed": "Not confirmed: it may have been sent",
+    "error_share_unconfirmed": "The relay did not confirm the share. It may have been sent: withdraw it to be sure.",
+    "result_unconfirmed_hint": "Some of it may have been sent. Withdraw it below to be sure nothing stays on the relay.",
+    "sends_waiting": "Waiting for the share to finish before refreshing."
   },
   "pages": {
     "menu_item": "Public page or private link…",
@@ -410,6 +415,12 @@
     "from_unverified": "From {{name}} (unverified)",
     "unverified_hint": "This name comes from the relay and has not been checked. Compare fingerprints with the sender to confirm who they are.",
     "identity_changed": "The sender's identity changed since you added them. Check it in People before trusting this document.",
-    "compare_title": "Compare the sender's fingerprint"
+    "compare_title": "Compare the sender's fingerprint",
+    "from_old_key": "From {{name}} (unverified: old key)",
+    "superseded": "This document was signed with a key the sender no longer uses. Their identity changed after it was sent: treat it as unverified.",
+    "from_refused": "From {{name}} (identity refused)",
+    "refused_hint": "This device refuses the sender's identity now. Treat this document with care.",
+    "unpinned_hint": "This device no longer knows the sender. Treat this document as unverified.",
+    "arrived_conflicting": "A shared document arrived with content that differs from a copy you already have."
   }
 }

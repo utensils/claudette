@@ -22,7 +22,7 @@ Open a document beside the chat and choose **Share…** from the **More** menu, 
 2. Choose how long the relay holds it for delivery: **1 day**, **7 days** (the default) or **30 days**. A relay can set a shorter maximum.
 3. Choose **Share**.
 
-The result lists who it was sent to, and who it wasn't sent to and why. When nobody could receive it, nothing was shared. Only desktops receive a share: phones and headless servers have no document viewer.
+The result lists who it was sent to, and who it wasn't sent to and why. When nobody could receive it, nothing was shared. If the relay doesn't confirm a share, it may have been sent anyway: the dialog says so and offers **Withdraw**, and the send is listed as **Not confirmed** until you withdraw it. Only desktops receive a share: phones and headless servers have no document viewer.
 
 ### Who you can share with
 
@@ -32,7 +32,7 @@ Sharing with a team sends to the members you can share with at that moment. The 
 
 ### Withdrawing a share
 
-The dialog's **Shared from this device** list shows each send of this document, with how many devices haven't fetched it yet. **Withdraw** stops delivery to those devices. A device that already fetched it keeps its copy: it can't be recalled.
+The dialog's **Shared from this device** list shows each send of this document, with how many devices haven't fetched it yet. While a share is being sent, the list waits for it and shows as loading. **Withdraw** stops delivery to those devices. A device that already fetched it keeps its copy: it can't be recalled.
 
 ### What the relay operator can see
 
@@ -40,11 +40,16 @@ A share is encrypted on your machine for each receiving device. The relay stores
 
 ## Shared with me
 
-Documents shared with you appear in the library under **Shared with me** (switch between **My documents** and **Shared with me** above the filters). Each shows who sent it, its version, and when the relay's copy expires. Your copy stays until you **Delete** it, even after that date.
+Documents shared with you appear in the library under **Shared with me** (switch between **My documents** and **Shared with me** above the filters). If a version arrives again with different content, Claudette tells you and marks the document. Each shows who sent it, its version, and when the relay's copy expires. Your copy stays until you **Delete** it, even after that date.
 
 - **Kept apart.** Shared documents are stored separately from your own. They don't appear in your library's search, can't be attached to a chat, and agents can't see them. **Ask about this** isn't offered on them.
 - **Same sandbox.** They open in the same isolated viewer as your own documents (see [Isolation](/claudette/features/documents/#isolation)), checked against your own allowlist.
-- **Who sent it.** The sender's name is the one they chose; the relay supplies it. Unless you confirmed their fingerprint by a link or a comparison, the name is marked **unverified**, and the document offers the fingerprint comparison. If a sender's identity changed since you added them, the document says so: check it in People before trusting it.
+- **Who sent it.** The sender's name is the one the relay supplies, not proof of who sent it. Next to it, Claudette shows how far it trusts the identity that signed the document:
+  - **Verified by link** or **Compared**: you confirmed their fingerprint.
+  - **Unverified**: they were trusted on first use. The document offers the fingerprint comparison; once it matches, the label updates.
+  - **Unverified: old key**: the document was signed with a key the sender no longer uses, because their identity changed after it was sent. Comparing their new fingerprint doesn't make the old document verified.
+  - **Identity refused**, or unverified because this device no longer knows the sender.
+  If a sender's identity changed since you added them, the document also shows People's warning, so you can check the new fingerprint there.
 - Documents from people you haven't met through a team, or whose identity was refused, are dropped without being opened.
 
 ## Public pages and private links
