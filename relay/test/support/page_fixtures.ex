@@ -75,8 +75,10 @@ defmodule ClaudetteRelay.PageFixtures do
   end
 
   @doc "A request to the content host."
-  def content(method, path, headers \\ [], body \\ nil) do
-    conn = Enum.reduce(headers, build_conn(), fn {k, v}, c -> put_req_header(c, k, v) end)
+  def content(method, path, headers \\ [], body \\ nil, host \\ nil) do
+    host = host || ClaudetteRelay.Pages.ContentHost.host() || "pages.example.net"
+    conn = %{build_conn() | host: host}
+    conn = Enum.reduce(headers, conn, fn {k, v}, c -> put_req_header(c, k, v) end)
     dispatch(conn, ClaudetteRelayWeb.ContentEndpoint, method, path, body)
   end
 

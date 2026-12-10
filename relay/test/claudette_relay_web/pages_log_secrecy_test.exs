@@ -71,6 +71,11 @@ defmodule ClaudetteRelayWeb.PagesLogSecrecyTest do
     log =
       capture_log([level: :debug], fn ->
         port = start_content_listener()
+        # The listener answers only for the content origin's host.
+        put_env(:pages,
+          content_host: "http://127.0.0.1:#{port}",
+          cdn_hosts: ["cdn.jsdelivr.net"]
+        )
 
         publish!(ctx, ctx.dev, public_id, html)
         publish!(ctx, ctx.dev, link_id, blob, mode: :private_link)

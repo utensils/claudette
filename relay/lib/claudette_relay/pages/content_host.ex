@@ -9,7 +9,9 @@ defmodule ClaudetteRelay.Pages.ContentHost do
   development). The relay refuses to turn `pages` on when that origin is not
   `https` (plain `http` only on a loopback host), has a path, query, user or
   an IPv6 literal, is longer than 255 bytes, or has the relay's own host on
-  any port.
+  any port. An IPv4 address is accepted only as a dotted quad: `127.1`,
+  `2130706433` and `0x7f000001` are refused, and both hosts are compared in
+  canonical form, so another spelling of the relay's address is caught.
 
   It logs a warning when the two hosts share a registrable domain. The check
   is a heuristic, not the Public Suffix List: two hostnames share a
@@ -80,6 +82,7 @@ defmodule ClaudetteRelay.Pages.ContentHost do
         cond do
           String.contains?(host, ":") -> {:error, :ipv6_literal}
           not valid_hostname?(host) -> {:error, :invalid}
+          numeric_noncanonical?(host) -> {:error, :numeric_host}
           scheme == "http" and host not in @loopback -> {:error, :insecure}
           true -> {:ok, %{uri | host: host}}
         end
@@ -92,8 +95,37 @@ defmodule ClaudetteRelay.Pages.ContentHost do
   defp valid_hostname?(host),
     do: host =~ ~r/\A[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\z/
 
+  # A host whose last label is all digits or hex (`2130706433`, `0x7f000001`,
+  # `127.1`, `0177.0.0.1`) is an IPv4 address in a form other than the dotted
+  # quad, or no hostname at all. Only the canonical dotted quad is accepted,
+  # so the same-host check below cannot be bypassed by another spelling.
+  defp numeric_noncanonical?(host) do
+    last = host |> String.split(".") |> List.last()
+
+    last =~ ~r/\A(0x[0-9a-f]*|[0-9]+)\z/ and
+      not match?({:ok, _}, :inet.parse_ipv4strict_address(String.to_charlist(host)))
+  end
+
   defp not_relay_host(host, relay_origin) do
-    if host == relay_host(relay_origin), do: {:error, :same_host}, else: :ok
+    if canonical_host(host) == canonical_host(relay_host(relay_origin)),
+      do: {:error, :same_host},
+      else: :ok
+  end
+
+  # Any IPv4 spelling the resolver would accept, as a dotted quad.
+  defp canonical_host(host) do
+    case :inet.parse_ipv4_address(String.to_charlist(host)) do
+      {:ok, ip} -> ip |> :inet.ntoa() |> to_string()
+      _ -> host
+    end
+  end
+
+  @doc "The content origin's host, or nil (requests for any other `Host` are 404)."
+  def host do
+    case origin() do
+      nil -> nil
+      origin -> URI.parse(origin).host
+    end
   end
 
   defp relay_host(relay_origin), do: String.downcase(URI.parse(relay_origin).host || "")
@@ -153,6 +185,10 @@ defmodule ClaudetteRelay.Pages.ContentHost do
   defp explain(:insecure), do: "CONTENT_HOST must be https (plain http only on localhost)"
   defp explain(:too_long), do: "CONTENT_HOST is longer than 255 bytes"
   defp explain(:ipv6_literal), do: "CONTENT_HOST may not be an IPv6 literal"
+
+  defp explain(:numeric_host),
+    do: "CONTENT_HOST may be an IPv4 address only as a dotted quad (a.b.c.d)"
+
   defp explain(:invalid), do: "CONTENT_HOST is not a hostname or an origin without a path"
 
   @doc "The CDN hosts pages may load from (`PAGES_CDN_HOSTS`), valid ones only."

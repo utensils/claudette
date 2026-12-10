@@ -196,11 +196,9 @@ config :claudette_relay, :pages,
 config :claudette_relay, ClaudetteRelayWeb.ContentEndpoint,
   url: [host: "localhost"],
   adapter: Bandit.PhoenixAdapter,
-  render_errors: [
-    formats: [html: ClaudetteRelayWeb.Content.ErrorHTML],
-    layout: false,
-    log: false
-  ],
+  # Content.Router answers its own crashes (a fixed 500 with the 22.2
+  # headers); this is the last resort for a crash before it.
+  render_errors: [formats: [json: ClaudetteRelayWeb.ErrorJSON], layout: false, log: false],
   debug_errors: false
 
 # Configure the endpoint

@@ -13,6 +13,8 @@ defmodule ClaudetteRelay.Application do
     # With the mailbox on, its storage must be writable before serving.
     ClaudetteRelay.Mailbox.check_storage!()
 
+    # The content host (PROTOCOL.md 22.2), on its own port and origin:
+    # only when pages is switched on with a CONTENT_HOST.
     children =
       [
         ClaudetteRelayWeb.Telemetry,
@@ -29,10 +31,9 @@ defmodule ClaudetteRelay.Application do
         ClaudetteRelay.Push.child_specs() ++
         [
           # Start to serve requests, typically the last entry
-          ClaudetteRelayWeb.Endpoint,
-          # The content host (PROTOCOL.md 22.2), on its own port and origin.
-          ClaudetteRelayWeb.ContentEndpoint
-        ]
+          ClaudetteRelayWeb.Endpoint
+        ] ++
+        ClaudetteRelayWeb.ContentEndpoint.child_specs()
 
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options

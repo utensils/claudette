@@ -20,6 +20,8 @@ defmodule ClaudetteRelayWeb.Content.Router do
   alias ClaudetteRelayWeb.Content.HTML
   alias ClaudetteRelayWeb.Plugs.ClientIp
 
+  require Logger
+
   @external_resource reader_path = Path.join([__DIR__, "../../../priv/content/reader.js"])
   @external_resource css_path = Path.join([__DIR__, "../../../priv/content/page.css"])
   @reader_js File.read!(reader_path)
@@ -35,19 +37,40 @@ defmodule ClaudetteRelayWeb.Content.Router do
   @impl true
   def init(opts), do: opts
 
+  # Any crash becomes a fixed 500 sent from the conn that came in, so the
+  # before_send hook of Content.Headers still adds the 22.2 headers. The log
+  # names only the exception's type: its message or arguments could carry
+  # a page id.
   @impl true
-  def call(%Plug.Conn{method: "GET", path_info: ["robots.txt"]} = conn, _opts) do
+  def call(conn, _opts) do
+    dispatch(conn)
+  catch
+    kind, reason ->
+      Logger.error("content host request failed: #{crash_type(kind, reason)}")
+      conn |> kind("error") |> html(500, HTML.message("Error", "Something went wrong."))
+  end
+
+  defp crash_type(:error, reason), do: inspect(Exception.normalize(:error, reason, []).__struct__)
+  defp crash_type(kind, _reason), do: Atom.to_string(kind)
+
+  defp dispatch(%Plug.Conn{method: "GET", path_info: ["robots.txt"]} = conn) do
     conn
     |> kind("robots")
     |> put_resp_content_type("text/plain")
     |> send_resp(200, "User-agent: *\nDisallow: /\n")
   end
 
-  def call(conn, _opts) do
-    if Capabilities.enabled?(:pages) do
-      route(conn)
-    else
-      conn |> kind("disabled") |> html(404, HTML.feature_disabled())
+  defp dispatch(conn) do
+    cond do
+      not Capabilities.enabled?(:pages) ->
+        conn |> kind("disabled") |> html(404, HTML.feature_disabled())
+
+      # 22.2: only requests for the content origin's host are served.
+      String.downcase(conn.host || "") != ContentHost.host() ->
+        conn |> kind("wrong_host") |> not_found()
+
+      true ->
+        route(conn)
     end
   end
 
@@ -152,9 +175,33 @@ defmodule ClaudetteRelayWeb.Content.Router do
     do: html(conn, 200, HTML.report_form(), HTML.frame_policy())
 
   defp serve(conn, :report, page, _path) do
-    case RateLimit.hit(:page_report_ip, ClientIp.client_ip(conn)) do
-      :ok -> submit_report(conn, page)
-      {:error, {:rate_limited, retry}} -> rate_limited(conn, retry)
+    cond do
+      not same_origin_post?(conn) ->
+        html(conn, 403, HTML.message("Not allowed", "Send reports from the report form."))
+
+      true ->
+        case RateLimit.hit(:page_report_ip, ClientIp.client_ip(conn)) do
+          :ok -> submit_report(conn, page)
+          {:error, {:rate_limited, retry}} -> rate_limited(conn, retry)
+        end
+    end
+  end
+
+  # 22.6: a report comes from the content host's own form. A browser that
+  # sends Sec-Fetch-Site must say same-origin; otherwise an Origin header,
+  # when present, must be the content origin. A client sending neither
+  # (no browser) is let through: the rate limit still applies.
+  defp same_origin_post?(conn) do
+    case get_req_header(conn, "sec-fetch-site") do
+      [site] ->
+        site == "same-origin"
+
+      _ ->
+        case get_req_header(conn, "origin") do
+          [] -> true
+          [origin] -> origin == ContentHost.origin()
+          _ -> false
+        end
     end
   end
 

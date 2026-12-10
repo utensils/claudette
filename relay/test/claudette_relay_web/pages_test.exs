@@ -603,6 +603,31 @@ defmodule ClaudetteRelayWeb.PagesTest do
       assert page.reports_phishing == 10
     end
 
+    test "a report must come from the content origin", ctx do
+      id = page_id()
+      publish!(ctx, ctx.dev, id, @html)
+      form = [{"content-type", "application/x-www-form-urlencoded"}]
+
+      post = fn headers ->
+        content(:post, path(:public, id) <> "/report", form ++ headers, "reason=spam")
+      end
+
+      assert post.([{"sec-fetch-site", "cross-site"}]).status == 403
+      assert post.([{"sec-fetch-site", "same-site"}]).status == 403
+
+      assert post.([{"sec-fetch-site", "cross-site"}, {"origin", "https://pages.example.net"}]).status ==
+               403
+
+      assert post.([{"origin", "https://evil.example"}]).status == 403
+      assert post.([{"origin", "null"}]).status == 403
+      assert Repo.get!(Page, id).reports_total == 0
+
+      assert post.([{"sec-fetch-site", "same-origin"}]).status == 200
+      assert post.([{"origin", "https://pages.example.net"}]).status == 200
+      assert post.([]).status == 200
+      assert Repo.get!(Page, id).reports_total == 3
+    end
+
     test "a bad report is refused", ctx do
       id = page_id()
       publish!(ctx, ctx.dev, id, @html)
@@ -692,11 +717,89 @@ defmodule ClaudetteRelayWeb.PagesTest do
       assert robots.resp_body == "User-agent: *\nDisallow: /\n"
     end
 
+    test "feature_disabled comes before the Accept and token checks", _ctx do
+      put_env(:features, Map.put(Application.get_env(:claudette_relay, :features), :pages, false))
+
+      for accept <- ["text/html", "application/xml", "*/*"] do
+        conn = build_conn() |> put_req_header("accept", accept) |> get("/api/v1/pages")
+        assert conn.status == 404, accept
+        assert error_code(conn) == "feature_disabled"
+      end
+    end
+
     test "a content host on the relay's host keeps pages off", _ctx do
       put_env(:pages, content_host: "https://relay.example.com:8443", cdn_hosts: [])
       refute ClaudetteRelay.Capabilities.enabled?(:pages)
       assert get(build_conn(), "/api/v1/pages") |> error_code() == "feature_disabled"
       assert content(:get, "/_/reader.js").status == 404
+    end
+  end
+
+  describe "the publisher bar" do
+    test "strips format characters from the name and isolates it and the fingerprint" do
+      rlo = <<0x202E::utf8>>
+      zwsp = <<0x200B::utf8>>
+      lri = <<0x2066::utf8>>
+      ctx = account_with_root(TestDevice.new("Mac"), "Mallory" <> rlo <> "gnp.exe" <> zwsp <> lri)
+      id = page_id()
+      publish!(ctx, ctx.root, id, @html)
+
+      body = content(:get, path(:public, id)).resp_body
+      refute body =~ rlo
+      refute body =~ zwsp
+      refute body =~ lri
+      assert body =~ "<bdi>Mallorygnp.exe</bdi>"
+      assert body =~ ~s(<bdi dir="ltr">#{Layouts.fingerprint(ctx.root.ed_pub)}</bdi>)
+    end
+
+    test "a name made only of format characters shows as no name" do
+      assert HTML.display_name(<<0x202E::utf8, 0x200F::utf8>>) == ""
+      assert HTML.display_name("Sean") == "Sean"
+      assert HTML.display_name(<<0xFF>>) == ""
+    end
+  end
+
+  describe "the content endpoint" do
+    test "binds its port only with pages switched on and a content host" do
+      alias ClaudetteRelayWeb.ContentEndpoint
+      refute ContentEndpoint.start?(false, "pages.example.net", true)
+      refute ContentEndpoint.start?(true, nil, true)
+      refute ContentEndpoint.start?(true, "", true)
+      assert ContentEndpoint.start?(true, "pages.example.net", true)
+      # Not serving (tests): started, binds nothing.
+      assert ContentEndpoint.start?(false, nil, false)
+    end
+
+    test "a crash answers a fixed 500 with every header", ctx do
+      id = page_id()
+      publish!(ctx, ctx.dev, id, @html)
+      # A broken setting makes the document policy raise.
+      put_env(:pages, content_host: "https://pages.example.net", cdn_hosts: :broken)
+
+      {conn, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          content(:get, path(:public, id) <> "/doc", [{"sec-fetch-dest", "iframe"}])
+        end)
+
+      assert conn.status == 500
+      assert_content_headers(conn)
+      refute conn.resp_body =~ "page-marker-7f3a"
+      assert log =~ "content host request failed"
+      refute log =~ Encoding.b64(id)
+    end
+
+    test "answers 404 for any other Host", ctx do
+      id = page_id()
+      publish!(ctx, ctx.dev, id, @html)
+
+      for host <- ["relay.example.com", "evil.example", "pages.example.net.evil.example"] do
+        conn = content(:get, path(:public, id), [], nil, host)
+        assert conn.status == 404, host
+        refute conn.resp_body =~ "Sean"
+        assert_content_headers(conn)
+      end
+
+      assert content(:get, path(:public, id), [], nil, "PAGES.example.net").status == 200
     end
   end
 

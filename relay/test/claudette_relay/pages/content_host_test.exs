@@ -39,6 +39,24 @@ defmodule ClaudetteRelay.Pages.ContentHostTest do
              {:error, :same_host}
   end
 
+  test "an IPv4 address only as a dotted quad, compared canonically" do
+    for value <- [
+          "http://2130706433:4001",
+          "http://0x7f000001:4001",
+          "http://127.1:4001",
+          "http://0177.0.0.1:4001",
+          "https://pages.0x12",
+          "https://pages.123"
+        ] do
+      assert ContentHost.check(value, "http://127.0.0.1:4000") == {:error, :numeric_host}, value
+    end
+
+    assert ContentHost.check("https://10.0.0.5:8443", "https://10.0.0.5") == {:error, :same_host}
+    # A relay origin spelled another way is still the same host.
+    assert ContentHost.check("http://127.0.0.1:4001", "http://127.1:4000") == {:error, :same_host}
+    assert ContentHost.check("https://10.0.0.6", "https://10.0.0.5") == {:ok, "https://10.0.0.6"}
+  end
+
   test "refuses what is not a plain origin" do
     assert ContentHost.check(nil, @relay) == {:error, :unset}
     assert ContentHost.check("http://pages.example.net", @relay) == {:error, :insecure}

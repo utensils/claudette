@@ -35,7 +35,7 @@ make relay-check   # format, warnings-as-errors compile, tests
 
 ### Pages locally
 
-Pages need a content host on another origin than the relay (22.2). In development the content host listens on `CONTENT_PORT` (default `4001`, loopback only), and `CONTENT_HOST` defaults to `http://127.0.0.1:4001`: a different host name from the relay's `http://localhost:4000`, so the relay accepts it. Switch pages on with:
+Pages need a content host on another origin than the relay (22.2). In development, with pages switched on, the content host listens on `CONTENT_PORT` (default `4001`, loopback only); with pages off it binds no port, so several dev relays do not collide. `CONTENT_HOST` defaults to `http://127.0.0.1:4001`: a different host name from the relay's `http://localhost:4000`, so the relay accepts it. Switch pages on with:
 
 ```bash
 RELAY_FEATURE_PAGES=true make relay-dev
@@ -94,7 +94,7 @@ docker run -d --env-file relay.env -p 4000:4000 claudette-relay
 | `RELAY_FCM_PROJECT_ID` | no | the key's `project_id` | Firebase project to send through |
 | `RELAY_FEATURE_PAGES` | no | `false` | Pages (public pages and private links). Reported on only with a valid `CONTENT_HOST`. |
 | `CONTENT_HOST` | with pages | | The content host: a hostname (`pages.example.net`, served as `https://pages.example.net`) or an origin (`https://pages.example.net:8443`). Must not be the relay's host on any port; use a separate registrable domain. Plain `http` only on localhost. |
-| `CONTENT_PORT` | no | `4001` | HTTP port of the content host inside the container. Route `CONTENT_HOST` to it through the same TLS proxy. |
+| `CONTENT_PORT` | no | `4001` | HTTP port of the content host inside the container, bound only while pages is switched on with a `CONTENT_HOST`. Route `CONTENT_HOST` to it through a TLS proxy that redirects `http` to `https`. |
 | `PAGES_CDN_HOSTS` | no | `cdn.jsdelivr.net,cdnjs.cloudflare.com,unpkg.com` | Hosts a page may load scripts, styles, fonts and images from (the app's default allowlist). |
 | `RELAY_PAGE_MAX_BYTES`, `RELAY_PAGE_MAX_EXPIRY_SECONDS`, `RELAY_ACCOUNT_LIVE_PAGES`, `RELAY_ACCOUNT_PAGE_BYTES` | no | `8388608`, `2592000`, `100`, `268435456` | Page limits. The expiry may be lowered, never raised above 30 days. |
 | `RELAY_PUSH_ADAPTER` | no | `pigeon` | `test` records wakes in memory and sends nothing (development and CI only; refused in production) |
@@ -133,14 +133,14 @@ For development and CI, `RELAY_PUSH_ADAPTER=test` (with `RELAY_FEATURE_PUSH=true
 Pages let a user publish a document version at an unguessable address ([`PROTOCOL.md`](PROTOCOL.md) 22): a **public page** that you, the operator, can read, or a **private link** whose key never reaches the relay. They are off by default. To offer them:
 
 1. Pick a content host on a **separate registrable domain** from the relay (as GitHub uses `githubusercontent.com`), for example `pages.example.net` for a relay at `relay.example.com`. Agent-written HTML runs there, so it must not share cookies or a site with anything else you run.
-2. Route it through your TLS proxy to `CONTENT_PORT` (default `4001`) and publish that port from the container (`-p 4001:4001`).
-3. Set `CONTENT_HOST=pages.example.net` and `RELAY_FEATURE_PAGES=true`, and restart.
+2. Route it through your TLS proxy to `CONTENT_PORT` (default `4001`) and publish that port from the container (`-p 4001:4001`). The proxy **must** terminate TLS for the content host and redirect plain `http` to `https`: the content host sends HSTS but does not redirect by itself, and a private link's reader page is only as trustworthy as the connection that delivered it ([`PROTOCOL.md`](PROTOCOL.md) 17.2). It answers only requests whose `Host` is the content host's; anything else is `404`.
+3. Set `CONTENT_HOST=pages.example.net` and `RELAY_FEATURE_PAGES=true`, and restart. The content host's port is bound only then.
 
-The relay refuses to turn pages on, and logs an error saying why, when `CONTENT_HOST` is missing, is the relay's own host on any port, or is not `https`. It logs a warning when the two hosts share a registrable domain; that check compares the last two labels of each host name, so it warns for `a.co.uk` and `b.co.uk` alike and skips IP addresses. The content host has no session and sets no cookies; it logs each request's method and status but never its path, which carries the page id.
+The relay refuses to turn pages on, and logs an error saying why, when `CONTENT_HOST` is missing, is the relay's own host on any port, or is not `https`. An IPv4 address is accepted only as a dotted quad (`127.1` or `2130706433` are refused). It logs a warning when the two hosts share a registrable domain; that check compares the last two labels of each host name, so it warns for `a.co.uk` and `b.co.uk` alike and skips IP addresses. The content host has no session and sets no cookies; it logs each request's method and status but never its path, which carries the page id.
 
-Expired pages are deleted by the sweeper. Unpublished and taken-down pages keep only their row (no content) until their last expiry, so their address is never reused.
+Expired pages are deleted by the sweeper, together with their reports. Unpublished and taken-down pages keep only their row (no content) until their last expiry, so their address is never reused.
 
-**Reports and takedown.** Every page links to a report form that needs no sign-in (10 reports per hour per IP). For each page the relay counts every report by reason and stores the first 50 and the newest 50; `reports_capped` means some in between were dropped. There is no admin page yet. List reports and take a page down from the running container:
+**Reports and takedown.** Every page links to a report form that needs no sign-in (10 reports per hour per IP). For each page the relay counts every report by reason and stores the first 50 and the newest 50; `reports_capped` means some in between were dropped. Reports are deleted with their page at its last expiry, so list them before then. There is no admin page yet. List reports and take a page down from the running container:
 
 ```bash
 docker exec <container> /app/bin/pages reports

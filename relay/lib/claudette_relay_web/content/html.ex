@@ -23,16 +23,16 @@ defmodule ClaudetteRelayWeb.Content.HTML do
   @doc "22.3: the publisher frame of a public page."
   def frame(page_path, publisher, expires_at) do
     name =
-      case publisher.display_name do
-        name when is_binary(name) and name != "" -> h(name)
-        _ -> "(no name)"
+      case display_name(publisher.display_name) do
+        "" -> "(no name)"
+        name -> h(name)
       end
 
     fingerprint = if publisher.fingerprint, do: h(publisher.fingerprint), else: "unknown"
 
     layout("Published page", "frame", """
     <header class="bar">
-    <p class="who">Published by <strong class="name">#{name}</strong> <span class="label">(a name the publisher chose; not verified)</span> <span class="fp">account fingerprint <code>#{fingerprint}</code></span></p>
+    <p class="who">Published by <strong class="name"><bdi>#{name}</bdi></strong> <span class="label">(a name the publisher chose; not verified)</span> <span class="fp">account fingerprint <code><bdi dir="ltr">#{fingerprint}</bdi></code></span></p>
     <p class="what">Published through this relay, which did not check this page. It expires on #{date(expires_at)}. <a href="#{page_path}/report" rel="noreferrer">Report</a></p>
     </header>
     <iframe class="doc" title="Published page" sandbox="#{ContentHost.sandbox()}" referrerpolicy="no-referrer" src="#{page_path}/doc"></iframe>
@@ -160,6 +160,20 @@ defmodule ClaudetteRelayWeb.Content.HTML do
     #{body}</body></html>
     """
   end
+
+  @doc """
+  A display name as the publisher bar shows it: without Unicode format
+  characters (category Cf: bidi embeddings, overrides and isolates,
+  zero-width characters) or control characters, so a name cannot reorder or
+  hide the text around it. The bar also isolates it in `<bdi>`.
+  """
+  def display_name(name) when is_binary(name) do
+    if String.valid?(name),
+      do: name |> String.replace(~r/[\p{Cf}\p{Cc}]/u, "") |> String.trim(),
+      else: ""
+  end
+
+  def display_name(_), do: ""
 
   defp reason_label("spam"), do: "Spam"
   defp reason_label("phishing"), do: "Phishing or a fake sign-in"

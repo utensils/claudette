@@ -1612,7 +1612,7 @@ All values are defaults, and the operator may change those marked as `limits` in
 | Mailbox withdraw (phase 3) | 60 per minute per device |
 | `POST /api/v1/pages` (phase 3; publish, republish and unpublish together) | 30 per hour per account |
 | `GET /api/v1/pages` (phase 3) | 60 per minute per device |
-| Content host page loads (phase 3) | 300 per minute per IP |
+| Content host page loads (phase 3): every request to a `/p/<page_id>` or `/l/<page_id>` path, its document, blob, shell and report paths included; not `/_/` assets or `/robots.txt` | 300 per minute per IP |
 | Page reports (phase 3) | 10 per hour per IP; per page, counts always kept and the first 50 and newest 50 stored (22.6) |
 
 **Team caps** (relay, phase 2):
@@ -1627,7 +1627,7 @@ All values are defaults, and the operator may change those marked as `limits` in
 
 **Keying.** IPv4 clients are keyed by address, and IPv6 clients by their /64 prefix. The relay uses `X-Forwarded-For` only when the socket peer is in `RELAY_TRUSTED_PROXIES`, and otherwise the socket peer. Counters are fixed windows and may reset when the relay restarts.
 
-**Retention.** The relay keeps expired rows long enough that a late request still gets the precise code: expired tickets for 1 more day (`ticket_expired`, not `invalid_ticket`), and expired or revoked tokens for 60 more days, one refresh lifetime (`token_expired` or `token_revoked` rather than `token_invalid`, and refresh reuse is still detected). Expired team invites are kept 1 more day (`invite_expired`, not `invalid_invite`). Mailbox items are deleted at expiry (21.10). Page content is deleted at unpublish, takedown or expiry; the page row is kept until its last signed `expires_at`, so its id is not reused and a taken-down page keeps answering `410` (22.6). Nonces, login requests, enrolments and the 24 h connect records are deleted once expired.
+**Retention.** The relay keeps expired rows long enough that a late request still gets the precise code: expired tickets for 1 more day (`ticket_expired`, not `invalid_ticket`), and expired or revoked tokens for 60 more days, one refresh lifetime (`token_expired` or `token_revoked` rather than `token_invalid`, and refresh reuse is still detected). Expired team invites are kept 1 more day (`invite_expired`, not `invalid_invite`). Mailbox items are deleted at expiry (21.10). Page content is deleted at unpublish, takedown or expiry; the page row is kept until its last signed `expires_at`, so its id is not reused and a taken-down page keeps answering `410`, and is then deleted with the page's stored reports and counts (22.6). Nonces, login requests, enrolments and the 24 h connect records are deleted once expired.
 
 ## 16. Error codes
 
@@ -2076,6 +2076,7 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | A link's fingerprint binding is tentative until a passing redeem confirms it, and a later link replaces a tentative one; the local "forget this binding"; the pre-redeem team snapshot includes the cached list; a targeted accept keeps its membership on transport errors | 12.3 | #1256 |
 | An accepted identity change rebinds; the pre-redeem snapshot adds every team a settled sync listed; a proposed grant is confirmed only for its target, or for a link only for someone who joined after it was created | 12.3 | #1268 |
 | No relay answer drops or weakens a link's fingerprint binding; forgetting a binding takes the fingerprint the person reads out and acts only when it is the one the relay serves now, then lifts a refusal and binds that fingerprint confirmed, verified by comparison (a refusal is otherwise lifted only by a passing redeem whose link fingerprint matches the served log); typing the link's fingerprint while the relay serves another key changes nothing (`served_key_differs`) | 12.3 | D74, #1268 |
+| Pages, as built (#1297): the feature flag before the `Accept` and token checks (D88); `pre_enrolment_only` and a token/op mismatch as `invalid_request`; a retried publish's answer may be stale; unpublishing a taken-down page changes nothing; report `400` and `403` with the same-origin rule; reports deleted with their page; "page loads" defined; the content host serves only its own `Host`; numeric IPv4 hosts compared canonically | 15, 22 | #1281, review of #1297 |
 
 ## 21. Mailbox (phase 3)
 
@@ -2407,8 +2408,8 @@ The private-link fragment has exactly two fields: `v`, the link version (`1`), a
 
 ### 22.2 The content host
 
-- **Origin.** The operator sets `CONTENT_HOST`. Discovery then carries `"pages": {"content_origin": "https://pages.example.net"}` next to `features` (3.1), canonical as in 2.4 and at most 255 bytes, like `relay_origin` (2.2). The relay refuses to turn `pages` on when the content host is the relay's own host, and logs a warning when the two share a registrable domain. Operators SHOULD use a separate registrable domain (like `githubusercontent.com`). A client treats `pages` as off when `content_origin` is missing, has the relay's host, or is not `https` (a plain `http` origin is allowed only on localhost for development, as in 2.4).
-- **No state.** The content host has no session and no API. It never sends `Set-Cookie` and ignores `Cookie`. It serves only the paths below; anything else is `404` with `Content-Security-Policy: default-src 'none'`. The relay origin serves none of these paths: `GET <relay_origin>/p/<page_id>` is `404`.
+- **Origin.** The operator sets `CONTENT_HOST`. Discovery then carries `"pages": {"content_origin": "https://pages.example.net"}` next to `features` (3.1), canonical as in 2.4 and at most 255 bytes, like `relay_origin` (2.2). The relay refuses to turn `pages` on when the content host is the relay's own host, and logs a warning when the two share a registrable domain. Operators SHOULD use a separate registrable domain (like `githubusercontent.com`). An IPv4 address is accepted only as a dotted quad, and the two hosts are compared in canonical form: `127.1`, `2130706433`, `0x7f000001` and `0177.0.0.1` all name `127.0.0.1`, so the relay refuses a content host whose last label is all digits or hexadecimal in any form but a dotted quad, and compares the dotted quad of any numeric relay host. IPv6 literals are refused. A client treats `pages` as off when `content_origin` is missing, has the relay's host, or is not `https` (a plain `http` origin is allowed only on localhost for development, as in 2.4).
+- **No state.** The content host has no session and no API. It never sends `Set-Cookie` and ignores `Cookie`. It serves only the paths below, and only for requests whose `Host` is the content origin's host (any port); anything else is `404` with `Content-Security-Policy: default-src 'none'`. Only `/robots.txt` is served for any `Host`. The relay origin serves none of these paths: `GET <relay_origin>/p/<page_id>` is `404`.
 - **Headers on every response:** `X-Robots-Tag: noindex, nofollow, noarchive`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store` (so unpublish and takedown take effect at once), `Cross-Origin-Resource-Policy: same-origin`, the `Permissions-Policy` of the document sandbox (`camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()`), and `Strict-Transport-Security: max-age=31536000` over `https`. `GET /robots.txt` returns `User-agent: *` and `Disallow: /`.
 
 | Path | Serves |
@@ -2498,7 +2499,8 @@ Authorization: Bearer cra_...
 → 200 {"url": "https://pages.example.net/l/RERERERERERERERERERERA", "revision": 1, "expires_at": 1765905100000}
 → 200 {}                                         (unpublish)
 → 400 invalid_request | clock_skew
-→ 403 signature_invalid | device_revoked
+→ 401 token_invalid | token_expired | token_revoked
+→ 403 signature_invalid | device_revoked | pre_enrolment_only
 → 404 not_found | feature_disabled
 → 409 revision_conflict | too_many_pages
 → 410 page_taken_down
@@ -2506,11 +2508,11 @@ Authorization: Bearer cra_...
 → 429 rate_limited
 ```
 
-`url` never includes a fragment; the app appends `#v=1&k=...` itself for a private link and shows the link once. The page id travels only inside the signed body, never in an API path, so it stays out of relay access logs. The relay checks, in this order: the body length (at most `page_max_bytes` + 65536, else `413 page_too_large`); the framing and `page_op` parse exactly; `relay_origin` is its own; `account_id` and `device_id` are the token's, and the device is active; `issued_at` within ±120 s of the time the request's headers arrived; then by `op`:
+`url` never includes a fragment; the app appends `#v=1&k=...` itself for a private link and shows the link once. The page id travels only inside the signed body, never in an API path, so it stays out of relay access logs. Both `/api/v1/pages` routes check, in this order (D88): the feature flag, so with `pages` off the answer is `404 feature_disabled` whatever the `Accept` header or token; then the token, which must be device-bound (a pre-enrolment token is `403 pre_enrolment_only`). The relay then checks, in this order: the body length (at most `page_max_bytes` + 65536, else `413 page_too_large`); the framing and `page_op` parse exactly; `relay_origin` is its own; `account_id` and `device_id` are the token's (else `invalid_request`), and the device is active (else `device_revoked`); `issued_at` within ±120 s of the time the request's headers arrived; then by `op`:
 
-- **Publish (1):** the `page_id` is not stored, including unpublished and taken-down ids until their last signed `expires_at` (`invalid_request`), except that a retry of the identical publish (the same `page_op` bytes) of a page still live returns the same `200` and changes nothing; `revision` is 1; `expires_at` is after `issued_at` and at most `page_max_expiry_seconds` after it; `content_size` is 1 to `page_max_bytes` and equals the content's length, and its SHA-256 equals `content_hash`; a public page is valid UTF-8, and a private link's first byte is 1 and its length at least 29; the account is under `account_live_pages` and `account_page_bytes` (`too_many_pages`). Taken-down pages count toward `account_live_pages` until their last signed `expires_at`, with zero bytes, so a takedown does not free a slot.
+- **Publish (1):** the `page_id` is not stored, including unpublished and taken-down ids until their last signed `expires_at` (`invalid_request`), except that a retry of the identical publish (the same `page_op` bytes) of a page still live returns the same `200` and changes nothing (the answer to that publish: revision 1 and its `expires_at`, which are stale if the page was republished since); `revision` is 1; `expires_at` is after `issued_at` and at most `page_max_expiry_seconds` after it; `content_size` is 1 to `page_max_bytes` and equals the content's length, and its SHA-256 equals `content_hash`; a public page is valid UTF-8, and a private link's first byte is 1 and its length at least 29; the account is under `account_live_pages` and `account_page_bytes` (`too_many_pages`). Taken-down pages count toward `account_live_pages` until their last signed `expires_at`, with zero bytes, so a takedown does not free a slot.
 - **Republish (2):** the page exists, belongs to `account_id` and has the same `mode` (else `not_found`); it is not taken down (`410 page_taken_down`); `revision` is exactly the stored revision + 1 (`409 revision_conflict`); the expiry and content rules of publish. The new content replaces the old atomically, and the URL does not change. A private link must be resealed under the **same** `link_key` with a fresh nonce, or links already handed out stop working. The app never stores the key (D83, D85), so it republishes a private link in place only when the person pastes the old link back; otherwise republishing makes a new link, which the app offers to show alongside unpublishing the old one.
-- **Unpublish (3):** the page exists, belongs to `account_id` and has the same `mode` (else `not_found`), and `revision` equals the stored revision (`409 revision_conflict`); `expires_at`, `content_size` and `content_hash` are zero. The relay deletes the content at once. The content host then answers `404`, or keeps answering `410` for a taken-down page.
+- **Unpublish (3):** the page exists, belongs to `account_id` and has the same `mode` (else `not_found`), and `revision` equals the stored revision (`409 revision_conflict`); `expires_at`, `content_size` and `content_hash` are zero. The relay deletes the content at once. The content host then answers `404`. Unpublishing a taken-down page answers `200 {}` and changes nothing: it stays `taken_down`, keeps answering `410`, is listed, and counts toward `account_live_pages` until its last signed `expires_at`.
 
 The signature is checked last, under `device_id` (2.3). Any active device of the account may republish or unpublish a page another of its devices published. `issued_at`, the exact revision and the single-use page id make a captured operation useless later.
 
@@ -2526,7 +2528,7 @@ It lists every unexpired page of the account that is not unpublished, live or ta
 
 ### 22.6 Expiry, reports and takedown
 
-**Expiry.** Every page expires at its last signed `expires_at`: at most 30 days after the operation that set it; the app's default is 7 days. The relay deletes the content then, and every path of the page is `404`. **Retention:** content is deleted at unpublish, takedown or expiry; the page row (id, account, mode, revision, state, last signed `expires_at`) is kept until that `expires_at`, so the id is never reused while a link to it may still circulate and a taken-down page keeps answering `410`.
+**Expiry.** Every page expires at its last signed `expires_at`: at most 30 days after the operation that set it; the app's default is 7 days. The relay deletes the content then, and every path of the page is `404`. **Retention:** content is deleted at unpublish, takedown or expiry; the page row (id, account, mode, revision, state, last signed `expires_at`, report counts) and its stored reports are kept until that `expires_at`, so the id is never reused while a link to it may still circulate and a taken-down page keeps answering `410`; then the row and its reports are deleted.
 
 **Reports.** The Report link opens `GET <content_origin>/<p|l>/<page_id>/report`, a form under the frame page's policy. It submits:
 
@@ -2535,8 +2537,12 @@ POST <content_origin>/<p|l>/<page_id>/report
 Content-Type: application/x-www-form-urlencoded
 reason=phishing&details=...
 → 200 (a page that thanks the reporter)
+→ 400 (the form again: a `reason` outside the list, `details` over 2000 bytes or not UTF-8, or another content type)
+→ 403 (a submission from another origin, below)
 → 429 (a page that says to try later)
 ```
+
+A submission must come from the content host's own form: when the request carries `Sec-Fetch-Site` it must be `same-origin`; otherwise an `Origin` header, when present, must equal the content origin. Anything else is `403` and is not counted. A request with neither header (not a browser) is accepted, under the rate limit.
 
 `reason` is one of `spam`, `phishing`, `malware`, `illegal`, `abuse` and `other`; `details` is 0 to 2000 bytes of UTF-8. No sign-in, cookie or token is needed or used. For every page the relay always keeps a total and a count per `reason`, however many reports arrive. It stores the full report (page id, reason, details, time) for the first 50 reports of a page and for the newest 50, replacing older ones among the newest; when reports were dropped between the two sets it marks the page `reports_capped`, which the operator's report listing shows. The reporter gets the same answer either way. Nothing about the reporter is stored beyond the rate-limit counter. A report about a private link never carries the key: the form neither reads nor sends the fragment, so the operator can act on the page id but cannot read the page.
 

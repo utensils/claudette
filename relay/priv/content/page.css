@@ -32,3 +32,4 @@ iframe.doc { flex: 1; width: 100%; border: 0; background: #fff; min-height: 0; }
   body { color: #e8e8ec; background: #141417; }
   .error { color: #ff8080; }
 }
+.name, .fp code { unicode-bidi: isolate; }
