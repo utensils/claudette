@@ -10,12 +10,19 @@ use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
 use claudette::relay::control::{RelayControl, RelayControlHooks, RelayStatus, RelayUiError};
+use claudette::relay::share::DocumentReceived;
 use claudette::relay::{RelayClient, RelayDeps};
 
 use crate::state::AppState;
 
 /// Emitted with a [`RelayStatus`] whenever it changes.
 pub const RELAY_STATUS_EVENT: &str = "relay-status";
+
+/// Emitted with a [`DocumentReceived`] when a shared document arrives
+/// through the relay mailbox (#1282). The payload is a local id, a version
+/// and whether the document is new here: no item id, share id, sender,
+/// title or HTML.
+pub const DOCUMENT_RECEIVED_EVENT: &str = "document-received";
 
 /// Managed by Tauri.
 #[derive(Default)]
@@ -49,6 +56,10 @@ impl RelayControlHooks for TauriRelayHooks {
 
     fn status_changed(&self, status: &RelayStatus) {
         let _ = self.app.emit(RELAY_STATUS_EVENT, status);
+    }
+
+    fn document_received(&self, notice: &DocumentReceived) {
+        let _ = self.app.emit(DOCUMENT_RECEIVED_EVENT, notice);
     }
 }
 

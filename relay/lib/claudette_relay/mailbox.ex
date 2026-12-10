@@ -382,8 +382,8 @@ defmodule ClaudetteRelay.Mailbox do
 
   @doc """
   One item's `item_delivery` for `device_id`, as iodata. Counts the fetch:
-  after `mailbox_fetches_per_item` fetches the device gets `rate_limited`
-  until the item is gone. Returns `{:ok, iodata}` or `{:error, code}`.
+  after `mailbox_fetches_per_item` fetches the device gets `fetch_limit`
+  until the item is gone (21.6). Returns `{:ok, iodata}` or `{:error, code}`.
   """
   def fetch(device_id, item_id) do
     with {:ok, _} <- ok_or(Encoding.uuid_to_bin(item_id), :not_found) do
@@ -431,7 +431,7 @@ defmodule ClaudetteRelay.Mailbox do
     end
   end
 
-  # The delivery exists but its fetches are used up: rate_limited until the
+  # The delivery exists but its fetches are used up: fetch_limit until the
   # item expires (or is acknowledged or withdrawn); otherwise not_found.
   defp fetch_refusal(device_id, item_id, now) do
     expires_at =
@@ -445,7 +445,7 @@ defmodule ClaudetteRelay.Mailbox do
 
     case expires_at do
       nil -> {:error, :not_found}
-      exp -> {:error, {:rate_limited, max(div(exp - now + 999, 1000), 1)}}
+      exp -> {:error, {:fetch_limit, max(div(exp - now + 999, 1000), 1)}}
     end
   end
 

@@ -51,6 +51,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
+mod mailbox;
 mod pages;
 mod teams;
 

@@ -114,6 +114,8 @@ pub struct FakeState {
     pub teams_fake: super::fake_teams::TeamsFake,
     /// Pages and the content host (`fake_pages`).
     pub pages_fake: super::fake_pages::PagesFake,
+    /// The mailbox (`fake_mailbox`).
+    pub mailbox_fake: super::fake_mailbox::MailboxFake,
 }
 
 impl FakeState {
@@ -261,7 +263,9 @@ impl FakeRelay {
         let bearer = req.bearer.as_ref().map(|b| b.expose().to_string());
         let mut st = self.lock();
         if let Some(resp) =
-            super::fake_pages::route(&self.origin, &mut st, req, &path, bearer.as_deref())
+            super::fake_pages::route(&self.origin, &mut st, req, &path, bearer.as_deref()).or_else(
+                || super::fake_mailbox::route(&self.origin, &mut st, req, &path, bearer.as_deref()),
+            )
         {
             return resp;
         }
@@ -521,6 +525,22 @@ impl HttpBackend for FakeRelay {
             return Err("connection refused".into());
         }
         let response = self.handle(&request);
+        if request.url.ends_with("/api/v1/mailbox/items") && request.method == Method::Post {
+            let (lost, gate) = {
+                let mut st = self.lock();
+                (
+                    std::mem::take(&mut st.mailbox_fake.lose_answer),
+                    st.mailbox_fake.post_gate.clone(),
+                )
+            };
+            if let Some(gate) = gate {
+                gate.arrived.notify_one();
+                gate.release.notified().await;
+            }
+            if lost {
+                return Err("connection reset".into());
+            }
+        }
         if request.url.ends_with("/api/v1/pages") {
             let gate = {
                 let mut st = self.lock();

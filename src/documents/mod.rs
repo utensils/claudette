@@ -8,6 +8,7 @@ pub mod guide;
 pub mod html;
 pub mod protocol;
 pub mod read;
+pub mod received;
 pub mod rows;
 pub mod rules;
 pub mod scan;

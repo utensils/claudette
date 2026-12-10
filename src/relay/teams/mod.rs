@@ -620,6 +620,25 @@ impl TeamsState {
         self.request_sync();
     }
 
+    /// Show `account_id` as having changed identity (§6.7), as a sync
+    /// would: the mailbox found it while checking a sender's log (D93).
+    /// Nothing is persisted; the next sync concludes the same from the
+    /// log the relay serves then.
+    pub(in crate::relay) fn show_identity_changed(
+        &self,
+        account_id: Uuid,
+        pinned_fingerprint: String,
+        new_fingerprint: String,
+    ) {
+        self.set_contact(
+            account_id,
+            Contact::IdentityChanged {
+                pinned_fingerprint,
+                new_fingerprint,
+            },
+        );
+    }
+
     fn set_verified_by(&self, account_id: Uuid, how: VerifiedBy) {
         let mut st = self.lock();
         st.verified_by.insert(account_id, how);

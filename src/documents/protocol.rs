@@ -11,6 +11,12 @@
 //! - macOS and Linux load `claudette-doc://<document-id>/v<number>`.
 //! - Windows (WebView2) loads `http://claudette-doc.localhost/<document-id>/v<number>`,
 //!   which wry hands to the handler as `claudette-doc://localhost/<document-id>/v<number>`.
+//!
+//! Documents received through the relay (#1282, D82) have their own
+//! namespace in the same sandbox: `claudette-doc://received/<id>/v<number>`
+//! (Windows: `claudette-doc://localhost/received/<id>/v<number>`). Their
+//! ids are looked up only with [`DocumentHtmlSource::received_html`], never
+//! among the user's own documents, and the reverse holds too.
 
 use super::csp;
 
@@ -26,6 +32,13 @@ pub trait DocumentHtmlSource: Send + Sync {
     /// The stored HTML of `version` of `document_id`, or `None` when there is
     /// no such document or version (or it cannot be read).
     fn html(&self, document_id: &str, version: u32) -> Option<String>;
+
+    /// The HTML of `version` of the received document `received_id`
+    /// ([`super::received`]), or `None`. A source that holds no received
+    /// documents keeps the default.
+    fn received_html(&self, _received_id: &str, _version: u32) -> Option<String> {
+        None
+    }
 
     /// The CDN hosts the response policy allows, read per request so a
     /// Settings change applies to the next load.
@@ -52,9 +65,18 @@ pub struct DocumentResponse {
     pub body: Vec<u8>,
 }
 
+/// Which documents a URL names: the user's own, or those received
+/// through the relay (D82). The two never share a lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Namespace {
+    Documents,
+    Received,
+}
+
 /// The document id and version a request URL names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DocumentRef<'a> {
+    pub namespace: Namespace,
     pub document_id: &'a str,
     pub version: u32,
 }
@@ -88,15 +110,19 @@ pub fn parse_document_url(uri: &str) -> Option<DocumentRef<'_>> {
     }
     let (authority, path) = rest.split_once('/')?;
     let segments: Vec<&str> = path.split('/').collect();
-    let (document_id, version) = match (authority, segments.as_slice()) {
-        ("localhost", [id, version]) => (*id, *version),
-        (id, [version]) => (id, *version),
+    let (namespace, document_id, version) = match (authority, segments.as_slice()) {
+        ("localhost", ["received", id, version]) | ("received", [id, version]) => {
+            (Namespace::Received, *id, *version)
+        }
+        ("localhost", [id, version]) => (Namespace::Documents, *id, *version),
+        (id, [version]) => (Namespace::Documents, id, *version),
         _ => return None,
     };
     if !is_uuid(document_id) {
         return None;
     }
     Some(DocumentRef {
+        namespace,
         document_id,
         version: parse_version(version)?,
     })
@@ -297,7 +323,11 @@ fn serve(
     let Some(doc) = parse_document_url(uri) else {
         return not_found();
     };
-    let Some(html) = source.html(doc.document_id, doc.version) else {
+    let html = match doc.namespace {
+        Namespace::Documents => source.html(doc.document_id, doc.version),
+        Namespace::Received => source.received_html(doc.document_id, doc.version),
+    };
+    let Some(html) = html else {
         return not_found();
     };
     let mut headers = csp::security_headers(&csp::header_policy(
@@ -356,6 +386,7 @@ mod tests {
     #[test]
     fn parses_both_platform_shapes() {
         let expected = Some(DocumentRef {
+            namespace: Namespace::Documents,
             document_id: ID,
             version: 12,
         });
@@ -367,6 +398,64 @@ mod tests {
             parse_document_url(&format!("claudette-doc://localhost/{ID}/v12")),
             expected
         );
+    }
+
+    #[test]
+    fn received_documents_have_their_own_namespace() {
+        let expected = Some(DocumentRef {
+            namespace: Namespace::Received,
+            document_id: ID,
+            version: 3,
+        });
+        assert_eq!(
+            parse_document_url(&format!("claudette-doc://received/{ID}/v3")),
+            expected
+        );
+        assert_eq!(
+            parse_document_url(&format!("claudette-doc://localhost/received/{ID}/v3")),
+            expected
+        );
+        assert_eq!(
+            parse_document_url(&crate::documents::received::received_document_url(ID, 3)),
+            expected
+        );
+        for bad in [
+            format!("claudette-doc://received/{ID}"),
+            format!("claudette-doc://received/{ID}/v3/x"),
+            format!("claudette-doc://received/x/{ID}/v3"),
+            format!("claudette-doc://localhost/received/{ID}"),
+            "claudette-doc://received/not-a-uuid/v1".to_string(),
+        ] {
+            assert_eq!(parse_document_url(&bad), None, "{bad}");
+        }
+        assert!(navigation_allowed(
+            &format!("claudette-doc://received/{ID}/v3"),
+            &["tauri://localhost"]
+        ));
+    }
+
+    /// A received id is never looked up among the user's documents, nor a
+    /// document id among received ones (D82).
+    #[test]
+    fn the_two_namespaces_never_share_a_lookup() {
+        struct Split;
+        impl DocumentHtmlSource for Split {
+            fn html(&self, id: &str, _v: u32) -> Option<String> {
+                (id == ID).then(|| "<p>mine</p>".to_string())
+            }
+            fn received_html(&self, id: &str, _v: u32) -> Option<String> {
+                (id == "1b8f5c1e-3a2d-4c6b-9e7f-1a2b3c4d5e6f").then(|| "<p>theirs</p>".to_string())
+            }
+        }
+        let get = |url: String| serve(Ok(()), "GET", &url, &Split, &policy());
+        assert_eq!(get(format!("claudette-doc://{ID}/v1")).status, 200);
+        assert_eq!(get(format!("claudette-doc://received/{ID}/v1")).status, 404);
+        let theirs = "1b8f5c1e-3a2d-4c6b-9e7f-1a2b3c4d5e6f";
+        let r = get(format!("claudette-doc://received/{theirs}/v1"));
+        assert_eq!(r.status, 200);
+        assert!(String::from_utf8_lossy(&r.body).contains("theirs"));
+        assert!(header(&r, "Content-Security-Policy").is_some());
+        assert_eq!(get(format!("claudette-doc://{theirs}/v1")).status, 404);
     }
 
     #[test]
@@ -509,6 +598,7 @@ mod tests {
     #[test]
     fn bridge_goes_before_the_last_body_close_in_any_case() {
         let doc = DocumentRef {
+            namespace: Namespace::Documents,
             document_id: ID,
             version: 1,
         };
@@ -522,6 +612,7 @@ mod tests {
     #[test]
     fn bridge_config_cannot_close_its_script() {
         let config = bridge_config(DocumentRef {
+            namespace: Namespace::Documents,
             document_id: "</script><script>alert(1)</script>",
             version: 1,
         });

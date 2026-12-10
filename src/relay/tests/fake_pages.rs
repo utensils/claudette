@@ -109,6 +109,7 @@ pub fn route(
         return Some(match req.method {
             Method::Post => post(origin, st, req, bearer),
             Method::Get => list(st, bearer),
+            Method::Delete => err(404, "not_found"),
         });
     }
     let content = pages_on(st)?;

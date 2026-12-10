@@ -33,6 +33,12 @@
 #                 gets it as RELAY_E2E_CONTENT_URL. When this checkout's relay
 #                 runs with pages on, the script sets RELAY_E2E_EXPECT_PAGES=1,
 #                 so the pages test fails rather than skips without them.
+#   RELAY_FEATURE_MAILBOX
+#                 Whether the relay offers the mailbox (default: true). Its
+#                 item bodies go under this run's throwaway directory. When
+#                 this checkout's relay runs with the mailbox and teams on,
+#                 the script sets RELAY_E2E_EXPECT_MAILBOX=1, so the sharing
+#                 test fails rather than skips without them.
 #
 # Needs: Postgres on localhost:5432, user and password postgres (as
 # relay/config/dev.exs), mix (Elixir from relay/mise.toml), cargo, curl,
@@ -54,6 +60,11 @@ case "${RELAY_FEATURE_PAGES:-true}" in
   false|0) ;;
   *) if [ -z "${RELAY_DIR:-}" ]; then export RELAY_E2E_EXPECT_PAGES=1; fi ;;
 esac
+# And sharing, which goes through a team: with the mailbox and teams on.
+case "${RELAY_FEATURE_MAILBOX:-true}/${RELAY_FEATURE_TEAMS:-true}" in
+  false/*|0/*|*/false|*/0) ;;
+  *) if [ -z "${RELAY_DIR:-}" ]; then export RELAY_E2E_EXPECT_MAILBOX=1; fi ;;
+esac
 # Fixed by relay/config/dev.exs.
 pg_url_base="postgres://postgres:postgres@localhost:5432"
 
@@ -67,6 +78,7 @@ done
 work="$(mktemp -d "${TMPDIR:-/tmp}/relay-e2e.XXXXXX")"
 db="claudette_relay_e2e_$(date +%s)_$$_${RANDOM}"
 relay_log="$work/relay.log"
+mailbox_dir="$work/mailbox"
 relay_pid=""
 test_pid=""
 db_created=false
@@ -176,6 +188,7 @@ for attempt in 1 2 3; do
     CONTENT_PORT="$content_port" CONTENT_HOST="$content_url" RELAY_FEATURE_PAGES="${RELAY_FEATURE_PAGES:-true}" \
     RELAY_FEATURE_PIPE=true RELAY_FEATURE_DIRECT_WSS=true RELAY_FEATURE_INVITE_CODES=true RELAY_FEATURE_TEAMS="${RELAY_FEATURE_TEAMS:-true}" \
     RELAY_FEATURE_PUSH="${RELAY_FEATURE_PUSH:-true}" RELAY_PUSH_ADAPTER=test \
+    RELAY_FEATURE_MAILBOX="${RELAY_FEATURE_MAILBOX:-true}" RELAY_MAILBOX_DIR="$mailbox_dir" \
     mix phx.server </dev/null >>"$relay_log" 2>&1 &
   relay_pid=$!
   healthy=false

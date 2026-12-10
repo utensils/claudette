@@ -30,6 +30,8 @@
 //! - [`mailbox`]: the phase 3 envelope and page sealing (§21, §22),
 //!   pure code with no I/O.
 //! - [`pages`]: public pages and private links from the app (§22, #1283).
+//! - [`share`]: sharing documents through the mailbox, and receiving
+//!   them (§21, #1282).
 //!
 //! Nothing here runs unless the relay is enabled: see
 //! [`RelayClient::start_if_enabled`].
@@ -53,6 +55,7 @@ pub mod path_stats;
 pub mod pins;
 pub mod push;
 pub mod session;
+pub mod share;
 pub mod signaling;
 pub mod teams;
 pub mod tokens;

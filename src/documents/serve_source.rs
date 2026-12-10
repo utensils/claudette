@@ -13,12 +13,19 @@ use crate::db::Database;
 pub struct StoreDocuments {
     db_path: PathBuf,
     root: PathBuf,
+    /// Documents received through the relay (D82), served under their own
+    /// namespace: the folder beside the database.
+    received_root: PathBuf,
 }
 
 impl StoreDocuments {
     /// `root` is the blob folder, normally [`crate::path::documents_dir`].
     pub fn new(db_path: PathBuf, root: PathBuf) -> Self {
-        Self { db_path, root }
+        Self {
+            received_root: super::received::root_beside(&db_path),
+            db_path,
+            root,
+        }
     }
 }
 
@@ -29,6 +36,13 @@ impl DocumentHtmlSource for StoreDocuments {
             .get_version(document_id, Some(version))
             .ok()
             .map(|content| content.html)
+    }
+
+    fn received_html(&self, received_id: &str, version: u32) -> Option<String> {
+        let db = Database::open(&self.db_path).ok()?;
+        super::received::ReceivedStore::new(&db, self.received_root.clone())
+            .html(received_id, version)
+            .ok()
     }
 
     fn cdn_allowlist(&self) -> Vec<String> {
@@ -98,5 +112,46 @@ mod tests {
         let db = Database::open(&db_path).unwrap();
         settings::set_cdn_allowlist(&db, &["esm.sh".to_string()]).unwrap();
         assert_eq!(source.cdn_allowlist(), vec!["esm.sh".to_string()]);
+    }
+
+    /// A received document is served only under the received namespace,
+    /// and a local document never there (D82).
+    #[test]
+    fn received_documents_are_served_apart() {
+        use crate::documents::received::{IncomingVersion, Inserted, ReceivedStore, root_beside};
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("claudette.db");
+        let db = Database::open(&db_path).unwrap();
+        let Inserted::Stored { id, .. } = ReceivedStore::new(&db, root_beside(&db_path))
+            .insert(
+                &IncomingVersion {
+                    relay_origin: "https://relay.example.com".into(),
+                    sender_account_id: uuid::Uuid::nil(),
+                    sender_name: None,
+                    from_own_account: false,
+                    sender_device_id: "d".into(),
+                    sender_root: "root".into(),
+                    share_id: uuid::Uuid::new_v4(),
+                    doc_version: 1,
+                    title: "T".into(),
+                    description: String::new(),
+                    tags: Vec::new(),
+                    html: "<p>theirs</p>".into(),
+                    sent_at: 1,
+                    expires_at: 2,
+                },
+                None,
+            )
+            .unwrap()
+        else {
+            panic!("not stored")
+        };
+        let source = StoreDocuments::new(db_path, dir.path().join("documents"));
+        assert_eq!(
+            source.received_html(&id, 1).as_deref(),
+            Some("<p>theirs</p>")
+        );
+        assert_eq!(source.html(&id, 1), None, "not among the user's documents");
+        assert_eq!(source.received_html(&id, 2), None);
     }
 }

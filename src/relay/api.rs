@@ -203,7 +203,7 @@ impl std::fmt::Debug for WirePage {
 }
 
 /// The relay's error answer as a [`RelayError::Remote`].
-fn remote_error(resp: &HttpResponse) -> RelayError {
+pub(super) fn remote_error(resp: &HttpResponse) -> RelayError {
     RelayError::Remote(match serde_json::from_slice::<WireError>(&resp.body) {
         Ok(w) => RemoteError {
             status: Some(resp.status),
@@ -328,7 +328,7 @@ impl RelayApi {
         Err(remote_error(&resp))
     }
 
-    async fn send(
+    pub(super) async fn send(
         &self,
         method: Method,
         path: &str,
