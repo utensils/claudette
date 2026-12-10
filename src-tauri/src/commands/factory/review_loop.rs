@@ -39,8 +39,10 @@ pub(crate) fn answer_review_loop_with<H: FactoryHost>(
     factory_id: &str,
     task_id: &str,
     answer: LoopAnswer,
+    ask_action_id: Option<i64>,
 ) -> CmdResult<AnswerOutcome> {
-    let outcome = rounds::answer(&open_db(host.db_path())?, factory_id, task_id, answer)?;
+    let db = open_db(host.db_path())?;
+    let outcome = rounds::answer_ask(&db, factory_id, task_id, answer, ask_action_id)?;
     host.factory_updated(factory_id);
     host.wake_lead(factory_id);
     Ok(outcome)
@@ -83,6 +85,7 @@ pub async fn answer_factory_review_loop(
         &factory_id,
         &task_id,
         answer,
+        None,
     )
 }
 

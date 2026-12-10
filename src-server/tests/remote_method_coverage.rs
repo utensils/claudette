@@ -475,3 +475,82 @@ fn no_mobile_method_collides_with_a_handler_method() {
         "mobile methods clash with handler.rs: {clashes:?}"
     );
 }
+
+/// The `"doc.…"` string constants of `ipc_documents.rs`: the desktop's
+/// document methods.
+fn document_methods(source: &str) -> Vec<String> {
+    source
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("pub(crate) const "))
+        .filter_map(|l| l.split_once(": &str = \""))
+        .filter_map(|(_, rest)| rest.split_once('"'))
+        .map(|(name, _)| name.to_string())
+        .filter(|name| name.starts_with("doc."))
+        .collect()
+}
+
+/// A mobile method never reuses a name the desktop already serves. Its
+/// factory branch (`factory/ipc.rs`, `start.rs`, `proposals.rs`) runs in
+/// `dispatch_rpc` before the mobile arm, and the host's own arms come
+/// before it in the same `match`, so a clash would be shadowed without a
+/// word; a clash with the IPC router or the document methods would split
+/// one name between two handlers.
+#[test]
+fn no_mobile_method_collides_with_a_desktop_method() {
+    let factory_ipc = include_str!("../../src-tauri/src/commands/factory/ipc.rs");
+    let ipc = include_str!("../../src-tauri/src/ipc.rs");
+    let documents = document_methods(include_str!("../../src-tauri/src/ipc_documents.rs"));
+    assert_eq!(
+        documents,
+        ["doc.publish", "doc.search"],
+        "scanner missed one"
+    );
+    let desktop: Vec<(&str, Vec<String>)> = vec![
+        ("factory/ipc.rs", const_str_list(factory_ipc, "METHODS")),
+        (
+            "factory/start.rs",
+            const_str_list(
+                include_str!("../../src-tauri/src/commands/factory/start.rs"),
+                "IPC_METHODS",
+            ),
+        ),
+        (
+            "factory/proposals.rs",
+            const_str_list(
+                include_str!("../../src-tauri/src/commands/factory/proposals.rs"),
+                "IPC_METHODS",
+            ),
+        ),
+        ("ipc_documents.rs", documents),
+        (
+            "remote_host.rs",
+            match_arms(
+                include_str!("../../src-tauri/src/remote_host.rs"),
+                "impl RpcHost for TauriRpcHost",
+                "fn subscribe(",
+            ),
+        ),
+        (
+            "ipc.rs dispatch_method",
+            match_arms(
+                ipc,
+                "async fn dispatch_method(",
+                "other => Err(format!(\"Unknown method",
+            ),
+        ),
+        ("ipc.rs METHODS", const_str_list(ipc, "METHODS")),
+    ];
+    for (surface, methods) in &desktop {
+        assert!(!methods.is_empty(), "{surface}: scanner found nothing");
+    }
+    let mut mobile: Vec<&str> = mobile_methods(HostKind::Server);
+    mobile.extend(mobile_methods(HostKind::Desktop));
+    for m in mobile.iter().filter(|m| **m != CAPABILITIES) {
+        for (surface, methods) in &desktop {
+            assert!(
+                !methods.iter().any(|d| d == m),
+                "mobile method {m} clashes with {surface}"
+            );
+        }
+    }
+}

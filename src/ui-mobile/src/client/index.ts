@@ -4,6 +4,7 @@ export * from "./capabilities";
 export * from "./client";
 export * from "./connection";
 export * from "./errors";
+export * from "./factories";
 export * from "./hooks";
 export * from "./inbox";
 export * from "./methods";

@@ -381,6 +381,35 @@ pub struct FinishedItem {
     pub changes_requested: bool,
 }
 
+/// Tasks in each board column, blocked ones included: the column counts
+/// without the task lists of the status snapshot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StageCounts {
+    pub backlog: usize,
+    pub in_flight: usize,
+    pub in_review: usize,
+    pub awaiting_approval: usize,
+    pub done: usize,
+}
+
+impl StageCounts {
+    /// Count `stages`, one entry per task.
+    pub fn of(stages: impl IntoIterator<Item = TaskStage>) -> Self {
+        let mut counts = Self::default();
+        for stage in stages {
+            *match stage {
+                TaskStage::Backlog => &mut counts.backlog,
+                TaskStage::InFlight => &mut counts.in_flight,
+                TaskStage::InReview => &mut counts.in_review,
+                TaskStage::AwaitingApproval => &mut counts.awaiting_approval,
+                TaskStage::Done => &mut counts.done,
+            } += 1;
+        }
+        counts
+    }
+}
+
 /// How many done tasks [`FactoryOverview::finished`] lists.
 pub const FINISHED_DONE_LIMIT: usize = 50;
 
@@ -423,6 +452,10 @@ pub struct FactoryOverview {
     pub done: usize,
     #[serde(default)]
     pub total: usize,
+    /// Tasks per board column; they add up to `total`. All zero from an
+    /// app that predates it.
+    #[serde(default)]
+    pub stage_counts: StageCounts,
     /// Seconds since the factory was paused; `None` unless paused.
     #[serde(default)]
     pub paused_seconds: Option<i64>,

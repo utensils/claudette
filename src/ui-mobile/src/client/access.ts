@@ -65,6 +65,13 @@ export const METHOD_ROLE: Readonly<Record<string, Role>> = {
   send_chat_photos: "collaborator",
   get_usage_summary: "owner",
   get_plan_limits: "owner",
+  // Factories (`src/model/capabilities/factories.rs`): read by anyone on the
+  // whole machine; deciding spends money and merges code, so Owner only.
+  factory_portfolio: "viewer",
+  factory_get_overview: "viewer",
+  factory_task_review_rounds: "viewer",
+  factory_owner_action_complete: "owner",
+  factory_review_loop_answer: "owner",
 };
 
 /** Whether `role` may call `method`. An unknown role allows everything. */

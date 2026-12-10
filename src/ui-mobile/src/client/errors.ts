@@ -1,6 +1,7 @@
 import i18n from "../i18n";
 import { parseRoleRefusal, type Role } from "./access";
 import { asRecord, str } from "./decode";
+import { isAlreadyDecidedMessage } from "./factories";
 import { isNoLongerPendingMessage } from "./provisional";
 
 // Every way a typed RPC call fails, as one union. `send_rpc` rejects with
@@ -19,6 +20,8 @@ export type RpcError =
   | { kind: "unknown_method"; method: string; message: string }
   /** The item was already answered or withdrawn (A1, provisional text). */
   | { kind: "no_longer_pending"; message: string }
+  /** A factory decision was already made, here or elsewhere: refetch, don't retry. */
+  | { kind: "already_decided"; message: string }
   /** Any other host error, or a reply the client could not read. */
   | { kind: "server"; message: string };
 
@@ -63,6 +66,7 @@ export function toRpcError(raw: unknown): RpcError {
     };
   }
   if (isNoLongerPendingMessage(message)) return { kind: "no_longer_pending", message };
+  if (isAlreadyDecidedMessage(message)) return { kind: "already_decided", message };
   return { kind: "server", message };
 }
 
