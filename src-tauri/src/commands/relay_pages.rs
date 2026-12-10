@@ -13,6 +13,7 @@
 use tauri::AppHandle;
 
 use claudette::relay::control::RelayUiError;
+use claudette::relay::http::Secret;
 use claudette::relay::pages::outgoing::{PagesList, Published, Republished};
 
 use crate::relay_ui::control;
@@ -45,7 +46,7 @@ pub async fn relay_page_publish(
 
 /// Republish page `id` with a newer version, only when the person asks
 /// (D80). A public page needs `relay_readable_confirmed` again. For a
-/// private link, `pasted_link` (the old link, pasted back)
+/// private link, `pasted_link` (the old link, pasted back; zeroed on drop)
 /// updates it in place; without it a new link is made and `replaces`
 /// names the old page, which stays live until unpublished (D85).
 #[tauri::command]
@@ -53,7 +54,7 @@ pub async fn relay_page_republish(
     app: AppHandle,
     id: String,
     version: Option<u32>,
-    pasted_link: Option<String>,
+    pasted_link: Option<Secret>,
     relay_readable_confirmed: bool,
     expires_in_seconds: Option<u64>,
 ) -> R<Republished> {
@@ -61,7 +62,7 @@ pub async fn relay_page_republish(
         .page_republish(
             &id,
             version,
-            pasted_link.as_deref(),
+            pasted_link.as_ref().map(Secret::expose),
             relay_readable_confirmed,
             expires_in_seconds,
         )
@@ -119,6 +120,72 @@ mod tests {
                 !m.contains("page") || !m.contains("relay"),
                 "{m} looks like a page method on the CLI's IPC"
             );
+        }
+    }
+
+    /// Only the page commands and the control's page wrappers reach the
+    /// outgoing page operations; the CLI's IPC and the remote host have
+    /// no page arm at all (D79).
+    #[test]
+    fn only_the_page_commands_reach_outgoing_pages() {
+        use std::path::{Path, PathBuf};
+
+        fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let skip = path
+                    .file_name()
+                    .is_some_and(|n| n == "node_modules" || n == "target" || n == "ui");
+                if path.is_dir() && !skip {
+                    files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let allowed = [
+            "src/relay/pages/",
+            "src/relay/tests/",
+            "src/relay/control/pages.rs",
+            "src-tauri/src/commands/relay_pages.rs",
+        ];
+        let needles = ["pages::outgoing", "page_publish(", "page_republish("];
+        let mut scanned = 0;
+        for top in [
+            "src",
+            "src-tauri/src",
+            "src-server/src",
+            "src-cli/src",
+            "src-mobile/src",
+        ] {
+            let dir = root.join(top);
+            if !dir.is_dir() {
+                continue;
+            }
+            let mut found = Vec::new();
+            files(&dir, &mut found);
+            for path in found {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                scanned += 1;
+                if allowed.iter().any(|a| rel.starts_with(a)) {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for needle in needles {
+                    assert!(!text.contains(needle), "{rel} references {needle}");
+                }
+            }
+        }
+        assert!(scanned > 100, "the source scan found too few files");
+        for rel in ["src-tauri/src/ipc.rs", "src-tauri/src/remote_host.rs"] {
+            let text = std::fs::read_to_string(root.join(rel)).unwrap();
+            assert!(!text.contains("relay_page"), "{rel} has a relay_page arm");
         }
     }
 }

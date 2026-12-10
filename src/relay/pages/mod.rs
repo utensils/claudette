@@ -29,7 +29,7 @@ use super::api::{PageAnswer, WirePage};
 use super::discovery::Limits;
 use super::encoding::{RelayOrigin, b64};
 use super::error::RelayError;
-use super::http::{HttpRequest, Method};
+use super::http::{HttpRequest, Method, RequestLimits};
 use super::mailbox::{PageId, PageMode, PageOp, PageOpKind};
 use crate::device_identity::DeviceIdentity;
 
@@ -61,6 +61,28 @@ pub struct PageRequest<'a> {
     /// The HTML for a public page, the `link_blob` for a private link;
     /// empty on unpublish.
     pub content: &'a [u8],
+}
+
+/// A signed `page_upload`, ready to send (and to resend unchanged).
+/// `Debug` shows neither the page id nor the content.
+#[derive(Clone)]
+pub struct SignedPageOp {
+    unpublish: bool,
+    pub revision: u32,
+    /// The signed time, milliseconds since the epoch.
+    pub issued_at: u64,
+    /// The signed expiry; 0 on unpublish.
+    pub expires_at: u64,
+    upload: Vec<u8>,
+}
+
+impl std::fmt::Debug for SignedPageOp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignedPageOp")
+            .field("revision", &self.revision)
+            .field("issued_at", &self.issued_at)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the relay accepted.
@@ -126,17 +148,29 @@ impl RelayClient {
     }
 
     /// Who signs page operations: the enrolled account and this device's
-    /// identity. The one place pages read the identity, so per-relay
-    /// identities (#1176) change only this.
+    /// identity for this relay (one per relay origin, #1176). The one
+    /// place pages read the identity.
     fn page_signer(&self) -> Result<(Uuid, Arc<DeviceIdentity>), RelayError> {
         let account = self.own_account().ok_or(RelayError::NotEnrolled)?;
         Ok((account, Arc::clone(&self.inner.identity)))
     }
 
-    /// Sign one page operation as this device and send it (§22.5). The
-    /// content is checked against `page_max_bytes` before anything is
-    /// sent.
+    /// Sign one page operation as this device and send it (§22.5): see
+    /// [`Self::sign_page_operation`] and [`Self::send_page_operation`].
     pub async fn page_operation(&self, req: PageRequest<'_>) -> Result<PageAccepted, RelayError> {
+        let signed = self.sign_page_operation(req).await?;
+        self.send_page_operation(&signed).await
+    }
+
+    /// Sign one page operation as this device, now. The content is checked
+    /// against `page_max_bytes` and the expiry against the relay's limit
+    /// before anything is signed. The result can be sent more than once:
+    /// the relay answers an identical publish of a live page with the same
+    /// `200` while `issued_at` is within its skew (§22.5).
+    pub async fn sign_page_operation(
+        &self,
+        req: PageRequest<'_>,
+    ) -> Result<SignedPageOp, RelayError> {
         let config = self.require_pages().await?;
         let (account_id, identity) = self.page_signer()?;
         let unpublish = req.op == PageOpKind::Unpublish;
@@ -175,27 +209,42 @@ impl RelayClient {
         let upload = op
             .sign_upload(&identity, req.content)
             .map_err(|e| RelayError::Protocol(format!("page operation: {e}")))?;
+        Ok(SignedPageOp {
+            unpublish,
+            revision: req.revision,
+            issued_at,
+            expires_at,
+            upload,
+        })
+    }
+
+    /// Send a signed page operation and check the answer.
+    pub async fn send_page_operation(
+        &self,
+        signed: &SignedPageOp,
+    ) -> Result<PageAccepted, RelayError> {
         let answer: PageAnswer = self
             .inner
             .with_token(|token| {
                 let api = self.inner.api.clone();
-                let upload = upload.clone();
+                let upload = signed.upload.clone();
                 async move { api.page_upload(&token, upload).await }
             })
             .await?;
-        if unpublish {
+        if signed.unpublish {
             return Ok(PageAccepted {
-                revision: req.revision,
+                revision: signed.revision,
                 expires_at: 0,
             });
         }
         // The relay echoes what it accepted, which is what was signed.
-        if answer.revision != Some(req.revision) || answer.expires_at != Some(expires_at) {
+        if answer.revision != Some(signed.revision) || answer.expires_at != Some(signed.expires_at)
+        {
             return Err(bad_answer());
         }
         Ok(PageAccepted {
-            revision: req.revision,
-            expires_at,
+            revision: signed.revision,
+            expires_at: signed.expires_at,
         })
     }
 
@@ -245,6 +294,7 @@ impl RelayClient {
         config: &PagesConfig,
         page_id: &PageId,
     ) -> Result<Vec<u8>, RelayError> {
+        let cap = usize::try_from(config.limits.page_max_bytes).unwrap_or(usize::MAX);
         let id = zeroize::Zeroizing::new(b64(page_id.as_bytes()));
         let url = zeroize::Zeroizing::new(
             config
@@ -260,6 +310,12 @@ impl RelayClient {
                 bearer: None,
                 body: None,
                 binary: None,
+                // A blob is up to `page_max_bytes`: a larger cap and a
+                // timeout that grows with it, for this request only.
+                limits: RequestLimits {
+                    timeout: Some(RequestLimits::for_transfer(cap)),
+                    max_response_bytes: Some(cap),
+                },
             })
             .await
             .map_err(RelayError::Network)?;

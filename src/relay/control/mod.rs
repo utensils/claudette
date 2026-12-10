@@ -137,6 +137,9 @@ pub struct RelayControl {
     state: Mutex<State>,
     /// Serializes start, stop and URL changes.
     lifecycle: tokio::sync::Mutex<()>,
+    /// Serializes the page operations, so a list never reconciles rows
+    /// against a relay answer that predates a publish (#1283).
+    pages_lock: tokio::sync::Mutex<()>,
 }
 
 /// Whether this device's verified own pin shows it revoked. The relay's
@@ -198,6 +201,7 @@ impl RelayControl {
                 log_problem: None,
             }),
             lifecycle: tokio::sync::Mutex::new(()),
+            pages_lock: tokio::sync::Mutex::new(()),
         }))
     }
 
@@ -948,6 +952,11 @@ impl RelayControl {
             // device learned about them (expected fingerprints, refusals,
             // quarantined teams): a teammate pinned as another account
             // would otherwise block enrolling into that account later.
+            // `relay_pages` rows are kept on purpose: a published page
+            // stays live on the relay until it expires, and its row is how
+            // this device names it for an unpublish once it enrols in that
+            // account again, under its new identity (any device of the
+            // account can unpublish it too).
             origin::forget(&db, &departure, reset_settings)?;
             if reset_settings {
                 let keys = [SETTING_URL, SETTING_ENABLED]

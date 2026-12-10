@@ -518,21 +518,247 @@ async fn an_unreadable_list_entry_forgets_nothing() {
     fx.client().close().await;
 }
 
-/// A publish whose answer cannot be used may still have made the page
-/// live: the app takes it down again rather than leave it unlisted.
+fn rows(fx: &Fx) -> Vec<crate::db::RelayPageRow> {
+    Database::open(&fx.db_path)
+        .unwrap()
+        .relay_pages_list(
+            fx.client().origin().as_str(),
+            &fx.client().own_account().unwrap().to_string(),
+        )
+        .unwrap()
+}
+
+/// A publish without a usable answer (a lost answer, a malformed one, a
+/// `5xx`) is sent again, byte for byte, once; the relay's idempotent `200`
+/// makes it live (§22.5).
 #[tokio::test]
-async fn a_publish_without_a_usable_answer_is_taken_down_again() {
-    let fx = fixture("pages-orphan").await;
-    fx.phoenix.relay.lock().pages_fake.answer_override = Some(b"{\"revision\": 9}".to_vec());
+async fn a_publish_without_a_usable_answer_is_resent_once() {
+    let fx = fixture("pages-resend").await;
+    let cases: [fn(&mut super::fake_pages::PagesFake); 3] = [
+        |f| f.drop_answers = 1,
+        |f| f.answer_override = Some(b"{\"revision\": 9}".to_vec()),
+        |f| f.fail_next.push_back((503, "unavailable")),
+    ];
+    for (i, case) in cases.into_iter().enumerate() {
+        case(&mut fx.phoenix.relay.lock().pages_fake);
+        let before = fx.uploads().len();
+        let p = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
+            .await
+            .unwrap();
+        assert_eq!(p.page.state, "live", "case {i}");
+        let uploads = fx.uploads();
+        assert_eq!(
+            uploads.len(),
+            before + 2,
+            "case {i}: the publish and its resend"
+        );
+        assert_eq!(
+            uploads[before],
+            uploads[before + 1],
+            "case {i}: identical bytes"
+        );
+        let row = rows(&fx).into_iter().find(|r| r.id == p.page.id).unwrap();
+        assert_eq!(row.state, crate::db::RelayPageState::Live, "case {i}");
+    }
+    assert_eq!(fx.phoenix.relay.lock().pages_fake.live(), 3);
+    fx.client().close().await;
+}
+
+/// Still no usable answer after the resend: the app tries to take the page
+/// down. Confirmed gone, the row goes; otherwise it stays `pending` ("may
+/// be live: unpublish") and the next list promotes it once the relay
+/// lists it.
+#[tokio::test]
+async fn a_publish_never_confirmed_stays_pending_until_the_relay_says() {
+    let fx = fixture("pages-pending").await;
+    // Refused twice with a 5xx: nothing stored, the clean-up finds nothing.
+    fx.phoenix
+        .relay
+        .lock()
+        .pages_fake
+        .fail_next
+        .extend([(503, "unavailable"), (502, "bad_gateway")]);
     let e = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
         .await
         .unwrap_err();
-    assert_eq!(e.code(), "protocol_error");
-    assert_eq!(fx.phoenix.relay.lock().pages_fake.live(), 0);
-    assert_eq!(fx.uploads().len(), 2, "the publish, then its unpublish");
+    assert_eq!(e.code(), "http_502");
+    assert_eq!(fx.uploads().len(), 3, "publish, resend, clean-up unpublish");
+    assert!(rows(&fx).is_empty());
+
+    // Stored, every answer lost, the clean-up's too: pending, and kept
+    // by a list while its publish could still arrive.
+    fx.phoenix.relay.lock().pages_fake.drop_answers = 3;
+    let e = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e, PagesError::PublishUnconfirmed);
     let listed = outgoing::list(fx.client(), &fx.ctx()).await.unwrap();
-    assert!(listed.pages.is_empty());
+    assert_eq!(listed.pages.len(), 1);
+    assert_eq!(listed.pages[0].state, "pending");
+    Database::open(&fx.db_path)
+        .unwrap()
+        .relay_page_delete(&listed.pages[0].id)
+        .unwrap();
+
+    // Stored, both answers lost, the clean-up refused with a 5xx: the page
+    // is live on the relay and its row pending.
+    {
+        let mut st = fx.phoenix.relay.lock();
+        st.pages_fake.drop_answers = 2;
+        st.pages_fake.fail_unpublish = Some((503, "unavailable"));
+    }
+    let e = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e, PagesError::PublishUnconfirmed);
+    assert_eq!(e.code(), "publish_unconfirmed");
+    assert_eq!(fx.phoenix.relay.lock().pages_fake.live(), 1);
+    let pending = rows(&fx);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].state, crate::db::RelayPageState::Pending);
+    // A pending page cannot be republished, only unpublished.
+    fx.new_version("<p>two</p>");
+    let e = outgoing::republish(
+        fx.client(),
+        &fx.ctx(),
+        &pending[0].id,
+        None,
+        None,
+        Some(RelayReadable::confirmed_by_user()),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(e, PagesError::PublishUnconfirmed);
+
+    // The relay lists it: live.
+    let listed = outgoing::list(fx.client(), &fx.ctx()).await.unwrap();
+    assert_eq!(listed.pages.len(), 1);
+    assert_eq!(listed.pages[0].state, "live");
+    assert_eq!(rows(&fx)[0].state, crate::db::RelayPageState::Live);
     fx.client().close().await;
+}
+
+/// A pending row the relay does not list is kept while its publish could
+/// still arrive (its `issued_at` within the skew), then dropped.
+#[tokio::test]
+async fn an_unlisted_pending_row_is_dropped_once_its_window_has_passed() {
+    let fx = fixture("pages-pending-window").await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let db = Database::open(&fx.db_path).unwrap();
+    for (id, issued_at) in [("fresh", now), ("stale", now - 10 * 60 * 1000)] {
+        db.relay_page_insert(&crate::db::RelayPageRow {
+            id: id.into(),
+            relay_origin: fx.client().origin().as_str().to_string(),
+            account_id: fx.client().own_account().unwrap().to_string(),
+            page_id: PageId::generate(),
+            mode: PageMode::Public,
+            document_id: fx.doc.clone(),
+            document_version: 1,
+            revision: 1,
+            expires_at: now + 24 * 3600 * 1000,
+            issued_at,
+            state: crate::db::RelayPageState::Pending,
+        })
+        .unwrap();
+    }
+    let listed = outgoing::list(fx.client(), &fx.ctx()).await.unwrap();
+    assert!(listed.synced);
+    let ids: Vec<&str> = listed.pages.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["fresh"]);
+    assert_eq!(listed.pages[0].state, "pending");
+    fx.client().close().await;
+}
+
+/// A list whose answer from the relay predates a publish never forgets
+/// that publish: only rows read before the list was fetched are checked
+/// against it.
+#[tokio::test]
+async fn a_list_racing_a_publish_keeps_the_new_page() {
+    let fx = fixture("pages-race").await;
+    let gate = std::sync::Arc::new(super::fake_pages::ListGate::default());
+    fx.phoenix.relay.lock().pages_fake.list_gate = Some(gate.clone());
+    let ctx = fx.ctx();
+    let (listed, published) = tokio::join!(outgoing::list(fx.client(), &ctx), async {
+        // The relay has answered the list (with no pages) but the answer
+        // is not back yet.
+        gate.arrived.notified().await;
+        let p = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None).await;
+        gate.release.notify_one();
+        p
+    });
+    let published = published.unwrap();
+    assert!(listed.unwrap().synced);
+    let kept = rows(&fx);
+    assert_eq!(
+        kept.len(),
+        1,
+        "the list forgot the page published meanwhile"
+    );
+    assert_eq!(kept[0].id, published.page.id);
+    let listed = outgoing::list(fx.client(), &fx.ctx()).await.unwrap();
+    assert_eq!(listed.pages.len(), 1);
+    fx.client().close().await;
+}
+
+/// A refresh refused with a code that quotes a page id: the id reaches
+/// neither the log (the 401 is logged by status) nor the error (the code
+/// becomes `http_<status>`).
+#[tokio::test(flavor = "current_thread")]
+async fn a_page_id_in_a_refresh_error_code_goes_nowhere() {
+    let logs = super::teams::Captured::default();
+    let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(logs.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let fx = fixture("pages-refresh").await;
+    let p = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
+        .await
+        .unwrap();
+    let page_id = rows(&fx)[0].page_id.to_b64();
+
+    // A 401: the pair is discarded and the device key gets new tokens.
+    {
+        let mut st = fx.phoenix.relay.lock();
+        st.refresh_error = Some((401, format!("refresh_reused {page_id}")));
+        st.expire_access_tokens();
+    }
+    let listed = outgoing::list(fx.client(), &fx.ctx()).await.unwrap();
+    assert!(listed.synced);
+
+    // A 500: the error comes back as a page error.
+    {
+        let mut st = fx.phoenix.relay.lock();
+        st.refresh_error = Some((500, format!("oops {page_id}")));
+        st.expire_access_tokens();
+    }
+    let e = outgoing::unpublish(fx.client(), &fx.ctx(), &p.page.id)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "http_500");
+    let texts = [
+        e.to_string(),
+        format!("{e:?}"),
+        serde_json::to_string(&RelayUiError::from(e.clone())).unwrap(),
+    ];
+    fx.client().close().await;
+
+    let logs = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        logs.contains("http_401"),
+        "the refused refresh was not logged"
+    );
+    assert!(!logs.contains(&page_id), "a page id reached the logs");
+    for t in &texts {
+        assert!(!t.contains(&page_id), "a page id reached: {t}");
+    }
 }
 
 /// Limits from discovery are checked before anything is sealed or sent.
@@ -624,7 +850,8 @@ async fn pages_off_sends_nothing() {
             document_version: 1,
             revision: 1,
             expires_at: u64::MAX / 4,
-            taken_down: false,
+            issued_at: 0,
+            state: crate::db::RelayPageState::Live,
         };
         Database::open(&fx.db_path)
             .unwrap()
@@ -751,6 +978,13 @@ async fn no_page_id_or_link_reaches_logs_events_or_errors() {
     // A malformed answer that quotes the page id.
     fx.phoenix.relay.lock().pages_fake.answer_override =
         Some(format!("{{\"url\": \"{public_url}\", \"revision\": \"{public_id}\"}}").into_bytes());
+    // Then the resend is refused with a 5xx, echoing it too.
+    fx.phoenix
+        .relay
+        .lock()
+        .pages_fake
+        .fail_next
+        .push_back((500, "internal"));
     errors.push(
         outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
             .await

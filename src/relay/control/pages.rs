@@ -59,6 +59,7 @@ impl RelayControl {
                 ));
             }
         };
+        let _pages = self.pages_lock.lock().await;
         let client = self.client()?;
         let root = self.documents_root();
         let ctx = PagesContext {
@@ -89,6 +90,7 @@ impl RelayControl {
         expires_in_seconds: Option<u64>,
     ) -> Result<Republished, RelayUiError> {
         let confirmed = relay_readable_confirmed.then(RelayReadable::confirmed_by_user);
+        let _pages = self.pages_lock.lock().await;
         let client = self.client()?;
         let root = self.documents_root();
         let ctx = PagesContext {
@@ -108,6 +110,7 @@ impl RelayControl {
     }
 
     pub async fn page_unpublish(&self, id: &str) -> Result<(), RelayUiError> {
+        let _pages = self.pages_lock.lock().await;
         let client = self.client()?;
         let root = self.documents_root();
         let ctx = PagesContext {
@@ -120,6 +123,7 @@ impl RelayControl {
     /// This account's pages. With the relay off or not running, an empty,
     /// unavailable list: nothing is read or sent.
     pub async fn pages(&self) -> Result<PagesList, RelayUiError> {
+        let _pages = self.pages_lock.lock().await;
         let Ok(client) = self.client() else {
             return Ok(PagesList {
                 available: false,

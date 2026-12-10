@@ -66,6 +66,8 @@ pub struct FakeState {
     pub tamper_tokens: Option<TokenTamper>,
     /// Every HTTP request fails as if the relay were unreachable.
     pub unreachable: bool,
+    /// Answer the next refresh with this status and error code.
+    pub refresh_error: Option<(u16, String)>,
     /// `browser_url` returned by `POST /login/oidc`.
     pub oidc_browser_url: Option<String>,
     pub access: HashMap<String, AccessRec>,
@@ -280,6 +282,9 @@ impl FakeRelay {
             }
             (Method::Post, "/api/v1/tokens/refresh") => {
                 st.refresh_calls += 1;
+                if let Some((status, code)) = st.refresh_error.take() {
+                    return err(status, &code);
+                }
                 let token = s("refresh_token");
                 let Some(rec) = st.refresh.get(&token).cloned() else {
                     return err(401, "token_invalid");
@@ -515,7 +520,25 @@ impl HttpBackend for FakeRelay {
         if self.lock().unreachable {
             return Err("connection refused".into());
         }
-        Ok(self.handle(&request))
+        let response = self.handle(&request);
+        if request.url.ends_with("/api/v1/pages") {
+            let gate = {
+                let mut st = self.lock();
+                match request.method {
+                    Method::Post if st.pages_fake.drop_answers > 0 => {
+                        st.pages_fake.drop_answers -= 1;
+                        return Err("connection reset".into());
+                    }
+                    Method::Get => st.pages_fake.list_gate.take(),
+                    _ => None,
+                }
+            };
+            if let Some(gate) = gate {
+                gate.arrived.notify_one();
+                gate.release.notified().await;
+            }
+        }
+        Ok(response)
     }
 }
 

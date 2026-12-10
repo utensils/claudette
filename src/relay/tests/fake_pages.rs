@@ -39,6 +39,24 @@ pub struct PagesFake {
     pub now_ms: u64,
     /// List every page with this `state` instead of its own.
     pub list_state_override: Option<&'static str>,
+    /// Lose the answers to the next posts: each is handled, then the
+    /// caller sees a network error.
+    pub drop_answers: usize,
+    /// Refuse the next unpublish with this error.
+    pub fail_unpublish: Option<(u16, &'static str)>,
+    /// Hold the next list's answer (computed at once) until released.
+    pub list_gate: Option<std::sync::Arc<ListGate>>,
+    /// The publish bytes each page was made with: the identical bytes
+    /// again get the same `200` (§22.5).
+    pub published_with: HashMap<[u8; 16], Vec<u8>>,
+}
+
+/// Holds a list answer: `arrived` fires once the answer is computed, and
+/// it is returned only after `release`.
+#[derive(Default)]
+pub struct ListGate {
+    pub arrived: tokio::sync::Notify,
+    pub release: tokio::sync::Notify,
 }
 
 impl PagesFake {
@@ -227,7 +245,13 @@ fn post(
     match op.op {
         PageOpKind::Publish => {
             if st.pages_fake.pages.contains_key(&id) {
-                return fail(st, 400, "invalid_request");
+                if st.pages_fake.published_with.get(&id) != Some(&binary.bytes) {
+                    return fail(st, 400, "invalid_request");
+                }
+            } else {
+                st.pages_fake
+                    .published_with
+                    .insert(id, binary.bytes.clone());
             }
             st.pages_fake.pages.insert(
                 id,
@@ -257,6 +281,9 @@ fn post(
             p.content = upload.content.clone();
         }
         PageOpKind::Unpublish => {
+            if let Some((status, code)) = st.pages_fake.fail_unpublish.take() {
+                return fail(st, status, code);
+            }
             let Some(p) = existing else {
                 return fail(st, 404, "not_found");
             };

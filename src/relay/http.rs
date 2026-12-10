@@ -8,12 +8,14 @@ use std::time::Duration;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use zeroize::Zeroizing;
 
-/// Largest HTTP response body accepted from a relay. Device logs travel
-/// over Channels (paged at 1 MiB); the largest JSON answer is an
-/// enrolment poll with the whole log. The largest binary answer is a
-/// private link's blob (§22.4), at most `page_max_bytes` (8 MiB), read
-/// back to check a pasted link before republishing it in place (D85).
-pub const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024 + 64 * 1024;
+/// Largest HTTP response body accepted from a relay by default. Device
+/// logs travel over Channels (paged at 1 MiB); the largest HTTP answer is
+/// an enrolment poll with the whole log. A request may raise it through
+/// [`RequestLimits`] (a private link's blob, §22.4).
+pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The default whole-request timeout.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A secret string (token, poll secret, pipe ticket): zeroed on drop and
 /// never shown by `Debug`.
@@ -66,6 +68,23 @@ pub struct HttpRequest {
     /// A binary body with its content type, sent instead of `body` (page
     /// operations, §22.5). Never shown by `Debug` either.
     pub binary: Option<BinaryBody>,
+    /// Per-request timeout and response cap; the defaults when unset.
+    pub limits: RequestLimits,
+}
+
+/// Limits for one request that differ from the defaults
+/// ([`REQUEST_TIMEOUT`], [`MAX_RESPONSE_BYTES`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RequestLimits {
+    pub timeout: Option<Duration>,
+    pub max_response_bytes: Option<usize>,
+}
+
+impl RequestLimits {
+    /// For a transfer of `bytes` either way: 30 s plus 1 s per 64 KiB.
+    pub fn for_transfer(bytes: usize) -> Duration {
+        REQUEST_TIMEOUT + Duration::from_secs((bytes / (64 * 1024)) as u64)
+    }
 }
 
 /// A binary request body and its `Content-Type`.
@@ -121,7 +140,7 @@ impl ReqwestBackend {
     pub fn new() -> Result<Self, String> {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(30))
+            .timeout(REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| e.to_string())?;
@@ -139,6 +158,13 @@ impl HttpBackend for ReqwestBackend {
         if let Some(token) = &request.bearer {
             builder = builder.bearer_auth(token.expose());
         }
+        if let Some(timeout) = request.limits.timeout {
+            builder = builder.timeout(timeout);
+        }
+        let cap = request
+            .limits
+            .max_response_bytes
+            .unwrap_or(MAX_RESPONSE_BYTES);
         if let Some(binary) = request.binary {
             builder = builder
                 .header(reqwest::header::CONTENT_TYPE, binary.content_type)
@@ -151,10 +177,7 @@ impl HttpBackend for ReqwestBackend {
             .await
             .map_err(|e| e.without_url().to_string())?;
         let status = resp.status().as_u16();
-        if resp
-            .content_length()
-            .is_some_and(|n| n > MAX_RESPONSE_BYTES as u64)
-        {
+        if resp.content_length().is_some_and(|n| n > cap as u64) {
             return Err("relay response too large".into());
         }
         // Read chunk by chunk and stop at the cap, so a relay that lies
@@ -165,7 +188,7 @@ impl HttpBackend for ReqwestBackend {
             .await
             .map_err(|e| e.without_url().to_string())?
         {
-            if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
+            if body.len() + chunk.len() > cap {
                 return Err("relay response too large".into());
             }
             body.extend_from_slice(&chunk);
@@ -192,6 +215,7 @@ mod tests {
                 content_type: "application/octet-stream",
                 bytes: b"bin_secret".to_vec(),
             }),
+            limits: RequestLimits::default(),
         };
         let shown = format!("{req:?}");
         assert!(
@@ -264,6 +288,7 @@ mod tests {
                 bearer: Some(Secret::new("cra_abc")),
                 body: Some(serde_json::json!({"k": "v"})),
                 binary: None,
+                limits: RequestLimits::default(),
             })
             .await
             .unwrap();
@@ -276,6 +301,7 @@ mod tests {
                 bearer: None,
                 body: None,
                 binary: None,
+                limits: RequestLimits::default(),
             })
             .await
             .unwrap();
@@ -318,6 +344,7 @@ mod tests {
                 bearer: None,
                 body: None,
                 binary: None,
+                limits: RequestLimits::default(),
             })
             .await
             .unwrap_err();

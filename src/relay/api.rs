@@ -14,7 +14,9 @@ use super::device_log::{DeviceKind, WireEntry, WireHead};
 use super::discovery::{DISCOVERY_PATH, Discovery};
 use super::encoding::{RelayOrigin, b64, b64_decode_fixed, parse_uuid};
 use super::error::{ErrorCode, RelayError, RemoteError};
-use super::http::{BinaryBody, HttpBackend, HttpRequest, HttpResponse, Method, Secret};
+use super::http::{
+    BinaryBody, HttpBackend, HttpRequest, HttpResponse, Method, RequestLimits, Secret,
+};
 
 /// A token pair as the relay returns it (§5.1).
 #[derive(Debug, Clone, Deserialize)]
@@ -232,7 +234,7 @@ const PAGE_CODES: &[&str] = &[
 /// that must never echo anything back (pages, D83). A code this client
 /// does not know is replaced by the HTTP status, so a relay cannot carry
 /// a page id in it either.
-fn without_message(e: RelayError) -> RelayError {
+pub(crate) fn without_message(e: RelayError) -> RelayError {
     match e {
         RelayError::Remote(mut r) => {
             r.message.clear();
@@ -289,6 +291,7 @@ impl RelayApi {
                 bearer: None,
                 body: None,
                 binary: None,
+                limits: Default::default(),
             })
             .await
             .map_err(RelayError::Network)?;
@@ -315,7 +318,9 @@ impl RelayApi {
         bearer: Option<&Secret>,
         body: Option<Value>,
     ) -> Result<T, RelayError> {
-        let resp = self.send(method, path, bearer, body, None).await?;
+        let resp = self
+            .send(method, path, bearer, body, None, RequestLimits::default())
+            .await?;
         if (200..300).contains(&resp.status) {
             return serde_json::from_slice(&resp.body)
                 .map_err(|e| RelayError::Protocol(format!("{path}: unexpected answer: {e}")));
@@ -330,6 +335,7 @@ impl RelayApi {
         bearer: Option<&Secret>,
         body: Option<Value>,
         binary: Option<BinaryBody>,
+        limits: RequestLimits,
     ) -> Result<HttpResponse, RelayError> {
         let url = self
             .origin
@@ -341,6 +347,7 @@ impl RelayApi {
                 bearer: bearer.cloned(),
                 body,
                 binary,
+                limits,
             })
             .await
             .map_err(RelayError::Network)
@@ -354,6 +361,11 @@ impl RelayApi {
         access: &Secret,
         upload: Vec<u8>,
     ) -> Result<PageAnswer, RelayError> {
+        // Up to 8 MiB: the timeout grows with the upload.
+        let limits = RequestLimits {
+            timeout: Some(RequestLimits::for_transfer(upload.len())),
+            max_response_bytes: None,
+        };
         let resp = self
             .send(
                 Method::Post,
@@ -364,6 +376,7 @@ impl RelayApi {
                     content_type: PAGE_OP_CONTENT_TYPE,
                     bytes: upload,
                 }),
+                limits,
             )
             .await?;
         if !(200..300).contains(&resp.status) {
@@ -381,7 +394,14 @@ impl RelayApi {
             pages: Vec<WirePage>,
         }
         let resp = self
-            .send(Method::Get, "/pages", Some(access), None, None)
+            .send(
+                Method::Get,
+                "/pages",
+                Some(access),
+                None,
+                None,
+                RequestLimits::default(),
+            )
             .await?;
         if !(200..300).contains(&resp.status) {
             return Err(without_message(remote_error(&resp)));

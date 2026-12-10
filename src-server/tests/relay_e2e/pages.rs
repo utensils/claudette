@@ -25,6 +25,7 @@ async fn get(url: &str) -> (u16, Vec<u8>) {
             bearer: None,
             body: None,
             binary: None,
+            limits: Default::default(),
         })
         .await
         .expect("content host reachable");

@@ -21,12 +21,13 @@ use std::path::Path;
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{PageAccepted, PageRequest, PagesConfig, RemotePage};
-use crate::db::{Database, RelayPageRow};
+use super::{PageAccepted, PageRequest, PagesConfig, RemotePage, SignedPageOp};
+use crate::db::{Database, RelayPageRow, RelayPageState};
 use crate::documents::store::DocumentStore;
 use crate::relay::RelayClient;
 use crate::relay::error::RelayError;
 use crate::relay::http::Secret;
+use crate::relay::mailbox::SKEW_MS;
 use crate::relay::mailbox::pages::MIN_LINK_BLOB_LEN;
 use crate::relay::mailbox::{
     LinkKey, PageId, PageMode, PageOpKind, open_link, parse_private_link, private_link_url,
@@ -75,10 +76,14 @@ pub enum PagesError {
     TooLarge,
     /// The expiry is zero or past the relay's `page_max_expiry_seconds`.
     Expiry,
-    /// The account is at `account_live_pages`.
+    /// The account is at `account_live_pages` or `account_page_bytes`.
     TooManyPages,
     /// The relay took the page down (§22.6).
     TakenDown,
+    /// A publish was sent but no answer came back, and the clean-up
+    /// unpublish did not go through either: the page may be live. Its row
+    /// stays `pending`, for the person to unpublish.
+    PublishUnconfirmed,
     /// The pasted link is not a link to this page on this relay.
     LinkMismatch,
     /// The pasted link's key does not open the page's current blob.
@@ -103,6 +108,7 @@ impl PagesError {
             Self::Expiry => "invalid_expiry".into(),
             Self::TooManyPages => "too_many_pages".into(),
             Self::TakenDown => "page_taken_down".into(),
+            Self::PublishUnconfirmed => "publish_unconfirmed".into(),
             Self::LinkMismatch => "link_mismatch".into(),
             Self::LinkKeyWrong => "link_key_wrong".into(),
             Self::Document(code) => (*code).into(),
@@ -130,7 +136,12 @@ impl std::fmt::Display for PagesError {
             Self::NotNewer => "choose a newer version than the page has",
             Self::TooLarge => "the document is larger than this relay accepts for a page",
             Self::Expiry => "the expiry is outside what this relay accepts",
-            Self::TooManyPages => "the account has as many pages as this relay allows",
+            Self::TooManyPages => {
+                "the account has as many pages, or as many bytes of pages, as this relay allows"
+            }
+            Self::PublishUnconfirmed => {
+                "the relay did not confirm the page; it may be live, so unpublish it"
+            }
             Self::TakenDown => "the relay operator took this page down",
             Self::LinkMismatch => "that is not the private link of this page",
             Self::LinkKeyWrong => "that link does not open this page",
@@ -152,7 +163,9 @@ impl std::error::Error for PagesError {}
 
 impl From<RelayError> for PagesError {
     fn from(e: RelayError) -> Self {
-        match e {
+        // Whatever path the error took (a token refresh included), the
+        // relay's text goes and only a known code stays (D83).
+        match crate::relay::api::without_message(e) {
             RelayError::FeatureDisabled(_) => Self::PagesOff,
             RelayError::NotEnrolled => Self::NotEnrolled,
             RelayError::Remote(r) if r.code.as_str() == "page_taken_down" => Self::TakenDown,
@@ -165,6 +178,15 @@ impl From<RelayError> for PagesError {
 
 fn db_err(_: rusqlite::Error) -> PagesError {
     PagesError::Database
+}
+
+/// No usable answer: the operation may or may not have taken effect.
+fn inconclusive(e: &RelayError) -> bool {
+    match e {
+        RelayError::Network(_) | RelayError::Protocol(_) => true,
+        RelayError::Remote(r) => r.status.is_some_and(|s| s >= 500),
+        _ => false,
+    }
 }
 
 fn is_code(e: &PagesError, code: &str) -> bool {
@@ -186,7 +208,8 @@ pub struct OutgoingPage {
     pub revision: u32,
     /// Milliseconds since the epoch.
     pub expires_at: u64,
-    /// `live` or `taken_down`.
+    /// `live`, `taken_down`, or `pending`: a publish whose answer never
+    /// came, which may be live and should be unpublished.
     pub state: &'static str,
     /// A public page's URL; `None` for a private link.
     pub url: Option<Secret>,
@@ -270,7 +293,7 @@ fn view(row: &RelayPageRow, title: Option<String>, config: Option<&PagesConfig>)
         document_version: row.document_version,
         revision: row.revision,
         expires_at: row.expires_at,
-        state: if row.taken_down { "taken_down" } else { "live" },
+        state: row.state.as_str(),
         url,
     }
 }
@@ -415,8 +438,8 @@ async fn publish_new(
         None => public_page_url(&config.content_origin, &page_id),
     }
     .ok_or(PagesError::PagesOff)?;
-    let accepted = match client
-        .page_operation(PageRequest {
+    let signed = client
+        .sign_page_operation(PageRequest {
             op: PageOpKind::Publish,
             page_id,
             mode,
@@ -424,15 +447,48 @@ async fn publish_new(
             expires_in_ms,
             content: &body,
         })
-        .await
-    {
-        Ok(a) => a,
-        // The relay refused: nothing is live.
-        Err(e @ RelayError::Remote(_)) => return Err(e.into()),
-        // No usable answer (lost, malformed): the page may be live with no
-        // row to reach it from. Take it down again, best effort.
+        .await?;
+    // The row exists before anything is sent, as `pending`: if the answer
+    // is lost, the page can still be found and unpublished.
+    let mut row = RelayPageRow {
+        id: Uuid::new_v4().to_string(),
+        relay_origin: client.origin().as_str().to_string(),
+        account_id: account.to_string(),
+        page_id,
+        mode,
+        document_id: document_id.to_string(),
+        document_version: number,
+        revision: 1,
+        expires_at: signed.expires_at,
+        issued_at: signed.issued_at,
+        state: RelayPageState::Pending,
+    };
+    ctx.open()?.relay_page_insert(&row).map_err(db_err)?;
+    match send_publish(client, &signed).await {
+        Ok(accepted) => {
+            row.revision = accepted.revision;
+            row.expires_at = accepted.expires_at;
+            row.state = RelayPageState::Live;
+            // Best effort: the link below is the only copy of its key, so
+            // a failed write must not lose it. A row left pending is
+            // promoted by the next list, which finds the page live.
+            let _ = ctx
+                .open()
+                .and_then(|db| db.relay_page_update(&row).map_err(db_err));
+            Ok(Published {
+                page: view(&row, Some(title), Some(config)),
+                link: Secret::new(link.as_str()),
+            })
+        }
+        // Refused: nothing is live.
+        Err(e) if !inconclusive(&e) => {
+            ctx.open()?.relay_page_delete(&row.id).map_err(db_err)?;
+            Err(e.into())
+        }
+        // Still no usable answer: the page may be live. Try to take it
+        // down; keep the row pending unless that is confirmed.
         Err(e) => {
-            let _ = client
+            let cleanup = client
                 .page_operation(PageRequest {
                     op: PageOpKind::Unpublish,
                     page_id,
@@ -441,44 +497,32 @@ async fn publish_new(
                     expires_in_ms: 0,
                     content: &[],
                 })
-                .await;
-            return Err(e.into());
+                .await
+                .map_err(PagesError::from);
+            match cleanup {
+                Ok(_) => {}
+                Err(c) if is_code(&c, "not_found") => {}
+                Err(_) => return Err(PagesError::PublishUnconfirmed),
+            }
+            ctx.open()?.relay_page_delete(&row.id).map_err(db_err)?;
+            Err(e.into())
         }
-    };
-    let row = RelayPageRow {
-        id: Uuid::new_v4().to_string(),
-        relay_origin: client.origin().as_str().to_string(),
-        account_id: account.to_string(),
-        page_id,
-        mode,
-        document_id: document_id.to_string(),
-        document_version: number,
-        revision: accepted.revision,
-        expires_at: accepted.expires_at,
-        taken_down: false,
-    };
-    let stored = ctx
-        .open()
-        .and_then(|db| db.relay_page_insert(&row).map_err(db_err));
-    if let Err(e) = stored {
-        // Without its row the page could not be unpublished from here:
-        // take it down again rather than leave it live and unlisted.
-        let _ = client
-            .page_operation(PageRequest {
-                op: PageOpKind::Unpublish,
-                page_id,
-                mode,
-                revision: accepted.revision,
-                expires_in_ms: 0,
-                content: &[],
-            })
-            .await;
-        return Err(e);
     }
-    Ok(Published {
-        page: view(&row, Some(title), Some(config)),
-        link: Secret::new(link.as_str()),
-    })
+}
+
+/// Send a signed publish; on no usable answer (a network error, a
+/// malformed answer, a `5xx`), resend the identical bytes once. The relay
+/// answers a repeated publish of a page it holds with the same `200`
+/// (§22.5), and the retry follows at once, well within the signed time's
+/// skew.
+async fn send_publish(
+    client: &RelayClient,
+    signed: &SignedPageOp,
+) -> Result<PageAccepted, RelayError> {
+    match client.send_page_operation(signed).await {
+        Err(e) if inconclusive(&e) => client.send_page_operation(signed).await,
+        other => other,
+    }
 }
 
 fn load_row(
@@ -509,9 +553,7 @@ async fn refresh_row(
         ctx.open()?.relay_page_delete(&row.id).map_err(db_err)?;
         return Err(PagesError::UnknownPage);
     };
-    row.revision = r.revision;
-    row.expires_at = r.expires_at;
-    row.taken_down = r.taken_down;
+    apply_remote(row, r);
     ctx.open()?.relay_page_update(row).map_err(db_err)?;
     Ok(())
 }
@@ -535,8 +577,10 @@ pub async fn republish(
     let config = client.require_pages().await?;
     let account = account(client)?;
     let mut row = load_row(ctx, client, &account, id)?;
-    if row.taken_down {
-        return Err(PagesError::TakenDown);
+    match row.state {
+        RelayPageState::TakenDown => return Err(PagesError::TakenDown),
+        RelayPageState::Pending => return Err(PagesError::PublishUnconfirmed),
+        RelayPageState::Live => {}
     }
     if row.mode == PageMode::Public && confirmed.is_none() {
         return Err(PagesError::ConfirmationRequired);
@@ -605,7 +649,7 @@ pub async fn republish(
         Err(e) if is_code(&e, "revision_conflict") => {
             let mut fresh = row.clone();
             refresh_row(client, ctx, &mut fresh).await?;
-            if fresh.taken_down {
+            if fresh.state == RelayPageState::TakenDown {
                 return Err(PagesError::TakenDown);
             }
             let accepted = send(fresh.revision + 1).await?;
@@ -621,6 +665,7 @@ pub async fn republish(
     row.revision = accepted.revision;
     row.expires_at = accepted.expires_at;
     row.document_version = number;
+    row.state = RelayPageState::Live;
     ctx.open()?.relay_page_update(&row).map_err(db_err)?;
     Ok(Republished {
         page: view(&row, Some(title), Some(&config)),
@@ -676,10 +721,27 @@ pub async fn unpublish(
     Ok(())
 }
 
+/// What the relay's list says about `row`.
+fn apply_remote(row: &mut RelayPageRow, r: &RemotePage) {
+    row.revision = r.revision;
+    row.expires_at = r.expires_at;
+    row.state = if r.taken_down {
+        RelayPageState::TakenDown
+    } else {
+        RelayPageState::Live
+    };
+}
+
 /// This account's pages on this relay. With pages on, the rows are
 /// checked against the relay's list: revisions and take-downs from it are
-/// kept, and pages it no longer has are forgotten. With pages off, the
-/// stored rows are listed without asking the relay (§3.2).
+/// kept, a pending row it lists is live, and a page it no longer has is
+/// forgotten (a pending one only once its publish can no longer arrive).
+/// With pages off, the stored rows are listed without asking the relay
+/// (§3.2).
+///
+/// Only rows read *before* the relay's list was fetched are checked
+/// against it, so a page published while the list was in flight is never
+/// taken for one the relay dropped.
 pub async fn list(client: &RelayClient, ctx: &PagesContext<'_>) -> Result<PagesList, PagesError> {
     let Some(account) = client.own_account().map(|a| a.to_string()) else {
         return Ok(PagesList {
@@ -690,38 +752,40 @@ pub async fn list(client: &RelayClient, ctx: &PagesContext<'_>) -> Result<PagesL
     };
     let origin = client.origin().as_str().to_string();
     let config = client.pages_config();
+    let snapshot = {
+        let db = ctx.open()?;
+        db.relay_pages_prune_expired(&origin, now_ms(client))
+            .map_err(db_err)?;
+        db.relay_pages_list(&origin, &account).map_err(db_err)?
+    };
     let remote: Option<Vec<RemotePage>> = match &config {
         Some(_) => client.pages_on_relay().await.ok(),
         None => None,
     };
     let db = ctx.open()?;
-    db.relay_pages_prune_expired(&origin, now_ms(client))
-        .map_err(db_err)?;
-    let mut rows = db.relay_pages_list(&origin, &account).map_err(db_err)?;
     if let Some(remote) = &remote {
-        rows.retain_mut(|row| {
+        let now = now_ms(client);
+        for mut row in snapshot {
             match remote
                 .iter()
                 .find(|r| r.page_id == row.page_id && r.mode == row.mode)
             {
                 Some(r) => {
-                    if (r.revision, r.expires_at, r.taken_down)
-                        != (row.revision, row.expires_at, row.taken_down)
-                    {
-                        row.revision = r.revision;
-                        row.expires_at = r.expires_at;
-                        row.taken_down = r.taken_down;
-                        let _ = db.relay_page_update(row);
+                    let before = (row.revision, row.expires_at, row.state);
+                    apply_remote(&mut row, r);
+                    if before != (row.revision, row.expires_at, row.state) {
+                        db.relay_page_update(&row).map_err(db_err)?;
                     }
-                    true
                 }
-                None => {
-                    let _ = db.relay_page_delete(&row.id);
-                    false
-                }
+                // A publish still in flight may yet arrive: the relay
+                // accepts it until its signed time is past the skew.
+                None if row.state == RelayPageState::Pending
+                    && now <= row.issued_at.saturating_add(SKEW_MS) => {}
+                None => db.relay_page_delete(&row.id).map_err(db_err)?,
             }
-        });
+        }
     }
+    let rows = db.relay_pages_list(&origin, &account).map_err(db_err)?;
     let pages = rows
         .iter()
         .map(|row| {

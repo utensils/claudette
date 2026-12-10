@@ -56,6 +56,7 @@ impl SocketAuth for TestAuth {
                 bearer: Some(self.token.clone()),
                 body: None,
                 binary: None,
+                limits: Default::default(),
             })
             .await
             .unwrap();

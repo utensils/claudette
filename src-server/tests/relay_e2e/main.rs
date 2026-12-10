@@ -1254,6 +1254,7 @@ async fn push_deliveries(env: &Env, token: &str) -> Vec<Value> {
             bearer: None,
             body: None,
             binary: None,
+            limits: Default::default(),
         })
         .await
         .expect("deliveries");

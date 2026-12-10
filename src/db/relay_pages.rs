@@ -23,8 +23,30 @@ pub struct RelayPageRow {
     pub revision: u32,
     /// Milliseconds since the epoch, as last signed.
     pub expires_at: u64,
+    /// The signed `issued_at` of the last operation, milliseconds.
+    pub issued_at: u64,
+    pub state: RelayPageState,
+}
+
+/// Where a page stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelayPageState {
+    Live,
     /// The relay took the page down (§22.6).
-    pub taken_down: bool,
+    TakenDown,
+    /// A publish was sent and its answer is not known: the page may be
+    /// live.
+    Pending,
+}
+
+impl RelayPageState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::TakenDown => "taken_down",
+            Self::Pending => "pending",
+        }
+    }
 }
 
 impl std::fmt::Debug for RelayPageRow {
@@ -35,7 +57,7 @@ impl std::fmt::Debug for RelayPageRow {
             .field("document_version", &self.document_version)
             .field("revision", &self.revision)
             .field("expires_at", &self.expires_at)
-            .field("taken_down", &self.taken_down)
+            .field("state", &self.state)
             .finish_non_exhaustive()
     }
 }
@@ -74,12 +96,18 @@ fn row(r: &Row<'_>) -> Result<RelayPageRow, rusqlite::Error> {
         document_version: r.get(6)?,
         revision: r.get(7)?,
         expires_at: u64::try_from(r.get::<_, i64>(8)?).map_err(|_| bad(8))?,
-        taken_down: state == "taken_down",
+        state: match state.as_str() {
+            "live" => RelayPageState::Live,
+            "taken_down" => RelayPageState::TakenDown,
+            "pending" => RelayPageState::Pending,
+            _ => return Err(bad(9)),
+        },
+        issued_at: u64::try_from(r.get::<_, i64>(10)?).map_err(|_| bad(10))?,
     })
 }
 
 const COLUMNS: &str = "id, relay_origin, account_id, page_id, mode, document_id, \
-                       document_version, revision, expires_at, state";
+                       document_version, revision, expires_at, state, issued_at";
 
 fn ms(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
@@ -89,8 +117,8 @@ impl Database {
     pub fn relay_page_insert(&self, page: &RelayPageRow) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT INTO relay_pages (id, relay_origin, account_id, page_id, mode, document_id, \
-             document_version, revision, expires_at, state) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             document_version, revision, expires_at, state, issued_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 page.id,
                 page.relay_origin,
@@ -101,11 +129,8 @@ impl Database {
                 page.document_version,
                 page.revision,
                 ms(page.expires_at),
-                if page.taken_down {
-                    "taken_down"
-                } else {
-                    "live"
-                },
+                page.state.as_str(),
+                ms(page.issued_at),
             ],
         )?;
         Ok(())
@@ -144,22 +169,19 @@ impl Database {
             .collect()
     }
 
-    /// After a republish, or after reading the relay's list: the new
-    /// revision, expiry, version and state.
+    /// After an operation, or after reading the relay's list: the new
+    /// revision, expiry, version, state and signed time.
     pub fn relay_page_update(&self, page: &RelayPageRow) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "UPDATE relay_pages SET document_version = ?2, revision = ?3, expires_at = ?4, \
-             state = ?5, updated_at = datetime('now') WHERE id = ?1",
+             state = ?5, issued_at = ?6, updated_at = datetime('now') WHERE id = ?1",
             params![
                 page.id,
                 page.document_version,
                 page.revision,
                 ms(page.expires_at),
-                if page.taken_down {
-                    "taken_down"
-                } else {
-                    "live"
-                },
+                page.state.as_str(),
+                ms(page.issued_at),
             ],
         )?;
         Ok(())
@@ -172,7 +194,8 @@ impl Database {
     }
 
     /// Forget every page of `relay_origin` whose last signed expiry is at
-    /// or before `now_ms`: the relay deleted it (§22.6).
+    /// or before `now_ms`: the relay deleted it (§22.6). This holds for a
+    /// pending row too: whatever its publish did, the page is gone.
     pub fn relay_pages_prune_expired(
         &self,
         relay_origin: &str,
@@ -200,7 +223,8 @@ mod tests {
             document_version: 1,
             revision: 1,
             expires_at,
-            taken_down: false,
+            issued_at: 1,
+            state: RelayPageState::Live,
         }
     }
 
@@ -231,7 +255,8 @@ mod tests {
         let mut a2 = a.clone();
         a2.revision = 2;
         a2.document_version = 4;
-        a2.taken_down = true;
+        a2.state = RelayPageState::Pending;
+        a2.issued_at = 7;
         db.relay_page_update(&a2).unwrap();
         assert_eq!(
             db.relay_page_get("https://r1", "acct", "a").unwrap(),

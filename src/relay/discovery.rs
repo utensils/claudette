@@ -99,21 +99,11 @@ struct Wire {
     #[serde(default)]
     limits: HashMap<String, serde_json::Value>,
     #[serde(default)]
-    oidc: Option<WireOidc>,
+    oidc: Option<serde_json::Value>,
+    /// Read leniently, like `oidc`: a malformed value means pages are off
+    /// (and no SSO name), never a failed discovery.
     #[serde(default)]
-    pages: Option<WirePages>,
-}
-
-#[derive(Deserialize)]
-struct WirePages {
-    #[serde(default)]
-    content_origin: Option<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-struct WireOidc {
-    #[serde(default)]
-    display_name: Option<String>,
+    pages: Option<serde_json::Value>,
 }
 
 /// The highest version in both `relay` and [`SUPPORTED_VERSIONS`].
@@ -176,20 +166,31 @@ impl Discovery {
             server_version: wire.server_version,
             features,
             limits,
-            oidc_display_name: wire.oidc.and_then(|o| o.display_name),
+            oidc_display_name: wire
+                .oidc
+                .as_ref()
+                .and_then(|o| o.get("display_name"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
             pages_content_origin: wire
                 .pages
-                .and_then(|p| p.content_origin)
-                .and_then(|v| v.as_str().map(str::to_string)),
+                .as_ref()
+                .and_then(|p| p.get("content_origin"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
         })
     }
 
     /// The content host's origin when pages are on and usable from
-    /// `relay` (§3.2, §22.2): the flag is on, and `pages.content_origin`
-    /// is a canonical origin (§2.4) of at most 255 bytes, `https` (plain
-    /// `http` only on localhost), on another host than the relay. The
-    /// relay origin itself must fit in a phase 3 layout (255 bytes, §2.2).
-    /// `None` means the app hides pages.
+    /// `relay` (§3.2, §22.2), or `None`, and the app hides pages:
+    /// - the flag is off, or the relay origin is too long for a phase 3
+    ///   layout (255 bytes, §2.2);
+    /// - `pages.content_origin` is missing, not a canonical origin (§2.4),
+    ///   or longer than 255 bytes;
+    /// - its host is an IPv6 literal, or the relay's host (compared without
+    ///   a trailing dot);
+    /// - it is loopback, or plain `http`, while the relay is not itself on
+    ///   loopback (local development only).
     pub fn pages_content_origin(&self, relay: &RelayOrigin) -> Option<RelayOrigin> {
         if !self.features.pages || relay.as_str().len() > PHASE3_MAX_ORIGIN_LEN {
             return None;
@@ -200,19 +201,37 @@ impl Discovery {
         }
         let origin = RelayOrigin::parse(raw).ok()?;
         // Canonical as sent, not merely parseable.
-        if origin.as_str() != raw || origin.as_str().len() > PHASE3_MAX_ORIGIN_LEN {
+        if origin.as_str() != raw {
             return None;
         }
-        let host = |o: &RelayOrigin| {
-            url::Url::parse(o.as_str())
-                .ok()
-                .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-        };
-        match (host(&origin), host(relay)) {
-            (Some(content), Some(relay)) if content != relay => Some(origin),
-            _ => None,
+        let content_host = origin_host(&origin)?;
+        let relay_host = origin_host(relay)?;
+        if content_host.starts_with('[') || content_host == relay_host {
+            return None;
         }
+        let relay_local = is_loopback(&relay_host);
+        if !relay_local && (origin.is_insecure() || is_loopback(&content_host)) {
+            return None;
+        }
+        Some(origin)
     }
+}
+
+/// An origin's host, lowercase, without a trailing dot.
+fn origin_host(o: &RelayOrigin) -> Option<String> {
+    let url = url::Url::parse(o.as_str()).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    Some(host.strip_suffix('.').unwrap_or(&host).to_string())
+}
+
+/// `localhost` (or a name under it), `127.0.0.0/8`, or `[::1]`.
+fn is_loopback(host: &str) -> bool {
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "[::1]"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 #[cfg(test)]
@@ -304,6 +323,26 @@ mod tests {
         let none = r#"{"protocol":"claudette-relay","versions":[1],"features":{"pages":true}}"#;
         let d = Discovery::parse(none.as_bytes()).unwrap();
         assert!(d.pages_content_origin(&relay).is_none());
+        // A trailing dot names the same host.
+        let d = Discovery::parse(pages_doc("https://relay.example.com.").as_bytes()).unwrap();
+        assert!(d.pages_content_origin(&relay).is_none());
+        // IPv6 literals are refused, loopback or not.
+        for v6 in ["https://[2001:db8::1]", "http://[::1]:4001"] {
+            let d = Discovery::parse(pages_doc(v6).as_bytes()).unwrap();
+            assert!(d.pages_content_origin(&relay).is_none(), "{v6}");
+            let local = RelayOrigin::parse("http://127.0.0.1:4000").unwrap();
+            assert!(d.pages_content_origin(&local).is_none(), "{v6}");
+        }
+        // Loopback content, http or https, only with a loopback relay.
+        for local_content in [
+            "http://localhost:4001",
+            "https://localhost:4001",
+            "https://127.0.0.2",
+            "https://pages.localhost",
+        ] {
+            let d = Discovery::parse(pages_doc(local_content).as_bytes()).unwrap();
+            assert!(d.pages_content_origin(&relay).is_none(), "{local_content}");
+        }
         // Local development: http on localhost, the relay on 127.0.0.1.
         let local_relay = RelayOrigin::parse("http://127.0.0.1:4000").unwrap();
         let d = Discovery::parse(pages_doc("http://localhost:4001").as_bytes()).unwrap();
@@ -313,6 +352,28 @@ mod tests {
             RelayOrigin::parse(&format!("https://{}.example.com", "r".repeat(250))).unwrap();
         let d = Discovery::parse(pages_doc("https://pages.example.net").as_bytes()).unwrap();
         assert!(d.pages_content_origin(&long_relay).is_none());
+    }
+
+    /// A malformed `pages` or `oidc` object turns the feature off; the
+    /// document still parses.
+    #[test]
+    fn malformed_pages_and_oidc_objects_are_ignored() {
+        let relay = RelayOrigin::parse("https://relay.example.com").unwrap();
+        for pages in [
+            "true",
+            "\"https://pages.example.net\"",
+            "{\"content_origin\": 7}",
+            "[]",
+        ] {
+            let doc = format!(
+                r#"{{"protocol":"claudette-relay","versions":[1],
+                    "features":{{"pages":true,"oidc":true}},
+                    "pages":{pages},"oidc":{pages}}}"#
+            );
+            let d = Discovery::parse(doc.as_bytes()).unwrap();
+            assert!(d.pages_content_origin(&relay).is_none(), "{pages}");
+            assert!(d.oidc_display_name.is_none(), "{pages}");
+        }
     }
 
     #[test]
