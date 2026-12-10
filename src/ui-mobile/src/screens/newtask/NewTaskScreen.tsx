@@ -15,6 +15,7 @@ import {
 } from "../../client";
 import { modelChoices } from "../../client/claudeModels";
 import { rememberSession } from "../../chat/sessionSettings";
+import { resolveTurnSettings, sendParams } from "../../chat/turnSettings";
 import { decodeModelList } from "../wire";
 import { ConnectionBanner } from "../../shell/ConnectionBanner";
 import { Notice } from "../../shell/Notice";
@@ -143,12 +144,20 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
     }
     // The id is reused only after an attempt with no reply (see `shell/messageId.ts`); after a host error it is new.
     const { id: messageId, repeat } = takeId(idState.current);
+    // A new chat: its settings are the ones chosen here, as taps through the shared resolver.
+    const chosen = resolveTurnSettings({
+      tapped: {
+        plan: planFirst,
+        model: choice.backendId && choice.model ? { backend_id: choice.backendId, model: choice.model, label: choice.label } : null,
+      },
+      reported: null,
+      remembered: {},
+    });
     const common = {
       chat_session_id: chatId,
       content: description.trim(),
       message_id: messageId,
-      plan_mode: planFirst,
-      ...(choice.backendId && choice.model ? { backend_id: choice.backendId, model: choice.model } : {}),
+      ...sendParams(chosen),
     };
     try {
       if (photos.length > 0) {
@@ -163,11 +172,8 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
     }
     settled(idState.current);
     finished.current = true;
-    // The host does not report a session's plan mode or model: the chat shows what this started it with.
-    rememberSession(id, chatId, {
-      plan: planFirst,
-      model: choice.backendId && choice.model ? { backend_id: choice.backendId, model: choice.model, label: choice.label } : null,
-    });
+    // An older host does not report a session's plan mode or model: the chat shows what this started it with.
+    rememberSession(id, chatId, chosen);
     onStarted({ chatSessionId: chatId, workspaceId: target.workspaceId, title: target.name });
   };
 

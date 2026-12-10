@@ -2,8 +2,8 @@
  * What this phone last sent a chat session with: its plan mode and model.
  *
  * An older host does not report either (a newer one reports them in
- * `get_chat_snapshot`'s `turn_settings`, see `turnSettings.ts`, which wins when
- * it is new), and a message sent without
+ * `get_chat_snapshot`'s `turn_settings`, see `turnSettings.ts`, which wins over
+ * this per field), and a message sent without
  * them starts the agent with plan mode off and the default model. So the
  * phone remembers what it chose itself (New task's "Plan first" and model, or
  * the last send from the chat) and sends it again with each message, instead

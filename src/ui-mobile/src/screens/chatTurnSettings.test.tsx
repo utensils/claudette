@@ -112,6 +112,86 @@ describe("a newer host reports the session's settings", () => {
   });
 });
 
+describe("the review's three cases", () => {
+  it("nothing remembered, the host reports Plan off on Haiku: the message keeps Haiku", async () => {
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => ({ plan_mode: false, model: "haiku", backend_id: "anthropic" })) });
+    renderUi(chat());
+    expect(await screen.findByRole("button", { name: "Haiku 4.5 · Claude Code" })).toBeInTheDocument();
+    expect(await send(host)).toEqual({ ...NEXT, model: "haiku", backend_id: "anthropic" });
+  });
+
+  it("a Codex session is sent back on Codex, unchanged, also when the phone remembers the default", async () => {
+    rememberSession(MACHINE.id, CHAT, { plan: false, model: null });
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => ({ plan_mode: false, model: "gpt-6.2-sol", backend_id: "codex" })) });
+    renderUi(chat());
+    expect(await screen.findByRole("button", { name: "GPT-6.2 Sol · Codex" })).toBeInTheDocument();
+    expect(await send(host)).toEqual({ ...NEXT, model: "gpt-6.2-sol", backend_id: "codex" });
+  });
+
+  it("a tapped Plan on stays when the desktop picks another model before the send", async () => {
+    let ts: unknown = { plan_mode: false, model: "haiku", backend_id: "anthropic" };
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => ts) });
+    renderUi(chat());
+    await userEvent.click(await screen.findByRole("button", { name: "Plan off" }));
+    ts = { plan_mode: false, model: "gpt-6.2-sol", backend_id: "codex" };
+    expect(await send(host)).toEqual({ ...NEXT, plan_mode: true, model: "gpt-6.2-sol", backend_id: "codex" });
+    expect(screen.getByRole("button", { name: "Plan on" })).toBeInTheDocument();
+  });
+
+  it("a tap made during the re-read is what is sent, and what the chip shows", async () => {
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => ({ plan_mode: false, model: null })) });
+    renderUi(chat());
+    expect(await screen.findByRole("button", { name: "Plan off" })).toBeInTheDocument();
+    const held = host.hold("get_chat_snapshot");
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Go ahead{Enter}");
+    await waitFor(() => expect(held).toHaveLength(1));
+    await userEvent.click(screen.getByRole("button", { name: "Plan off" }));
+    expect(screen.getByRole("button", { name: "Plan on" })).toBeInTheDocument();
+    await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1), { timeout: 4000 });
+    expect(host.rpcCalls("send_chat_message")[0].params).toEqual({ ...NEXT, plan_mode: true });
+    expect(screen.getByRole("button", { name: "Plan on" })).toBeInTheDocument();
+  });
+});
+
+describe("sending", () => {
+  it("a second message does not overtake a first whose re-read is pending", async () => {
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => ({ plan_mode: false, model: null })) });
+    renderUi(chat());
+    expect(await screen.findByRole("button", { name: "Plan off" })).toBeInTheDocument();
+    const held = host.hold("get_chat_snapshot");
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await userEvent.type(box, "First{Enter}");
+    await waitFor(() => expect(held).toHaveLength(1));
+    await userEvent.type(box, "Second{Enter}");
+    host.release("get_chat_snapshot");
+    held[0].resolve({ ...chatSnapshot(), turn_settings: { plan_mode: false, model: null } });
+    await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(2), { timeout: 4000 });
+    expect(host.rpcCalls("send_chat_message").map((c) => c.params.content)).toEqual(["First", "Second"]);
+  });
+
+  it("a failed send gives the words back only when nothing new was typed", async () => {
+    const { host, renderUi } = await setup({
+      configure: (h) => {
+        reports(h, () => ({ plan_mode: false, model: null }));
+        h.reply("send_chat_message", () => {
+          throw "Agent session is not active";
+        });
+      },
+    });
+    renderUi(chat());
+    const box = await screen.findByRole("textbox", { name: "Message" });
+    const held = host.hold("get_chat_snapshot");
+    await userEvent.type(box, "Go ahead{Enter}");
+    await waitFor(() => expect(held).toHaveLength(1));
+    await userEvent.type(box, "Typed meanwhile");
+    host.release("get_chat_snapshot");
+    held[0].resolve({ ...chatSnapshot(), turn_settings: { plan_mode: false, model: null } });
+    await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1));
+    await waitFor(() => expect(screen.getByText("Agent session is not active")).toBeInTheDocument());
+    expect(box).toHaveValue("Typed meanwhile");
+  });
+});
+
 describe("an older host reports nothing", () => {
   it("behaves as before: the remembered settings are shown and sent", async () => {
     rememberSession(MACHINE.id, CHAT, { plan: true, model: { backend_id: "anthropic", model: "haiku", label: "Haiku 4.5 · Claude Code" } });

@@ -26,6 +26,8 @@ import { screenPhase, useHostData } from "../../shell/useHostData";
 import type { ActiveConnection } from "../../types";
 import { pickSession } from "../workspaces/model";
 import type { ChangesTarget } from "../workspaces/WorkspacesScreen";
+import { recallSession } from "../../chat/sessionSettings";
+import { rereadReport, resolveTurnSettings, sendParams } from "../../chat/turnSettings";
 import { CommentSheet } from "./CommentSheet";
 import { hunkRange, quoteHunk, splitPath, statusKey } from "./format";
 import { HunkView } from "./HunkView";
@@ -126,11 +128,16 @@ export function ChangesScreen({ machine, target, onBack, onPairAgain, onOpenChat
     const { id: messageId, repeat } = takeId(idState.current);
     try {
       const chatId = await chatSessionId();
+      // Keep the chat's plan mode and model: the host's report, else what this phone remembers
+      // (`chat/turnSettings.ts`). Nothing is tapped here.
+      const reported = await rereadReport(() => session.rpc.call("get_chat_snapshot", { chat_session_id: chatId, limit: 1 }));
+      const settings = resolveTurnSettings({ tapped: {}, reported: reported ?? null, remembered: recallSession(id, chatId) });
       try {
         await session.rpc.call("send_chat_message", {
           chat_session_id: chatId,
           content: quoteHunk(filePath, hunk, comment),
           message_id: messageId,
+          ...sendParams(settings),
         });
       } catch (e) {
         // A repeat of an attempt with no reply: the host already has the row, so the first attempt landed.
