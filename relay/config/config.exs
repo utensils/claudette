@@ -139,6 +139,10 @@ config :claudette_relay, :push, nil
 # Dev and test only; production never starts it.
 config :claudette_relay, :push_test_sender, false
 
+# How many devices of one account may hold a push registration (PROTOCOL.md
+# 13.1). Also bounds how many pushes one wake sends.
+config :claudette_relay, :push_max_registrations_per_account, 10
+
 # Configure the endpoint
 config :claudette_relay, ClaudetteRelayWeb.Endpoint,
   url: [host: "localhost"],

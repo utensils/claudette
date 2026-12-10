@@ -10,8 +10,11 @@ defmodule ClaudetteRelay.Push.LogRedaction do
 
     * any log entry whose message or crash reason contains a fragment of a
       configured credential (`Push.Config.secret_fragments/1`), and
-    * any crash or supervisor report that mentions Pigeon, Goth or JOSE,
-      since those may print a decoded key that no fragment matches.
+    * any crash or supervisor report that names a Pigeon or Goth module or
+      process, or one of the relay's own push modules, since those may print
+      a decoded key that no fragment matches. JOSE alone is not enough:
+      OIDC sign-in (oidcc) uses it too, and its crash reports must stay
+      visible.
 
   The entry is replaced by a fixed line, so the operator still sees that
   something failed.
@@ -19,7 +22,9 @@ defmodule ClaudetteRelay.Push.LogRedaction do
 
   @filter_id :claudette_relay_push_credentials
   @withheld "[log entry withheld: it may contain push credentials]"
-  @suspects ["Pigeon.", "Goth", "jose", "JOSE"]
+  # Module and process names as they print: `Pigeon.APNS.Token`,
+  # `{Goth, :init, 1}`, `ClaudetteRelay.Push.FCM`.
+  @suspects ~r/\b(?:Pigeon|Goth)\b|ClaudetteRelay\.Push\./
 
   @doc "Installs the filter for `fragments` (replacing earlier ones). No fragments: removes it."
   def install([]), do: uninstall()
@@ -62,7 +67,7 @@ defmodule ClaudetteRelay.Push.LogRedaction do
 
   defp suspect_report?(msg, meta, text) do
     report? = Map.has_key?(meta, :crash_reason) or match?({:report, %{label: _}}, msg)
-    report? and Enum.any?(@suspects, &String.contains?(text, &1))
+    report? and Regex.match?(@suspects, text)
   end
 
   defp render({:string, chardata}) do

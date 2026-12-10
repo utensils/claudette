@@ -22,21 +22,25 @@ defmodule ClaudetteRelay.Push.Sender do
   @callback push(notification :: struct, PushRegistration.t()) :: atom
 
   @doc """
-  Children for the configured sender when push is on at boot, plus the test
-  sender's table where the environment allows it (`:push_test_sender`).
+  The test sender's table, where the environment allows it
+  (`:push_test_sender`). Started beside the other push children, not under
+  `Push.Supervisor`, since it holds no credentials and talks to nothing.
+  """
+  def test_child_specs do
+    if Application.get_env(:claudette_relay, :push_test_sender, false),
+      do: [TestSender],
+      else: []
+  end
+
+  @doc """
+  The configured sender's children when push is on at boot. They run under
+  `ClaudetteRelay.Push.Supervisor`, so a failing provider cannot take the
+  relay down.
   """
   def child_specs do
-    test =
-      if Application.get_env(:claudette_relay, :push_test_sender, false),
-        do: [TestSender],
-        else: []
-
-    senders =
-      if Capabilities.enabled?(:push) and Config.sender() != TestSender,
-        do: Config.sender().child_specs(Config.get()),
-        else: []
-
-    test ++ senders
+    if Capabilities.enabled?(:push) and Config.sender() != TestSender,
+      do: Config.sender().child_specs(Config.get()),
+      else: []
   end
 
   @doc "Builds the wake for `reg` and sends it. `:ok` or `{:error, reason}`."

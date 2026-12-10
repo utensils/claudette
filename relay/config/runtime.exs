@@ -99,9 +99,18 @@ if config_env() != :test do
   # Push wake (PROTOCOL.md 13). Credentials come only from the environment,
   # as a file path (*_FILE) or base64 (*_BASE64), never from the repo. No
   # credentials: push is reported off. Error messages never include a value.
+  # An empty value counts as unset, so `RELAY_APNS_KEY_ID=` in an env file
+  # does not half-configure a platform.
+  env = fn name ->
+    case System.get_env(name) do
+      nil -> nil
+      value -> if String.trim(value) == "", do: nil, else: value
+    end
+  end
+
   read_secret = fn name ->
-    file = System.get_env(name <> "_FILE")
-    b64 = System.get_env(name <> "_BASE64")
+    file = env.(name <> "_FILE")
+    b64 = env.(name <> "_BASE64")
 
     cond do
       file && b64 ->
@@ -117,7 +126,7 @@ if config_env() != :test do
         end
 
       b64 ->
-        case Base.decode64(String.trim(b64)) do
+        case Base.decode64(String.trim(b64), ignore: :whitespace) do
           {:ok, contents} -> contents
           :error -> raise "#{name}_BASE64 is not valid base64"
         end
@@ -137,54 +146,65 @@ if config_env() != :test do
     end
   end
 
-  apns_key = read_secret.("RELAY_APNS_KEY")
-
-  apns_values = [
-    {"RELAY_APNS_KEY_FILE or RELAY_APNS_KEY_BASE64", apns_key},
-    {"RELAY_APNS_KEY_ID", System.get_env("RELAY_APNS_KEY_ID")},
-    {"RELAY_APNS_TEAM_ID", System.get_env("RELAY_APNS_TEAM_ID")},
-    {"RELAY_APNS_TOPIC", System.get_env("RELAY_APNS_TOPIC")}
-  ]
-
-  apns =
-    case require_all.("APNs", apns_values) do
-      :none ->
-        nil
-
-      :all ->
-        if :public_key.pem_decode(apns_key) == [],
-          do: raise("the APNs key is not a PEM private key (the .p8 file from Apple)")
-
-        %{
-          key: apns_key,
-          key_identifier: System.get_env("RELAY_APNS_KEY_ID"),
-          team_id: System.get_env("RELAY_APNS_TEAM_ID"),
-          topic: System.get_env("RELAY_APNS_TOPIC")
-        }
-    end
-
-  fcm =
-    case read_secret.("RELAY_FCM_SERVICE_ACCOUNT") do
-      nil ->
-        nil
-
-      json ->
-        service_account =
-          case Jason.decode(json) do
-            {:ok, %{"private_key" => _, "client_email" => _} = sa} -> sa
-            _ -> raise "the FCM service account is not a service account JSON key"
-          end
-
-        project_id =
-          System.get_env("RELAY_FCM_PROJECT_ID") || service_account["project_id"] ||
-            raise "set RELAY_FCM_PROJECT_ID (the service account names no project)"
-
-        %{service_account: service_account, project_id: project_id}
-    end
+  push_adapter = env.("RELAY_PUSH_ADAPTER") || "pigeon"
 
   push =
-    case System.get_env("RELAY_PUSH_ADAPTER", "pigeon") do
+    case push_adapter do
       "pigeon" ->
+        apns_key = read_secret.("RELAY_APNS_KEY")
+
+        apns_values = [
+          {"RELAY_APNS_KEY_FILE or RELAY_APNS_KEY_BASE64", apns_key},
+          {"RELAY_APNS_KEY_ID", env.("RELAY_APNS_KEY_ID")},
+          {"RELAY_APNS_TEAM_ID", env.("RELAY_APNS_TEAM_ID")},
+          {"RELAY_APNS_TOPIC", env.("RELAY_APNS_TOPIC")}
+        ]
+
+        apns =
+          case require_all.("APNs", apns_values) do
+            :none ->
+              nil
+
+            :all ->
+              # Exactly one P-256 key block that signs ES256, re-encoded:
+              # Pigeon only ever sees a key that works (Push.ApnsKey).
+              %{
+                key: ClaudetteRelay.Push.ApnsKey.validate!(apns_key),
+                key_identifier: env.("RELAY_APNS_KEY_ID"),
+                team_id: env.("RELAY_APNS_TEAM_ID"),
+                topic: env.("RELAY_APNS_TOPIC")
+              }
+          end
+
+        fcm =
+          case read_secret.("RELAY_FCM_SERVICE_ACCOUNT") do
+            nil ->
+              if env.("RELAY_FCM_PROJECT_ID"),
+                do:
+                  raise(
+                    "FCM is partly configured; also set RELAY_FCM_SERVICE_ACCOUNT_FILE or RELAY_FCM_SERVICE_ACCOUNT_BASE64"
+                  )
+
+              nil
+
+            json ->
+              service_account =
+                case Jason.decode(json) do
+                  {:ok, %{"private_key" => key, "client_email" => email} = sa}
+                  when is_binary(key) and is_binary(email) ->
+                    sa
+
+                  _ ->
+                    raise "the FCM service account is not a service account JSON key"
+                end
+
+              project_id =
+                env.("RELAY_FCM_PROJECT_ID") || service_account["project_id"] ||
+                  raise "set RELAY_FCM_PROJECT_ID (the service account names no project)"
+
+              %{service_account: service_account, project_id: project_id}
+          end
+
         if apns || fcm, do: %{adapter: :pigeon, apns: apns, fcm: fcm}
 
       "test" ->
@@ -192,11 +212,8 @@ if config_env() != :test do
           do: raise("RELAY_PUSH_ADAPTER=test is for development and CI only")
 
         # Sends nothing; records each wake in memory (ClaudetteRelay.Push.TestSender).
-        %{
-          adapter: :test,
-          apns: %{topic: System.get_env("RELAY_APNS_TOPIC", "dev.claudette.mobile")},
-          fcm: %{project_id: "test"}
-        }
+        # No credentials are read.
+        %{adapter: :test, apns: %{topic: "dev.claudette.mobile"}, fcm: %{project_id: "test"}}
 
       other ->
         raise "RELAY_PUSH_ADAPTER must be pigeon or test, got: #{inspect(other)}"

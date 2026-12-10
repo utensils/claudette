@@ -134,6 +134,26 @@ defmodule ClaudetteRelay.PushLogSecrecyTest do
     assert log =~ LogRedaction.withheld()
   end
 
+  test "a Goth crash report is withheld; an OIDC one that only mentions JOSE stays visible" do
+    log =
+      capture_log([level: :debug], fn ->
+        Logger.error("GenServer terminating: too many failed attempts to refresh",
+          crash_reason: {%RuntimeError{message: "refresh"}, [{Goth, :handle_info, 2, []}]}
+        )
+
+        Logger.error("oidcc_provider_configuration_worker terminating",
+          crash_reason: {{:badmatch, {:error, :invalid}}, [{:jose_jwk, :from_map, 1, []}]}
+        )
+
+        Logger.flush()
+      end)
+
+    assert log =~ LogRedaction.withheld()
+    refute log =~ "too many failed attempts"
+    # OIDC sign-in uses JOSE too; its failures must stay visible.
+    assert log =~ "oidcc_provider_configuration_worker terminating"
+  end
+
   test "a real Pigeon APNs dispatcher that cannot connect, and then restarts, logs no key", ctx do
     port = closed_port()
 

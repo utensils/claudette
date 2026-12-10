@@ -26,6 +26,10 @@ defmodule ClaudetteRelay.Push do
 
   @tasks ClaudetteRelay.Push.Tasks
 
+  # Advisory lock classes (pg_advisory_xact_lock's first key) for store/2.
+  @lock_token 1_132_001
+  @lock_account 1_132_002
+
   # APNs device tokens are hex; FCM registration tokens use base64url
   # characters and ':'. Either way: printable, no spaces, bounded.
   @token_format ~r/\A[A-Za-z0-9_\-:.]{16,4096}\z/
@@ -43,9 +47,15 @@ defmodule ClaudetteRelay.Push do
     :ok
   end
 
-  @doc "Children for the application supervisor: the delivery tasks and the senders."
+  @doc """
+  Children for the application supervisor: the delivery tasks, the test
+  sender's table where allowed, and `Push.Supervisor` holding the senders
+  (isolated: it never takes the relay down).
+  """
   def child_specs do
-    [{Task.Supervisor, name: @tasks}] ++ Sender.child_specs()
+    [{Task.Supervisor, name: @tasks}] ++
+      Sender.test_child_specs() ++
+      [{ClaudetteRelay.Push.Supervisor, Sender.child_specs()}]
   end
 
   @doc """
@@ -91,27 +101,31 @@ defmodule ClaudetteRelay.Push do
   # the account row FOR UPDATE, so either it commits first and the device is
   # no longer active here, or this commits first and the revoke's
   # `Devices.revoked/2` deletes the row. No registration outlives its device.
+  #
+  # Registrations of one token, and of one account, are serialised by
+  # transaction-scoped advisory locks, so the take-over and the cap below are
+  # decided on what is committed and two registrations of one token cannot
+  # both insert (the unique index on token_hash).
   defp store(ctx, reg) do
     hash = token_hash(reg.platform, reg.token)
     now = DateTime.utc_now()
     account_id = ctx.account_id
 
     Repo.transaction(fn ->
-      Tokens.lock_account_shared(ctx.account_id)
+      Tokens.lock_account_shared(account_id)
 
       unless match?(%{account_id: ^account_id}, Devices.active_device(ctx.device_id)),
         do: Repo.rollback(:device_revoked)
 
-      # One registration per platform token: a phone that enrolled again
-      # under a new key takes its token over from the old device.
-      Repo.delete_all(
-        from r in PushRegistration, where: r.token_hash == ^hash and r.device_id != ^ctx.device_id
-      )
+      advisory_lock(@lock_token, hash)
+      advisory_lock(@lock_account, account_id)
+      take_over(hash, ctx)
+      within_cap(ctx)
 
       Repo.insert!(
         %PushRegistration{
           device_id: ctx.device_id,
-          account_id: ctx.account_id,
+          account_id: account_id,
           platform: reg.platform,
           token: reg.token,
           token_hash: hash,
@@ -127,6 +141,60 @@ defmodule ClaudetteRelay.Push do
       {:ok, _} -> {:ok, %{}}
       {:error, code} -> {:error, code}
     end
+  rescue
+    # Not expected under the token lock; a clean answer rather than a crash.
+    Ecto.ConstraintError -> {:error, {:rate_limited, 1}}
+  end
+
+  # One registration per platform token. A phone that enrolled again under a
+  # new key takes its token over from its old device in the same account. A
+  # token held by an active device of another account stays there: only the
+  # phone knows its token, so a second account presenting it is refused
+  # rather than allowed to take that phone's wakes. Once the old holder is no
+  # longer active (revoked, or its account recovered), the token is free.
+  defp take_over(hash, ctx) do
+    holders =
+      Repo.all(
+        from r in PushRegistration,
+          where: r.token_hash == ^hash and r.device_id != ^ctx.device_id,
+          select: {r.device_id, r.account_id}
+      )
+
+    for {device_id, account_id} <- holders, account_id != ctx.account_id do
+      if match?(%{account_id: ^account_id}, Devices.active_device(device_id)),
+        do: Repo.rollback(:unauthorized)
+    end
+
+    Repo.delete_all(
+      from r in PushRegistration, where: r.token_hash == ^hash and r.device_id != ^ctx.device_id
+    )
+  end
+
+  # At most `max_registrations_per_account` devices of an account hold a
+  # token (PROTOCOL.md 13.1), which also bounds what one wake can send.
+  defp within_cap(ctx) do
+    others =
+      Repo.aggregate(
+        from(r in PushRegistration,
+          where: r.account_id == ^ctx.account_id and r.device_id != ^ctx.device_id
+        ),
+        :count
+      )
+
+    if others >= max_registrations_per_account(),
+      do: Repo.rollback(:too_many_push_registrations)
+  end
+
+  @doc "How many devices of one account may hold a push registration."
+  def max_registrations_per_account do
+    Application.get_env(:claudette_relay, :push_max_registrations_per_account) || 10
+  end
+
+  defp advisory_lock(class, key) do
+    Repo.query!("SELECT pg_advisory_xact_lock($1::int, $2::int)", [
+      class,
+      :erlang.phash2(key, 2_147_483_647)
+    ])
   end
 
   @doc """
@@ -185,6 +253,12 @@ defmodule ClaudetteRelay.Push do
         )
 
         {:error, :unregistered}
+
+      {:error, reason} = error when reason in [:auth, :unavailable, :not_started] ->
+        # The relay's own side failed (credentials, the senders stopped):
+        # the operator should look.
+        Logger.warning("push wake not delivered (#{reg.platform}): #{inspect(reason)}")
+        error
 
       {:error, reason} = error ->
         # The reason is an atom from the platform's answer: no token, no

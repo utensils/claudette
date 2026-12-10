@@ -189,6 +189,56 @@ defmodule ClaudetteRelayWeb.PushTest do
       assert Push.registration(tablet.ed_pub).token == @apns_token
     end
 
+    test "a token held by an active device of another account is not taken over", ctx do
+      kim = Fixtures.account_with_root(TestDevice.new("Kim's Mac"), "Kim")
+      kim_phone = TestDevice.new("Kim's iPhone", 2)
+      Fixtures.enrol(kim.account_id, kim.root, kim_phone)
+      register_offline(kim, kim_phone, apns())
+
+      # Only that phone knows its token; another account presenting it does
+      # not get the phone's wakes.
+      assert Push.register(ctx_of(ctx, ctx.phone), apns()) == {:error, :unauthorized}
+      phone_ch = join_device(ctx.phone, ctx.phone_tokens)
+      assert error!(phone_ch, "push_register", apns()) == "unauthorized"
+      assert Push.registration(kim_phone.ed_pub).token == @apns_token
+      assert Push.registration(ctx.phone.ed_pub) == nil
+
+      # Once the holder is no longer active, the token is free.
+      Repo.update_all(
+        from(d in ClaudetteRelay.Schemas.Device, where: d.device_id == ^kim_phone.ed_pub),
+        set: [revoked_at: DateTime.utc_now()]
+      )
+
+      assert ok!(phone_ch, "push_register", apns()) == %{}
+      assert Push.registration(kim_phone.ed_pub) == nil
+      assert Push.registration(ctx.phone.ed_pub).token == @apns_token
+    end
+
+    test "an account has a bounded number of devices with wake-ups", ctx do
+      put_env(:push_max_registrations_per_account, 2)
+      tablet = TestDevice.new("iPad", 2)
+      watch = TestDevice.new("Second iPhone", 2)
+      Fixtures.enrol(ctx.account_id, ctx.root, tablet)
+      Fixtures.enrol(ctx.account_id, ctx.root, watch)
+
+      register_offline(ctx, ctx.phone, apns())
+      register_offline(ctx, tablet, fcm())
+
+      assert Push.register(ctx_of(ctx, watch), apns(String.duplicate("cd", 32))) ==
+               {:error, :too_many_push_registrations}
+
+      # Replacing a device's own token is not a new device.
+      register_offline(ctx, tablet, fcm(@fcm_token <> "x"))
+      # Removing one frees its place.
+      register_offline(ctx, ctx.phone, %{"platform" => nil})
+      register_offline(ctx, watch, apns(String.duplicate("cd", 32)))
+      assert Push.max_registrations_per_account() == 2
+    end
+
+    test "the default cap is 10 devices per account" do
+      assert Push.max_registrations_per_account() == 10
+    end
+
     test "is rate limited per device", ctx do
       put_keyword(:rate_limits, push_register_device: {2, 3_600})
       phone_ch = join_device(ctx.phone, ctx.phone_tokens)
@@ -408,7 +458,9 @@ defmodule ClaudetteRelayWeb.PushTest do
   end
 
   describe "push_wake: limits" do
-    test "a device is woken at most once per 60 s", ctx do
+    test "a device is woken at most once per window", ctx do
+      # A window longer than the test, so a window boundary cannot split it.
+      put_keyword(:rate_limits, push_wake_device: {1, 3_600})
       register_offline(ctx, ctx.phone, apns())
       wake(ctx)
       wake(ctx)
@@ -424,6 +476,7 @@ defmodule ClaudetteRelayWeb.PushTest do
     end
 
     test "the per-device limit does not hold back the account's other devices", ctx do
+      put_keyword(:rate_limits, push_wake_device: {1, 3_600})
       tablet = TestDevice.new("iPad", 2)
       Fixtures.enrol(ctx.account_id, ctx.root, tablet)
       register_offline(ctx, ctx.phone, apns())
