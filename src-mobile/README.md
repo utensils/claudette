@@ -49,6 +49,7 @@ The desktop fallback boots the same webview in a 390×844 window so you can iter
 | `src/state.rs` | `ConnectionManager` holding active `Transport` instances per paired server. |
 | `src/storage.rs` | Persistence for paired-server records (`SavedConnection`) in the app data dir. |
 | `src/relay.rs`, `src/relay_commands.rs` | Relay guest (#1122): enrolment, sign-in, the account's machines and relayed sessions, all through `claudette::relay`. Injects the iOS Keychain (Protected Data store) as the secret store; Android reports the relay as unavailable. Keeps pins and the relay address in `relay/relay.sqlite` in the app data dir; the `relay/` directory is excluded from backups. |
+| `src/relay_push.rs` | Relay push wake-ups (#1132): registering the platform push token on the user's request, unregistering before the relay is turned off or removed, and on a wake reconnecting and reopening the machine used last. The native APNs/FCM side that obtains the token and receives the wake is not built yet. |
 | `src/commands.rs` | Tauri-invokable commands — `version`, `pair_with_connection_string`, `list_saved_connections`, `connect_saved`, `send_rpc`, `forget_connection`, plus the per-connection event forwarder. |
 | `tauri.conf.json` | Tauri config — bundle identifier `dev.claudette.mobile`, iOS minimum version 16.0. Frontend dist is `../src/ui-mobile/dist`, dev server on port 14254. |
 | `capabilities/default.json` | Core webview permission manifest — grants `core:default`. |

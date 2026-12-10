@@ -149,7 +149,7 @@ No authentication. The response is `200`, `Content-Type: application/json`, `Cac
 | `features` | object of booleans | See 3.2. A missing key means `false`. Unknown keys are ignored. |
 | `limits` | object of integers | Limits in bytes or seconds. Pipe byte limits are metered with a per-frame overhead (9.2). The defaults are shown above. A missing key means the default in [section 15](#15-limits-timeouts-and-rate-limits). `pipe_frame_max_bytes` is **fixed** at 65535, the Noise message maximum, and is listed for information only. The others are operator-configurable. |
 
-When a feature that has its own settings is on, the document gains an object of the same name next to `features`. For example, `"oidc": {"display_name": "Acme SSO"}` (5.3) and `"iroh": {"relay_url": "https://iroh.example.com"}` (14.1). Clients ignore unknown top-level keys.
+When a feature that has its own settings is on, the document gains an object of the same name next to `features`. For example, `"oidc": {"display_name": "Acme SSO"}` (5.3), `"push": {"platforms": ["apns", "fcm"]}` (13.1) and `"iroh": {"relay_url": "https://iroh.example.com"}` (14.1). Clients ignore unknown top-level keys.
 
 ### 3.2 Feature flags and degradation
 
@@ -158,12 +158,12 @@ When a feature that has its own settings is on, the document gains an object of 
 | `pipe` | Cannot open remote sessions through this relay. It still shows sign-in, own-device presence and enrolment. |
 | `direct_wss` | Does not attempt the direct upgrade (section 11) and stays on the pipe. Advisory: the relay never sees candidates, so this is the operator's recommendation, for example for networks where direct paths are never reachable. |
 | `iroh` | Never offers or accepts iroh candidates (section 14). |
-| `push` | Hides push registration. Offline devices are shown as offline. |
+| `push` | Hides push registration and asks for no wakes. Offline devices are shown as offline. |
 | `teams` | Hides teams, team presence and invites. Only own devices are visible. |
 | `oidc` | Hides the "Sign in with SSO" option. |
 | `invite_codes` | Hides the invite-code field. If both `oidc` and `invite_codes` are `false`, new accounts cannot be created; existing devices keep working, and new devices can still join by enrolment ticket. |
 
-An HTTP endpoint or Channels event that belongs to a feature switched off here returns `404 feature_disabled` (HTTP), or the error `feature_disabled` (Channels). `oidc` is reported `true` only when it is switched on **and** configured.
+An HTTP endpoint or Channels event that belongs to a feature switched off here returns `404 feature_disabled` (HTTP), or the error `feature_disabled` (Channels). `oidc` and `push` are reported `true` only when they are switched on **and** configured: `push` needs APNs or FCM credentials from the operator (13.1).
 
 ### 3.3 Version selection and compatibility window
 
@@ -771,6 +771,7 @@ Joining any other topic fails with `{"status": "error", "response": {"code": "un
 | `device_log_get` | `{"account_id", "since_seq"?}` | `{"account_id", "entries", "head"}` | 6.6 |
 | `presence_update` | `{"connectable"}` | `{}` | 7.5 |
 | `push_register` **(phase 4)** | 13.1 | `{}` | 13 |
+| `push_wake` **(phase 4)** | `{}` | `{}` | 13 |
 | `iroh_register` **(phase 4)** | 14.2 | `{}` | 14 |
 | `team_*` **(phase 2)** | 12 | 12 | 12 |
 
@@ -1409,6 +1410,8 @@ The inviter pins the new member on `team_member_joined` from the member's verifi
 
 ## 13. Push wake (phase 4)
 
+A content-free push that brings a sleeping phone back online when an agent on one of its account's machines needs the user. It carries nothing: the phone learns what is waiting by connecting and opening its session, as at any other time.
+
 ### 13.1 Registration
 
 ```json
@@ -1416,17 +1419,45 @@ The inviter pins the new member on `team_member_joined` from the member's verifi
  {"platform": "apns", "token": "<platform push token>", "environment": "production"}]
 ```
 
-`platform` is `apns` or `fcm`. `environment` is `production` or `sandbox`, and applies to APNs only. Sending `{"platform": null}` removes the registration. The operator supplies APNs and FCM credentials in relay configuration. CI uses a test adapter, and real delivery is unverified (#1111 phase 4).
+- `platform` is `apns` or `fcm`. `environment` is `production` (the default) or `sandbox`, and applies to APNs only. `token` is 16 to 4096 characters of `A-Z a-z 0-9 _ - : .`. Anything else is `invalid_request`.
+- A device registers **only itself**: the relay takes the device from the socket, never from the payload. Only an enrolled, active device has a socket (7.2), so only such a device can register. The relay stores at most one registration per device, and a new one replaces it. Sending `{"platform": null}` removes it.
+- Under the account's share lock, as for token issuance (5.1), the relay re-checks that the device is active. A device revoked meanwhile gets `device_revoked`. One token belongs to one device: registering a token another device holds moves it (a phone that enrolled again under a new key).
+- **Revocation and recovery delete the device's registration** (6.5, 5.2). The sweeper also drops any registration of a device that is no longer active.
+- A platform the operator did not configure is `feature_disabled`. The discovery document lists the configured ones in `"push": {"platforms": [...]}` (3.1).
+- The operator supplies APNs and FCM credentials in relay configuration. Without any, `push` is reported `false`. CI and the end-to-end harness use a test adapter that sends nothing. Real delivery to APNs and FCM is unverified (#1132).
+- Clients register only after the user turned wake-ups on. Asking the platform for notification permission happens then, never at launch. Turning the relay off or removing it from the device removes the registration first.
 
-### 13.2 Wake
+### 13.2 Host wake
 
-If a `connect_request` targets a device that is offline but has a push registration, and the guest may reach it, the relay:
+When an agent needs the user (a question, a plan to approve, a tool to approve), a host pushes:
 
-1. Holds the request for up to **30 s** instead of failing with `device_offline`, and replies `{"request_id", "waking": true}`.
-2. Sends a **content-free** push: an APNs background notification with `{"aps": {"content-available": 1}}`, or an FCM data message with `{"t": "wake"}`. The push carries no device, account, session or guest identifiers.
-3. Delivers the held `connect_offer` when the device connects and joins `device:<id>`. If it does not connect in time, the relay sends `connect_cancelled` with `"reason": "timeout"`.
+```json
+["4", "42", "device:A6EH...", "push_wake", {}]
+```
 
-Wakes are limited to 1 per target device per 60 s.
+The payload is empty, and the reply is `{}` whatever was woken. The relay then wakes each device that is:
+
+- in the **sender's own account**, and active in its current log epoch;
+- not the sender;
+- registered (13.1);
+- offline, with no joined `device:` topic. A device that is online needs no wake.
+
+**Only the sender's own account.** The relay never wakes another account's device: not a teammate's, not a device shared with a team both are in (12), and not the device of someone the host granted access to. A host has no way to name a target. A wake therefore tells nobody outside the account that a workspace exists, that a grant covers it, or that anything happened in it (17.1).
+
+Each woken device gets one **content-free** push:
+
+- **APNs:** a background notification with exactly `{"aps": {"content-available": 1}}`, sent with `apns-push-type: background`, `apns-priority: 5`, `apns-collapse-id: wake`, the operator's topic and a 300 s expiry.
+- **FCM:** a data message with exactly `"data": {"t": "wake"}`, Android priority `high`, TTL `300s` and collapse key `wake`.
+
+The push carries no device, account, session, workspace, host or guest identifier, and no hint of which machine asked.
+
+**Limits (15).** A device is woken at most once per 60 s; a target over its limit is skipped silently. An account may send 30 `push_wake` per hour, and gets `rate_limited` past that. A host client asks at most once per 60 s on its own side. A token the platform reports dead (APNs `Unregistered`, `BadDeviceToken` or `DeviceTokenNotForTopic`; FCM `UNREGISTERED`) is deleted. Other delivery failures keep the token and are logged without it.
+
+**On a wake,** the phone connects its control socket, so it is online and gets no more wakes. If the machine it used last is online, it reopens a session to it, then fetches as on any connect.
+
+### 13.3 Connect wake (not built)
+
+An earlier draft of this section had the relay hold a `connect_request` for up to 30 s and wake an offline **target**, replying `{"request_id", "waking": true}`. No v1 relay does this: phones are the devices that sleep, and phones never host. A `connect_request` to an offline device fails with `device_offline`, as in 8.2. A relay that adds it later must advertise it with a new feature flag.
 
 ## 14. iroh (phase 4, optional)
 
@@ -1530,7 +1561,8 @@ All values are defaults, and the operator may change those marked as `limits` in
 | `POST /api/v1/tokens/nonce` | 30 per hour per IP; at most 4 outstanding nonces per (account, device), oldest evicted |
 | `POST /api/v1/tokens/device` | 30 per hour per IP; 10 per hour per device, counting only calls whose signature verifies |
 | `device_log_get` | 60 per minute per device |
-| Push wakes | 1 per 60 s per target device |
+| `push_register` | 30 per hour per device |
+| `push_wake` | 30 per hour per account (`rate_limited`); each target device is woken at most once per 60 s (skipped silently) |
 | `team_create` | 10 per hour per account |
 | `team_invite_create` | 30 per hour per account |
 | `team_invite_redeem` | 30 per hour per device |
@@ -1606,6 +1638,7 @@ HTTP errors use the status code shown and this body:
 - **Devices:** public keys, names, kinds, enrolment and revocation history (the log is public to anyone allowed to read it), app versions and online times.
 - **Connections:** who tried to connect to which device and when, accept and deny decisions with reasons, and per-pipe byte counts, timing and frame sizes. That is traffic analysis, not content.
 - **Teams (phase 2):** names, owners, membership, shared devices, and invites (who invited whom, and whether it was used or declined).
+- **Push (phase 4):** each registered device's platform push token and platform, and when a host asked to wake its account's devices. Not why: the wake request is empty, and the push it sends carries only a wake marker (13.2). Apple or Google see a push to a token of the operator's app, with no content.
 - **Never:** RPC content, chat, diffs, terminal output, LAN addresses or certificate fingerprints of hosts (they travel inside Noise), private keys, or role grants.
 
 ### 17.2 What a malicious relay can and cannot do
@@ -1656,6 +1689,7 @@ Versions were checked against crates.io, hex.pm and the projects' current docs o
 | Relay framework | Phoenix | 1.8.17 | Channels with `Phoenix.Socket.V2.JSONSerializer` (`vsn=2.0.0`). Socket `auth_token: true` (token in `Sec-WebSocket-Protocol`, read from `connect_info[:auth_token]`). Websocket `max_frame_size` and `error_handler` options. `Phoenix.Presence`. `Phoenix.Token` is **not** used for account tokens (5.1). |
 | Relay crypto | Erlang/OTP `:crypto` | OTP in mise (B3) | `:crypto.verify(:eddsa, :none, msg, sig, [pub, :ed25519])` and `:crypto.hash(:sha256, ...)`. The relay verifies but never signs device structures. |
 | OIDC (relay) | `oidcc` (OpenID-certified, Erlang Ecosystem Foundation) | 3.9.2 (`~> 3.9`) | Discovery, JWKS, PKCE `S256` and nonce. The relay also checks `iss` and `iat` itself. The checks required are listed in 5.3. |
+| Push (relay, phase 4) | `pigeon` | 2.1.0 (`~> 2.1`, checked on hex.pm 2026-12-10) | `Pigeon.APNS` with token (JWT, `.p8`) auth, one dispatcher per APNs environment; `Pigeon.FCM` (HTTP v1) with a `Goth` 1.4 worker for the service account. Wakes are built as `Pigeon.APNS.Notification` and `Pigeon.FCM.Notification` structs and encoded by Pigeon. |
 | iroh (phase 4) | `iroh`, `iroh-relay` | 1.6.0 | `Builder::secret_key`, `SecretKey::from_bytes`. HTTP access callout as in 14.2. The header encoding is unconfirmed. |
 | Rust Channels client | small owned client, or a vetted crate (B10) | n/a | It must speak exactly the frames in 7.1. |
 
@@ -1830,3 +1864,4 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | Attribution of prompts, steers, answers and approvals, and workspace presence (`presence.update`, `presence.leave`, `workspace-presence`) | 11.6 | #1127 |
 | Link version 2 (`v`, `a`, `t` in the fragment): the link's fingerprint is bound to the inviter account before the redeem and persisted; a failed or unresolved link redeem quarantines the teams that appeared; pins record `verified_by`; the client checks invite expiry itself; §19 gains the link; the limit of the `head` shortcut is stated (D71) | 12.2, 12.3, 19 | review of #1227 |
 | Version 2 is the only link format, a link without `v=2`, `a` or `t` is malformed; a bound fingerprint is never replaced; on a failed redeem only `t` and the teams that appeared are quarantined, and only `a`, when its log contradicts `fp`, is refused: nothing the relay alone named is (D72) | 12.3, 19 | review of #1227 |
+| Push wake: `push_register` rules (own device only, re-checked active under the account share lock, one device per token, deleted on revoke and recovery, platforms in discovery); host wake `push_wake` to the sender's own account only, never another account, team or grantee, and no target can be named; exact APNs and FCM payloads and headers; limits per device and per account; dead tokens dropped; the held-connect wake of the earlier draft is not built (13.3) | 3.1, 3.2, 7.4, 13, 15, 17.1, 18 | #1132. PROTOCOL did not say whom a host may wake, so wakes are limited to the own account |

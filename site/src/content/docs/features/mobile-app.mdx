@@ -68,6 +68,17 @@ The session is end-to-end encrypted between the phone and that machine with thei
 
 **Turn off the relay on this phone** on the machines list ends any relayed session and stops the phone from contacting the relay. The phone stays in your account: **Turn the relay on** resumes without adding it again. To remove the phone from the account, revoke it from another device in the account.
 
+### Wake-ups when an agent needs you
+
+When a relay offers push, a machine in your account can wake your phone when one of its agents asks a question, wants a plan approved or needs a tool approved. The phone then reconnects to the relay and reopens the machine you used last, so the question is waiting when you look.
+
+- **Nothing is in the push.** It carries only a marker that says "wake up": no workspace, chat, machine, question or name. Apple or Google, who deliver it, learn only that the relay's app got a push. The phone finds out what is waiting by connecting, as at any other time.
+- **Only your own phones.** A machine can wake only the devices of its own relay account. Teammates and people you gave access to are never woken by it, so a wake never tells them that a workspace exists or that something happened in it.
+- **At most once a minute** per phone, and not while the phone is already connected.
+- **Off until you turn it on.** The app asks for notification permission only when you turn wake-ups on, never at launch. Turning the relay off on the phone, removing it, or revoking the phone from another device stops the wake-ups.
+
+**Not available yet.** The app's iOS and Android side that asks for permission and receives the wake is not built, so there is no switch for it in the app yet. The relay and the machines already support it. Real delivery through Apple's and Google's push services has not been tested.
+
 ### When the relay needs attention
 
 If the phone's relay key is gone (for example after moving to a new iPhone or restoring a backup: the key never leaves the phone it was made on, and the relay data is not backed up), or the phone was revoked from your account, the relay screen says so and offers **Remove relay from this phone**. That clears the phone's relay data and makes a new key, so you can add the phone again as above. Scanning another account's code while the phone is already in an account offers the same, as **Remove relay from this phone and add it again**.
@@ -94,7 +105,7 @@ These are tracked but intentionally out of scope for the first release:
 - **No diff viewer / terminal / file editor / voice.** These desktop features stay on the desktop; the mobile app focuses on chat.
 - **No factory views.** [Factories](/claudette/features/factories/) have no board or controls on the phone. You can still chat in a factory worker's or the lead's session.
 - **No file-mention attachments.** Sending images, screenshots, or files alongside a prompt isn't wired yet.
-- **No push notifications.** Agent-finished and `AskUserQuestion` events come in over the active WSS connection only; close the app and you'll miss prompts until you reopen.
+- **No push notifications.** Agent-finished and `AskUserQuestion` events come in over the active WSS connection only; close the app and you'll miss prompts until you reopen. Relay wake-ups (see [Wake-ups when an agent needs you](#wake-ups-when-an-agent-needs-you)) are supported by the relay and the machines, but the app's native side is not built yet.
 - **No App Store / TestFlight distribution yet.** First release ships via local Xcode install to your own paired iPhone.
 
 ## Privacy implications
