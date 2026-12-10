@@ -290,9 +290,22 @@ defmodule ClaudetteRelay.Devices do
 
     # Its mailbox deliveries and the items it sent go, and any item left
     # with no delivery (21.10). Recovery passes every device of the account.
-    ClaudetteRelay.Mailbox.delete_for_devices(device_ids)
+    mailbox_clean_up(device_ids)
 
     :ok
+  end
+
+  # The revoke has committed: a clean-up failure is logged, not raised, and
+  # the sweeper deletes what is left (21.10).
+  defp mailbox_clean_up(device_ids) do
+    ClaudetteRelay.Mailbox.delete_for_devices(device_ids)
+  rescue
+    e ->
+      require Logger
+
+      Logger.warning(
+        "mailbox clean-up after a revocation failed: #{Exception.format_banner(:error, e)}"
+      )
   end
 
   @doc "Sends `device_log_updated` on `user:<account>` and to recent peers (6.6)."

@@ -562,4 +562,27 @@ defmodule ClaudetteRelay.ConcurrencyTest do
     assert oks(results) == cap
     assert Enum.count(results, &match?({:error, {:mailbox_full, _}}, &1)) == 10
   end
+
+  test "posts racing a recipient's revocation leave no delivery to it" do
+    {s, r, r2, ctx} = mailbox_pair()
+    r2_ed = r2.ed_pub
+
+    results =
+      race(fn
+        1 ->
+          {:ok, result} = Devices.append(r.account_id, revoke_entry(r.account_id, r.root, r2))
+          Devices.after_append(r.account_id, result)
+          :revoked
+
+        _ ->
+          item = ClaudetteRelay.TestMailbox.item(s.root, s.account_id, [r2_ed])
+          mailbox_post(ctx, item)
+      end)
+
+    assert :revoked in results
+
+    refute Repo.exists?(
+             from d in ClaudetteRelay.Schemas.MailboxDelivery, where: d.device_id == ^r2_ed
+           )
+  end
 end

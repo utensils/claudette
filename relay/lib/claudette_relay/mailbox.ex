@@ -14,13 +14,19 @@ defmodule ClaudetteRelay.Mailbox do
   never changes an answer (21.10: an expired item is `not_found` everywhere,
   and its id is free again).
 
-  Locks. A post takes the sender account row `FOR SHARE`
-  (`Tokens.lock_account_shared/1`), like token issuance, so it serialises
-  with a revoke append or a recovery of that account; then transaction-scoped
-  advisory locks on the sender account and on each recipient device, in
-  ascending order, so the caps are exact and two posts never cross. Ack and
-  withdraw lock the item row, so an item loses its last delivery and is
-  deleted in one step.
+  Locks. A post writes its body first, then in one transaction takes the
+  sender account row `FOR SHARE` (`Tokens.lock_account_shared/1`), like token
+  issuance, and the recipients' account rows `FOR SHARE` in ascending order,
+  so it serialises with a revoke append or a recovery of any of them; then
+  transaction-scoped advisory locks on the sender account and on each
+  recipient device, in ascending order, so the caps are exact and two posts
+  never cross. It re-checks the addressing rule under those locks: a revoke
+  either committed first and the post is refused, or commits after and its
+  clean-up deletes the new delivery.
+
+  Item rows are always locked before delivery rows. Ack and withdraw lock the
+  item and then delete deliveries; revocation and the sweeper run each delete
+  as its own statement, so none holds a delivery while waiting for an item.
   """
 
   import Ecto.Query
@@ -38,6 +44,9 @@ defmodule ClaudetteRelay.Mailbox do
   @lock_device 1_280_002
 
   @desktop 1
+
+  # Bodies with no item row are deleted once they are this old.
+  @orphan_body_age_s 3_600
 
   # created_at is a bigint; a larger cursor is malformed, not a query error.
   @max_int8 9_223_372_036_854_775_807
@@ -76,6 +85,7 @@ defmodule ClaudetteRelay.Mailbox do
              :invalid_request
            ),
          :ok <- check(active_in?(ctx.device_id, ctx.account_id), :device_revoked),
+         :new <- stored(up),
          :ok <- check(abs(p.created_at - received_ms) <= skew_ms, :clock_skew),
          :ok <-
            check(
@@ -91,6 +101,25 @@ defmodule ClaudetteRelay.Mailbox do
       store(ctx, up)
     end
   end
+
+  # 21.6: the stored-header check runs before the time and addressing checks,
+  # so a client can retry a post whose answer it lost. An identical header of
+  # an item still stored gets the same answer; any other reuse of a stored
+  # id is invalid_request; an expired, unswept item no longer counts.
+  defp stored(up) do
+    item_id = Encoding.bin_to_uuid(up.parsed.item_id)
+    now = now_ms()
+
+    case Repo.one(from i in MailboxItem, where: i.id == ^item_id and i.expires_at > ^now) do
+      nil -> :new
+      item -> repeat(item, Keys.sha256(up.header))
+    end
+  end
+
+  defp repeat(%MailboxItem{header_hash: hash} = item, hash),
+    do: {:ok, %{item_id: item.id, expires_at: item.expires_at, recipients: item.recipients}}
+
+  defp repeat(_item, _hash), do: {:error, :invalid_request}
 
   # 21.8, per recipient: active in its account's current epoch, a desktop,
   # and in an account the sender may address. Every failing device is listed.
@@ -141,7 +170,17 @@ defmodule ClaudetteRelay.Mailbox do
       )
   end
 
-  defp store(ctx, up), do: store(ctx, up, Encoding.new_id())
+  # The body is written before the transaction, so no lock is held during the
+  # write; every refusal deletes it, and the sweeper deletes a body whose row
+  # never appeared (`prune_bodies/1`).
+  defp store(ctx, up) do
+    storage_key = Encoding.new_id()
+
+    case Storage.put(storage_key, up.ciphertext) do
+      :ok -> store(ctx, up, storage_key)
+      {:error, reason} -> raise "mailbox storage write failed: #{inspect(reason)}"
+    end
+  end
 
   defp store(ctx, up, storage_key) do
     p = up.parsed
@@ -152,6 +191,7 @@ defmodule ClaudetteRelay.Mailbox do
       Repo.transaction(fn ->
         Tokens.lock_account_shared(ctx.account_id)
         unless active_in?(ctx.device_id, ctx.account_id), do: Repo.rollback(:device_revoked)
+        lock_recipient_accounts(ctx.account_id, p.recipients)
 
         advisory_lock(@lock_account, lock_key(ctx.account_id))
 
@@ -162,6 +202,11 @@ defmodule ClaudetteRelay.Mailbox do
         |> Enum.uniq()
         |> Enum.sort()
         |> Enum.each(&advisory_lock(@lock_device, &1))
+
+        # Under the locks: a recipient revoked since the first check fails
+        # the post here rather than keeping a delivery.
+        with {:error, code} <- addressable(ctx.account_id, p.recipients),
+             do: Repo.rollback(code)
 
         now = now_ms()
 
@@ -211,6 +256,22 @@ defmodule ClaudetteRelay.Mailbox do
       if e.type == :unique, do: {:error, :invalid_request}, else: reraise(e, __STACKTRACE__)
   end
 
+  # The recipients' account rows, FOR SHARE, ascending (the sender's is held
+  # already). A device's account never changes, so reading it first is safe.
+  defp lock_recipient_accounts(sender_account, recipients) do
+    ids =
+      Repo.all(
+        from d in Device,
+          where: d.device_id in ^recipients and d.account_id != ^sender_account,
+          distinct: true,
+          select: d.account_id
+      )
+
+    Repo.all(
+      from a in Account, where: a.id in ^ids, order_by: a.id, select: a.id, lock: "FOR SHARE"
+    )
+  end
+
   # 21.10: stored bytes of the sender account's unexpired items, each once.
   defp within_quota(account_id, padded_size, now) do
     stored =
@@ -255,11 +316,6 @@ defmodule ClaudetteRelay.Mailbox do
 
   defp insert(ctx, up, item_id, header_hash, storage_key) do
     p = up.parsed
-
-    case Storage.put(storage_key, up.ciphertext) do
-      :ok -> :ok
-      {:error, reason} -> raise "mailbox storage write failed: #{inspect(reason)}"
-    end
 
     Repo.insert!(%MailboxItem{
       id: item_id,
@@ -348,12 +404,23 @@ defmodule ClaudetteRelay.Mailbox do
             {:ok, ciphertext} ->
               {:ok, MailboxLayouts.delivery(header, signature, wrap, ciphertext)}
 
+            {:error, :not_found} ->
+              # The body is gone and cannot come back: drop the item rather
+              # than let recipients spend their fetches on it.
+              Logger.warning("mailbox: a stored item's body is missing; the item is deleted")
+              Repo.delete_all(from i in MailboxItem, where: i.id == ^item_id)
+              {:error, :not_found}
+
             {:error, reason} ->
-              Logger.warning(
-                "mailbox: a stored item's body could not be read: #{inspect(reason)}"
+              # A storage fault: give the fetch back, and answer 500.
+              Repo.update_all(
+                from(d in MailboxDelivery,
+                  where: d.item_id == ^item_id and d.device_id == ^device_id
+                ),
+                inc: [fetch_count: -1]
               )
 
-              {:error, :not_found}
+              raise "mailbox storage read failed: #{inspect(reason)}"
           end
 
         {0, _} ->
@@ -556,30 +623,32 @@ defmodule ClaudetteRelay.Mailbox do
   """
   def delete_for_devices([]), do: :ok
 
+  # Each delete is its own statement, never one transaction: a statement
+  # that deleted deliveries never then waits for an item row an ack holds
+  # (ack locks the item, then the delivery). An item left with no delivery
+  # between two statements is gone for every read anyway, and the sweeper
+  # catches any the last statement misses.
   def delete_for_devices(device_ids) when is_list(device_ids) do
-    {:ok, keys} =
-      Repo.transaction(fn ->
-        {_, item_ids} =
-          Repo.delete_all(
-            from d in MailboxDelivery, where: d.device_id in ^device_ids, select: d.item_id
-          )
+    {_, item_ids} =
+      Repo.delete_all(
+        from d in MailboxDelivery, where: d.device_id in ^device_ids, select: d.item_id
+      )
 
-        sent = delete_items(from(i in MailboxItem, where: i.sender_device_id in ^device_ids))
+    sent = delete_items(from(i in MailboxItem, where: i.sender_device_id in ^device_ids))
 
-        orphans =
-          delete_items(orphaned(from(i in MailboxItem, where: i.id in ^Enum.uniq(item_ids))))
+    orphans =
+      delete_items(orphaned(from(i in MailboxItem, where: i.id in ^Enum.uniq(item_ids))))
 
-        sent ++ orphans
-      end)
-
-    delete_blobs(keys)
+    delete_blobs(sent ++ orphans)
     :ok
   end
 
   @doc """
   The sweeper's pass (21.10): deletes expired items, deliveries to devices
   that are no longer active, items whose sender is no longer active, and
-  items left with no delivery. Returns how many items it deleted.
+  items left with no delivery, each in its own statement (see
+  `delete_for_devices/1`); then bodies older than an hour with no item, and
+  partial writes (`prune_bodies/1`). Returns how many items it deleted.
   """
   def sweep(now \\ DateTime.utc_now()) do
     now = DateTime.to_unix(now, :millisecond)
@@ -591,20 +660,58 @@ defmodule ClaudetteRelay.Mailbox do
         where: is_nil(d.revoked_seq) and is_nil(d.revoked_at),
         select: d.device_id
 
-    {:ok, keys} =
-      Repo.transaction(fn ->
-        expired = delete_items(from(i in MailboxItem, where: i.expires_at <= ^now))
+    expired = delete_items(from(i in MailboxItem, where: i.expires_at <= ^now))
+    Repo.delete_all(from d in MailboxDelivery, where: d.device_id not in subquery(active))
 
-        Repo.delete_all(from d in MailboxDelivery, where: d.device_id not in subquery(active))
+    inactive_senders =
+      delete_items(from(i in MailboxItem, where: i.sender_device_id not in subquery(active)))
 
-        inactive_senders =
-          delete_items(from(i in MailboxItem, where: i.sender_device_id not in subquery(active)))
+    keys = expired ++ inactive_senders ++ delete_items(orphaned(MailboxItem))
+    delete_blobs(keys)
+    prune_bodies(@orphan_body_age_s)
+    length(keys)
+  end
 
-        expired ++ inactive_senders ++ delete_items(orphaned(MailboxItem))
+  @doc """
+  Deletes bodies older than `max_age_s` that no item row names, and partial
+  writes as old. A post writes its body before its transaction, so a crash
+  between the two leaves one; the age keeps bodies of posts still in flight.
+  Returns how many it deleted.
+  """
+  def prune_bodies(max_age_s) do
+    partial = Storage.prune_partial(max_age_s)
+
+    orphans =
+      max_age_s
+      |> Storage.stale()
+      |> Enum.chunk_every(1_000)
+      |> Enum.flat_map(fn keys ->
+        known =
+          MapSet.new(
+            Repo.all(from i in MailboxItem, where: i.storage_key in ^keys, select: i.storage_key)
+          )
+
+        Enum.reject(keys, &MapSet.member?(known, &1))
       end)
 
-    delete_blobs(keys)
-    length(keys)
+    delete_blobs(orphans)
+    partial + length(orphans)
+  end
+
+  @doc """
+  With the mailbox on, checks at boot that the storage backend can write,
+  read and delete, and raises otherwise, so a misconfigured directory fails
+  fast rather than at the first post.
+  """
+  def check_storage! do
+    if enabled?() do
+      case Storage.check() do
+        :ok -> :ok
+        {:error, reason} -> raise "mailbox storage is not usable: #{inspect(reason)}"
+      end
+    end
+
+    :ok
   end
 
   defp orphaned(query) do
@@ -639,7 +746,8 @@ defmodule ClaudetteRelay.Mailbox do
     end
   end
 
-  defp active_in?(device_id, account_id) do
+  @doc "Whether `device_id` is active in `account_id`'s current log epoch."
+  def active_in?(device_id, account_id) do
     Repo.exists?(
       from d in Device,
         join: a in Account,

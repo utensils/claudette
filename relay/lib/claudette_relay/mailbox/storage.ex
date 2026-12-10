@@ -20,6 +20,15 @@ defmodule ClaudetteRelay.Mailbox.Storage do
   @doc "Deletes `key`. Deleting a missing key is not an error."
   @callback delete(key :: String.t()) :: :ok | {:error, term()}
 
+  @doc "Keys of bodies older than `max_age_s` seconds, for the orphan pass."
+  @callback stale(max_age_s :: non_neg_integer()) :: [String.t()]
+
+  @doc "Deletes partial writes older than `max_age_s`. Returns how many."
+  @callback prune_partial(max_age_s :: non_neg_integer()) :: non_neg_integer()
+
+  @doc "Checks at boot that the backend can write, read and delete."
+  @callback check() :: :ok | {:error, term()}
+
   @doc "The configured backend module."
   def backend,
     do:
@@ -28,4 +37,7 @@ defmodule ClaudetteRelay.Mailbox.Storage do
   def put(key, data), do: backend().put(key, data)
   def get(key), do: backend().get(key)
   def delete(key), do: backend().delete(key)
+  def stale(max_age_s), do: backend().stale(max_age_s)
+  def prune_partial(max_age_s), do: backend().prune_partial(max_age_s)
+  def check, do: backend().check()
 end

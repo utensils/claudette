@@ -1,7 +1,9 @@
 defmodule ClaudetteRelayWeb.API.MailboxController do
   @moduledoc """
-  The mailbox endpoints (PROTOCOL.md 21.6). Each needs a device-bound token
-  and answers `404 feature_disabled` while `mailbox` is off. Items travel as
+  The mailbox endpoints (PROTOCOL.md 21.6). While `mailbox` is off each
+  answers `404 feature_disabled`, before any token check (D88; the router's
+  `Plugs.Feature`). Otherwise each needs a device-bound token of an active
+  device. Items travel as
   `application/vnd.claudette.mailbox-item` bodies, never as JSON.
 
   Nothing here logs an item's bytes, header fields or the recipients.
@@ -14,15 +16,31 @@ defmodule ClaudetteRelayWeb.API.MailboxController do
 
   @content_type "application/vnd.claudette.mailbox-item"
 
-  plug :gate
+  plug :device_bound
+  # A post checks its device in the order of 21.6, inside Mailbox.post/3.
+  plug :active_device when action != :create
+  plug :no_head when action == :show
 
-  # Feature first, then the token's binding (21.6).
-  defp gate(conn, _opts) do
-    cond do
-      not Mailbox.enabled?() -> Errors.send_error(conn, :feature_disabled)
-      not is_binary(conn.assigns.token.device_id) -> Errors.send_error(conn, :pre_enrolment_only)
-      true -> conn
-    end
+  # The feature was checked by the router (Plugs.Feature), then the token.
+  defp device_bound(conn, _opts) do
+    if is_binary(conn.assigns.token.device_id),
+      do: conn,
+      else: Errors.send_error(conn, :pre_enrolment_only)
+  end
+
+  defp active_device(conn, _opts) do
+    token = conn.assigns.token
+
+    if Mailbox.active_in?(token.device_id, token.account_id),
+      do: conn,
+      else: Errors.send_error(conn, :device_revoked)
+  end
+
+  # HEAD would run a counted fetch (Plug.Head makes it a GET); refuse it.
+  defp no_head(conn, _opts) do
+    if conn.private[:claudette_request_method] == "HEAD",
+      do: conn |> put_resp_header("allow", "GET") |> Errors.send_error(:invalid_request, 405),
+      else: conn
   end
 
   defp ctx(conn) do
@@ -38,9 +56,10 @@ defmodule ClaudetteRelayWeb.API.MailboxController do
     received_ms = System.system_time(:millisecond)
     ctx = ctx(conn)
 
-    with :ok <- content_type(conn),
+    with :ok <- declared_length(conn, Mailbox.max_upload_bytes()),
+         :ok <- content_type(conn),
          :ok <- RateLimit.hit(:mailbox_post_account, ctx.account_id),
-         {:ok, body, conn} <- read_item(conn, Mailbox.max_upload_bytes()),
+         {:ok, body, conn} <- read_chunks(conn, Mailbox.max_upload_bytes(), [], 0),
          {:ok, stored} <- Mailbox.post(ctx, body, received_ms) do
       conn |> put_status(201) |> json(stored)
     else
@@ -134,17 +153,18 @@ defmodule ClaudetteRelayWeb.API.MailboxController do
     end
   end
 
-  # 21.5: a body over the cap is refused before the rest of it is read.
-  defp read_item(conn, max) do
-    declared =
-      case get_req_header(conn, "content-length") do
-        [value] -> Integer.parse(value)
-        _ -> nil
-      end
+  # 21.5: a body over the cap is refused before any of it is read, and
+  # first of all (21.6 checks the body length first).
+  defp declared_length(conn, max) do
+    case get_req_header(conn, "content-length") do
+      [value] ->
+        case Integer.parse(value) do
+          {n, ""} when n > max -> {:error, :item_too_large}
+          _ -> :ok
+        end
 
-    case declared do
-      {n, ""} when n > max -> {:error, :item_too_large}
-      _ -> read_chunks(conn, max, [], 0)
+      _ ->
+        :ok
     end
   end
 

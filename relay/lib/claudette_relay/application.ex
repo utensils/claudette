@@ -10,6 +10,8 @@ defmodule ClaudetteRelay.Application do
     # Before anything that could log the push credentials starts.
     ClaudetteRelay.Push.LogRedaction.install(ClaudetteRelay.Push.Config.secret_fragments())
     ClaudetteRelay.Push.warn_if_unconfigured()
+    # With the mailbox on, its storage must be writable before serving.
+    ClaudetteRelay.Mailbox.check_storage!()
 
     children =
       [

@@ -76,6 +76,10 @@ if config_env() != :test do
     raise "RELAY_MAILBOX_ITEM_MAX_BYTES must be a power of two from 65536 to 8388608"
   end
 
+  if limits.mailbox_max_recipients > 256 do
+    raise "RELAY_MAILBOX_MAX_RECIPIENTS must be at most 256"
+  end
+
   if limits.mailbox_max_expiry_seconds > 2_592_000 do
     raise "RELAY_MAILBOX_MAX_EXPIRY_SECONDS must be at most 2592000 (30 days)"
   end

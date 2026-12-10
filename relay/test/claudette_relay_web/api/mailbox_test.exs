@@ -872,6 +872,193 @@ defmodule ClaudetteRelayWeb.MailboxTest do
 
       assert stored?(item.item_id)
     end
+
+    test "with mailbox off, a request without a token also gets feature_disabled (D88)",
+         %{s: s} do
+      put_env(
+        :features,
+        Map.put(Application.fetch_env!(:claudette_relay, :features), :mailbox, false)
+      )
+
+      id = Ecto.UUID.generate()
+
+      for conn <- [
+            build_conn()
+            |> put_req_header("content-type", @type_header)
+            |> post("/api/v1/mailbox/items", "x"),
+            build_conn() |> get("/api/v1/mailbox/items"),
+            build_conn() |> get("/api/v1/mailbox/items/#{id}"),
+            build_conn() |> post("/api/v1/mailbox/items/#{id}/ack"),
+            build_conn() |> delete("/api/v1/mailbox/items/#{id}"),
+            build_conn() |> get("/api/v1/mailbox/sent"),
+            build_conn()
+            |> put_req_header("authorization", "Bearer cra_not_a_token")
+            |> get("/api/v1/mailbox/sent"),
+            s.tokens |> authed() |> get("/api/v1/mailbox/sent")
+          ] do
+        assert code(conn, 404) == "feature_disabled"
+      end
+
+      # With the mailbox on, no token is 401.
+      put_env(
+        :features,
+        Map.put(Application.fetch_env!(:claudette_relay, :features), :mailbox, true)
+      )
+
+      assert code(build_conn() |> get("/api/v1/mailbox/sent"), 401) == "token_invalid"
+    end
+  end
+
+  ## Hardening
+
+  describe "the calling device" do
+    setup %{s: s, r: r} do
+      connect!(s, r)
+      {_, item} = post_item(s, [r.root])
+      %{item: item}
+    end
+
+    test "every route refuses a device no longer active, even with a live token",
+         %{s: s, r: r, item: item} do
+      # As if a recovery committed after the token was checked.
+      for acc <- [s, r] do
+        Repo.update_all(
+          from(d in ClaudetteRelay.Schemas.Device, where: d.device_id == ^acc.root.ed_pub),
+          set: [revoked_at: DateTime.utc_now()]
+        )
+      end
+
+      for conn <- [
+            r.tokens |> authed() |> get("/api/v1/mailbox/items"),
+            fetch(r.tokens, item.item_id),
+            ack(r.tokens, item.item_id),
+            withdraw(s.tokens, item.item_id),
+            sent(s.tokens),
+            post_body(s.tokens, TestMailbox.item(s.root, s.account_id, [r.root.ed_pub]).body)
+          ] do
+        assert code(conn, 403) == "device_revoked"
+      end
+    end
+
+    test "HEAD on a fetch is refused and not counted", %{r: r, item: item} do
+      conn = r.tokens |> authed() |> head("/api/v1/mailbox/items/#{item.item_id}")
+      assert conn.status == 405
+      assert get_resp_header(conn, "allow") == ["GET"]
+      assert Repo.one(from d in MailboxDelivery, select: d.fetch_count) == 0
+    end
+
+    test "a lost body deletes the item instead of spending fetches", %{r: r, item: item} do
+      :ok = Storage.delete(storage_key(item.item_id))
+      {conn, log} = ExUnit.CaptureLog.with_log(fn -> fetch(r.tokens, item.item_id) end)
+      assert code(conn, 404) == "not_found"
+      assert log =~ "body is missing"
+      refute log =~ item.item_id
+      refute stored?(item.item_id)
+      assert pending(r.tokens) == []
+    end
+  end
+
+  describe "post order" do
+    setup %{s: s, r: r} do
+      connect!(s, r)
+      :ok
+    end
+
+    test "the body length is checked before the content type", %{s: s} do
+      conn =
+        s.tokens
+        |> authed()
+        |> put_req_header("content-type", "text/plain")
+        |> put_req_header("content-length", Integer.to_string(Mailbox.max_upload_bytes() + 1))
+        |> post("/api/v1/mailbox/items", "x")
+
+      assert code(conn, 413) == "item_too_large"
+    end
+
+    test "an identical re-post is answered before the time and addressing checks",
+         %{s: s, r: r} do
+      item = TestMailbox.item(s.root, s.account_id, [r.root.ed_pub])
+      first = post_body(s.tokens, item.body) |> json_response(201)
+
+      # Later than the clock skew, and the recipient is no longer addressable.
+      Repo.delete_all(RecentConnect)
+      ctx = %{account_id: s.account_id, account_bin: s.account_bin, device_id: s.root.ed_pub}
+      later = System.system_time(:millisecond) + 600_000
+
+      assert Mailbox.post(ctx, item.body, later) ==
+               {:ok, %{item_id: first["item_id"], expires_at: first["expires_at"], recipients: 1}}
+
+      # A new item still meets both checks.
+      other = TestMailbox.item(s.root, s.account_id, [r.root.ed_pub])
+      assert code(post_body(s.tokens, other.body), 403) == "not_reachable"
+    end
+  end
+
+  describe "body storage" do
+    alias ClaudetteRelay.Mailbox.DiskStorage
+
+    test "bodies are 0600 in 0700 directories" do
+      key = Ecto.UUID.generate()
+      :ok = Storage.put(key, "body")
+      path = Path.join([DiskStorage.dir(), String.slice(key, -2, 2), key])
+      assert Bitwise.band(File.stat!(path).mode, 0o777) == 0o600
+      assert Bitwise.band(File.stat!(Path.dirname(path)).mode, 0o777) == 0o700
+      assert Bitwise.band(File.stat!(DiskStorage.dir()).mode, 0o777) == 0o700
+      :ok = Storage.delete(key)
+    end
+
+    test "the sweeper deletes old bodies with no item and old partial writes", %{s: s, r: r} do
+      connect!(s, r)
+      {_, item} = post_item(s, [r.root])
+      kept = storage_key(item.item_id)
+
+      orphan_old = Ecto.UUID.generate()
+      orphan_new = Ecto.UUID.generate()
+      :ok = Storage.put(orphan_old, "x")
+      :ok = Storage.put(orphan_new, "x")
+      partial = Path.join([DiskStorage.dir(), "zz", Ecto.UUID.generate() <> ".tmp"])
+      File.mkdir_p!(Path.dirname(partial))
+      File.write!(partial, "x")
+
+      two_hours_ago = System.os_time(:second) - 7_200
+
+      for key <- [kept, orphan_old] do
+        File.touch!(Path.join([DiskStorage.dir(), String.slice(key, -2, 2), key]), two_hours_ago)
+      end
+
+      File.touch!(partial, two_hours_ago)
+
+      Sweeper.sweep()
+
+      assert {:ok, _} = Storage.get(kept)
+      assert Storage.get(orphan_old) == {:error, :not_found}
+      assert {:ok, _} = Storage.get(orphan_new)
+      refute File.exists?(partial)
+      :ok = Storage.delete(orphan_new)
+    end
+
+    test "the boot check refuses an unusable directory and passes a usable one" do
+      assert Mailbox.check_storage!() == :ok
+
+      file =
+        Path.join(System.tmp_dir!(), "mailbox-not-a-dir-#{System.unique_integer([:positive])}")
+
+      File.write!(file, "")
+      on_exit(fn -> File.rm(file) end)
+      put_env(:mailbox_dir, file)
+
+      assert_raise RuntimeError, ~r/mailbox storage is not usable/, fn ->
+        Mailbox.check_storage!()
+      end
+
+      # With the mailbox off nothing is checked.
+      put_env(
+        :features,
+        Map.put(Application.fetch_env!(:claudette_relay, :features), :mailbox, false)
+      )
+
+      assert Mailbox.check_storage!() == :ok
+    end
   end
 
   ## Log reads (6.6, phase 3)
