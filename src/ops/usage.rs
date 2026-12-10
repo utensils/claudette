@@ -179,10 +179,18 @@ pub fn model_list(
                 reasoning: reasoning_variant(b).to_string(),
             }
         })
-        .collect();
+        .collect::<Vec<BackendEntry>>();
+    // A default whose backend is switched off or disabled is not offered:
+    // fall back to the built-in Claude Code backend, as a new chat would.
+    let default_backend_id = [default_backend_id, "anthropic"]
+        .into_iter()
+        .find(|id| backends.iter().any(|b| b.id == *id))
+        .or_else(|| backends.first().map(|b| b.id.as_str()))
+        .unwrap_or("anthropic")
+        .to_string();
     ModelList {
         backends,
-        default_backend_id: default_backend_id.to_string(),
+        default_backend_id,
     }
 }
 
@@ -351,5 +359,10 @@ mod tests {
             ["anthropic", "ollama", "codex"]
         );
         assert_eq!(ids(ProviderGates::default()), ["anthropic"]);
+
+        // The default is always a listed backend.
+        let default = |gates| model_list(&backends, "ollama", gates).default_backend_id;
+        assert_eq!(default(all), "ollama");
+        assert_eq!(default(ProviderGates::default()), "anthropic");
     }
 }
