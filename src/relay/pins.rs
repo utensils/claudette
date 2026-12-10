@@ -337,7 +337,7 @@ impl PinStore {
     /// refusal, the pin and `verified_by` are kept: only
     /// [`Self::trust_compared`] lifts a refusal (D74). Returns whether one
     /// was bound.
-    pub fn forget_binding(&self, account_id: Uuid) -> Result<bool, RelayError> {
+    pub(in crate::relay) fn forget_binding(&self, account_id: Uuid) -> Result<bool, RelayError> {
         self.db(|db| db.relay_trust_forget_expected(self.origin.as_str(), &account_id.to_string()))
     }
 

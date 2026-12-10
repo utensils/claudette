@@ -613,6 +613,26 @@ async fn accepting_a_key_change_rebinds_the_link_binding() {
     else {
         unreachable!()
     };
+    // The typed forget can't stand in for the key change: the relay now
+    // serves a root the pin refuses, so it fails and the binding stays.
+    let err = b
+        .client
+        .forget_link_binding(sean_id, &new_fingerprint)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, RelayError::Trust(TrustError::IdentityChanged { .. })),
+        "{err:?}"
+    );
+    assert_eq!(
+        b.client
+            .inner
+            .pins
+            .trust(sean_id)
+            .unwrap()
+            .expected_fingerprint,
+        Some(old_fp.clone())
+    );
     b.client
         .reverify_contact(sean_id, &new_fingerprint)
         .await
