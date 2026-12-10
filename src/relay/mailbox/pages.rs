@@ -169,6 +169,20 @@ pub fn parse_link_fragment(fragment: &str) -> Result<LinkKey, FragmentError> {
     Ok(LinkKey(key))
 }
 
+/// Parse a whole private link, `<content_origin>/l/<page_id>#<fragment>`,
+/// as pasted back to republish it in place (D85). The origin must be
+/// exactly `content_origin`, the page id strict base64url of 16 bytes and
+/// the fragment valid (§22.1). `None` for anything else; the reason is
+/// not reported, so nothing echoes the link.
+pub fn parse_private_link(content_origin: &RelayOrigin, link: &str) -> Option<(PageId, LinkKey)> {
+    let rest = link.strip_prefix(content_origin.as_str())?;
+    let rest = rest.strip_prefix("/l/")?;
+    let (page_id, fragment) = rest.split_once('#')?;
+    let page_id = PageId::parse(page_id).ok()?;
+    let key = parse_link_fragment(fragment).ok()?;
+    Some((page_id, key))
+}
+
 /// Why a private link could not be sealed or opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkError {

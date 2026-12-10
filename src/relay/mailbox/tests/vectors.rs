@@ -308,6 +308,20 @@ fn private_link_blob_and_url() {
     );
     let fragment = url.split_once('#').unwrap().1;
     assert_eq!(parse_link_fragment(fragment).unwrap(), key);
+    assert_eq!(
+        pages::parse_private_link(&content, &url),
+        Some((page_id, key.clone()))
+    );
+    let other = RelayOrigin::parse("https://pages.example.org").unwrap();
+    assert_eq!(pages::parse_private_link(&other, &url), None);
+    let public = pages::public_page_url(&content, &page_id);
+    assert_eq!(
+        public.as_str(),
+        "https://pages.example.net/p/RERERERERERERERERERERA"
+    );
+    assert_eq!(pages::parse_private_link(&content, &public), None);
+    let no_fragment = url.split_once('#').unwrap().0;
+    assert_eq!(pages::parse_private_link(&content, no_fragment), None);
 }
 
 fn vector_page_op(op: PageOpKind) -> PageOp {
