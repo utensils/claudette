@@ -115,7 +115,9 @@ export function ChoiceRefPill({
   return (
     <span className={styles.pill} role="listitem" title={full} data-testid="choice-ref-pill">
       {onOpen ? (
-        <button type="button" className={styles.open} onClick={onOpen}>
+        // Named by the full text: the shortened parts sit in separate flex
+        // items, which do not read as one sentence.
+        <button type="button" className={styles.open} onClick={onOpen} aria-label={full}>
           {label}
         </button>
       ) : (

@@ -52,10 +52,12 @@ describe("ChoiceRefPill", () => {
     expect(invoke).toHaveBeenCalledWith("documents_get", { id: DOC });
     const pill = container.querySelector('[data-testid="choice-ref-pill"]') as HTMLElement;
     const open = pill.querySelector("button") as HTMLButtonElement;
-    // Visible text, so the button's accessible name, carries both.
     expect(open.textContent).toContain("Missed scheduled runs");
     expect(open.textContent).toContain("v2");
     expect(open.textContent).not.toContain("v4");
+    expect(open.getAttribute("aria-label")).toBe(
+      "Choose B · Catch up once from “Missed runs” in Missed scheduled runs, version 2",
+    );
     expect(pill.title).toContain("Missed scheduled runs");
     expect(pill.title).toContain("version 2");
     const remove = pill.querySelectorAll("button")[1] as HTMLButtonElement;

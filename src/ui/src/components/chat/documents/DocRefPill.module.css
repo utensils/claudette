@@ -145,15 +145,15 @@ button.open:hover .title {
   white-space: nowrap;
 }
 
-/* The document a choice came from: shrinks before the option does, and keeps
-   its version visible. */
+/* The document a choice came from: at most 40% of the pill, its title cut
+   first, its version always visible. */
 .choiceDoc {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
+  flex-shrink: 0;
   max-width: 40%;
-  flex-shrink: 2;
+  overflow: hidden;
 }
 
 .choiceDocTitle {
