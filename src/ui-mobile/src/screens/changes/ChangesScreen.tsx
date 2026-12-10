@@ -5,6 +5,7 @@ import { Card, Chip, Composer, Icon, NavBar, PillButton, PillRow, SegmentedContr
 import {
   CHANGES_FEATURE,
   FEATURE,
+  USAGE_FEATURE,
   errorMessage,
   useCan,
   useConnectionStatus,
@@ -27,7 +28,8 @@ import type { ActiveConnection } from "../../types";
 import { pickSession } from "../workspaces/model";
 import type { ChangesTarget } from "../workspaces/WorkspacesScreen";
 import { recallSession } from "../../chat/sessionSettings";
-import { rereadReport, resolveTurnSettings, sendParams } from "../../chat/turnSettings";
+import { listedIn, rereadReport, resolveTurnSettings, sendParams, SETTINGS_REREAD_MS, withinMs } from "../../chat/turnSettings";
+import { modelChoices } from "../../client/claudeModels";
 import { CommentSheet } from "./CommentSheet";
 import { hunkRange, quoteHunk, splitPath, statusKey } from "./format";
 import { HunkView } from "./HunkView";
@@ -70,6 +72,7 @@ export function ChangesScreen({ machine, target, onBack, onPairAgain, onOpenChat
   const prGate = useFeatureGate(id, CHANGES_FEATURE.createPr);
   const canPr = useCan(id, CHANGES_FEATURE.createPr, "create_pull_request");
   const canComment = useCan(id, FEATURE.chat, "send_chat_message");
+  const modelsGate = useFeatureGate(id, USAGE_FEATURE.modelList);
   const canChat = useCan(id, FEATURE.chat, "create_chat_session");
   const now = useNow();
 
@@ -131,7 +134,13 @@ export function ChangesScreen({ machine, target, onBack, onPairAgain, onOpenChat
       // Keep the chat's plan mode and model: the host's report, else what this phone remembers
       // (`chat/turnSettings.ts`). Nothing is tapped here.
       const reported = await rereadReport(() => session.rpc.call("get_chat_snapshot", { chat_session_id: chatId, limit: 1 }));
-      const settings = resolveTurnSettings({ tapped: {}, reported: reported ?? null, remembered: recallSession(id, chatId) });
+      const remembered = recallSession(id, chatId);
+      // A remembered model the host no longer lists is sent as the default, as in the chat.
+      const listed =
+        remembered.model && modelsGate === "supported"
+          ? await withinMs(session.rpc.call("list_models", {}).then(modelChoices), SETTINGS_REREAD_MS)
+          : undefined;
+      const settings = resolveTurnSettings({ tapped: {}, reported: reported ?? null, remembered, isListed: listedIn(listed) });
       try {
         await session.rpc.call("send_chat_message", {
           chat_session_id: chatId,

@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetSessions, rememberSession } from "../chat/sessionSettings";
@@ -150,6 +150,35 @@ describe("the review's three cases", () => {
     await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1), { timeout: 4000 });
     expect(host.rpcCalls("send_chat_message")[0].params).toEqual({ ...NEXT, plan_mode: true });
     expect(screen.getByRole("button", { name: "Plan on" })).toBeInTheDocument();
+  });
+});
+
+describe("a tap is sent once, then the host's report leads again", () => {
+  it("tap Plan on, send, the desktop turns plan off, send again: the second send follows the report", async () => {
+    let ts: unknown = { plan_mode: false, model: null };
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => ts) });
+    renderUi(chat());
+    await userEvent.click(await screen.findByRole("button", { name: "Plan off" }));
+    expect(await send(host)).toEqual({ ...NEXT, plan_mode: true });
+    ts = { plan_mode: false, model: "haiku", backend_id: "anthropic" };
+    expect(await send(host, 2)).toEqual({ ...NEXT, model: "haiku", backend_id: "anthropic" });
+    expect(screen.getByRole("button", { name: "Plan off" })).toBeInTheDocument();
+  });
+
+  it("a model picked while a send is in flight survives it; the sent Plan tap does not outlive the report", async () => {
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => PLAN_ON_HAIKU) });
+    renderUi(chat());
+    await userEvent.click(await screen.findByRole("button", { name: "Plan on" }));
+    const held = host.hold("send_chat_message");
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Go ahead{Enter}");
+    await waitFor(() => expect(held).toHaveLength(1), { timeout: 4000 });
+    expect(held[0].params).toEqual({ ...NEXT, model: "haiku", backend_id: "anthropic" });
+    await userEvent.click(screen.getByRole("button", { name: "Haiku 4.5 · Claude Code" }));
+    await userEvent.click(await within(screen.getByRole("dialog")).findByText("GPT-6.2 Sol · Codex"));
+    host.release("send_chat_message");
+    held[0].resolve(null);
+    // The desktop still reports plan on, so the next send carries it, with the model tapped since.
+    expect(await send(host, 2)).toEqual({ ...NEXT, plan_mode: true, model: "gpt-6.2-sol", backend_id: "codex" });
   });
 });
 

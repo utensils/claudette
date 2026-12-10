@@ -16,10 +16,12 @@ import {
   type ChatSnapshot,
 } from "../client";
 import { modelChoices, type ModelChoice } from "../client/claudeModels";
-import { recallSession, rememberSession } from "../chat/sessionSettings";
+import { recallSession, rememberSession, type SessionSettings } from "../chat/sessionSettings";
 import {
+  clearSentTaps,
   hostSettingsOf,
   inOrder,
+  listedIn,
   rereadReport,
   resolveTurnSettings,
   sendParams,
@@ -119,10 +121,21 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
   const tappedRef = useRef<Tapped>({});
   const modelsRef = useRef<ModelChoice[]>([]);
   modelsRef.current = models;
-  const takeReport = useCallback((report: HostSettings | null) => {
-    reportedRef.current = report;
-    setReported(report);
-  }, []);
+  const takeReport = useCallback(
+    (report: HostSettings | null) => {
+      reportedRef.current = report;
+      setReported(report);
+      // Remember what the host reported, so a later host that knows nothing (restarted) is not
+      // answered with an older remembered value (a plan since approved on the desktop).
+      if (report) {
+        const patch: SessionSettings = {};
+        if (report.plan !== undefined) patch.plan = report.plan;
+        if (report.model !== undefined) patch.model = report.model;
+        rememberSession(machine.id, chatSessionId, patch);
+      }
+    },
+    [machine.id, chatSessionId],
+  );
   const tap = useCallback((patch: Tapped) => {
     tappedRef.current = { ...tappedRef.current, ...patch };
     setTapped(tappedRef.current);
@@ -134,7 +147,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
         reported: rep,
         remembered: recallSession(machine.id, chatSessionId),
         // A remembered model the host no longer lists is shown, and sent, as the default.
-        isListed: (m) => list.length === 0 || list.some((c) => c.id === `${m.backend_id}/${m.model}`),
+        isListed: listedIn(list),
       }),
     [machine.id, chatSessionId],
   );
@@ -305,11 +318,9 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
         rememberSession(machine.id, chatSessionId, sent);
         // A host that reports now runs the session with what was sent; show that until its next report.
         if (reportedRef.current) takeReport({ plan: sent.plan, model: sent.model });
-        // The taps are sent; a tap made during the send stays for the next message.
-        if (tappedRef.current === tappedAtSend) {
-          tappedRef.current = {};
-          setTapped({});
-        }
+        // The taps are sent; a field tapped during the send stays for the next message.
+        tappedRef.current = clearSentTaps(tappedRef.current, tappedAtSend);
+        setTapped(tappedRef.current);
         stopArmedAt.current = Date.now() + STOP_GUARD_MS;
         setRunning(true);
       } catch (e) {

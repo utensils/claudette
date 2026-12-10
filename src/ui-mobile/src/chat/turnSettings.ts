@@ -81,6 +81,18 @@ export function resolveTurnSettings({
   return { plan, model };
 }
 
+/**
+ * The taps left after a send that went out with `atSend`: each field still
+ * holding the value it had at send time was sent and is dropped; a field
+ * tapped since stays for the next message.
+ */
+export function clearSentTaps(current: Tapped, atSend: Tapped): Tapped {
+  const left: Tapped = {};
+  if (current.plan !== undefined && current.plan !== atSend.plan) left.plan = current.plan;
+  if (current.model !== undefined && current.model !== atSend.model) left.model = current.model;
+  return left;
+}
+
 /** The `send_chat_message` / `send_chat_photos` params for `r`. */
 export function sendParams(r: Resolved): { plan_mode?: true; model?: string; backend_id?: string } {
   return {
@@ -95,8 +107,13 @@ export function sendParams(r: Resolved): { plan_mode?: true; model?: string; bac
  */
 export const SETTINGS_REREAD_MS = 1500;
 
+/** Whether `m` is among `choices`; an empty or unknown list lists everything. */
+export function listedIn(choices: readonly { id: string }[] | undefined): (m: SessionModel) => boolean {
+  return (m) => !choices || choices.length === 0 || choices.some((c) => c.id === `${m.backend_id}/${m.model}`);
+}
+
 /** `promise`'s value, or `undefined` when it fails or takes longer than `ms`. */
-function withinMs<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+export function withinMs<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(undefined), ms);
     promise.then(
