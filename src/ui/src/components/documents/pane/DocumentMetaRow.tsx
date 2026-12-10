@@ -7,7 +7,7 @@ import { openDocumentBesideChat } from "../../chat/documents/docCardActions";
 import { useDocumentRecord } from "../../chat/documents/useDocumentRecord";
 import { toOpenableUrl } from "../documentFrameMessages";
 import { OpenLinkConfirm } from "../OpenLinkConfirm";
-import { clipText } from "../status/statusModel";
+import { clipText, isAcceptanceProposed } from "../status/statusModel";
 import { hasMeta, metaRowModel } from "./metaRowModel";
 import styles from "./DocumentMeta.module.css";
 
@@ -16,9 +16,17 @@ import styles from "./DocumentMeta.module.css";
  *  is untrusted: drawn as clipped text, never markup. */
 export function DocumentMetaRow({ record }: { record: DocumentRecord }) {
   const { t } = useTranslation("documents");
-  if (!hasMeta(record)) return null;
+  const proposed = isAcceptanceProposed(record);
+  if (!hasMeta(record) && !proposed) return null;
   const m = metaRowModel(record);
   const parts: ReactNode[] = [];
+  if (proposed) {
+    parts.push(
+      <span key="proposed" data-testid="document-proposed">
+        {t("lifecycle.acceptance_requested")}
+      </span>,
+    );
+  }
   if (m.author) parts.push(<span key="author">{t("lifecycle.written_by", { name: m.author })}</span>);
   if (m.audience) parts.push(<span key="for">{t("lifecycle.for", { name: m.audience })}</span>);
   if (m.reviewers.length > 0) {

@@ -43,6 +43,7 @@
 .header {
   display: flex;
   flex-shrink: 0;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-height: var(--workspace-header-h);
@@ -74,7 +75,8 @@
 
 .title {
   overflow: hidden;
-  min-width: 0;
+  flex: 1 1 8rem;
+  min-width: 8rem;
   margin: 0;
   color: var(--text-primary);
   font-size: var(--type-body-strong-size);
@@ -257,10 +259,3 @@
   flex: none;
 }
 
-.proposed {
-  flex: none;
-  color: var(--text-dim);
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-lh);
-  white-space: nowrap;
-}

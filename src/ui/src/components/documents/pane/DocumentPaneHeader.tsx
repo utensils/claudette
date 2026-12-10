@@ -4,7 +4,7 @@ import { listDocumentVersions } from "../../../services/tauri/documents";
 import type { DocumentRecord, DocumentVersion } from "../../../types/documents";
 import { Button, Icon, MenuItem, MenuSection, type IconName } from "../../ui";
 import { StatusChip } from "../status/StatusChip";
-import { canAccept, isAcceptanceProposed } from "../status/statusModel";
+import { canAccept } from "../status/statusModel";
 import { PaneMenuButton } from "./PaneMenuButton";
 import styles from "./DocumentPane.module.css";
 
@@ -148,11 +148,6 @@ export function DocumentPaneHeader({
         )}
         {record && ready && (
           <StatusChip status={record.status} className={styles.statusChip} />
-        )}
-        {isAcceptanceProposed(record) && (
-          <span className={styles.proposed} data-testid="document-proposed">
-            {t("lifecycle.acceptance_requested")}
-          </span>
         )}
         <div className={styles.actions}>
           {canAccept(record, shown) && (

@@ -732,7 +732,7 @@ describe("DocumentPane status and Mark accepted", () => {
 });
 
 describe("DocumentPane proposed acceptance", () => {
-  it("says so in the header while an agent's request is open, with Mark accepted still offered", async () => {
+  it("says so under the header while an agent's request is open, with Mark accepted still offered", async () => {
     serveDocuments({ status: "in-review", proposed_status: "accepted" });
     const container = await renderPane();
     await openFromTrigger(container);
@@ -753,7 +753,9 @@ describe("DocumentPane proposed acceptance", () => {
     await openFromTrigger(container);
     expect(document.querySelector('[data-testid="document-proposed"]')).not.toBeNull();
     // The earlier accept is not claimed as the current state.
-    expect(document.querySelector('[data-testid="document-meta-row"]')).toBeNull();
+    expect(document.querySelector('[data-testid="document-meta-row"]')?.textContent).toBe(
+      "Acceptance requested",
+    );
   });
 
   it("says nothing without a proposal or once accepted", async () => {
