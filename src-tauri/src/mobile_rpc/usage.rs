@@ -187,6 +187,8 @@ async fn send_chat_photos(app: &AppHandle, params: &Value) -> Result<Value, Stri
             parsed.attachments,
             // A remote send is user-driven, never scheduler-fired.
             None,
+            // Nor a factory wake: completion notifies as usual (as IPC sends).
+            None,
             app.clone(),
             state,
         )
