@@ -114,6 +114,8 @@ Every account has a fingerprint: six groups of five digits derived from its key.
 - **Compared**: you compared it with them over another channel (in person, on a call) and typed it under their name with **Compare**.
 - **First use**: this device took the fingerprint the first time it saw them, without anything to check it against. Compare it with them when you can.
 
+Hover the badge for the same explanation.
+
 Once known, a fingerprint is pinned on this device. If the person's account later shows a different one, see [When a teammate's identity changes](#when-a-teammates-identity-changes).
 
 ### Inviting someone
@@ -125,20 +127,24 @@ Choose **Invite** in People:
 3. **What they may reach on this machine and with which role.** **Chosen projects** (one or more repositories or workspaces) offers Viewer only, and says why: an agent started in a workspace can still reach the rest of the machine. Higher roles need **Whole machine**. Claudette refuses anything higher than Viewer for chosen projects before the invite is sent.
 4. **Show this device to the team** (on by default) lets your teammates see and open this machine.
 
-The role and scope are a proposal. Nobody gets access until they join and you choose **Confirm access** for them under **Manage**, which shows their fingerprint first.
+The role and scope are a proposal. Nobody gets access until they join and you confirm it under **Manage** (see [Connected people](#connected-people)).
 
-A link is shown once and works once. It holds a secret, so Claudette never logs it or saves it: it lives in the dialog until you close it and goes to the clipboard only when you choose **Copy link**. Your own fingerprint shows beside it; send both, ideally over different channels.
+A link is shown once and works once. It holds a secret, so Claudette never logs it or saves it: it lives in the dialog until you close it and goes to the clipboard only when you choose **Copy link**. If you haven't copied it, closing the dialog any way other than **Done** asks first. Your own fingerprint shows beside it; send both, ideally over different channels.
 
 ### Joining a team
 
 - **An invite addressed to you** appears in People with **Accept** and **Decline**. If you already know the inviter, their fingerprint shows before you accept; otherwise it shows after, so you can compare it with them.
 - **A link someone sent you**: choose **Join with a link**, paste it and choose **Check link**. Claudette shows the inviter's fingerprint from the link before you join. Compare it with them, then choose **Join**. A link for another relay is refused.
 
-If the relay's records don't match the fingerprint in the link, joining is refused and nothing is pinned. Until a link's join succeeds, the fingerprint it names is held only tentatively, so a made-up link can't stop a genuine invite from the same person later.
+If the relay's records don't match the fingerprint in the link, joining is refused and nothing is pinned. Until a link's join succeeds, the fingerprint it names is held only tentatively: a later link from the same person replaces it, and if the relay rejects the link outright (a made-up or already-used link), Claudette drops it. So a made-up link can't stop a genuine invite, by link or addressed to you, from the same person later.
 
 ### Forgetting an old fingerprint
 
 Once a link has joined successfully, its fingerprint is bound to that person on this device, and a later link naming a different fingerprint for them is refused. **Join with a link** then shows both fingerprints and offers **Forget the old fingerprint**. Do that only after confirming with the person, over another channel, that they changed their identity. Forgetting applies to this device only: it removes the binding, not a fingerprint already pinned for them or anything on the relay.
+
+A link's fingerprint can also block someone the other way: if a link named a fingerprint their account doesn't have, this device refuses them. Their name in People then shows **Refused**; click it to see the fingerprint in the link next to the one their account has now, with **Forget the link's fingerprint**. Accepting an invite from them shows the same. Forgetting removes the link's fingerprint and the refusal it caused, so this device trusts them on first use the next time they show up. Compare the fingerprint their account has now with them first.
+
+Accepting a teammate's new identity (below) replaces a link's fingerprint for them with the one you compared.
 
 ### When a teammate's identity changes
 
@@ -155,7 +161,9 @@ Choose **Open** next to a device a teammate shows to the team. The session runs 
 - everyone you granted access, with their fingerprint, role and scope; change a role (Viewer only for chosen projects) or **Remove** them, which ends their sessions and stops the agents they started (see [Sharing a machine with other people](#sharing-a-machine-with-other-people));
 - their live sessions, each with **End session**;
 - **Ask me before anyone joins this machine**, and each waiting request with **Let them in** and **Refuse**;
-- teammates who joined through one of your invites, waiting for **Confirm access**.
+- teammates who may have joined through one of your invites, waiting for you to confirm the access it proposed.
+
+A targeted invite is offered only for the person you invited. A link names nobody, so Claudette can't tell who used it. It offers the link's access only for someone who joined the team after you created the link, and says only that someone in the team may have used it. The name comes from the relay and isn't verified. Ask the person to read out their fingerprint and type it; **Confirm access** grants only if it matches, and only to someone the invite could have been for. Claudette checks the team's current members with the relay when you confirm, and refuses someone who was already in the team when you created the link. **Dismiss** drops the proposal without granting anything.
 
 Opened from a workspace, the list is narrowed to the people who can see that workspace.
 
@@ -174,7 +182,7 @@ What the host enforces:
 - **Changes apply at once.** Changing a role or scope applies to their open sessions from the next request on, and closes terminals they opened in workspaces they no longer have.
 - **Removing someone stops their work.** Removing a person ends their sessions immediately, with no grace period. It also stops the agents in chats they prompted or steered, and drops prompts they queued. Narrowing a whole-machine grant to chosen workspaces does the same. Stopping is per chat, so if you are running a turn yourself in a chat they prompted, that turn stops too. Disconnecting on their side leaves their agents running, and removing one of your own devices never stops agents. Factory runs a whole-machine Owner started or resumed (a factory's workers, reviewers and lead) keep going after removal; stop or pause the factory yourself.
 - **Ask me before anyone joins.** With it on, every connection from a person you granted access waits for you to approve it. The notification leads with their account fingerprint, then the role and device; the name shown is supplied by the relay and is not verified. Unanswered requests are refused after 25 seconds. A headless `claudette-server` has nobody to ask, so it refuses them all while this is on.
-- **Invites carry a proposed role and scope.** Someone accepting an invite gets nothing until you confirm them on this machine. An invite to chosen workspaces proposes Viewer at most.
+- **Invites carry a proposed role and scope.** Someone accepting an invite gets nothing until you confirm them on this machine, after typing the fingerprint they read out. A team invite's proposal is confirmed only for the person it was for: its target, or for a link, someone who joined the team after the link was created. An invite to chosen workspaces proposes Viewer at most.
 - **Connected people** lists every live session through the relay, on the relay or direct, with the person's account fingerprint, role and scope. You can end one without removing the person's access.
 
 Grants and the join setting are stored on this machine only. Paired and relayed devices can never change them, whatever their role.
