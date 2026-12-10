@@ -10,6 +10,8 @@ export interface ConnectionBannerProps {
   name: string;
   /** Leave this machine and pair again (auth failures). */
   onPairAgain: () => void;
+  /** When the screen's own data last arrived (Unix ms), or null if it has none; the Inbox's time by default. */
+  updatedAt?: number | null;
 }
 
 /**
@@ -17,17 +19,19 @@ export interface ConnectionBannerProps {
  * offline with the time the kept data was last updated, or refused. Renders
  * nothing while connected. A screen shows it above content it keeps.
  */
-export function ConnectionBanner({ connectionId, name, onPairAgain }: ConnectionBannerProps) {
+export function ConnectionBanner({ connectionId, name, onPairAgain, updatedAt: screenUpdatedAt }: ConnectionBannerProps) {
   const { t } = useTranslation("shell");
   const client = useMobileClient();
   const status = useConnectionStatus(connectionId);
-  const updatedAt = useInbox(connectionId).updatedAt;
+  const inboxUpdatedAt = useInbox(connectionId).updatedAt;
+  const updatedAt = screenUpdatedAt === undefined ? inboxUpdatedAt : screenUpdatedAt;
   const now = useNow();
   // A connection the client has not heard of yet is connecting.
   const state = status?.state ?? "connecting";
   if (state === "connected") return null;
 
-  const lastUpdated = updatedAt ?? status?.last_data_at ?? null;
+  // A screen that passes its own time (even null: nothing loaded) is not given the link's time instead.
+  const lastUpdated = screenUpdatedAt === undefined ? (updatedAt ?? status?.last_data_at ?? null) : updatedAt;
   const updated = lastUpdated === null ? t("banner_last_updated_never") : t("banner_last_updated", { when: longAgo(t, lastUpdated, now) });
 
   let chip: "warn" | "bad" = "warn";

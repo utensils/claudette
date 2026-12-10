@@ -27,7 +27,7 @@ describe("the conversation", () => {
     const { renderUi } = await setup();
     renderUi(ui());
     expect(await screen.findByText(FIRST)).toBeInTheDocument();
-    expect(await screen.findByText("seed-shop · fix/webhook-sig · +84 −12")).toBeInTheDocument();
+    expect(await screen.findByText("Saved payment methods · feat/saved-cards · +78 −5")).toBeInTheDocument();
     for (const name of ["Grep", "Read", "Edit"]) expect(screen.getByText(name)).toBeInTheDocument();
     expect(screen.getByText("2 agents")).toBeInTheDocument();
     expect(screen.getByText("1 running")).toBeInTheDocument();

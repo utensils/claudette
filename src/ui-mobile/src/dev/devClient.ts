@@ -1,15 +1,49 @@
 import { MobileClient } from "../client";
-import { MOCK_SAVED } from "../client/mockHost";
+import { DESKTOP_FEATURES, MOCK_SAVED } from "../client/mockHost";
 import { fixtureHost } from "./fixtures";
 
 /**
  * A client over the mock host, for `?mock=...` in a dev build. Query:
  * `mock=desktop|legacy-desktop`, `link=connected|down|connecting|reconnecting|offline|auth_failed`,
- * `empty=1` (nothing waiting), `role=viewer|collaborator|approver`, `relay=devices`. Dev builds only; `main.tsx` imports this dynamically.
+ * `empty=1` (nothing waiting), `role=viewer|collaborator|approver|operator|owner`,
+ * `fs=<px>` (root font size: 53 is the largest accessibility size), `hold=<method>` (that call never answers: its loading state),
+ * `pr=existing` (create_pull_request returns the pull request already open), `fail=<method>` (that call fails: its error state), `features=a,b` (advertise these too), `relay=devices`. Dev builds only; `main.tsx` imports this dynamically.
  */
 export async function createDevClient(params: URLSearchParams): Promise<MobileClient> {
   const profile = params.get("mock") === "legacy-desktop" ? "legacy-desktop" : "desktop";
-  const host = fixtureHost({ profile, empty: params.has("empty"), role: params.get("role") ?? undefined });
+  const extra = (params.get("features") ?? "").split(",").filter(Boolean);
+  const host = fixtureHost({
+    profile,
+    empty: params.has("empty"),
+    role: params.get("role") ?? undefined,
+    features: extra.length > 0 ? [...DESKTOP_FEATURES, ...extra] : undefined,
+  });
+  const fs = params.get("fs");
+  if (fs) document.documentElement.style.fontSize = `${Number(fs)}px`;
+  const hold = params.get("hold");
+  if (hold) host.hold(hold);
+  const fail = params.get("fail");
+  if (fail) {
+    host.reply(fail, () => {
+      throw "The desktop could not answer this just now.";
+    });
+  }
+  if (params.get("pr") === "existing") {
+    host.reply("create_pull_request", (p) => ({
+      created: false,
+      pull_request: {
+        number: 412,
+        title: "Reject stale webhook timestamps and add the verification unit tests for them",
+        state: "open",
+        url: "https://github.com/utensils/claudette/pull/412",
+        author: "",
+        branch: "fix/webhook-signature-check-with-a-very-long-branch-name",
+        base: String(p.base),
+        draft: false,
+        ci_status: null,
+      },
+    }));
+  }
   if (params.get("relay") === "devices") {
     host.relay = { supported: true, unsupported_reason: null, relay_url: "https://relay.example.com", enrolled: true, turned_off: false, removed: null, store_name: "the iOS Keychain" };
     host.relayDevices = [

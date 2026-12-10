@@ -1,0 +1,235 @@
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.list {
+  container-type: inline-size;
+  margin: 0;
+  padding: 0 var(--space-3);
+  list-style: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-2xl);
+  background: var(--surface-card);
+  min-width: 0;
+}
+
+.item {
+  border-top: 1px solid var(--divider-soft);
+}
+
+.item:first-child {
+  border-top: 0;
+}
+
+/* Wraps by em: at accessibility sizes the counts drop under the name instead of squeezing it. */
+.file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.selected {
+  padding-inline: var(--space-2);
+  margin-inline: calc(var(--space-2) * -1);
+  width: calc(100% + var(--space-2) * 2);
+  border-radius: var(--radius-md);
+  background: var(--surface-active);
+}
+
+.text {
+  display: flex;
+  flex: 1 1 9em;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  color: var(--text-primary);
+  font-size: var(--type-row-size);
+  font-weight: 500;
+  line-height: var(--type-row-lh);
+  overflow-wrap: anywhere;
+}
+
+.sub {
+  color: var(--text-dim);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  overflow-wrap: anywhere;
+}
+
+.counts {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  justify-content: flex-end;
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.added {
+  color: var(--diff-added-text);
+}
+
+.removed {
+  color: var(--diff-removed-text);
+}
+
+.hunkBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.hunkTitle {
+  margin: 0;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--type-row-size);
+  font-weight: 600;
+  line-height: var(--type-row-lh);
+  overflow-wrap: anywhere;
+}
+
+.hunkHeader {
+  margin: 0;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  overflow-wrap: anywhere;
+}
+
+/* A line is a gutter and its text; the text wraps inside its own column, so a
+   wrapped line stays under its own first character, never under the gutter. */
+.diff {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-meta-lh);
+}
+
+.line {
+  display: grid;
+  grid-template-columns: 4ch 2ch minmax(0, 1fr);
+  gap: 0;
+  color: var(--text-muted);
+}
+
+.gutter {
+  color: var(--text-faint);
+  text-align: end;
+  padding-inline-end: 1ch;
+  font-variant-numeric: tabular-nums;
+}
+
+.sign {
+  color: inherit;
+}
+
+.code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lineAdded {
+  color: var(--diff-added-text);
+}
+
+.lineRemoved {
+  color: var(--diff-removed-text);
+}
+
+.alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  overflow-wrap: anywhere;
+}
+
+.note {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  overflow-wrap: anywhere;
+}
+
+.prLink {
+  color: var(--text-muted);
+  font-size: var(--type-meta-size);
+  overflow-wrap: anywhere;
+}
+
+.prTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--type-row-size);
+  font-weight: 600;
+  line-height: var(--type-row-lh);
+  overflow-wrap: anywhere;
+}
+
+.sheetTitle {
+  margin: 0 0 var(--space-3);
+  color: var(--text-primary);
+  font-size: var(--type-sheet-size);
+  font-weight: 600;
+  line-height: var(--type-title-lh);
+  overflow-wrap: anywhere;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.fieldLabel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--text-dim);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  color: var(--text-primary);
+  font-size: var(--type-body-size);
+}
+
+.fieldLabel {
+  margin-block-end: calc(var(--space-1) * -1);
+  color: var(--text-dim);
+  font-size: var(--type-meta-size);
+  font-weight: 500;
+  line-height: var(--type-meta-lh);
+}

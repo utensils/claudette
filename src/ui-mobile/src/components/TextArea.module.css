@@ -1,0 +1,24 @@
+.area {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: calc(var(--tap-min) * 2);
+  padding: 10px 14px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 1rem;
+  line-height: var(--type-title-lh);
+  resize: none;
+}
+
+.area:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.area::placeholder {
+  color: var(--text-dim);
+}

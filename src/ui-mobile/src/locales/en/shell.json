@@ -38,5 +38,13 @@
   "soon_title": "{{feature}} is coming to this phone",
   "soon_body": "This screen arrives in a later build.",
   "machine_pill": "{{name}}, {{status}}. Switch machine",
-  "banner_state_connected": "Connected"
+  "banner_state_connected": "Connected",
+  "loading_title": "Loading",
+  "loading_body": "Asking {{name}} for the latest.",
+  "load_error_title": "{{feature}} did not load",
+  "retry": "Try again",
+  "unreachable_title": "Nothing loaded yet",
+  "unreachable_body": "{{name}} is not reachable. This screen loads when it is.",
+  "last_updated": "Last updated {{when}}",
+  "view_only": "View only: this phone's role cannot {{action}}."
 }

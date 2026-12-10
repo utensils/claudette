@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatSession, InitialData } from "../types";
+import type { ChatMessage, ChatSession, InitialData, Workspace } from "../types";
 import { RpcFailure, toRpcError, type RpcError } from "./errors";
 import type { ProvisionalMethods } from "./provisional";
 import type { Transport } from "./transport";
@@ -138,6 +138,20 @@ export interface BaseMethods {
     result: FileDiff;
   };
   restore_workspace: { params: { workspace_id: string }; result: unknown };
+  /** `repo_id` is the one spelling both hosts accept. */
+  create_workspace: {
+    params: { repo_id: string; name: string; preserve_name?: boolean };
+    result: CreatedWorkspace;
+  };
+  archive_workspace: { params: { workspace_id: string; delete_branch?: boolean }; result: unknown };
+}
+
+/** `create_workspace`'s reply (both hosts). */
+export interface CreatedWorkspace {
+  workspace: Workspace;
+  /** The chat session the workspace starts with: where the first message goes. */
+  default_session_id: string | null;
+  setup_result?: unknown;
 }
 
 export type RpcMethods = BaseMethods & ProvisionalMethods;

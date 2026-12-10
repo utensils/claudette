@@ -45,6 +45,7 @@ export const METHOD_ROLE: Readonly<Record<string, Role>> = {
   load_diff_files: "viewer",
   load_file_diff: "viewer",
   load_commit_file_diff: "viewer",
+  list_workspaces: "viewer",
   list_workspace_commits: "viewer",
   get_workspace_churn: "viewer",
   get_pr_status: "viewer",
@@ -54,6 +55,8 @@ export const METHOD_ROLE: Readonly<Record<string, Role>> = {
   submit_agent_approval: "approver",
   submit_plan_approval: "approver",
   stop_agent: "approver",
+  create_workspace: "operator",
+  archive_workspace: "operator",
   restore_workspace: "operator",
   create_pull_request: "operator",
   // Usage area (`src/model/capabilities/usage.rs`): account-wide spend and

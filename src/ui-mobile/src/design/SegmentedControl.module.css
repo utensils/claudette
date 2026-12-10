@@ -41,4 +41,10 @@
   .group {
     flex-direction: column;
   }
+
+  /* In a column \`flex: 1 1 0\` would collapse each segment to its minimum height, so
+     large labels overlap; a column wants each segment as tall as its text. */
+  .segment {
+    flex: 0 0 auto;
+  }
 }
