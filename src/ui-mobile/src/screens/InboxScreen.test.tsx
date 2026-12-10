@@ -48,7 +48,7 @@ describe("states", () => {
     let fail = true;
     const { renderUi } = await setup({
       configure: (host) =>
-        host.reply("inbox_feed", () => {
+        host.reply("get_inbox", () => {
           if (fail) throw "The host broke";
           return { needs_you: [], running: [], summary: { running: 0, needs_you: 0 } };
         }),
@@ -254,7 +254,7 @@ describe("the connection", () => {
     const { host, renderUi } = await setup();
     renderUi(ui());
     await heading("Saved payment methods");
-    const feeds = () => host.rpcCalls("inbox_feed").length;
+    const feeds = () => host.rpcCalls("get_inbox").length;
     const before = feeds();
 
     act(() => host.drop("saved-1"));
@@ -293,9 +293,9 @@ describe("the connection", () => {
     const { host, renderUi } = await setup();
     renderUi(ui());
     await heading("Saved payment methods");
-    const before = host.rpcCalls("inbox_feed").length;
+    const before = host.rpcCalls("get_inbox").length;
     act(() => host.comeToForeground());
-    await waitFor(() => expect(host.rpcCalls("inbox_feed").length).toBe(before + 1));
+    await waitFor(() => expect(host.rpcCalls("get_inbox").length).toBe(before + 1));
   });
 });
 

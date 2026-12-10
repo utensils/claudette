@@ -77,18 +77,16 @@ export const INBOX = {
   running: [
     wireRunning({
       workspace_name: "Webhook signature check",
-      title: "Webhook signature check",
+      chat_session_name: "Webhook signature check",
       chat_session_id: "chat-9",
-      latest_tool: "Edit",
-      latest_target: "src/webhooks/verify.rs",
+      latest_tool: { name: "Edit", target: "src/webhooks/verify.rs" },
       started_at: Date.now() - 11 * 60_000,
     }),
     wireRunning({
       workspace_name: "Address autocomplete",
-      title: "Address autocomplete",
+      chat_session_name: "Address autocomplete",
       chat_session_id: "chat-10",
-      latest_tool: "Bash",
-      latest_target: "npm test -- address",
+      latest_tool: { name: "Bash", target: "npm test -- address" },
       started_at: Date.now() - 7 * 60_000,
     }),
   ],

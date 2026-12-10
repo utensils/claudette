@@ -83,7 +83,7 @@ describe("PlanScreen", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Approve and run" }));
     expect(await screen.findByText("Something broke")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve and run" })).not.toBeDisabled();
-    message = "This item is no longer pending.";
+    message = "No pending permission request for tool_use_id tool-p (pending: [])";
     await userEvent.click(screen.getByRole("button", { name: "Approve and run" }));
     expect(await screen.findByText("Already decided")).toBeInTheDocument();
   });
