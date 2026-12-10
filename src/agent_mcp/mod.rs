@@ -264,6 +264,7 @@ pub fn compose_factory_subagent_mcp_nudge(
     send_to_user_enabled: bool,
     rich_blocks_enabled: bool,
 ) -> String {
+    let rich_blocks = rich_blocks_nudge_for_subagent();
     let mut parts: Vec<&str> = vec![
         MCP_SCHEDULING_NUDGE,
         tools::progress::GUIDANCE,
@@ -273,9 +274,21 @@ pub fn compose_factory_subagent_mcp_nudge(
         parts.push(SEND_TO_USER_NUDGE);
     }
     if rich_blocks_enabled {
-        parts.push(RICH_BLOCKS_NUDGE);
+        parts.push(&rich_blocks);
     }
     parts.join("\n\n")
+}
+
+/// The sentence in [`RICH_BLOCKS_NUDGE`] that steers a decision at the user.
+/// Factory subagents are told not to address the human owner, so their copy
+/// of the nudge leaves it out ([`rich_blocks_nudge_for_subagent`]).
+const RICH_BLOCKS_DECIDE_SENTENCE: &str = "When you need the user to decide, open with one ```callout (kind ask), then a ```choice with the options on the same criteria, and say which you recommend in prose. ";
+
+/// [`RICH_BLOCKS_NUDGE`] without [`RICH_BLOCKS_DECIDE_SENTENCE`]: the block
+/// limit, the code-citation sentence, the resource pointer and every schema
+/// stay.
+fn rich_blocks_nudge_for_subagent() -> String {
+    RICH_BLOCKS_NUDGE.replacen(RICH_BLOCKS_DECIDE_SENTENCE, "", 1)
 }
 
 /// Harness-aware [`compose_factory_subagent_mcp_nudge`]. Antigravity registers
@@ -777,16 +790,47 @@ mod builtin_tests {
                     },
                 );
                 let factory = compose_factory_subagent_mcp_nudge_for_harness(harness, true, on);
+                assert_eq!(nudge.contains(RICH_BLOCKS_NUDGE), on, "{harness:?} on={on}");
+                assert_eq!(
+                    factory.contains(&rich_blocks_nudge_for_subagent()),
+                    on,
+                    "{harness:?} on={on}"
+                );
                 for text in [&nudge, &factory] {
-                    assert_eq!(text.contains(RICH_BLOCKS_NUDGE), on, "{harness:?} on={on}");
                     assert_eq!(
                         text.contains("claudette://rich-blocks"),
                         on,
                         "{harness:?} on={on}"
                     );
                 }
+                // Subagents never get the steer to put a decision to the user.
+                assert!(!factory.contains("When you need the user to decide"));
             }
         }
+    }
+
+    /// Factory subagents do not address the human owner: their rich blocks
+    /// section drops only the decide sentence and keeps the limit, the code
+    /// citation, the resource pointer and every schema line.
+    #[test]
+    fn subagent_rich_blocks_nudge_drops_only_the_decide_sentence() {
+        assert!(RICH_BLOCKS_NUDGE.contains(RICH_BLOCKS_DECIDE_SENTENCE));
+        let sub = rich_blocks_nudge_for_subagent();
+        assert_eq!(
+            sub.len(),
+            RICH_BLOCKS_NUDGE.len() - RICH_BLOCKS_DECIDE_SENTENCE.len()
+        );
+        assert!(!sub.contains("When you need the user to decide"));
+        assert!(sub.contains("four is the ceiling"));
+        assert!(sub.contains(
+            "\nCite code with ```code and a commit instead of pasting it. Schema: claudette://rich-blocks\n"
+        ));
+        for line in RICH_BLOCKS_NUDGE.lines().filter(|l| l.starts_with("- ")) {
+            assert!(sub.contains(line), "{line}");
+        }
+        let factory = compose_factory_subagent_mcp_nudge(false, true);
+        assert!(factory.contains(&sub));
+        assert!(!factory.contains("When you need the user to decide"));
     }
 
     /// Codex receives the composed system prompt as `developerInstructions`
