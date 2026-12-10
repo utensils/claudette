@@ -266,22 +266,20 @@ describe("the composer", () => {
     const { host, renderUi } = await setup();
     renderUi(ui());
     await screen.findByText(FIRST);
-    await userEvent.click(screen.getByRole("button", { name: "Plan" }));
+    await userEvent.click(screen.getByRole("button", { name: "Plan off" }));
     expect(screen.getByRole("button", { name: "Plan on" })).toBeInTheDocument();
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Plan it{Enter}");
     await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1));
     expect(host.rpcCalls("send_chat_message")[0].params.plan_mode).toBe(true);
   });
 
-  it("shows neutral Plan and Model chips for a session whose settings the phone does not know, and sends neither", async () => {
+  it("reads Plan off and Default model for a session the phone does not know, which is what the host applies, and sends neither", async () => {
     forgetSessions();
     const { host, renderUi } = await setup();
     renderUi(ui());
     await screen.findByText(FIRST);
-    expect(screen.getByRole("button", { name: "Plan" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Model" })).toBeInTheDocument();
-    expect(screen.queryByText("Plan off")).not.toBeInTheDocument();
-    expect(screen.queryByText("Default model")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Plan off" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Default model" })).toBeInTheDocument();
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Hi{Enter}");
     await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1));
     const params = host.rpcCalls("send_chat_message")[0].params;
@@ -307,11 +305,11 @@ describe("the composer", () => {
     const { renderUi } = await setup();
     renderUi(ui());
     await screen.findByText(FIRST);
-    await userEvent.click(await screen.findByRole("button", { name: "Model" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Default model" }));
     const list = await within(screen.getByRole("dialog")).findByRole("list", { name: "Model" });
     await waitFor(() => expect(within(list).getAllByRole("listitem").length).toBeGreaterThan(4));
-    expect(within(list).getAllByRole("listitem").slice(0, 5).map((li) => li.textContent)).toEqual([
-      "Default model",
+    expect(within(list).getAllByRole("listitem")[0]).toHaveTextContent("Default model");
+    expect(within(list).getAllByRole("listitem").slice(1, 5).map((li) => li.textContent)).toEqual([
       "Opus 5.5 · Claude Code",
       "Sonnet 5 · Claude Code",
       "Haiku 4.5 · Claude Code",

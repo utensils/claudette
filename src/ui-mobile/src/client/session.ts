@@ -77,7 +77,7 @@ export class ConnectionSession {
       const told = currentCapabilities(this.capabilities.get())?.role;
       if (told && told !== error.actual) void this.refreshCapabilities();
     });
-    this.inbox = new InboxStore((inboxSource ?? rpcInboxSource)(this.rpc), now);
+    this.inbox = new InboxStore((inboxSource ?? ((rpc) => rpcInboxSource(rpc, connectionId)))(this.rpc), now);
   }
 
   /** Whether the host serves `feature`. False while unknown. */

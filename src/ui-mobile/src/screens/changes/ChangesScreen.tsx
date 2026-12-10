@@ -311,7 +311,7 @@ function FilesTab({ files, filePath, onSelect, diff, diffLoading, diffError, hun
           const on = f.path === filePath;
           return (
             <li key={f.path} className={styles.item}>
-              <button type="button" className={cx(styles.file, on && styles.selected)} aria-pressed={on} aria-label={`${f.path}, ${t(`status_${statusKey(f.status)}`)}`} onClick={() => onSelect(f.path)}>
+              <button type="button" className={cx(styles.file, on && styles.selected)} aria-pressed={on} aria-label={`${f.path}, ${t(`status_${statusKey(f.status)}`)}${untracked.has(f.path) ? `, ${t("untracked_label")}` : ""}`} onClick={() => onSelect(f.path)}>
                 <Icon name="file-code" size={18} />
                 <span className={styles.text}>
                   <span className={styles.name}>{name}</span>

@@ -44,7 +44,7 @@ describe("PairScreen", () => {
   it("tells the user where the pairing code is on the desktop: Share this machine in the sidebar", async () => {
     const { renderUi } = await setup({ connect: false });
     renderUi(ui());
-    expect(await screen.findByText("On your computer, click Share this machine in the sidebar and show the pairing code.")).toBeInTheDocument();
+    expect(await screen.findByText("On your computer, tap the share icon at the bottom of the sidebar (Share this machine) and show the pairing code.")).toBeInTheDocument();
     expect(screen.queryByText(/Settings › Remote/)).not.toBeInTheDocument();
   });
 

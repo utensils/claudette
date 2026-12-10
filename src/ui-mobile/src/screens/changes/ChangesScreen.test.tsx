@@ -64,6 +64,7 @@ describe("states", () => {
     });
     renderUi(ui());
     const row = await screen.findByRole("button", { name: /^notes\.txt,/ });
+    expect(row).toHaveAccessibleName("notes.txt, added, new, untracked");
     expect(within(row).getByText("New")).toBeInTheDocument();
     expect(within(row).queryByText("+0")).not.toBeInTheDocument();
     const other = screen.getByRole("button", { name: /^edit\.rs,/ });

@@ -14,6 +14,7 @@
   "checks_list": "Checks",
   "status_added": "added",
   "untracked": "New",
+  "untracked_label": "new, untracked",
   "status_modified": "modified",
   "status_deleted": "deleted",
   "status_renamed": "renamed",

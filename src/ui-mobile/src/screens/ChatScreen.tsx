@@ -100,10 +100,12 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
   const [sheet, setSheet] = useState<PendingControl | null>(null);
   const [text, setText] = useState("");
   // What this phone last sent the session with (the host reports neither; see `chat/sessionSettings.ts`).
-  // `undefined` is "not chosen": the chip is neutral and the message carries nothing for it.
-  const [planMode, setPlanMode] = useState<boolean | undefined>(() => recallSession(machine.id, chatSessionId).plan);
+  // A session it knows nothing about shows what the host applies to a message without them: plan off, default model.
+  const [planMode, setPlanMode] = useState<boolean>(() => recallSession(machine.id, chatSessionId).plan ?? false);
   const [models, setModels] = useState<ModelChoice[]>([]);
-  const [model, setModel] = useState<SessionModel | null | undefined>(() => recallSession(machine.id, chatSessionId).model);
+  const [remembered, setModel] = useState<SessionModel | null>(() => recallSession(machine.id, chatSessionId).model ?? null);
+  // A remembered model the host no longer lists is shown, and sent, as the default.
+  const model = remembered && (models.length === 0 || models.some((m) => m.id === `${remembered.backend_id}/${remembered.model}`)) ? remembered : null;
   const [modelSheet, setModelSheet] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const scroller = useRef<HTMLElement | null>(null);
@@ -253,7 +255,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
         content,
         message_id: id,
         permission_level: "full",
-        ...(planMode === undefined ? {} : { plan_mode: planMode }),
+        ...(planMode ? { plan_mode: true } : {}),
         ...(model ? { model: model.model, backend_id: model.backend_id } : {}),
       });
       rememberSession(machine.id, chatSessionId, { plan: planMode, model });
@@ -436,12 +438,12 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
         <Composer>
           <PillRow>
             <PillButton
-              label={planMode === undefined ? t("plan_unset") : planMode ? t("plan_on") : t("plan_off")}
+              label={planMode ? t("plan_on") : t("plan_off")}
               variant="ghost"
               onPress={() => setPlanMode((v) => !v)}
             />
             {modelsGate === "supported" ? (
-              <PillButton label={model === undefined ? t("model_unset") : (model?.label ?? t("model_default"))} variant="ghost" onPress={() => setModelSheet(true)} />
+              <PillButton label={model?.label ?? t("model_default")} variant="ghost" onPress={() => setModelSheet(true)} />
             ) : null}
           </PillRow>
           <TextInputRow
@@ -486,7 +488,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
             { id: "", label: t("model_default") },
             ...models.map((m) => ({ id: m.id, label: m.label })),
           ]}
-          selected={new Set(model === undefined ? [] : [model ? `${model.backend_id}/${model.model}` : ""])}
+          selected={new Set([model ? `${model.backend_id}/${model.model}` : ""])}
           onToggle={(id) => {
             const picked = models.find((m) => m.id === id);
             setModel(picked ? { backend_id: picked.backend_id, model: picked.model, label: picked.label } : null);
