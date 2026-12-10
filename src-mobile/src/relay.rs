@@ -1137,8 +1137,7 @@ pub(crate) async fn settled_presence(
     settled: impl FnMut(&Vec<OwnDevice>) -> bool,
 ) -> Vec<OwnDevice> {
     let _ = tokio::time::timeout(PRESENCE_WAIT, presence.wait_for(settled)).await;
-    let devices = presence.borrow().clone();
-    devices
+    presence.borrow().clone()
 }
 
 /// How long the machine list waits for the first presence state after
