@@ -74,6 +74,8 @@ export interface ChatSnapshot {
   pending_controls?: PendingAgentControl[];
   has_more: boolean;
   total_count: number;
+  /** The session's plan mode and model; absent from an older host or when unknown. Read with `hostSettingsOf`. */
+  turn_settings?: unknown;
 }
 
 export interface SendChatMessageParams {

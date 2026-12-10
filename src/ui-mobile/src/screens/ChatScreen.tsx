@@ -16,7 +16,8 @@ import {
   type ChatSnapshot,
 } from "../client";
 import { modelChoices, type ModelChoice } from "../client/claudeModels";
-import { recallSession, rememberSession, type SessionModel } from "../chat/sessionSettings";
+import { recallSession, rememberSession, type SessionModel, type SessionSettings } from "../chat/sessionSettings";
+import { hostSettingsOf, newReport, type HostSettings } from "../chat/turnSettings";
 import { asRecord, str } from "../client/decode";
 import { TimelineList } from "../chat/ChatParts";
 import { allowOnceOptionId, pendingFromPrompt, pendingFromSnapshot, planOf, questionsOf, targetOf, type PendingControl } from "../chat/pending";
@@ -57,6 +58,28 @@ interface Header {
 const MINUS = "−";
 /** Taps on Stop this soon after it replaced Send are ignored. */
 const STOP_GUARD_MS = 600;
+/**
+ * How long a send waits to re-read the session's plan mode and model from the
+ * host. A slower or failed read sends with what the chips show.
+ */
+export const SETTINGS_REREAD_MS = 1500;
+
+/** `promise`'s value, or `null` when it fails or takes longer than `ms`. */
+function withinMs<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
 
 /** `option_id` for Allow once, when the host offers allow-once and allow-always (see `allowOnceOptionId`). */
 function optionIdParam(input: Parameters<typeof allowOnceOptionId>[0]): { option_id?: string } {
@@ -104,13 +127,42 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
   const [planMode, setPlanMode] = useState<boolean>(() => recallSession(machine.id, chatSessionId).plan ?? false);
   const [models, setModels] = useState<ModelChoice[]>([]);
   const [remembered, setModel] = useState<SessionModel | null>(() => recallSession(machine.id, chatSessionId).model ?? null);
-  // A remembered model the host no longer lists is shown, and sent, as the default.
-  const model = remembered && (models.length === 0 || models.some((m) => m.id === `${remembered.backend_id}/${remembered.model}`)) ? remembered : null;
+  // A remembered model the host no longer lists is shown, and sent, as the default; one the host reported is kept.
+  const model =
+    remembered && (remembered.reported || models.length === 0 || models.some((m) => m.id === `${remembered.backend_id}/${remembered.model}`))
+      ? remembered
+      : null;
+  const modelLabel = model ? (models.find((m) => m.id === `${model.backend_id}/${model.model}`)?.label ?? model.label) : null;
   const [modelSheet, setModelSheet] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const scroller = useRef<HTMLElement | null>(null);
 
+  // The host's last report of the session's plan mode and model (`chat/turnSettings.ts`).
+  const lastReport = useRef<HostSettings | null>(null);
+  /** Take a new host report into the chips and the remembered settings; returns what changed. */
+  const takeReport = useCallback(
+    (snap: unknown): HostSettings | null => {
+      const report = hostSettingsOf(snap);
+      const change = newReport(report, lastReport.current, recallSession(machine.id, chatSessionId));
+      if (report) lastReport.current = report;
+      if (!change) return null;
+      const patch: SessionSettings = {};
+      if (change.plan !== undefined) {
+        patch.plan = change.plan;
+        setPlanMode(change.plan);
+      }
+      if (change.model !== undefined) {
+        patch.model = change.model;
+        setModel(change.model);
+      }
+      rememberSession(machine.id, chatSessionId, patch);
+      return change;
+    },
+    [machine.id, chatSessionId],
+  );
+
   const applySnapshot = useCallback((snap: ChatSnapshot) => {
+    takeReport(snap);
     setSnapshot(snap);
     setLoadError(null);
     setPrompts(pendingFromSnapshot(snap));
@@ -120,7 +172,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
     setRunning(active);
     // A finished turn's tools and text are persisted now; a running one's are still live.
     if (!active) setLive(EMPTY_TURN);
-  }, []);
+  }, [takeReport]);
 
   const fetchSnapshot = useCallback(async () => {
     try {
@@ -249,16 +301,23 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
     setFailure(null);
     setOptimistic((prev) => [...prev, { id, text: content }]);
     setText("");
+    // Re-read the session's plan mode and model first: a choice made on the desktop since the
+    // last report would otherwise be undone by this message. Meanwhile the chips keep what they
+    // show; a read that fails or takes longer than SETTINGS_REREAD_MS sends with that.
+    const fresh = await withinMs(session.rpc.call("get_chat_snapshot", { chat_session_id: chatSessionId, limit: 1 }), SETTINGS_REREAD_MS);
+    const change = fresh ? takeReport(fresh) : null;
+    const plan = change?.plan ?? planMode;
+    const sendModel = change?.model !== undefined ? change.model : model;
     try {
       await session.rpc.call("send_chat_message", {
         chat_session_id: chatSessionId,
         content,
         message_id: id,
         permission_level: "full",
-        ...(planMode ? { plan_mode: true } : {}),
-        ...(model ? { model: model.model, backend_id: model.backend_id } : {}),
+        ...(plan ? { plan_mode: true } : {}),
+        ...(sendModel ? { model: sendModel.model, backend_id: sendModel.backend_id } : {}),
       });
-      rememberSession(machine.id, chatSessionId, { plan: planMode, model });
+      rememberSession(machine.id, chatSessionId, { plan, model: sendModel });
       stopArmedAt.current = Date.now() + STOP_GUARD_MS;
       setRunning(true);
     } catch (e) {
@@ -266,7 +325,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
       setText(content);
       setFailure(toRpcError(e).message);
     }
-  }, [text, connected, canSend, session, machine.id, chatSessionId, planMode, model]);
+  }, [text, connected, canSend, session, machine.id, chatSessionId, planMode, model, takeReport]);
 
   const stop = useCallback(async () => {
     // A second tap of a double tap on Send lands on Stop: ignore it.
@@ -443,7 +502,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
               onPress={() => setPlanMode((v) => !v)}
             />
             {modelsGate === "supported" ? (
-              <PillButton label={model?.label ?? t("model_default")} variant="ghost" onPress={() => setModelSheet(true)} />
+              <PillButton label={modelLabel ?? t("model_default")} variant="ghost" onPress={() => setModelSheet(true)} />
             ) : null}
           </PillRow>
           <TextInputRow

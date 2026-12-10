@@ -1,8 +1,9 @@
 /**
  * What this phone last sent a chat session with: its plan mode and model.
  *
- * The host does not report either (`get_chat_snapshot`'s `session` carries
- * neither; they live in the desktop's UI store), and a message sent without
+ * An older host does not report either (a newer one reports them in
+ * `get_chat_snapshot`'s `turn_settings`, see `turnSettings.ts`, which wins when
+ * it is new), and a message sent without
  * them starts the agent with plan mode off and the default model. So the
  * phone remembers what it chose itself (New task's "Plan first" and model, or
  * the last send from the chat) and sends it again with each message, instead
@@ -14,6 +15,8 @@ export interface SessionModel {
   backend_id: string;
   model: string;
   label: string;
+  /** Reported by the host (`chat/turnSettings.ts`): kept and sent even when the host's model list lacks it. */
+  reported?: true;
 }
 
 export interface SessionSettings {

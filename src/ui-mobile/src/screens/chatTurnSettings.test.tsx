@@ -1,0 +1,131 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetSessions, rememberSession } from "../chat/sessionSettings";
+import { chatSnapshot, planSnapshot } from "../dev/fixtures";
+import type { MockHost } from "../client/mockHost";
+import { MACHINE, setup } from "../test/harness";
+import { ChatScreen } from "./ChatScreen";
+
+// The chips follow the session's plan mode and model as the host reports them
+// (`turn_settings` in `get_chat_snapshot`), and a plain message sends them back,
+// so it keeps the session's settings instead of resetting them.
+
+const CHAT = "chat-1";
+const chat = () => (
+  <ChatScreen machine={MACHINE} chatSessionId={CHAT} workspaceId="ws-1" title="Saved payment methods" onBack={vi.fn()} onReviewPlan={vi.fn()} onPairAgain={vi.fn()} />
+);
+const NEXT = { chat_session_id: CHAT, content: "Go ahead", message_id: expect.any(String), permission_level: "full" };
+const PLAN_ON_HAIKU = { plan_mode: true, model: "haiku", backend_id: "anthropic" };
+
+/** Answer `get_chat_snapshot` with `turn_settings()` (absent when it returns undefined). */
+function reports(host: MockHost, turnSettings: () => unknown, base: () => Record<string, unknown> = chatSnapshot) {
+  host.reply("get_chat_snapshot", () => {
+    const ts = turnSettings();
+    return ts === undefined ? base() : { ...base(), turn_settings: ts };
+  });
+}
+
+async function send(host: MockHost, n = 1) {
+  await userEvent.type(await screen.findByRole("textbox", { name: "Message" }), "Go ahead{Enter}");
+  await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(n), { timeout: 4000 });
+  return host.rpcCalls("send_chat_message")[n - 1].params;
+}
+
+beforeEach(() => forgetSessions());
+
+describe("a newer host reports the session's settings", () => {
+  it("a session in plan mode on Haiku: the chips show it and a plain message keeps it", async () => {
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => PLAN_ON_HAIKU) });
+    renderUi(chat());
+    expect(await screen.findByRole("button", { name: "Plan on" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Haiku 4.5 · Claude Code" })).toBeInTheDocument();
+    expect(await send(host)).toEqual({ ...NEXT, plan_mode: true, model: "haiku", backend_id: "anthropic" });
+  });
+
+  it("wins over what the phone remembers when it is newer (a plan approved on the desktop)", async () => {
+    rememberSession(MACHINE.id, CHAT, { plan: true });
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => ({ plan_mode: false, model: null })) });
+    renderUi(chat());
+    expect(await screen.findByRole("button", { name: "Plan off" })).toBeInTheDocument();
+    expect(await send(host)).toEqual(NEXT);
+  });
+
+  it("after a plan is approved in the chat, the host's report turns the chip off and the next message is not in plan mode", async () => {
+    let approved = false;
+    const { host, renderUi } = await setup({
+      configure: (h) => {
+        reports(h, () => ({ ...PLAN_ON_HAIKU, plan_mode: !approved }), () => (approved ? chatSnapshot() : planSnapshot()));
+        h.reply("submit_plan_approval", () => {
+          approved = true;
+          return null;
+        });
+      },
+    });
+    renderUi(<ChatScreen machine={MACHINE} chatSessionId="chat-2" workspaceId="ws-1" title="Order history pagination" onBack={vi.fn()} onReviewPlan={vi.fn()} onPairAgain={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Plan on" })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(await screen.findByRole("button", { name: "Plan off" })).toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Go ahead{Enter}");
+    await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1));
+    expect(host.rpcCalls("send_chat_message")[0].params).toEqual({
+      chat_session_id: "chat-2",
+      content: "Go ahead",
+      message_id: expect.any(String),
+      permission_level: "full",
+      model: "haiku",
+      backend_id: "anthropic",
+    });
+  });
+
+  it("a choice made on the desktop since the last report reaches the send (re-read before sending)", async () => {
+    let ts: unknown = { plan_mode: false, model: null };
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => ts) });
+    renderUi(chat());
+    expect(await screen.findByRole("button", { name: "Plan off" })).toBeInTheDocument();
+    ts = PLAN_ON_HAIKU;
+    expect(await send(host)).toEqual({ ...NEXT, plan_mode: true, model: "haiku", backend_id: "anthropic" });
+    expect(screen.getByRole("button", { name: "Plan on" })).toBeInTheDocument();
+  });
+
+  it("a chip changed but not sent survives a report that brings nothing new", async () => {
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => PLAN_ON_HAIKU) });
+    renderUi(chat());
+    await userEvent.click(await screen.findByRole("button", { name: "Plan on" }));
+    expect(screen.getByRole("button", { name: "Plan off" })).toBeInTheDocument();
+    expect(await send(host)).toEqual({ ...NEXT, model: "haiku", backend_id: "anthropic" });
+  });
+
+  it("a re-read that hangs or fails does not block the send: it goes with what the chips show", async () => {
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => PLAN_ON_HAIKU) });
+    renderUi(chat());
+    expect(await screen.findByRole("button", { name: "Plan on" })).toBeInTheDocument();
+    host.hold("get_chat_snapshot");
+    expect(await send(host)).toEqual({ ...NEXT, plan_mode: true, model: "haiku", backend_id: "anthropic" });
+    expect(screen.getByRole("button", { name: "Plan on" })).toBeInTheDocument();
+
+    host.release("get_chat_snapshot");
+    host.reply("get_chat_snapshot", () => {
+      throw "Session not found";
+    });
+    expect(await send(host, 2)).toEqual({ ...NEXT, plan_mode: true, model: "haiku", backend_id: "anthropic" });
+  });
+});
+
+describe("an older host reports nothing", () => {
+  it("behaves as before: the remembered settings are shown and sent", async () => {
+    rememberSession(MACHINE.id, CHAT, { plan: true, model: { backend_id: "anthropic", model: "haiku", label: "Haiku 4.5 · Claude Code" } });
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => undefined) });
+    renderUi(chat());
+    expect(await screen.findByRole("button", { name: "Plan on" })).toBeInTheDocument();
+    expect(await send(host)).toEqual({ ...NEXT, plan_mode: true, model: "haiku", backend_id: "anthropic" });
+  });
+
+  it("and with nothing remembered: Plan off, Default model, neither sent", async () => {
+    const { host, renderUi } = await setup({ configure: (h) => reports(h, () => undefined) });
+    renderUi(chat());
+    expect(await screen.findByRole("button", { name: "Plan off" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Default model" })).toBeInTheDocument();
+    expect(await send(host)).toEqual(NEXT);
+  });
+});
