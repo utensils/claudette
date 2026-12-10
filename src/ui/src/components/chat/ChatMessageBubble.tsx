@@ -110,7 +110,11 @@ export const ChatMessageBubble = memo(function ChatMessageBubble({
     >
       {msg.role === "User" && (
         <div className={styles.roleLabel}>
-          <MessageAuthorLabel author={msg.author} workspaceId={msg.workspace_id} />
+          <MessageAuthorLabel
+            author={msg.author}
+            workspaceId={msg.workspace_id}
+            messageId={msg.id}
+          />
           {msg.scheduled_task_id && (
             <span className={styles.scheduledBadge} title={t("scheduled_badge_title")}>
               {t("scheduled_badge")}

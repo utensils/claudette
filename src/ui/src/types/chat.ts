@@ -38,7 +38,10 @@ export type MessageAuthor =
       /** What the relay calls the account. Unverified: never show it alone. */
       display_name?: string | null;
       own_account?: boolean;
-    };
+    }
+  /** An author kind this version does not know (Rust `Author::Other`). A
+   *  newer host may also send kinds not listed here at all. */
+  | { kind: "other" };
 
 export type SessionStatus = "Active" | "Archived";
 export type SessionAttentionKind = "Ask" | "Plan";

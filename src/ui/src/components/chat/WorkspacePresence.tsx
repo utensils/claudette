@@ -22,8 +22,16 @@ export function WorkspacePresence({
   const remoteConnectionId = useAppStore(
     (s) => s.workspaces.find((w) => w.id === workspaceId)?.remote_connection_id ?? null,
   );
+  // Report only when someone else could see it: on another machine's
+  // workspace, or while this machine is shared or on a relay.
+  const sharing = useAppStore((s) => s.localServerRunning || !!s.relayStatus?.enabled);
   usePresenceEvents();
-  useReportPresence(workspaceId, remoteConnectionId, chatSessionId);
+  useReportPresence(
+    workspaceId,
+    remoteConnectionId,
+    chatSessionId,
+    remoteConnectionId != null || sharing,
+  );
   const ctx = useAuthorContext(workspaceId);
   const participants = useAppStore((s) => s.workspacePresence[workspaceId] ?? NO_PARTICIPANTS);
   const selfKey = useAppStore((s) =>
@@ -33,8 +41,17 @@ export function WorkspacePresence({
   if (others.length === 0) return null;
 
   return (
-    <div className={styles.presenceBar} role="status" aria-live="polite" data-testid="workspace-presence">
-      <span className={styles.presenceLabel}>{t("presence_here")}</span>
+    // Not a live region: presence changes every few seconds and would
+    // interrupt a screen reader. Each chip carries its full detail.
+    <div
+      className={styles.presenceBar}
+      role="group"
+      aria-label={t("presence_label")}
+      data-testid="workspace-presence"
+    >
+      <span className={styles.presenceLabel} aria-hidden="true">
+        {t("presence_here")}
+      </span>
       {others.map((p) => (
         <span key={p.key} className={styles.presenceChip} data-testid="presence-participant">
           <AuthorName display={describeAuthor(p.author, ctx)} />

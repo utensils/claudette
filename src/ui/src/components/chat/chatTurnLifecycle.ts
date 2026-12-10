@@ -20,6 +20,9 @@ export function addPersistedUserMessageToStore(
   attachments?: AttachmentInput[],
 ) {
   const store = useAppStore.getState();
+  // This window sent it: it reads as "you" even where the host records
+  // this device as the author, or (an older host) records nothing.
+  store.markSentHere(messageId);
   store.addChatMessage(
     sessionId,
     makeChatMessage({

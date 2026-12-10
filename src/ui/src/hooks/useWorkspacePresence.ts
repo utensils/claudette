@@ -24,8 +24,11 @@ export function usePresenceEvents() {
     let active = true;
     const unlisten = listen<WorkspacePresence>("workspace-presence", (event) => {
       if (!active) return;
-      const { workspace_id, participants } = event.payload;
-      useAppStore.getState().setWorkspacePresence(workspace_id, participants);
+      const { workspace_id, participants, remote_connection_id } = event.payload;
+      const store = useAppStore.getState();
+      // A host that sends presence also records message authors.
+      if (remote_connection_id) store.markAttributingConnection(remote_connection_id);
+      store.receiveWorkspacePresence(workspace_id, participants);
     });
     return () => {
       active = false;
@@ -48,11 +51,14 @@ function fromTerminal(target: EventTarget | null): boolean {
  *  few seconds, on a chat switch, when typing starts in the composer, and
  *  when a terminal gains or loses focus. Leaves when the workspace is no
  *  longer shown. Presence is best-effort: errors (an older host that does
- *  not know presence, a dropped connection) are ignored. */
+ *  not know presence, a dropped connection) are ignored. `enabled` false
+ *  (nothing is shared and the workspace is local) reports nothing and
+ *  sets up no timers or listeners. */
 export function useReportPresence(
   workspaceId: string | null,
   remoteConnectionId: string | null,
   chatSessionId: string | null,
+  enabled = true,
 ) {
   const typingUntil = useRef(0);
   const lastTypingReport = useRef(0);
@@ -60,9 +66,25 @@ export function useReportPresence(
   const chat = useRef(chatSessionId);
   const reportNow = useRef<() => void>(() => {});
 
+  // A chat switch is reported at once, without leaving the workspace.
+  // Declared before the workspace effect so that, when both change in one
+  // render, the chat is current before the new workspace's first report
+  // (the old workspace's cleanup has already made `reportNow` a no-op).
   useEffect(() => {
-    if (!workspaceId) return;
+    if (chat.current === chatSessionId) return;
+    chat.current = chatSessionId;
+    reportNow.current();
+  }, [chatSessionId]);
+
+  useEffect(() => {
+    if (!workspaceId || !enabled) return;
     let stopped = false;
+    // Nothing from the previous workspace carries over: not its chat, and
+    // not typing or a focused terminal.
+    chat.current = chatSessionId;
+    typingUntil.current = 0;
+    lastTypingReport.current = 0;
+    inTerminal.current = false;
 
     const report = () => {
       if (stopped || document.hidden) return;
@@ -77,6 +99,8 @@ export function useReportPresence(
         reportRemotePresence(remoteConnectionId, r)
           .then((reply) => {
             if (stopped || !reply?.presence) return;
+            // A host that serves presence also records message authors.
+            store.markAttributingConnection(remoteConnectionId);
             store.setPresenceSelfKey(remoteConnectionId, reply.you);
             store.setWorkspacePresence(workspaceId, reply.presence.participants);
           })
@@ -139,12 +163,8 @@ export function useReportPresence(
         leaveLocalPresence().catch(() => {});
       }
     };
-  }, [workspaceId, remoteConnectionId]);
-
-  // A chat switch is reported at once, without leaving the workspace.
-  useEffect(() => {
-    if (chat.current === chatSessionId) return;
-    chat.current = chatSessionId;
-    reportNow.current();
-  }, [chatSessionId]);
+    // `chatSessionId` is read once, at the start; later switches go
+    // through the effect above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId, remoteConnectionId, enabled]);
 }
