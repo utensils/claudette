@@ -203,6 +203,13 @@
     border-bottom: 0;
   }
 
+  /* Chips and buttons keep their own width instead of filling the cell. */
+  .table tbody th > *,
+  .table tbody td > * {
+    justify-self: start;
+    min-width: 0;
+  }
+
   .table tbody th::before,
   .table tbody td::before {
     content: attr(data-label);

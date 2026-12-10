@@ -154,6 +154,7 @@ function LibraryBrowser() {
         <SegmentedControl<DocumentsLibraryTab>
           aria-label={t("decisions.tab_label")}
           size="sm"
+          className={styles.tabs}
           value={tab}
           onChange={setTab}
           options={[
