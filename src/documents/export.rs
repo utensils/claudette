@@ -6,6 +6,8 @@
 //! Outside the app `claudette-doc://` does not resolve, so the block kit's
 //! `<script src>` is replaced by the kit itself ([`inline_kit`]); inline
 //! scripts are already allowed, so the meta policy needs no kit source.
+//! The version's block resources sidecar (#1220), if any, is inlined as the
+//! same JSON element the doc scheme injects.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -166,6 +168,16 @@ impl DocumentStore<'_> {
         let mut html = self.version_html(id, number)?;
         if let Some(kit) = kit {
             html = inline_kit(&html, kit);
+        }
+        // The version's block resources (#1220) go in as the app serves
+        // them, so file-backed blocks draw offline too.
+        if let Some(element) = self
+            .blobs
+            .read_resources(id, number)?
+            .as_deref()
+            .and_then(super::resources::resources_element)
+        {
+            html = super::protocol::insert_before_body_close(&html, &element);
         }
         let hosts = settings::cdn_allowlist(self.db);
         Ok(ExportedDocument {

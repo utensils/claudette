@@ -1098,7 +1098,12 @@ async fn write_replies_carry_the_publish_warnings() {
         .iter()
         .map(|w| w["code"].as_str().unwrap())
         .collect();
-    assert_eq!(codes, vec!["code_unpinned", "missing_alt"]);
+    // a.rs cannot be stored with the version (#1220), so the block will
+    // draw "not available".
+    assert_eq!(
+        codes,
+        vec!["code_unpinned", "missing_alt", "resource_unavailable"]
+    );
 }
 
 #[cfg(not(windows))]

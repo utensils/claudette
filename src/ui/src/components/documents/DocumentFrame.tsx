@@ -26,6 +26,19 @@ export interface DocumentSelection {
   version: number;
 }
 
+/**
+ * Choose clicked in a document's choice block. Every field is written by the
+ * document (validated for type, length and control characters only): show
+ * it as quoted data, never act on it beyond a pill the user sends.
+ */
+export interface DocumentChoice {
+  optionId: string;
+  optionName: string;
+  caption: string;
+  documentId: string;
+  version: number;
+}
+
 export interface DocumentFrameProps {
   documentId: string;
   version: number;
@@ -47,6 +60,13 @@ export interface DocumentFrameProps {
    */
   onOpenLink?: (url: string) => void;
   /**
+   * Called when the user clicks Choose in a choice block, only right after a
+   * gesture while this frame has focus. Without it, Choose in this frame
+   * does nothing (the library's review view, thumbnails). The fields are
+   * attacker-controlled (see `DocumentChoice`).
+   */
+  onChoice?: (choice: DocumentChoice) => void;
+  /**
    * `false` makes the frame a picture of the document: it reports its
    * height, but selection and open-link messages are ignored (no
    * confirmation, no callbacks), and the frame is out of the tab order.
@@ -59,7 +79,7 @@ export interface DocumentFrameProps {
 /**
  * The only place an agent-written document is embedded. The document runs in
  * a sandboxed frame (`allow-scripts allow-popups`, opaque origin) served from
- * `claudette-doc://`, and can reach the app only by posting the three
+ * `claudette-doc://`, and can reach the app only by posting the four
  * validated messages in `documentFrameMessages.ts`. The app never posts
  * anything to the frame.
  */
@@ -71,6 +91,7 @@ export function DocumentFrame({
   autoHeight = false,
   onSelection,
   onOpenLink,
+  onChoice,
   interactive = true,
 }: DocumentFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -85,9 +106,11 @@ export function DocumentFrame({
   // Keep the latest callbacks without re-subscribing on every render.
   const onSelectionRef = useRef(onSelection);
   const onOpenLinkRef = useRef(onOpenLink);
+  const onChoiceRef = useRef(onChoice);
   useEffect(() => {
     onSelectionRef.current = onSelection;
     onOpenLinkRef.current = onOpenLink;
+    onChoiceRef.current = onChoice;
   });
 
   useEffect(() => {
@@ -128,6 +151,20 @@ export function DocumentFrame({
             pendingLinkRef.current = message.url;
             setPendingLink(message.url);
           }
+          break;
+        }
+        case "choice": {
+          if (!interactive) return;
+          // Like a link: only for a gesture in this frame just now.
+          if (!hasUserActivation(navigator)) return;
+          if (frameRef.current === null || document.activeElement !== frameRef.current) return;
+          onChoiceRef.current?.({
+            optionId: message.optionId,
+            optionName: message.optionName,
+            caption: message.caption,
+            documentId: message.documentId,
+            version: message.version,
+          });
           break;
         }
       }

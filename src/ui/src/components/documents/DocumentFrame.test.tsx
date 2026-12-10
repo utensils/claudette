@@ -304,4 +304,53 @@ describe("DocumentFrame", () => {
     });
     expect(onSelection).toHaveBeenCalledTimes(60);
   });
+
+  describe("choice", () => {
+    const pick = { kind: "choice", optionId: "B", optionName: "Catch up", caption: "Missed runs" };
+    const expected = { optionId: "B", optionName: "Catch up", caption: "Missed runs", documentId: ID, version: 2 };
+
+    it("hands a pick to onChoice after a gesture in the focused frame", async () => {
+      const onChoice = vi.fn();
+      const { container } = await renderUi(
+        <DocumentFrame documentId={ID} version={2} title="Report" onChoice={onChoice} />,
+      );
+      const frame = frameOf(container);
+      focused = frame;
+      await post(frame.contentWindow, pick);
+      expect(onChoice).toHaveBeenCalledWith(expected);
+    });
+
+    it("ignores a pick without a gesture, without focus, or from a non-interactive frame", async () => {
+      const onChoice = vi.fn();
+      const { container } = await renderUi(
+        <DocumentFrame documentId={ID} version={2} title="Report" onChoice={onChoice} />,
+      );
+      const frame = frameOf(container);
+      focused = frame;
+      setActivation(false);
+      await post(frame.contentWindow, pick);
+      setActivation(true);
+      focused = null;
+      await post(frame.contentWindow, pick);
+      expect(onChoice).not.toHaveBeenCalled();
+      await cleanupUi();
+
+      const quiet = await renderUi(
+        <DocumentFrame documentId={ID} version={2} title="" interactive={false} onChoice={onChoice} />,
+      );
+      focused = frameOf(quiet.container);
+      await post(frameOf(quiet.container).contentWindow, pick);
+      expect(onChoice).not.toHaveBeenCalled();
+    });
+
+    it("ignores a pick for another version", async () => {
+      const onChoice = vi.fn();
+      const { container } = await renderUi(
+        <DocumentFrame documentId={ID} version={2} title="Report" onChoice={onChoice} />,
+      );
+      focused = frameOf(container);
+      await post(frameOf(container).contentWindow, { ...pick, version: 1 });
+      expect(onChoice).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -247,3 +247,46 @@ describe("splitUrlForDisplay", () => {
     expect(splitUrlForDisplay("javascript:alert(1)")).toBeNull();
   });
 });
+
+describe("parseDocumentFrameMessage: choice", () => {
+  const pick = { kind: "choice", optionId: "B", optionName: "Catch up on wake", caption: "Missed runs" };
+
+  it("accepts a pick from the mounted frame and binds it to the mounted version", () => {
+    expect(parseDocumentFrameMessage(msg(pick), frameWindow, mounted)).toEqual({
+      ...pick,
+      documentId: ID,
+      version: 3,
+    });
+    // Exactly at the caps.
+    const full = { ...pick, optionId: "x".repeat(16), optionName: "n".repeat(200), caption: "c".repeat(200) };
+    expect(parseDocumentFrameMessage(msg(full), frameWindow, mounted)).not.toBeNull();
+  });
+
+  it("drops each malformed variant", () => {
+    const bad: Array<Record<string, unknown>> = [
+      { optionId: undefined },
+      { optionId: 7 },
+      { optionName: null },
+      { caption: ["Missed runs"] },
+      { optionId: "" },
+      { optionName: "   " },
+      { optionId: "x".repeat(17) },
+      { optionName: "n".repeat(201) },
+      { caption: "c".repeat(201) },
+      { optionName: "line\nbreak" },
+      { caption: "bell\u0007" },
+      { optionId: "B\u0085" },
+    ];
+    for (const fields of bad) {
+      expect(parseDocumentFrameMessage(msg({ ...pick, ...fields }), frameWindow, mounted), JSON.stringify(fields)).toBeNull();
+    }
+  });
+
+  it("drops a forged id, version or source", () => {
+    expect(parseDocumentFrameMessage(msg({ ...pick, documentId: "other" }), frameWindow, mounted)).toBeNull();
+    expect(parseDocumentFrameMessage(msg({ ...pick, version: 2 }), frameWindow, mounted)).toBeNull();
+    expect(parseDocumentFrameMessage(msg({ ...pick, version: "3" }), frameWindow, mounted)).toBeNull();
+    expect(parseDocumentFrameMessage(msg(pick, { name: "other frame" }), frameWindow, mounted)).toBeNull();
+    expect(parseDocumentFrameMessage(msg(pick, null), frameWindow, mounted)).toBeNull();
+  });
+});

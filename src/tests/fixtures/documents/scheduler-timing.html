@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scheduler timing</title>
+<style>
+body { margin: 0; background: var(--cd-bg); color: var(--cd-text); font: 16px/1.6 var(--cd-font-sans); }
+main { max-width: var(--cd-page-width); margin: 0 auto; padding: var(--cd-space-8) var(--cd-space-4); display: flex; flex-direction: column; gap: var(--cd-space-4); }
+.eyebrow { color: var(--cd-muted); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+h1 { margin: 0; font-size: 24px; line-height: 32px; }
+p { margin: 0; max-width: var(--cd-measure); }
+</style>
+</head>
+<body>
+<main>
+<div class="eyebrow">Decision · Scheduler</div>
+<h1>Scheduler timing stays in-process.</h1>
+<p>Scheduled runs fire from the app's own timer. A run due while the machine sleeps fires when the timer next ticks.</p>
+<cd-callout kind="note" by="Nov 21">No background helper: nothing new to sign or install.</cd-callout>
+<cd-metrics src="#timer-numbers"></cd-metrics>
+<script type="application/json" id="timer-numbers">{
+  "tiles": [
+    { "label": "Schedules", "value": "9" },
+    { "label": "Median drift", "value": "0.4 s" }
+  ],
+  "source": "scheduler_runs, Nov 1 to Nov 20",
+  "as_of": "Nov 20"
+}</script>
+<cd-decision src="#timing-decision"></cd-decision>
+<script type="application/json" id="timing-decision">{
+  "decided": "Keep scheduler timing in-process, on the app's timer.",
+  "because": "One timer is simpler to test, and drift stays under a second while the app runs.",
+  "rejected": ["A launchd helper", "A cron entry per schedule"],
+  "revisit_if": "Runs missed during sleep start to matter."
+}</script>
+<script src="claudette-doc://kit/blocks.js"></script>
+</main>
+</body>
+</html>

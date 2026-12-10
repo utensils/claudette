@@ -1,5 +1,5 @@
 import { SpecError } from "../fields";
-import type { BlockHost, CodeExcerpt, CodeExcerptRequest, HostTextFile } from "../host";
+import type { BlockHost, ChooseRequest, CodeExcerpt, CodeExcerptRequest, HostTextFile } from "../host";
 import type { DocumentBlockResources } from "./documentResources";
 
 export interface DocumentHostOptions {
@@ -8,6 +8,9 @@ export interface DocumentHostOptions {
    *  null when it has none. */
   resources: () => Promise<DocumentBlockResources | null>;
   now?: () => Date;
+  /** Choose: hand the pick to the bridge. Absent (an exported copy with no
+   *  app around it): choice blocks draw without Choose buttons. */
+  choose?: (request: ChooseRequest) => void;
 }
 
 const own = <T>(record: Record<string, T>, key: string): T | undefined =>
@@ -20,15 +23,17 @@ const own = <T>(record: Record<string, T>, key: string): T | undefined =>
  * network). Anything missing draws "not available in this document" (a
  * `SpecError`, shown as written).
  *
- * Not offered, so their controls are hidden: Choose (posting through the
- * bridge is issue #1220), open in editor (there is no editor), copy (the
- * sandboxed frame has no clipboard).
+ * Choose posts the pick through the bridge to the app (`documentChoice.ts`)
+ * when the document is in a frame. Not offered, so their controls are
+ * hidden: open in editor (there is no editor), copy (the sandboxed frame has
+ * no clipboard).
  */
-export function createDocumentBlockHost({ t, resources, now }: DocumentHostOptions): BlockHost {
+export function createDocumentBlockHost({ t, resources, now, choose }: DocumentHostOptions): BlockHost {
   const unavailable = (path: string) => new SpecError(t("rich_block_doc_unavailable", { path }));
   return {
     t,
     now: now ?? (() => new Date()),
+    choose,
     readTextFile: async (path): Promise<HostTextFile> => {
       const r = await resources();
       const file = r ? own(r.files, path) : undefined;

@@ -25,7 +25,7 @@ import {
   type DocumentPaneState,
 } from "../../../stores/slices/uiSlice";
 import { ResizeHandle } from "../../layout/ResizeHandle";
-import { DocumentFrame, type DocumentSelection } from "../DocumentFrame";
+import { DocumentFrame, type DocumentChoice, type DocumentSelection } from "../DocumentFrame";
 import { LoadingLabel } from "../../ui";
 import { DocumentMetaRow } from "./DocumentMetaRow";
 import { DocumentPaneHeader } from "./DocumentPaneHeader";
@@ -56,6 +56,9 @@ export interface DocumentPaneProps {
    *  active. The frame reports no position for a selection, so this is not
    *  anchored to the selected text. */
   renderSelectionActions?: (props: DocumentSelectionSlotProps) => ReactNode;
+  /** Choose clicked in one of the document's choice blocks (untrusted
+   *  fields; see `DocumentChoice`). Without it Choose does nothing here. */
+  onChoice?: (choice: DocumentChoice) => void;
 }
 
 /**
@@ -126,6 +129,7 @@ function DocumentPaneView({
   workspaceId,
   onSelection,
   renderSelectionActions,
+  onChoice,
 }: DocumentPaneProps & { workspaceId: string | null }) {
   const { t } = useTranslation("documents");
   const { documentId, compareTo } = pane;
@@ -297,6 +301,7 @@ function DocumentPaneView({
         title={record?.title ?? t("pane_title")}
         className={styles.frame}
         onSelection={handleSelection}
+        onChoice={onChoice}
       />
     );
   }

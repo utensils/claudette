@@ -6,9 +6,14 @@
  * opaque origin. Its own scripts share a window with the injected bridge, so
  * any message may be forged. A message is acted on only when it comes from
  * the mounted frame's window (`event.source`; the origin is always "null"),
- * matches the mounted document id and version, has one of three known kinds,
+ * matches the mounted document id and version, has one of four known kinds,
  * and passes the size checks below.
  */
+import {
+  MAX_CHOICE_CAPTION_LENGTH,
+  MAX_CHOICE_ID_LENGTH,
+  MAX_CHOICE_NAME_LENGTH,
+} from "../blocks/elements/documentChoice";
 
 /** The iframe `sandbox` attribute. Never add `allow-same-origin` or `allow-forms`. */
 export const DOCUMENT_FRAME_SANDBOX = "allow-scripts allow-popups";
@@ -30,7 +35,15 @@ export interface MountedDocument {
 export type DocumentFrameMessage =
   | { kind: "height"; height: number }
   | { kind: "selection"; quote: string; documentId: string; version: number }
-  | { kind: "open-link"; url: string };
+  | { kind: "open-link"; url: string }
+  | {
+      kind: "choice";
+      optionId: string;
+      optionName: string;
+      caption: string;
+      documentId: string;
+      version: number;
+    };
 
 export type DocumentFramePlatform = "mac" | "linux" | "windows";
 
@@ -87,6 +100,21 @@ export function toOpenableUrl(raw: unknown): string | null {
   return href;
 }
 
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+/**
+ * A choice field as the pill will show it: a string of 1..`max` UTF-16
+ * units with no control characters and not blank. Anything else drops the
+ * whole message (nothing is clipped here, so the pill shows exactly what
+ * the document posted).
+ */
+function choiceText(value: unknown, max: number): string | null {
+  if (typeof value !== "string" || value.length > max) return null;
+  if (value.trim() === "" || CONTROL_CHARS.test(value)) return null;
+  return value;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const proto: unknown = Object.getPrototypeOf(value);
@@ -128,6 +156,20 @@ export function parseDocumentFrameMessage(
     case "open-link": {
       const url = toOpenableUrl(data.url);
       return url === null ? null : { kind: "open-link", url };
+    }
+    case "choice": {
+      const optionId = choiceText(data.optionId, MAX_CHOICE_ID_LENGTH);
+      const optionName = choiceText(data.optionName, MAX_CHOICE_NAME_LENGTH);
+      const caption = choiceText(data.caption, MAX_CHOICE_CAPTION_LENGTH);
+      if (optionId === null || optionName === null || caption === null) return null;
+      return {
+        kind: "choice",
+        optionId,
+        optionName,
+        caption,
+        documentId: mounted.documentId,
+        version: mounted.version,
+      };
     }
     default:
       return null;
