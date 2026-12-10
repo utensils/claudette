@@ -80,11 +80,11 @@ pub struct DocumentReceived {
 /// full, items the listing names no sender for are not fetched.
 const MAX_HELD: usize = 16;
 
-/// A `429` on a fetch is the item's fetch cap, not the device's fetch
-/// rate, when its `retry_after` (the time until the item expires, §21.6)
-/// is longer than any rate window: the relay answers both with
-/// `rate_limited`, and its rate windows are a minute. Or when this client
-/// fetched the item three times itself.
+/// The relay answers the item's fetch cap with `429 fetch_limit` (§21.6).
+/// A relay from before that answers it with `rate_limited`, like the
+/// device's fetch rate: then it is the cap when its `retry_after` (the time
+/// until the item expires) is longer than any rate window, which is a
+/// minute, or when this client fetched the item three times itself.
 const CAP_RETRY_AFTER_SECONDS: u64 = 300;
 
 /// Fetches per item and device (§21.6).
@@ -454,6 +454,15 @@ impl Drain<'_> {
                     }
                     Ok(Fetched::NotFound) => return true,
                     // The item's fetch cap is spent: it can never be read.
+                    // A relay from before `fetch_limit` answers the cap with
+                    // `rate_limited`: told apart by this device's count or a
+                    // `retry_after` (the time to expiry) longer than the
+                    // rate's window.
+                    Ok(Fetched::Exhausted) => {
+                        self.drop_item(&item_id, now.saturating_add(MAX_EXPIRY_MS), 1)
+                            .await;
+                        return true;
+                    }
                     Ok(Fetched::TooMany { retry_after })
                         if mailbox.fetch_count(&item_id) >= FETCHES_PER_ITEM
                             || retry_after.is_some_and(|s| s > CAP_RETRY_AFTER_SECONDS) =>

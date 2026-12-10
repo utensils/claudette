@@ -405,6 +405,50 @@ async fn the_fetch_rate_is_not_the_fetch_cap() {
     assert!(received(&a).is_empty());
 }
 
+/// `429 fetch_limit` is the item's cap whatever its `retry_after`; a relay
+/// from before it answers the cap with `rate_limited`, told apart by a
+/// `retry_after` past the rate's window; a short one from such a relay is
+/// taken as the rate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fetch_limit_is_the_cap_and_older_relays_are_told_apart() {
+    let phoenix = FakePhoenix::start().await;
+    enable_mailbox(&phoenix);
+    let (a, _sean, _b, kim, _team) = platform(&phoenix).await;
+    let origin = phoenix.relay.origin.clone();
+    let me = id_of(&device_a());
+    let spent = |phoenix: &FakePhoenix, legacy: bool, retry_after: u64| {
+        let item = forge(&origin, &device_b(), kim);
+        let id = item.header.item_id;
+        let mut st = phoenix.relay.lock();
+        st.mailbox_fake.inject(item);
+        st.mailbox_fake.fetches.insert((id, me), 3);
+        st.mailbox_fake.legacy_fetch_cap = legacy;
+        st.mailbox_fake.cap_retry_after = Some(retry_after);
+        id
+    };
+
+    // This relay: `fetch_limit`, even with a short `retry_after`.
+    let id = spent(&phoenix, false, 30);
+    drain(&a).await;
+    assert!(acked(&phoenix, id), "fetch_limit drops the item");
+    assert_eq!(
+        phoenix.relay.lock().mailbox_fake.fetches[&(id, me)],
+        4,
+        "one fetch"
+    );
+
+    // An older relay: `rate_limited` with the time to expiry.
+    let id = spent(&phoenix, true, 3_600);
+    drain(&a).await;
+    assert!(acked(&phoenix, id), "a long retry_after is the cap");
+
+    // An older relay, a short `retry_after`: the rate, left for later.
+    let id = spent(&phoenix, true, 30);
+    drain(&a).await;
+    assert!(!acked(&phoenix, id), "taken as the rate");
+    assert!(received(&a).is_empty());
+}
+
 /// D94: a desktop with documents switched off takes no item: nothing is
 /// fetched or acknowledged, so the account's other desktops still get it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -57,6 +57,11 @@ pub struct MailboxFake {
     /// Fetches answered `429 rate_limited` with a short `retry_after`, as
     /// the device's fetch rate is (not the item's cap).
     pub fetch_rate_limited: bool,
+    /// Answer the item's fetch cap as a relay from before `fetch_limit`
+    /// did: `429 rate_limited`, with the time to expiry as `retry_after`.
+    pub legacy_fetch_cap: bool,
+    /// The cap's `retry_after`, in place of the time to expiry.
+    pub cap_retry_after: Option<u64>,
 }
 
 /// A scripted answer to one post.
@@ -262,7 +267,7 @@ fn fetch(st: &mut FakeState, id: Uuid, device: [u8; 32]) -> HttpResponse {
     *n += 1;
     if *n > 3 {
         // As the relay: `retry_after` is the time until the item expires.
-        let secs = st.mailbox_fake.items.get(&id).map_or(1, |i| {
+        let to_expiry = st.mailbox_fake.items.get(&id).map_or(1, |i| {
             (i.upload
                 .header
                 .expires_at
@@ -270,9 +275,15 @@ fn fetch(st: &mut FakeState, id: Uuid, device: [u8; 32]) -> HttpResponse {
                 / 1000)
                 .max(1)
         });
+        let secs = st.mailbox_fake.cap_retry_after.unwrap_or(to_expiry);
+        let code = if st.mailbox_fake.legacy_fetch_cap {
+            "rate_limited"
+        } else {
+            "fetch_limit"
+        };
         return status(
             429,
-            json!({"error": {"code": "rate_limited", "message": "x", "retry_after": secs}}),
+            json!({"error": {"code": code, "message": "x", "retry_after": secs}}),
         );
     }
     if let Some(raw) = st.mailbox_fake.raw.get(&(id, device)) {
