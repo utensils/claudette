@@ -1095,11 +1095,16 @@ impl RelayControl {
             ConnectOptions { direct_wss },
         )
         .await?;
-        // Local counters only (#1130).
+        self.record_paths(&transport);
+        Ok((transport, name))
+    }
+
+    /// Record a guest session's path counters on this machine (#1130),
+    /// for own-device and teammate connects alike. Local only.
+    pub(super) fn record_paths(&self, transport: &RelayTransport) {
         transport.record_paths(&crate::relay::path_stats::PathStatsRecorder::for_database(
             &self.db_path,
         ));
-        Ok((transport, name))
     }
 }
 

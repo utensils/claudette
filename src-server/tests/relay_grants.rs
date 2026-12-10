@@ -1183,3 +1183,38 @@ async fn a_second_spelling_naming_another_chat_is_not_stopped() {
         w.calls_of("stop_agent")
     );
 }
+
+/// A teammate's (cross-account) session counts its path on the guest,
+/// as an own-device session does (#1130). This covers the session-level
+/// metering; `RelayControl::connect_to_contact` turns recording on with
+/// the same `RelayTransport::record_paths` call, which no in-process
+/// harness reaches (none runs a full session through `RelayControl`).
+#[tokio::test]
+async fn a_teammate_session_counts_its_path_on_the_guest() {
+    use claudette::relay::path_stats::{PathStatsRecorder, RelayPathKind, RelaySessionSide};
+
+    let w = World::new().await;
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    let guest_stats = PathStatsRecorder::unstarted(&w._dir.path().join("guest.db"));
+    let t = w.connect().await.unwrap();
+    t.record_paths(&guest_stats);
+    let _ = call(&t, "load_initial_data", json!({})).await;
+    let id = t.session_id();
+    assert!(w.acceptor.registry().end_by_host(&id));
+    ended_reason(&t).await;
+    drop(t);
+
+    let deltas = guest_stats.take_pending();
+    assert!(!deltas.is_empty(), "the guest recorded the session");
+    assert!(deltas.iter().all(|d| d.side == RelaySessionSide::Guest));
+    let row = &deltas[0].session_id;
+    assert!(deltas.iter().all(|d| &d.session_id == row), "one row");
+    assert_ne!(*row, id.to_string(), "stored under its own id");
+    let pipe = RelayPathKind::Pipe.index();
+    let (bytes_in, bytes_out) = deltas.iter().fold((0, 0), |(i, o), d| {
+        (i + d.paths[pipe].bytes_in, o + d.paths[pipe].bytes_out)
+    });
+    assert!(bytes_in > 0 && bytes_out > 0, "pipe bytes counted");
+    assert_eq!(deltas.last().unwrap().last_path, RelayPathKind::Pipe);
+    assert!(deltas.iter().any(|d| d.ended), "the end is recorded");
+}

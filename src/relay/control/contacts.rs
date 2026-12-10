@@ -210,6 +210,8 @@ impl RelayControl {
             ConnectOptions { direct_wss },
         )
         .await?;
+        // Path counters, as for an own-device connect (#1130).
+        self.record_paths(&transport);
         Ok((transport, name))
     }
 }
