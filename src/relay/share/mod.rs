@@ -65,6 +65,12 @@ pub enum ShareError {
     InvalidTarget(&'static str),
     /// No such send of this account on this relay.
     NotFound,
+    /// No post was confirmed, but one may have been stored (the relay gave
+    /// no clear answer). The send is listed as `unconfirmed`; withdraw it
+    /// to be sure nothing stays (as pages' `publish_unconfirmed`).
+    Unconfirmed {
+        send_id: String,
+    },
 }
 
 impl ShareError {
@@ -85,6 +91,7 @@ impl ShareError {
             Self::Seal(_) => "invalid_document".into(),
             Self::InvalidTarget(_) => "invalid_target".into(),
             Self::NotFound => "not_found".into(),
+            Self::Unconfirmed { .. } => "share_unconfirmed".into(),
         }
     }
 }
@@ -108,8 +115,8 @@ impl fmt::Display for ShareError {
             Self::Document(_) => f.write_str("the document could not be read"),
             Self::Expiry { max_seconds } => write!(
                 f,
-                "the expiry must be between 1 second and {} days",
-                max_seconds / 86_400
+                "the expiry must be between 1 second and {}",
+                duration_text(*max_seconds)
             ),
             Self::TooLarge | Self::Seal(SealError::TooLarge) => {
                 f.write_str("the document is too large to share through this relay")
@@ -117,11 +124,26 @@ impl fmt::Display for ShareError {
             Self::Seal(e) => write!(f, "the document cannot be shared: {e}"),
             Self::InvalidTarget(why) => f.write_str(why),
             Self::NotFound => f.write_str("no such share"),
+            Self::Unconfirmed { .. } => f.write_str(
+                "the relay did not confirm the share; it may have been sent, so withdraw it",
+            ),
         }
     }
 }
 
 impl std::error::Error for ShareError {}
+
+/// `seconds` in the largest whole unit: "30 days", "12 hours", "1 minute",
+/// "90 seconds".
+fn duration_text(seconds: u64) -> String {
+    let (n, unit) = match seconds {
+        s if s >= 86_400 && s % 86_400 == 0 => (s / 86_400, "day"),
+        s if s >= 3_600 && s % 3_600 == 0 => (s / 3_600, "hour"),
+        s if s >= 60 && s % 60 == 0 => (s / 60, "minute"),
+        s => (s, "second"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
 
 impl RelayClient {
     /// The mailbox on this relay, or `None` when the app hides sharing:
@@ -199,5 +221,20 @@ fn config_of(limits: &super::discovery::Limits) -> MailboxConfig {
         item_max_bytes: limits.mailbox_item_max_bytes,
         max_recipients: limits.mailbox_max_recipients as usize,
         max_expiry_seconds: limits.mailbox_max_expiry_seconds,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::duration_text;
+
+    #[test]
+    fn a_duration_reads_in_its_largest_whole_unit() {
+        assert_eq!(duration_text(30 * 86_400), "30 days");
+        assert_eq!(duration_text(86_400), "1 day");
+        assert_eq!(duration_text(12 * 3_600), "12 hours");
+        assert_eq!(duration_text(60), "1 minute");
+        assert_eq!(duration_text(90), "90 seconds");
+        assert_eq!(duration_text(1), "1 second");
     }
 }

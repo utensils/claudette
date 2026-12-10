@@ -21,6 +21,12 @@ async fn a_document_shared_with_a_team_reaches_the_teammate() {
     let sean = sign_in_root(&env, &sean_device, "E2E Sean").await;
     let features = &sean.discovery().expect("discovery").features;
     if !features.mailbox || !features.teams {
+        // With this checkout's relay, mailbox and teams on, the script sets
+        // RELAY_E2E_EXPECT_MAILBOX=1: a relay without them is a failure.
+        assert!(
+            std::env::var("RELAY_E2E_EXPECT_MAILBOX").as_deref() != Ok("1"),
+            "RELAY_E2E_EXPECT_MAILBOX=1 but the relay does not offer the mailbox and teams"
+        );
         eprintln!("the mailbox or teams are off at this relay: skipped");
         sean.shutdown().await;
         return;

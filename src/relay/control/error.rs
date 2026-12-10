@@ -21,6 +21,10 @@ pub struct RelayUiError {
     /// changed identity, forget the binding (#1268). Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fingerprints: Option<ErrorFingerprints>,
+    /// For `share_unconfirmed`: the send that may be live, for the UI to
+    /// offer withdrawing it. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<String>,
 }
 
 /// The two fingerprints a refused link binding is about.
@@ -38,6 +42,7 @@ impl RelayUiError {
             code: code.to_string(),
             message: message.into(),
             fingerprints: None,
+            send_id: None,
         }
     }
 }
@@ -162,6 +167,7 @@ impl From<RelayError> for RelayUiError {
             code: c,
             message,
             fingerprints,
+            send_id: None,
         }
     }
 }
@@ -192,6 +198,7 @@ impl From<SessionError> for RelayUiError {
             code: c,
             message,
             fingerprints: None,
+            send_id: None,
         }
     }
 }

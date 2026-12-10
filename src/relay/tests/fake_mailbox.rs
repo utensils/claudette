@@ -2,7 +2,7 @@
 //! sending, receiving, withdraw and sent list, with hooks for tests to make
 //! the relay refuse recipients, tamper with deliveries or inject items.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
@@ -44,6 +44,32 @@ pub struct MailboxFake {
     pub full: HashSet<[u8; 32]>,
     /// Flip a byte of every delivered ciphertext.
     pub corrupt_deliveries: bool,
+    /// How to answer the next posts, in order; a post with none left is
+    /// answered normally.
+    pub post_answers: VecDeque<PostScript>,
+    /// Set by a post scripted [`PostScript::Lost`]: the fake's HTTP side
+    /// then fails the request after it was handled.
+    pub lose_answer: bool,
+    /// Hold every post (after it is handled) until released.
+    pub post_gate: Option<std::sync::Arc<super::fake_pages::ListGate>>,
+    /// Withdraws answered `404 not_found`, whatever the relay holds.
+    pub withdraw_not_found: bool,
+    /// Fetches answered `429 rate_limited` with a short `retry_after`, as
+    /// the device's fetch rate is (not the item's cap).
+    pub fetch_rate_limited: bool,
+}
+
+/// A scripted answer to one post.
+#[derive(Debug, Clone, Copy)]
+pub enum PostScript {
+    /// Refuse it before storing anything.
+    Refuse(u16, &'static str),
+    /// Store it, then answer with this status as an error.
+    StoredThen(u16),
+    /// Store it, then answer `201` with a body that is not the protocol's.
+    StoredMalformed,
+    /// Store it, then lose the answer (a network error).
+    Lost,
 }
 
 impl MailboxFake {
@@ -205,6 +231,7 @@ pub fn route(
                         err(404, "not_found")
                     }
                 }
+                (Method::Delete, "") if st.mailbox_fake.withdraw_not_found => err(404, "not_found"),
                 (Method::Delete, "") => {
                     let mine = st
                         .mailbox_fake
@@ -225,10 +252,28 @@ pub fn route(
 }
 
 fn fetch(st: &mut FakeState, id: Uuid, device: [u8; 32]) -> HttpResponse {
+    if st.mailbox_fake.fetch_rate_limited {
+        return status(
+            429,
+            json!({"error": {"code": "rate_limited", "message": "x", "retry_after": 30}}),
+        );
+    }
     let n = st.mailbox_fake.fetches.entry((id, device)).or_default();
     *n += 1;
     if *n > 3 {
-        return err(429, "rate_limited");
+        // As the relay: `retry_after` is the time until the item expires.
+        let secs = st.mailbox_fake.items.get(&id).map_or(1, |i| {
+            (i.upload
+                .header
+                .expires_at
+                .saturating_sub(crate::relay::encoding::now_ms())
+                / 1000)
+                .max(1)
+        });
+        return status(
+            429,
+            json!({"error": {"code": "rate_limited", "message": "x", "retry_after": secs}}),
+        );
     }
     if let Some(raw) = st.mailbox_fake.raw.get(&(id, device)) {
         return HttpResponse {
@@ -261,6 +306,10 @@ fn post(
     device: [u8; 32],
 ) -> HttpResponse {
     st.mailbox_fake.post_calls += 1;
+    if let Some(PostScript::Refuse(code, what)) = st.mailbox_fake.post_answers.front().copied() {
+        st.mailbox_fake.post_answers.pop_front();
+        return err(code, what);
+    }
     let Some(body) = req.binary.as_ref() else {
         return err(400, "invalid_request");
     };
@@ -337,5 +386,17 @@ fn post(
     }
     st.mailbox_fake.posted.push(upload.clone());
     st.mailbox_fake.inject(upload);
-    status(201, answer)
+    match st.mailbox_fake.post_answers.pop_front() {
+        Some(PostScript::StoredThen(code)) => err(code, "internal"),
+        Some(PostScript::StoredMalformed) => status(201, json!({"stored": true})),
+        Some(PostScript::Lost) => {
+            st.mailbox_fake.lose_answer = true;
+            status(201, answer)
+        }
+        Some(r @ PostScript::Refuse(..)) => {
+            st.mailbox_fake.post_answers.push_front(r);
+            status(201, answer)
+        }
+        None => status(201, answer),
+    }
 }

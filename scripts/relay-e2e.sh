@@ -35,7 +35,10 @@
 #                 so the pages test fails rather than skips without them.
 #   RELAY_FEATURE_MAILBOX
 #                 Whether the relay offers the mailbox (default: true). Its
-#                 item bodies go under this run's throwaway directory.
+#                 item bodies go under this run's throwaway directory. When
+#                 this checkout's relay runs with the mailbox and teams on,
+#                 the script sets RELAY_E2E_EXPECT_MAILBOX=1, so the sharing
+#                 test fails rather than skips without them.
 #
 # Needs: Postgres on localhost:5432, user and password postgres (as
 # relay/config/dev.exs), mix (Elixir from relay/mise.toml), cargo, curl,
@@ -56,6 +59,11 @@ esac
 case "${RELAY_FEATURE_PAGES:-true}" in
   false|0) ;;
   *) if [ -z "${RELAY_DIR:-}" ]; then export RELAY_E2E_EXPECT_PAGES=1; fi ;;
+esac
+# And sharing, which goes through a team: with the mailbox and teams on.
+case "${RELAY_FEATURE_MAILBOX:-true}/${RELAY_FEATURE_TEAMS:-true}" in
+  false/*|0/*|*/false|*/0) ;;
+  *) if [ -z "${RELAY_DIR:-}" ]; then export RELAY_E2E_EXPECT_MAILBOX=1; fi ;;
 esac
 # Fixed by relay/config/dev.exs.
 pg_url_base="postgres://postgres:postgres@localhost:5432"

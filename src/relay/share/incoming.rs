@@ -1,30 +1,43 @@
 //! Receiving shared documents (§21.7, §21.9): the mailbox worker of one
 //! started [`RelayClient`](crate::relay::RelayClient).
 //!
-//! It runs only inside a started, connected client on a desktop, and only
-//! while the relay offers the mailbox: never at launch with the relay off
-//! (#1282). It lists this device's pending items after every join of
+//! It runs only inside a started, connected client on a desktop that can
+//! show received documents (documents switched on and available, D94), and
+//! only while the relay offers the mailbox: never at launch with the relay
+//! off (#1282). Otherwise it leaves items alone for the account's other
+//! desktops. It lists this device's pending items after every join of
 //! `device:<self>` and on each `mailbox_item` push, then for each item:
 //!
 //! 1. acknowledges and skips one it has a replay record for;
-//! 2. fetches it (each item at most three times, ever, §21.6);
-//! 3. parses it and checks it is for this relay, item and device;
-//! 4. checks the sender (step 2 of §21.9): this account, or a pinned
-//!    account that is not refused and not known only through a quarantined
-//!    team. An unpinned or refused sender's item is dropped unopened and
-//!    acknowledged (D82). The sender's log is fetched and checked against
-//!    its pin; when the relay refuses it, or serves one that does not check
-//!    out, the stored pin stands in. Only a transport failure leaves the
-//!    item for a later listing;
+//! 2. checks the sender the listing names, before spending one of the
+//!    item's three fetches (§21.6): an account whose log cannot be read or
+//!    checked now is skipped without a fetch;
+//! 3. fetches it, parses it and checks it is for this relay, item and
+//!    device;
+//! 4. checks the sender the header names (step 2 of §21.9): this account,
+//!    or a pinned account that is not refused and not known only through a
+//!    quarantined team, whose log the relay serves now and which extends
+//!    the pin, with the sender device active in it. An unpinned or refused
+//!    sender's item is dropped unopened and acknowledged (D82), as is one
+//!    whose device is not active in the checked log;
 //! 5. opens it ([`ItemDelivery::open`]) and stores it in
 //!    [`ReceivedStore`], which applies this device's own document rules;
 //! 6. acknowledges it, and tells the app a document arrived.
+//!
+//! When the sender's log shows an identity change (§6.7), the contact is
+//! shown as `identity_changed` and its items are left on the relay,
+//! unopened and unacknowledged, until the user re-verifies: they open then
+//! if the old identity stands, or are dropped if the new one is accepted
+//! and their device is not in it (D93). A log the relay refuses to serve,
+//! or one that fails validation or rolls the pin back, also leaves the
+//! item for a later listing: the stored pin never stands in for it (D93),
+//! so items wait until the log checks out or they expire.
 //!
 //! Every accepted or dropped item leaves a replay record kept until
 //! `retain_until` (§21.9). Nothing here logs an item id, a share id, a
 //! title or any HTML.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{Notify, broadcast, watch};
@@ -37,7 +50,7 @@ use crate::documents::error::DocumentError;
 use crate::documents::received::{IncomingVersion, Inserted, ReceivedStore, SeenItem, root_beside};
 use crate::relay::channels::{ChannelEvent, ChannelsClient};
 use crate::relay::client::{Inner, fetch_log_with};
-use crate::relay::device_log::DeviceKind;
+use crate::relay::device_log::{DeviceKind, Pin, TrustError};
 use crate::relay::encoding::b64;
 use crate::relay::error::RelayError;
 use crate::relay::mailbox::{ItemDelivery, MAX_EXPIRY_MS, SenderDevice};
@@ -53,12 +66,29 @@ pub struct DocumentReceived {
     pub version: u32,
     /// The first version of this document on this device.
     pub new: bool,
+    /// The version arrived again with other content: nothing was stored,
+    /// and the document is now marked as having conflicting versions
+    /// (§21.9). `version` is the conflicting one.
+    pub conflicting: bool,
 }
 
-/// Items fetched whose sender could not be checked yet (no answer from the
-/// relay), kept in memory so the next listing need not fetch them again:
-/// fetches are capped at three per item (§21.6).
+/// Items fetched whose sender could not be checked yet, kept in memory so
+/// the next listing need not fetch them again: fetches are capped at three
+/// per item (§21.6). Senders are checked before fetching, so an item is
+/// held only when the relay's listing named another sender than the
+/// item's header, or the check changed in between. While the hold is
+/// full, items the listing names no sender for are not fetched.
 const MAX_HELD: usize = 16;
+
+/// A `429` on a fetch is the item's fetch cap, not the device's fetch
+/// rate, when its `retry_after` (the time until the item expires, §21.6)
+/// is longer than any rate window: the relay answers both with
+/// `rate_limited`, and its rate windows are a minute. Or when this client
+/// fetched the item three times itself.
+const CAP_RETRY_AFTER_SECONDS: u64 = 300;
+
+/// Fetches per item and device (§21.6).
+const FETCHES_PER_ITEM: u32 = 3;
 
 /// The mailbox side of one client.
 pub struct MailboxState {
@@ -68,7 +98,12 @@ pub struct MailboxState {
     worker: Mutex<Option<tokio::task::JoinHandle<()>>>,
     received: broadcast::Sender<DocumentReceived>,
     held: Mutex<HashMap<Uuid, Vec<u8>>>,
+    /// Fetches this client made of each item, since it started.
+    fetches: Mutex<HashMap<Uuid, u32>>,
     swept: Mutex<bool>,
+    /// One share, withdraw, sent listing or sweep at a time (#1304), so a
+    /// withdraw never runs between a post and the row it updates.
+    pub(in crate::relay) share_lock: tokio::sync::Mutex<()>,
 }
 
 impl Default for MailboxState {
@@ -86,7 +121,9 @@ impl MailboxState {
             worker: Mutex::new(None),
             received: broadcast::channel(64).0,
             held: Mutex::new(HashMap::new()),
+            fetches: Mutex::new(HashMap::new()),
             swept: Mutex::new(false),
+            share_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -168,6 +205,26 @@ impl MailboxState {
     fn take_held(&self, item_id: &Uuid) -> Option<Vec<u8>> {
         Self::lock(&self.held).remove(item_id)
     }
+
+    fn is_held(&self, item_id: &Uuid) -> bool {
+        Self::lock(&self.held).contains_key(item_id)
+    }
+
+    fn hold_full(&self) -> bool {
+        Self::lock(&self.held).len() >= MAX_HELD
+    }
+
+    /// Count a fetch of `item_id`; returns the count so far.
+    fn count_fetch(&self, item_id: Uuid) -> u32 {
+        let mut f = Self::lock(&self.fetches);
+        let n = f.entry(item_id).or_default();
+        *n += 1;
+        *n
+    }
+
+    fn fetch_count(&self, item_id: &Uuid) -> u32 {
+        Self::lock(&self.fetches).get(item_id).copied().unwrap_or(0)
+    }
 }
 
 async fn run_worker(inner: Arc<Inner>, channels: std::sync::Weak<ChannelsClient>) {
@@ -196,7 +253,12 @@ async fn receives(inner: &Inner) -> bool {
         inner.pins.load(own),
         Ok(Some(pin)) if pin.log().state().active_device(&me).is_some_and(|d| d.kind == DeviceKind::Desktop)
     );
+    // D94: only a desktop that can show received documents takes them;
+    // another leaves them for the account's other desktops.
+    let documents =
+        open_db(inner).is_some_and(|db| crate::documents::settings::documents_enabled(&db));
     desktop
+        && documents
         && inner
             .ensure_discovery()
             .await
@@ -237,6 +299,7 @@ async fn drain(inner: &Inner, ch: &ChannelsClient) {
         return;
     }
     {
+        let _shares = inner.mailbox.share_lock.lock().await;
         let Some(db) = open_db(inner) else { return };
         sweep_once(inner, &db);
     }
@@ -257,10 +320,10 @@ async fn drain(inner: &Inner, ch: &ChannelsClient) {
         inner,
         ch,
         teams: None,
-        stopped: HashSet::new(),
+        accounts: HashMap::new(),
     };
     for p in pending {
-        if !ctx.handle(p.item_id).await {
+        if !ctx.handle(p.item_id, p.sender_account_id).await {
             break;
         }
     }
@@ -272,17 +335,33 @@ struct Drain<'a> {
     ch: &'a ChannelsClient,
     /// `team_list`, read at most once per listing, when needed.
     teams: Option<Option<TeamList>>,
-    /// Sender accounts whose log could not be fetched in this listing.
-    stopped: HashSet<Uuid>,
+    /// Each sender account checked in this listing, checked once.
+    accounts: HashMap<Uuid, AccountCheck>,
+}
+
+/// What this listing concluded about a sender account (§21.9 step 2).
+#[derive(Clone)]
+enum AccountCheck {
+    /// Its log, fetched now, extends the pin.
+    Checked(Pin),
+    /// Drop its items unopened and acknowledge them (D82): not pinned, or
+    /// refused, or known only through quarantined teams.
+    Drop,
+    /// Leave its items on the relay, unacknowledged, for a later listing:
+    /// no answer, an identity change, or a log that does not check out
+    /// (D93).
+    Leave,
 }
 
 /// Why the sender check did not produce a sender device.
 enum SenderCheck {
-    Found(SenderDevice, Option<String>),
+    /// The sender device, its account's display name, and the root of the
+    /// checked log (base64url).
+    Found(SenderDevice, Option<String>, String),
     /// Drop the item unopened (D82, §21.9 step 2).
     Drop,
-    /// No answer from the relay: try again at a later listing.
-    Later,
+    /// Leave it for a later listing.
+    Leave,
 }
 
 impl Drain<'_> {
@@ -324,9 +403,10 @@ impl Drain<'_> {
         }
     }
 
-    /// Handle one pending item. `false` stops this listing (the relay or
-    /// the database stopped answering).
-    async fn handle(&mut self, item_id: Uuid) -> bool {
+    /// Handle one pending item. `claimed` is the sender account the
+    /// relay's listing names (unverified). `false` stops this listing (the
+    /// relay or the database stopped answering).
+    async fn handle(&mut self, item_id: Uuid, claimed: Option<Uuid>) -> bool {
         let now = self.now();
         let seen = match open_db(self.inner) {
             Some(db) => records::seen(&db, self.origin(), &item_id, now),
@@ -343,7 +423,21 @@ impl Drain<'_> {
                 return false;
             }
         }
-        let bytes = match self.inner.mailbox.take_held(&item_id) {
+        let mailbox = &self.inner.mailbox;
+        if !mailbox.is_held(&item_id) {
+            // Spend none of the item's fetches on a sender whose log
+            // cannot be checked now.
+            match claimed {
+                Some(account) => {
+                    if matches!(self.account(account).await, AccountCheck::Leave) {
+                        return true;
+                    }
+                }
+                None if mailbox.hold_full() => return true,
+                None => {}
+            }
+        }
+        let bytes = match mailbox.take_held(&item_id) {
             Some(b) => b,
             None => {
                 let fetched = self
@@ -354,14 +448,23 @@ impl Drain<'_> {
                     })
                     .await;
                 match fetched {
-                    Ok(Fetched::Item(b)) => b,
+                    Ok(Fetched::Item(b)) => {
+                        mailbox.count_fetch(item_id);
+                        b
+                    }
                     Ok(Fetched::NotFound) => return true,
-                    // The fetch cap is spent: the item can never be read.
-                    Ok(Fetched::Exhausted) => {
+                    // The item's fetch cap is spent: it can never be read.
+                    Ok(Fetched::TooMany { retry_after })
+                        if mailbox.fetch_count(&item_id) >= FETCHES_PER_ITEM
+                            || retry_after.is_some_and(|s| s > CAP_RETRY_AFTER_SECONDS) =>
+                    {
                         self.drop_item(&item_id, now.saturating_add(MAX_EXPIRY_MS), 1)
                             .await;
                         return true;
                     }
+                    // The device's fetch rate: stop, and try at the next
+                    // listing.
+                    Ok(Fetched::TooMany { .. }) => return false,
                     Err(e) if e.is_transport() => return false,
                     Err(e) => {
                         tracing::warn!(target: "claudette::relay", error = %e, "mailbox: fetch refused");
@@ -387,18 +490,19 @@ impl Drain<'_> {
         }
         let sender_account = delivery.header().sender_account_id;
         let sender_device = delivery.header().sender_device_id;
-        let (sender, sender_name) = match self.sender(sender_account, &sender_device).await {
-            SenderCheck::Found(s, name) => (s, name),
-            SenderCheck::Drop => {
-                self.drop_item(&item_id, first_seen.saturating_add(MAX_EXPIRY_MS), 2)
-                    .await;
-                return true;
-            }
-            SenderCheck::Later => {
-                self.inner.mailbox.hold(item_id, bytes);
-                return true;
-            }
-        };
+        let (sender, sender_name, sender_root) =
+            match self.sender(sender_account, &sender_device).await {
+                SenderCheck::Found(s, name, root) => (s, name, root),
+                SenderCheck::Drop => {
+                    self.drop_item(&item_id, first_seen.saturating_add(MAX_EXPIRY_MS), 2)
+                        .await;
+                    return true;
+                }
+                SenderCheck::Leave => {
+                    mailbox.hold(item_id, bytes);
+                    return true;
+                }
+            };
         let opened = match delivery.open(
             &self.inner.identity,
             &self.inner.origin,
@@ -421,6 +525,7 @@ impl Drain<'_> {
             sender_name,
             from_own_account: own == Some(h.sender_account_id),
             sender_device_id: b64(&h.sender_device_id),
+            sender_root,
             share_id: opened.body.share_id,
             doc_version: opened.body.doc_version,
             title: opened.body.title.clone(),
@@ -439,23 +544,31 @@ impl Drain<'_> {
             Some(db) => ReceivedStore::new(&db, root_beside(self.inner.pins.db_path()))
                 .insert(&incoming, Some(seen)),
             None => {
-                self.inner.mailbox.hold(item_id, bytes);
+                mailbox.hold(item_id, bytes);
                 return false;
             }
         };
         match inserted {
             Ok(Inserted::Stored { id, version, new }) => {
                 self.ack(&item_id).await;
-                let _ = self
-                    .inner
-                    .mailbox
-                    .received
-                    .send(DocumentReceived { id, version, new });
+                let _ = mailbox.received.send(DocumentReceived {
+                    id,
+                    version,
+                    new,
+                    conflicting: false,
+                });
             }
             Ok(Inserted::Duplicate { .. }) => self.ack(&item_id).await,
-            Ok(Inserted::Conflict { .. }) => {
+            // Told to the app too: the document now shows its conflict.
+            Ok(Inserted::Conflict { id }) => {
                 tracing::info!(target: "claudette::relay", "mailbox: a version arrived again with other content; marked as conflicting");
                 self.ack(&item_id).await;
+                let _ = mailbox.received.send(DocumentReceived {
+                    id,
+                    version: opened.body.doc_version,
+                    new: false,
+                    conflicting: true,
+                });
             }
             // This device's document rules refused it (§21.9 step 8, D82).
             Err(DocumentError::Invalid { field, .. }) => {
@@ -464,7 +577,7 @@ impl Drain<'_> {
             }
             Err(e) => {
                 tracing::warn!(target: "claudette::relay", error = %e, "mailbox: could not store a received document");
-                self.inner.mailbox.hold(item_id, bytes);
+                mailbox.hold(item_id, bytes);
                 return false;
             }
         }
@@ -497,27 +610,55 @@ impl Drain<'_> {
         Ok(self.teams.as_ref().and_then(Option::as_ref))
     }
 
-    /// §21.9 step 2.
+    /// §21.9 step 2, for the account and device an item's header names.
     async fn sender(&mut self, account: Uuid, device: &[u8; 32]) -> SenderCheck {
-        if self.stopped.contains(&account) {
-            return SenderCheck::Later;
+        let pin = match self.account(account).await {
+            AccountCheck::Checked(pin) => pin,
+            AccountCheck::Drop => return SenderCheck::Drop,
+            AccountCheck::Leave => return SenderCheck::Leave,
+        };
+        match SenderDevice::from_log(pin.log(), device) {
+            Some(s) => SenderCheck::Found(
+                s,
+                self.inner.db_display_name(account),
+                b64(&pin.log().root()),
+            ),
+            // Not active in the checked log (revoked, never added, or not
+            // in an identity the user accepted): dropped unopened.
+            None => SenderCheck::Drop,
         }
+    }
+
+    /// [`Self::check_account`], once per account per listing.
+    async fn account(&mut self, account: Uuid) -> AccountCheck {
+        if let Some(c) = self.accounts.get(&account) {
+            return c.clone();
+        }
+        let c = self.check_account(account).await;
+        self.accounts.insert(account, c.clone());
+        c
+    }
+
+    /// Whether `account` may send to this device now, from its pin, its
+    /// trust and its log fetched now (§21.9 step 2, D82, D93).
+    async fn check_account(&mut self, account: Uuid) -> AccountCheck {
         let inner = self.inner;
         let own = *inner.own_account.read().expect("own account lock");
-        let Ok(Some(pin)) = inner.pins.load(account) else {
-            // Not pinned (or unreadable): never opened (D82).
-            return SenderCheck::Drop;
+        let pin = match inner.pins.load(account) {
+            Ok(Some(pin)) => pin,
+            // Not pinned: never opened (D82).
+            Ok(None) => return AccountCheck::Drop,
+            Err(_) => return AccountCheck::Leave,
         };
-        let name = inner.db_display_name(account);
         if own != Some(account) {
             match inner.pins.trust(account) {
-                Ok(t) if t.refused_reason.is_some() => return SenderCheck::Drop,
+                Ok(t) if t.refused_reason.is_some() => return AccountCheck::Drop,
                 Ok(_) => {}
-                Err(_) => return SenderCheck::Later,
+                Err(_) => return AccountCheck::Leave,
             }
             let quarantined = match inner.pins.quarantined() {
                 Ok(q) => q,
-                Err(_) => return SenderCheck::Later,
+                Err(_) => return AccountCheck::Leave,
             };
             if !quarantined.is_empty() {
                 match self.teams().await {
@@ -529,39 +670,59 @@ impl Drain<'_> {
                             .peekable();
                         if teams.peek().is_some() && teams.all(|t| quarantined.contains(&t.team_id))
                         {
-                            return SenderCheck::Drop;
+                            return AccountCheck::Drop;
                         }
                     }
+                    // Teams off: nothing is quarantined through them.
                     Ok(None) => {}
-                    Err(e) if e.is_transport() => {
-                        self.stopped.insert(account);
-                        return SenderCheck::Later;
-                    }
-                    Err(_) => {}
+                    // The team list could not be read: closed, as when
+                    // sending.
+                    Err(_) => return AccountCheck::Leave,
                 }
             }
         }
-        let fetched = fetch_log_with(inner, self.ch, account, pin.head().0).await;
-        let log_pin = match fetched {
-            Err(e) if e.is_transport() => {
-                self.stopped.insert(account);
-                return SenderCheck::Later;
-            }
-            // Refused (`unauthorized`, or any other answer that is not a
-            // log): the stored pin stands in (§21.9 step 2).
-            Err(_) => pin,
-            Ok(entries) => match inner.pins.check(account, &entries) {
-                Ok(PinCheck::Pinned(p)) => p,
-                Ok(PinCheck::Unpinned(_)) => return SenderCheck::Drop,
-                Err(RelayError::Db(_)) => return SenderCheck::Later,
-                // A log that fails validation or rolls the pin back.
-                Err(_) => pin,
-            },
+        let checked = match fetch_log_with(inner, self.ch, account, pin.head().0).await {
+            Ok(entries) => inner.pins.check(account, &entries),
+            Err(e) => Err(e),
         };
-        match SenderDevice::from_log(log_pin.log(), device) {
-            Some(s) => SenderCheck::Found(s, name),
-            // Not active (revoked, or never added): dropped unopened.
-            None => SenderCheck::Drop,
+        match checked {
+            Ok(PinCheck::Pinned(p)) => AccountCheck::Checked(p),
+            Ok(PinCheck::Unpinned(_)) => AccountCheck::Drop,
+            Err(RelayError::Trust(TrustError::IdentityChanged {
+                pinned_fingerprint,
+                served_fingerprint,
+                ..
+            })) => {
+                self.identity_changed(account, own, pinned_fingerprint, served_fingerprint);
+                AccountCheck::Leave
+            }
+            // A rewritten root fetched from the pinned head shows as a
+            // fork or rollback: read the whole log to tell (#1149).
+            Err(RelayError::Trust(TrustError::Fork { .. } | TrustError::Rollback { .. })) => {
+                let change = fetch_log_with(inner, self.ch, account, 0)
+                    .await
+                    .and_then(|all| inner.pins.identity_change(account, &all));
+                if let Ok(Some(change)) = change {
+                    self.identity_changed(
+                        account,
+                        own,
+                        change.pinned_fingerprint,
+                        change.new_fingerprint,
+                    );
+                }
+                AccountCheck::Leave
+            }
+            // No answer, a log the relay refuses to serve, or one that
+            // fails validation: left for a later listing (D93).
+            Err(_) => AccountCheck::Leave,
+        }
+    }
+
+    /// Show another account's identity change as a teams sync would.
+    fn identity_changed(&self, account: Uuid, own: Option<Uuid>, pinned: String, new: String) {
+        tracing::info!(target: "claudette::relay", "mailbox: a sender's identity changed; its items wait for re-verification");
+        if own != Some(account) {
+            self.inner.teams.show_identity_changed(account, pinned, new);
         }
     }
 }

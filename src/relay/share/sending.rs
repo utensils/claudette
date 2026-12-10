@@ -57,13 +57,16 @@ pub struct MissedRecipient {
     pub device_name: Option<String>,
     /// `not_pinned`, `not_verified` (pinned on first use: compare the
     /// fingerprint first), `refused`, `quarantined`, `log_unavailable`,
-    /// `log_refused`, `no_desktops`, `not_reachable`, `mailbox_full` or
-    /// `not_sent`.
+    /// `log_refused`, `no_desktops`, `not_reachable`, `mailbox_full`,
+    /// `not_sent`, or `unconfirmed`: the relay gave no clear answer, so
+    /// the item may have been sent; withdraw the send to be sure.
     pub reason: String,
 }
 
-/// What a share did. When it reached nobody, `send_id` and `share` are
-/// unset and `missed` says why for each account or device.
+/// What a share did. `send_id` and `share` are set whenever an item may be
+/// stored on the relay (sent, or `unconfirmed`), so the send can be
+/// withdrawn; when nothing can be, they are unset and `missed` says why
+/// for each account or device.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Shared {
     /// The local handle `relay_doc_withdraw` takes.
@@ -352,6 +355,16 @@ pub(crate) struct SendSpec<'a> {
     pub expires_in_seconds: Option<u64>,
 }
 
+/// What one chunk did.
+#[derive(Default)]
+struct ChunkOutcome {
+    sent: Vec<Resolved>,
+    missed: Vec<MissedRecipient>,
+    /// An item of this chunk may be stored without a confirmation: its row
+    /// stays `posting`, so a withdraw still deletes it.
+    unconfirmed: bool,
+}
+
 /// Seal and post one item to `recipients`; on `not_reachable` or
 /// `mailbox_full`, drop the devices the relay named and seal once more
 /// (§21.6 retry rule). Returns who it reached and who it missed.
@@ -367,14 +380,14 @@ async fn post_chunk(
     chunk: Vec<Resolved>,
     config: &MailboxConfig,
     tags_truncated: &mut bool,
-) -> Result<(Vec<Resolved>, Vec<MissedRecipient>), ShareError> {
+) -> Result<ChunkOutcome, ShareError> {
     let inner = &client.inner;
     let own = client
         .own_account()
         .ok_or(ShareError::Relay(RelayError::NotEnrolled))?;
     let origin = client.origin().as_str().to_string();
     let mut current = chunk;
-    let mut missed = Vec::new();
+    let mut out = ChunkOutcome::default();
     for attempt in 0..2 {
         let recipients: Vec<Recipient> = current
             .iter()
@@ -415,70 +428,93 @@ async fn post_chunk(
                 },
             )
         })?;
-        let upload = sealed.upload_bytes();
-        let posted = post_once_or_twice(client, upload).await;
-        match posted {
-            Ok(PostOutcome::Stored(answer)) => {
+        let set_state = |state: &str| {
+            with_db(db_path, |db| {
+                records::set_item_state(db, &origin, &item_id, state)
+            })
+        };
+        match post_once_or_twice(client, sealed.upload_bytes()).await {
+            Posted::Answer(PostOutcome::Stored(answer)) => {
                 // The relay echoes what it stored, which is what was signed.
                 let matches = answer.item_id == item_id
                     && answer.expires_at == expires_at
                     && answer.recipients == recipients.len() as u64;
-                with_db(db_path, |db| {
-                    records::set_item_state(db, &origin, &item_id, "posted")
-                })?;
+                set_state("posted")?;
                 if !matches {
                     tracing::warn!(target: "claudette::relay", "the relay's answer to a mailbox post does not match the item");
                 }
-                return Ok((current, missed));
+                out.sent = current;
+                return Ok(out);
             }
-            Ok(PostOutcome::Unaddressable(Unaddressable { code, device_ids })) => {
-                with_db(db_path, |db| {
-                    records::set_item_state(db, &origin, &item_id, "failed")
-                })?;
+            Posted::Answer(PostOutcome::Unaddressable(Unaddressable { code, device_ids })) => {
+                set_state("failed")?;
                 // Only devices this item was addressed to count.
                 let named: HashSet<[u8; 32]> = device_ids.into_iter().collect();
                 let (gone, kept): (Vec<_>, Vec<_>) = current
                     .into_iter()
                     .partition(|r| named.contains(&r.device_id));
+                out.missed.extend(gone.iter().map(|r| r.missed(&code)));
                 if gone.is_empty() || attempt == 1 {
-                    // Nothing to drop, or the one reseal failed too: stop.
-                    let reason = if gone.is_empty() { "not_sent" } else { &code };
-                    missed.extend(gone.iter().map(|r| r.missed(&code)));
-                    missed.extend(kept.iter().map(|r| r.missed(reason)));
-                    return Ok((Vec::new(), missed));
+                    // Nothing to drop, or the one reseal was refused too:
+                    // stop. Devices the relay did not name were simply not
+                    // sent to.
+                    out.missed.extend(kept.iter().map(|r| r.missed("not_sent")));
+                    return Ok(out);
                 }
-                missed.extend(gone.iter().map(|r| r.missed(&code)));
                 if kept.is_empty() {
-                    return Ok((Vec::new(), missed));
+                    return Ok(out);
                 }
                 current = kept;
             }
-            Err(e) => {
-                // A post whose answer never came may be stored: the row
-                // stays `posting`, so a withdraw still tries it.
-                if !e.is_transport() {
-                    with_db(db_path, |db| {
-                        records::set_item_state(db, &origin, &item_id, "failed")
-                    })?;
-                }
-                if attempt == 0 && missed.is_empty() {
+            // Refused outright: nothing of this item is stored.
+            Posted::Refused(e) => {
+                set_state("failed")?;
+                if attempt == 0 {
                     return Err(ShareError::Relay(e));
                 }
-                missed.extend(current.iter().map(|r| r.missed("not_sent")));
-                return Ok((Vec::new(), missed));
+                out.missed
+                    .extend(current.iter().map(|r| r.missed("not_sent")));
+                return Ok(out);
+            }
+            // No clear answer: the item may be stored. The row stays
+            // `posting` for a withdraw.
+            Posted::Unconfirmed(e) => {
+                tracing::warn!(target: "claudette::relay", error = %e, "mailbox: a post got no clear answer; the item may be stored");
+                out.unconfirmed = true;
+                out.missed
+                    .extend(current.iter().map(|r| r.missed("unconfirmed")));
+                return Ok(out);
             }
         }
     }
-    Ok((Vec::new(), missed))
+    Ok(out)
 }
 
-/// Post `upload`; a post whose answer was lost is sent again once with the
-/// identical bytes, which the relay answers with the same `201` (§21.6
-/// step 6).
-async fn post_once_or_twice(
-    client: &RelayClient,
-    upload: Vec<u8>,
-) -> Result<PostOutcome, RelayError> {
+/// No usable answer: the post may or may not have been stored (the rule
+/// pages use).
+fn inconclusive(e: &RelayError) -> bool {
+    match e {
+        RelayError::Network(_) | RelayError::Protocol(_) => true,
+        RelayError::Remote(r) => r.status.is_some_and(|s| s >= 500),
+        _ => false,
+    }
+}
+
+/// How a post went: see [`post_once_or_twice`].
+enum Posted {
+    Answer(PostOutcome),
+    /// The first attempt was refused outright: nothing was stored.
+    Refused(RelayError),
+    /// No confirmation either way: the item may be stored.
+    Unconfirmed(RelayError),
+}
+
+/// Post `upload`; on no usable answer (a network error, a malformed
+/// answer, a `5xx`), send the identical bytes once more, which the relay
+/// answers with the same `201` if it stored the first (§21.6 step 6).
+/// Once the first attempt was inconclusive, any failure of the resend is
+/// too: a `429` or a `clock_skew` says nothing about the first attempt.
+async fn post_once_or_twice(client: &RelayClient, upload: Vec<u8>) -> Posted {
     let inner = &client.inner;
     let post = || {
         inner.with_token(|token| {
@@ -488,8 +524,12 @@ async fn post_once_or_twice(
         })
     };
     match post().await {
-        Err(RelayError::Network(_)) => post().await,
-        other => other,
+        Ok(answer) => Posted::Answer(answer),
+        Err(e) if !inconclusive(&e) => Posted::Refused(e),
+        Err(_) => match post().await {
+            Ok(answer) => Posted::Answer(answer),
+            Err(e) => Posted::Unconfirmed(e),
+        },
     }
 }
 
@@ -510,6 +550,9 @@ fn with_db<T>(
 
 /// Share one version of a local document with `spec.target` (§21.3).
 pub(crate) async fn share(client: &RelayClient, spec: SendSpec<'_>) -> Result<Shared, ShareError> {
+    // One share, withdraw or sweep at a time: a withdraw must not run
+    // between a post and the row it updates (#1304).
+    let _shares = client.inner.mailbox.share_lock.lock().await;
     let config = client.require_mailbox().await.map_err(ShareError::Relay)?;
     let own = client
         .own_account()
@@ -563,6 +606,7 @@ pub(crate) async fn share(client: &RelayClient, spec: SendSpec<'_>) -> Result<Sh
     };
     let send_id = Uuid::new_v4().to_string();
     let mut sent = Vec::new();
+    let mut unconfirmed = false;
     let mut tags_truncated = false;
     let per_item = config.max_recipients.max(1);
     let chunks: Vec<Vec<Resolved>> = recipients.chunks(per_item).map(<[_]>::to_vec).collect();
@@ -582,17 +626,26 @@ pub(crate) async fn share(client: &RelayClient, spec: SendSpec<'_>) -> Result<Sh
         )
         .await;
         match posted {
-            Ok((ok, miss)) => {
-                sent.extend(ok.iter().map(Resolved::view));
-                missed.extend(miss);
+            Ok(chunk) => {
+                sent.extend(chunk.sent.iter().map(Resolved::view));
+                missed.extend(chunk.missed);
+                unconfirmed |= chunk.unconfirmed;
             }
-            Err(e @ (ShareError::TooLarge | ShareError::Seal(_))) => return Err(e),
-            Err(e) if sent.is_empty() => return Err(e),
-            // Earlier items went: report this one's devices as missed.
+            Err(e @ (ShareError::TooLarge | ShareError::Seal(_))) if !unconfirmed => {
+                return Err(e);
+            }
+            Err(e) if sent.is_empty() && !unconfirmed => return Err(e),
+            // Earlier items went, or may have: report this one's devices
+            // as missed.
             Err(_) => missed.extend(ids.iter().map(|r| r.missed("not_sent"))),
         }
     }
-    let reached = !sent.is_empty();
+    if sent.is_empty() && unconfirmed {
+        // Nothing confirmed, but an item may be live: the send is listed
+        // as `unconfirmed` for the user to withdraw.
+        return Err(ShareError::Unconfirmed { send_id });
+    }
+    let reached = !sent.is_empty() || unconfirmed;
     Ok(Shared {
         send_id: reached.then_some(send_id),
         share: reached.then_some(thread.id),
@@ -611,6 +664,7 @@ pub(crate) async fn withdraw(
     db_path: &Path,
     send_id: &str,
 ) -> Result<Withdrawn, ShareError> {
+    let _shares = client.inner.mailbox.share_lock.lock().await;
     client.require_mailbox().await.map_err(ShareError::Relay)?;
     let own = client
         .own_account()
@@ -654,6 +708,7 @@ const MAX_SENT_PAGES: usize = 20;
 /// This device's sends with what the relay still holds of each. Sends
 /// from the account's other devices are not listed (as for pages, D92).
 pub(crate) async fn list(client: &RelayClient, db_path: &Path) -> Result<SharesList, ShareError> {
+    let _shares = client.inner.mailbox.share_lock.lock().await;
     let Some(own) = client.own_account() else {
         return Ok(SharesList {
             available: false,
@@ -697,6 +752,22 @@ pub(crate) async fn list(client: &RelayClient, db_path: &Path) -> Result<SharesL
         }
     }
     let synced = pending.is_some();
+    // An unconfirmed item the relay lists was stored after all.
+    let mut rows = rows;
+    if let Some(map) = &pending {
+        let mut promoted = false;
+        for row in rows.iter().filter(|r| r.state == "unconfirmed") {
+            for item in row.item_ids.iter().filter(|i| map.contains_key(*i)) {
+                promoted |= with_db(db_path, |db| {
+                    records::set_item_state(db, &origin, item, "posted")
+                })?;
+            }
+        }
+        if promoted {
+            let db = Database::open(db_path).map_err(db_error)?;
+            rows = records::list_sends(&db, &origin, own).map_err(db_error)?;
+        }
+    }
     let sends = rows
         .into_iter()
         .map(|row| {

@@ -48,11 +48,16 @@ pub fn received_document_url(id: &str, version: u32) -> String {
 pub struct IncomingVersion {
     pub relay_origin: String,
     pub sender_account_id: Uuid,
-    /// The sender's display name as this device knows it (its pin), if any.
+    /// The sender's display name stored with its pin, if any. It is the
+    /// name the relay's team list gave, never checked against the log: a
+    /// label, not an identity.
     pub sender_name: Option<String>,
     pub from_own_account: bool,
     /// Base64url, as everywhere in the relay.
     pub sender_device_id: String,
+    /// The root device id (base64url) of the sender's pinned log the item
+    /// was checked against, as `relay_pins.root_device_id` stores it.
+    pub sender_root: String,
     pub share_id: Uuid,
     pub doc_version: u32,
     pub title: String,
@@ -104,8 +109,22 @@ pub struct ReceivedDocument {
     pub tags: Vec<String>,
     pub latest_version: u32,
     pub sender_account_id: String,
+    /// The name stored with the sender's pin: what the relay's team list
+    /// called the account, never checked against its log. Show it as a
+    /// label next to `sender_trust`, not as proof of who sent it.
     pub sender_name: Option<String>,
     pub from_own_account: bool,
+    /// How far this device trusts the identity that sent the latest
+    /// version, worked out now (#1304):
+    /// - `own`: this account, under its current root;
+    /// - `compared`, `link`, `first_use`: the sender's pin's trust now,
+    ///   while the pin still has the root the version was opened under,
+    ///   so a later comparison upgrades it;
+    /// - `superseded`: the sender's identity changed since (even if the
+    ///   new one was verified), so this copy is vouched for by nothing;
+    /// - `refused`: the account is refused now;
+    /// - `unpinned`: this device no longer pins the account.
+    pub sender_trust: String,
     pub relay_origin: String,
     /// A version arrived twice with different HTML (§21.9).
     pub conflicting: bool,
@@ -150,7 +169,26 @@ pub struct ReceivedStore<'a> {
 
 const DOC_COLUMNS: &str = "d.id, v.title, v.description, v.tags, d.latest_version,
      d.sender_account_id, d.sender_name, d.from_own_account, d.relay_origin, d.conflicting,
-     v.expires_at, d.received_at, d.updated_at";
+     v.expires_at, d.received_at, d.updated_at,
+     CASE
+       WHEN t.refused_reason IS NOT NULL THEN 'refused'
+       WHEN p.root_device_id IS NULL THEN 'unpinned'
+       WHEN v.sender_root_device_id = '' THEN 'first_use'
+       WHEN p.root_device_id <> v.sender_root_device_id THEN 'superseded'
+       WHEN d.from_own_account <> 0 THEN 'own'
+       WHEN t.verified_by IN ('link', 'compared') THEN t.verified_by
+       ELSE 'first_use'
+     END";
+
+/// The latest version of each document, with the sender's pin and trust
+/// now, for [`DOC_COLUMNS`].
+const DOC_FROM: &str = "relay_received_documents d
+     JOIN relay_received_versions v
+       ON v.received_id = d.id AND v.doc_version = d.latest_version
+     LEFT JOIN relay_pins p
+       ON p.relay_origin = d.relay_origin AND p.account_id = d.sender_account_id
+     LEFT JOIN relay_contact_trust t
+       ON t.relay_origin = d.relay_origin AND t.account_id = d.sender_account_id";
 
 fn read_document(r: &rusqlite::Row<'_>) -> rusqlite::Result<ReceivedDocument> {
     let tags: String = r.get(3)?;
@@ -168,6 +206,7 @@ fn read_document(r: &rusqlite::Row<'_>) -> rusqlite::Result<ReceivedDocument> {
         expires_at: r.get::<_, i64>(10)?.max(0) as u64,
         received_at: r.get(11)?,
         updated_at: r.get(12)?,
+        sender_trust: r.get(13)?,
     })
 }
 
@@ -283,8 +322,9 @@ impl<'a> ReceivedStore<'a> {
         }
         tx.execute(
             "INSERT INTO relay_received_versions (received_id, doc_version, title, description,
-                 tags, sha256, byte_size, hosts, warnings, sender_device_id, sent_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                 tags, sha256, byte_size, hosts, warnings, sender_device_id, sent_at, expires_at,
+                 sender_root_device_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 id,
                 v.doc_version,
@@ -298,6 +338,7 @@ impl<'a> ReceivedStore<'a> {
                 v.sender_device_id,
                 v.sent_at as i64,
                 v.expires_at as i64,
+                v.sender_root,
             ],
         )?;
         record_seen(&tx, seen)?;
@@ -316,9 +357,7 @@ impl<'a> ReceivedStore<'a> {
     /// latest version's metadata.
     pub fn list(&self) -> Result<Vec<ReceivedDocument>, DocumentError> {
         let mut stmt = self.db.relay_shares_conn().prepare(&format!(
-            "SELECT {DOC_COLUMNS} FROM relay_received_documents d
-             JOIN relay_received_versions v
-               ON v.received_id = d.id AND v.doc_version = d.latest_version
+            "SELECT {DOC_COLUMNS} FROM {DOC_FROM}
              ORDER BY d.updated_at DESC, d.id"
         ))?;
         let rows = stmt.query_map([], read_document)?;
@@ -332,9 +371,7 @@ impl<'a> ReceivedStore<'a> {
         let document = conn
             .query_row(
                 &format!(
-                    "SELECT {DOC_COLUMNS} FROM relay_received_documents d
-                     JOIN relay_received_versions v
-                       ON v.received_id = d.id AND v.doc_version = d.latest_version
+                    "SELECT {DOC_COLUMNS} FROM {DOC_FROM}
                      WHERE d.id = ?1"
                 ),
                 [id],
@@ -502,6 +539,7 @@ mod tests {
             sender_name: Some("Kim".into()),
             from_own_account: false,
             sender_device_id: "dev".into(),
+            sender_root: "root".into(),
             share_id: share,
             doc_version: version,
             title: "  Plan  ".into(),

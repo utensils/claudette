@@ -25,7 +25,11 @@ pub const INVALID_TARGET: &str = "invalid_target";
 
 impl From<ShareError> for RelayUiError {
     fn from(e: ShareError) -> Self {
-        RelayUiError::new(&e.code(), e.to_string())
+        let mut ui = RelayUiError::new(&e.code(), e.to_string());
+        if let ShareError::Unconfirmed { send_id } = e {
+            ui.send_id = Some(send_id);
+        }
+        ui
     }
 }
 

@@ -89,8 +89,13 @@ pub enum Fetched {
     Item(Vec<u8>),
     /// Unknown, expired, withdrawn, acknowledged or not for this device.
     NotFound,
-    /// Fetched three times already; never retried (§21.6).
-    Exhausted,
+    /// `429 rate_limited`: the device's fetch rate, or this item's cap of
+    /// three fetches (§21.6). The relay answers both with the same code;
+    /// for the cap, `retry_after` is the time until the item expires, for
+    /// the rate it is under a minute. The caller tells them apart.
+    TooMany {
+        retry_after: Option<u64>,
+    },
 }
 
 /// The relay's error, with its message dropped and unknown codes
@@ -263,7 +268,12 @@ impl RelayApi {
         }
         match (resp.status, code_of(&resp).as_deref()) {
             (404, Some("not_found")) => Ok(Fetched::NotFound),
-            (429, _) => Ok(Fetched::Exhausted),
+            (429, _) => Ok(Fetched::TooMany {
+                retry_after: match remote_error(&resp) {
+                    RelayError::Remote(r) => r.retry_after,
+                    _ => None,
+                },
+            }),
             _ => Err(sanitized(&resp)),
         }
     }

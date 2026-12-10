@@ -130,6 +130,7 @@ mod tests {
                     sender_name: None,
                     from_own_account: false,
                     sender_device_id: "d".into(),
+                    sender_root: "root".into(),
                     share_id: uuid::Uuid::new_v4(),
                     doc_version: 1,
                     title: "T".into(),

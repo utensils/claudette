@@ -140,17 +140,39 @@ pub(crate) fn insert_item(db: &Database, item: &NewItem<'_>) -> rusqlite::Result
     Ok(())
 }
 
+/// The states an item may move to `state` from. An item only moves
+/// forward: `posting` to `posted`, `failed` or `withdrawn`, and `posted`
+/// to `withdrawn`. A `withdrawn` or `failed` item never comes back, so a
+/// late answer to a post cannot undo a withdraw.
+fn from_states(state: &str) -> &'static [&'static str] {
+    match state {
+        "posted" | "failed" => &["posting"],
+        "withdrawn" => &["posting", "posted"],
+        _ => &[],
+    }
+}
+
+/// Move an item to `state` if [`from_states`] allows it. Returns whether
+/// it moved.
 pub(crate) fn set_item_state(
     db: &Database,
     origin: &str,
     item_id: &Uuid,
     state: &str,
-) -> rusqlite::Result<()> {
-    db.relay_shares_conn().execute(
-        "UPDATE relay_share_items SET state = ?3 WHERE relay_origin = ?1 AND item_id = ?2",
-        params![origin, item_id.to_string(), state],
+) -> rusqlite::Result<bool> {
+    let from = from_states(state);
+    let n = db.relay_shares_conn().execute(
+        "UPDATE relay_share_items SET state = ?3
+         WHERE relay_origin = ?1 AND item_id = ?2 AND state IN (?4, ?5)",
+        params![
+            origin,
+            item_id.to_string(),
+            state,
+            from.first().copied().unwrap_or(""),
+            from.get(1).copied().unwrap_or(""),
+        ],
     )?;
-    Ok(())
+    Ok(n == 1)
 }
 
 /// The items of one send on `origin` that may still be stored on the
@@ -211,7 +233,9 @@ pub struct SendRow {
     /// Milliseconds since the epoch.
     pub created_at: u64,
     pub expires_at: u64,
-    /// `posted`, `withdrawn` or `failed` (every item of the send failed).
+    /// `posted` (an item is stored on the relay), `unconfirmed` (a post
+    /// got no clear answer: an item may be stored, so withdraw it to be
+    /// sure), `withdrawn`, or `failed` (no item of the send was stored).
     pub state: String,
     #[serde(skip)]
     pub(crate) item_ids: Vec<Uuid>,
@@ -245,42 +269,66 @@ pub(crate) fn list_sends(
             r.get::<_, String>(10)?,
         ))
     })?;
-    let mut out: Vec<SendRow> = Vec::new();
+    // One send's items in order, merged after: (row, its items' states
+    // and recipient counts).
+    let mut out: Vec<(SendRow, Vec<(String, u64)>)> = Vec::new();
     for row in rows {
         let (send, share, doc, version, kind, tid, n, created, expires, state, item) = row?;
         let Some(target) = ShareTarget::from_columns(&kind, &tid) else {
             continue;
         };
         let item = Uuid::parse_str(&item).ok();
-        if let Some(existing) = out.iter_mut().find(|s| s.send_id == send) {
-            existing.recipients += n.max(0) as u64;
+        let n = n.max(0) as u64;
+        if let Some((existing, items)) = out.iter_mut().find(|(s, _)| s.send_id == send) {
             existing.item_ids.extend(item);
-            // A send is posted if any of its items is.
-            if state == "posted" || (state == "posting" && existing.state == "failed") {
-                existing.state = state;
-            }
+            items.push((state, n));
             continue;
         }
-        out.push(SendRow {
-            send_id: send,
-            share,
-            document_id: doc,
-            version,
-            target,
-            recipients: n.max(0) as u64,
-            created_at: created.max(0) as u64,
-            expires_at: expires.max(0) as u64,
-            state,
-            item_ids: item.into_iter().collect(),
-        });
+        out.push((
+            SendRow {
+                send_id: send,
+                share,
+                document_id: doc,
+                version,
+                target,
+                recipients: 0,
+                created_at: created.max(0) as u64,
+                expires_at: expires.max(0) as u64,
+                state: String::new(),
+                item_ids: item.into_iter().collect(),
+            },
+            vec![(state, n)],
+        ));
     }
-    for s in &mut out {
-        if s.state == "posting" {
-            // A post whose answer was lost: the relay may hold it.
-            s.state = "posted".into();
-        }
+    Ok(out
+        .into_iter()
+        .map(|(mut row, items)| {
+            (row.state, row.recipients) = merge_states(&items);
+            row
+        })
+        .collect())
+}
+
+/// A send's state and recipient count from its items' (state, recipients).
+/// A `failed` item (refused, or resealed without the devices the relay
+/// named) counts only when every item failed: its devices are in another
+/// item or were missed.
+fn merge_states(items: &[(String, u64)]) -> (String, u64) {
+    let live: Vec<&(String, u64)> = items.iter().filter(|(s, _)| s != "failed").collect();
+    if live.is_empty() {
+        let n = items.iter().map(|(_, n)| *n).max().unwrap_or(0);
+        return ("failed".into(), n);
     }
-    Ok(out)
+    let n = live.iter().map(|(_, n)| *n).sum();
+    let has = |want: &str| live.iter().any(|(s, _)| s == want);
+    let state = if has("posted") {
+        "posted"
+    } else if has("posting") {
+        "unconfirmed"
+    } else {
+        "withdrawn"
+    };
+    (state.into(), n)
 }
 
 /// Whether `item_id` on `origin` has an unexpired replay record.
@@ -331,4 +379,38 @@ pub(crate) fn sweep_expired(db: &Database, now_ms: u64) -> rusqlite::Result<usiz
         [now_ms.saturating_sub(24 * 60 * 60 * 1000) as i64],
     )?;
     Ok(seen + items)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_states;
+
+    fn merge(items: &[(&str, u64)]) -> (String, u64) {
+        let items: Vec<(String, u64)> = items.iter().map(|(s, n)| (s.to_string(), *n)).collect();
+        merge_states(&items)
+    }
+
+    #[test]
+    fn a_failed_item_counts_only_when_every_item_failed() {
+        assert_eq!(merge(&[("failed", 3), ("posted", 2)]), ("posted".into(), 2));
+        assert_eq!(
+            merge(&[("failed", 3), ("withdrawn", 2)]),
+            ("withdrawn".into(), 2)
+        );
+        assert_eq!(merge(&[("failed", 3), ("failed", 1)]), ("failed".into(), 3));
+        assert_eq!(merge(&[("posted", 2), ("posted", 1)]), ("posted".into(), 3));
+    }
+
+    #[test]
+    fn posted_wins_then_unconfirmed_then_withdrawn() {
+        assert_eq!(
+            merge(&[("posting", 1), ("posted", 1)]),
+            ("posted".into(), 2)
+        );
+        assert_eq!(
+            merge(&[("posting", 1), ("withdrawn", 1)]),
+            ("unconfirmed".into(), 2)
+        );
+        assert_eq!(merge(&[("withdrawn", 1)]), ("withdrawn".into(), 1));
+    }
 }

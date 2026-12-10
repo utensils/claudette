@@ -911,6 +911,7 @@ async fn agent_tools_never_see_received_documents() {
                 sender_name: Some("Kim".into()),
                 from_own_account: false,
                 sender_device_id: "dev".into(),
+                sender_root: "root".into(),
                 share_id: uuid::Uuid::new_v4(),
                 doc_version: 1,
                 title: "Zebra received".into(),

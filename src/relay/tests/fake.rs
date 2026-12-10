@@ -525,6 +525,22 @@ impl HttpBackend for FakeRelay {
             return Err("connection refused".into());
         }
         let response = self.handle(&request);
+        if request.url.ends_with("/api/v1/mailbox/items") && request.method == Method::Post {
+            let (lost, gate) = {
+                let mut st = self.lock();
+                (
+                    std::mem::take(&mut st.mailbox_fake.lose_answer),
+                    st.mailbox_fake.post_gate.clone(),
+                )
+            };
+            if let Some(gate) = gate {
+                gate.arrived.notify_one();
+                gate.release.notified().await;
+            }
+            if lost {
+                return Err("connection reset".into());
+            }
+        }
         if request.url.ends_with("/api/v1/pages") {
             let gate = {
                 let mut st = self.lock();

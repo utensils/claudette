@@ -35,21 +35,21 @@ use crate::relay::mailbox::{
 };
 use crate::relay::share::{DocumentReceived, ShareTarget, Shared, records};
 
-fn enable_mailbox(phoenix: &FakePhoenix) {
+pub(super) fn enable_mailbox(phoenix: &FakePhoenix) {
     phoenix.relay.lock().discovery["features"]["mailbox"] = json!(true);
 }
 
-fn db_path(d: &Device) -> PathBuf {
+pub(super) fn db_path(d: &Device) -> PathBuf {
     d._dir.path().join("claudette.db")
 }
 
-fn documents_root(d: &Device) -> PathBuf {
+pub(super) fn documents_root(d: &Device) -> PathBuf {
     d._dir.path().join("documents")
 }
 
 /// A document written by an agent in workspace "fix-bug" of repository
 /// "repo1", so a leak of that provenance into the payload would show.
-fn write_doc(d: &Device, title: &str, html: &str) -> String {
+pub(super) fn write_doc(d: &Device, title: &str, html: &str) -> String {
     let db = Database::open(&db_path(d)).unwrap();
     if db.list_repositories().unwrap().is_empty() {
         db.insert_repository(&make_repo("r1", "/tmp/repo1", "repo1"))
@@ -83,18 +83,18 @@ fn write_doc(d: &Device, title: &str, html: &str) -> String {
         .id
 }
 
-async fn share(d: &Device, doc: &str, target: ShareTarget) -> Shared {
+pub(super) async fn share(d: &Device, doc: &str, target: ShareTarget) -> Shared {
     d.client
         .share_document(&db_path(d), &documents_root(d), doc, None, target, None)
         .await
         .unwrap()
 }
 
-fn id_of(identity: &DeviceIdentity) -> [u8; 32] {
+pub(super) fn id_of(identity: &DeviceIdentity) -> [u8; 32] {
     identity.public_identity().ed25519_public
 }
 
-fn recipient(identity: &DeviceIdentity) -> Recipient {
+pub(super) fn recipient(identity: &DeviceIdentity) -> Recipient {
     let p = identity.public_identity();
     Recipient {
         device_id: p.ed25519_public,
@@ -102,14 +102,14 @@ fn recipient(identity: &DeviceIdentity) -> Recipient {
     }
 }
 
-fn received(d: &Device) -> Vec<crate::documents::received::ReceivedDocument> {
+pub(super) fn received(d: &Device) -> Vec<crate::documents::received::ReceivedDocument> {
     let path = db_path(d);
     let db = Database::open(&path).unwrap();
     ReceivedStore::new(&db, root_beside(&path)).list().unwrap()
 }
 
 /// An item sealed by `sender` claiming `account`, for Sean's device A.
-fn forge(origin: &RelayOrigin, sender: &DeviceIdentity, account: Uuid) -> ItemUpload {
+pub(super) fn forge(origin: &RelayOrigin, sender: &DeviceIdentity, account: Uuid) -> ItemUpload {
     let now = now_ms();
     let body = DocumentBody {
         share_id: Uuid::new_v4(),
@@ -135,12 +135,12 @@ fn forge(origin: &RelayOrigin, sender: &DeviceIdentity, account: Uuid) -> ItemUp
 }
 
 /// Ask Sean's worker to list the mailbox and wait for the listing.
-async fn drain(d: &Device) {
+pub(super) async fn drain(d: &Device) {
     d.client.mailbox().request_fetch();
     d.client.mailbox().fetched().await;
 }
 
-async fn next_received(
+pub(super) async fn next_received(
     rx: &mut tokio::sync::broadcast::Receiver<DocumentReceived>,
 ) -> DocumentReceived {
     tokio::time::timeout(Duration::from_secs(10), rx.recv())
@@ -149,7 +149,7 @@ async fn next_received(
         .unwrap()
 }
 
-fn acked(phoenix: &FakePhoenix, item: Uuid) -> bool {
+pub(super) fn acked(phoenix: &FakePhoenix, item: Uuid) -> bool {
     phoenix
         .relay
         .lock()
@@ -455,7 +455,7 @@ async fn bad_items_are_dropped_and_acknowledged() {
 
 /// Append a `kind` device to the relay's copy of `account`'s log, signed
 /// by device A.
-fn append_device(
+pub(super) fn append_device(
     phoenix: &FakePhoenix,
     account: Uuid,
     subject: &DeviceIdentity,
@@ -489,7 +489,7 @@ fn append_device(
     log.push(entry);
 }
 
-fn device_d() -> DeviceIdentity {
+pub(super) fn device_d() -> DeviceIdentity {
     identity([0xd1; 32], [0xd2; 32])
 }
 
@@ -627,7 +627,7 @@ async fn split_list_and_withdraw() {
     );
 }
 
-fn panicking_deps() -> DepsFactory {
+pub(super) fn panicking_deps() -> DepsFactory {
     Arc::new(|| panic!("dependencies must not be built"))
 }
 
