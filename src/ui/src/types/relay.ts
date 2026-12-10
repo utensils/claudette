@@ -115,6 +115,8 @@ export interface RelayStatus {
   stop_reason: RelayStopReason | null;
   ready: boolean;
   devices: RelayOwnDevice[];
+  /** Teams, team presence, invites and teammates (issue 1125). No secret. */
+  teams: RelayTeamsSnapshot;
   sign_in: RelaySignIn | null;
   enrolment: RelayEnrolment | null;
   requests: RelayPendingEnrolment[];
@@ -157,4 +159,177 @@ export interface RelayPathStats {
     failed: number;
     fallbacks: number;
   };
+}
+
+// ---- Teams and people (issues 1125, 1126 and 1128). Mirrors `src/relay/teams`,
+// `src/relay/grants.rs`, `src/relay/control/contacts.rs` and
+// `src-tauri/src/commands/relay_people.rs`.
+
+export type RelayRole = "viewer" | "collaborator" | "approver" | "operator" | "owner";
+
+/** How a teammate's pin was confirmed (`VerifiedBy`). */
+export type RelayVerifiedBy = "link" | "compared" | "first_use";
+
+export type RelayContactStatus =
+  | { state: "pinned" }
+  | { state: "identity_changed"; pinned_fingerprint: string; new_fingerprint: string }
+  | { state: "refused"; code: string; message: string }
+  | { state: "unavailable"; message: string };
+
+export interface RelayContact {
+  account_id: string;
+  /** Supplied by the relay: unauthenticated. */
+  display_name: string;
+  fingerprint: string | null;
+  status: RelayContactStatus;
+  proposed_role: RelayRole | null;
+  verified_by: RelayVerifiedBy | null;
+}
+
+export interface RelayTeamMember {
+  account_id: string;
+  display_name: string;
+  is_self: boolean;
+  is_owner: boolean;
+}
+
+export interface RelayTeamDevice {
+  account_id: string;
+  device_id: string;
+  name: string;
+  kind: RelayDeviceKind;
+  fingerprint: string;
+  own_account: boolean;
+  is_self: boolean;
+  online: RelayOnlineDevice | null;
+}
+
+export type RelayTeamPresence =
+  | { state: "joining" }
+  | { state: "joined" }
+  | { state: "refused"; code: string };
+
+export interface RelayTeam {
+  team_id: string;
+  name: string;
+  owner_account_id: string | null;
+  is_owner: boolean;
+  members: RelayTeamMember[];
+  devices: RelayTeamDevice[];
+  presence: RelayTeamPresence;
+}
+
+export interface RelayPendingInvite {
+  invite_id: string;
+  team_id: string;
+  name: string;
+  inviter: { account_id: string; display_name: string };
+}
+
+export interface RelayTeamsSnapshot {
+  available: boolean;
+  teams: RelayTeam[];
+  invites: RelayPendingInvite[];
+  contacts: RelayContact[];
+  error: string | null;
+}
+
+/** An invite this device created. `url` holds a link's secret: show it
+ *  once, copy it only on request, and never keep it in the store. */
+export interface RelayInviteView {
+  invite_id: string;
+  team_id: string;
+  url: string | null;
+  expires_at_ms: number;
+}
+
+export interface RelayJoinedTeam {
+  team_id: string;
+  name: string;
+  inviter_account_id: string;
+  inviter_display_name: string;
+  inviter_fingerprint: string;
+  inviter_verified: boolean;
+}
+
+/** What a pasted link says, without its secret (`LinkPreview`). */
+export interface RelayLinkPreview {
+  invite_id: string;
+  team_id: string;
+  inviter_account_id: string;
+  link_fingerprint: string;
+  for_this_relay: boolean;
+  bound_fingerprint: string | null;
+  bound_confirmed: boolean;
+  pinned_fingerprint: string | null;
+}
+
+export type RelayGrantTarget =
+  | { kind: "workspace"; id: string }
+  | { kind: "repository"; id: string };
+
+export type RelayGrantScope =
+  | { kind: "whole_machine" }
+  | { kind: "targets"; targets: RelayGrantTarget[] };
+
+export interface RelayPersonGrant {
+  relay_origin: string;
+  account_id: string;
+  account_fingerprint: string;
+  display_name: string | null;
+  role: RelayRole;
+  scope: RelayGrantScope;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RelayInviteProposal {
+  invite_id: string;
+  role: RelayRole;
+  scope: RelayGrantScope;
+  expires_at_ms: number;
+  team_id: string | null;
+  target_account_id: string | null;
+}
+
+/** What a live session may see (`remote_access::scope::Scope`). */
+export type RelaySessionScope =
+  | { kind: "machine" }
+  | { kind: "granted"; workspaces: string[]; repositories: string[] }
+  | { kind: "nothing" };
+
+export interface RelaySessionSummary {
+  session_id: string;
+  guest_device_id: string;
+  guest_account_id: string;
+  device_name: string;
+  device_fingerprint: string;
+  account_fingerprint: string;
+  role: RelayRole;
+  scope: RelaySessionScope;
+  own_account: boolean;
+  attached: boolean;
+  transport: "pipe" | "direct";
+  started_at_ms: number;
+}
+
+export interface RelayJoinRequest {
+  id: string;
+  account_id: string;
+  display_name: string;
+  account_fingerprint: string;
+  device_name: string;
+  device_fingerprint: string;
+  role: RelayRole;
+  requested_at_ms: number;
+}
+
+/** `relay_list_people`: the host's grants, live sessions, waiting
+ *  connects, the ask-before-join setting and open invite proposals. */
+export interface RelayPeople {
+  grants: RelayPersonGrant[];
+  connected: RelaySessionSummary[];
+  join_requests: RelayJoinRequest[];
+  ask_before_join: boolean;
+  proposals: RelayInviteProposal[];
 }

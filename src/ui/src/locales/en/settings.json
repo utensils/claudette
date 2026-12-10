@@ -1269,5 +1269,7 @@
   "documents_mode_disabled_hint": "Turn on document publishing to choose.",
   "documents_mode_prefer": "Prefer Claudette documents",
   "documents_mode_agent_chooses": "Let the agent choose",
-  "documents_mode_off": "Turn Claude artifacts off"
+  "documents_mode_off": "Turn Claude artifacts off",
+  "relay_error_fingerprint_bound": "An earlier invite from this person had another fingerprint, and it passed every check, so this link was refused. Compare fingerprints with them, then forget the old one in Join with a link.",
+  "relay_error_scoped_role_too_high": "Chosen projects allow Viewer only. Pick the whole machine for a higher role."
 }

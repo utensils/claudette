@@ -4,6 +4,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import type { PresenceParticipant } from "../../types/presence";
 import { describeAuthor, othersPresent } from "../../utils/authorDisplay";
 import { AuthorName, useAuthorContext } from "./MessageAuthorLabel";
+import { WorkspaceConnectedPeople } from "../people/WorkspaceConnectedPeople";
 import styles from "./MessageAuthor.module.css";
 
 const NO_PARTICIPANTS: PresenceParticipant[] = [];
@@ -38,7 +39,9 @@ export function WorkspacePresence({
     remoteConnectionId ? (s.presenceSelfKeys[remoteConnectionId] ?? null) : null,
   );
   const others = othersPresent(participants, { ...ctx, selfKey });
-  if (others.length === 0) return null;
+  // The host's "Connected people" control shows even when nobody is here
+  // right now; it renders nothing unless someone can see this workspace.
+  if (others.length === 0) return <WorkspaceConnectedPeople workspaceId={workspaceId} standalone />;
 
   return (
     // Not a live region: presence changes every few seconds and would
@@ -58,6 +61,7 @@ export function WorkspacePresence({
           <span className={styles.presenceActivity}>{t(activityKey(p))}</span>
         </span>
       ))}
+      <WorkspaceConnectedPeople workspaceId={workspaceId} />
     </div>
   );
 }

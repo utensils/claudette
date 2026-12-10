@@ -1269,5 +1269,7 @@
   "documents_mode_disabled_hint": "Activez la publication de documents pour choisir.",
   "documents_mode_prefer": "Préférer les documents Claudette",
   "documents_mode_agent_chooses": "Laisser l'agent choisir",
-  "documents_mode_off": "Désactiver les artefacts Claude"
+  "documents_mode_off": "Désactiver les artefacts Claude",
+  "relay_error_fingerprint_bound": "Une invitation précédente de cette personne portait une autre empreinte et avait passé toutes les vérifications : ce lien a donc été refusé. Comparez les empreintes avec elle, puis oubliez l'ancienne dans Rejoindre avec un lien.",
+  "relay_error_scoped_role_too_high": "Les projets choisis n'autorisent que le rôle Lecteur. Choisissez toute la machine pour un rôle supérieur."
 }

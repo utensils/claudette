@@ -57,6 +57,8 @@ const ERROR_KEYS = {
   connect_cancelled: "relay_error_connect_cancelled",
   invalid_request: "relay_error_invalid_request",
   request_changed: "relay_error_request_changed",
+  fingerprint_bound: "relay_error_fingerprint_bound",
+  scoped_role_too_high: "relay_error_scoped_role_too_high",
   unknown: "relay_error_unknown",
 } as const satisfies Record<string, SettingsKey>;
 
