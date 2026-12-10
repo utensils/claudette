@@ -94,6 +94,14 @@ impl RelayControl {
 
     /// This device's sends on the configured relay. With the relay off or
     /// not running, an empty, unavailable list: nothing is read or sent.
+    ///
+    /// The list takes the mailbox's share lock, as a share and a withdraw
+    /// do (#1304), so a send's state is never read between a post and the
+    /// row its answer updates. It can therefore wait behind a whole share:
+    /// about 2.5 minutes per post of an 8 MiB item (30 s + 1 s per 64 KiB),
+    /// up to two posts per item and per reseal, and more when the
+    /// recipients split into several items. The UI (#1284) must show a
+    /// loading state.
     pub async fn doc_shares(&self) -> Result<SharesList, RelayUiError> {
         let Ok(client) = self.client() else {
             return Ok(SharesList {

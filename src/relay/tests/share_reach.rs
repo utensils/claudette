@@ -27,12 +27,10 @@ fn the_share_commands_are_local_only() {
     }
 }
 
-/// Only the share module, the control's share wrappers, the received
-/// store and its readers, and the desktop's share commands name the
-/// sharing operations, however they are spelt; the CLI's IPC, the remote
-/// host, the paired server and the agent MCP server have no share arm.
-#[test]
-fn only_the_share_commands_reach_sharing() {
+/// Every `.rs` file of every crate, as (path relative to the workspace
+/// root with `/` separators, text), skipping `node_modules`, `target` and
+/// the frontend.
+fn workspace_sources() -> Vec<(String, String)> {
     fn files(dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -46,41 +44,8 @@ fn only_the_share_commands_reach_sharing() {
             }
         }
     }
-
-    fn reaches_sharing(text: &str) -> Option<&'static str> {
-        [
-            "relay_doc_",
-            "relay_received_doc",
-            "share_document(",
-            "withdraw_share(",
-            "ReceivedStore",
-            "share::sending",
-            "share::incoming",
-            "share::{",
-        ]
-        .into_iter()
-        .find(|needle| text.contains(needle))
-    }
-
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let allowed = [
-        "src/relay/share/",
-        "src/relay/tests/",
-        "src/relay/control/share.rs",
-        "src/relay/control/mod.rs",
-        "src/relay/mod.rs",
-        "src/documents/received.rs",
-        "src/documents/serve_source.rs",
-        // Its tests read a received document back through the store.
-        "src/agent_mcp/tools/documents/tests.rs",
-        // The local-only list itself.
-        "src/remote_access/methods.rs",
-        "src-tauri/src/commands/relay_shares.rs",
-        "src-tauri/src/relay_ui.rs",
-        "src-tauri/src/main.rs",
-    ];
-    let mut scanned = 0;
-    let mut hits = Vec::new();
+    let mut out = Vec::new();
     for top in [
         "src",
         "src-tauri/src",
@@ -98,21 +63,134 @@ fn only_the_share_commands_reach_sharing() {
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
-            scanned += 1;
-            if allowed.iter().any(|a| rel.starts_with(a)) {
-                continue;
-            }
             let text = std::fs::read_to_string(&path).unwrap();
-            if let Some(needle) = reaches_sharing(&text) {
-                hits.push(format!("{rel} references {needle}"));
-            }
+            out.push((rel, text));
         }
     }
+    assert!(out.len() > 100, "the source scan found too few files");
+    out
+}
+
+/// Whether a braced import of `module` names `item`, however it is
+/// spread over lines: `relay_ui::{control}`, `relay_ui::{self, control as c}`.
+fn braced_import_names(text: &str, module: &str, item: &str) -> bool {
+    let open = format!("{module}::{{");
+    let mut rest = text;
+    while let Some(at) = rest.find(&open) {
+        let inner = &rest[at + open.len()..];
+        let end = inner.find('}').unwrap_or(inner.len());
+        if inner[..end]
+            .split(',')
+            .any(|part| part.split_whitespace().next() == Some(item))
+        {
+            return true;
+        }
+        rest = inner;
+    }
+    false
+}
+
+/// What reaches the sharing operations: the commands, the core calls, the
+/// received store, the share modules, and the `RelayControl` share
+/// methods, which a dispatch arm would call.
+fn reaches_sharing(text: &str) -> Option<&'static str> {
+    if braced_import_names(text, "share", "sending") {
+        return Some("share::{sending}");
+    }
+    if braced_import_names(text, "share", "incoming") {
+        return Some("share::{incoming}");
+    }
+    [
+        "relay_doc_",
+        "relay_received_doc",
+        "share_document(",
+        "withdraw_share(",
+        "ReceivedStore",
+        "share::sending",
+        "share::incoming",
+        ".doc_share(",
+        ".doc_withdraw(",
+        ".doc_shares(",
+        ".received_docs(",
+        ".received_doc(",
+        ".received_doc_delete(",
+    ]
+    .into_iter()
+    .find(|needle| text.contains(needle))
+}
+
+/// What reaches `RelayControl`, through which every relay operation the
+/// app offers runs: the type, or the desktop's accessor for it.
+fn reaches_control(text: &str) -> Option<&'static str> {
+    if braced_import_names(text, "relay_ui", "control") {
+        return Some("relay_ui::{control}");
+    }
+    ["RelayControl", "relay_ui::control"]
+        .into_iter()
+        .find(|needle| text.contains(needle))
+}
+
+/// The scans catch a dispatch arm, whatever it calls.
+#[test]
+fn the_scans_catch_a_dispatch_arm() {
+    let arm = r#""doc.inbox" => relay_ui::control(&app)?.received_docs(),"#;
+    assert_eq!(reaches_sharing(arm), Some(".received_docs("));
+    assert_eq!(reaches_control(arm), Some("relay_ui::control"));
+    let arm = "use crate::relay_ui::{\n    self,\n    control as relay,\n};\n\
+               \"doc.get\" => relay(&app)?.received_doc(&id),";
+    assert_eq!(reaches_control(arm), Some("relay_ui::{control}"));
+    assert_eq!(reaches_sharing(arm), Some(".received_doc("));
+    assert_eq!(
+        reaches_sharing("x.doc_withdraw(&id).await"),
+        Some(".doc_withdraw(")
+    );
+    assert_eq!(
+        reaches_sharing("use crate::relay::share::{sending as s};"),
+        Some("share::{sending}")
+    );
+    assert_eq!(reaches_control("use crate::relay_ui::{emit};"), None);
+    assert_eq!(reaches_sharing("let docs = store.docs();"), None);
+}
+
+/// Only the share module, the control's share wrappers, the received
+/// store and its readers, and the desktop's share commands name the
+/// sharing operations, however they are spelt; the CLI's IPC, the remote
+/// host, the paired server and the agent MCP server have no share arm.
+#[test]
+fn only_the_share_commands_reach_sharing() {
+    let allowed = [
+        "src/relay/share/",
+        "src/relay/tests/",
+        "src/relay/control/share.rs",
+        "src/relay/control/mod.rs",
+        "src/relay/mod.rs",
+        "src/documents/received.rs",
+        "src/documents/serve_source.rs",
+        // Its tests read a received document back through the store.
+        "src/agent_mcp/tools/documents/tests.rs",
+        // The local-only list itself.
+        "src/remote_access/methods.rs",
+        "src-tauri/src/commands/relay_shares.rs",
+        "src-tauri/src/relay_ui.rs",
+        "src-tauri/src/main.rs",
+    ];
+    let sources = workspace_sources();
+    let hits: Vec<String> = sources
+        .iter()
+        .filter(|(rel, _)| !allowed.iter().any(|a| rel.starts_with(a)))
+        .filter_map(|(rel, text)| reaches_sharing(text).map(|n| format!("{rel} references {n}")))
+        .collect();
     assert!(hits.is_empty(), "{hits:#?}");
-    assert!(scanned > 100, "the source scan found too few files");
 
     // The local-only list names the commands, but the remote table must not.
-    let methods = std::fs::read_to_string(root.join("src/remote_access/methods.rs")).unwrap();
+    let text = |rel: &str| {
+        &sources
+            .iter()
+            .find(|(r, _)| r == rel)
+            .unwrap_or_else(|| panic!("{rel} is missing"))
+            .1
+    };
+    let methods = text("src/remote_access/methods.rs");
     let start = methods.find("pub const REMOTE_METHODS").unwrap();
     let table = &methods[start..];
     let table = &table[..table.find("];").unwrap()];
@@ -125,7 +203,32 @@ fn only_the_share_commands_reach_sharing() {
         "src-server/src/handler.rs",
         "src/agent_mcp/server.rs",
     ] {
-        let text = std::fs::read_to_string(root.join(rel)).unwrap();
-        assert!(reaches_sharing(&text).is_none(), "{rel} reaches sharing");
+        assert!(
+            reaches_sharing(text(rel)).is_none(),
+            "{rel} reaches sharing"
+        );
     }
+}
+
+/// `RelayControl`, which holds every relay operation the app offers
+/// (sharing and pages included), is reached only from the relay control
+/// module and the desktop's relay commands: never from the CLI's IPC, the
+/// remote host, the paired server or the agent MCP server (D79).
+#[test]
+fn only_the_relay_commands_reach_the_control() {
+    let allowed = [
+        "src/relay/control/",
+        "src/relay/mod.rs",
+        "src/relay/tests/",
+        "src-tauri/src/relay_ui.rs",
+        "src-tauri/src/commands/relay.rs",
+        "src-tauri/src/commands/relay_",
+        "src-tauri/src/main.rs",
+    ];
+    let hits: Vec<String> = workspace_sources()
+        .iter()
+        .filter(|(rel, _)| !allowed.iter().any(|a| rel.starts_with(a)))
+        .filter_map(|(rel, text)| reaches_control(text).map(|n| format!("{rel} references {n}")))
+        .collect();
+    assert!(hits.is_empty(), "{hits:#?}");
 }

@@ -57,6 +57,8 @@ pub struct MailboxFake {
     /// Fetches answered `429 rate_limited` with a short `retry_after`, as
     /// the device's fetch rate is (not the item's cap).
     pub fetch_rate_limited: bool,
+    /// The rate's `retry_after`, in place of 30 s.
+    pub rate_retry_after: Option<u64>,
     /// Answer the item's fetch cap as a relay from before `fetch_limit`
     /// did: `429 rate_limited`, with the time to expiry as `retry_after`.
     pub legacy_fetch_cap: bool,
@@ -258,9 +260,10 @@ pub fn route(
 
 fn fetch(st: &mut FakeState, id: Uuid, device: [u8; 32]) -> HttpResponse {
     if st.mailbox_fake.fetch_rate_limited {
+        let secs = st.mailbox_fake.rate_retry_after.unwrap_or(30);
         return status(
             429,
-            json!({"error": {"code": "rate_limited", "message": "x", "retry_after": 30}}),
+            json!({"error": {"code": "rate_limited", "message": "x", "retry_after": secs}}),
         );
     }
     let n = st.mailbox_fake.fetches.entry((id, device)).or_default();

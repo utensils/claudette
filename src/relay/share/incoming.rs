@@ -39,6 +39,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tokio::sync::{Notify, broadcast, watch};
 use uuid::Uuid;
@@ -87,6 +88,10 @@ const MAX_HELD: usize = 16;
 /// minute, or when this client fetched the item three times itself.
 const CAP_RETRY_AFTER_SECONDS: u64 = 300;
 
+/// When to list again after the fetch rate stopped a listing, if the relay
+/// gave no `retry_after`: the rate's window.
+const RATE_RETRY_SECONDS: u64 = 60;
+
 /// Fetches per item and device (§21.6).
 const FETCHES_PER_ITEM: u32 = 3;
 
@@ -102,7 +107,8 @@ pub struct MailboxState {
     fetches: Mutex<HashMap<Uuid, u32>>,
     swept: Mutex<bool>,
     /// One share, withdraw, sent listing or sweep at a time (#1304), so a
-    /// withdraw never runs between a post and the row it updates.
+    /// withdraw never runs between a post and the row it updates. A sent
+    /// listing can wait behind an upload (see the control's `doc_shares`).
     pub(in crate::relay) share_lock: tokio::sync::Mutex<()>,
 }
 
@@ -228,11 +234,20 @@ impl MailboxState {
 }
 
 async fn run_worker(inner: Arc<Inner>, channels: std::sync::Weak<ChannelsClient>) {
+    let mut retry: Option<Duration> = None;
     loop {
-        inner.mailbox.wake.notified().await;
+        match retry.take() {
+            // The fetch rate stopped the last listing: list again once its
+            // `retry_after` has passed, or sooner when woken.
+            Some(after) => tokio::select! {
+                () = inner.mailbox.wake.notified() => {}
+                () = tokio::time::sleep(after) => {}
+            },
+            None => inner.mailbox.wake.notified().await,
+        }
         let want = *MailboxState::lock(&inner.mailbox.requested);
         let Some(ch) = channels.upgrade() else { return };
-        drain(&inner, &ch).await;
+        retry = drain(&inner, &ch).await;
         drop(ch);
         inner.mailbox.covered.send_if_modified(|c| {
             let next = (*c).max(want);
@@ -293,14 +308,15 @@ fn sweep_once(inner: &Inner, db: &Database) {
     }
 }
 
-/// List pending items and handle each, oldest first.
-async fn drain(inner: &Inner, ch: &ChannelsClient) {
+/// List pending items and handle each, oldest first. Returns when to list
+/// again if the device's fetch rate stopped the listing.
+async fn drain(inner: &Inner, ch: &ChannelsClient) -> Option<Duration> {
     if !receives(inner).await {
-        return;
+        return None;
     }
     {
         let _shares = inner.mailbox.share_lock.lock().await;
-        let Some(db) = open_db(inner) else { return };
+        let db = open_db(inner)?;
         sweep_once(inner, &db);
     }
     let pending = inner
@@ -313,7 +329,7 @@ async fn drain(inner: &Inner, ch: &ChannelsClient) {
         Ok(p) => p,
         Err(e) => {
             tracing::warn!(target: "claudette::relay", error = %e, "mailbox: could not list pending items");
-            return;
+            return None;
         }
     };
     let mut ctx = Drain {
@@ -321,12 +337,16 @@ async fn drain(inner: &Inner, ch: &ChannelsClient) {
         ch,
         teams: None,
         accounts: HashMap::new(),
+        rate_limited: None,
     };
     for p in pending {
         if !ctx.handle(p.item_id, p.sender_account_id).await {
             break;
         }
     }
+    // The listing ended on, or was stopped by, the fetch rate: list again
+    // after its `retry_after`, not only on the next push or reconnect.
+    ctx.rate_limited
 }
 
 /// One listing's state.
@@ -337,6 +357,9 @@ struct Drain<'a> {
     teams: Option<Option<TeamList>>,
     /// Each sender account checked in this listing, checked once.
     accounts: HashMap<Uuid, AccountCheck>,
+    /// The last fetch was answered `rate_limited` and taken as the rate:
+    /// when to list again.
+    rate_limited: Option<Duration>,
 }
 
 /// What this listing concluded about a sender account (§21.9 step 2).
@@ -450,6 +473,7 @@ impl Drain<'_> {
                 match fetched {
                     Ok(Fetched::Item(b)) => {
                         mailbox.count_fetch(item_id);
+                        self.rate_limited = None;
                         b
                     }
                     Ok(Fetched::NotFound) => return true,
@@ -471,9 +495,19 @@ impl Drain<'_> {
                             .await;
                         return true;
                     }
-                    // The device's fetch rate: stop, and try at the next
-                    // listing.
-                    Ok(Fetched::TooMany { .. }) => return false,
+                    // The device's fetch rate, or (from an older relay) the
+                    // cap of an item that expires within the rate's window.
+                    // The first is skipped, so such an item cannot stall the
+                    // listing; a second in a row is the rate: stop, and list
+                    // again after its `retry_after`.
+                    Ok(Fetched::TooMany { retry_after }) => {
+                        let again = self.rate_limited.is_none();
+                        let secs = retry_after
+                            .unwrap_or(RATE_RETRY_SECONDS)
+                            .clamp(1, CAP_RETRY_AFTER_SECONDS);
+                        self.rate_limited = Some(Duration::from_secs(secs));
+                        return again;
+                    }
                     Err(e) if e.is_transport() => return false,
                     Err(e) => {
                         tracing::warn!(target: "claudette::relay", error = %e, "mailbox: fetch refused");

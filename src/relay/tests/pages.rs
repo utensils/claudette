@@ -1189,6 +1189,10 @@ fn only_the_page_commands_reach_outgoing_pages() {
             "outgoing::",
             "page_publish(",
             "page_republish(",
+            // The `RelayControl` page methods, which a dispatch arm would
+            // call (`page_publish(` and `page_republish(` above cover theirs).
+            ".page_unpublish(",
+            ".pages(",
         ] {
             if text.contains(needle) {
                 return Some(needle);
@@ -1217,6 +1221,14 @@ fn only_the_page_commands_reach_outgoing_pages() {
     assert_eq!(
         reaches_pages("use crate::relay::mailbox::pages::{PageId};"),
         None
+    );
+    assert_eq!(
+        reaches_pages(r#""page.drop" => relay_ui::control(&app)?.page_unpublish(&id).await,"#),
+        Some(".page_unpublish(")
+    );
+    assert_eq!(
+        reaches_pages(r#""page.list" => relay_ui::control(&app)?.pages().await,"#),
+        Some(".pages(")
     );
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

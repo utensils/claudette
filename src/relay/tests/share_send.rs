@@ -449,6 +449,76 @@ async fn fetch_limit_is_the_cap_and_older_relays_are_told_apart() {
     assert!(received(&a).is_empty());
 }
 
+/// After the fetch rate stops a listing, the worker lists again once its
+/// `retry_after` has passed, without waiting for a push or a reconnect.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_fetch_rate_schedules_the_next_listing() {
+    let phoenix = FakePhoenix::start().await;
+    enable_mailbox(&phoenix);
+    let (a, _sean, _b, kim, _team) = platform(&phoenix).await;
+    let origin = phoenix.relay.origin.clone();
+    let ids: Vec<_> = (0..2)
+        .map(|_| {
+            let item = forge(&origin, &device_b(), kim);
+            let id = item.header.item_id;
+            phoenix.relay.lock().mailbox_fake.inject(item);
+            id
+        })
+        .collect();
+    {
+        let mut st = phoenix.relay.lock();
+        st.mailbox_fake.fetch_rate_limited = true;
+        st.mailbox_fake.rate_retry_after = Some(1);
+    }
+    drain(&a).await;
+    assert!(
+        ids.iter().all(|id| !acked(&phoenix, *id)),
+        "stopped by the rate"
+    );
+    let listed = phoenix.relay.lock().mailbox_fake.pending_calls;
+    phoenix.relay.lock().mailbox_fake.fetch_rate_limited = false;
+    // No push, no request: the worker's own timer lists again.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !ids.iter().all(|id| acked(&phoenix, *id)) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no listing after retry_after"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(phoenix.relay.lock().mailbox_fake.pending_calls > listed);
+    assert_eq!(received(&a).len(), 2);
+}
+
+/// Against an older relay, an item whose cap is spent and which expires
+/// within the rate's window looks like the rate. It is skipped, and the
+/// listing goes on to the next item.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_older_relays_spent_item_does_not_stall_the_listing() {
+    let phoenix = FakePhoenix::start().await;
+    enable_mailbox(&phoenix);
+    let (a, _sean, _b, kim, _team) = platform(&phoenix).await;
+    let origin = phoenix.relay.origin.clone();
+    let spent = forge(&origin, &device_b(), kim);
+    let spent_id = spent.header.item_id;
+    let next = forge(&origin, &device_b(), kim);
+    let next_id = next.header.item_id;
+    {
+        let mut st = phoenix.relay.lock();
+        st.mailbox_fake.inject(spent);
+        st.mailbox_fake.inject(next);
+        st.mailbox_fake
+            .fetches
+            .insert((spent_id, id_of(&device_a())), 3);
+        st.mailbox_fake.legacy_fetch_cap = true;
+        st.mailbox_fake.cap_retry_after = Some(30);
+    }
+    drain(&a).await;
+    assert!(!acked(&phoenix, spent_id), "skipped, left to expire");
+    assert!(acked(&phoenix, next_id), "the next item still opens");
+    assert_eq!(received(&a).len(), 1);
+}
+
 /// D94: a desktop with documents switched off takes no item: nothing is
 /// fetched or acknowledged, so the account's other desktops still get it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
