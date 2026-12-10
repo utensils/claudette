@@ -2,7 +2,7 @@
 # End-to-end test of the relay (relay/) with the Rust client and a headless
 # host (#1123). Run it as `make relay-e2e`.
 #
-# 1. builds the client suite (src-server/tests/relay_e2e.rs);
+# 1. builds the client suite (src-server/tests/relay_e2e/);
 # 2. creates a throwaway Postgres database with a unique name, migrates it
 #    and mints an invite code;
 # 3. starts the relay (MIX_ENV=dev) on a free loopback port, in its own
@@ -142,7 +142,7 @@ resolved="$(relay_env mix run --no-start -e 'IO.puts("db=" <> to_string(Claudett
 db_created=true
 relay_env mix ecto.create
 relay_env mix ecto.migrate
-invite="$(relay_env mix relay.invite.create --uses 20 --expires-in 1h | sed -n 's/^Invite code: \([^ ]*\).*/\1/p')"
+invite="$(relay_env mix relay.invite.create --uses 50 --expires-in 1h | sed -n 's/^Invite code: \([^ ]*\).*/\1/p')"
 [ -n "$invite" ] || die "could not mint an invite code"
 
 # 3. Start the relay. Job control puts it in its own process group, so the

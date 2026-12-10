@@ -63,7 +63,7 @@ Dev and test use a local Postgres on `localhost:5432`, user `postgres`, database
 
 `scripts/relay-e2e.sh` runs this relay for real against the Rust client (#1123). It needs the local Postgres above, plus `psql`, `curl`, `lsof` and `python3`. It:
 
-1. builds `src-server/tests/relay_e2e.rs`;
+1. builds `src-server/tests/relay_e2e/`;
 2. creates a throwaway database `claudette_relay_e2e_<time>_<pid>_<random>` (through `RELAY_DEV_DATABASE`, read by `config/dev.exs`), refuses to go on unless the relay's repo actually resolves to that name (an older checkout that ignores the variable would otherwise use, and clean up, the shared dev database), migrates it and mints an invite code;
 3. starts the relay (`MIX_ENV=dev`, `RELAY_FEATURE_PIPE` and `RELAY_FEATURE_INVITE_CODES` on, `RELAY_ORIGIN=http://127.0.0.1:<free port>`) in its own process group and waits until `/healthz` answers from a listener in that process group;
 4. runs the suite (`cargo test ... -- --ignored --test-threads=1`) and fails if no test ran;

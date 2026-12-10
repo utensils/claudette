@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use claudette::db::Database;
 use claudette::device_identity::{DeviceIdentity, MemoryStore, SecretStore};
 use claudette::model::Repository;
+use claudette::model::{RelayPathKind, RelayPathStats, RelayPathTotals};
 use claudette::relay::channels::ChannelsConfig;
 use claudette::relay::device_log::{
     DeviceKind, DeviceRecord, LogEntry, LogError, RecordBody, RevokeReason, TrustError,
@@ -30,6 +31,7 @@ use claudette::relay::device_log::{
 use claudette::relay::encoding::{RelayOrigin, b64_decode_fixed};
 use claudette::relay::enrol::{EnrolQr, UserConfirmed, root_entry};
 use claudette::relay::http::ReqwestBackend;
+use claudette::relay::path_stats::{PathStatsRecorder, read_stats};
 use claudette::relay::session::{
     RelayTransport, SessionError, SessionTimings, TransportPath, connect,
 };
@@ -48,6 +50,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
 use uuid::Uuid;
+
+mod teams;
 
 const APP_VERSION: &str = "0.0.0-e2e";
 /// Upper bound on any single condition wait. Generous: CI runners are slow
@@ -82,14 +86,59 @@ fn env() -> Env {
 /// The real standalone host, plus a record of every call that reached it
 /// (method and the caller's role), so tests can assert what the relayed
 /// session did and that refused sessions reached nothing.
+///
+/// One method is stubbed: `send_chat_message` writes the user's message
+/// and returns, instead of starting an agent (which would run a real agent
+/// CLI on this machine). Everything around it is real: the role and scope
+/// checks, and the attribution the transport records before and after the
+/// host runs the call (#1127).
 struct RecordingHost {
     inner: StandaloneHost,
     calls: Mutex<Vec<(String, Role)>>,
+    /// The chat of every `stop_agent` that reached the host.
+    stopped_chats: Mutex<Vec<String>>,
 }
 
 impl RecordingHost {
     fn calls(&self) -> Vec<(String, Role)> {
         self.calls.lock().unwrap().clone()
+    }
+
+    fn stopped_chats(&self) -> Vec<String> {
+        self.stopped_chats.lock().unwrap().clone()
+    }
+
+    /// `send_chat_message` without an agent: the user message, under the
+    /// id the transport settled on, as the real handler writes it first.
+    fn record_prompt(&self, params: &Value) -> Result<Value, String> {
+        let chat = params["chat_session_id"]
+            .as_str()
+            .ok_or("no chat_session_id")?;
+        let id = params["message_id"].as_str().ok_or("no message_id")?;
+        let db = Database::open(&self.inner.state.db_path).map_err(|e| e.to_string())?;
+        let workspace_id = db
+            .scope_chat_workspace(chat)
+            .map_err(|e| e.to_string())?
+            .ok_or("Session not found")?;
+        db.insert_chat_message(&claudette::model::ChatMessage {
+            id: id.into(),
+            workspace_id,
+            chat_session_id: chat.into(),
+            role: claudette::model::ChatRole::User,
+            content: params["content"].as_str().unwrap_or_default().into(),
+            cost_usd: None,
+            duration_ms: None,
+            created_at: String::new(),
+            thinking: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_tokens: None,
+            cache_creation_tokens: None,
+            scheduled_task_id: None,
+            author: None,
+        })
+        .map_err(|e| e.to_string())?;
+        Ok(json!({"message_id": id}))
     }
 }
 
@@ -100,7 +149,22 @@ impl RpcHost for RecordingHost {
             .lock()
             .unwrap()
             .push((call.method().to_string(), call.caller().role));
+        if call.method() == "stop_agent" {
+            let chat = call.params()["chat_session_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            self.stopped_chats.lock().unwrap().push(chat);
+        }
+        if call.method() == "send_chat_message" {
+            return self.record_prompt(call.params());
+        }
         self.inner.dispatch(call).await
+    }
+
+    // A guest's presence goes when its session ends (#1127).
+    fn caller_left(&self, caller: &claudette::remote_access::CallerContext) {
+        self.inner.caller_left(caller)
     }
 
     fn subscribe(&self) -> broadcast::Receiver<Value> {
@@ -360,6 +424,7 @@ fn seed_host(device: &Device) -> (Arc<RecordingHost>, String) {
         Arc::new(RecordingHost {
             inner: StandaloneHost { state },
             calls: Mutex::new(Vec::new()),
+            stopped_chats: Mutex::new(Vec::new()),
         }),
         repo_name,
     )
@@ -684,6 +749,10 @@ async fn relay_phase1_end_to_end() {
     )
     .await
     .expect("relayed session");
+    // The guest keeps its path counters only where the app asks it to
+    // (`RelayControl`, #1130); here, in the desktop's own database.
+    let guest_stats_db = account._desktop_device.db_path();
+    direct.record_paths(&PathStatsRecorder::for_database(&guest_stats_db));
     let t = Instant::now();
     let mut path = direct.path();
     tokio::time::timeout(WAIT, path.wait_for(|p| *p == TransportPath::Direct))
@@ -731,16 +800,84 @@ async fn relay_phase1_end_to_end() {
     drop(direct);
     drop(loopback);
 
-    // ---- Placeholders for work being built in parallel ----
-    // Invite with role (phase 2, #1129): another account's device invited
-    // as a Collaborator connects with that role and is refused an Owner
-    // method. Phase 1 grants only own devices (acceptor: `own_account`),
-    // so there is nothing to exercise yet.
-    println!("[relay-e2e] SKIPPED invite with role: phase 2 (#1129)");
+    // Invites with a role, scoped grants and role changes for other
+    // accounts are in `teams.rs` (#1129).
 
     drop(session);
     laptop.shutdown().await;
+
+    // Path counters (#1130), kept on each machine: the host counted the
+    // three sessions it served (two on the pipe, one that moved direct),
+    // the desktop as guest the one it recorded.
+    account.relay_host.stop().await;
+    let host = host_path_stats(&account);
+    assert!(host.host_sessions >= 3, "{host:#?}");
+    assert_eq!(host.guest_sessions, 0, "{host:#?}");
+    let pipe = path_totals(&host, RelayPathKind::Pipe);
+    assert!(
+        pipe.sessions >= 2 && pipe.bytes_in > 0 && pipe.bytes_out > 0,
+        "{host:#?}"
+    );
+    let direct_totals = path_totals(&host, RelayPathKind::Direct);
+    assert!(
+        direct_totals.sessions >= 1 && direct_totals.bytes_in > 0,
+        "{host:#?}"
+    );
+    assert!(
+        host.upgrades.offers >= 1 && host.upgrades.succeeded >= 1,
+        "{host:#?}"
+    );
+    assert_eq!(path_totals(&host, RelayPathKind::Iroh).sessions, 0);
+    let guest = guest_path_stats(&guest_stats_db);
+    assert_eq!(
+        (guest.guest_sessions, guest.host_sessions),
+        (1, 0),
+        "{guest:#?}"
+    );
+    assert_eq!(
+        path_totals(&guest, RelayPathKind::Direct).sessions,
+        1,
+        "{guest:#?}"
+    );
+    assert_eq!(guest.upgrades.succeeded, 1, "{guest:#?}");
+    println!(
+        "[relay-e2e] path counters: host {} sessions ({} direct), guest {} direct",
+        host.host_sessions,
+        direct_totals.sessions,
+        path_totals(&guest, RelayPathKind::Direct).sessions
+    );
     account.stop().await;
+}
+
+/// The host's path counters, written out now. Call after the sessions
+/// ended (or the host stopped), so their last deltas are queued.
+fn host_path_stats(account: &Account) -> RelayPathStats {
+    let recorder = account
+        .relay_host
+        .sessions()
+        .path_recorder()
+        .expect("the host records paths")
+        .clone();
+    recorder.flush_live();
+    recorder.write_pending().expect("host counters written");
+    read_stats(&account.host_device.db_path()).expect("host counters")
+}
+
+/// A guest's path counters in `db_path`, written out now.
+fn guest_path_stats(db_path: &std::path::Path) -> RelayPathStats {
+    let recorder = PathStatsRecorder::for_database(db_path);
+    recorder.flush_live();
+    recorder.write_pending().expect("guest counters written");
+    read_stats(db_path).expect("guest counters")
+}
+
+fn path_totals(stats: &RelayPathStats, path: RelayPathKind) -> RelayPathTotals {
+    stats
+        .paths
+        .iter()
+        .find(|p| p.path == path)
+        .cloned()
+        .expect("every path kind is listed")
 }
 
 /// Lets guests probe the host's 127.0.0.1 candidate while alive. The
@@ -1099,188 +1236,6 @@ async fn a_root_rewritten_in_the_relay_database_is_an_identity_change() {
         "[relay-e2e] root rewrite refused: {err}; identity changed to {}",
         change.new_fingerprint
     );
-    account.stop().await;
-}
-
-// ---- Teams and person grants (#1125, #1126) ----
-
-/// Two workspaces on the host: `alpha` in the seeded repository, and one
-/// named `SECRET-B` in another. Returns their ids and alpha's chat.
-fn seed_two_workspaces(account: &Account) -> (String, String, String) {
-    let db = Database::open(&account.host_device.db_path()).unwrap();
-    let repo_a = db
-        .list_repositories()
-        .unwrap()
-        .into_iter()
-        .find(|r| r.name == account.repo_name)
-        .unwrap();
-    let mut repo_b = repo_a.clone();
-    repo_b.id = Uuid::new_v4().to_string();
-    repo_b.name = "SECRET-B-repo".into();
-    repo_b.path_slug = "SECRET-B-repo".into();
-    repo_b.path = account
-        .host_device
-        .dir
-        .path()
-        .join("SECRET-B-repo")
-        .to_string_lossy()
-        .into();
-    db.insert_repository(&repo_b).unwrap();
-    let ws = |id: &str, repo: &str, name: &str| claudette::model::Workspace {
-        id: id.into(),
-        repository_id: repo.into(),
-        name: name.into(),
-        branch_name: format!("{name}-branch"),
-        worktree_path: Some(
-            account
-                .host_device
-                .dir
-                .path()
-                .join(name)
-                .to_string_lossy()
-                .into_owned(),
-        ),
-        status: claudette::model::WorkspaceStatus::Active,
-        agent_status: claudette::model::AgentStatus::Idle,
-        status_line: String::new(),
-        created_at: String::new(),
-        sort_order: 0,
-        input_values: None,
-        sleeping: false,
-    };
-    let (wa, wb) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
-    db.insert_workspace(&ws(&wa, &repo_a.id, "alpha")).unwrap();
-    db.insert_workspace(&ws(&wb, &repo_b.id, "SECRET-B"))
-        .unwrap();
-    let chat_a = db.default_session_id_for_workspace(&wa).unwrap().unwrap();
-    (wa, wb, chat_a)
-}
-
-/// Phase 2 over the real relay: Kim (another account) joins Sean's team
-/// through a link invite, Sean's headless host shares itself with the
-/// team and pins Kim through it, Sean grants Kim one workspace, and Kim
-/// connects to the host as a contact. Kim is a Viewer of that workspace
-/// and sees nothing of the other one.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs a running relay: make relay-e2e"]
-async fn a_teammate_connects_to_a_scoped_grant() {
-    use claudette::relay::grants::{GrantScope, GrantTarget};
-    use claudette::relay::session::{ConnectOptions, connect_to_contact};
-    use claudette::relay::teams::InviteLink;
-    use claudette::remote_access::FORBIDDEN_RPC_CODE;
-
-    let env = env();
-    let account = Account::new(&env, "E2E Sean").await;
-    let sean = account.desktop.own_account().unwrap();
-    let (wa, wb, chat_a) = seed_two_workspaces(&account);
-    let kim_device = Device::new("kim", &env.origin);
-    let kim = sign_in_root(&env, &kim_device, "E2E Kim").await;
-    let kim_account = kim.own_account().unwrap();
-    let host = account.relay_host.client();
-
-    // Sean's team; the host shares itself; Kim redeems Sean's link.
-    // `RELAY_FEATURE_TEAMS=false make relay-e2e` runs against a relay
-    // without teams: there is nothing to test here then.
-    let team = match account.desktop.create_team("E2E Platform").await {
-        Ok(team) => team,
-        Err(claudette::relay::RelayError::FeatureDisabled(_)) => {
-            eprintln!("teams are off at this relay: skipped");
-            return;
-        }
-        Err(e) => panic!("create_team: {e}"),
-    };
-    host.share_device_with_team(team, true).await.unwrap();
-    let invite = account
-        .desktop
-        .create_link_invite(team, Some(Role::Viewer))
-        .await
-        .unwrap();
-    let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
-    let joined = kim.redeem_invite_link(&link).await.unwrap();
-    assert!(joined.inviter_verified, "the link's fingerprint matched");
-    assert!(kim.pin(sean).unwrap().is_some());
-
-    // The host pins Kim through the team (trust on first use, §6.7).
-    let deadline = Instant::now() + WAIT;
-    while host.pin(kim_account).unwrap().is_none() {
-        assert!(Instant::now() < deadline, "the host never pinned Kim");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let kim_fp = kim.own_pin().unwrap().unwrap().log().account_fingerprint();
-
-    // Before any grant: no access.
-    let options = ConnectOptions { direct_wss: false };
-    let err = connect_to_contact(
-        &kim,
-        sean,
-        account.host_id(),
-        None,
-        "kim",
-        APP_VERSION,
-        timings(),
-        options,
-    )
-    .await
-    .expect_err("no grant yet");
-    assert!(matches!(err, SessionError::Denied(_)), "{err:?}");
-
-    account
-        .relay_host
-        .grants()
-        .grant(
-            kim_account,
-            &kim_fp,
-            Role::Viewer,
-            GrantScope::Targets {
-                targets: vec![GrantTarget::Workspace(wa.clone())],
-            },
-            Some("Kim".into()),
-            None,
-        )
-        .unwrap();
-    let t = connect_to_contact(
-        &kim,
-        sean,
-        account.host_id(),
-        None,
-        "kim",
-        APP_VERSION,
-        timings(),
-        options,
-    )
-    .await
-    .expect("Kim connects to the granted host");
-    assert_eq!(*t.role().borrow(), Some(Role::Viewer));
-    let listed = account.relay_host.sessions().list();
-    assert_eq!(listed.len(), 1);
-    assert!(!listed[0].own_account);
-
-    let init = rpc(&t, "load_initial_data", json!({})).await;
-    assert!(!init.to_string().contains("SECRET-B"), "{init}");
-    let workspaces = init["result"]["workspaces"].as_array().unwrap();
-    assert_eq!(workspaces.len(), 1, "{init}");
-    assert_eq!(workspaces[0]["id"], json!(wa));
-    // The other workspace is refused before it reaches the host, and a
-    // Viewer cannot write to the granted one.
-    let v = rpc(&t, "list_chat_sessions", json!({"workspace_id": wb})).await;
-    assert_eq!(v["error"]["code"], FORBIDDEN_RPC_CODE, "{v}");
-    let v = rpc(
-        &t,
-        "send_chat_message",
-        json!({"chat_session_id": chat_a, "content": "hi"}),
-    )
-    .await;
-    assert_eq!(v["error"]["code"], FORBIDDEN_RPC_CODE, "{v}");
-    let calls = account.host.calls();
-    assert!(
-        calls.iter().all(|(m, role)| *role == Role::Viewer
-            && m != "send_chat_message"
-            && m != "list_chat_sessions"),
-        "{calls:?}"
-    );
-
-    let _ = t.close().await;
-    kim.shutdown().await;
     account.stop().await;
 }
 
