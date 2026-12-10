@@ -314,6 +314,14 @@ defmodule ClaudetteRelayWeb.PushTest do
       register_offline(ctx, ctx.root, apns())
       wake(ctx)
       no_deliveries()
+      # Not only because it is online: offline, it is still never its own
+      # target, while another device's wake would reach it.
+      Process.unlink(ctx.host_ch.channel_pid)
+      assert_reply leave(ctx.host_ch), :ok
+      eventually(fn -> ClaudetteRelay.Realtime.DeviceRegistry.pids(ctx.root.ed_pub) == [] end)
+      assert Push.wake_targets(ctx.account_id, ctx.root.ed_pub) == []
+      assert [%{device_id: root}] = Push.wake_targets(ctx.account_id, ctx.phone.ed_pub)
+      assert root == ctx.root.ed_pub
     end
 
     test "not a device that is online", ctx do
