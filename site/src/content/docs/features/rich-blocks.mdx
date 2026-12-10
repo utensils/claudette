@@ -77,7 +77,7 @@ Each option has a **Choose** button. Choosing writes a reply and never stops the
 
 ### decision
 
-A settled decision, kept as a record. Claudette indexes the decisions in [documents](/claudette/features/documents/#decisions) so agents and you can find them later. In chat, the optional `supersedes` is shown only; a document replaces another through its metadata, not through this field.
+A settled decision, kept as a record. `rejected` holds at most 6 entries. Claudette indexes the decisions in [documents](/claudette/features/documents/#decisions) so agents and you can find them later. In chat, the optional `supersedes` is shown only; a document replaces another through its metadata, not through this field.
 
 ````md
 ```decision
@@ -152,6 +152,8 @@ Lines of a workspace file, pinned to a commit, so the lines stay what the agent 
 { "path": "src/scheduler/catch_up.rs", "commit": "eb25768c", "lines": [40, 72], "highlight": [55, 60] }
 ```
 ````
+
+`commit` is optional in chat. Without it the block reads the lines at the workspace's current `HEAD` and labels them as pinned to that commit, so they can change under the reader later; agents are asked to give `commit`. In a document, a `cd-code` with no `commit` raises the [`code_unpinned`](/claudette/features/documents/#warnings) warning.
 
 The block shows the pinned lines and says whether they are unchanged or have changed at `HEAD`. **show current** swaps to the lines at `HEAD` and **show pinned** swaps back. **Open in editor** opens the file in a tab at the first cited line. A path that does not exist at that commit says so. It reads the workspace you have selected only.
 
@@ -235,7 +237,7 @@ A list of named items, each `done`, `failed`, `running`, `queued`, `needs-you` o
 
 ### Where the numbers come from
 
-Metrics, chart and table blocks end with a quiet line that says where the numbers come from, and when: **from** the `source`, then **as of** the `as_of` (at most 40 characters). A block with no source shows **No source given**, so a number is never presented as if it had one. A source is a label, shown and never fetched. A label that looks like a link (`https://…`, `data:`, `file:` or `mailto:`) is an error.
+Metrics, chart and table blocks end with a quiet line that says where the numbers come from, and when: **from** the `source`, then **as of** the `as_of` (at most 40 characters). A block with no source shows **No source given**, so a number is never presented as if it had one. A source is a label, shown and never fetched. A label that looks like a link is an error: anything of the form `scheme://…` (not only `https://`), and anything starting `data:`, `file:` or `mailto:`.
 
 Transcripts written before sources existed now show **No source given** under their metrics, chart and table blocks. That is intended.
 
