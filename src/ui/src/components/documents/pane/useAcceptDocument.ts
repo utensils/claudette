@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { acceptDocument, getDocument } from "../../../services/tauri/documents";
+import { setDocumentPaneVersion } from "./useDocumentPaneData";
 import { useAppStore } from "../../../stores/useAppStore";
 
 /**
@@ -13,11 +14,11 @@ import { useAppStore } from "../../../stores/useAppStore";
 export function useAcceptDocument(
   documentId: string,
   shown: number | null,
-  onDone: () => void,
+  /** Reload the record; the guard is held until it has landed. */
+  onDone: () => Promise<void>,
 ): { accept: () => void; accepting: boolean } {
   const { t } = useTranslation("documents");
   const addToast = useAppStore((s) => s.addToast);
-  const openDocumentPane = useAppStore((s) => s.openDocumentPane);
   const [accepting, setAccepting] = useState(false);
   const busy = useRef(false);
 
@@ -28,29 +29,26 @@ export function useAcceptDocument(
     void (async () => {
       try {
         await acceptDocument(documentId, shown);
-        onDone();
+        await onDone();
       } catch (err) {
         console.warn("accept failed", err);
         // A newer version is the one failure with a specific answer.
         const fresh = await getDocument(documentId).catch(() => null);
         if (fresh !== null && fresh.current_version > shown) {
           addToast(t("lifecycle.accept_newer"));
-          // Only while this document is still the one open in the pane: the
+          // No-op unless this document is still the one open in the pane: the
           // user may have closed it or moved on while the accept ran.
-          const open = useAppStore.getState().documentPane;
-          if (open !== null && open.documentId === documentId) {
-            openDocumentPane(documentId, fresh.current_version, open.compareTo);
-          }
+          setDocumentPaneVersion(documentId, fresh.current_version);
         } else {
           addToast(t("lifecycle.accept_failed"));
         }
-        onDone();
+        await onDone();
       } finally {
         busy.current = false;
         setAccepting(false);
       }
     })();
-  }, [documentId, shown, onDone, addToast, openDocumentPane, t]);
+  }, [documentId, shown, onDone, addToast, t]);
 
   return { accept, accepting };
 }

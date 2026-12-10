@@ -46,6 +46,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => dialog);
 
 const { useAppStore } = await import("../../../stores/useAppStore");
 const { DocumentPane } = await import("./DocumentPane");
+const { makeWorkspace } = await import("../../sidebar/sidebarTreeFixtures");
 const { openDocumentBesideChat } = await import("../../chat/documents/docCardActions");
 
 // happy-dom would otherwise try to load the frame's URL.
@@ -731,6 +732,67 @@ describe("DocumentPane status and Mark accepted", () => {
   });
 });
 
+describe("DocumentPane accept guards and refresh", () => {
+  it("shows a generic failure toast when the accept is refused for another reason", async () => {
+    serveDocuments({ status: "in-review" });
+    docs.acceptDocument.mockRejectedValue("status: nope");
+    const container = await renderPane();
+    await openFromTrigger(container);
+    await actUi(() => acceptButton()!.click());
+    await flush();
+    expect(useAppStore.getState().toasts.map((t) => t.message)).toEqual([
+      "Couldn't mark this document accepted.",
+    ]);
+    expect(useAppStore.getState().documentPane?.version).toBeNull();
+  });
+
+  it("keeps the button busy until the reload after a successful accept has landed", async () => {
+    serveDocuments({ status: "in-review" });
+    let release: (() => void) | undefined;
+    docs.acceptDocument.mockResolvedValue({ document: record(2), superseded: null, warnings: [] });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    docs.getDocument.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(record(current, { status: "accepted" }));
+        }),
+    );
+    await actUi(() => acceptButton()!.click());
+    await flush();
+    expect(docs.acceptDocument).toHaveBeenCalledTimes(1);
+    // Accepted, reload still pending: no second accept can start.
+    expect(acceptButton()?.disabled).toBe(true);
+    await actUi(() => release?.());
+    await flush();
+    expect(acceptButton()).toBeNull();
+    expect(docs.acceptDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it("never pairs the previous document's record with the new id", async () => {
+    serveDocuments({ status: "in-review" });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    expect(acceptButton()).not.toBeNull();
+    docs.getDocument.mockImplementation(() => new Promise(() => {}));
+    await actUi(() => useAppStore.getState().openDocumentPane(OTHER));
+    await flush();
+    expect(acceptButton()).toBeNull();
+    expect(document.querySelector('[data-testid="document-status"]')).toBeNull();
+  });
+
+  it("updates the chip when a meta event reports a new status", async () => {
+    serveDocuments({ status: "in-review" });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    expect(document.querySelector('[data-testid="document-status"]')?.textContent).toBe("In review");
+    serveDocuments({ status: "accepted" });
+    await emit({ kind: "meta" });
+    expect(document.querySelector('[data-testid="document-status"]')?.textContent).toBe("Accepted");
+    expect(acceptButton()).toBeNull();
+  });
+});
+
 describe("DocumentPane proposed acceptance", () => {
   it("says so under the header while an agent's request is open, with Mark accepted still offered", async () => {
     serveDocuments({ status: "in-review", proposed_status: "accepted" });
@@ -802,6 +864,38 @@ describe("DocumentPane metadata row", () => {
     await openFromTrigger(container);
     const text = document.querySelector('[data-testid="document-superseded-by"]')?.textContent;
     expect(text).toBe("Replaced by Scheduler timing");
+  });
+
+  it("opens a workspace link's file in the workspace the document was written in", async () => {
+    serveDocuments({ links: [{ kind: "workspace", target: "docs/plan.md", label: "plan" }] });
+    useAppStore.setState({ workspaces: [makeWorkspace("ws-a")], selectedWorkspaceId: "ws-b" });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    const link = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="document-meta-row"] button')].find(
+      (b) => b.textContent === "plan",
+    )!;
+    await actUi(() => link.click());
+    expect(useAppStore.getState().selectedWorkspaceId).toBe("ws-a");
+    expect(useAppStore.getState().fileTabsByWorkspace["ws-a"]).toContain("docs/plan.md");
+  });
+
+  it("makes a workspace link inert when its workspace is archived", async () => {
+    serveDocuments({ links: [{ kind: "workspace", target: "docs/plan.md", label: "plan" }] });
+    useAppStore.setState({ workspaces: [makeWorkspace("ws-a", { status: "Archived" })] });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    const row = document.querySelector('[data-testid="document-meta-row"]')!;
+    expect(row.textContent).toContain("plan");
+    expect(row.querySelector("button")).toBeNull();
+  });
+
+  it("shows what the document replaces, by title", async () => {
+    serveDocuments({ supersedes: OTHER });
+    const container = await renderPane();
+    await openFromTrigger(container);
+    expect(document.querySelector('[data-testid="document-supersedes"]')?.textContent).toBe(
+      "Replaces Scheduler timing",
+    );
   });
 
   it("makes a workspace link inert when the workspace is gone", async () => {

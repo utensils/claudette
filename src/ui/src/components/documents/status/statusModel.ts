@@ -34,8 +34,13 @@ export function statusKey(status: DocumentStatus): StatusKey {
 /** Mark accepted is offered only for the current version of a document that
  *  is still Draft or In review. This is the one place a document becomes
  *  Accepted, so every other state and every older version gets no button. */
-export function canAccept(record: DocumentRecord | null, shown: number | null): boolean {
-  if (record === null || shown === null) return false;
+export function canAccept(
+  record: DocumentRecord | null,
+  shown: number | null,
+  documentId: string,
+): boolean {
+  // A record left over from the previous document is never accepted as this one.
+  if (record === null || shown === null || record.id !== documentId) return false;
   if (record.status !== "draft" && record.status !== "in-review") return false;
   return shown === record.current_version;
 }

@@ -30,13 +30,15 @@ function rec(status: DocumentStatus, current = 3): DocumentRecord {
 
 describe("canAccept", () => {
   it("is true only for the current version of a draft or in-review document", () => {
-    expect(canAccept(rec("draft"), 3)).toBe(true);
-    expect(canAccept(rec("in-review"), 3)).toBe(true);
-    expect(canAccept(rec("accepted"), 3)).toBe(false);
-    expect(canAccept(rec("superseded"), 3)).toBe(false);
-    expect(canAccept(rec("draft"), 2)).toBe(false);
-    expect(canAccept(rec("draft"), null)).toBe(false);
-    expect(canAccept(null, 3)).toBe(false);
+    expect(canAccept(rec("draft"), 3, "d")).toBe(true);
+    expect(canAccept(rec("in-review"), 3, "d")).toBe(true);
+    expect(canAccept(rec("accepted"), 3, "d")).toBe(false);
+    expect(canAccept(rec("superseded"), 3, "d")).toBe(false);
+    expect(canAccept(rec("draft"), 2, "d")).toBe(false);
+    expect(canAccept(rec("draft"), null, "d")).toBe(false);
+    expect(canAccept(null, 3, "d")).toBe(false);
+    // The previous document's record, paired with a new id for one render.
+    expect(canAccept(rec("draft"), 3, "other")).toBe(false);
   });
 });
 

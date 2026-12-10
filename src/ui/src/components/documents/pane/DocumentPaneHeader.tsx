@@ -150,7 +150,7 @@ export function DocumentPaneHeader({
           <StatusChip status={record.status} className={styles.statusChip} />
         )}
         <div className={styles.actions}>
-          {canAccept(record, shown) && (
+          {canAccept(record, shown, documentId) && (
             <Button
               size="sm"
               variant="secondary"

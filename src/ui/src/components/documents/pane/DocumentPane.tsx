@@ -66,7 +66,15 @@ export function DocumentPane(props: DocumentPaneProps) {
   const visible = useAppStore(selectVisibleDocumentPane);
   const workspaceId = useAppStore((s) => s.documentPaneWorkspaceId);
   if (visible === null) return null;
-  return <DocumentPaneView {...props} pane={visible} workspaceId={workspaceId} />;
+  // Keyed: another document is a new view, so a record never pairs with the wrong id.
+  return (
+    <DocumentPaneView
+      key={visible.documentId}
+      {...props}
+      pane={visible}
+      workspaceId={workspaceId}
+    />
+  );
 }
 
 interface Measured {

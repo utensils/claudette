@@ -114,7 +114,7 @@ function MetaLink({ link, workspaceId }: { link: DocumentLink; workspaceId: stri
 /** A file in the workspace the document was written in. Opens only while
  *  that workspace still exists. */
 function WorkspaceLink({ link, workspaceId }: { link: DocumentLink; workspaceId: string | null }) {
-  const exists = useAppStore((s) => workspaceId !== null && s.workspaces.some((w) => w.id === workspaceId));
+  const exists = useAppStore((s) => workspaceId !== null && s.workspaces.some((w) => w.id === workspaceId && w.status === "Active"));
   const text = clipText(link.label || link.target);
   if (!exists || workspaceId === null) return <span className={styles.inert}>{text}</span>;
   return (
