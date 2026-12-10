@@ -569,11 +569,15 @@ defmodule ClaudetteRelayWeb.MailboxTest do
       %{item: item}
     end
 
-    test "at most 3 fetches per (item, device), then rate_limited", %{r: r, item: item} do
+    test "at most 3 fetches per (item, device), then fetch_limit", %{r: r, item: item} do
       for _ <- 1..3, do: assert(fetch(r.tokens, item.item_id).status == 200)
       conn = fetch(r.tokens, item.item_id)
-      assert code(conn, 429) == "rate_limited"
-      assert error(conn, 429)["retry_after"] > 0
+      # Not rate_limited: the cap never resets, so a client must not retry.
+      assert code(conn, 429) == "fetch_limit"
+      # retry_after is the time until the item expires, not a backoff.
+      retry_after = error(conn, 429)["retry_after"]
+      assert retry_after > 300
+      assert get_resp_header(conn, "retry-after") == [Integer.to_string(retry_after)]
 
       # The device can still acknowledge it.
       assert ack(r.tokens, item.item_id).status == 200
@@ -594,7 +598,10 @@ defmodule ClaudetteRelayWeb.MailboxTest do
     test "the per-device fetch rate limit", %{r: r, item: item} do
       put_keyword(:rate_limits, mailbox_fetch_device: {1, 60})
       assert fetch(r.tokens, item.item_id).status == 200
-      assert code(fetch(r.tokens, item.item_id), 429) == "rate_limited"
+      # The rate, not the cap: rate_limited, with a short retry_after.
+      conn = fetch(r.tokens, item.item_id)
+      assert code(conn, 429) == "rate_limited"
+      assert error(conn, 429)["retry_after"] <= 60
     end
   end
 

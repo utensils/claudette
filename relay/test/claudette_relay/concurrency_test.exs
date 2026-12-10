@@ -504,7 +504,7 @@ defmodule ClaudetteRelay.ConcurrencyTest do
 
     results = race(fn _ -> ClaudetteRelay.Mailbox.fetch(r.root.ed_pub, item.item_id) end)
     assert oks(results) == 3
-    assert Enum.count(results, &match?({:error, {:rate_limited, _}}, &1)) == @racers - 3
+    assert Enum.count(results, &match?({:error, {:fetch_limit, _}}, &1)) == @racers - 3
   end
 
   test "the last two acks of an item, racing, delete it exactly once" do
