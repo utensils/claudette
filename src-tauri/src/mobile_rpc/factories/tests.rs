@@ -392,6 +392,14 @@ impl Fx {
                 "record": {"round": 1, "counts": true,
                            "step": {"step": "ask_owner", "reason": {"kind": "round_cap", "rounds": 1}}},
                 "loop_on": true, "open_blocking": 1,
+                // A finding, so the leak test walks the ledger and the
+                // finding details too.
+                "ledger": [{
+                    "id": "F1", "round_raised": 1, "priority": "P1",
+                    "category": "correctness", "path": "src/orders/history.rs", "line": 42,
+                    "scenario": "page two repeats the last order of page one",
+                    "raised_by": ["review"], "outcome": "open",
+                }],
             })),
         )
         .unwrap();
@@ -770,7 +778,8 @@ async fn answering_a_review_loop_ask_answers_it_once_as_the_desktop_does() {
         "{o}"
     );
 
-    let params = json!({"factory_id": f.factory.id, "task_id": f.loop_task.id, "answer": "accept"});
+    let params = json!({"factory_id": f.factory.id, "task_id": f.loop_task.id,
+                        "answer": "accept", "ask_action_id": ask});
     let v = f
         .remote(Role::Owner, "factory_review_loop_answer", params.clone())
         .await
@@ -797,6 +806,52 @@ async fn answering_a_review_loop_ask_answers_it_once_as_the_desktop_does() {
         "{e:?}"
     );
     assert_eq!(f.calls().len(), 2);
+}
+
+/// A stale card (the round was answered elsewhere and a later one asks
+/// now), or a retry after a reconnect, names the ask it saw: the host
+/// refuses it with the already-decided text, writes nothing and announces
+/// nothing. The later-round case itself is pinned in core
+/// (`an_answer_naming_an_earlier_round_is_already_answered_and_writes_nothing`).
+#[tokio::test]
+async fn an_answer_naming_an_ask_that_is_not_waiting_changes_nothing() {
+    let f = fx();
+    let ask = f.waiting_round();
+    let events = f.db().list_factory_events(&f.factory.id).unwrap().len();
+    let stale = f.ask_id;
+    for answer in ["run_round", "accept", "take_over"] {
+        let e = f
+            .remote(
+                Role::Owner,
+                "factory_review_loop_answer",
+                json!({"factory_id": f.factory.id, "task_id": f.loop_task.id,
+                       "answer": answer, "ask_action_id": stale}),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(code(&e), "review_loop_not_waiting", "{e:?}");
+        assert_eq!(
+            e.message,
+            format!(
+                "the review loop of task {} is not waiting on you: that round was answered already",
+                f.loop_task.id
+            )
+        );
+    }
+    assert_eq!(
+        f.db().list_factory_events(&f.factory.id).unwrap().len(),
+        events
+    );
+    assert!(f.calls().is_empty());
+    let o = f.overview().await;
+    assert!(
+        o["needs_you"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["event_id"] == json!(ask)),
+        "the ask is still open: {o}"
+    );
 }
 
 /// An answer to a loop with no round waiting (answered from the desktop,
@@ -869,6 +924,12 @@ async fn no_contract_reply_carries_a_host_path() {
     assert!(
         !replies[2].as_array().unwrap().is_empty(),
         "no round to check"
+    );
+    let round = &replies[2][0];
+    assert!(
+        !round["ledger"].as_array().unwrap().is_empty()
+            && !round["finding_details"].as_array().unwrap().is_empty(),
+        "no finding to check: {round}"
     );
     let root = f.dir.path().to_string_lossy().into_owned();
     fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {

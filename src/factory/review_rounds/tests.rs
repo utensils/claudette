@@ -456,6 +456,122 @@ fn the_cap_holds_until_the_owner_grants_exactly_one_round() {
     assert_eq!(s.grants, 1);
 }
 
+/// The waiting round's ask id, as the drawer and a phone read it.
+fn waiting_ask(db: &Database, t: &FactoryTask) -> i64 {
+    state(db, t).waiting_round().unwrap().ask_action_id.unwrap()
+}
+
+/// Round 3 asked and was answered elsewhere; round 4 asks now. Returns
+/// round 3's ask (the stale card) and round 4's.
+fn a_later_round_waits(db: &Database, f: &Factory, t: &FactoryTask) -> (i64, i64) {
+    with_loop(db, f, Some(three_rounds()));
+    fake_round(db, t, Some(LoopStep::FixThenReview), true);
+    fake_round(db, t, Some(LoopStep::FixThenReview), true);
+    fake_round(db, t, cap_ask(3), true);
+    let stale = waiting_ask(db, t);
+    answer_ask(db, &f.id, &t.id, LoopAnswer::RunRound, Some(stale)).unwrap();
+    fake_round(db, t, cap_ask(4), true);
+    (stale, waiting_ask(db, t))
+}
+
+/// A stale card (or a retry after a reconnect) names the round it saw: it
+/// never answers the round that asks now, and it writes nothing.
+#[test]
+fn an_answer_naming_an_earlier_round_is_already_answered_and_writes_nothing() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let (stale, _) = a_later_round_waits(&db, &f, &t);
+    let before = (
+        db.list_factory_events(&f.id).unwrap().len(),
+        state(&db, &t).grants,
+        db.list_open_factory_owner_actions(&f.id).unwrap().len(),
+    );
+    for answer in [
+        LoopAnswer::RunRound,
+        LoopAnswer::Accept,
+        LoopAnswer::TakeOver,
+    ] {
+        let err = answer_ask(&db, &f.id, &t.id, answer, Some(stale)).unwrap_err();
+        assert_eq!(err.code(), "review_loop_not_waiting", "{err}");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "the review loop of task {} is not waiting on you: that round was answered already",
+                t.id
+            )
+        );
+    }
+    let after = (
+        db.list_factory_events(&f.id).unwrap().len(),
+        state(&db, &t).grants,
+        db.list_open_factory_owner_actions(&f.id).unwrap().len(),
+    );
+    assert_eq!(
+        after, before,
+        "no event, no round bought, the ask still open"
+    );
+    assert!(state(&db, &t).waiting_round().is_some());
+    assert_eq!(
+        db.get_factory_task(&t.id).unwrap().unwrap().blocked_reason,
+        None
+    );
+}
+
+#[test]
+fn an_answer_naming_the_waiting_round_is_applied() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let (_, current) = a_later_round_waits(&db, &f, &t);
+    let out = answer_ask(&db, &f.id, &t.id, LoopAnswer::RunRound, Some(current)).unwrap();
+    assert_eq!((out.round, out.closed_action_id), (4, Some(current)));
+    assert_eq!(state(&db, &t).grants, 2);
+}
+
+/// Without an ask id (the desktop, the CLI, an older phone) the answer
+/// goes to whatever round waits, as before.
+#[test]
+fn an_answer_naming_no_round_answers_the_waiting_one() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "t");
+    let (_, current) = a_later_round_waits(&db, &f, &t);
+    let out = answer(&db, &f.id, &t.id, LoopAnswer::Accept).unwrap();
+    assert_eq!((out.round, out.closed_action_id), (4, Some(current)));
+}
+
+/// Round numbers start again after a restart; ask ids do not. The old
+/// round 1's card does not answer the new round 1.
+#[test]
+fn an_ask_from_before_a_restart_does_not_answer_the_new_round_of_the_same_number() {
+    let (db, f) = db_with_factory();
+    with_loop(
+        &db,
+        &f,
+        Some(ReviewLoop {
+            auto_rounds: 1,
+            ..ReviewLoop::default()
+        }),
+    );
+    let t = force_stage(&db, &add_task(&db, &f, "t"), TaskStage::InReview);
+    fake_round(&db, &t, cap_ask(1), true);
+    let old = waiting_ask(&db, &t);
+    crate::factory::task_restart::restart_task(
+        &db,
+        &f.id,
+        &t.id,
+        "start again",
+        crate::factory::task_restart::RestartBy::Owner,
+        None,
+    )
+    .unwrap();
+    fake_round(&db, &t, cap_ask(1), true);
+    let new = state(&db, &t).waiting_round().unwrap().clone();
+    assert_eq!(new.opened.round, 1, "the number repeats");
+    assert_ne!(new.ask_action_id, Some(old));
+    let err = answer_ask(&db, &f.id, &t.id, LoopAnswer::Accept, Some(old)).unwrap_err();
+    assert_eq!(err.code(), "review_loop_not_waiting", "{err}");
+    assert!(state(&db, &t).waiting_round().is_some());
+}
+
 #[test]
 fn a_yes_to_a_growth_stop_below_the_cap_does_not_raise_it() {
     let (db, f) = db_with_factory();

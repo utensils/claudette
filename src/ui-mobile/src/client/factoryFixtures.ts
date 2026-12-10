@@ -252,6 +252,13 @@ export class FactoryFixture {
     if (!waiting) {
       throw `the review loop of task ${taskId} is not waiting on you: no review round is waiting on an answer`;
     }
+    // The host takes no ask id as "whatever round waits"; the phone must
+    // always name the one it showed, so the mock refuses a call without it.
+    const askActionId = num(params, "ask_action_id");
+    if (askActionId === null) throw "ask_action_id: the phone names the ask it answers";
+    if (askActionId !== waiting.ask_action_id) {
+      throw `the review loop of task ${taskId} is not waiting on you: that round was answered already`;
+    }
     if (!waiting.options?.includes(answer)) {
       throw `the review loop of task ${taskId} is not waiting on you: the loop stops after one extra round (then: stop); accept or take it over`;
     }

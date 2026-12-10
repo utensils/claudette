@@ -1374,6 +1374,23 @@ pub fn answer(
     task_id: &str,
     answer: LoopAnswer,
 ) -> Result<AnswerOutcome> {
+    answer_ask(db, factory_id, task_id, answer, None)
+}
+
+/// [`answer`], but with `ask_action_id` only if the round waiting now is
+/// the one whose ask the caller saw. A stale card, or a retry after a
+/// reconnect, would otherwise answer a later round (and "run one more
+/// round" would buy one the owner never saw). A mismatch is "that round was
+/// answered already" and writes nothing. The ask's id, not the round
+/// number, names the round: numbers start again after `task_restart`, ids
+/// never repeat. `None` checks nothing, as [`answer`].
+pub fn answer_ask(
+    db: &Database,
+    factory_id: &str,
+    task_id: &str,
+    answer: LoopAnswer,
+    ask_action_id: Option<i64>,
+) -> Result<AnswerOutcome> {
     let task = match db.get_factory_task(task_id)? {
         Some(t) if t.factory_id == factory_id => t,
         _ => return Err(FactoryError::not_found("task", task_id)),
@@ -1389,6 +1406,13 @@ pub fn answer(
     let Some(round) = state.waiting_round() else {
         return Err(not_waiting("no review round is waiting on an answer"));
     };
+    // The write below is keyed by this round, so it cannot land on a later
+    // one: checking the snapshot's round is enough.
+    if let Some(seen) = ask_action_id
+        && round.ask_action_id != Some(seen)
+    {
+        return Err(not_waiting("that round was answered already"));
+    }
     if answer == LoopAnswer::RunRound && !state.run_round_offered() {
         return Err(not_waiting(
             "the loop stops after one extra round (then: stop); accept or take it over",

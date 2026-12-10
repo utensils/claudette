@@ -41,11 +41,20 @@ pub(crate) async fn dispatch(
     method: &str,
     params: &Value,
 ) -> Result<Value, String> {
+    if let Some(reply) = handshake(method) {
+        return reply;
+    }
+    areas(app, method, params)
+        .await
+        .unwrap_or_else(|| Err(format!("Unknown method: {method}")))
+}
+
+/// The methods served without the app: the handshake. Split out of
+/// [`dispatch`] so a test reaches the arm a paired device does.
+fn handshake(method: &str) -> Option<Result<Value, String>> {
     match method {
-        "capabilities" => remote_capabilities(),
-        other => areas(app, other, params)
-            .await
-            .unwrap_or_else(|| Err(format!("Unknown method: {other}"))),
+        "capabilities" => Some(remote_capabilities()),
+        _ => None,
     }
 }
 
@@ -124,6 +133,8 @@ mod tests {
         ] {
             assert!(methods.contains(&m), "{m} missing from {methods:?}");
         }
+        // ...and is exactly the IPC router's list.
+        assert_eq!(methods, crate::ipc::capability_methods());
         assert_eq!(reply["host_kind"], "desktop");
         assert_eq!(reply["remote_protocol"], capabilities::REMOTE_PROTOCOL);
         assert_eq!(
@@ -149,7 +160,8 @@ mod tests {
         };
         let cli = methods(&serde_json::to_value(capabilities_reply()).unwrap());
         assert!(cli.iter().any(|m| m == "doc.publish"), "{cli:?}");
-        let remote = methods(&remote_capabilities().unwrap());
+        // The reply the dispatch's `capabilities` arm gives a paired device.
+        let remote = methods(&handshake("capabilities").unwrap().unwrap());
         assert!(!remote.iter().any(|m| m.starts_with("doc.")), "{remote:?}");
         assert!(remote.iter().any(|m| m == "capabilities"), "{remote:?}");
         assert_eq!(

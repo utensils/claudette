@@ -251,7 +251,18 @@ export interface FactoryMethods {
     result: FactoryEvent;
   };
   factory_review_loop_answer: {
-    params: { factory_id: string; task_id: string; answer: ReviewLoopAnswer };
+    params: {
+      factory_id: string;
+      task_id: string;
+      answer: ReviewLoopAnswer;
+      /**
+       * The ask the owner saw (the round's `ask_action_id`, the item's
+       * `event_id`). Optional on the host; the phone always sends it, so a
+       * stale card or a retry never answers a later round: that is
+       * refused as already decided.
+       */
+      ask_action_id: number;
+    };
     result: ReviewLoopAnswerOutcome;
   };
 }
@@ -259,7 +270,8 @@ export interface FactoryMethods {
 /**
  * The round a need item is the ask of, if any: the task's round that waits
  * on the owner with this item's action as its ask. Answer it with
- * `factory_review_loop_answer` and one of its `options`; completing it as a
+ * `factory_review_loop_answer`, one of its `options` and its
+ * `ask_action_id`; completing it as a
  * plain action is refused (`review_loop_ask_needs_answer`).
  */
 export function loopAskFor(

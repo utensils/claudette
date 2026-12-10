@@ -100,9 +100,32 @@ describe("the factories contract", () => {
       session.rpc.call(FACTORY_METHOD.completeAction, { factory_id: CHECKOUT_ID, action_id: LOOP_ASK_ACTION_ID }),
     );
     expect(plain.kind).toBe("server");
-    const params = { factory_id: CHECKOUT_ID, task_id: LOOP_TASK_ID, answer: "accept" as const };
+    const params = {
+      factory_id: CHECKOUT_ID,
+      task_id: LOOP_TASK_ID,
+      answer: "accept" as const,
+      ask_action_id: ask!.ask_action_id!,
+    };
     expect((await session.rpc.call(FACTORY_METHOD.answerReviewLoop, params)).closed_action_id).toBe(LOOP_ASK_ACTION_ID);
     expect((await failure(session.rpc.call(FACTORY_METHOD.answerReviewLoop, params))).kind).toBe("already_decided");
+  });
+
+  it("a stale loop card never answers a round it did not show", async () => {
+    const { session } = await connected("desktop");
+    const base = { factory_id: CHECKOUT_ID, task_id: LOOP_TASK_ID, answer: "run_round" as const };
+    const stale = await failure(
+      session.rpc.call(FACTORY_METHOD.answerReviewLoop, { ...base, ask_action_id: LEAD_ASK_ACTION_ID }),
+    );
+    expect(stale.kind).toBe("already_decided");
+    // Nothing was answered: the round still waits, with its ask.
+    const rounds = await session.rpc.call(FACTORY_METHOD.reviewRounds, {
+      factory_id: CHECKOUT_ID,
+      task_id: LOOP_TASK_ID,
+    });
+    expect(rounds.find((r) => r.waiting)?.ask_action_id).toBe(LOOP_ASK_ACTION_ID);
+    // The mock refuses a call that names no ask, so a screen cannot forget it.
+    const unnamed = base as typeof base & { ask_action_id: number };
+    expect((await failure(session.rpc.call(FACTORY_METHOD.answerReviewLoop, unnamed))).kind).toBe("server");
   });
 
   it("tells an already-made decision from a real failure by the host's pinned texts", () => {
