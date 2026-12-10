@@ -9,9 +9,12 @@ use super::invite::InviteLink;
 use super::wire::{LeaveReason, TeamEvent, TeamList};
 use super::{Proposal, TeamsState, proposed_role};
 use crate::relay::encoding::b64;
+use crate::relay::error::RelayError;
 use crate::remote_access::Role;
 
 const FP: &str = "805508403813966578202400048639";
+/// The inviter account and team of a link (`a`, `t`).
+const AT: &str = "a=0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e&t=0190f5a6-0000-7000-8000-000000000001";
 
 fn link(fragment: &str) -> String {
     format!("https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004#{fragment}")
@@ -20,7 +23,7 @@ fn link(fragment: &str) -> String {
 #[test]
 fn an_invite_link_round_trips_and_hides_its_secret() {
     let k = b64(&[0xcc; 32]);
-    let text = link(&format!("k={k}&fp={FP}"));
+    let text = link(&format!("v=2&k={k}&fp={FP}&{AT}"));
     let parsed = InviteLink::parse(&text).unwrap();
     assert_eq!(parsed.origin.as_str(), "https://relay.example.com");
     assert_eq!(
@@ -41,23 +44,25 @@ fn malformed_invite_links_are_refused_without_echoing_them() {
     let k = b64(&[0xcc; 32]);
     let bad = [
         // No fingerprint: never downgraded to an unverified first contact.
-        link(&format!("k={k}")),
+        link(&format!("v=2&k={k}&{AT}")),
         // Fingerprint with spaces, too short, or not digits.
-        link(&format!("k={k}&fp=80550 84038 13966 57820 24000 48639")),
-        link(&format!("k={k}&fp=8055084038")),
-        link(&format!("k={k}&fp=80550840381396657820240004863x")),
+        link(&format!(
+            "v=2&k={k}&fp=80550 84038 13966 57820 24000 48639&{AT}"
+        )),
+        link(&format!("v=2&k={k}&fp=8055084038&{AT}")),
+        link(&format!("v=2&k={k}&fp=80550840381396657820240004863x&{AT}")),
         // No secret, a short secret, a repeated field.
-        link(&format!("fp={FP}")),
-        link(&format!("k={}&fp={FP}", b64(&[1; 16]))),
-        link(&format!("k={k}&k={k}&fp={FP}")),
+        link(&format!("v=2&fp={FP}&{AT}")),
+        link(&format!("v=2&k={}&fp={FP}&{AT}", b64(&[1; 16]))),
+        link(&format!("v=2&k={k}&k={k}&fp={FP}&{AT}")),
         // Wrong path, a query, a bad id, no fragment, not a URL.
-        format!("https://relay.example.com/enrol#k={k}&fp={FP}"),
+        format!("https://relay.example.com/enrol#v=2&k={k}&fp={FP}&{AT}"),
         format!(
-            "https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004?x=1#k={k}&fp={FP}"
+            "https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004?x=1#v=2&k={k}&fp={FP}&{AT}"
         ),
-        format!("https://relay.example.com/i/not-a-uuid#k={k}&fp={FP}"),
+        format!("https://relay.example.com/i/not-a-uuid#v=2&k={k}&fp={FP}&{AT}"),
         "https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004".to_string(),
-        format!("relay.example.com/i/x#k={k}"),
+        format!("relay.example.com/i/x#v=2&k={k}"),
     ];
     for text in bad {
         let err = InviteLink::parse(&text).unwrap_err();
@@ -240,26 +245,36 @@ fn presence_for_a_team_that_is_gone_is_dropped() {
 }
 
 #[test]
-fn a_version_2_link_names_the_inviter_and_team() {
+fn a_link_names_the_inviter_and_team() {
     let k = b64(&[0xcc; 32]);
     let a = "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e";
     let t = "0190f5a6-0000-7000-8000-000000000001";
     let text = link(&format!("v=2&k={k}&fp={FP}&a={a}&t={t}"));
     let parsed = InviteLink::parse(&text).unwrap();
-    assert_eq!(parsed.inviter_account_id, Some(Uuid::parse_str(a).unwrap()));
-    assert_eq!(parsed.team_id, Some(Uuid::parse_str(t).unwrap()));
+    assert_eq!(parsed.inviter_account_id, Uuid::parse_str(a).unwrap());
+    assert_eq!(parsed.team_id, Uuid::parse_str(t).unwrap());
     assert_eq!(parsed.url().expose(), text);
-    // Version 1 ignores `a` and `t`; version 2 requires both, as ids; an
-    // unknown version is refused.
-    let v1 = InviteLink::parse(&link(&format!("k={k}&fp={FP}&a={a}&t={t}"))).unwrap();
-    assert_eq!((v1.inviter_account_id, v1.team_id), (None, None));
+}
+
+/// D72: version 2 is the only link format. A version 1 link (no `v`),
+/// another version, or a link without `a` or `t` is malformed.
+#[test]
+fn a_version_1_link_is_refused() {
+    let k = b64(&[0xcc; 32]);
+    let a = "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e";
+    let t = "0190f5a6-0000-7000-8000-000000000001";
     for bad in [
+        format!("k={k}&fp={FP}"),
+        format!("k={k}&fp={FP}&a={a}&t={t}"),
+        format!("v=1&k={k}&fp={FP}&a={a}&t={t}"),
+        format!("v=3&k={k}&fp={FP}&a={a}&t={t}"),
         format!("v=2&k={k}&fp={FP}&t={t}"),
         format!("v=2&k={k}&fp={FP}&a={a}"),
         format!("v=2&k={k}&fp={FP}&a=nope&t={t}"),
-        format!("v=3&k={k}&fp={FP}&a={a}&t={t}"),
+        format!("v=2&k={k}&fp={FP}&a={a}&t=nope"),
     ] {
         let err = InviteLink::parse(&link(&bad)).unwrap_err();
+        assert!(matches!(err, RelayError::Protocol(_)), "{bad}: {err:?}");
         assert!(!err.to_string().contains(&k), "{err}");
     }
 }
@@ -274,7 +289,6 @@ fn an_expired_invite_is_refused_by_the_client() {
     use super::wire::Inviter;
     use crate::relay::device_log::{DeviceKind, DeviceRecord, RecordBody, VerifiedLog};
     use crate::relay::encoding::CLOCK_SKEW_MS;
-    use crate::relay::error::RelayError;
     use crate::relay::layouts::{InviteAudience, TeamInviteRecord};
     use crate::relay::tests::{T0, account, device_a, origin};
 
@@ -298,9 +312,10 @@ fn an_expired_invite_is_refused_by_the_client() {
     let log = VerifiedLog::verify(account(), &[root]).unwrap();
     let team = Uuid::parse_str("0190f5a6-0000-7000-8000-000000000001").unwrap();
     let link = InviteLink::parse(&link(&format!(
-        "k={}&fp={}",
+        "v=2&k={}&fp={}&a={}&t={team}",
         b64(&[0xcc; 32]),
-        crate::relay::device_log::fingerprint_digits(&log.account_fingerprint())
+        crate::relay::device_log::fingerprint_digits(&log.account_fingerprint()),
+        account(),
     )))
     .unwrap();
     let expires_at = T0 + 1_000;

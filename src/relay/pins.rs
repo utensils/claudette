@@ -294,15 +294,23 @@ impl PinStore {
     }
 
     /// Remember the account fingerprint an invite link named for
-    /// `account_id`: a later first-use pin of it must have it.
+    /// `account_id`: a later first-use pin of it must have it. A
+    /// fingerprint already bound to the account is never replaced: another
+    /// one is refused (D72).
     pub fn expect_fingerprint(
         &self,
         account_id: Uuid,
         fingerprint: &str,
     ) -> Result<(), RelayError> {
-        self.db(|db| {
+        let bound = self.db(|db| {
             db.relay_trust_set_expected(self.origin.as_str(), &account_id.to_string(), fingerprint)
-        })
+        })?;
+        if !bound {
+            return Err(RelayError::Mismatch(
+                "another fingerprint is already bound to this account",
+            ));
+        }
+        Ok(())
     }
 
     /// Never pin `account_id` on first use, until a link whose fingerprint

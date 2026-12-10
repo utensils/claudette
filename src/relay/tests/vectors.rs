@@ -427,7 +427,7 @@ fn vector_team_invite_link_record_and_signature() {
     verify_device_signature(&a.public_identity().ed25519_public, &bytes, &sig).unwrap();
     assert_eq!(TeamInviteRecord::parse(&bytes).unwrap(), record);
 
-    // §19's version 2 link for this invite.
+    // §19's link for this invite.
     let url = "https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004\
                #v=2&k=zMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMw\
                &fp=805508403813966578202400048639\
@@ -436,8 +436,8 @@ fn vector_team_invite_link_record_and_signature() {
     let link = crate::relay::teams::InviteLink::parse(url).unwrap();
     let fingerprint_digits = crate::relay::device_log::fingerprint_digits;
     assert_eq!(link.invite_id, record.invite_id);
-    assert_eq!(link.inviter_account_id, Some(record.inviter_account_id));
-    assert_eq!(link.team_id, Some(record.team_id));
+    assert_eq!(link.inviter_account_id, record.inviter_account_id);
+    assert_eq!(link.team_id, record.team_id);
     assert_eq!(
         link.inviter_fingerprint,
         fingerprint_digits(&a.public_identity().fingerprint)

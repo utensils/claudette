@@ -850,10 +850,11 @@ async fn cross_account_first_contact_then_trust() {
         .unwrap();
     assert!(a.client.trust_on_first_use(&contact).is_err());
     assert!(a.client.pin(g).unwrap().is_none());
-    a.client
-        .inner
-        .pins
-        .expect_fingerprint(g, &digits(&contact.account_fingerprint))
+    // A bound fingerprint is never replaced (D72); without one, the
+    // user's acceptance pins.
+    rusqlite::Connection::open(a.client.inner.pins.db_path())
+        .unwrap()
+        .execute("DELETE FROM relay_contact_trust", [])
         .unwrap();
     a.client.trust_on_first_use(&contact).unwrap();
     assert_eq!(

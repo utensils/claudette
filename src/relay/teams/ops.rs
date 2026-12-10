@@ -15,10 +15,9 @@ use super::invite::{
 };
 use super::wire::TeamList;
 use super::{Contact, Proposal, TeamsSnapshot, pin_teammate};
-use crate::relay::device_log::{Pin, check_fingerprint};
+use crate::relay::device_log::{Pin, TrustError, check_fingerprint};
 use crate::relay::encoding::b64;
 use crate::relay::error::RelayError;
-use crate::relay::layouts::TeamInviteRecord;
 use crate::relay::pins::VerifiedBy;
 use crate::relay::signaling::{PendingConnect, build_connect_request};
 use crate::relay::{AccountStatus, RelayClient};
@@ -40,19 +39,6 @@ pub struct JoinedTeam {
     /// first time: it is pinned on first use (§6.7), and the fingerprint
     /// is there for the user to compare.
     pub inviter_verified: bool,
-}
-
-/// Whether an error after a redeem is the relay being unreachable rather
-/// than a failed check. A targeted invite then keeps its membership; a
-/// link redeem still quarantines (§12.3) but refuses no inviter.
-fn is_transport(e: &RelayError) -> bool {
-    matches!(
-        e,
-        RelayError::Network(_)
-            | RelayError::Timeout
-            | RelayError::NotConnected
-            | RelayError::Closed
-    )
 }
 
 impl RelayClient {
@@ -219,29 +205,25 @@ impl RelayClient {
         })
     }
 
-    /// Redeem a pasted link invite (§12.3, D71).
+    /// Redeem a pasted link invite (§12.3, D71, D72).
     ///
-    /// Before anything is sent: a version 2 link names the inviter
-    /// account, and the link's fingerprint is bound to it and persisted, so
-    /// that account is pinned on first use only with that fingerprint,
-    /// whatever the relay answers. The teams already listed are noted.
+    /// Before anything is sent: the link names the inviter account, and
+    /// the link's fingerprint is bound to it and persisted, so that account
+    /// is pinned on first use only with that fingerprint, whatever the
+    /// relay answers. A different fingerprint already bound to it is
+    /// refused rather than replaced. The teams already listed are noted.
     ///
     /// After the relay accepts it: the record must not have expired, must
-    /// parse exactly and match the link (its inviter and team too, for a
-    /// version 2 link), the reply and this relay; `SHA-256(k)` must equal
-    /// its secret hash; the inviter's log root must have the link's
-    /// fingerprint (a hard failure); and the record must be signed by a
-    /// device active in that log. Then the inviter is pinned (or its pin
-    /// checked).
+    /// parse exactly and match the link (its inviter and team), the reply
+    /// and this relay; `SHA-256(k)` must equal its secret hash; the
+    /// inviter's log root must have the link's fingerprint (a hard
+    /// failure); and the record must be signed by a device active in that
+    /// log. Then the inviter is pinned (or its pin checked).
     ///
     /// If anything fails or cannot be resolved (the relay unreachable
-    /// mid-way included), every team that appeared since the note, the
-    /// link's team (version 2) unless this account was already in it, and
-    /// the teams the record and reply name, are quarantined: persisted,
-    /// never shown or used for first-use pins, and left. After a failed
-    /// check, the inviters the relay named (other than the link's account)
-    /// are refused, persistently, for first-use pins. No teammate is
-    /// pinned on first use while a redeem runs.
+    /// mid-way included), see [`Self::after_failed_redeem`]: nothing the
+    /// relay alone named is refused or quarantined. No teammate is pinned
+    /// on first use while a redeem runs.
     pub async fn redeem_invite_link(&self, link: &InviteLink) -> Result<JoinedTeam, RelayError> {
         if link.origin != self.inner.origin {
             return Err(RelayError::Mismatch(
@@ -249,14 +231,12 @@ impl RelayClient {
             ));
         }
         let own = self.teams_account().await?;
-        if link.inviter_account_id == Some(own) {
+        if link.inviter_account_id == own {
             return Err(RelayError::Mismatch("team invite from the own account"));
         }
-        if let Some(a) = link.inviter_account_id {
-            self.inner
-                .pins
-                .expect_fingerprint(a, &link.inviter_fingerprint)?;
-        }
+        self.inner
+            .pins
+            .expect_fingerprint(link.inviter_account_id, &link.inviter_fingerprint)?;
         let _hold = self.inner.teams.begin_redeem();
         let before = self.listed_team_ids().await?;
         let r = self
@@ -265,63 +245,30 @@ impl RelayClient {
                 json!({"invite_id": link.invite_id.to_string(), "secret": b64(link.secret())}),
             )
             .await;
-        let reply = r.and_then(|r| RedeemReply::parse(&r));
-        let checked = match &reply {
+        let checked = match r.and_then(|r| RedeemReply::parse(&r)) {
             Ok(reply) => {
-                if link.inviter_account_id.is_none() {
-                    // A version 1 link: the best binding left is the
-                    // account the relay names. Also binds a first-use pin
-                    // through the team, should the checks not complete.
-                    self.inner
-                        .pins
-                        .expect_fingerprint(reply.inviter.account_id, &link.inviter_fingerprint)?;
-                }
                 self.verify_redeemed(
-                    reply,
+                    &reply,
                     &Redeemed::Link(link),
                     own,
                     Some(&link.inviter_fingerprint),
                 )
                 .await
             }
-            Err(e) => Err(e.clone()),
+            Err(e) => Err(e),
         };
         match checked {
             Ok(j) => {
                 self.inner.pins.lift_refusal(j.inviter_account_id)?;
-                self.inner.pins.unquarantine(j.team_id)?;
-                self.inner.teams.joined_by_redeem(j.team_id);
-                Ok(j)
+                self.after_redeem(j)
             }
             Err(e) => {
-                let reply = reply.ok();
-                // The teams the record and reply name are left even if
-                // already joined. The link's own team is left unless this
-                // account was in it before (a refused redeem of a link for a
-                // team it is in does not take it out); it does not depend on
-                // the relay listing it, or naming it, after the failure.
-                let mut teams: Vec<Uuid> = link
-                    .team_id
-                    .filter(|t| !before.contains(t))
-                    .into_iter()
-                    .collect();
-                let mut inviters = Vec::new();
-                if let Some(r) = &reply {
-                    teams.push(r.team_id);
-                    inviters.push(r.inviter.account_id);
-                    if let Ok(rec) = TeamInviteRecord::parse(&r.record) {
-                        teams.push(rec.team_id);
-                        inviters.push(rec.inviter_account_id);
-                    }
-                }
-                // The link's own account stays bound to its fingerprint;
-                // refusing it would let a relay that tampers with one
-                // redeem lock out the real inviter.
-                inviters.retain(|a| Some(*a) != link.inviter_account_id && *a != own);
-                if is_transport(&e) {
-                    inviters.clear();
-                }
-                self.quarantine_after_failed_redeem(Some(before), &teams, &inviters, &e)
+                // Only the link's own account is ever refused, and only when
+                // its log contradicts the link's fingerprint.
+                let contradicted =
+                    matches!(e, RelayError::Trust(TrustError::FingerprintMismatch { .. }));
+                let refuse = contradicted.then_some(link.inviter_account_id);
+                self.after_failed_redeem(before, Some(link.team_id), refuse, &e)
                     .await;
                 Err(e)
             }
@@ -331,50 +278,42 @@ impl RelayClient {
     /// Accept a targeted invite (`team_invited`, or `team_list`'s
     /// `invites`). The record must target this account, must not have
     /// expired, and must be signed by a device active in the inviter's log.
-    /// An inviter seen for the first time is pinned on first use (§6.7); if
-    /// a check fails, it never is (persisted) and the team is quarantined
-    /// and left. If only the relay is unreachable mid-way, the membership
-    /// is kept and the error returned.
+    /// An inviter seen for the first time is pinned on first use (§6.7). If
+    /// anything fails, the teams that appeared since the redeem began are
+    /// quarantined and left ([`Self::after_failed_redeem`]); nothing the
+    /// relay named is refused, since no link vouches for the inviter.
     pub async fn accept_team_invite(&self, invite_id: Uuid) -> Result<JoinedTeam, RelayError> {
         let own = self.teams_account().await?;
         let _hold = self.inner.teams.begin_redeem();
+        let before = self.listed_team_ids().await?;
         let r = self
             .team_push(
                 "team_invite_redeem",
                 json!({"invite_id": invite_id.to_string()}),
             )
-            .await?;
-        let reply = RedeemReply::parse(&r);
-        let checked = match &reply {
+            .await;
+        let checked = match r.and_then(|r| RedeemReply::parse(&r)) {
             Ok(reply) => {
-                self.verify_redeemed(reply, &Redeemed::Targeted(invite_id), own, None)
+                self.verify_redeemed(&reply, &Redeemed::Targeted(invite_id), own, None)
                     .await
             }
-            Err(e) => Err(e.clone()),
+            Err(e) => Err(e),
         };
         match checked {
-            Ok(j) => {
-                self.inner.pins.unquarantine(j.team_id)?;
-                self.inner.teams.joined_by_redeem(j.team_id);
-                Ok(j)
-            }
-            Err(e) if is_transport(&e) => Err(e),
+            Ok(j) => self.after_redeem(j),
             Err(e) => {
-                let (teams, inviters) = match &reply {
-                    Ok(r) => (
-                        vec![r.team_id],
-                        Some(r.inviter.account_id)
-                            .filter(|a| *a != own)
-                            .into_iter()
-                            .collect(),
-                    ),
-                    Err(_) => (Vec::new(), Vec::new()),
-                };
-                self.quarantine_after_failed_redeem(None, &teams, &inviters, &e)
-                    .await;
+                self.after_failed_redeem(before, None, None, &e).await;
                 Err(e)
             }
         }
+    }
+
+    /// A redeem passed its checks: its team is no longer quarantined, and
+    /// a pending comparison must not quarantine it.
+    fn after_redeem(&self, j: JoinedTeam) -> Result<JoinedTeam, RelayError> {
+        self.inner.pins.unquarantine(j.team_id)?;
+        self.inner.teams.joined_by_redeem(j.team_id);
+        Ok(j)
     }
 
     /// The ids of the teams the relay lists now.
@@ -387,34 +326,40 @@ impl RelayClient {
             .collect())
     }
 
-    /// After a redeem failed: refuse `inviters` (persisted), quarantine
-    /// `teams` and every team listed now but not in `before`, and leave
-    /// them. If the list cannot be read now, the worker compares it with
-    /// `before` at its next sync. Best effort: each step is logged, none
-    /// hides the redeem's own error.
-    async fn quarantine_after_failed_redeem(
+    /// After a redeem failed or could not be resolved (§12.3, D71, D72):
+    /// quarantine and leave every team listed now but not in `before`, and
+    /// `link_team` unless it was in `before`; refuse `refuse` (the link's
+    /// account, whose log contradicted the link) persistently. Nothing the
+    /// relay alone named (the record's or reply's team or inviter) is
+    /// quarantined or refused, so a rewritten reply can neither take this
+    /// account out of one of its teams nor lock out a third account. If
+    /// the list cannot be read now, the worker compares it with `before`
+    /// at its next sync. Best effort: each step is logged, none hides the
+    /// redeem's own error.
+    async fn after_failed_redeem(
         &self,
-        before: Option<HashSet<Uuid>>,
-        teams: &[Uuid],
-        inviters: &[Uuid],
+        before: HashSet<Uuid>,
+        link_team: Option<Uuid>,
+        refuse: Option<Uuid>,
         error: &RelayError,
     ) {
         tracing::warn!(target: "claudette::relay", error = %error, "refused a redeemed team invite; leaving the team");
-        let mut quarantine: HashSet<Uuid> = teams.iter().copied().collect();
-        if let Some(before) = before {
-            match self.listed_team_ids().await {
-                Ok(now) => quarantine.extend(now.difference(&before)),
-                Err(e) => {
-                    tracing::warn!(target: "claudette::relay", error = %e, "could not list teams after a failed redeem; quarantining at the next sync");
-                    self.inner.teams.quarantine_new_since(before);
-                }
+        let mut quarantine: HashSet<Uuid> = link_team
+            .filter(|t| !before.contains(t))
+            .into_iter()
+            .collect();
+        match self.listed_team_ids().await {
+            Ok(now) => quarantine.extend(now.difference(&before)),
+            Err(e) => {
+                tracing::warn!(target: "claudette::relay", error = %e, "could not list teams after a failed redeem; quarantining at the next sync");
+                self.inner.teams.quarantine_new_since(before);
             }
         }
-        for a in inviters {
-            if let Err(e) = self.inner.pins.refuse(*a, &error.to_string()) {
+        if let Some(a) = refuse {
+            if let Err(e) = self.inner.pins.refuse(a, &error.to_string()) {
                 tracing::warn!(target: "claudette::relay", error = %e, "could not persist a refused inviter");
             }
-            self.inner.teams.show_refused(*a, error.clone());
+            self.inner.teams.show_refused(a, error.clone());
         }
         for t in &quarantine {
             if let Err(e) = self.inner.pins.quarantine(*t) {

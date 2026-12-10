@@ -365,18 +365,37 @@ async fn invite_link_fingerprint_mismatch_is_refused() {
     let members = phoenix.relay.lock().teams_fake.teams[&team].members.clone();
     assert_eq!(members, vec![sean_id], "Kim left the quarantined team");
 
-    // A genuine link from Sean afterwards: its fingerprint matches, so the
-    // refusal is lifted and Sean is pinned.
+    // Sean's log contradicted the link: he is refused, persistently.
+    assert!(
+        b.client
+            .inner
+            .pins
+            .trust(sean_id)
+            .unwrap()
+            .refused_reason
+            .is_some()
+    );
+    // A link with another fingerprint for Sean never replaces the bound
+    // one (D72): it is refused before anything is sent.
     let team2 = a.client.create_team("Infra").await.unwrap();
     let invite = a.client.create_link_invite(team2, None).await.unwrap();
     let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
-    let joined = b.client.redeem_invite_link(&link).await.unwrap();
-    assert!(joined.inviter_verified);
-    assert!(b.client.pin(sean_id).unwrap().is_some());
-    wait_teams(&b, "Sean pinned", |s| {
-        contact(s, sean_id).is_some_and(|c| c.status == ContactStatus::Pinned)
-    })
-    .await;
+    let redeems = |p: &FakePhoenix| {
+        p.relay
+            .lock()
+            .pushes
+            .iter()
+            .filter(|(_, e, _)| e == "team_invite_redeem")
+            .count()
+    };
+    let sent = redeems(&phoenix);
+    let err = b.client.redeem_invite_link(&link).await.unwrap_err();
+    assert_eq!(
+        err,
+        RelayError::Mismatch("another fingerprint is already bound to this account")
+    );
+    assert_eq!(redeems(&phoenix), sent, "nothing sent");
+    assert!(b.client.pin(sean_id).unwrap().is_none());
     a.client.shutdown().await;
     b.client.shutdown().await;
 }
@@ -415,6 +434,8 @@ async fn a_link_fingerprint_binds_a_first_use_pin_through_the_team() {
     assert!(b.client.pin(sean_id).unwrap().is_none(), "nothing pinned");
 
     // With the right fingerprint the same path pins.
+    // (A bound fingerprint is never replaced; start over for this path.)
+    unbind(&b, sean_id);
     let right = fingerprint_digits(&device_a().public_identity().fingerprint);
     b.client
         .inner
@@ -461,14 +482,16 @@ async fn restart_kim(phoenix: &FakePhoenix, b: Device) -> Device {
     }
 }
 
-/// `url` as a version 1 link: only `k` and `fp`.
-fn as_v1(url: &str) -> String {
-    let (head, frag) = url.split_once('#').unwrap();
-    let kept: Vec<&str> = frag
-        .split('&')
-        .filter(|p| p.starts_with("k=") || p.starts_with("fp="))
-        .collect();
-    format!("{head}#{}", kept.join("&"))
+/// Drop what this device persisted about `account` (test only), as if no
+/// link had ever named it.
+fn unbind(d: &Device, account: Uuid) {
+    rusqlite::Connection::open(d.client.inner.pins.db_path())
+        .unwrap()
+        .execute(
+            "DELETE FROM relay_contact_trust WHERE account_id = ?1",
+            [account.to_string()],
+        )
+        .unwrap();
 }
 
 fn add_member(phoenix: &FakePhoenix, team: Uuid, account: Uuid) {
@@ -486,7 +509,7 @@ fn add_member(phoenix: &FakePhoenix, team: Uuid, account: Uuid) {
 /// #1227 P2-A, probe 1: the relay substitutes Sean's key and rewrites the
 /// redeem reply's inviter and team, so the link's fingerprint would be
 /// bound to another account and the team left would be another one. The
-/// version 2 link binds the fingerprint to Sean before the redeem, and the
+/// link binds the fingerprint to Sean before the redeem, and the
 /// team that really appeared is quarantined: Sean is never pinned with
 /// the substituted key, not even once the quarantine is lifted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -564,19 +587,25 @@ async fn a_rewritten_redeem_reply_cannot_redirect_the_link_fingerprint() {
 
 /// #1227 P2-A, probe 2: a reply whose `team_id` does not parse binds no
 /// team from the reply, but the team that appeared since the redeem began
-/// is quarantined and left, for a version 2 and a version 1 link alike.
+/// is quarantined and left. Also when that team is not the one the link
+/// names (the second pass), so the comparison with the list taken before
+/// the redeem catches it on its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unparsable_redeem_reply_quarantines_the_new_team() {
     let phoenix = FakePhoenix::start().await;
     enable_teams(&phoenix);
     let (a, sean_id) = sean(&phoenix).await;
     let (b, kim_id) = kim(&phoenix).await;
-    for v1 in [false, true] {
+    for other_team in [false, true] {
         let team = a.client.create_team("Platform").await.unwrap();
         let invite = a.client.create_link_invite(team, None).await.unwrap();
         let url = invite.url.as_ref().unwrap().expose().to_string();
-        let link = InviteLink::parse(&if v1 { as_v1(&url) } else { url }).unwrap();
-        assert_eq!(link.team_id.is_none(), v1);
+        let url = if other_team {
+            with_param(&url, "t", &Uuid::new_v4().to_string())
+        } else {
+            url
+        };
+        let link = InviteLink::parse(&url).unwrap();
         phoenix.relay.lock().teams_fake.tamper_redeem = Some(Box::new(|r| {
             r["team_id"] = json!("not-a-uuid");
         }));
@@ -584,19 +613,25 @@ async fn an_unparsable_redeem_reply_quarantines_the_new_team() {
         phoenix.relay.lock().teams_fake.tamper_redeem = None;
         assert!(
             b.client.inner.pins.quarantined().unwrap().contains(&team),
-            "v1: {v1}"
+            "other team: {other_team}"
         );
         let members = phoenix.relay.lock().teams_fake.teams[&team].members.clone();
-        assert_eq!(members, vec![sean_id], "v1: {v1}");
+        assert_eq!(members, vec![sean_id], "other team: {other_team}");
         // Listed again by the relay: still hidden, and left again.
         add_member(&phoenix, team, kim_id);
         b.client.refresh_teams();
         b.client.inner.teams.synced().await;
         let s = b.client.teams_snapshot();
-        assert!(s.teams.iter().all(|t| t.team_id != team), "v1: {v1} {s:#?}");
-        assert!(b.client.pin(sean_id).unwrap().is_none(), "v1: {v1}");
+        assert!(
+            s.teams.iter().all(|t| t.team_id != team),
+            "other team: {other_team} {s:#?}"
+        );
+        assert!(
+            b.client.pin(sean_id).unwrap().is_none(),
+            "other team: {other_team}"
+        );
         let members = phoenix.relay.lock().teams_fake.teams[&team].members.clone();
-        assert_eq!(members, vec![sean_id], "v1: {v1}");
+        assert_eq!(members, vec![sean_id], "other team: {other_team}");
     }
     a.client.shutdown().await;
     b.client.shutdown().await;
@@ -604,7 +639,7 @@ async fn an_unparsable_redeem_reply_quarantines_the_new_team() {
 
 /// #1227 P2-A, probe 2 with one more relay move: the reply does not parse
 /// and the relay also leaves the team out of the list read after the
-/// failure. The version 2 link's own team is quarantined anyway.
+/// failure. The link's own team is quarantined anyway.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hidden_new_team_is_quarantined_through_the_link() {
     let phoenix = FakePhoenix::start().await;
@@ -687,12 +722,14 @@ async fn a_genuine_redeem_rejoins_a_quarantined_team() {
     b.client.shutdown().await;
 }
 
-/// #1227 P2-A: what a refused redeem decided survives a restart. A version
-/// 1 link with a wrong fingerprint: Sean is refused and bound to that
-/// fingerprint, the team quarantined; after a restart Sean met through
-/// another team is still refused and the quarantined team is still left.
-/// A genuine version 2 link then lifts the refusal and pins Sean, shown as
-/// verified by the link.
+/// #1227 P2-A: what a refused redeem decided survives a restart. The
+/// relay substitutes Sean's key, so his log contradicts the genuine link:
+/// Sean is refused, the link's fingerprint stays bound to him and the team
+/// is quarantined. After a restart, and with the relay serving his real
+/// log again, Sean met through another team is still refused (the refusal
+/// alone decides it: the log would match the bound fingerprint), and the
+/// quarantined team is still left. A new link with the same fingerprint
+/// then lifts the refusal and pins Sean, shown as verified by the link.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refusals_and_quarantine_survive_a_restart() {
     let phoenix = FakePhoenix::start().await;
@@ -701,9 +738,15 @@ async fn refusals_and_quarantine_survive_a_restart() {
     let (b, kim_id) = kim(&phoenix).await;
     let team = a.client.create_team("Platform").await.unwrap();
     let invite = a.client.create_link_invite(team, None).await.unwrap();
-    let url = invite.url.as_ref().unwrap().expose().to_string();
-    let wrong = fingerprint_digits(&device_mallory().public_identity().fingerprint);
-    let link = InviteLink::parse(&with_param(&as_v1(&url), "fp", &wrong)).unwrap();
+    let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
+    let m = device_mallory();
+    let fake_root = add_record(sean_id, &m, &m, 0, [0; 32], "Sean's Mac");
+    phoenix
+        .relay
+        .lock()
+        .served_logs
+        .insert(sean_id, vec![fake_root.clone()]);
+    report_head(&phoenix, sean_id, &fake_root);
     let err = b.client.redeem_invite_link(&link).await.unwrap_err();
     assert!(
         matches!(
@@ -716,9 +759,17 @@ async fn refusals_and_quarantine_survive_a_restart() {
     let b = restart_kim(&phoenix, b).await;
     let trust = b.client.inner.pins.trust(sean_id).unwrap();
     assert!(trust.refused_reason.is_some(), "{trust:?}");
-    assert_eq!(trust.expected_fingerprint.as_deref(), Some(wrong.as_str()));
+    assert_eq!(
+        trust.expected_fingerprint.as_deref(),
+        Some(link.inviter_fingerprint.as_str())
+    );
     assert!(b.client.inner.pins.quarantined().unwrap().contains(&team));
 
+    {
+        let mut st = phoenix.relay.lock();
+        st.served_logs.remove(&sean_id);
+        st.teams_fake.tamper_list = None;
+    }
     let other = a.client.create_team("Infra").await.unwrap();
     add_member(&phoenix, other, kim_id);
     add_member(&phoenix, team, kim_id);
@@ -759,21 +810,84 @@ async fn refusals_and_quarantine_survive_a_restart() {
     b.client.shutdown().await;
 }
 
-/// A version 1 link (no `v`, `a` or `t`) still parses and redeems.
+/// #1227 P3 (reviewer A): a rewritten reply names an innocent third
+/// account as the inviter and one of this account's own teams, in the
+/// reply and in a forged record. Nothing the relay alone named is refused
+/// or quarantined: the third account is not refused, the own team is not
+/// left; only the team that really appeared is quarantined.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_version_1_link_still_redeems() {
+async fn a_rewritten_reply_cannot_refuse_a_third_account_or_leave_an_own_team() {
     let phoenix = FakePhoenix::start().await;
-    enable_teams(&phoenix);
-    let (a, sean_id) = sean(&phoenix).await;
-    let (b, _) = kim(&phoenix).await;
-    let team = a.client.create_team("Platform").await.unwrap();
+    let (a, sean_id, b, kim_id, own_team) = platform(&phoenix).await;
+    let innocent = Uuid::new_v4();
+    let team = a.client.create_team("Infra").await.unwrap();
     let invite = a.client.create_link_invite(team, None).await.unwrap();
-    let link = InviteLink::parse(&as_v1(invite.url.as_ref().unwrap().expose())).unwrap();
-    assert!(link.inviter_account_id.is_none());
-    let joined = b.client.redeem_invite_link(&link).await.unwrap();
-    assert!(joined.inviter_verified);
-    assert_eq!(joined.team_id, team);
-    assert!(b.client.pin(sean_id).unwrap().is_some());
+    let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
+    let forged = TeamInviteRecord {
+        relay_origin: phoenix.relay.origin.as_str().to_string(),
+        invite_id: invite.invite_id,
+        team_id: own_team,
+        inviter_account_id: innocent,
+        inviter_device_id: device_mallory().public_identity().ed25519_public,
+        audience: InviteAudience::Link {
+            secret_hash: Sha256::digest(link.secret()).into(),
+        },
+        expires_at: invite.expires_at,
+    }
+    .to_bytes();
+    let sig = device_mallory().sign(&forged);
+    let (inn, own) = (innocent.to_string(), own_team.to_string());
+    phoenix.relay.lock().teams_fake.tamper_redeem = Some(Box::new(move |r| {
+        r["invite"]["record"] = json!(b64(&forged));
+        r["invite"]["signature"] = json!(b64(&sig));
+        r["inviter"]["account_id"] = json!(inn);
+        r["team_id"] = json!(own);
+    }));
+    let err = b.client.redeem_invite_link(&link).await.unwrap_err();
+    assert_eq!(
+        err,
+        RelayError::Mismatch("team invite inviter is not the link's")
+    );
+    phoenix.relay.lock().teams_fake.tamper_redeem = None;
+
+    assert!(
+        b.client
+            .inner
+            .pins
+            .trust(innocent)
+            .unwrap()
+            .refused_reason
+            .is_none(),
+        "the third account is not refused"
+    );
+    assert!(
+        b.client
+            .inner
+            .pins
+            .trust(sean_id)
+            .unwrap()
+            .refused_reason
+            .is_none(),
+        "nor the link's account, whose log was never contradicted"
+    );
+    let quarantined = b.client.inner.pins.quarantined().unwrap();
+    assert!(!quarantined.contains(&own_team), "{quarantined:?}");
+    assert!(quarantined.contains(&team), "{quarantined:?}");
+    b.client.refresh_teams();
+    b.client.inner.teams.synced().await;
+    let members = phoenix.relay.lock().teams_fake.teams[&own_team]
+        .members
+        .clone();
+    assert!(members.contains(&kim_id), "Kim is still in her own team");
+    assert!(
+        b.client
+            .teams_snapshot()
+            .teams
+            .iter()
+            .any(|t| t.team_id == own_team)
+    );
+    let members = phoenix.relay.lock().teams_fake.teams[&team].members.clone();
+    assert!(!members.contains(&kim_id), "the team that appeared is left");
     a.client.shutdown().await;
     b.client.shutdown().await;
 }
@@ -957,27 +1071,20 @@ async fn a_targeted_invite_for_another_account_is_refused() {
     assert_eq!(err, RelayError::Mismatch("team invite audience"));
     assert!(b.client.pin(sean_id).unwrap().is_none());
 
-    // The refusal is persisted and binds first-use pins on its own (no
-    // link fingerprint is involved): met through another team, after a
-    // restart, Sean is still refused and not pinned.
-    let b = restart_kim(&phoenix, b).await;
+    // The relay alone named Sean here (no link vouches for him): he is
+    // not refused. The team that appeared is quarantined and left.
     assert!(
         b.client
             .inner
             .pins
             .trust(sean_id)
             .unwrap()
-            .expected_fingerprint
+            .refused_reason
             .is_none()
     );
-    let other = a.client.create_team("Infra").await.unwrap();
-    add_member(&phoenix, other, kim_id);
-    b.client.refresh_teams();
-    wait_teams(&b, "Sean refused after the restart", |s| {
-        contact(s, sean_id).is_some_and(|c| matches!(c.status, ContactStatus::Refused { .. }))
-    })
-    .await;
-    assert!(b.client.pin(sean_id).unwrap().is_none());
+    assert!(b.client.inner.pins.quarantined().unwrap().contains(&team));
+    let members = phoenix.relay.lock().teams_fake.teams[&team].members.clone();
+    assert!(!members.contains(&kim_id), "Kim left the team");
     a.client.shutdown().await;
     b.client.shutdown().await;
 }
@@ -994,6 +1101,14 @@ async fn a_wrong_link_fingerprint_is_refused_for_a_pinned_inviter() {
     let url = invite.url.as_ref().unwrap().expose().to_string();
     let wrong = fingerprint_digits(&device_mallory().public_identity().fingerprint);
     let link = InviteLink::parse(&with_param(&url, "fp", &wrong)).unwrap();
+    // The fingerprint Sean's first link bound stands.
+    let err = b.client.redeem_invite_link(&link).await.unwrap_err();
+    assert_eq!(
+        err,
+        RelayError::Mismatch("another fingerprint is already bound to this account")
+    );
+    // Without that binding, the log itself refuses the link.
+    unbind(&b, sean_id);
     let err = b.client.redeem_invite_link(&link).await.unwrap_err();
     assert!(
         matches!(
@@ -1286,9 +1401,11 @@ async fn a_link_for_another_relay_is_refused_before_redeeming() {
     let (b, _) = kim(&phoenix).await;
     let fp = fingerprint_digits(&device_a().public_identity().fingerprint);
     let link = InviteLink::parse(&format!(
-        "https://relay.example.com/i/{}#k={}&fp={fp}",
+        "https://relay.example.com/i/{}#v=2&k={}&fp={fp}&a={}&t={}",
         Uuid::new_v4(),
-        b64(&[7; 32])
+        b64(&[7; 32]),
+        Uuid::new_v4(),
+        Uuid::new_v4()
     ))
     .unwrap();
     let before = phoenix.relay.lock().pushes.len();
@@ -1557,7 +1674,12 @@ async fn removal_stops_team_presence() {
         &device_a().public_identity().ed25519_public,
         diff(&kim_dev, kim_id)
     ));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // A sync asked for now reads its `team_list` reply after those frames
+    // on the same socket.
+    for d in [&a, &b] {
+        d.client.refresh_teams();
+        d.client.inner.teams.synced().await;
+    }
     let s = b.client.teams_snapshot();
     assert!(s.teams.is_empty(), "{s:#?}");
     let s = a.client.teams_snapshot();
@@ -1662,7 +1784,8 @@ async fn reconnect_rereads_the_team_list_and_rejoins() {
         .create_targeted_invite(second, kim_id, Some(Role::Operator))
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    b.client.refresh_teams();
+    b.client.inner.teams.synced().await;
     assert!(b.client.teams_snapshot().invites.is_empty());
 
     phoenix.relay.lock().teams_fake.tamper_list = None;
@@ -1811,7 +1934,8 @@ async fn teams_off_at_the_relay() {
     let (a, _) = sean(&phoenix).await;
     let err = a.client.create_team("Platform").await.unwrap_err();
     assert_eq!(err, RelayError::FeatureDisabled("teams"));
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    a.client.refresh_teams();
+    a.client.inner.teams.synced().await;
     assert!(!a.client.teams_snapshot().available);
     assert!(
         !phoenix
@@ -1903,9 +2027,10 @@ async fn the_invite_secret_stays_out_of_logs_and_state() {
 
     // A refused redeem logs a warning: the capture works, and that
     // warning has no secret either.
-    let wrong = fingerprint_digits(&device_mallory().public_identity().fingerprint);
-    let bad = InviteLink::parse(&with_param(&url, "fp", &wrong)).unwrap();
-    let err = b.client.redeem_invite_link(&bad).await.unwrap_err();
+    // (Kim is already in the team: the relay refuses the redeem. A team
+    // this account was already in is not quarantined.)
+    let err = b.client.redeem_invite_link(&link).await.unwrap_err();
+    assert!(!b.client.inner.pins.quarantined().unwrap().contains(&team));
     let out = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     assert!(
         out.contains("refused a redeemed team invite"),

@@ -38,22 +38,34 @@ impl Database {
             .optional()
     }
 
-    /// Set the fingerprint a link named for this account.
+    /// Set the fingerprint a link named for this account, unless one is
+    /// already set: a bound fingerprint is never replaced. Returns whether
+    /// the stored fingerprint is `fingerprint` afterwards (false: another
+    /// one was bound first, and nothing changed).
     pub fn relay_trust_set_expected(
         &self,
         relay_origin: &str,
         account_id: &str,
         fingerprint: &str,
-    ) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
+    ) -> Result<bool, rusqlite::Error> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO relay_contact_trust (relay_origin, account_id, expected_fingerprint)
              VALUES (?1, ?2, ?3)
              ON CONFLICT (relay_origin, account_id) DO UPDATE
-               SET expected_fingerprint = excluded.expected_fingerprint,
+               SET expected_fingerprint =
+                     COALESCE(expected_fingerprint, excluded.expected_fingerprint),
                    updated_at = datetime('now')",
             params![relay_origin, account_id, fingerprint],
         )?;
-        Ok(())
+        let stored: Option<String> = tx.query_row(
+            "SELECT expected_fingerprint FROM relay_contact_trust
+             WHERE relay_origin = ?1 AND account_id = ?2",
+            params![relay_origin, account_id],
+            |r| r.get(0),
+        )?;
+        tx.commit()?;
+        Ok(stored.as_deref() == Some(fingerprint))
     }
 
     /// Set (`Some`) or lift (`None`) a refusal.
@@ -169,8 +181,19 @@ mod tests {
     fn trust_columns_are_set_independently() {
         let db = Database::open_in_memory().unwrap();
         assert_eq!(db.relay_trust_load(O, A).unwrap(), None);
-        db.relay_trust_set_expected(O, A, "1".repeat(30).as_str())
-            .unwrap();
+        assert!(
+            db.relay_trust_set_expected(O, A, "1".repeat(30).as_str())
+                .unwrap()
+        );
+        // The same fingerprint again is fine; another one never replaces it.
+        assert!(
+            db.relay_trust_set_expected(O, A, "1".repeat(30).as_str())
+                .unwrap()
+        );
+        assert!(
+            !db.relay_trust_set_expected(O, A, "2".repeat(30).as_str())
+                .unwrap()
+        );
         db.relay_trust_set_refused(O, A, Some("bad")).unwrap();
         db.relay_trust_set_verified_by(O, A, "link").unwrap();
         let row = db.relay_trust_load(O, A).unwrap().unwrap();
