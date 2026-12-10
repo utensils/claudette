@@ -1212,6 +1212,7 @@ fn main() {
             commands::files::workspace_ops::read_workspace_file_for_viewer,
             commands::files::workspace_ops::read_workspace_file_bytes,
             commands::files::workspace_ops::read_workspace_file_at_revision,
+            commands::files::code_excerpt::read_workspace_code_excerpt,
             commands::files::workspace_ops::write_workspace_file,
             commands::files::workspace_ops::resolve_workspace_path,
             commands::files::workspace_ops::open_workspace_path,

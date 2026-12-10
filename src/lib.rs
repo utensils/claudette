@@ -9,6 +9,7 @@ pub mod checkpoint_backfill;
 pub mod child_run;
 pub mod claude_flags_store;
 pub mod claude_help;
+pub mod code_excerpt;
 pub mod community;
 pub mod config;
 pub mod db;

@@ -8,6 +8,7 @@ pub mod cesp;
 mod chat_message;
 mod chat_session;
 mod checkpoint;
+pub mod code_excerpt;
 pub mod diff;
 mod document;
 mod end_reason;
