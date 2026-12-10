@@ -37,6 +37,15 @@ describe("documentFrameSrc", () => {
     expect(documentFrameSrc(ID, 3, "windows")).toBe(`http://claudette-doc.localhost/${ID}/v3`);
   });
 
+  it("puts a received document under its own namespace on every platform", () => {
+    expect(documentFrameSrc(ID, 3, "mac", "received")).toBe(`claudette-doc://received/${ID}/v3`);
+    expect(documentFrameSrc(ID, 3, "linux", "received")).toBe(`claudette-doc://received/${ID}/v3`);
+    expect(documentFrameSrc(ID, 3, "windows", "received")).toBe(
+      `http://claudette-doc.localhost/received/${ID}/v3`,
+    );
+    expect(documentFrameSrc("../x", 1, "mac", "received")).toBe("claudette-doc://received/..%2Fx/v1");
+  });
+
   it("cannot be steered by a hostile id", () => {
     expect(documentFrameSrc("../x?y#z", 1, "mac")).toBe("claudette-doc://..%2Fx%3Fy%23z/v1");
   });
