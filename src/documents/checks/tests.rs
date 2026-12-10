@@ -33,9 +33,14 @@ fn guide_document() -> String {
     include_str!("../guide/fixture.html").replace("/*THEME*/", &b.theme_css)
 }
 
-/// The two theme tokens `missing_theme` looks for, so a fragment that uses
-/// `var(--cd-…)` reads as a themed page.
-const THEMED: &str = "<style>:root { --cd-bg: #fff; --cd-text: #000; }</style>";
+/// The guide's theme as a `<style>`, so a fragment that uses `var(--cd-…)`
+/// reads as a themed page.
+fn themed() -> String {
+    format!(
+        "<style>{}</style>",
+        guide::bundle(&default_cdn_allowlist()).theme_css
+    )
+}
 
 #[test]
 fn missing_theme_when_the_page_uses_tokens_it_never_defines() {
@@ -43,11 +48,18 @@ fn missing_theme_when_the_page_uses_tokens_it_never_defines() {
         "<style>body { color: var(--cd-text); }</style>",
         "<style>body { background: var( --cd-bg ) }</style>",
         r#"<p style="color: var(--cd-muted)">x</p>"#,
-        // One token alone is not the theme.
-        "<style>:root { --cd-text: #000 } body { color: var(--cd-text) }</style>",
+        // Defining one token does not define the one that is used.
+        "<style>:root { --cd-text: #000 } body { background: var(--cd-bg) }</style>",
+        // A fallback on one use does not cover another without.
+        "<style>a { color: var(--cd-text, currentColor) } b { color: var(--cd-text) }</style>",
     ] {
         assert_eq!(codes(html), vec![WarningCode::MissingTheme], "{html}");
     }
+    let named = messages(
+        "<style>b { color: var(--cd-primary) }</style>",
+        Head::NoWorkspace,
+    );
+    assert!(named[0].contains("var(--cd-primary)"), "{}", named[0]);
     let m = messages(
         "<p>x</p>\n<style>\nbody { color: var(--cd-text); }\n</style>",
         Head::NoWorkspace,
@@ -57,7 +69,16 @@ fn missing_theme_when_the_page_uses_tokens_it_never_defines() {
     for html in [
         // The theme pasted, as the guide says, before or after its use.
         &guide_document(),
-        &format!("<style>body {{ color: var(--cd-text) }}</style>{THEMED}"),
+        &format!(
+            "<style>body {{ color: var(--cd-text) }}</style>{}",
+            themed()
+        ),
+        // Every token used is defined on the page, without the full theme.
+        "<style>:root { --cd-text: #000 } body { color: var(--cd-text) }</style>",
+        "<p style=\"--cd-ink: #000; color: var(--cd-ink)\">x</p>",
+        // A fallback draws when the token is missing.
+        "<style>body { color: var(--cd-text, currentColor) }</style>",
+        "<style>body { color: var( --cd-text , var(--cd-muted, currentColor) ) }</style>",
         // No tokens used: nothing depends on the theme. Blocks theme
         // themselves.
         "<p>plain</p>",
@@ -106,10 +127,16 @@ fn raw_colour_flags_hex_outside_theme_tokens() {
     }
     for html in [
         "<style>:root { --cd-primary: #1d5f96; }</style>",
-        &format!("{THEMED}<style>#fade, a#bad {{ color: var(--cd-text); }}</style>"),
+        &format!(
+            "{}<style>#fade, a#bad {{ color: var(--cd-text); }}</style>",
+            themed()
+        ),
         "<style>.x { fill: url(#abc); content: \"#fff\"; }</style>",
         r##"<a href="#fff">fragment</a><p>#fff in text</p>"##,
-        &format!("{THEMED}<style>.x {{ color: var(--cd-text) }} /* color: #fff */</style>"),
+        &format!(
+            "{}<style>.x {{ color: var(--cd-text) }} /* color: #fff */</style>",
+            themed()
+        ),
     ] {
         assert_eq!(codes(html), vec![], "{html}");
     }
@@ -138,11 +165,13 @@ fn stray_style_flags_named_colours_and_colour_functions() {
     }
     for html in [
         &format!(
-            "{THEMED}<style>.x {{ color: var(--cd-danger); background: transparent; border-color: currentColor }}</style>"
+            "{}<style>.x {{ color: var(--cd-danger); background: transparent; border-color: currentColor }}</style>",
+            themed()
         ),
         "<style>.x { color-scheme: light dark; font-family: \"Red Hat\", sans-serif }</style>",
         &format!(
-            "{THEMED}<style>.x {{ background: color-mix(in srgb, var(--cd-primary) 20%, transparent) }}</style>"
+            "{}<style>.x {{ background: color-mix(in srgb, var(--cd-primary) 20%, transparent) }}</style>",
+            themed()
         ),
         "<style>.x { animation-name: red; grid-area: gold }</style>",
         "<p>red text</p>",

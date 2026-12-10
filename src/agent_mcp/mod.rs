@@ -357,8 +357,14 @@ pub fn compose_mcp_nudge(opts: McpNudgeOptions) -> String {
     if opts.send_to_user {
         parts.push(SEND_TO_USER_NUDGE);
     }
+    let interaction_with_blocks;
     if opts.interaction {
-        parts.push(INTERACTION_PROMPT_NUDGE);
+        if opts.rich_blocks {
+            interaction_with_blocks = interaction_nudge_with_blocks();
+            parts.push(&interaction_with_blocks);
+        } else {
+            parts.push(INTERACTION_PROMPT_NUDGE);
+        }
     }
     if opts.rich_blocks {
         parts.push(RICH_BLOCKS_NUDGE);
@@ -428,11 +434,21 @@ pub fn harness_mcp_rules_with_blocks(
     }
 }
 
+/// [`INTERACTION_PROMPT_NUDGE`] followed by the same carve-out as the rules
+/// ([`RICH_BLOCKS_DECISION_RULE`], naming `mcp__claudette__ask_user`), for a
+/// session that has both the interaction tools and rich blocks. With rich
+/// blocks off the interaction nudge is used unchanged.
+fn interaction_nudge_with_blocks() -> String {
+    let rule = RICH_BLOCKS_DECISION_RULE.replace("{tool}", "`mcp__claudette__ask_user`");
+    let sentence = rule.strip_prefix("- ").unwrap_or(&rule);
+    format!("{INTERACTION_PROMPT_NUDGE} {sentence}")
+}
+
 /// The rule added after the question mandate when rich blocks are on, with
 /// `{tool}` the harness's question tool. It points at the wording of
 /// [`RICH_BLOCKS_DECIDE_SENTENCE`]; the question tool stays the only blocking
 /// prompt, for when the agent cannot continue without an answer.
-const RICH_BLOCKS_DECISION_RULE: &str = "- Exception: a decision the user can make in their own time, where options need comparing or evidence showing, is not a question for {tool}. Present it in chat with rich blocks as the Rich blocks section says: a ```callout of kind ask, then a ```choice, and your recommendation in prose. The user's pick arrives as a quoted reply. Use {tool} only when you cannot continue without the answer.";
+const RICH_BLOCKS_DECISION_RULE: &str = "- Exception: a decision the user can make in their own time, where options need comparing or evidence showing, is not a question for {tool}. Present it in chat with rich blocks as the Rich blocks section says: a ```callout of kind ask, then a ```choice, and your recommendation in prose. The user's pick arrives as a quoted reply. Use {tool} for such a decision only when you cannot continue without the answer; every other question, approval or confirmation still goes through {tool}.";
 
 /// `rules` (a `## Rules` block) with [`RICH_BLOCKS_DECISION_RULE`] inserted
 /// right after its first rule, the question mandate.
@@ -1123,6 +1139,11 @@ mod builtin_tests {
             format!("## Rules\n\n{NATIVE_QUESTION_RULE}\n{carve_out}\n{PLAN_MODE_RULE}")
         );
         assert!(on.contains("do not ask questions in plain text output"));
+        // The carve-out is limited to decisions: everything else still goes
+        // through the tool.
+        assert!(on.contains(
+            "every other question, approval or confirmation still goes through `AskUserQuestion`."
+        ));
         // It names the nudge's wording: a callout of kind ask, then a choice,
         // the recommendation in prose, the pick as a quoted reply.
         for phrase in [
@@ -1130,7 +1151,7 @@ mod builtin_tests {
             "```callout of kind ask, then a ```choice",
             "recommendation in prose",
             "quoted reply",
-            "only when you cannot continue without the answer",
+            "for such a decision only when you cannot continue without the answer",
         ] {
             assert!(on.contains(phrase), "{phrase}");
         }
@@ -1169,6 +1190,85 @@ mod builtin_tests {
             assert!(harness_mcp_rules_with_blocks(H::CodexAppServer, interaction, true).is_none());
             assert!(harness_mcp_rules_with_blocks(H::Acp, interaction, true).is_none());
         }
+    }
+
+    /// Literal copies of the other rule sets as they were before the rich
+    /// blocks carve-out: with rich blocks off they must not change.
+    #[test]
+    fn interaction_and_antigravity_rules_without_rich_blocks_are_pinned() {
+        assert_eq!(
+            claude_code_mcp_rules_with_blocks(true, false),
+            concat!(
+                "## Rules\n\n",
+                "- Whenever you need the user to answer a question or choose between options — no matter how minor — you MUST call the `mcp__claudette__ask_user` tool and wait for the answer. Do NOT ask in plain text, and do NOT use the native `AskUserQuestion` tool — `mcp__claudette__ask_user` is the required path.\n",
+                "- Before acting on a plan or any consequential, hard-to-reverse decision, you MUST call `mcp__claudette__request_review` and wait for the user's verdict (approve / deny / suggest).\n",
+                "- When you finish a unit of work, call `mcp__claudette__present_conclusion` with a concise summary so it is recorded for the user.\n",
+                "- Before complaining about a permissions error or denied tool call, check whether you are in plan mode. If you are in plan mode, you must exit plan mode (via `ExitPlanMode`) before retrying — many tools are intentionally blocked while planning.",
+            )
+        );
+        assert_eq!(
+            antigravity_mcp_rules_with_blocks(false, false),
+            concat!(
+                "## Rules\n\n",
+                "- Whenever you have a clarifying question for the user, use the `ask_question` tool rather than asking in plain text.\n",
+                "- For multi-step tasks, keep your progress visible using `update_steps` and share brief, one-sentence updates between major phases so the user can follow along in chat.",
+            )
+        );
+        assert_eq!(
+            antigravity_mcp_rules_with_blocks(true, false),
+            concat!(
+                "## Rules\n\n",
+                "- Whenever you need the user to answer a question or choose between options — no matter how minor — call `mcp_claudette_ask_user` and wait for the answer rather than asking in plain text.\n",
+                "- Before acting on a plan or any consequential, hard-to-reverse decision, call `mcp_claudette_request_review` and wait for the user's verdict (approve / deny / suggest).\n",
+                "- When you finish a unit of work, call `mcp_claudette_present_conclusion` with a concise summary so it is recorded for the user.\n",
+                "- For multi-step tasks, keep your progress visible using `update_steps` and share brief, one-sentence updates between major phases so the user can follow along in chat.",
+            )
+        );
+    }
+
+    #[test]
+    fn interaction_nudge_carries_the_carve_out_only_with_rich_blocks() {
+        use crate::agent_backend::AgentBackendRuntimeHarness as H;
+        let opts = |rich_blocks| McpNudgeOptions {
+            send_to_user: false,
+            interaction: true,
+            rich_blocks,
+            ..Default::default()
+        };
+        // Off: the interaction nudge byte for byte, followed by nothing of it.
+        let off = compose_mcp_nudge(opts(false));
+        assert!(off.contains(INTERACTION_PROMPT_NUDGE));
+        assert!(!off.contains("Exception:") && !off.contains("in their own time"));
+        // On: the same exception sentence as the rules, naming ask_user.
+        let on = compose_mcp_nudge(opts(true));
+        let rule = claude_code_mcp_rules_with_blocks(true, true);
+        let exception = rule
+            .lines()
+            .find(|l| l.starts_with("- Exception:"))
+            .unwrap()
+            .trim_start_matches("- ");
+        assert!(on.contains(&format!("{INTERACTION_PROMPT_NUDGE} {exception}")));
+        assert!(exception.contains("not a question for `mcp__claudette__ask_user`"));
+        assert!(exception.contains("every other question, approval or confirmation still goes through `mcp__claudette__ask_user`."));
+        // Antigravity gets its own tool names through the usual rewrite.
+        let agy = compose_mcp_nudge_for_harness(H::AntigravityAcp, opts(true));
+        assert!(agy.contains("not a question for `mcp_claudette_ask_user`"));
+        assert!(!agy.contains("mcp__claudette__"));
+    }
+
+    /// The resource and the nudge describe the same carve-out.
+    #[test]
+    fn resource_and_nudge_share_the_decision_wording() {
+        let resource = resources::RICH_BLOCKS_RESOURCE;
+        for phrase in [
+            "in their own time",
+            "instead of the question tool",
+            "quoted reply",
+        ] {
+            assert!(RICH_BLOCKS_NUDGE.contains(phrase), "nudge: {phrase}");
+            assert!(resource.contains(phrase), "resource: {phrase}");
+        }
+        assert!(resource.contains("for such a decision only when you cannot continue"));
     }
 
     #[test]

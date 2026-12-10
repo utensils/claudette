@@ -274,9 +274,9 @@ pub enum WarningCode {
     /// document's `supersedes` metadata does not (#1221). Warnings sort by
     /// code, so new codes go after the existing ones.
     SupersedesMismatch,
-    /// The page's CSS reads `var(--cd-…)` but never defines the theme
-    /// tokens (`theme_css` from `doc_guide`), so those values are empty and
-    /// its text is unreadable in dark mode. Declared
+    /// The page's CSS reads a `var(--cd-…)` token, with no fallback, that it
+    /// never defines (normally by pasting `theme_css` from `doc_guide`), so
+    /// the value is empty and its text can be unreadable in dark mode. Declared
     /// before `ResourceUnavailable`, which the store appends last.
     MissingTheme,
     /// A file-backed block (`cd-code`, `cd-compare`, `cd-annotate`, `cd-table`

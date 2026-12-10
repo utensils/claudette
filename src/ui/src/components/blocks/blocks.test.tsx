@@ -164,7 +164,7 @@ describe("plan", () => {
     expect(c.querySelector("[style*='--plan-today: 0.075;']")).toBeTruthy();
   });
   it("puts the today line at the current moment of the day, in local time", async () => {
-    // Thursday 00:12 on a Mon..Sun axis: just past the start of the fourth column.
+    // Thursday 00:12 on the weekday axis (Mon..Fri, five columns): just past the start of the fourth column.
     const c = await render("plan", PLAN, makeHost({ now: () => new Date(2026, 11, 10, 0, 12) }));
     const style = (c.querySelector("[style*='--plan-today']") as HTMLElement).getAttribute("style") ?? "";
     const today = Number(/--plan-today:\s*([\d.]+)/.exec(style)?.[1]);

@@ -76,7 +76,7 @@ export type WarningCode =
   /** A `cd-decision` block's `supersedes` differs from the document's
    *  `supersedes` metadata. */
   | "supersedes_mismatch"
-  /** The page's CSS reads `var(--cd-…)` without defining the theme tokens. */
+  /** The page's CSS reads a `var(--cd-…)` token, with no fallback, that it never defines. */
   | "missing_theme"
   /** A file-backed block whose file could not be stored with the version
    *  at publish; the block draws "not available in this document". */

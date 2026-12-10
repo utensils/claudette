@@ -514,14 +514,14 @@ fn page_warnings(html: &str, out: &mut Warnings) {
     }
     // `cd-*` blocks theme themselves (the kit carries the theme's defaults),
     // so only the page's own `var(--cd-…)` uses depend on the pasted theme.
-    if let (Some(first), false) = (theme.first_use, theme.defines_bg && theme.defines_text) {
+    if let Some((first, token)) = theme.first_undefined() {
         out.push(
             WarningCode::MissingTheme,
             first,
             format!(
-                "The page uses var(--cd-…) on line {} but does not define the theme tokens, \
-                 so those values are empty and its text is unreadable in dark mode. Paste \
-                 theme_css from doc_guide at the top of your <style>.",
+                "The page uses var({token}) on line {} but never defines {token}, so the \
+                 value is empty and its text can be unreadable in dark mode. Paste theme_css \
+                 from doc_guide at the top of your <style>.",
                 lines.line(first)
             ),
         );
@@ -531,37 +531,65 @@ fn page_warnings(html: &str, out: &mut Warnings) {
 /// What the page's CSS does with the document theme, for `missing_theme`.
 #[derive(Default)]
 struct ThemeUse {
-    /// Offset of the first `var(--cd-…)`.
-    first_use: Option<usize>,
-    defines_bg: bool,
-    defines_text: bool,
+    /// Each `var(--cd-…)` without a fallback, by offset, in page order.
+    uses: Vec<(usize, String)>,
+    /// Every `--cd-*` custom property the page declares.
+    defined: std::collections::HashSet<String>,
 }
 
 impl ThemeUse {
     fn read(&mut self, d: &Declaration, at: usize) {
-        match d.property.as_str() {
-            "--cd-bg" => self.defines_bg = true,
-            "--cd-text" => self.defines_text = true,
-            _ => {}
+        if d.property.starts_with("--cd-") {
+            self.defined.insert(d.property.clone());
         }
-        if self.first_use.is_none() && uses_cd_token(&d.value) {
-            self.first_use = Some(at);
+        for token in cd_tokens_without_fallback(&d.value) {
+            self.uses.push((at, token));
         }
+    }
+
+    /// The first use of a token the page never declares.
+    fn first_undefined(&self) -> Option<(usize, &str)> {
+        self.uses
+            .iter()
+            .find(|(_, t)| !self.defined.contains(t))
+            .map(|(at, t)| (*at, t.as_str()))
     }
 }
 
-/// Whether a CSS value reads a `--cd-` token: `var(` then, after optional
-/// whitespace, `--cd-`. Strings and `url()` do not count.
-fn uses_cd_token(value: &str) -> bool {
+/// The `--cd-*` names a CSS value reads with `var(` and no fallback
+/// (`var(--cd-x, …)` still draws when `--cd-x` is missing). Strings and
+/// `url()` do not count.
+fn cd_tokens_without_fallback(value: &str) -> Vec<String> {
     let b = plain_value(value);
-    (0..b.len()).any(|i| {
-        b[i..].starts_with(b"var(")
-            && (i == 0 || !is_ident(b[i - 1]))
-            && b[i + 4..]
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(p) = b[i..].windows(4).position(|w| w == b"var(") {
+        let at = i + p;
+        i = at + 4;
+        if at > 0 && is_ident(b[at - 1]) {
+            continue;
+        }
+        let skip_ws = |from: usize| {
+            from + b[from..]
                 .iter()
                 .position(|c| !c.is_ascii_whitespace())
-                .is_some_and(|p| b[i + 4 + p..].starts_with(b"--cd-"))
-    })
+                .unwrap_or(b.len() - from)
+        };
+        let start = skip_ws(i);
+        if !b[start..].starts_with(b"--cd-") {
+            continue;
+        }
+        let end = start
+            + b[start..]
+                .iter()
+                .position(|&c| !is_ident(c))
+                .unwrap_or(b.len() - start);
+        if b.get(skip_ws(end)) == Some(&b',') {
+            continue;
+        }
+        out.push(String::from_utf8_lossy(&b[start..end]).into_owned());
+    }
+    out
 }
 
 fn listed_lines(lines: &Lines, offsets: &[usize]) -> String {
