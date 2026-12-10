@@ -20,6 +20,7 @@ use std::sync::{Arc, OnceLock};
 
 use std::path::PathBuf;
 
+use claudette::documents::csp::SchemeShape;
 use claudette::documents::protocol::{
     self, DocumentHtmlSource, DocumentResponse, MAIN_WEBVIEW, ServePolicy, Unavailable,
     WebviewHardening,
@@ -162,7 +163,13 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, db_path: PathBuf) -> tau
                     let policy = ServePolicy {
                         cdn_hosts: source.cdn_allowlist(),
                         frame_ancestors: app_origins(&app),
+                        shape: SchemeShape::current(),
                     };
+                    // Read only for the kit's URL: in debug builds it is a
+                    // file read.
+                    let kit = protocol::is_kit_url(&uri)
+                        .then(crate::doc_kit::kit_js)
+                        .flatten();
                     let response = protocol::serve_request(
                         &webview_label,
                         available,
@@ -170,6 +177,7 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, db_path: PathBuf) -> tau
                         &uri,
                         source.as_ref(),
                         &policy,
+                        kit.as_deref(),
                     );
                     responder.respond(to_http(response));
                 });

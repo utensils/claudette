@@ -11,6 +11,12 @@
 //! - macOS and Linux load `claudette-doc://<document-id>/v<number>`.
 //! - Windows (WebView2) loads `http://claudette-doc.localhost/<document-id>/v<number>`,
 //!   which wry hands to the handler as `claudette-doc://localhost/<document-id>/v<number>`.
+//!
+//! The one other thing served is the block kit (rich blocks D3, D12): exactly
+//! `claudette-doc://kit/blocks.js` (Windows: `http://claudette-doc.localhost/kit/blocks.js`,
+//! reaching the handler as `claudette-doc://localhost/kit/blocks.js`). Every
+//! other path is a 404. The kit is a script, never a document: navigation to
+//! it is refused ([`navigation_allowed`] only admits document URLs).
 
 use super::csp;
 
@@ -42,6 +48,9 @@ pub struct ServePolicy {
     pub cdn_hosts: Vec<String>,
     /// App origins allowed to frame a document (`frame-ancestors`).
     pub frame_ancestors: Vec<String>,
+    /// How the webview addresses the scheme, which picks the kit's
+    /// `script-src` source ([`csp::SchemeShape::current`] in the app).
+    pub shape: csp::SchemeShape,
 }
 
 /// A protocol response, independent of any HTTP crate.
@@ -100,6 +109,18 @@ pub fn parse_document_url(uri: &str) -> Option<DocumentRef<'_>> {
         document_id,
         version: parse_version(version)?,
     })
+}
+
+/// Whether `uri` is the block kit, as the handler receives it on any
+/// platform: `claudette-doc://kit/blocks.js`, or
+/// `claudette-doc://localhost/kit/blocks.js` (what wry hands over for
+/// WebView2's `http://claudette-doc.localhost/kit/blocks.js`). Exact match
+/// only: no query, fragment, other file, case variant or encoding.
+pub fn is_kit_url(uri: &str) -> bool {
+    matches!(
+        uri.strip_prefix(SCHEME).and_then(|r| r.strip_prefix("://")),
+        Some("kit/blocks.js" | "localhost/kit/blocks.js")
+    )
 }
 
 /// A JSON object literal for the bridge, safe to place inside `<script>`.
@@ -265,11 +286,24 @@ fn not_found() -> DocumentResponse {
 /// The label of the only webview that may load documents.
 pub const MAIN_WEBVIEW: &str = "main";
 
+/// The block kit as a script response: the closed policy and the other
+/// security headers every response carries, and a JavaScript type (with
+/// `nosniff`, the type is what lets it run).
+fn kit_response(kit: &str) -> DocumentResponse {
+    let mut headers = csp::security_headers(csp::NOT_FOUND_POLICY);
+    headers.push(("Content-Type", "text/javascript; charset=utf-8".to_string()));
+    DocumentResponse {
+        status: 200,
+        headers,
+        body: kit.as_bytes().to_vec(),
+    }
+}
+
 /// Serves one request made by the webview labelled `webview_label`. Only
-/// `GET` of a well-formed document URL whose version exists, from the main
-/// webview, while documents are available, returns 200; everything else is
-/// a 404. This is the only public entry point, so the webview check cannot
-/// be skipped by a caller.
+/// `GET` of a well-formed document URL whose version exists, or of the block
+/// kit when `kit` is present, from the main webview, while documents are
+/// available, returns 200; everything else is a 404. This is the only
+/// public entry point, so the webview check cannot be skipped by a caller.
 pub fn serve_request(
     webview_label: &str,
     available: Result<(), Unavailable>,
@@ -277,11 +311,12 @@ pub fn serve_request(
     uri: &str,
     source: &dyn DocumentHtmlSource,
     policy: &ServePolicy,
+    kit: Option<&str>,
 ) -> DocumentResponse {
     if webview_label != MAIN_WEBVIEW {
         return not_found();
     }
-    serve(available, method, uri, source, policy)
+    serve(available, method, uri, source, policy, kit)
 }
 
 fn serve(
@@ -290,9 +325,16 @@ fn serve(
     uri: &str,
     source: &dyn DocumentHtmlSource,
     policy: &ServePolicy,
+    kit: Option<&str>,
 ) -> DocumentResponse {
     if available.is_err() || method != "GET" {
         return not_found();
+    }
+    if is_kit_url(uri) {
+        return match kit {
+            Some(kit) if !kit.is_empty() => kit_response(kit),
+            _ => not_found(),
+        };
     }
     let Some(doc) = parse_document_url(uri) else {
         return not_found();
@@ -303,6 +345,7 @@ fn serve(
     let mut headers = csp::security_headers(&csp::header_policy(
         &policy.cdn_hosts,
         &policy.frame_ancestors,
+        policy.shape,
     ));
     headers.push(("Content-Type", "text/html; charset=utf-8".to_string()));
     DocumentResponse {
@@ -343,8 +386,11 @@ mod tests {
                 .map(|h| h.to_string())
                 .collect(),
             frame_ancestors: vec!["tauri://localhost".into()],
+            shape: csp::SchemeShape::Custom,
         }
     }
+
+    const KIT: &str = "/* kit */";
 
     fn header<'a>(r: &'a DocumentResponse, name: &str) -> Option<&'a str> {
         r.headers
@@ -419,11 +465,19 @@ mod tests {
             &format!("claudette-doc://{ID}/v2"),
             &source,
             &policy(),
+            Some(KIT),
         );
         assert_eq!(r.status, 200);
         assert_eq!(
             header(&r, "Content-Security-Policy"),
-            Some(csp::header_policy(&policy().cdn_hosts, &policy().frame_ancestors).as_str())
+            Some(
+                csp::header_policy(
+                    &policy().cdn_hosts,
+                    &policy().frame_ancestors,
+                    policy().shape
+                )
+                .as_str()
+            )
         );
         assert_eq!(header(&r, "Content-Type"), Some("text/html; charset=utf-8"));
         assert_eq!(header(&r, "X-Content-Type-Options"), Some("nosniff"));
@@ -454,7 +508,7 @@ mod tests {
             ("POST", format!("claudette-doc://{ID}/v2")),
             ("HEAD", format!("claudette-doc://{ID}/v2")),
         ] {
-            let r = serve(Ok(()), method, &uri, &source, &policy());
+            let r = serve(Ok(()), method, &uri, &source, &policy(), Some(KIT));
             assert_eq!(r.status, 404, "{method} {uri}");
             assert_eq!(
                 header(&r, "Content-Security-Policy"),
@@ -478,6 +532,7 @@ mod tests {
             &format!("claudette-doc://localhost/{ID}/v2"),
             &source,
             &policy(),
+            Some(KIT),
         );
         serve(
             Ok(()),
@@ -485,6 +540,7 @@ mod tests {
             "claudette-doc://localhost/..%2F..%2Fsecret/v2",
             &source,
             &policy(),
+            Some(KIT),
         );
         serve(
             Ok(()),
@@ -492,6 +548,7 @@ mod tests {
             "claudette-doc://../../etc/v2",
             &source,
             &policy(),
+            Some(KIT),
         );
         serve(
             Ok(()),
@@ -499,6 +556,7 @@ mod tests {
             &format!("claudette-doc://{ID}/v3"),
             &source,
             &policy(),
+            Some(KIT),
         );
         assert_eq!(
             *source.calls.lock().unwrap(),
@@ -544,6 +602,7 @@ mod tests {
                 &format!("claudette-doc://{ID}/v2"),
                 &source,
                 &policy(),
+                Some(KIT),
             );
             assert_eq!(r.status, 404, "{reason:?}");
             assert_eq!(
@@ -604,11 +663,19 @@ mod tests {
     fn only_the_main_webview_is_served() {
         let uri = format!("claudette-doc://{ID}/v2");
         let source = FakeSource::default();
-        let ok = serve_request(MAIN_WEBVIEW, Ok(()), "GET", &uri, &source, &policy());
+        let ok = serve_request(
+            MAIN_WEBVIEW,
+            Ok(()),
+            "GET",
+            &uri,
+            &source,
+            &policy(),
+            Some(KIT),
+        );
         assert_eq!(ok.status, 200);
         for label in ["", "other", "Main", "main ", "popup"] {
             let source = FakeSource::default();
-            let r = serve_request(label, Ok(()), "GET", &uri, &source, &policy());
+            let r = serve_request(label, Ok(()), "GET", &uri, &source, &policy(), Some(KIT));
             assert_eq!(r.status, 404, "{label:?}");
             assert_eq!(
                 header(&r, "Content-Security-Policy"),
@@ -773,6 +840,7 @@ mod tests {
             ".js_init_script_on_all_frames(protocol::FRAME_GUARD_JS)",
             "protocol::navigation_allowed(url.as_str(), &app_origins(webview.app_handle()))",
             "protocol::serve_request(",
+            "crate::doc_kit::kit_js",
             "macos::harden(webview.inner(),",
             "linux::harden(&webview.inner(),",
             "install_ping_block(controller, move |pings_blocked| {",
@@ -879,6 +947,127 @@ mod tests {
         assert!(hits.is_empty(), "new-window handler found: {hits:?}");
     }
 
+    #[test]
+    fn kit_url_is_exact_on_both_shapes() {
+        assert!(is_kit_url("claudette-doc://kit/blocks.js"));
+        assert!(is_kit_url("claudette-doc://localhost/kit/blocks.js"));
+        for bad in [
+            "claudette-doc://kit/blocks.js?x=1",
+            "claudette-doc://kit/blocks.js#x",
+            "claudette-doc://kit/other.js",
+            "claudette-doc://kit/blocks.js/",
+            "claudette-doc://kit/Blocks.js",
+            "claudette-doc://KIT/blocks.js",
+            "claudette-doc://kit/blocks%2ejs",
+            "claudette-doc://kit/../kit/blocks.js",
+            "claudette-doc://kit/",
+            "claudette-doc://kit",
+            "claudette-doc://localhost/kit/other.js",
+            "claudette-doc://other/kit/blocks.js",
+            "http://claudette-doc.localhost/kit/blocks.js",
+            "claudette-doc:kit/blocks.js",
+            "",
+        ] {
+            assert!(!is_kit_url(bad), "{bad} should not be the kit");
+        }
+    }
+
+    fn get(uri: &str, kit: Option<&str>) -> DocumentResponse {
+        serve(Ok(()), "GET", uri, &FakeSource::default(), &policy(), kit)
+    }
+
+    #[test]
+    fn serves_the_kit_as_javascript_with_the_security_headers() {
+        for uri in [
+            "claudette-doc://kit/blocks.js",
+            "claudette-doc://localhost/kit/blocks.js",
+        ] {
+            let r = get(uri, Some(KIT));
+            assert_eq!(r.status, 200, "{uri}");
+            assert_eq!(r.body, KIT.as_bytes());
+            let mut expected = csp::security_headers(csp::NOT_FOUND_POLICY);
+            expected.push(("Content-Type", "text/javascript; charset=utf-8".to_string()));
+            assert_eq!(r.headers, expected);
+        }
+    }
+
+    #[test]
+    fn every_other_kit_path_and_a_missing_kit_are_not_found() {
+        for uri in [
+            "claudette-doc://kit/other.js",
+            "claudette-doc://kit/blocks.js?v=2",
+            "claudette-doc://localhost/kit/blocks.css",
+        ] {
+            assert_eq!(get(uri, Some(KIT)).status, 404, "{uri}");
+        }
+        assert_eq!(get("claudette-doc://kit/blocks.js", None).status, 404);
+        assert_eq!(get("claudette-doc://kit/blocks.js", Some("")).status, 404);
+        // Refused like a document while unavailable, for another method, or
+        // from another webview.
+        let source = FakeSource::default();
+        let uri = "claudette-doc://kit/blocks.js";
+        assert_eq!(
+            serve(
+                Err(Unavailable::NotInitialized),
+                "GET",
+                uri,
+                &source,
+                &policy(),
+                Some(KIT)
+            )
+            .status,
+            404
+        );
+        assert_eq!(
+            serve(Ok(()), "POST", uri, &source, &policy(), Some(KIT)).status,
+            404
+        );
+        assert_eq!(
+            serve_request("other", Ok(()), "GET", uri, &source, &policy(), Some(KIT)).status,
+            404
+        );
+    }
+
+    /// A frame may load the kit as a script but never navigate to it.
+    #[test]
+    fn navigation_to_the_kit_is_denied() {
+        for url in [
+            "claudette-doc://kit/blocks.js",
+            "claudette-doc://localhost/kit/blocks.js",
+            "http://claudette-doc.localhost/kit/blocks.js",
+        ] {
+            assert!(!navigation_allowed(url, &ORIGINS), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_served_document_admits_the_kit_script_for_its_shape() {
+        let source = FakeSource::default();
+        for (shape, token) in [
+            (csp::SchemeShape::Custom, "claudette-doc://kit/blocks.js"),
+            (
+                csp::SchemeShape::WebView2,
+                "http://claudette-doc.localhost/kit/blocks.js",
+            ),
+        ] {
+            let p = ServePolicy { shape, ..policy() };
+            let r = serve(
+                Ok(()),
+                "GET",
+                &format!("claudette-doc://{ID}/v2"),
+                &source,
+                &p,
+                None,
+            );
+            let csp = header(&r, "Content-Security-Policy").unwrap();
+            let script = csp
+                .split("; ")
+                .find(|d| d.starts_with("script-src"))
+                .unwrap();
+            assert!(script.split(' ').any(|t| t == token), "{script}");
+        }
+    }
+
     /// A source with no documents.
     struct NoDocuments;
 
@@ -896,6 +1085,7 @@ mod tests {
             &format!("claudette-doc://{ID}/v1"),
             &NoDocuments,
             &policy(),
+            None,
         );
         assert_eq!(r.status, 404);
     }

@@ -7,6 +7,7 @@ mod app_info;
 mod boot_probation;
 mod claude_teammate_bridge;
 mod commands;
+mod doc_kit;
 mod doc_protocol;
 mod document_events;
 mod ipc;
