@@ -329,6 +329,14 @@ pub async fn dispatch(
                 .get("diff_layer")
                 .and_then(|v| v.as_str())
                 .map(String::from);
+            // Caller-supplied path and revision: confine to shared workspaces.
+            claudette::remote_access::confine::diff_request(
+                &open_db(state)?,
+                &worktree_path,
+                &file_path,
+                &merge_base,
+            )
+            .map_err(|e| e.to_string())?;
             handle_load_file_diff(
                 &worktree_path,
                 &file_path,
@@ -341,6 +349,13 @@ pub async fn dispatch(
             let worktree_path = param_str(&params, "worktree_path");
             let commit_hash = param_str(&params, "commit_hash");
             let file_path = param_str(&params, "file_path");
+            claudette::remote_access::confine::diff_request(
+                &open_db(state)?,
+                &worktree_path,
+                &file_path,
+                &commit_hash,
+            )
+            .map_err(|e| e.to_string())?;
             handle_load_commit_file_diff(&worktree_path, &commit_hash, &file_path).await
         }
         "spawn_pty" => {
@@ -379,6 +394,10 @@ pub async fn dispatch(
         }
         "set_app_setting" => {
             let key = param_str(&params, "key");
+            // Every caller here is remote: relay settings and role grants
+            // are never writable from another device, whatever its role.
+            claudette::remote_access::check_remote_setting_write(&key)
+                .map_err(|e| e.to_string())?;
             let value = param_str(&params, "value");
             handle_set_app_setting(state, &key, &value).await
         }
@@ -475,6 +494,23 @@ fn worktree_path_for_session(db: &Database, session_id: &str) -> Option<std::pat
         .into_iter()
         .find(|w| w.id == chat_session.workspace_id)?;
     ws.worktree_path.map(std::path::PathBuf::from)
+}
+
+/// Whether the running agent for a chat executes tools without asking:
+/// the level its CLI was spawned with (the first field of its
+/// [`spawn_signature`]) is `full`. `None` when no CLI is running.
+pub async fn session_bypasses_approval(state: &ServerState, chat_session_id: &str) -> Option<bool> {
+    let agents = state.agents.read().await;
+    let session = agents.get(chat_session_id)?;
+    session.persistent_session.as_ref()?;
+    signature_bypasses_approval(&session.spawn_signature)
+}
+
+/// Whether a [`spawn_signature`] was spawned at a level that bypasses
+/// approval. `None` for an empty signature (nothing spawned yet).
+fn signature_bypasses_approval(signature: &str) -> Option<bool> {
+    let level = signature.split('|').next()?;
+    (!level.is_empty()).then(|| claudette::permissions::is_bypass_tools(&tools_for_level(level)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -707,9 +743,10 @@ async fn handle_load_chat_history(
     chat_session_id: &str,
 ) -> Result<serde_json::Value, String> {
     let db = open_db(state)?;
-    let messages = db
+    let mut messages = db
         .list_chat_messages_for_session(chat_session_id)
         .map_err(|e| e.to_string())?;
+    claudette::attribution::attach_authors(&db, &mut messages);
     Ok(serde_json::to_value(messages).unwrap_or_default())
 }
 
@@ -773,6 +810,7 @@ async fn handle_send_chat_message(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
     db.insert_chat_message(&user_msg)
         .map_err(|e| e.to_string())?;
@@ -791,6 +829,8 @@ async fn handle_send_chat_message(
         mentioned_files.as_deref().unwrap_or(&[]),
     )
     .await;
+    // Name who sent it, when the user asked for that (#1127).
+    let prompt = claudette::attribution::with_agent_context(&db, &user_msg.id, prompt);
 
     // Build workspace env vars for the agent subprocess.
     let repo_path = repo.as_ref().map(|r| r.path.as_str()).unwrap_or("");
@@ -1417,6 +1457,7 @@ async fn handle_stop_agent(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
     db.insert_chat_message(&msg).map_err(|e| e.to_string())?;
     Ok(json!(null))
@@ -1692,6 +1733,7 @@ async fn dispatch_queued_message(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
     db.insert_chat_message(&user_msg)
         .map_err(|e| e.to_string())?;
@@ -1703,6 +1745,7 @@ async fn dispatch_queued_message(
         &queued.mentioned_files,
     )
     .await;
+    let prompt = claudette::attribution::with_agent_context(&db, &user_msg.id, prompt);
     let turn_handle = ps_arc.send_turn(&prompt, &[]).await?;
 
     {
@@ -2295,16 +2338,24 @@ mod tests {
         impl crate::RpcHost for Plain {
             async fn dispatch(
                 &self,
-                _method: &str,
-                _params: serde_json::Value,
+                _call: claudette::remote_access::AuthorizedCall,
             ) -> Result<serde_json::Value, String> {
                 Err("boom".into())
             }
             fn subscribe(&self) -> tokio::sync::broadcast::Receiver<serde_json::Value> {
                 tokio::sync::broadcast::channel(1).1
             }
+            async fn session_bypasses_approval(&self, _chat_session_id: &str) -> Option<bool> {
+                None
+            }
         }
-        let result = crate::RpcHost::dispatch_rpc(&Plain, "x", json!(null)).await;
+        let caller = claudette::remote_access::CallerContext::paired_session(
+            "s",
+            "test",
+            claudette::remote_access::Role::Owner,
+        );
+        let call = claudette::remote_access::authorize(&caller, "version", json!(null)).unwrap();
+        let result = crate::RpcHost::dispatch_rpc(&Plain, call).await;
         assert_eq!(
             rpc_envelope_with_data(json!(1), result),
             rpc_envelope(json!(1), Err("boom".into()))
@@ -2327,11 +2378,43 @@ mod tests {
         assert!(!body.contains("permission_level.unwrap_or("));
     }
 
+    /// Both transports answer a caller with the structured error, and
+    /// only after the role (and scope) check produced the call.
     #[test]
     fn the_transport_answers_with_the_structured_error() {
-        let ws = include_str!("ws.rs");
-        assert!(ws.contains("let result = host.dispatch_rpc(method, params).await;"));
-        assert!(ws.contains("handler::rpc_envelope_with_data(id, result)"));
+        for (name, src, check) in [
+            (
+                "ws.rs",
+                include_str!("ws.rs"),
+                "crate::host::authorize_call(&*host, &caller, method, params)",
+            ),
+            (
+                "relay.rs",
+                include_str!("relay.rs"),
+                "authorize_session_call(&*host, &caller, method, params, &owns)",
+            ),
+        ] {
+            // `dispatch_attributed` records the author around
+            // `dispatch_rpc` (#1127); pinned below.
+            let dispatched = src
+                .find("let result = crate::host::dispatch_attributed(&*host, call).await;")
+                .unwrap_or_else(|| panic!("{name} does not dispatch_rpc the checked call"));
+            let checked = src
+                .find(check)
+                .unwrap_or_else(|| panic!("{name} does not authorize"));
+            assert!(checked < dispatched, "{name} dispatches before authorizing");
+            assert!(
+                src.contains("handler::rpc_envelope_with_data(id, result)"),
+                "{name}"
+            );
+        }
+        let host = include_str!("host.rs");
+        let attributed = &host[host.find("pub async fn dispatch_attributed(").unwrap()..];
+        let attributed = &attributed[..attributed.find("\n}\n").unwrap()];
+        assert!(
+            attributed.contains("host.dispatch_rpc(call).await"),
+            "dispatch_attributed does not dispatch_rpc the checked call"
+        );
     }
 
     /// The turn bridge cannot run in a unit test; pin its one usage call:
@@ -2366,6 +2449,16 @@ mod tests {
             ctx.harness,
             claudette::agent_backend::AgentBackendRuntimeHarness::ClaudeCode
         );
+    }
+
+    #[test]
+    fn only_a_full_spawn_signature_bypasses_approval() {
+        let sig =
+            |level| spawn_signature(level, Some("opus"), None, None, None, None, None, None, &[]);
+        assert_eq!(signature_bypasses_approval(&sig("full")), Some(true));
+        assert_eq!(signature_bypasses_approval(&sig("standard")), Some(false));
+        assert_eq!(signature_bypasses_approval(&sig("readonly")), Some(false));
+        assert_eq!(signature_bypasses_approval(""), None);
     }
 
     #[test]

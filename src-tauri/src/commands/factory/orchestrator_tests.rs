@@ -731,6 +731,66 @@ async fn only_the_owners_own_send_or_stop_touches_the_hold() {
     assert!(!held());
 }
 
+/// A paired or relayed call is the owner's only when it was authorized as
+/// a whole-machine Owner's own request: a Collaborator's send does not
+/// release a held lead, an Approver's stop does not hold one, and neither
+/// does the relay's revoke cleanup (even of an Owner's session). An
+/// Owner's paired device holds and releases as the composer does.
+#[tokio::test]
+async fn only_an_owners_remote_call_touches_the_hold() {
+    use claudette::factory::lead_hold::wakes_held;
+    use claudette::remote_access::{CallerContext, Role};
+    let f = fx();
+    let held = || wakes_held(&f.db(), &f.factory.id).unwrap();
+    let paired = |role| CallerContext::paired_session("p", "phone", role);
+    let mut cleanup = CallerContext::relay_session(
+        "r",
+        "laptop",
+        Role::Owner,
+        std::sync::Arc::new(claudette::remote_access::scope::Scope::Machine),
+        "dev",
+        "acct",
+    );
+    cleanup.host_cleanup = true;
+
+    // Stops below Owner, and revoke cleanup, hold nothing.
+    for caller in [
+        paired(Role::Approver),
+        paired(Role::Operator),
+        cleanup.clone(),
+    ] {
+        as_remote_caller(&caller, on_user_stop_with(&f.host, &f.lead_session)).await;
+        assert!(!held(), "{caller:?} held the lead");
+    }
+    // An Owner's paired stop holds, as on main.
+    as_remote_caller(
+        &paired(Role::Owner),
+        on_user_stop_with(&f.host, &f.lead_session),
+    )
+    .await;
+    assert!(held());
+
+    let info = orch::session_info(&f.db(), &f.lead_session).unwrap();
+    let send = |db: Database| {
+        let info = info.clone();
+        async move { release_on_owner_send(&db, &info, false).unwrap() }
+    };
+    for caller in [paired(Role::Collaborator), paired(Role::Approver), cleanup] {
+        assert_eq!(
+            as_remote_caller(&caller, send(f.db())).await,
+            None,
+            "{caller:?} released the lead"
+        );
+        assert!(held());
+    }
+    // An Owner's paired send releases, as on main.
+    assert_eq!(
+        as_remote_caller(&paired(Role::Owner), send(f.db())).await,
+        Some(f.factory.id.clone())
+    );
+    assert!(!held());
+}
+
 /// The factory's own sends (spawn, wake) are never the owner's.
 #[tokio::test]
 async fn the_factorys_own_sends_are_not_the_owners() {

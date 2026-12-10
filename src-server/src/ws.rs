@@ -11,6 +11,7 @@ use claudette::claude_help::ClaudeFlagDef;
 use claudette::env_provider::EnvCache;
 use claudette::env_provider::types::EnvMap;
 use claudette::plugin_runtime::PluginRegistry;
+use claudette::remote_access::{self, CallerContext};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpStream;
 use tokio::sync::{RwLock, broadcast};
@@ -18,9 +19,9 @@ use tokio_rustls::server::TlsStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::auth::ServerConfig;
 use crate::handler;
 use crate::host::RpcHost;
+use crate::pairing::Pairing;
 
 /// Server-side application state — mirrors src-tauri's AppState but without Tauri dependencies.
 pub struct ServerState {
@@ -51,6 +52,8 @@ pub struct ServerState {
     /// authenticated connection subscribes, so activity started from one
     /// client (desktop, phone) is visible on all of them.
     pub events: broadcast::Sender<serde_json::Value>,
+    /// Who is in which workspace (#1127), published on [`Self::events`].
+    pub presence: Arc<claudette::presence::PresenceHub>,
 }
 
 /// Capacity of [`ServerState::events`]. Agent streams are bursty; a
@@ -121,11 +124,25 @@ pub struct PtyHandle {
     pub child: Mutex<Box<dyn portable_pty::Child + Send>>,
 }
 
+/// A presence hub that publishes on `events`.
+fn presence_hub(
+    events: &broadcast::Sender<serde_json::Value>,
+) -> Arc<claudette::presence::PresenceHub> {
+    let events = events.clone();
+    claudette::presence::PresenceHub::new(move |presence| {
+        let _ = events.send(serde_json::json!({
+            "event": claudette::presence::PRESENCE_EVENT,
+            "payload": presence,
+        }));
+    })
+}
+
 impl ServerState {
     /// Construct a `ServerState` without plugin discovery. Used by tests
     /// that don't exercise the env-provider path; production callers
     /// should use `new_with_plugins`.
     pub fn new(db_path: PathBuf, worktree_base_dir: PathBuf) -> Self {
+        let events = broadcast::channel(EVENT_CHANNEL_CAPACITY).0;
         Self {
             db_path,
             worktree_base_dir: RwLock::new(worktree_base_dir),
@@ -135,7 +152,8 @@ impl ServerState {
             plugins: None,
             env_cache: Arc::new(EnvCache::new()),
             claude_flag_defs: RwLock::new(None),
-            events: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
+            presence: presence_hub(&events),
+            events,
         }
     }
 
@@ -148,6 +166,7 @@ impl ServerState {
         worktree_base_dir: PathBuf,
         plugins: PluginRegistry,
     ) -> Self {
+        let events = broadcast::channel(EVENT_CHANNEL_CAPACITY).0;
         Self {
             db_path,
             worktree_base_dir: RwLock::new(worktree_base_dir),
@@ -157,7 +176,8 @@ impl ServerState {
             plugins: Some(RwLock::new(plugins)),
             env_cache: Arc::new(EnvCache::new()),
             claude_flag_defs: RwLock::new(None),
-            events: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
+            presence: presence_hub(&events),
+            events,
         }
     }
 
@@ -217,11 +237,16 @@ fn track_connection_ptys(
 #[derive(Clone)]
 pub struct ConnectionContext {
     pub host: Arc<dyn RpcHost>,
-    pub config: Arc<tokio::sync::Mutex<ServerConfig>>,
-    pub config_path: Arc<PathBuf>,
-    /// Session tokens revoked on this server. Every connection listens so
-    /// one revocation ends all connections authenticated with that token.
-    pub revocations: broadcast::Sender<String>,
+    /// Pairing state (`server.toml`). Every connection listens for
+    /// revocations there, so revoking a session (or changing its role)
+    /// ends all connections authenticated with that token. `None` on the
+    /// relay-mode listener, which pairs nobody and accepts no session
+    /// tokens.
+    pub pairing: Option<Arc<Pairing>>,
+    /// Direct upgrades of relayed sessions (`relay/PROTOCOL.md` §11.2).
+    /// `None`: a `relay_upgrade` is refused like any unknown credential,
+    /// as an older server does.
+    pub relay: Option<Arc<crate::relay_direct::RelayUpgrades>>,
     pub shutdown: tokio::sync::watch::Receiver<bool>,
 }
 
@@ -231,10 +256,10 @@ const AUTH_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
 const MAX_AUTH_ATTEMPTS: u32 = 3;
 
-type Reader = futures_util::stream::SplitStream<WebSocketStream<TlsStream<TcpStream>>>;
+pub(crate) type Reader = futures_util::stream::SplitStream<WebSocketStream<TlsStream<TcpStream>>>;
 
 /// Resolves once the server is told to stop (or its handle is dropped).
-async fn stopped(shutdown: &mut tokio::sync::watch::Receiver<bool>) {
+pub(crate) async fn stopped(shutdown: &mut tokio::sync::watch::Receiver<bool>) {
     // Map to `()` so the non-`Send` watch guard isn't held across awaits.
     let _ = shutdown.wait_for(|stop| *stop).await.map(|_| ());
 }
@@ -266,15 +291,41 @@ pub async fn handle_connection(
         }
         _ = stopped(&mut shutdown) => return,
     };
-    serve_authenticated(ctx, established, addr).await;
+    match established {
+        Authenticated::Paired(established) => serve_authenticated(ctx, established, addr).await,
+        Authenticated::Relay {
+            start,
+            read,
+            writer,
+        } => {
+            crate::relay_direct::serve_direct(ctx.host, start, read, writer, ctx.shutdown, addr)
+                .await
+        }
+    }
+}
+
+/// How a connection authenticated.
+enum Authenticated {
+    /// A paired device (session or pairing token).
+    Paired(Established),
+    /// A relayed session that moved here (§11.2).
+    Relay {
+        start: crate::relay_direct::DirectStart,
+        read: Reader,
+        writer: Arc<Writer>,
+    },
 }
 
 struct Established {
+    pairing: Arc<Pairing>,
     read: Reader,
     writer: Arc<Writer>,
     /// The session token this connection authenticated as (or was issued),
     /// so `revoke_session` knows what to forget.
     session_token: String,
+    /// Who the session is and what role it holds, read once at
+    /// authentication. Every request is checked against it.
+    caller: CallerContext,
 }
 
 /// Handshake and authenticate. `None` means the connection was dropped.
@@ -286,7 +337,7 @@ async fn establish(
     acceptor: tokio_rustls::TlsAcceptor,
     stream: TcpStream,
     addr: SocketAddr,
-) -> Option<Established> {
+) -> Option<Authenticated> {
     let tls_stream = match acceptor.accept(stream).await {
         Ok(tls) => tls,
         Err(e) => {
@@ -348,40 +399,68 @@ async fn establish(
 
         let params = request.get("params").cloned().unwrap_or_default();
 
-        // Try session token first, then pairing token.
-        if let Some(session_token) = params.get("session_token").and_then(|t| t.as_str()) {
-            let mut cfg = ctx.config.lock().await;
-            if cfg.validate_session(session_token) {
-                let _ = cfg.save(&ctx.config_path);
-                let server_name = cfg.server.name.clone();
-                drop(cfg);
-
-                let resp = serde_json::json!({
-                    "id": id,
-                    "result": {"server_name": server_name}
-                });
-                send_message(&writer, &resp).await;
-                return Some(Established {
-                    read,
-                    writer,
-                    session_token: session_token.to_string(),
-                });
+        // A relayed session moving here (§11.2). Additive: the token
+        // paths below are unchanged, and without a relay context this
+        // parameter is ignored like any unknown one.
+        if let (Some(relay), Some(upgrade)) = (&ctx.relay, params.get("relay_upgrade")) {
+            match relay.accept(&ctx.host, upgrade).await {
+                Ok(start) => {
+                    let resp = serde_json::json!({
+                        "id": id,
+                        "result": start.result(),
+                    });
+                    send_message(&writer, &resp).await;
+                    return Some(Authenticated::Relay {
+                        start,
+                        read,
+                        writer,
+                    });
+                }
+                Err(refusal) => {
+                    tracing::info!(target: "claudette::ws", peer = %addr, %refusal, "direct upgrade refused");
+                }
             }
-            drop(cfg);
         }
 
-        if let Some(pairing_token) = params.get("pairing_token").and_then(|t| t.as_str()) {
+        // Try session token first, then pairing token.
+        if let Some(pairing) = &ctx.pairing
+            && let Some(session_token) = params.get("session_token").and_then(|t| t.as_str())
+            && let Some((caller, server_name)) = pairing.authenticate_session(session_token).await
+        {
+            let resp = serde_json::json!({
+                "id": id,
+                "result": {"server_name": server_name}
+            });
+            send_message(&writer, &resp).await;
+            return Some(Authenticated::Paired(Established {
+                pairing: Arc::clone(pairing),
+                read,
+                writer,
+                session_token: session_token.to_string(),
+                caller,
+            }));
+        }
+
+        if let Some(pairing) = &ctx.pairing
+            && let Some(pairing_token) = params.get("pairing_token").and_then(|t| t.as_str())
+        {
             let client_name = params
                 .get("client_name")
                 .and_then(|n| n.as_str())
                 .unwrap_or("Unknown client");
 
-            let mut cfg = ctx.config.lock().await;
-            if let Some(session_token) = cfg.pair(pairing_token, client_name) {
-                let _ = cfg.save(&ctx.config_path);
-                let server_name = cfg.server.name.clone();
-                drop(cfg);
-
+            // Single use: of several connections presenting the same
+            // token, the first to get here pairs and the rest fail.
+            if let Some((session_token, caller, server_name)) =
+                pairing.pair(pairing_token, client_name).await
+            {
+                tracing::info!(
+                    target: "claudette::ws",
+                    peer = %addr,
+                    session = %caller.session_id,
+                    role = %caller.role,
+                    "paired a new device"
+                );
                 let resp = serde_json::json!({
                     "id": id,
                     "result": {
@@ -390,13 +469,14 @@ async fn establish(
                     }
                 });
                 send_message(&writer, &resp).await;
-                return Some(Established {
+                return Some(Authenticated::Paired(Established {
+                    pairing: Arc::clone(pairing),
                     read,
                     writer,
                     session_token,
-                });
+                    caller,
+                }));
             }
-            drop(cfg);
         }
 
         auth_attempts += 1;
@@ -425,35 +505,39 @@ async fn establish(
 /// The command loop for an authenticated connection.
 async fn serve_authenticated(ctx: ConnectionContext, established: Established, addr: SocketAddr) {
     let ConnectionContext {
-        host,
-        config,
-        config_path,
-        revocations,
-        mut shutdown,
+        host, mut shutdown, ..
     } = ctx;
     let Established {
+        pairing,
         mut read,
         writer,
         session_token,
+        caller,
     } = established;
+    let caller = Arc::new(caller);
 
     tracing::info!(target: "claudette::ws", peer = %addr, "authenticated connection");
 
     // Phase 2: Command loop. Subscribe before reading the first request so
     // no event emitted by that request can slip past this connection.
     let mut events = host.subscribe();
-    let mut revoked = revocations.subscribe();
+    let mut revoked = pairing.subscribe_revocations();
     let mut revocations_open = true;
-    // A revocation that landed between authenticating and subscribing
-    // would otherwise be missed.
-    if !config.lock().await.has_session(&session_token) {
+    // A revocation (or role change) that landed between authenticating
+    // and subscribing would otherwise be missed.
+    if !pairing.still_valid(&session_token, caller.role).await {
+        close_socket(&writer).await;
         return;
     }
     // Terminals opened by this connection, closed when it ends.
     let opened_ptys: std::sync::Arc<Mutex<std::collections::HashSet<u64>>> =
         std::sync::Arc::new(Mutex::new(std::collections::HashSet::new()));
     loop {
+        // Biased: stopping and revocations (including role changes) win
+        // over a request or event that is ready at the same time, so
+        // nothing runs with a role that was already changed.
         let msg_result = tokio::select! {
+            biased;
             _ = stopped(&mut shutdown) => {
                 close_socket(&writer).await;
                 break;
@@ -463,7 +547,7 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
                     Ok(token) => token != session_token,
                     // Missed some: ask the config directly.
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        config.lock().await.has_session(&session_token)
+                        pairing.still_valid(&session_token, caller.role).await
                     }
                     Err(broadcast::error::RecvError::Closed) => {
                         revocations_open = false;
@@ -473,7 +557,11 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
                 if still_valid {
                     continue;
                 }
-                tracing::info!(target: "claudette::ws", peer = %addr, "session revoked; closing connection");
+                tracing::info!(
+                    target: "claudette::ws",
+                    peer = %addr,
+                    "session revoked or its role changed; closing connection"
+                );
                 close_socket(&writer).await;
                 break;
             }
@@ -483,7 +571,12 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
             },
             event = events.recv() => {
                 match event {
-                    Ok(envelope) => send_message(&writer, &envelope).await,
+                    // Each role sees only the events it may (terminal
+                    // output needs Operator).
+                    Ok(envelope) if remote_access::events::may_receive(caller.role, &envelope) => {
+                        send_message(&writer, &envelope).await
+                    }
+                    Ok(_) => {}
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
                         tracing::warn!(
                             target: "claudette::ws",
@@ -543,26 +636,30 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
                 .get("id")
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
-            let revoked = {
-                let mut cfg = config.lock().await;
-                let revoked = cfg.revoke_session(&session_token);
-                let _ = cfg.save(&config_path);
-                revoked
-            };
-            // End every other connection still using this token.
-            let _ = revocations.send(session_token.clone());
-            send_message(
-                &writer,
-                &handler::rpc_envelope(id, Ok(serde_json::json!({ "revoked": revoked }))),
-            )
-            .await;
-            tracing::info!(target: "claudette::ws", peer = %addr, "client revoked its session");
-            break;
+            // Only ever this connection's own session, whatever the params
+            // say; revoking also ends every other connection using it.
+            match pairing.revoke_own_session(&session_token).await {
+                Ok(revoked) => {
+                    send_message(
+                        &writer,
+                        &handler::rpc_envelope(id, Ok(serde_json::json!({ "revoked": revoked }))),
+                    )
+                    .await;
+                    tracing::info!(target: "claudette::ws", peer = %addr, "client revoked its session");
+                    break;
+                }
+                // Not saved, so not revoked: say so and stay connected.
+                Err(e) => {
+                    send_message(&writer, &handler::rpc_envelope(id, Err(e.to_string()))).await;
+                    continue;
+                }
+            }
         }
 
         let host = std::sync::Arc::clone(&host);
         let writer = std::sync::Arc::clone(&writer);
         let opened_ptys = std::sync::Arc::clone(&opened_ptys);
+        let caller = Arc::clone(&caller);
         tokio::spawn(async move {
             let id = request
                 .get("id")
@@ -573,7 +670,23 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
             let closing_pty = (method == "close_pty")
                 .then(|| params.get("pty_id").and_then(|v| v.as_u64()))
                 .flatten();
-            let result = host.dispatch_rpc(method, params).await;
+            let call = match crate::host::authorize_call(&*host, &caller, method, params).await {
+                Ok(call) => call,
+                Err(denied) => {
+                    tracing::info!(
+                        target: "claudette::ws",
+                        peer = %addr,
+                        session = %caller.session_id,
+                        method,
+                        role = %caller.role,
+                        "remote call refused"
+                    );
+                    let envelope = serde_json::json!({"id": id, "error": denied.rpc_error()});
+                    send_message(&writer, &envelope).await;
+                    return;
+                }
+            };
+            let result = crate::host::dispatch_attributed(&*host, call).await;
             track_connection_ptys(&opened_ptys, method, closing_pty, result.as_ref().ok());
             send_message(&writer, &handler::rpc_envelope_with_data(id, result)).await;
         });
@@ -585,11 +698,18 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
         .lock()
         .map(|mut set| set.drain().collect())
         .unwrap_or_default();
+    // Only a caller allowed `spawn_pty` can have opened any, and it may
+    // close them too.
     for pty_id in leftover {
-        let _ = host
-            .dispatch("close_pty", serde_json::json!({ "pty_id": pty_id }))
-            .await;
+        if let Ok(call) = remote_access::authorize(
+            &caller,
+            "close_pty",
+            serde_json::json!({ "pty_id": pty_id }),
+        ) {
+            let _ = host.dispatch(call).await;
+        }
     }
 
+    host.caller_left(&caller);
     tracing::info!(target: "claudette::ws", peer = %addr, "disconnected");
 }

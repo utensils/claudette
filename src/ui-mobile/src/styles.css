@@ -520,3 +520,19 @@ button:disabled {
 .plan-actions button {
   flex: 1;
 }
+
+/* ---------- Relay (#1122) ---------- */
+
+.fingerprint {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  word-break: break-word;
+}
+
+.relay-link {
+  color: var(--accent);
+  font-size: 14px;
+  word-break: break-all;
+}

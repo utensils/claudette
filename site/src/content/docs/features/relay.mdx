@@ -1,0 +1,154 @@
+---
+title: Relay
+description: Reach your own machines from anywhere through an optional relay you run yourself. Experimental.
+---
+
+:::caution[Experimental]
+The relay is new and there is no hosted relay: you run your own (see [Self-host a relay](#self-host-a-relay)). Teams are not available yet. People from other accounts can't connect over a relay yet, and the controls for sharing a machine with them are still to come (see [Sharing a machine with other people](#sharing-a-machine-with-other-people)).
+:::
+
+The relay is an optional service that lets you open your own Claudette machines from anywhere, not just on the same network. Each machine signs in to the relay, the relay tells your devices which of them are online, and sessions run through it end-to-end encrypted between your devices. The relay forwards bytes it cannot read.
+
+Without a relay, Claudette works exactly as before: [remote workspaces](/claudette/features/remote-workspaces/) over direct WSS, nearby discovery and QR pairing are unchanged, and nothing relay-related runs at launch.
+
+## Turn it on
+
+Open **Settings > Relay** (under System):
+
+1. Turn on **Use a relay**.
+2. Enter the **Relay URL**, for example `https://relay.example.com`, and choose **Save**. `http://` is accepted only for `localhost`.
+
+The **Status** card shows the relay's version and which features it offers. Sign-in methods the relay does not offer are hidden.
+
+The first time you open the Relay settings with the relay on, Claudette creates this device's key in the OS keychain (your system may ask for permission). At later launches the keychain is used only if this device is already in an account.
+
+## Sign in
+
+The first device you sign in creates your account and becomes its first device.
+
+- **Invite code**: enter the code you got from the person who runs the relay, and your name.
+- **Sign in with SSO** (the button carries your provider's name): opens your browser. The browser shows a code; check that it matches the one in Claudette, then approve in the browser. Claudette continues on its own.
+
+If you sign in with SSO to an account that already has devices, one of them has to approve this one, as below.
+
+## Add a device
+
+Every further device joins through one you already use.
+
+1. On a device that is already signed in, open **Settings > Relay > Add a device** and choose **Show a code**. It shows a one-time code and a QR code, valid for 10 minutes; both are hidden when it expires. For a headless `claudette-server`, use **Code for a headless server** (60 minutes). The QR code's link carries the code's secret, so Claudette doesn't offer to copy it.
+2. On the new device, turn the relay on, enter the same relay URL, and under **Add to an existing account** type the code. The mobile app scans the QR code instead.
+3. The new device shows its **fingerprint**: six groups of five digits. The first device shows a request under **Devices asking to join** with the fingerprint it received. Compare them digit by digit, then choose **Fingerprints match, approve**. Approving or denying uses up the code. If the relay changes a request after it is shown, Claudette withdraws it instead of approving something you didn't compare; ask the new device to try again.
+4. When you typed a code, the new device then shows your **account fingerprint**. Compare it with the one shown beside the request on the first device and choose **They match**. Choosing **They don't match** stops the enrolment and trusts nothing.
+
+The fingerprint checks are what stop a relay from swapping in a key of its own: the code only routes the request.
+
+## My machines
+
+Once this device is in an account, the sidebar shows **My machines**: your other devices, online ones first. Choose the arrow next to a machine to connect through the relay; its repositories and workspaces then appear under it, as for a [paired server](/claudette/features/remote-workspaces/). A machine that is offline, or not accepting connections, can't be opened.
+
+A machine you connect to must be running Claudette with the relay on and be in the same account. It accepts your devices as Owner.
+
+## Direct connections
+
+A session through the relay starts on the relay's encrypted pipe. If the machine you connect to is reachable on your network, the session then moves to a direct, encrypted connection to that machine, and stops using the relay for its traffic. Your terminals, running requests and the order of events carry over; nothing reconnects. If no direct path works, for example because the machines are on different networks or a firewall is in the way, the session stays on the relay and works the same, only slower.
+
+How it stays safe:
+
+- The machine's local addresses, its certificate fingerprint and a one-time upgrade token are sent inside the end-to-end encrypted session. The relay never sees them and cannot redirect the connection.
+- Your device checks the machine's certificate against that fingerprint before it sends anything, and signs the upgrade with its device key. The token works once, for that session and that device only, and expires after two minutes.
+- The same role and the same access checks apply on the direct connection. Revoking a device or changing its role takes effect on it at once.
+
+Direct connections need the relay to allow them: whoever runs the relay sets `RELAY_FEATURE_DIRECT_WSS=true` (see the relay's [README](https://github.com/utensils/claudette/blob/main/relay/README.md#environment)). A relay without it keeps every session on its pipe.
+
+The machine starts listening for direct connections only when a session through the relay asks for one, never when Claudette launches. It listens only on the local addresses it offered, each on a free port, does not advertise itself on the network, and accepts nothing but these upgrades; pairing and "Share this machine" are unaffected. It stops listening again once no session is upgrading or connected directly. Your device never tries loopback or link-local IP addresses, or `localhost`, even if the machine sends them. On macOS, the first direct connection may ask for Local Network access on either side.
+
+Sessions opened from the mobile app stay on the relay for now.
+
+Direct connections are on by default. To keep every session on the relay, turn off **Settings > Relay > Direct connections**. The change takes effect at once. If this machine is serving through the relay, it reconnects to the relay to open or close its direct listener, which ends any sessions open to it.
+
+### Connection counters
+
+**Settings > Relay > Connections** shows which path your relayed sessions ran on and how well direct connections work for you:
+
+- **Per path**: through the relay, direct, and iroh (listed for later; it is not available yet and always reads **Not used**). For each, the number of sessions that used it, the time spent on it, and the bytes received and sent. On the relay these are the encrypted bytes on this machine's pipe; on a direct connection, the messages on the socket.
+- **Sessions**: how many this machine served for your other devices and other people, and how many it opened to other machines.
+- **Direct upgrades**: offers made or received (a connecting device counts every offer it receives, including ones it skips because it probed recently), upgrades tried, how many succeeded and failed, and how many sessions fell back to the relay after running direct. A machine serving sessions counts only the upgrades that reached it; the device that connects also counts the ones that found no path.
+
+The same totals are available from the command line with [`claudette relay stats`](/claudette/features/cli-client/#relay) (`--json` for scripting).
+
+The counters stay on this computer. Nothing is sent to the relay or anywhere else, and a paired or relayed device cannot read them. Each session is stored under a random id made for the counters (not the session's own id, so a row can't be matched to who connected), which side this machine was on, and counts and durations per path: no addresses, device names, accounts or error messages. The totals update when a session changes path or ends, and at least once a minute while it runs. A session is counted only once it actually connects, so sessions opened and abandoned before connecting don't push older ones out. Sessions not updated for 90 days are deleted, and at most the latest 5,000 sessions are kept.
+
+## Your devices, removing one, and signing out
+
+**Settings > Relay > Your devices** lists every device in the account with presence and fingerprint. **Remove** revokes a device: it loses access at once, and its open sessions end.
+
+**Sign out** removes this device from the account and replaces this device's relay key. Adding it back needs another device's approval.
+
+**Remove relay from this device** works offline and needs no relay. It's shown whenever this device holds account data from a relay, even with the relay turned off. It asks first, then:
+- stops the relay here;
+- deletes this device's relay key, its tokens and its copy of the account's device list, for every relay this device used (they share the key);
+- turns the relay off and clears the relay URL and Direct connections.
+
+It leaves the [connection counters](#connection-counters): they hold no relay account data, and they age out after 90 days.
+
+The device stays listed in your account until you remove it from another device. Adding it back makes a new key. Use it when the relay no longer accepts this device, for example after another device removed it. If **Sign out** fails because the relay refuses this device, Claudette offers this instead, with the same confirmation.
+
+## When something doesn't check out
+
+Claudette keeps a verified copy of your account's device list and checks every list the relay serves against it.
+
+- **The relay served an older device list than this device has already seen** (`device_log_rollback`): nothing is trusted and the connection is refused. This can mean the relay is misbehaving. It shows as a warning in Settings and as the reason when a connection is refused.
+- **Your device list couldn't be fetched** (`device_log_unavailable`): the other machine reported a newer list that couldn't be fetched to check it. Only that connection is refused; try again.
+- **This device was removed from your account**: another device revoked this one. Claudette forgets the account only when the account's verified device list shows the removal; the relay's word alone is not enough. The relay usually stops serving a removed device at once, so this device often can't fetch that list. It then stays offline with this reason and keeps its account data until you choose **Remove relay from this device**. Add it again to come back.
+- **Offline, with a reason**: when the relay refuses this device for good, the **Connection** row says why instead of a bare "Offline": the device was removed, it needs to sign in again, or the relay needs a newer Claudette. Other refusals, such as a rejected socket signature, are retried and show as **Reconnecting**.
+
+## Sharing a machine with other people
+
+A machine can let people from other relay accounts in. The rules below are in place on the host now, but two things are still missing:
+
+- **Other accounts can't connect over a relay yet.** The relay-side support for reaching another account's devices arrives in a later release. Until then, these rules only govern connections that tests make over an in-process relay.
+- **There are no controls yet.** Granting access, seeing who is connected and answering join requests arrive with the People panel.
+
+What the host enforces:
+
+- **Nobody else gets in by default.** A device from another account is refused unless you granted that person access. Your own devices keep full access (Owner) to everything.
+- **A grant is a role over a scope.** The scope is one or more workspaces, one or more repositories (every workspace in them, including ones created later), or the whole machine. The whole machine is its own choice, never what an empty selection means.
+- **A grant to chosen workspaces or repositories is Viewer only, for now.** Claudette can't yet keep an agent or a terminal inside a workspace. A Collaborator's agent can read and write files anywhere on the disk, an Approver can approve a shell command, and an Operator opens a terminal. Until agents are confined, Collaborator, Approver and Operator need a grant of the whole machine, and Claudette refuses them for anything narrower. A grant saved above Viewer before this rule is applied as Viewer.
+- **Know what a whole-machine role hands over.** A Collaborator's agent can read and write anything your user account can. An Approver can approve the agent running shell commands, which is as good as a shell. An Operator's terminal is your account: it can read your files, your credentials and Claudette's own database. Give these roles only to people you would let use your account.
+- **A grant is tied to the fingerprint you compared.** Granting shows the person's account fingerprint (six groups of five digits). Compare it with them out of band; if what you confirm doesn't match the account this machine knows, nothing is granted. If the person's account later shows up with a different identity, the grant no longer applies.
+- **People see only what you granted.** Workspaces and repositories outside the grant don't appear in their sidebar, and they can't open their chats, diffs, files, events or terminals. Inside a granted workspace, diffs compare against the workspace's own base; a person can't name another branch or a commit that isn't on the workspace's branch. Workspace and repository details leave out your folder paths for repositories, setup and archive scripts, custom instructions and the values given for a repository's inputs. Settings, routines, plugins, plan files, factories and adding folders to an agent need access to the whole machine.
+- **Changes apply at once.** Changing a role or scope applies to their open sessions from the next request on, and closes terminals they opened in workspaces they no longer have.
+- **Removing someone stops their work.** Removing a person ends their sessions immediately, with no grace period. It also stops the agents in chats they prompted or steered, and drops prompts they queued. Narrowing a whole-machine grant to chosen workspaces does the same. Stopping is per chat, so if you are running a turn yourself in a chat they prompted, that turn stops too. Disconnecting on their side leaves their agents running, and removing one of your own devices never stops agents. Factory runs a whole-machine Owner started or resumed (a factory's workers, reviewers and lead) keep going after removal; stop or pause the factory yourself.
+- **Ask me before anyone joins.** With it on, every connection from a person you granted access waits for you to approve it. The notification leads with their account fingerprint, then the role and device; the name shown is supplied by the relay and is not verified. Unanswered requests are refused after 25 seconds. A headless `claudette-server` has nobody to ask, so it refuses them all while this is on.
+- **Invites carry a proposed role and scope.** Someone accepting an invite gets nothing until you confirm them on this machine. An invite to chosen workspaces proposes Viewer at most.
+- **Connected people** lists every live session through the relay, on the relay or direct, with the person's account fingerprint, role and scope. You can end one without removing the person's access.
+
+Grants and the join setting are stored on this machine only. Paired and relayed devices can never change them, whatever their role.
+
+## Who sent what, and who is here
+
+When other devices or people work in your chats, Claudette keeps track of who did what. This works the same for relayed sessions and for devices paired with **Share this machine**.
+
+- **Every prompt shows its author.** A prompt from someone else is labelled with their name instead of **You**. For a person from another relay account, that is the name the relay gave them, marked **unverified**, followed by the first three groups of their account fingerprint; hover it (or use a screen reader) for the whole fingerprint and the device it came from. The fingerprint is what identifies them, not the name. Your own devices and paired devices are labelled with their device name and the word **device**, so a device named "You" can't pass for you. On a machine you opened from elsewhere, prompts from the person at that machine are labelled **Host**, and prompts you sent from this window stay **You**. If that machine runs an older Claudette that doesn't record authors, every prompt there reads **You**, as before. An author a newer Claudette recorded that this version doesn't know is shown as **Another device**.
+- **Answers and approvals are recorded too.** Who answered an agent's question and who approved a tool or a plan is stored on the machine that holds the chat. The chat doesn't show these yet.
+- **Older chats read as yours.** Everything sent before this release, and everything you send yourself, has no author record and is shown as **You**.
+- **Who is here.** Under the chat tabs, **Here now** lists everyone else in the workspace, and whether they are viewing it, typing, or in a terminal. It updates within a few seconds and clears about 30 seconds after someone leaves or loses their connection. Your own window only reports where you are when someone else could see it: on a machine you opened from elsewhere, or while this machine is shared or on a relay. People see presence only for workspaces they were granted, and only someone who can send prompts is ever shown typing.
+- **Tell the agent who sent each message.** Off by default. In **Settings → Relay → Shared chats**, turn it on to start each prompt from someone else with a line naming them, so the agent knows who is asking. The line calls a relay-supplied name unverified, and a line in the prompt itself that imitates it is marked as quoted by the sender. Only the agent sees it; the chat shows the prompt as it was sent. Only this computer can change the setting.
+
+Not yet: the mobile app doesn't show authors or presence, and there is no shared list of queued prompts with their authors. Queued prompts are still held by the window that queued them.
+
+## Waking your phone
+
+When the relay offers push and your phone has turned wake-ups on, this machine asks the relay to wake your phone whenever one of its agents asks a question, wants a plan approved or needs a tool approved. There is nothing to set up on the desktop: it happens while the relay is on and this machine is in your account, and never with the relay off.
+
+- The wake carries no content: no workspace, chat, question, machine or name, and the request this machine sends the relay is empty. The phone learns what is waiting by connecting.
+- Only devices in your own relay account are woken, never a teammate's or a person you granted access to, so a wake never reveals a workspace to anyone outside your account.
+- A phone is woken at most once a minute, and only while it is not already connected.
+
+See [Wake-ups when an agent needs you](/claudette/features/mobile-app/#wake-ups-when-an-agent-needs-you) for the phone's side, which is not built yet. Real delivery through Apple's and Google's push services is untested.
+
+## Self-host a relay
+
+The relay is a small Phoenix service backed by Postgres, shipped as one Docker image. Build it, configure it and create invite codes as described in [`relay/README.md`](https://github.com/utensils/claudette/blob/main/relay/README.md) in the Claudette repository. Run it behind a TLS-terminating reverse proxy, run one node, and switch on the features you want (`RELAY_FEATURE_PIPE` for relayed sessions, `RELAY_FEATURE_INVITE_CODES` or `RELAY_FEATURE_OIDC` for sign-in, `RELAY_FEATURE_PUSH` with your own APNs or FCM credentials for phone wake-ups).
+
+The wire protocol is documented in [`relay/PROTOCOL.md`](https://github.com/utensils/claudette/blob/main/relay/PROTOCOL.md).

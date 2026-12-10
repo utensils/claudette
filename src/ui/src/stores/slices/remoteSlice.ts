@@ -8,6 +8,7 @@ import type { Repository } from "../../types/repository";
 import type { Workspace } from "../../types/workspace";
 import type { McpStatusSnapshot } from "../../types/mcp";
 import type { DetectedApp } from "../../types/apps";
+import type { PairedDevice } from "../../services/tauri/localServer";
 import type { AppState } from "../useAppStore";
 
 export interface RemoteSlice {
@@ -41,6 +42,12 @@ export interface RemoteSlice {
   localServerConnectionString: string | null;
   setLocalServerRunning: (running: boolean) => void;
   setLocalServerConnectionString: (cs: string | null) => void;
+  /** Role the next device to pair gets (null while sharing is off). */
+  localServerPairingRole: string | null;
+  setLocalServerPairingRole: (role: string | null) => void;
+  /** Devices paired with this machine, refreshed on every pairing change. */
+  localServerDevices: PairedDevice[];
+  setLocalServerDevices: (devices: PairedDevice[]) => void;
 
   // MCP Status (per-repository)
   mcpStatus: Record<string, McpStatusSnapshot>;
@@ -181,6 +188,10 @@ export const createRemoteSlice: StateCreator<
   setLocalServerRunning: (running) => set({ localServerRunning: running }),
   setLocalServerConnectionString: (cs) =>
     set({ localServerConnectionString: cs }),
+  localServerPairingRole: null,
+  setLocalServerPairingRole: (role) => set({ localServerPairingRole: role }),
+  localServerDevices: [],
+  setLocalServerDevices: (devices) => set({ localServerDevices: devices }),
 
   // MCP Status
   mcpStatus: {},

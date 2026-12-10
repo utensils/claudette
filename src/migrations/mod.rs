@@ -374,4 +374,29 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261208162653_documents.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261209101027_relay_pins",
+        sql: include_str!("20261209101027_relay_pins.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261209184654_relay_person_grants",
+        sql: include_str!("20261209184654_relay_person_grants.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261209204519_chat_attributions",
+        sql: include_str!("20261209204519_chat_attributions.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210004041_relay_contact_trust",
+        sql: include_str!("20261210004041_relay_contact_trust.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210023114_relay_path_stats",
+        sql: include_str!("20261210023114_relay_path_stats.sql"),
+        legacy_version: None,
+    },
 ];

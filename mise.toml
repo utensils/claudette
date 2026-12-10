@@ -25,6 +25,9 @@ bun = "latest"
 # field exists in the Tauri 2 schema, and stricter validators (e.g.
 # nixpkgs' cargo-tauri 2.9.6) reject it as an unknown property.
 "npm:@tauri-apps/cli" = "2"
+# Lints .github/workflows/*.yml. Erlang and Elixir for the relay live in
+# relay/mise.toml so app targets never install them.
+actionlint = "1.7"
 
 [env]
 # macOS only. `xcrun --show-sdk-path` resolves whichever SDK is active —

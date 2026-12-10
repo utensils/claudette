@@ -193,5 +193,11 @@
   "context_rename_factory_lead_disabled": "Le renommage n'est pas disponible pour le responsable d'une usine",
   "factory_unread_pill_one": "{{count}} terminé",
   "factory_unread_pill_other": "{{count}} terminés",
-  "factory_unread_pill_aria": "Ouvrir le premier espace de travail de {{name}} avec un tour terminé non consulté"
+  "factory_unread_pill_aria": "Ouvrir le premier espace de travail de {{name}} avec un tour terminé non consulté",
+  "my_machines_section": "Mes machines",
+  "my_machines_connect": "Se connecter à {{name}} via le relais",
+  "my_machines_offline": "Hors ligne",
+  "my_machines_not_connectable": "N'accepte pas de connexions",
+  "my_machines_session_ended": "Session avec {{name}} terminée : {{reason}}",
+  "my_machines_connect_failed": "Impossible de se connecter à {{name}} : {{reason}}"
 }

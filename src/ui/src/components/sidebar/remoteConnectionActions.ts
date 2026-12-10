@@ -30,7 +30,9 @@ export function wasDisconnectedByUser(id: string): boolean {
   return userDisconnected.has(id);
 }
 
-function adoptConnection(id: string, data: RemoteInitialData | null): void {
+/** Mark a live connection active and merge its data (also used for
+ *  relayed sessions, see `relayConnectionActions.ts`). */
+export function adoptConnection(id: string, data: RemoteInitialData | null): void {
   const state = useAppStore.getState();
   state.addActiveRemoteId(id);
   if (data) state.mergeRemoteData(id, data);

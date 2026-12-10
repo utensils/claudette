@@ -11,6 +11,7 @@ mod doc_protocol;
 mod document_events;
 mod ipc;
 mod ipc_documents;
+mod ipc_local_cli;
 mod mdns;
 mod missing_cli;
 #[cfg(target_os = "macos")]
@@ -18,8 +19,13 @@ mod notification_macos;
 mod ops_hooks;
 #[cfg(feature = "voice")]
 mod platform_speech;
+mod presence;
 mod pty;
 mod pty_tracker;
+#[cfg(feature = "server")]
+mod relay_host;
+mod relay_people;
+mod relay_ui;
 mod remote;
 #[cfg(feature = "server")]
 mod remote_host;
@@ -667,8 +673,15 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(app_state)
         .manage(remote_manager)
+        .manage(relay_ui::RelayUiState::default())
+        .manage(relay_people::RelayPeopleState::default())
+        .manage(presence::PresenceState::default())
         .manage(mcp_supervisor)
         .manage(claudette::process_watch::ChildProcessWatch::default());
+    #[cfg(feature = "server")]
+    {
+        builder = builder.manage(relay_host::RelayHostState::default());
+    }
 
     // Custom app menu (macOS only): replace the default Quit item (which
     // calls NSApp.terminate() immediately) with one we can intercept to
@@ -782,6 +795,9 @@ fn main() {
             if let Err(e) = mdns::start_mdns_browser(app.handle()) {
                 tracing::warn!(target: "claudette::mdns", error = %e, "failed to start browser");
             }
+            // Relayed sessions: only when the relay is enabled and this
+            // device is enrolled (#1119, D52).
+            relay_ui::spawn_if_enabled(app.handle().clone());
 
             // Discover `claude --help` flags BEFORE the first turn can fire,
             // so user-toggled flags from Settings are honoured even on a
@@ -1460,6 +1476,51 @@ fn main() {
             commands::remote::send_remote_command,
             commands::remote::list_active_remote_connections,
             commands::remote::set_remote_auto_connect,
+            // Relay
+            commands::relay::relay_get_status,
+            commands::relay::relay_start,
+            commands::relay::relay_set_enabled,
+            commands::relay::relay_set_url,
+            commands::relay::relay_set_direct_connections,
+            commands::relay::relay_clear_error,
+            commands::relay::relay_sign_in_invite,
+            commands::relay::relay_start_oidc,
+            commands::relay::relay_redeem,
+            commands::relay::relay_confirm_account,
+            commands::relay::relay_cancel_flow,
+            commands::relay::relay_create_ticket,
+            commands::relay::relay_revoke_ticket,
+            commands::relay::relay_approve_request,
+            commands::relay::relay_deny_request,
+            commands::relay::relay_revoke_device,
+            commands::relay::relay_sign_out,
+            commands::relay::relay_remove_here,
+            commands::relay::relay_connect_device,
+            commands::relay_stats::relay_path_stats,
+            commands::relay_people::relay_list_people,
+            commands::relay_people::relay_person_fingerprint,
+            commands::relay_people::relay_grant_person,
+            commands::relay_people::relay_set_person_role,
+            commands::relay_people::relay_remove_person,
+            commands::relay_people::relay_end_session,
+            commands::relay_people::relay_set_ask_before_join,
+            commands::relay_people::relay_answer_join_request,
+            commands::relay_people::relay_propose_invite_grant,
+            commands::relay_people::relay_confirm_invite_grant,
+            commands::presence::presence_report_local,
+            commands::presence::presence_leave_local,
+            commands::relay_teams::relay_team_create,
+            commands::relay_teams::relay_team_rename,
+            commands::relay_teams::relay_team_leave,
+            commands::relay_teams::relay_team_remove_member,
+            commands::relay_teams::relay_team_share_device,
+            commands::relay_teams::relay_team_invite_link,
+            commands::relay_teams::relay_team_invite_account,
+            commands::relay_teams::relay_team_redeem_link,
+            commands::relay_teams::relay_team_accept_invite,
+            commands::relay_teams::relay_team_decline_invite,
+            commands::relay_teams::relay_contact_reverify,
+            commands::relay_teams::relay_contact_compare_fingerprint,
             // Usage
             commands::usage::get_claude_code_usage,
             commands::usage::get_session_usage,
@@ -1532,6 +1593,10 @@ fn main() {
             commands::remote::stop_local_server,
             commands::remote::reset_local_server_pairing,
             commands::remote::get_local_server_status,
+            commands::share::list_local_server_devices,
+            commands::share::set_local_server_device_role,
+            commands::share::revoke_local_server_device,
+            commands::share::set_local_server_pairing_role,
             doc_protocol::documents_availability,
             commands::documents::documents_search,
             commands::documents::documents_count,
@@ -1683,6 +1748,11 @@ fn shutdown_runtime_handler(_app: &tauri::AppHandle, _event: tauri::RunEvent) {
         tauri::RunEvent::Exit => {
             let app_state = _app.state::<state::AppState>();
             state::APP_SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+
+            // Tell relayed guests the session ended before their
+            // terminals are killed below.
+            #[cfg(feature = "server")]
+            relay_host::stop_on_exit(_app);
 
             // Kill all spawned children (PTY shells + Claude CLI agent
             // subprocesses) before our process dies, otherwise they

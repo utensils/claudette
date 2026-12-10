@@ -79,6 +79,10 @@ vi.mock("./SessionTabs", () => ({
   SessionTabs: () => <div data-testid="session-tabs" />,
 }));
 
+vi.mock("./WorkspacePresence", () => ({
+  WorkspacePresence: () => null,
+}));
+
 vi.mock("./WorkspaceEmptyTabs", () => ({
   WorkspaceEmptyTabs: () => <div data-testid="workspace-empty-tabs" />,
 }));

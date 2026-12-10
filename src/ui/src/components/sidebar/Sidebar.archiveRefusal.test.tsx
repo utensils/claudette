@@ -20,6 +20,7 @@ vi.mock("../layout/UpdateBanner", () => ({ UpdateBanner: () => null }));
 vi.mock("./HelpMenu", () => ({ HelpMenu: () => null }));
 vi.mock("./SchedulerButton", () => ({ SchedulerButton: () => null }));
 vi.mock("./RemoteSections", () => ({ RemoteSections: () => null }));
+vi.mock("./MyMachines", () => ({ MyMachines: () => null }));
 vi.mock("../shared/RepoIcon", () => ({ RepoIcon: () => null }));
 vi.mock("../../services/tauri", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../services/tauri")>();

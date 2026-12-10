@@ -1,0 +1,1871 @@
+# Claudette relay protocol, version 1
+
+Status: **v1, amended to match phases 0 to 2 as built** (issue #1115, tracking #1111). [Section 20](#20-changelog) lists every amendment since the first draft. This is the contract that the Phoenix relay in `relay/`, the Rust clients (desktop app, `claudette-server`, CLI) and the mobile app are built against. When code and this document disagree, the document wins until it is amended by a reviewed PR.
+
+Sections marked **(phase 2)** or **(phase 4)** describe later work. They are specified here so that v1 leaves room for them. The relay side of phase 2 (section 12) is built; its clients are not yet. Implementations of phase 1 may skip them, but must not reuse their names for something else.
+
+The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
+
+## Contents
+
+1. [Overview](#1-overview)
+2. [Conventions and encodings](#2-conventions-and-encodings)
+3. [Versioning and capability handshake](#3-versioning-and-capability-handshake)
+4. [Device keys](#4-device-keys)
+5. [Accounts and sign-in](#5-accounts-and-sign-in)
+6. [Device log: enrolment, revocation and verification](#6-device-log-enrolment-revocation-and-verification)
+7. [Realtime control (Phoenix Channels)](#7-realtime-control-phoenix-channels)
+8. [Connect sequence](#8-connect-sequence)
+9. [Blind pipe](#9-blind-pipe)
+10. [End-to-end session inside the pipe (Noise)](#10-end-to-end-session-inside-the-pipe-noise)
+11. [Direct upgrade and logical sessions](#11-direct-upgrade-and-logical-sessions)
+12. [Teams and invites (phase 2)](#12-teams-and-invites-phase-2)
+13. [Push wake (phase 4)](#13-push-wake-phase-4)
+14. [iroh (phase 4, optional)](#14-iroh-phase-4-optional)
+15. [Limits, timeouts and rate limits](#15-limits-timeouts-and-rate-limits)
+16. [Error codes](#16-error-codes)
+17. [Threat model](#17-threat-model)
+18. [Libraries](#18-libraries)
+19. [Test vectors](#19-test-vectors)
+20. [Changelog](#20-changelog)
+
+---
+
+## 1. Overview
+
+The relay is an optional, self-hosted service. With no relay configured Claudette behaves exactly as it does without this document: direct WSS, mDNS and QR pairing are unchanged (B13).
+
+The relay provides:
+
+| Part | Transport | What it does |
+|---|---|---|
+| Discovery | `GET /.well-known/claudette-relay` | Protocol versions, feature flags, limits. |
+| Accounts | HTTPS JSON, `/api/v1/...` | Invite-code and OIDC sign-in, tokens, enrolment redemption. |
+| Control | Phoenix Channels, `/socket/v1/websocket` | Own-device presence, device log distribution, enrolment approval, connect signalling. |
+| Blind pipe | Plain binary WebSocket, `/pipe/v1` | Pairs two authenticated sockets and forwards opaque binary frames. |
+
+A relayed session runs like this. A guest device sends a connect request, signed with its device key, to a host device. The relay delivers it. The host checks the guest's identity and role and answers. The relay issues one pipe ticket to each side. Both sides open the pipe and run a Noise `KK` handshake between their device keys. The existing Claudette JSON-RPC envelope then flows inside Noise. If the host has a direct WSS listener, it sends its addresses and a one-time upgrade token inside the encrypted session. The guest moves the session to the first address that answers, and the pipe closes.
+
+The relay never sees RPC content, never enforces roles (B12), and cannot impersonate a device without being detected (see [section 17](#17-threat-model)).
+
+## 2. Conventions and encodings
+
+### 2.1 Byte strings in JSON
+
+- **Keys, signatures, hashes, nonces, tokens and canonical records** are encoded as **base64url without padding** (RFC 4648 section 5). This is the encoding `claudette-server` already uses for tokens (`src-server/src/auth.rs`, `URL_SAFE_NO_PAD`). A 32-byte value is 43 characters, and a 64-byte value is 86. Decoders MUST reject padding, characters outside the base64url alphabet, and non-canonical trailing bits. They MUST also reject a decoded length that differs from the field's fixed length.
+- **The TLS certificate fingerprint** keeps its existing format: lowercase hex SHA-256 of the DER certificate, 64 characters (`src/transport/ws.rs`, `FingerprintCapturingVerifier`). Inside signed structures it appears as its 32 raw bytes.
+- **16-byte identifiers** are carried in JSON as lowercase hyphenated UUID strings (`0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e`). This covers `account_id`, `team_id`, `request_id`, `session_id`, `pipe_id`, `enrolment_id`, `ticket_id` and `invite_id`. In signed structures they appear as the 16 bytes of the UUID in network order. The relay generates account, team, pipe, enrolment and ticket ids. Clients generate `request_id`. The inviter's device generates `invite_id` and signs it inside the invite record (12.3). The host generates `session_id`. Client-generated ids MUST be UUIDv4 or UUIDv7 drawn from a CSPRNG (at least 122 random bits for v4, at least 74 for v7).
+- **A device id** is the device's Ed25519 public key, base64url without padding (43 characters). It is safe in Phoenix topic names and URLs.
+
+### 2.2 Canonical signed structures
+
+Every signed or hashed structure is a **fixed binary layout**, never JSON. JSON is never canonicalized for signing. Each layout starts with a domain-separation prefix:
+
+```
+prefix(label) = "claudette-relay" 0x00 label 0x00 "v1" 0x00
+```
+
+The prefix is ASCII with NUL separators. For example, `prefix("x25519-binding")` is the 34 bytes `636c617564657474652d72656c6179 00 7832353531392d62696e64696e67 00 7631 00`.
+
+Field encodings inside layouts:
+
+| Notation | Encoding |
+|---|---|
+| `u8`, `u16`, `u64` | Unsigned integer, big-endian. |
+| `bytes[n]` | Exactly `n` raw bytes. |
+| `str16` | `u16` byte length, then that many UTF-8 bytes. No NUL terminator. The maximum is given per field. |
+| `uuid` | `bytes[16]`. |
+| `ts_ms` | `u64` milliseconds since the Unix epoch, UTC. |
+
+Each label is used for exactly one layout:
+
+| Label | Prefix length | Used for | Section |
+|---|---|---|---|
+| `x25519-binding` | 34 | Ed25519 signature binding the X25519 key | 4.2 |
+| `fingerprint` | 31 | Hash input for the human fingerprint | 4.3 |
+| `device-record` | 33 | Device log entries (add, revoke) | 6.2 |
+| `socket-auth` | 31 | Control socket authentication | 7.2 |
+| `connect-request` | 35 | Guest's connect request | 8.2 |
+| `connect-response` | 36 | Host's accept or deny | 8.3 |
+| `noise-prologue` | 34 | Noise prologue | 10.2 |
+| `direct-upgrade` | 34 | Direct WSS upgrade proof | 11.2 |
+| `team-invite` | 31 | Team invite record (phase 2) | 12.3 |
+| `iroh-binding` | 32 | iroh EndpointId binding (phase 4) | 14.2 |
+| `token-op` | 28 | Device-signed token issue and revoke-all | 5.4 |
+| `enrol-request` | 33 | New device's signed enrolment request | 6.4 |
+
+A new protocol version that changes any layout MUST use `v2` in the prefix, so a v1 signature can never verify as v2.
+
+### 2.3 Signatures
+
+All signatures are Ed25519 (RFC 8032, pure Ed25519, no prehash, no context string), 64 bytes. Clients MUST use strict verification, `ed25519_dalek::VerifyingKey::verify_strict`, which rejects small-order keys, small-order `R` and non-canonical `s`. The relay verifies every signature it stores or forwards, to keep junk out, with Erlang `:crypto.verify(:eddsa, :none, msg, sig, [pub, :ed25519])` after applying the weak-key checks in [section 4.1](#41-keys). The exact `Key` list form of that call is not stated verbatim in the OTP docs; the relay's tests against the vectors in section 19 (`vectors_test.exs`) confirm it. That check may accept a few edge-case signatures that `verify_strict` rejects. This is harmless, because clients MUST NOT trust the relay's check and MUST verify everything again themselves.
+
+### 2.4 Relay origin
+
+`relay_origin` is the relay's canonical origin: the lowercase scheme, `://`, the lowercase host, then `:port` only when the port is not the scheme's default (443 for `https`, 80 for `http`), with no path and no trailing slash. Examples: `https://relay.example.com`, `https://10.0.0.5:4443`, `http://localhost:4000`. A plain `http://` origin is allowed only when the relay runs on localhost for development, and clients MUST show it as insecure. The relay takes its origin from `RELAY_ORIGIN` when set, otherwise `https://` + `PHX_HOST`. Operators set `RELAY_ORIGIN` when the public URL has a port or differs from `PHX_HOST`. Clients build the origin from the URL the user configured, normalised by these rules. Signed structures include the origin so a signature made for one relay cannot be replayed against another.
+
+### 2.5 Clocks
+
+Timestamps from clients are checked against the verifier's clock with an allowed skew of **±120 seconds** unless a section says otherwise. A client whose clock is off by more than that gets `clock_skew` errors and MUST show them to the user as such.
+
+## 3. Versioning and capability handshake
+
+### 3.1 Discovery document
+
+```
+GET /.well-known/claudette-relay
+```
+
+No authentication. The response is `200`, `Content-Type: application/json`, `Cache-Control: max-age=300`:
+
+```json
+{
+  "protocol": "claudette-relay",
+  "versions": [1],
+  "server_version": "0.1.0",
+  "features": {
+    "pipe": true,
+    "direct_wss": true,
+    "iroh": false,
+    "push": false,
+    "teams": false,
+    "oidc": true,
+    "invite_codes": true
+  },
+  "limits": {
+    "pipe_max_bytes": 1073741824,
+    "pipe_max_seconds": 14400,
+    "pipe_frame_max_bytes": 65535,
+    "account_daily_pipe_bytes": 10737418240
+  }
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `protocol` | string | Always `"claudette-relay"`. A client MUST refuse any other value. |
+| `versions` | integer array, ascending | Protocol versions the relay serves. Version `n` is served under `/api/v{n}`, `/socket/v{n}` and `/pipe/v{n}`. |
+| `server_version` | string | The relay's release version (its own release-please line, B2). Informational only. |
+| `features` | object of booleans | See 3.2. A missing key means `false`. Unknown keys are ignored. |
+| `limits` | object of integers | Limits in bytes or seconds. Pipe byte limits are metered with a per-frame overhead (9.2). The defaults are shown above. A missing key means the default in [section 15](#15-limits-timeouts-and-rate-limits). `pipe_frame_max_bytes` is **fixed** at 65535, the Noise message maximum, and is listed for information only. The others are operator-configurable. |
+
+When a feature that has its own settings is on, the document gains an object of the same name next to `features`. For example, `"oidc": {"display_name": "Acme SSO"}` (5.3), `"push": {"platforms": ["apns", "fcm"]}` (13.1) and `"iroh": {"relay_url": "https://iroh.example.com"}` (14.1). Clients ignore unknown top-level keys.
+
+### 3.2 Feature flags and degradation
+
+| Flag | When `false`, the client... |
+|---|---|
+| `pipe` | Cannot open remote sessions through this relay. It still shows sign-in, own-device presence and enrolment. |
+| `direct_wss` | Does not attempt the direct upgrade (section 11) and stays on the pipe. Advisory: the relay never sees candidates, so this is the operator's recommendation, for example for networks where direct paths are never reachable. |
+| `iroh` | Never offers or accepts iroh candidates (section 14). |
+| `push` | Hides push registration and asks for no wakes. Offline devices are shown as offline. |
+| `teams` | Hides teams, team presence and invites. Only own devices are visible. |
+| `oidc` | Hides the "Sign in with SSO" option. |
+| `invite_codes` | Hides the invite-code field. If both `oidc` and `invite_codes` are `false`, new accounts cannot be created; existing devices keep working, and new devices can still join by enrolment ticket. |
+
+An HTTP endpoint or Channels event that belongs to a feature switched off here returns `404 feature_disabled` (HTTP), or the error `feature_disabled` (Channels). `oidc` and `push` are reported `true` only when they are switched on **and** configured: `push` needs APNs or FCM credentials from the operator (13.1).
+
+### 3.3 Version selection and compatibility window
+
+- A client picks the highest version present both in `versions` and in its own supported set. If there is none, it shows "This relay is not compatible with this version of Claudette" and disables relay features. Nothing else changes (B13).
+- **Additive changes** keep the version number: new optional JSON fields, new events, new error codes, new feature flags, new top-level discovery keys. Receivers MUST ignore unknown JSON fields and unknown Channels events. They MUST treat an unknown error code as a generic failure.
+- **Breaking changes** need a new version: a changed binary layout, a removed or renamed field or event, changed semantics. The new version uses new paths and new domain-separation prefixes.
+- **Window:** a relay MUST keep serving protocol version `n` for at least **12 months** after the first relay release that serves `n+1`. Client releases MUST keep support for `n` over the same 12 months, so that any client released in the last year works with any relay released in the last year. The CI skew job (B4) runs the current client against the last released relay.
+- Clients re-fetch the discovery document at startup when a relay is configured, on every socket reconnect after a failure, and when a request fails with `unsupported_version`.
+
+## 4. Device keys
+
+### 4.1 Keys
+
+Each install has one device identity (B11), created lazily when the user first enables a relay, and stored only in the OS keychain (implemented in `src/device_identity/`, issue #1114):
+
+| Key | Algorithm | Public part on the wire |
+|---|---|---|
+| Signing key | Ed25519 | `device_id`, 32 bytes as base64url (43 characters) |
+| Key-agreement key | X25519 | `x25519_pub`, 32 bytes as base64url |
+
+The X25519 key is used only as the Noise static key (section 10). The Ed25519 key signs everything else. The two keys MUST be generated independently. X25519 is not derived from the Ed25519 key.
+
+Every client verifier MUST reject:
+
+- An Ed25519 public key that is small-order (`VerifyingKey::is_weak()`).
+- An X25519 public key that is **non-contributory**: X25519 of a fixed non-zero test scalar with that key gives the all-zero output. In `x25519-dalek`, that means `SharedSecret::was_contributory()` returns `false`. This covers all zeros and every low-order point. #1114 implements this check in its binding verification.
+
+Clients reject such keys when they verify a record, not only at the Noise handshake. The relay applies the same two checks (Ed25519 small-order: decompress and test whether multiplying by the cofactor 8 gives the identity; X25519: the all-zero-output test) with whatever primitive the relay issue chooses. Clients do not rely on the relay doing so.
+
+**What counts as one install.** On the desktop and `claudette-server`, an install is a data directory: the keychain item is named `relay-device-identity:<16 hex>`, from a hash of the canonical data directory path, so a dev or cloned instance never shares a key with another (D32). Moving the data directory therefore gives a new device (D34). On iOS the container path can change across app updates, so the item is named `relay-device-identity:install-<32 hex>` instead, from a random install id kept in the app's own relay database (D60). Updates keep the id. An uninstall removes it while the keychain item survives, so a reinstall makes a new key; reusing the old one would be refused by rule 7 of 6.3. The old key stays listed in the account until another device revokes it. iOS items use `AfterFirstUnlockThisDeviceOnly`, so they are never restored from a backup onto another phone. Platforms without a supported keychain (Android, for now) have no relay identity and no file fallback (B11).
+
+### 4.2 X25519 binding signature
+
+The Ed25519 key signs the X25519 public key over exactly 98 bytes:
+
+```
+binding_msg = prefix("x25519-binding")   bytes[34]
+            || ed25519_pub                bytes[32]
+            || x25519_pub                 bytes[32]
+binding_sig = Ed25519-Sign(ed25519_secret, binding_msg)     bytes[64]
+```
+
+Wherever a device's keys are published (device log records, enrolment requests), `binding_sig` travels with them. A verifier MUST check it before it uses `x25519_pub` for anything. This layout is the one implemented in #1114.
+
+### 4.3 Fingerprint
+
+A short human fingerprint for comparing a device out of band:
+
+```
+H = SHA-256( prefix("fingerprint") || ed25519_pub )        prefix is 31 bytes
+for i in 0..6:
+    g_i = (big-endian u40 of H[5i .. 5i+5]) mod 100000
+fingerprint = format("%05d %05d %05d %05d %05d %05d", g_0 .. g_5)
+```
+
+The result is six groups of five decimal digits, about 99.7 bits, for example `80550 84038 13966 57820 24000 48639`. In a URL fragment it is written without spaces (30 digits, `fp=805508403813966578202400048639`).
+
+The **account fingerprint** is the fingerprint of the account's root device: the subject of device log entry `seq = 0` (section 6). It names the account and stays the same when devices are added or revoked.
+
+### 4.4 Key lifetime
+
+Device keys are never rotated in place. A new key is a new device: it is enrolled with a new add record, and the old device is revoked. This keeps every published key covered by exactly one signed add record.
+
+## 5. Accounts and sign-in
+
+### 5.1 Accounts and tokens
+
+An **account** is a relay-side record: `account_id` (UUID), `display_name` (1 to 64 UTF-8 bytes, chosen by the user and not authenticated), an optional OIDC link (`iss`, `sub`), and the account's device log (section 6).
+
+Tokens are **opaque** random strings, not `Phoenix.Token`. The relay stores only `SHA-256(token)`, so it can revoke a token immediately and a database leak does not leak usable tokens. `Phoenix.Token` is stateless, so revoking it would need a server-side lookup anyway, and an opaque token makes that lookup the only check.
+
+| Token | Format | Lifetime | Use |
+|---|---|---|---|
+| Access token | `cra_` + base64url(32 random bytes) (47 characters) | 1 hour | `Authorization: Bearer` on `/api/v1`. Control-socket auth token (7.2). |
+| Refresh token | `crr_` + base64url(32 random bytes) | 60 days from issue, renewed on each rotation | `POST /api/v1/tokens/refresh` only. |
+
+The prefixes let secret scanners recognise leaked tokens. Clients treat tokens as opaque. They store them in the OS keychain next to the device identity, never in SQLite, settings or logs.
+
+Every token pair is bound to an `account_id` and, once the device is enrolled, to a `device_id`. A pair issued before enrolment (5.2, 5.3) is **pre-enrolment**. It may call only `GET /api/v1/account`, `POST /api/v1/devices/root`, `POST /api/v1/enrolments`, `POST /api/v1/tokens/refresh` and `POST /api/v1/tokens/revoke` with `this_device`. The control socket rejects it. (`POST /api/v1/enrolments/poll` and `/enrolments/redeem` take no token; the poll is authorised by its `poll_secret`.) When the device is enrolled, the relay rebinds the pair to the new `device_id`.
+
+**Token responses.** Every endpoint that issues tokens returns this object (named `tokens` below):
+
+```json
+{
+  "account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e",
+  "device_id": null,
+  "access_token": "cra_9h4N1y2Q8m6Jw0xLkQyQ1cXH3pYb4R8tVZr0n6c2aQo",
+  "access_expires_in": 3600,
+  "refresh_token": "crr_K2mH8dT0q1zW7yP3vXc9bN4aL6sE5rU1oI8uY2tR0wQ",
+  "refresh_expires_in": 5184000
+}
+```
+
+The token values here and throughout this document are illustrative.
+
+**Refresh** rotates the pair:
+
+```
+POST /api/v1/tokens/refresh
+{"refresh_token": "crr_..."}
+→ 200 tokens
+```
+
+The old refresh token is consumed. Presenting a consumed refresh token again is treated as theft: the relay revokes every token in that refresh family (all pairs descended from the same sign-in), closes that device's control sockets with WebSocket close code `4010` and reason `token_revoked`, and returns `401 refresh_reused`. Two refreshes sent concurrently with the same refresh token count as reuse (D38). There is no grace window. Clients MUST therefore serialize refreshes: at most one refresh in flight per device, with every caller waiting for its result. A client that gets `401` on refresh MUST discard its tokens. An **enrolled** device then gets fresh tokens with its device key (5.4). It never needs to sign in again or re-enrol. A device that is not yet enrolled signs in again.
+
+**Revocation of this device's tokens** needs only the access token:
+
+```
+POST /api/v1/tokens/revoke
+Authorization: Bearer cra_...
+{"scope": "this_device"}
+→ 200 {"revoked": 2}
+```
+
+**Revoking every device's tokens** (`"scope": "all_devices"`) additionally needs a device signature (5.4, op 2), so a stolen access token alone cannot log every device out:
+
+```
+POST /api/v1/tokens/revoke
+Authorization: Bearer cra_...            (device-bound)
+{"scope": "all_devices", "nonce": "<from /tokens/nonce>", "signature": "<b64url over token_op, op = 2>"}
+→ 200 {"revoked": 7}
+→ 403 signature_invalid | nonce_invalid    (a missing nonce or signature is 403 nonce_invalid)
+```
+
+The requesting device's own tokens are revoked too. It gets new ones through 5.4.
+
+Revoking a device in the device log (6.5) also revokes every token bound to that device. **Every** revocation, whether by this endpoint, refresh reuse, a revoke record or recovery, closes the affected control sockets with close code `4010`, reason `token_revoked`. No token outlives its device: the relay re-checks that the device is active, in the same transaction, whenever it issues tokens.
+
+### 5.2 Invite-code sign-in
+
+The operator creates invite codes with `mix relay.invite.create`, or `bin/invite` (`bin/invite.bat`) in a release. Both take `--uses <n>`, `--expires-in 7d|12h|30m|<seconds>` and `--recover <account_id>`, and print the code. A code is 16 characters of Crockford base32 (80 bits), shown grouped `XXXX-XXXX-XXXX-XXXX`.
+
+**Code canonicalisation** applies to invite codes and enrolment codes alike. Before a client sends a code or hashes it:
+
+1. Remove hyphens and all whitespace.
+2. Upper-case the result.
+3. Map `O` to `0`, and `I` and `L` to `1`.
+4. Drop `U`. Crockford base32 never emits it.
+
+The client sends the canonical form, and the relay canonicalises again on receipt. Every hash of a code (6.4 `ticket_hash`, the relay's stored hashes) is over the canonical ASCII form. A code has a use count (default 1) and an expiry (default 7 days).
+
+```
+POST /api/v1/login/invite
+{"code": "7K3M9Q2XJ4PRAV8W", "display_name": "Sean"}
+→ 200 {"tokens": {...pre-enrolment tokens...}, "account": {"account_id": "...", "display_name": "Sean", "created": true}}
+→ 400 invalid_invite | 410 invite_expired | 429 rate_limited
+```
+
+Each successful redeem creates a **new account**. An invite code never signs into an existing account. Existing accounts gain devices by enrolment (6.3, 6.4) or OIDC (5.3).
+
+**Recovery codes.** An operator can create an invite bound to an existing account, for a user who has lost every device (`mix relay.invite.create --recover <account_id>`). Redeeming it returns pre-enrolment tokens for that account and **starts a new device log** (a new root, `seq = 0`). At the same moment, the relay:
+
+- archives the old log (it is no longer served);
+- treats every device in the old log as revoked;
+- revokes all of the account's tokens except the new pre-enrolment pair;
+- pushes `device_revoked` to those devices, then closes their control sockets (close code `4010`, reason `token_revoked`, as for every revocation in 5.1) and their pipes (close code `4010`, reason `revoked`, 9.3).
+
+Every peer that pinned the old root sees an identity change (6.7) and refuses until the user verifies the new fingerprint. Recovery is deliberately loud.
+
+### 5.3 OIDC sign-in (browser flow, app polls)
+
+The relay is the OIDC **relying party**: a confidential client using the authorization code flow with PKCE `S256` (RFC 7636) and a `nonce` (OIDC Core 1.0). The operator configures issuer, client id and client secret. The app never handles OIDC tokens and needs no custom URL scheme. It opens a relay URL in the system browser and polls for the result with a secret it never shows.
+
+**Step 1.** The app starts a login:
+
+```
+POST /api/v1/login/oidc
+{"device_name": "Studio Mac"}
+→ 200 {
+  "login_id": "0190f5a4-1b2c-7d3e-8f40-516273849abc",
+  "poll_secret": "Qm9sbC1zZWNyZXQtZXhhbXBsZS0zMi1ieXRlcy1oZXI",
+  "browser_url": "https://relay.example.com/login/oidc/0190f5a4-1b2c-7d3e-8f40-516273849abc",
+  "user_code": "482-913",
+  "expires_in": 600,
+  "interval": 2
+}
+```
+
+`poll_secret` is 32 random bytes, base64url. The relay stores only its SHA-256. `user_code` is six random decimal digits.
+
+**Step 2.** The app opens `browser_url` and shows `user_code`. The **first** `GET` of `browser_url` binds the login to that browser. Every later load of the same URL, from any browser, gets a `410` page saying "This sign-in link was already opened". On that first load, the relay page:
+
+1. Generates `state` (32 random bytes), `nonce` (32 random bytes) and a PKCE `code_verifier` (32 random bytes, base64url, 43 characters, within RFC 7636's 43 to 128 limit). It stores them server-side against `login_id`, and sets `state` in a `SameSite=Lax`, `HttpOnly`, `Secure` cookie scoped to `/login/oidc`.
+2. Redirects to the issuer's authorization endpoint (from its discovery document) with `response_type=code`, `scope=openid profile email`, `client_id`, `redirect_uri=<relay_origin>/login/oidc/callback`, `state`, `nonce`, `code_challenge=BASE64URL(SHA256(ASCII(code_verifier)))` and `code_challenge_method=S256`.
+
+**Step 3.** On `GET /login/oidc/callback?code=...&state=...`, the relay:
+
+1. Checks that `state` matches both the stored value and the cookie, and that the login is unexpired and unused. The login becomes used whatever the outcome.
+2. Exchanges `code` at the token endpoint with `code_verifier` and client authentication.
+3. Validates the ID token as in OIDC Core section 3.1.3.7: signature against the issuer's JWKS, `iss` exactly equal to the configured issuer, `aud` containing `client_id`, `azp` equal to `client_id` when present, `exp` in the future, `iat` within 5 minutes, and `nonce` equal to the stored nonce.
+4. Shows a confirmation page: "Sign in to Claudette on **Studio Mac**? Check that this code matches the one in the app: **482-913**", with **Approve** and **Cancel** buttons. The approve form carries a CSRF token. This step defeats a phishing pattern in which an attacker starts a login and sends the victim the `browser_url`.
+5. On approve, finds or creates the account linked to (`iss`, `sub`). A new account takes `display_name` from the `name` claim, else `preferred_username`, else `email`, truncated to 64 bytes. The relay then marks the login `complete`.
+
+**Step 4.** The app polls every `interval` seconds:
+
+```
+POST /api/v1/login/poll
+{"login_id": "0190f5a4-...", "poll_secret": "Qm9s..."}
+→ 200 {"status": "pending"}
+→ 200 {"status": "complete", "tokens": {...pre-enrolment...}, "account": {"account_id": "...", "display_name": "...", "created": false}}
+→ 200 {"status": "denied"}             // the user pressed Cancel, or the IdP returned an error
+→ 410 login_expired
+→ 429 slow_down                        // the app polled faster than interval; add 5 s to it
+```
+
+A `complete` result is returned exactly once. After that, the login is deleted.
+
+OIDC sign-in **always** returns pre-enrolment tokens. If the account's log is empty, the app posts its root (6.4). Otherwise it sends an enrolment request (6.4): the OIDC sign-in proves the person, and an enrolled device must still approve the new key. A device that is **already enrolled** and has lost its tokens never uses OIDC for that. It uses 5.4.
+
+### 5.4 Device-signed token operations
+
+An active device can always get fresh device-bound tokens with its device key alone. This covers lost or expired refresh tokens, a refresh family revoked for reuse, and a restored keychain. The same signature format authorises revoking every device's tokens (5.1).
+
+```
+POST /api/v1/tokens/nonce
+{"account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e", "device_id": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0"}
+→ 200 {"nonce": "u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7u7s", "expires_in": 60}
+```
+
+No token is needed. The nonce is 32 random bytes, single use, valid for 60 s, and bound to (`account_id`, `device_id`). The relay keeps at most **4** outstanding nonces per (`account_id`, `device_id`) and evicts the oldest when a fifth is issued. Requesting nonces therefore never uses up the device's budget, and a flood can only displace other nonces, which the real device re-requests. The relay answers with a nonce even for an unknown or inactive device, so this endpoint does not reveal which devices exist. The later call then fails.
+
+```
+token_op = prefix("token-op")   bytes[28]
+         || op                  u8         1 = issue tokens, 2 = revoke all devices' tokens
+         || relay_origin        str16
+         || nonce               bytes[32]
+         || account_id          uuid
+         || device_id           bytes[32]
+signature = Ed25519-Sign(device_secret, token_op)
+```
+
+```
+POST /api/v1/tokens/device
+{"account_id": "0190f5a2-...", "device_id": "JUO5...", "nonce": "u7u7...", "signature": "<b64url over token_op, op = 1>"}
+→ 200 tokens                            (device-bound, a new refresh family)
+→ 403 device_revoked | nonce_invalid | signature_invalid
+→ 429 rate_limited
+```
+
+The relay consumes the nonce first. It then checks that the device is active in the account's current log, and verifies the signature over `token_op` built with its own origin. Issuing tokens this way revokes every other refresh family bound to that device, on the assumption that the old tokens were lost. Rate limits:
+
+- `/tokens/nonce`: per IP only (30 per hour).
+- `/tokens/device`: per IP (30 per hour), plus a per-device limit (10 per hour) that counts **only calls whose signature verifies**. An attacker who knows a public `device_id` cannot use up the real device's budget.
+
+## 6. Device log: enrolment, revocation and verification
+
+### 6.1 Model
+
+Each account has one **device log**: an append-only, hash-chained list of signed records. Entry `seq = 0` is the root device's self-signed add record. Every later entry is signed by a device that is **active** at that point (added and not yet revoked). The relay stores and serves the log but cannot write to it: every entry needs a device signature.
+
+### 6.2 Record layout
+
+```
+record = prefix("device-record")     bytes[33]
+       || record_type                u8         1 = add, 2 = revoke
+       || account_id                 uuid
+       || seq                        u64        0, 1, 2, ...
+       || prev_hash                  bytes[32]  32 zero bytes when seq = 0
+       || created_at                 ts_ms      signer's clock; informational, not checked for skew
+       || signer_device_id           bytes[32]  Ed25519 public key of the signer
+       || subject_device_id          bytes[32]  Ed25519 public key of the device added or revoked
+       || body
+
+body (add)    = x25519_pub           bytes[32]
+              || binding_sig         bytes[64]  section 4.2, by subject_device_id
+              || device_kind         u8         1 = desktop, 2 = mobile, 3 = server
+              || name                str16      1 to 64 bytes of UTF-8
+
+body (revoke) = reason               u8         1 = retired, 2 = lost, 3 = compromised
+
+signature  = Ed25519-Sign(signer_secret, record)
+entry_hash = SHA-256(record || signature)
+```
+
+The common header is 162 bytes. An add record is 261 bytes plus the name's byte length (271 for `Studio Mac`). A revoke record is 163 bytes.
+
+On the wire an entry is:
+
+```json
+{"seq": 0, "record": "<base64url of record>", "signature": "<base64url, 86 chars>"}
+```
+
+`seq` repeats the value inside `record` for convenience. Clients MUST parse every field from `record` and MUST reject an entry whose JSON `seq` differs from its parsed `seq`. The relay MAY add convenience fields (`"name"`, `"device_kind"`, `"revoked"`), and clients MUST ignore them.
+
+### 6.3 Validation rules
+
+A client validates a log from `seq = 0` (or from its stored head, 6.6) by checking every entry:
+
+1. The record parses exactly: the right prefix, a known `record_type`, no trailing bytes, and `name` valid UTF-8 within limits.
+2. `account_id` equals the account being verified, and `seq` equals the entry's index.
+3. `prev_hash` is 32 zero bytes for `seq = 0`, and otherwise equals `entry_hash` of entry `seq - 1`.
+4. `signature` verifies strictly under `signer_device_id`.
+5. For `seq = 0`: the record is an add, and `signer_device_id == subject_device_id` (self-signed root).
+6. For `seq > 0`: `signer_device_id` is active after applying entries `0 .. seq-1`.
+7. For an add: `subject_device_id` has never appeared as a subject before, so a revoked key can never return. `binding_sig` verifies (4.2), and neither key is weak (4.1).
+8. For a revoke: `subject_device_id` is active. A device may revoke itself. A revoke that would leave the account with no active device is invalid. The relay rejects it, and clients treat a log containing one as invalid.
+
+A log that fails any check is invalid as a whole. The client MUST NOT use any key from it, and MUST show the error (`device_log_invalid`).
+
+The relay applies the same rules when it receives an entry, and it rejects an entry whose `seq` is not exactly the current length (`seq_conflict`). Two devices that race to append get one success and one `seq_conflict`, and the loser re-reads the log and retries.
+
+### 6.4 Enrolment
+
+**First device (root).** After invite or OIDC sign-in on an account with an empty log:
+
+```
+POST /api/v1/devices/root
+Authorization: Bearer cra_...            (pre-enrolment)
+{"entry": {"seq": 0, "record": "...", "signature": "..."}}
+→ 200 {"tokens": {...device-bound...}, "head": {"seq": 0, "hash": "<entry_hash b64url>"}}
+→ 400 device_log_invalid               (malformed entry, or one that fails 6.3)
+→ 409 log_not_empty | seq_conflict      (seq_conflict: a concurrent root post won)
+→ 429 rate_limited                      (10 per hour per account)
+```
+
+**Ticket enrolment** (QR or short code). An enrolled device E creates a ticket on its `device:<E>` channel (section 7):
+
+```json
+["4", "12", "device:A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg", "enrol_ticket_create", {"kind": "device"}]
+```
+
+The reply:
+
+```json
+["4", "12", "device:A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg", "phx_reply",
+ {"status": "ok", "response": {
+   "ticket_id": "0190f5a5-0000-7000-8000-00000000000a",
+   "code": "K7QM-2XPA-9DRT",
+   "secret": "c2VjcmV0LWZvci1xci1jb2RlLTMyLWJ5dGVzLXh4eHg",
+   "expires_in": 600}}]
+```
+
+- `kind` is `"device"` (TTL 10 minutes) or `"server"` (TTL 60 minutes, for headless `claudette-server`).
+- `code` is 12 Crockford base32 characters (60 bits), for typing.
+- `secret` is 32 random bytes, for the QR code. The relay stores SHA-256 of both values.
+- An account may have at most 5 open tickets. A sixth `enrol_ticket_create` fails with `too_many_tickets`.
+
+E shows the code and a QR code with the content:
+
+```
+https://relay.example.com/enrol#v=1&s=<secret>&d=<E device_id>
+```
+
+The fragment never reaches the relay over HTTP. If a phone camera opens the URL, the relay page only tells the user to scan from inside Claudette. A device that scans the QR code learns E's `device_id`, so it can later check that E signed its add record.
+
+The new device N signs an **enrolment request** with its new key. This proves N holds the key, and binds the request to this ticket (or to this account, for sign-in enrolment), so the relay cannot replay it elsewhere:
+
+```
+enrol_request = prefix("enrol-request")   bytes[33]
+              || relay_origin             str16
+              || issued_at                ts_ms
+              || account_id               uuid       the account, for sign-in enrolment; 16 zero bytes when redeeming a ticket
+              || ticket_hash              bytes[32]  SHA-256 of the canonical ASCII code (5.2), which is also the form sent, or of the raw 32 secret bytes; 32 zero bytes for sign-in enrolment
+              || device_id                bytes[32]
+              || x25519_pub               bytes[32]
+```
+
+N then redeems the ticket with no token:
+
+```
+POST /api/v1/enrolments/redeem
+{
+  "code": "K7QM2XPA9DRT",                  // or "secret": "..."; exactly one of the two
+  "device": {
+    "device_id": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+    "x25519_pub": "Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8",
+    "binding_sig": "IUuo1fzmaL-VxOIlFaMOQLOR_DHopGbyGdShsOb2NVJOKPfpO_OtPxwmbss5Z9ZkCXbHexhn6IZdrdy9nwupAQ",
+    "device_kind": "mobile",
+    "name": "Pixel"
+  },
+  "request": "<base64url of enrol_request>",
+  "signature": "<base64url, by device_id>"
+}
+→ 200 {"enrolment_id": "0190f5a5-...", "poll_secret": "...", "expires_in": 600}
+→ 400 invalid_ticket | 400 signature_invalid | 410 ticket_expired | 409 device_known | 429 rate_limited
+```
+
+The relay checks `binding_sig`, the request signature, that the request's fields equal `device` and the ticket's hash, and `issued_at` within ±120 s. A stale `issued_at` gets `400 clock_skew`, and a bad request signature `400 signature_invalid`. `device_known` is checked across **all** accounts: a device key belongs to at most one account. Approvers do not check `issued_at`. Freshness comes from the single-use ticket. It then consumes the ticket (single use) and pushes `enrol_request` to E, and only to the ticket's creator:
+
+```json
+[null, null, "device:A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg", "enrol_request",
+ {"enrolment_id": "0190f5a5-...", "via": "ticket", "ticket_id": "0190f5a5-0000-7000-8000-00000000000a",
+  "device": {"device_id": "JUO5...", "x25519_pub": "Z13V...", "binding_sig": "IUuo...", "device_kind": "mobile", "name": "Pixel"},
+  "request": "<base64url of enrol_request>", "signature": "<base64url>",
+  "expires_in": 600}]
+```
+
+E MUST verify `binding_sig` and the request signature. It MUST check that the request's `device_id` and `x25519_pub` equal `device`, and that `ticket_hash` equals SHA-256 of the code E was given or of its secret. For a sign-in request, it checks that `account_id` is E's own account. E MUST then show N's fingerprint (4.3) and require the user to confirm that it matches the fingerprint N displays. N displays its own fingerprint while it waits. This comparison is what stops a relay from substituting N's key: the code and secret only route the request. On confirmation, E appends the add record:
+
+```json
+["4", "13", "device:A6EH...", "enrol_approve",
+ {"enrolment_id": "0190f5a5-...", "entry": {"seq": 1, "record": "...", "signature": "..."}}]
+```
+
+For a ticket enrolment, **only the ticket's creator** may approve, and the add record MUST be signed by that device. A sign-in enrolment may be approved by any active device of the account. Before it appends the entry, the relay checks that it is an add record whose `subject_device_id`, `x25519_pub` and `binding_sig` equal those of the enrolment's device, and that its signer is the approving socket's device. Otherwise it rejects with `enrolment_mismatch`. The relay replies `{"status": "ok", "response": {"head": {"seq": 1, "hash": "..."}}}`, or an error (`seq_conflict`, `enrolment_expired`, `enrolment_mismatch`, `device_log_invalid`). On a deny, E sends `enrol_deny` with `{"enrolment_id": "..."}`.
+
+**The approver binds its decision to the device it showed.** The relay delivers `enrol_request`, so it must not be able to change a request between the user's fingerprint comparison and the user's answer. An approving client therefore keys each waiting request by `enrolment_id` **and** the device data it showed (`device_id`, `x25519_pub`, `binding_sig`, kind, name and both fingerprints). A repeat of a known `enrolment_id` with the same data refreshes it. A repeat with any different field withdraws the request, so neither version can be approved, and the client shows the user that the request changed; it never swaps the new one in silently. The user's approve or deny names both the `enrolment_id` and the `device_id` on screen, and the client refuses it if they no longer match. The wire messages are unchanged: the relay's own `enrolment_mismatch` check (above) still applies.
+
+**The approver's view of a ticket expires.** On receiving the `enrol_ticket_create` reply, the creating client turns `expires_in` into an absolute expiry time. At that time it stops showing the code and QR code and forgets the ticket, its secret included. It forgets it also once it has approved or denied a request made with it. An `enrol_request` naming a forgotten ticket is refused, because its `ticket_hash` can no longer be checked. The QR URL carries the ticket secret, so clients do not offer it as a link to copy. The wire reply still carries only `expires_in`.
+
+N polls, with no token, authorised by `poll_secret`:
+
+```
+POST /api/v1/enrolments/poll
+{"enrolment_id": "...", "poll_secret": "..."}
+→ 200 {"status": "pending"}
+→ 200 {"status": "approved", "tokens": {...device-bound...}, "log": [ {entry}, ... ]}
+→ 200 {"status": "denied"}
+→ 410 enrolment_expired
+```
+
+The `approved` result, with its tokens, is returned **exactly once**. The enrolment is then deleted, and later polls get `410 enrolment_expired`. If N loses that response, it is already enrolled, and it gets tokens through 5.4.
+
+On `approved`, N validates the whole log (6.3) and checks that the last entry adds N's own key. N then needs to **authenticate the account**, not just the log, before it pins anything. Otherwise a malicious relay could give N a log of its own making, and N would treat the relay's devices as its own (Owner).
+
+- **QR flow:** N checks that the signer of its add record is the `d` device from the fragment. That is enough, because `d` came from E's screen and not from the relay.
+- **Code flow and sign-in flow:** while E (or whichever device approves) shows the fingerprint comparison, it also shows the **account fingerprint** (4.3). After `approved`, N shows the account fingerprint computed from the log it received, and the user MUST confirm that the two match. Only then does N pin the account and finish. If the user rejects the match, N discards the tokens, calls `POST /api/v1/tokens/revoke`, and reports `identity_changed`.
+- **Headless server:** `claudette-server relay enrol` prints the account fingerprint from the log and requires either `--account-fingerprint "<30 digits>"` matching it, or an interactive `y` confirmation. It never pins without one of the two.
+
+N then pins the account (6.6).
+
+**Sign-in enrolment.** A device that signed in with OIDC to an account that already has devices (5.3) calls:
+
+```
+POST /api/v1/enrolments
+Authorization: Bearer cra_...            (pre-enrolment)
+{"device": {...as above...}, "request": "<enrol_request with account_id set, ticket_hash zero>", "signature": "..."}
+→ 200 {"enrolment_id": "...", "poll_secret": "...", "expires_in": 600}
+→ 429 rate_limited                       (3 open sign-in enrolments per account; 10 per hour per account)
+```
+
+The relay pushes `enrol_request` with `"via": "sign_in"` to every online active device of the account. Any of them may approve, with the same mandatory fingerprint comparison. The first approval wins; the relay answers the rest with `enrolment_closed`.
+
+**Headless server enrolment.** On an enrolled device the user creates a ticket with `kind: "server"`. On the server, `claudette-server relay enrol --relay https://relay.example.com --code K7QM-2XPA-9DRT` creates the device identity, prints its fingerprint, redeems the ticket and polls. The approving device shows the server's fingerprint, and the user compares it with the server's console output. The CLI subcommand is defined by the server's relay issue; this document fixes only the exchange.
+
+### 6.5 Revocation
+
+Any active device can revoke any active device of the same account, including itself, by appending a revoke record. `device_log_append` accepts **revoke records only**: add records arrive only through `enrol_approve` or the root post, so every add is tied to an enrolment the relay checked. An add record sent here fails with `invalid_request`.
+
+```json
+["4", "20", "device:A6EH...", "device_log_append", {"entry": {"seq": 2, "record": "...", "signature": "..."}}]
+```
+
+When the relay accepts a revoke, it revokes all tokens bound to the subject, sends `device_revoked` on `device:<subject>`, closes the subject's control sockets and pipes (close code `4010`), and broadcasts `device_log_updated` (7.4).
+
+**The relay's word is not enough to forget an account.** A `device_revoked` push, a `4010` close, or a refused token is a hint from the relay, not a verified fact. A client MUST NOT forget its account, its pins or its key on any of these alone. It forgets only when its verified own log (6.6) shows this device revoked. Otherwise it goes offline, shows `device_revoked` as the reason, and keeps its pin (D63). In practice the relay revokes a revoked device's tokens and closes its sockets first, so that device usually cannot fetch the log that would confirm it (7.2 refuses it with `device_revoked`, and so does 5.4).
+
+**Local removal.** For that reason a client always offers a user-confirmed, local "remove the relay from this device" action that needs no relay round trip (D63). It stops the client, deletes the device key and this install's tokens for every relay the key was used with (the key is per install, not per relay), deletes its own-account pins for those relays, and resets its relay settings. The keychain delete runs first: if it fails, nothing else is deleted, so a retry finds the same state. A later enrolment makes a new key, as rule 7 of 6.3 requires. The old device stays listed in the account's log until another device revokes it. A successful sign-out (a self-revoke) also replaces the key in the same way, keeping the settings. A relay-triggered event never runs this action.
+
+### 6.6 Fetching, pinning and rollback detection
+
+```json
+["4", "21", "device:A6EH...", "device_log_get", {"account_id": "0190f5a2-...", "since_seq": 2}]
+→ {"status": "ok", "response": {"account_id": "...", "entries": [ ... ], "head": {"seq": 3, "hash": "..."}}}
+```
+
+`since_seq` is optional (default 0) and returns entries from that `seq` onwards, **at most 1000 entries per reply**. `head` is always the log's current head. While the last returned entry's `seq` is below `head.seq`, the client asks again with `since_seq` = that `seq` + 1. A request for a log this device may not read fails with `unauthorized`. A client may read its own account's log. It may read another account's log only if one of these holds:
+
+- it shares a team with that account (phase 2);
+- a device of that account sent it a connect offer within the last 24 hours;
+- it sent a device of that account a connect request that was accepted within the last 24 hours.
+
+A client keeps a **pin** for its own account and for every account it has accepted, stored in its local database:
+
+```
+pin = { account_id, root_device_id, head_seq, head_hash,
+        entries }   -- every verified entry (seq, record, signature), 0 .. head_seq
+```
+
+Pins are public data, not secrets. Keeping the verified entries is what lets the client validate only new entries: rules 6 and 7 of 6.3 need the active set and every subject ever seen. A client MAY store instead the derived state `{active: {device_id → x25519_pub, device_kind, name}, ever_seen: set of device_id}` beside the head, as long as it is updated only from verified entries. When it receives a log for a pinned account, the client MUST check:
+
+- Entry `0`'s subject equals `root_device_id`. Otherwise this is an **identity change** (6.7).
+- The log has at least `head_seq + 1` entries, and `entry_hash(head_seq) == head_hash`. Otherwise the relay is serving a **rollback or fork**: the client refuses the log, keeps its pin, and shows `device_log_rollback`.
+- It then validates the new entries (`seq > head_seq`) against the stored state, and stores them with the new head.
+
+**Updates across accounts.** When the relay appends an entry to an account's log, it sends `device_log_updated` (7.4) on `user:<account_id>`. It **also** sends it on `device:<id>` for every device of another account that, within the last 24 hours, had a connect request accepted with a device of this account, in either direction. A host therefore learns about a guest's revocation without polling. Hosts additionally re-validate guest logs (11.5).
+
+The pin catches a relay that shows a client an older list than one the client has already seen. A relay can still withhold new entries, such as a fresh revocation, from a client that has never seen them. To narrow that gap, the two ends of every Noise session exchange their own log heads in `hello` (10.5). A peer that learns a newer head than its pin fetches the log again. A peer that learns a head the relay will not serve treats it as a rollback.
+
+**Checking a reported head.** A peer's `hello` head (10.5) is checked against the pin of the peer's account:
+
+- At or behind the pin with the same entry at that `seq`: current.
+- Newer than the pin: the peer fetches the log, validates it, and advances its pin. A host then re-checks every live session of that account against the advanced pin before it serves the new one (11.5). A guest checks that the host device is still active in its advanced own log.
+- The relay serves a log that does not reach the reported head, or serves another entry at that `seq` (after one refetch): **rollback** (`device_log_rollback`).
+- The fetch shows a different root: identity change (6.7), and the session ends with `access_revoked`.
+- The fetched log fails validation (6.3), for example an add record not signed by an active device: treated as a **rollback** (fail closed): the account's sessions end and the floor is set, as below. **Client gap, tracked in #1168:** the current host reports this as `device_log_unavailable` and refuses only the connecting session.
+- The log cannot be fetched at all (network or transport failure): `device_log_unavailable`. Missing log data never grants anything, but nothing else is concluded about the relay (D54).
+
+**What a host does with a rollback.** A rollback seen through a guest's `hello` ends **every** live session of that account, not only the connecting one, with `device_log_rollback` (D53). The head comes over a Noise-authenticated channel from a device of that same account, so the relay is shown to be withholding that account's log. The host also keeps the reported head in memory as a **rollback floor** for that account, for as long as its acceptor runs. While its pin does not contain that entry (same `seq`, same hash), offers from the account go unanswered (8.4 times them out) and no session of the account is served. The floor clears once the pin reaches it; stale data the relay sends again cannot clear it. A restart of the host clears it too. The cost is accepted: a buggy or compromised device of an account can lock that account out of a host this way until the relay serves the log or the host restarts. It gains nothing by it, since it already has its own account's access. `device_log_unavailable` refuses only the connecting session; other sessions continue, and the usual re-checks retry (11.5).
+
+**Incremental fetches and identity changes.** A client that fetches only from its pinned head (`since_seq`) never sees entry 0, so a rewritten root (an operator recovery, 5.2, or a substitution) shows up as a log that no longer reaches its pinned head, or has another entry there. The root check above still applies, so before it reports a rollback, a client MUST fetch from `seq = 0` and compare entry 0's subject with `root_device_id`. A different root is an identity change (6.7), which the user can re-verify; the same root is a rollback. **Known gap:** the current client does not refetch yet and reports a rewritten root as `device_log_rollback`. That also refuses, so it is safe, but the user never gets the re-verify path. It is tracked in #1149.
+
+**Teams and log access.** Read access through a shared team (phase 2) ends when the accounts no longer share a team. Access through a recent connect is independent of teams: for 24 hours after an offer or an accepted request it survives a team removal. `device_log_updated` is not pushed to teammates. They see a moved `head` in `team_list` (12.2) and fetch then.
+
+### 6.7 Trust decisions
+
+| Situation | Client behaviour |
+|---|---|
+| Own account, valid chain from the pinned root | Trust every active device. |
+| Another account, first contact through a team (team join or invite) | Pin the account from its verified log. Link invites carry the expected fingerprint (12.3), and a mismatch is a hard failure. Targeted invites and team joins carry none; the member's fingerprint is shown for optional comparison. Pinning grants nothing: trust is conferred only when the host user grants the account a role, and the grant UI shows the account's fingerprint for comparison (8.2 step 4). |
+| Another account, connect offer from an unpinned account | **No prompt and no answer** (D66). The host does not pin it and does not ask the user; the relay times the request out (8.4). Another account is trusted only through team membership, pinned through its log, and host grants. |
+| Pinned account, new devices added by a valid chain | Trust them, because they were signed by a pinned chain. No prompt. |
+| Pinned account, root changed (recovery or substitution) | **Refuse**. Show "<name>'s identity changed" with the old and new fingerprints. The user must explicitly re-verify out of band and accept before any connection. |
+| Pinned account, rollback or fork | **Refuse** and show `device_log_rollback`. No user override in v1. A host that learns of it through a `hello` also ends the account's live sessions and keeps a rollback floor until its pin catches up (6.6). |
+| Device revoked in a valid chain | Refuse new sessions from it and end its existing sessions, relayed or direct (11.5). |
+
+The **acceptance test** for key substitution is: a relay that serves a log whose root differs from the pin, or whose new key is not signed by an active device in the pinned chain, MUST cause the client to refuse to connect.
+
+## 7. Realtime control (Phoenix Channels)
+
+### 7.1 Socket and frames
+
+- URL: `wss://<relay>/socket/v1/websocket?vsn=2.0.0&device_id=<id>&nonce=<b64url>&sig=<b64url>`.
+- Serializer: `Phoenix.Socket.V2.JSONSerializer` (Phoenix 1.8.x). Text frames only. Every frame is a JSON array:
+
+  ```
+  [join_ref, ref, topic, event, payload]
+  ```
+
+  - **Client to relay:** `join_ref` is the string ref of the current join of that topic (required on `phx_join`, sent with every later push on the topic). `ref` is a unique string per message.
+  - **Replies:** `[join_ref, ref, topic, "phx_reply", {"status": "ok" | "error", "response": {...}}]`.
+  - **Relay pushes** carry the topic's `join_ref`. Broadcasts carry `null` for both refs, for example `[null, null, topic, event, payload]`. Clients MUST accept both forms.
+  - **Built-in events:** `phx_join`, `phx_leave`, `phx_reply`, `phx_error` (the channel crashed; rejoin with backoff) and `phx_close` (the channel closed; do not rejoin unless told).
+- **Heartbeat:** `[null, "<ref>", "phoenix", "heartbeat", {}]` every **30 s**. The relay closes a socket that sends nothing for **60 s** (Phoenix's default websocket `:timeout`).
+- **Frame cap:** the relay configures websocket `max_frame_size: 1_048_576`. Phoenix's default is unlimited. Control payloads are small; device logs over 1 MiB are paged with `since_seq`.
+- Binary frames are not used on the control socket.
+- **Reconnect** uses exponential backoff from 1 s up to 60 s, with full jitter. Each attempt needs a fresh nonce (7.2).
+
+### 7.2 Socket authentication
+
+`Phoenix.Socket.connect/3` runs before the server can send anything, so a challenge cannot be issued on the socket itself. Instead the client fetches a single-use nonce over HTTPS first:
+
+```
+POST /api/v1/socket/nonce
+Authorization: Bearer cra_...            (device-bound)
+→ 200 {"nonce": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo", "expires_in": 60}
+```
+
+The nonce is 32 random bytes, valid for 60 s, single use, and bound to the token's `account_id` and `device_id`. The client signs:
+
+```
+socket_auth = prefix("socket-auth")   bytes[31]
+            || relay_origin           str16
+            || nonce                  bytes[32]
+            || account_id             uuid
+            || device_id              bytes[32]
+sig = Ed25519-Sign(device_secret, socket_auth)
+```
+
+It then opens the socket:
+
+- The **access token** goes in the `Sec-WebSocket-Protocol` header using Phoenix's `auth_token` mechanism (`socket "/socket/v1", ..., auth_token: true` in the endpoint). This keeps it out of URLs and access logs. The Phoenix JS client's encoding, which the Rust client MUST reproduce, is `Sec-WebSocket-Protocol: phoenix, base64url.bearer.phx.<B>`, where `<B>` is the standard base64 encoding (`btoa`, alphabet `+/`) of the token string with `=` padding removed. Relay tokens are ASCII, so this is well defined. Phoenix (`lib/phoenix/transports/websocket.ex`) accepts exactly one entry with that prefix, decodes it with `Base.decode64(_, padding: false)` (standard alphabet; a `-` or `_` in `<B>` gets HTTP 400), and echoes `Sec-WebSocket-Protocol: phoenix` in the response. The Rust client MUST offer both entries and accept the `phoenix` echo. The relay reads the token from `connect_info[:auth_token]`.
+- `device_id`, `nonce` and `sig` go in the query string. They are not secret, and a captured triple is useless because the nonce is consumed.
+
+The relay accepts the socket only if every check passes:
+
+1. The token is valid, unexpired and device-bound.
+2. The token's `device_id` equals the query `device_id`, and that device is active in the account's log.
+3. The nonce exists, is unexpired, is unused and is bound to this token. It is consumed now, whether or not the remaining checks pass.
+4. `sig` verifies over `socket_auth`, built with the relay's own origin.
+
+Otherwise `connect/3` returns `{:error, reason}`, and the endpoint's websocket `error_handler` answers HTTP `403` with `{"error": {"code": "<reason>", "message": "..."}}`. The reasons are `token_invalid`, `token_expired`, `device_revoked`, `nonce_invalid` and `signature_invalid`.
+
+**Why a server nonce rather than a timestamp:** a timestamp alone allows replay within the skew window, unless the relay keeps a replay cache of every signature it has seen, which is state anyway. A single-use server nonce makes replay impossible and costs one HTTPS round trip per connect, which is acceptable for a long-lived socket. Signing the token's `account_id` and the relay origin stops a signature from being used against another account or relay. A stolen access token without the device key cannot open a socket.
+
+A socket lives on after its access token expires. Revocation closes it actively (6.5, 5.1).
+
+**When a client stops reconnecting.** Most failures are retried with the backoff in 7.1. A client stops for good, and tells the user why, only when retrying cannot help:
+
+| Stop reason | Cause |
+|---|---|
+| `device_revoked` | The socket was refused with `403 device_revoked`, or 5.4 refused the device. 6.5 says what the client then keeps. |
+| `sign_in_required` | The relay refused the tokens (a `401` on refresh discards them, 5.1) and the device is not known to be enrolled, so 5.4 is not available. Only a new sign-in helps. |
+| `not_enrolled` | The device has no own-account pin for this relay. |
+| `incompatible` | No protocol version in common (3.3). |
+| `relay_refused` | The socket was refused with the same non-token code (for example `signature_invalid` or `nonce_invalid`) on N consecutive attempts. The stop reason names the code. |
+| `other` | Any further fatal failure. |
+
+Token failures (`token_invalid`, `token_expired`, `token_revoked`) first trigger a refresh or 5.4 and a retry. Other refusals are retried with backoff, but a client stops after N consecutive refusals with `relay_refused` rather than showing "Reconnecting" forever. **Client gap, tracked in #1169:** the current client retries `signature_invalid` and `nonce_invalid` indefinitely, with no stop reason. The app's own shutdown is not a stop reason the user sees.
+
+### 7.3 Topics
+
+| Topic | Who may join | Purpose |
+|---|---|---|
+| `device:<device_id>` | Only a socket authenticated as that device | Point-to-point delivery to this device: connect offers and answers, pipe tickets, enrolment requests, revocation. Also the channel for this device's requests to the relay. |
+| `user:<account_id>` | Any socket of an active device of that account | Presence of the account's own devices, and device-log update notices. |
+| `team:<team_id>` **(phase 2)** | Sockets of member accounts | Team presence for devices their owners chose to share (B8). |
+
+Joining any other topic fails with `{"status": "error", "response": {"code": "unauthorized_topic"}}`. That includes a `team:` topic of a team the account is not in, or with a malformed id. When `teams` is off, a `team:` join fails with `feature_disabled` instead. A `team:` channel that ends because the account left or was removed gets `phx_close`, and the client MUST NOT rejoin it unless `team_list` shows the team again (12.2). A client joins `device:<self>` and `user:<own account>` right after connecting. **Readiness:** a client MUST NOT push any event on `device:<self>` until it has received the `ok` reply to that join. The relay delivers pushes to a device only through a joined `device:` topic. Pushes missed while a device was not joined (`connect_offer`, `enrol_request`, `pipe_ready`) are **not re-delivered** in v1. The guest's request times out (8.4), and the user retries. On every rejoin, a client re-fetches its own log and presence. Join payloads are `{}`, except where a section below says otherwise (`user:` in 7.5, `team:` in 12.2).
+
+### 7.4 Events
+
+**On `device:<id>`, client to relay** (each push gets a `phx_reply`):
+
+| Event | Payload | Reply `response` on ok | Section |
+|---|---|---|---|
+| `connect_request` | `{"to_device_id", "request", "signature"}` | `{"request_id"}` | 8.2 |
+| `connect_response` | `{"request_id", "response", "signature"}` | `{}` | 8.3 |
+| `connect_cancel` | `{"request_id"}` | `{}` | 8.4 |
+| `enrol_ticket_create` | `{"kind"}` | `{"ticket_id", "code", "secret", "expires_in"}` | 6.4 |
+| `enrol_ticket_revoke` | `{"ticket_id"}` | `{}` | 6.4 |
+| `enrol_approve` | `{"enrolment_id", "entry"}` | `{"head"}` | 6.4 |
+| `enrol_deny` | `{"enrolment_id"}` | `{}` | 6.4 |
+| `device_log_append` | `{"entry"}` | `{"head"}` | 6.5 |
+| `device_log_get` | `{"account_id", "since_seq"?}` | `{"account_id", "entries", "head"}` | 6.6 |
+| `presence_update` | `{"connectable"}` | `{}` | 7.5 |
+| `push_register` **(phase 4)** | 13.1 | `{}` | 13 |
+| `push_wake` **(phase 4)** | `{}` | `{}` | 13 |
+| `iroh_register` **(phase 4)** | 14.2 | `{}` | 14 |
+| `team_*` **(phase 2)** | 12 | 12 | 12 |
+
+**On `device:<id>`, relay to client:**
+
+| Event | Payload | Section |
+|---|---|---|
+| `connect_offer` | 8.2 | 8.2 |
+| `connect_answer` | 8.3 | 8.3 |
+| `connect_cancelled` | `{"request_id", "reason"}` | 8.4 |
+| `pipe_ready` | 8.5 | 8.5 |
+| `enrol_request` | 6.4 | 6.4 |
+| `enrol_closed` | `{"enrolment_id", "reason": "approved_elsewhere" \| "denied"}`. Expiry sends no event: the approver learns of it on its next action (`enrolment_expired`), and the new device on its next poll. | 6.4 |
+| `device_revoked` | `{"device_id"}` | 6.5 |
+| `device_log_updated` | `{"account_id", "head"}`, for another account this device has a recent session with | 6.6 |
+| `team_invited`, `team_member_joined`, `team_member_left`, `team_renamed` **(phase 2)** | 12.2 | 12.2 |
+
+**On `user:<account_id>`, relay to client:** `presence_state` and `presence_diff` (standard `Phoenix.Presence`, 7.5), and `device_log_updated` with `{"account_id", "head": {"seq", "hash"}}`. A client that receives `device_log_updated` fetches with `device_log_get` and `since_seq = its pinned head_seq`, then validates.
+
+### 7.5 Presence
+
+Presence is keyed by `device_id`. Meta, set by the relay from the socket and the last `presence_update`:
+
+```json
+{"device_id": "A6EH...", "online_at": 1765300000000, "connectable": true, "app_version": "0.31.0"}
+```
+
+`connectable` is `true` when the device accepts connect requests, that is, a host with relay sharing enabled. `app_version` comes from the join payload of `user:<account_id>`: `{"app_version": "0.31.0"}`. The device name and kind come from the verified device log, never from presence. The relay MUST NOT put anything else in presence. A client keeps the current presence of each topic (the last `presence_state`, with every later `presence_diff` applied) and hands it to any part of the app that starts listening later, so a screen opened after the join does not start from an empty list. Standard Phoenix Presence frames:
+
+```json
+[null, null, "user:0190f5a2-...", "presence_diff",
+ {"joins": {"A6EH...": {"metas": [{"phx_ref": "F1x...", "device_id": "A6EH...", "online_at": 1765300000000, "connectable": true, "app_version": "0.31.0"}]}},
+  "leaves": {}}]
+```
+
+### 7.6 Examples of the remaining control events
+
+The topic `device:A6EH...` is shortened below. The full id is 43 characters.
+
+```json
+["4", "32", "device:JUO5...", "connect_cancel", {"request_id": "0190f5a3-0000-7000-8000-000000000001"}]
+["4", "32", "device:JUO5...", "phx_reply", {"status": "ok", "response": {}}]
+
+[null, null, "device:A6EH...", "connect_cancelled", {"request_id": "0190f5a3-0000-7000-8000-000000000001", "reason": "guest_cancelled"}]
+
+["4", "14", "device:A6EH...", "enrol_ticket_revoke", {"ticket_id": "0190f5a5-0000-7000-8000-00000000000a"}]
+["4", "14", "device:A6EH...", "phx_reply", {"status": "ok", "response": {}}]
+
+["4", "15", "device:A6EH...", "enrol_deny", {"enrolment_id": "0190f5a5-0000-7000-8000-00000000000b"}]
+["4", "15", "device:A6EH...", "phx_reply", {"status": "ok", "response": {}}]
+
+[null, null, "device:A6EH...", "enrol_closed", {"enrolment_id": "0190f5a5-0000-7000-8000-00000000000b", "reason": "approved_elsewhere"}]
+
+[null, null, "device:JUO5...", "device_revoked", {"device_id": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0"}]
+
+[null, null, "user:0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e", "device_log_updated",
+ {"account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e", "head": {"seq": 2, "hash": "<entry_hash b64url>"}}]
+
+["5", "1", "user:0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e", "phx_join", {"app_version": "0.31.0"}]
+["5", "1", "user:0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e", "phx_reply", {"status": "ok", "response": {}}]
+
+["4", "16", "device:A6EH...", "presence_update", {"connectable": true}]
+["4", "16", "device:A6EH...", "phx_reply", {"status": "ok", "response": {}}]
+
+["4", "17", "device:A6EH...", "connect_request", {"to_device_id": "...", "request": "...", "signature": "..."}]
+["4", "17", "device:A6EH...", "phx_reply", {"status": "error", "response": {"code": "device_offline", "message": "The device is not online"}}]
+```
+
+The account endpoint, usable with a pre-enrolment or a device-bound token:
+
+```
+GET /api/v1/account
+Authorization: Bearer cra_...
+→ 200 {"account_id": "0190f5a2-...", "display_name": "Sean", "device_id": null,
+       "head": {"seq": 1, "hash": "px5M..."}, "oidc_linked": true}
+```
+
+`head` is `null` while the log is empty. `device_id` is the token's bound device, or `null` before enrolment.
+
+## 8. Connect sequence
+
+### 8.1 Summary
+
+```
+Guest G                          Relay                           Host H
+  | connect_request (signed) ---->|                                 |
+  |<---- reply {request_id} ------|---- connect_offer ------------->|
+  |                               |      H verifies G's log + sig,  |
+  |                               |      checks role (B12)          |
+  |                               |<--- connect_response (signed) --|
+  |<---- connect_answer ----------|                                 |
+  |<---- pipe_ready (initiator) --|---- pipe_ready (responder) ---->|
+  |==== /pipe/v1 =================|==== /pipe/v1 ===================|
+  |---- Noise KK msg 1 ------------------------------------------->|
+  |<--- Noise KK msg 2 --------------------------------------------|
+  |<==== hello / JSON-RPC (encrypted) ============================>|
+  |<--- direct_candidates + upgrade_token (encrypted) -------------|
+  |---- WSS authenticate(relay_upgrade) -------------------------->|  (section 11)
+```
+
+### 8.2 Connect request
+
+G builds:
+
+```
+connect_request = prefix("connect-request")   bytes[35]
+                || relay_origin               str16
+                || request_id                 uuid       fresh, random
+                || issued_at                  ts_ms
+                || guest_account_id           uuid
+                || guest_device_id            bytes[32]
+                || host_device_id             bytes[32]
+                || resume_session_id          uuid       16 zero bytes for a new session (11.4)
+```
+
+and pushes it:
+
+```json
+["4", "30", "device:JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0", "connect_request",
+ {"to_device_id": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+  "request": "<base64url of connect_request>", "signature": "<base64url>"}]
+```
+
+The relay verifies the signature, checks that `guest_device_id` equals the socket's device, and checks that the guest's account may reach the host. That holds if both are the same account, or (phase 2) if the accounts share a team in which the host device is shared. It then checks that the host is online and `connectable`, and applies rate limits. It replies `{"request_id": "..."}`, or an error: `device_offline`, `not_reachable`, `rate_limited`, `too_many_pending`, `too_many_pipes` or `quota_exceeded`. The last two are checked against the **guest's** account (9.2). **Pending** connect requests count toward `too_many_pipes` alongside live pipes, so a guest cannot queue past the cap. A `request_id` the relay has already seen gets `invalid_request`. The relay does not check `issued_at` skew. The host does (step 2). It then delivers:
+
+```json
+[null, null, "device:A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg", "connect_offer",
+ {"request": "<base64url>", "signature": "<base64url>",
+  "guest": {"account_id": "0190f5a2-...", "display_name": "Sean", "head": {"seq": 1, "hash": "px5M..."}}}]
+```
+
+`display_name` is relay-supplied and unauthenticated, so it is shown only next to the verified fingerprint.
+
+The host MUST:
+
+1. Parse `request`, verify `signature` under `guest_device_id`, and check that `host_device_id` is its own id and `relay_origin` is its configured relay.
+2. Check `issued_at` within ±120 s, and that `request_id` has not been seen in the last 10 minutes. It keeps a replay cache for that long.
+3. Obtain the guest account's log (its own account, or `device_log_get`), validate it against its pin (6.6, 6.7), and confirm that `guest_device_id` is active in it.
+4. Decide the role from its local grants (B12; roles are defined by the roles issue, not here). Every active device of the host's **own** account (its own pinned log) gets **Owner** over the whole machine. Another pinned account gets the role and scope (workspaces, repositories, or the whole machine) of its person grant. A host may cap the role a scope narrower than the whole machine carries: Claudette caps it at Viewer until agents and terminals can be confined to a workspace, and applies a stored grant above the cap as the cap. Trust in another account is conferred only when the host user grants it a role: the grant UI MUST show that account's fingerprint (4.3) for the user to compare out of band, and the grant is bound to the fingerprint the user compared, so a grant given to another identity of the account does not apply. Another pinned account with no grant is denied with `no_access`, without prompting the user. If the host user has turned on "ask me before anyone joins", a connect from an account that holds a grant also waits for the user's approval, which shows the account fingerprint, and is denied with `user_declined` (3) if refused or unanswered within 25 s (the host must answer within 30 s, 8.4). A host with nobody to ask denies it. An unpinned account is never prompted for: its offer fails step 3 and gets no answer (below, D66).
+5. Apply its own per-guest-account budget: at most **4** concurrent logical sessions per guest account. The host's own account is exempt. Beyond that it denies with `busy` (2). The relay's pipe limits are charged to the guest (9.2), so this budget is the host's protection against one guest account holding many sessions open.
+
+An offer that fails steps 1 to 3 (bad signature, replay, clock, an unpinned account, a log that does not validate) gets **no answer**, and the host never prompts its user about it (D66). The host cannot sign a response to a request it could not verify, and the relay times it out (8.4). An offer from an account in rollback (6.6) also goes unanswered. A pinned account with no grant gets a signed `no_access`. A host verifies at most **16** offers at once and drops the rest unanswered rather than queuing them.
+
+Wherever the host shows who is connected or who may connect (session lists, the grant UI), it uses the guest device's **name from the verified device log** and the account fingerprint. It never uses `client_name` from `hello`, or the relay's `display_name`, on their own.
+
+### 8.3 Connect response
+
+```
+connect_response = prefix("connect-response")   bytes[36]
+                 || relay_origin                str16
+                 || request_id                  uuid
+                 || issued_at                   ts_ms
+                 || host_device_id              bytes[32]
+                 || guest_device_id             bytes[32]
+                 || decision                    u8      1 = accept, 2 = deny
+                 || deny_reason                 u8      0 when accepted; 1 = no_access, 2 = busy, 3 = user_declined, 4 = resume_unknown
+                 || session_id                  uuid    logical session id (11.3); 16 zero bytes when denied
+```
+
+```json
+["4", "31", "device:A6EH...", "connect_response",
+ {"request_id": "0190f5a3-0000-7000-8000-000000000001",
+  "response": "<base64url of connect_response>", "signature": "<base64url>"}]
+```
+
+The relay forwards it unchanged to the guest:
+
+```json
+[null, null, "device:JUO5...", "connect_answer",
+ {"request_id": "0190f5a3-...", "response": "<base64url>", "signature": "<base64url>"}]
+```
+
+The guest verifies the signature under the host's key from the verified log, and checks that `request_id`, both device ids, `relay_origin` and `issued_at` (±120 s) match. A deny is shown with its reason. The relay cannot forge either answer, so a forged deny shows up as a missing or invalid answer.
+
+### 8.4 Cancellation and timeouts
+
+- The host must answer within **30 s** of the offer. Otherwise the relay sends `connect_cancelled` `{"request_id", "reason": "timeout"}` to both sides.
+- The guest may push `connect_cancel` `{"request_id"}` at any time before `pipe_ready`. The relay then sends `connect_cancelled` with `"reason": "guest_cancelled"` to the host.
+- If either device's socket drops before `pipe_ready`, the relay cancels with `"reason": "peer_offline"`.
+
+### 8.5 Pipe tickets
+
+When it forwards an accept, the relay creates a pipe and sends each side a ticket:
+
+```json
+[null, null, "device:JUO5...", "pipe_ready",
+ {"request_id": "0190f5a3-0000-7000-8000-000000000001",
+  "pipe_id": "0190f5a3-0000-7000-8000-000000000003",
+  "url": "wss://relay.example.com/pipe/v1",
+  "ticket": "<base64url, 32 random bytes>",
+  "role": "initiator",
+  "expires_in": 60}]
+```
+
+The guest is always `initiator` and the host `responder`. Each ticket is single use, valid for **60 s**, and bound to (`pipe_id`, `device_id`, `role`). The relay stores SHA-256 of the ticket. A ticket alone does not authenticate a peer: the Noise handshake does that, so a ticket the relay misdirects only produces a failed handshake.
+
+## 9. Blind pipe
+
+### 9.1 Opening
+
+`GET /pipe/v1` is a WebSocket upgrade over TLS. It is a plain endpoint, not Channels (B10).
+
+1. Within **10 s** of the upgrade, the client sends exactly one **text** frame:
+
+   ```json
+   {"v": 1, "ticket": "<base64url>"}
+   ```
+
+   The ticket goes in the first frame, not the URL, to keep it out of access logs.
+2. The relay validates and consumes the ticket, then answers with a text frame: `{"status": "waiting"}` if the other end has not arrived, then `{"status": "paired", "pipe_id": "..."}` once both are present. If both are already present, it sends only `paired`.
+3. The first end waits at most **30 s** for the second. Otherwise it is closed with `4003`.
+4. After `paired`, **only binary frames** are allowed in both directions. The relay forwards each binary frame unchanged and in order to the other end. Each frame is one Noise message (section 10). The relay never inspects, merges or splits frames.
+
+WebSocket ping and pong frames are answered by the relay on each hop and are not forwarded. Clients ping every **15 s** to keep their hop to the relay open. A relay pong proves only that the relay is alive, not the peer. So **end-to-end liveness** counts only decrypted Noise frames from the peer: a session that has decrypted nothing for **45 s** is dead (the existing `liveness` default in `src/transport/ws.rs`). To keep an idle session alive, each side sends `CONTROL {"type": "keepalive"}` once it has sent nothing for **30 s** (10.5). The relay closes a pipe after **120 s** with no binary frame in either direction (`4011`), which keepalives prevent.
+
+### 9.2 Caps and quota
+
+| Limit | Default | Effect when reached |
+|---|---|---|
+| Frame size | 65535 bytes (`pipe_frame_max_bytes`, fixed, not configurable) | Close `4008`. |
+| Bytes per pipe, both directions | 1 GiB (`pipe_max_bytes`), metered | Close `4005`. |
+| Pipe duration | 4 h (`pipe_max_seconds`) | Close `4006`. The client reconnects with `resume_session_id` (11.4). |
+| Bytes per account per UTC day | 10 GiB (`account_daily_pipe_bytes`), metered | Close `4007`. New tickets are refused with `quota_exceeded` until 00:00 UTC. |
+| Concurrent pipes per account | 8 | `connect_request` is refused with `too_many_pipes`. |
+
+**Attribution.** Pipe concurrency and bytes are charged to the **initiator's** (guest's) account only. `too_many_pipes` counts the pipes in which the requesting guest's account is the initiator. `account_daily_pipe_bytes` counts bytes in both directions of those pipes. A guest therefore cannot use up a host account's quota or pipe slots: the host account is charged only for pipes it initiates as a guest elsewhere. Hosts protect themselves against a busy guest with their per-guest-account session budget (8.2 step 5) and by denying.
+
+**Metering.** The relay charges each binary frame its payload **plus 64 bytes**, in both directions (D46). That metered size counts toward `pipe_max_bytes`, toward `account_daily_pipe_bytes`, and toward the in-flight limit of the flow control in 9.3. The overhead keeps a flood of empty or tiny frames from queuing without limit or from moving data for free. The two byte limits are therefore reached slightly before that many payload bytes have passed: a pipe of full 65535-byte frames carries about 0.1 % less payload than the limit. The bytes delivered are unchanged.
+
+### 9.3 Close codes
+
+When one end closes or fails, the relay closes the other end with the code below and a short reason string. When an end **breaks a rule** (`4008`, `4009`), that end gets the code, and its peer gets `4004` at once, without waiting for the offender's close handshake. When a **cap** is hit (`4005`, `4006`, `4007`, `4010`, `4011`), both ends get the same code.
+
+**Backpressure.** Per direction, when 1 MiB (`pipe_inflight_bytes`, metered as in 9.2) is queued at the relay for one end, the relay stops reading the sending end's socket until the queue drains to half that. TCP backpressure then reaches the sender. Delivered bytes are unchanged. A reader that never reads cannot grow relay memory: it eventually hits the idle or time cap. When both directions are full at once, a waiting end writes its peer's queued frames, in order, instead of reading more input, so the two ends cannot deadlock.
+
+| Code | Name | Meaning |
+|---|---|---|
+| 1000 | normal | An end closed normally. The other end receives `4004`. |
+| 1001 | going_away | The relay is shutting down. |
+| 4001 | bad_ticket | Unknown, expired, used or malformed ticket, or a bad first frame. |
+| 4002 | auth_timeout | No ticket frame within 10 s. |
+| 4003 | peer_timeout | The other end did not arrive within 30 s. |
+| 4004 | peer_closed | The other end closed or dropped. |
+| 4005 | byte_cap | `pipe_max_bytes` reached. |
+| 4006 | time_cap | `pipe_max_seconds` reached. |
+| 4007 | quota_exceeded | The account's daily quota was reached. |
+| 1009 | message_too_big | Frame over 1 MiB, the WebSocket transport cap, refused before the pipe handler sees it. |
+| 4008 | frame_too_large | Frame over `pipe_frame_max_bytes` (65535) and up to 1 MiB. |
+| 4009 | protocol_violation | A text frame after `paired`, a second ticket frame, or any data frame sent while waiting for the peer (before `paired`). The ticket frame itself ignores unknown JSON fields. |
+| 4010 | revoked | A device or account in this pipe was revoked. |
+| 4011 | idle | No binary frame for 120 s. |
+
+## 10. End-to-end session inside the pipe (Noise)
+
+### 10.1 Pattern
+
+`Noise_KK_25519_ChaChaPoly_BLAKE2s`, implemented with `snow` 0.10 in Rust.
+
+- **Why KK:** both sides already know each other's static X25519 key from the verified device log, so neither key travels in the handshake. Both are authenticated by the handshake itself. It completes in one round trip. `XX` would send statics that are already known and add a round trip. `IK` would leave the responder's identity check until after the first message, for no benefit here.
+- **Static keys:** each side's `x25519` secret from the keychain. The remote static is the `x25519_pub` from the peer's add record, and it is used only after the peer's log validates and the peer device is active.
+- **Roles:** the guest is the Noise initiator.
+
+### 10.2 Prologue
+
+```
+prologue = prefix("noise-prologue")   bytes[34]
+         || pipe_id                   uuid
+         || request_id                uuid
+         || session_id                uuid
+         || guest_device_id           bytes[32]
+         || host_device_id            bytes[32]
+```
+
+The prologue is 146 bytes. The protocol version is bound by the `v1` in the prefix. A relay that alters `pipe_id` or cross-wires two connect requests makes the handshake fail.
+
+### 10.3 Handshake
+
+Each handshake message is one binary pipe frame.
+
+1. Initiator to responder: `-> e, es, ss`, with an **empty payload**. 48 bytes.
+2. Responder to initiator: `<- e, ee, se`, with an **empty payload**. 48 bytes.
+
+Payloads are empty because message 1 has no forward secrecy for its payload. Everything is sent after the handshake. Both sides then switch to transport mode (`into_transport_mode()`). The handshake must complete within **15 s** of `paired`. Otherwise the side that is waiting closes the pipe with 1000 and reports `handshake_timeout`. Any decryption failure, during the handshake or after it, ends the session at once with no retry on that pipe.
+
+### 10.4 Framing inside Noise
+
+Each binary pipe frame after the handshake is exactly one Noise transport message: ciphertext of at most **65535** bytes, so plaintext of at most **65519** bytes (snow's `MAXMSGLEN` minus the 16-byte tag). Each plaintext is:
+
+```
+plaintext = frame_type   u8
+          || body        bytes[0 .. 65518]
+```
+
+| `frame_type` | Name | Body |
+|---|---|---|
+| `0x01` | `RPC_FINAL` | The last (or only) chunk of one JSON message, UTF-8. |
+| `0x02` | `RPC_MORE` | A non-final chunk of one JSON message. |
+| `0x03` | `CONTROL` | One complete JSON control object (10.5). It must fit in one frame. |
+| `0x04` | `REKEY` | Empty. See 10.6. |
+
+- **JSON messages** are exactly the existing envelopes, byte for byte as `claudette-server` reads and writes them today. Requests are `{"id": n, "method": "...", "params": {...}}`. Responses are `{"id": n, "result": ...}` or `{"id": n, "error": {"code": c, "message": "..."}}`. Events are `{"event": "...", "payload": {...}}`, including `server-events-dropped`.
+- **Chunking:** a sender splits a JSON message into chunks of at most 65518 bytes: zero or more `RPC_MORE` frames, then one `RPC_FINAL`. The chunks of one message are contiguous in that direction. `CONTROL` and `REKEY` frames MAY be interleaved between them. The receiver concatenates the chunks and parses the result. A reassembled message larger than **16 MiB** (16777216 bytes) is a protocol error: the receiver sends `CONTROL {"type": "error", "code": "message_too_large"}` and closes.
+- Unknown `frame_type`: the receiver sends an error control with `"code": "unknown_frame"` and closes.
+- Clients MUST NOT send `authenticate` or `revoke_session` inside a pipe session. The Noise session is the authentication. The host answers either with `{"code": -1, "message": "not available on relayed sessions"}`. A guest ends a session by closing the pipe.
+
+### 10.5 Control messages
+
+All control messages are JSON objects with a `type` field. Unknown types are ignored.
+
+**`hello`**: the first transport message from each side. The host sends its hello as soon as the handshake completes. The guest sends its hello at the same time. Neither side sends RPC traffic before it has received the peer's hello.
+
+Guest to host:
+
+```json
+{"type": "hello", "v": 1, "app_version": "0.31.0", "client_name": "Pixel",
+ "head": {"account_id": "0190f5a2-...", "seq": 1, "hash": "px5MxQeJYVaSG_fmMs3gSI914JyTNfdHGzR4Jq3O3No"},
+ "features": ["direct_wss"]}
+```
+
+Host to guest:
+
+```json
+{"type": "hello", "v": 1, "app_version": "0.31.0", "server_name": "Studio Mac",
+ "head": {"account_id": "0190f5a2-...", "seq": 1, "hash": "px5MxQeJYVaSG_fmMs3gSI914JyTNfdHGzR4Jq3O3No"},
+ "session_id": "0190f5a3-0000-7000-8000-000000000002", "resumed": false,
+ "role": "operator", "features": ["direct_wss"]}
+```
+
+- `head` is the sender's own account log head (6.6), and it is **required**. A `hello` without a `head` object, or whose `head.account_id` is not the sender's verified account, is a protocol error: the receiver sends `CONTROL {"type": "error", "code": "protocol_error"}` (the host) or fails the connect (the guest), and closes. Each side checks the other's head as described in 6.6 before any request is served; a peer log that fails validation counts as a rollback (6.6; client gap tracked in #1168). A sender MUST NOT send a `null` head: a device with no own-account pin does not start a session. **Client gap, tracked in #1170:** the current code would send `"head": null` if it had no own pin, which the peer rejects.
+- Each side waits at most **15 s** for the peer's `hello`.
+- Instead of its `hello`, the host may send `session_ended` as the first control message, when the session ended before its transport arrived (for example the guest device was revoked between the answer and the pipe). The guest then fails the connect with that reason.
+- `role` is informational for the guest UI. The host enforces roles on every call (B12).
+- `features` lists the optional in-session features the sender supports, so that the two ends' versions can differ (`direct_wss`, `iroh`). A host lists `direct_wss` only when it can offer a direct listener (11.1); the list may be empty.
+- `server_name` plays the role of the `server_name` returned by today's `authenticate`.
+- `client_name` and `server_name` are self-asserted and are used for logs only. Both UIs show the peer device's name from its verified device log (8.2).
+
+Other control messages:
+
+| `type` | Direction | Fields | Section |
+|---|---|---|---|
+| `direct_candidates` | host to guest | `candidates`, `cert_fingerprint`, `upgrade_token`, `expires_in` | 11.1 |
+| `transport_moved` | host to guest, on the pipe | `to` (`"direct"` or `"iroh"`) | 11.3 |
+| `keepalive` | either | none: `{"type": "keepalive"}` | 9.1 |
+| `session_ended` | host to guest | `reason`: `"access_revoked"`, `"device_revoked"`, `"ended_by_host"`, `"device_log_rollback"`, `"device_log_unavailable"`; the host then closes the transport. Internal causes (a grace period that ran out, a protocol error) are sent as `ended_by_host`. | 6.6, 11.5 |
+| `role_changed` | host to guest | `role` | 11.5 |
+| `iroh_candidates` **(phase 4)** | host to guest | 14.3 | 14.3 |
+| `error` | either | `code`, `message` | 10.4 |
+
+### 10.6 Rekeying
+
+Each side rekeys its **sending** direction after **65536** transport messages sent since the last rekey, or after **30 minutes** since the last rekey, whichever comes first. To do so, it:
+
+1. Sends a `REKEY` frame encrypted under the current key.
+2. Calls `TransportState::rekey_outgoing()`.
+
+When a receiver decrypts a `REKEY` frame, it calls `rekey_incoming()` before decrypting the next frame. WebSocket delivers frames in order, so the two ends stay in step. Noise nonces are never reused, and with this schedule the 64-bit nonce cannot run out.
+
+## 11. Direct upgrade and logical sessions
+
+### 11.1 Candidates and token
+
+If the host offers direct connections, it sends this after both hellos, if both hellos list `direct_wss` and the relay advertised `direct_wss`. The listener is a **relay-mode** WSS listener of its own, not the "Share this machine" server: it binds only when a session first gets this offer (never at launch), binds only the addresses it offers (never the wildcard), each on its own port (ephemeral by default), and stops once no session holds a live upgrade token or a direct connection. It runs no mDNS and no pairing, and accepts only `relay_upgrade` (11.2).
+
+```json
+{"type": "direct_candidates",
+ "candidates": [{"host": "192.168.1.20", "port": 7683}, {"host": "studio.local", "port": 7683}, {"host": "fd12:3456::20", "port": 7683}],
+ "cert_fingerprint": "b00724f2cdfd2ddab21a9963967f35eaf8268c48360a4b656bce4d11a20a5afb",
+ "upgrade_token": "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU",
+ "expires_in": 120}
+```
+
+- Candidates travel **inside Noise**, not through the relay. The relay learns no LAN addresses, and cannot substitute an address or certificate fingerprint to send the guest, and its upgrade token, to a listener it controls.
+- There are at most 8 candidates, in the host's preference order. `host` is an IP literal or a DNS name. The current host offers only IPv4 LAN literals, private ranges first, with no loopback or link-local addresses.
+- The guest drops any candidate that cannot be another machine before probing (loopback, link-local, unspecified and multicast IP literals, IPv4-mapped forms included, and `localhost` names), so a host cannot point its guest at the guest's own services.
+- `upgrade_token` is 32 random bytes, single use, valid for `expires_in` seconds (120), and bound by the host to (`session_id`, `guest_device_id`). The host keeps only its SHA-256. Sending a new `direct_candidates` message invalidates the previous token. The host sends one offer per pipe attachment (each connect or resume); re-offering after a network change is not implemented yet (11.4).
+
+### 11.2 Upgrade authentication on the WSS listener
+
+The guest probes every candidate in parallel. Each probe has a **5 s** connect timeout, and the whole attempt is capped at **10 s**. A probe connects to `wss://host:port` and requires that the certificate fingerprint equals `cert_fingerprint`, with the existing TOFU-capturing verifier. The first probe to pass the fingerprint check wins, and the others are closed. The winner sends the existing `authenticate` method with a new, additive parameter:
+
+```
+direct_upgrade = prefix("direct-upgrade")   bytes[34]
+               || upgrade_token             bytes[32]
+               || session_id                uuid
+               || guest_device_id           bytes[32]
+               || host_device_id            bytes[32]
+               || cert_fingerprint          bytes[32]   raw SHA-256 of the certificate the guest saw
+```
+
+```json
+{"id": 0, "method": "authenticate",
+ "params": {"relay_upgrade": {
+   "v": 1,
+   "token": "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU",
+   "session_id": "0190f5a3-0000-7000-8000-000000000002",
+   "device_id": "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+   "signature": "mk7owXgCylC84Rjf1KOLrHSyWR8wGB9agEkfyJ5fH6ktoIXG19Ru8pIq0zTZDPp9kHGnmbOtPfgjSWsZfLWoCw"}}}
+```
+
+The host accepts only if:
+
+- the token is known, unexpired and unused. It is consumed when first presented, **before** the checks below, so a failed attempt also uses it up;
+- `session_id` and `device_id` match the token's binding, as the host recorded it for its own live session. The request's `device_id` is only compared, never trusted;
+- the guest device is still active and still has a role;
+- `signature` verifies over `direct_upgrade`, built with the host's **own** certificate fingerprint. A guest that was sent to a different certificate fails here, even if the token leaked.
+
+The guest signs the fingerprint of the certificate from its own TLS handshake, not the one it was sent; once pinning passed the two are equal, and the proof binds what the guest actually saw.
+
+On success it replies:
+
+```json
+{"id": 0, "result": {"server_name": "Studio Mac", "session_id": "0190f5a3-0000-7000-8000-000000000002", "resumed": true}}
+```
+
+This is additive to `src-server/src/ws.rs`. The `session_token` and `pairing_token` paths and their error codes are unchanged. The relay-mode listener refuses `session_token` and `pairing_token` with the same `-2`, and the Share server (which has no relay context) answers `relay_upgrade` as an older server does. An older server that does not know `relay_upgrade` finds neither token and returns the existing `{"code": -2, "message": "Authentication failed (1/3)"}`. The guest treats **any** error, timeout or fingerprint mismatch as "no direct path" and stays on the pipe. A relay-upgraded connection issues no `session_token` and does not appear in the server's paired-sessions list. Its lifetime is the logical session's.
+
+### 11.3 Logical session and cutover
+
+A **logical session** is identified by `session_id`. It is chosen by the host in the connect response and outlives any single transport. It owns everything the existing server ties to a connection: the event subscription, the opened PTYs (today `serve_authenticated` in `src-server/src/ws.rs` closes them when the socket ends), and the caller identity and role. Pending permission prompts are **not** per connection. They belong to the agent session (`AgentSessionState::pending_permissions`) and are visible to every authorised client, so a transport swap does not touch them. Exactly one transport carries the session's events at a time.
+
+Cutover from pipe to direct:
+
+1. The upgrade succeeds on the direct socket. **Before** it sends the `authenticate` result, the host makes the direct socket the session's event transport and sends `CONTROL {"type": "transport_moved", "to": "direct"}` on the pipe. That message is the last event the pipe carries. The pipe then hands its own event subscription to the direct socket, exactly once, so no event is lost or sent twice; if nothing is handed over within 5 s (or no transport was attached), the direct socket subscribes afresh and reports the gap as `server-events-dropped`. If `transport_moved` cannot be queued, the host aborts the pipe, and the guest takes the pipe-lost path in step 3. The direct socket sends `relay-role-changed` with the current role when it starts (11.5), since a role change during the cutover reaches neither transport otherwise.
+2. Responses to requests that arrived on the pipe are still sent on the pipe.
+3. The guest sends all new requests on the direct socket after the `authenticate` result. It buffers events that arrive on the direct socket until it has read `transport_moved` from the pipe, then processes the pipe's remaining frames, then the buffer. This preserves event order. If the pipe dies before `transport_moved` arrives, the guest cannot know whether events were lost between the last pipe frame and the cutover. It then processes the buffered direct events immediately, treats the gap as `server-events-dropped` (resyncs from snapshots as it does today), and continues on the direct socket. The buffer is capped at 4096 events, the same as the host's event channel. Overflow is handled the same way.
+4. The guest closes the pipe (WebSocket 1000) once `transport_moved` has arrived and no pipe request is outstanding, or after **30 s** (the drain window). Requests still outstanding then get up to one request timeout more; whatever is left after that fails with the existing "connection closed, the request may still have completed" error (`-3`). The host applies the same rule to a moved pipe on its side: it answers the requests the pipe carried for the drain window, extended while any is still running by at most one request timeout, reading nothing new in the extension, then closes it.
+5. A moved transport stops at once when the session ends, whether or not the guest closed it, and a request that arrives after the end is refused (`-1`, "the relayed session ended").
+6. If the pipe dies before the guest has the `authenticate` result, the guest drops the direct socket and the logical transport closes; the caller resumes (11.4). A guest that reads `transport_moved` with no direct socket and no attempt in flight (the result was lost) closes the pipe at once and resumes, rather than waiting on a silent pipe.
+
+### 11.4 Resume and fallback
+
+- When every transport of a logical session is gone, the host keeps the session for a **60 s grace period**. After that, it closes the session's PTYs and drops it, which matches today's per-connection behaviour, with a delay.
+- **Fallback.** If the direct socket drops, the guest sends a new `connect_request` with `resume_session_id = session_id`. If the host still holds that session for this guest device **and** this guest account, it accepts with the **same** `session_id`, and its hello carries `"resumed": true`. If the session ended because access went away (`access_revoked` or `device_revoked`), the host denies with `no_access` (1), so the guest does not start a new session only to be refused. Otherwise it denies with `resume_unknown` (4), and the guest starts a new session. The host remembers why a session ended for 10 minutes after dropping it, and tells only that session's own guest. On resume, the host sends `server-events-dropped` first, so the client resyncs from snapshots as it does today. The current host does not buffer events per detached session, so it always sends it on resume. A new direct upgrade may follow.
+- **The re-check on resume** (11.5) is part of the resume itself. Verifying the offer fetches the guest's log against the pin (8.2 step 3). The guest's `hello` head is then checked (6.6). Just before serving, the host checks the session against its pin **as it is at that moment**: the guest device must still be active, and the account must have no rollback floor. The last check also covers a new session whose offer was verified against an older pin. A session that fails it ends with `device_revoked` or `device_log_rollback`.
+- Direct probing is retried when new `direct_candidates` arrive or the guest's network changes, and at most once per 60 s. The current host sends candidates once per pipe attachment and does not yet re-send them after its own network changes; a resume brings a fresh offer.
+- Without a relay, or with a host that does not run the WSS listener, sessions stay on the pipe. This is fully functional, only slower.
+
+### 11.5 Access changes reach live sessions
+
+The host is the authority (B12), so it MUST apply access changes to **every live logical session** of the affected guest, whether it is on the pipe, on direct WSS or (phase 4) on iroh. It does so at once, not at the next connect.
+
+- **Role change** (grant edited): the host re-applies the new role to the session's caller from the next request on, and sends `role_changed` `{"role": "viewer"}`. Requests already running finish under the old role. A changed scope applies the same way, with no notice of its own (the guest re-reads its data on the next `load_initial_data`); terminals the session opened in workspaces outside the new scope are closed.
+- **Grant removed**, guest device revoked in a verified log, or guest account identity changed: the host sends `session_ended` with the matching reason, closes every transport of the session, and closes its PTYs at once with no 60 s grace. It also refuses resume.
+- **On direct WSS** there is no Noise control channel, so the same notices are sent as ordinary events: `{"event": "relay-session-ended", "payload": {"reason": "access_revoked"}}` and `{"event": "relay-role-changed", "payload": {"role": "viewer"}}`. Older clients ignore unknown events, and the host closes the socket anyway. A direct socket also sends `relay-role-changed` once when it starts, with the role at that moment (11.3 step 1); a guest treats a role equal to the one it holds as no change.
+- **Over a real relay, a revoked guest learns why from the relay.** The relay closes a revoked device's pipes with `4010` (6.5), usually before the host's `session_ended` can reach it. The guest therefore takes the reason from the `device_revoked` push on its own control socket and from its client's stop reason (7.2), not from the session (D58). The current guest transport does not read the pipe's close code after `paired`; it only sees the pipe close. Mapping "pipe closed, and own socket closed with `4010`" to `device_revoked` in one place, and making the in-process test relay model that ordering, is tracked in #1148.
+- **Detecting revocation:** the host re-validates the guest's log (6.6) when it receives `device_log_updated` for the guest account or `device_revoked` for one of its devices, on every resume (11.4, which describes how), whenever a fetch made while verifying an offer moved the account's pin, after it has missed relay events, and at least every **10 minutes** while any session of that account is live. This matters most on direct transports, which the relay no longer sees. If the host cannot fetch the log, for example because the relay is down, existing sessions continue and the check is retried. Missing log data never grants access: a new session or resume whose `hello` head cannot be checked is refused with `device_log_unavailable` (6.6).
+- **Session list:** the host keeps a list of live logical sessions (guest account, device name from the log, fingerprint, role, transport (`pipe` or `direct`), start time) that its UI can show. The user can end any session from it (reason `ended_by_host`).
+- **Implementation note:** the role code (#1112) resolves the caller once, at authentication. Hosts MUST make the caller's role in a live session updatable, for example through a shared per-session cell that each dispatch reads, so that these rules hold.
+
+### 11.6 Attribution and workspace presence (phase 2)
+
+Both run inside the session as ordinary RPC and events, the same on the pipe, on direct WSS and on a paired (non-relay) connection. The relay sees neither.
+
+**Attribution.** The host records the author of every `send_chat_message`, `steer_queued_chat_message`, `submit_agent_answer`, `submit_agent_approval` and `submit_plan_approval` that a guest sends. The author is the session's caller, never a request field: for a relayed session the guest's account id, the account fingerprint of its pinned log (6.3, the identity), the device id and device name from that log, and the account name from the connect offer, kept as an unverified label only; for a paired device the name it paired with. An action from the host's own user records nothing, so anything without a record, including history from before attribution, is the host user's.
+
+- The host gives every prompt and steer a `message_id` before the role check: the client's (`message_id`, or `messageId`) when it sent a non-empty one, a fresh UUID otherwise. It records the author against that id **before** the host writes the message, so the message never exists without its author. A `message_id` already used by a message or by another record is refused, so a guest cannot claim someone else's message. If the call fails and the message was never written, the record is dropped; a host may queue a steer and write it later, so a call that succeeded keeps it.
+- Answers and approvals are recorded against `(chat, tool_use_id)` once they succeeded.
+- Chat history (`load_chat_history`, `get_chat_snapshot`, the desktop's history pages) carries an `author` on each message that has one: `{"kind": "relay", "account_id", "account_fingerprint", "device_id", "device_name", "display_name"?, "own_account"}` or `{"kind": "paired_device", "device_name"}`. Older clients ignore it. A message without `author` is the host user's, except one the guest sent itself; a guest that does not know whether the host records authors (it has not answered `presence.update`) keeps showing unattributed messages as its own, as before attribution. Clients MUST accept an `author.kind` they do not know and show it as another device: later releases reserve `agent` and `factory`. Device and account names are stored without control or Unicode format characters (bidi controls, zero-width characters) and at most 64 characters.
+- With the host setting `relay_name_authors_for_agent` on (off by default; a `relay_` setting, so no remote caller can write it), the prompt the agent receives starts with one line naming a remote author. Names in it are reduced to printable text without brackets, quotes or newlines, and at most 48 characters, and a relay-supplied name is called unverified. A line of the prompt that starts with `[Claudette:` (any case, ignoring leading whitespace, format characters such as zero-width or bidi controls, and full-width forms such as `［`) is prefixed with `(quoted by the sender)`, so only the host's line reads as one. The stored message stays as sent.
+
+**Workspace presence.** Who is viewing a workspace, typing in one of its chats, or in one of its terminals. It is small, frequent and droppable.
+
+| Method | Minimum role | Scope | Params | Result |
+|---|---|---|---|---|
+| `presence.update` | Viewer | `workspace_id` in scope | `workspace_id`, `chat_session_id`?, `typing`?, `in_terminal`? | `{"you": <key>, "presence": <workspace-presence>}` |
+| `presence.leave` | Viewer | none | `{}` | `{"ok": true}` |
+
+- A report lasts **30 s**; clients report every **10 s** while they show a workspace, at once on a chat switch, when typing starts (at most every 2.5 s) and when a terminal gains or loses focus. "Typing" lasts **6 s** after the report that set it. A participant is in one workspace at a time.
+- The host drops `typing` from a caller below Collaborator and `in_terminal` below Operator, and drops a `chat_session_id` that is not a chat of `workspace_id`, for its own user's reports too. It refuses a report whose `workspace_id` is not a workspace it holds, or whose ids are longer than 128 bytes.
+- One participant causes at most one `workspace-presence` event per **250 ms**, counting both reports and leaves; a change that comes sooner is published with the host's next sweep (every 2 s).
+- The participant key is opaque (`p-` and 16 hex digits derived from the session id), so one guest never learns another's session id. The host's own user is `"local"`. The host forgets a participant when it sends `presence.leave`, when its session ends or its paired socket closes, and otherwise when its report runs out.
+- Whenever what a workspace shows changes, the host publishes `workspace-presence` with `{"workspace_id", "participants": [{"key", "author", "chat_session_id", "typing", "in_terminal"}]}`, `author` as in history and `null` for the host's user. Its minimum role is Viewer, and it carries `workspace_id`, so a caller with a narrower scope receives it only for workspaces in its scope. Participants carry flags and names only, never terminal content.
+- A transport whose guest falls behind drops `workspace-presence` events without counting them toward `server-events-dropped`: the next report replaces them.
+- A host without presence answers `Unknown method`; guests ignore errors from both methods.
+
+## 12. Teams and invites (phase 2)
+
+### 12.1 What the relay stores
+
+Teams are for visibility and reachability only. Roles stay on the host (B12). The relay stores:
+
+- `team(team_id, name, created_by_account_id, owner_account_id, created_at)`
+- `membership(team_id, account_id, joined_at)`
+- `shared_device(team_id, device_id, account_id)`: devices whose owner chose to show them to the team. The default is none. A row hangs off its account's membership.
+- `invite(invite_id, team_id, inviter_account_id, inviter_device_id, target_account_id?, secret_hash?, expires_at, used_at, used_by_account_id, declined_at)` plus the signed invite record. Exactly one of `target_account_id` and `secret_hash` is set. A row hangs off its inviter's membership.
+
+The relay can see team names, membership, the owner, which devices are shared, invites (who invited whom, used or declined), and when members are online. It cannot see what members do in sessions.
+
+**Owner (D50).** The creator starts as the team's owner. Only the owner may rename the team or remove members, and the owner cannot remove itself. Any member may invite and may share its own devices. An owner who leaves hands the team to the longest-standing member (earliest `joined_at`). The last member to leave deletes the team. Ownership controls relay-side membership and visibility only. It is not a host role and grants nothing on any device (B12): hosts still decide every session by their own grants.
+
+**Leaving and removal (D51).** One transaction deletes the membership, and with it the member's shared devices and the invites the member created. Unused invites addressed to the member go too. A removal also deletes every unused link invite of the team, since the removed member may hold another member's link. From that commit on, the former member has no team presence, no `team_list` entry, no team-based log reads (6.6) and no team-based reachability (8.2). The relay does **not** cancel pending connect requests or close live pipes between the former member and team devices. The host is the authority (11.5), and the former member may still reach some of those devices through another team.
+
+**Invite life.** A successful redeem deletes the joiner's other unused targeted invites to that team. An invite is void once its inviter device is no longer active in the inviter's current log epoch (revoked, or the account recovered, 5.2). Such invites are not deleted; a redeem refuses them. Expired invites are kept one more day, so a late redeem still gets `invite_expired`, then deleted.
+
+### 12.2 Events on `device:<id>`
+
+| Event | Payload | Reply | Who may send it |
+|---|---|---|---|
+| `team_create` | `{"name"}` (1 to 64 bytes) | `{"team_id"}` | Any device. The caller's account becomes owner and only member. |
+| `team_rename` | `{"team_id", "name"}` (1 to 64 bytes) | `{}` | The owner. |
+| `team_invite_create` | `{"team_id", "target_account_id"?, "invite": "<record b64url>", "signature"}` | `{"invite_id"}` | A member's device; the record's inviter device is the sender. |
+| `team_invite_redeem` | `{"invite_id", "secret"?}` | `{"team_id", "name", "invite": {...}, "inviter": {"account_id", "display_name"}}` | The holder of the link secret, or the invite's target. |
+| `team_invite_decline` | `{"invite_id"}` | `{}` | The invite's target. |
+| `team_leave` | `{"team_id"}` | `{}` | A member. |
+| `team_remove_member` | `{"team_id", "account_id"}` | `{}` | The owner, for another member. |
+| `team_share_device` | `{"team_id", "shared": true \| false}` | `{}` | A member's device, for itself. |
+| `team_list` | `{}` | `{"teams": [{"team_id", "name", "owner_account_id", "members": [{"account_id", "display_name", "head"}], "shared_devices": [{"account_id", "device_id"}]}], "invites": [{"invite_id", "team_id", "name", "inviter": {"account_id", "display_name"}}]}` | Any device. |
+
+`team_list` returns only the caller's teams. `shared_devices` lists only devices active in their account's current log epoch. A member's `head` is `null` when that account's log is empty, for example right after a recovery and before the new root is posted. `invites` lists the caller's pending targeted invites: unused, undeclined and unexpired. Pushes are not re-delivered (7.3), so a client re-reads `team_list` on every (re)connect to see invites it missed.
+
+Relay pushes:
+
+- `team_invited` `{"invite_id", "team_id", "name", "inviter": {"account_id", "display_name"}}` goes to every active device of a targeted invite's account.
+- `team_member_joined` `{"team_id", "account_id", "display_name", "head"}` and `team_renamed` `{"team_id", "name"}` go to every active device of every member.
+- `team_member_left` `{"team_id", "account_id", "reason", "owner_account_id"}` goes to every active device of every remaining member **and** of the former member. `reason` is `left` or `removed`. `owner_account_id` is the owner after the change, so a hand-over reaches the new owner and every client, or `null` when the last member left and the team was deleted.
+
+Errors, besides `feature_disabled` (3.2) and `rate_limited` (15):
+
+- A team id that is unknown, malformed or not the caller's team is `unauthorized`, so team ids cannot be probed. (`team_invite_create` answers a malformed team id with `invalid_request`.) So is an owner-only action by another member, a share by a non-member, and removing an account that is not a member. Removing oneself, or any malformed field, is `invalid_request`.
+- `team_create` and `team_invite_redeem` refuse with `too_many_teams` past the per-account cap (15).
+- `team_invite_create` checks, in this order of concern: the record parses exactly (12.3); its origin, team, inviter account and inviter device match the socket and payload; exactly one of target and secret hash is set, and the target matches `target_account_id`; `expires_at` is in the future and at most 7 days ahead (with the 120 s skew allowance of 2.5); the signature verifies under the sending device; the sender is a member; a target exists and is not yet a member (`already_member`); the team's open-invite cap, one open invite per (team, target), and the per-target cap across teams (all `too_many_invites`); the `invite_id` is not already stored. A record that does not match, an unknown target, an `invite_id` already stored or an expiry too far ahead is `invalid_request`; a bad signature is `signature_invalid`.
+- `team_invite_redeem` first requires the caller to hold the link secret (SHA-256 match) or be the target, before anything about the invite is revealed; otherwise, and for an unknown `invite_id`, it is `invalid_invite`. A targeted invite redeemed **with** a `secret` is refused the same way. Then, in order: used or declined is `invalid_invite`; expired is `invite_expired`; an inviter device no longer active (12.1) is `invalid_invite`; then `already_member`, `team_full` and `too_many_teams`, none of which use up the invite. Redeeming is exactly once.
+- `team_invite_decline` of an invite that is not the caller's, or is used, declined or expired, is `invalid_invite`.
+
+Examples:
+
+```json
+["4", "50", "device:A6EH...", "team_create", {"name": "Platform"}]
+["4", "50", "device:A6EH...", "phx_reply", {"status": "ok", "response": {"team_id": "0190f5a6-0000-7000-8000-000000000001"}}]
+
+["4", "51", "device:A6EH...", "team_invite_create",
+ {"team_id": "0190f5a6-0000-7000-8000-000000000001", "target_account_id": null,
+  "invite": "<base64url of team_invite>", "signature": "<base64url>"}]
+["4", "51", "device:A6EH...", "phx_reply", {"status": "ok", "response": {"invite_id": "0190f5a6-0000-7000-8000-000000000004"}}]
+
+[null, null, "device:JUO5...", "team_invited",
+ {"invite_id": "0190f5a6-0000-7000-8000-000000000004", "team_id": "0190f5a6-0000-7000-8000-000000000001", "name": "Platform",
+  "inviter": {"account_id": "0190f5a2-...", "display_name": "Sean"}}]
+
+["4", "52", "device:JUO5...", "team_invite_redeem", {"invite_id": "0190f5a6-0000-7000-8000-000000000004", "secret": "<base64url>"}]
+["4", "52", "device:JUO5...", "phx_reply",
+ {"status": "ok", "response": {"team_id": "0190f5a6-0000-7000-8000-000000000001", "name": "Platform",
+  "invite": {"record": "<base64url of team_invite>", "signature": "<base64url>"},
+  "inviter": {"account_id": "0190f5a2-...", "display_name": "Sean"}}}]
+
+[null, null, "device:A6EH...", "team_member_joined",
+ {"team_id": "0190f5a6-0000-7000-8000-000000000001", "account_id": "0190f5a7-...", "display_name": "Kim",
+  "head": {"seq": 0, "hash": "<entry_hash b64url>"}}]
+
+[null, null, "device:A6EH...", "team_member_left",
+ {"team_id": "0190f5a6-0000-7000-8000-000000000001", "account_id": "0190f5a7-...", "reason": "left",
+  "owner_account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e"}]
+
+["4", "57", "device:A6EH...", "team_rename", {"team_id": "0190f5a6-0000-7000-8000-000000000001", "name": "Platform team"}]
+["4", "57", "device:A6EH...", "phx_reply", {"status": "ok", "response": {}}]
+
+[null, null, "device:A6EH...", "team_renamed", {"team_id": "0190f5a6-0000-7000-8000-000000000001", "name": "Platform team"}]
+
+["4", "58", "device:A6EH...", "team_remove_member",
+ {"team_id": "0190f5a6-0000-7000-8000-000000000001", "account_id": "0190f5a7-0000-7000-8000-000000000009"}]
+["4", "58", "device:A6EH...", "phx_reply", {"status": "ok", "response": {}}]
+
+["4", "60", "device:JUO5...", "team_invite_decline", {"invite_id": "0190f5a6-0000-7000-8000-000000000004"}]
+["4", "60", "device:JUO5...", "phx_reply", {"status": "ok", "response": {}}]
+
+["4", "53", "device:A6EH...", "team_share_device", {"team_id": "0190f5a6-0000-7000-8000-000000000001", "shared": true}]
+["4", "53", "device:A6EH...", "phx_reply", {"status": "ok", "response": {}}]
+
+["4", "55", "device:A6EH...", "team_share_device", {"team_id": "0190f5a6-0000-7000-8000-000000000001", "shared": false}]
+["4", "55", "device:A6EH...", "phx_reply", {"status": "ok", "response": {}}]
+
+["4", "56", "device:A6EH...", "team_list", {}]
+["4", "56", "device:A6EH...", "phx_reply",
+ {"status": "ok", "response": {"teams": [
+   {"team_id": "0190f5a6-0000-7000-8000-000000000001", "name": "Platform",
+    "owner_account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e",
+    "members": [
+      {"account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e", "display_name": "Sean", "head": {"seq": 1, "hash": "px5MxQeJYVaSG_fmMs3gSI914JyTNfdHGzR4Jq3O3No"}},
+      {"account_id": "0190f5a7-0000-7000-8000-000000000009", "display_name": "Kim", "head": {"seq": 0, "hash": "<entry_hash b64url>"}}],
+    "shared_devices": [
+      {"account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e", "device_id": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg"}]}],
+   "invites": []}}]
+
+["4", "54", "device:A6EH...", "team_leave", {"team_id": "0190f5a6-0000-7000-8000-000000000001"}]
+["4", "54", "device:A6EH...", "phx_reply", {"status": "ok", "response": {}}]
+
+["6", "1", "team:0190f5a6-0000-7000-8000-000000000001", "phx_join", {"app_version": "0.31.0"}]
+["6", "1", "team:0190f5a6-0000-7000-8000-000000000001", "phx_reply", {"status": "ok", "response": {}}]
+
+["6", "6", "team:0190f5a6-0000-7000-8000-000000000001", "phx_close", {}]
+```
+
+`team_share_device` applies to the sending device. In `team_list`, `display_name` and `head` are relay-supplied hints. Clients fetch and validate each member's log (6.6) before trusting any device, and use `head` only to notice that a pinned log has moved. The limit of that shortcut: while the relay keeps reporting the pinned head, the client does not re-read the log, so a relay that hides a revocation can keep a revoked device of a teammate listed in a team for as long as it likes. Connecting to a contact's device (phase 2) always re-reads the log and checks that the device is active in it, so the shortcut never lets a revoked device in. A targeted invite has `target_account_id` set and is redeemed without `secret`.
+
+Team presence on `team:<team_id>` uses the same Phoenix Presence frames as 7.5, keyed by `device_id`, plus `account_id` in the meta. It contains only shared devices. Any socket of a member account may join, and a client joins `team:<id>` for each of its teams to appear in team presence. The join payload may carry `{"app_version": "0.31.0"}`, as on `user:` (7.5); without it, `app_version` is `null`. `connectable` follows the device's `presence_update`. Unsharing drops the device from the team's presence at once, and the channel stays. Leaving or removal stops every `team:<id>` channel of that account with `phx_close` (7.3), which drops its presence.
+
+### 12.3 Invite record and link
+
+```
+team_invite = prefix("team-invite")    bytes[31]
+            || relay_origin            str16
+            || invite_id               uuid      generated by the inviter
+            || team_id                 uuid
+            || inviter_account_id      uuid
+            || inviter_device_id       bytes[32]
+            || target_account_id       uuid      16 zero bytes for a link invite
+            || secret_hash             bytes[32] SHA-256 of the link secret; 32 zero bytes for a targeted invite
+            || expires_at              ts_ms
+```
+
+The inviter's device signs it. Every invite, link or targeted, is single use and expires in at most 7 days (the relay allows the 120 s skew of 2.5 on top). The client refuses a redeemed record whose `expires_at` plus 120 s has passed, whatever the relay accepted. A **link invite** looks like:
+
+```
+https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004#v=2&k=<secret b64url>&fp=805508403813966578202400048639&a=0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e&t=0190f5a6-0000-7000-8000-000000000001
+```
+
+The fragment never reaches the relay over HTTP. Its fields: `v` = link version (`2`), `k` = 32-byte secret, `fp` = inviter account fingerprint without spaces, `a` = inviter account id, `t` = team id. Version 2 is the only link format (D72): a link without `v=2`, or without `a` or `t`, is malformed and refused. (An earlier `#k=..&fp=..` form never shipped.) If the link is opened in a browser, `GET /i/<invite_id>` shows a page that only tells the user to paste it into Claudette, and says nothing about the invite or the team. With `teams` off it returns `404 feature_disabled` (3.2) instead. There is no browser guest (B9). The recipient's app:
+
+0. Before sending anything, binds `fp` to account `a` and persists it (per relay origin and account): from then on, `a` is pinned on first use, through this redeem or any team, only if its root has that fingerprint. A fingerprint already bound to `a` is never replaced: a link with another one for `a` is refused before anything is sent. It also notes the teams `team_list` lists now.
+1. Redeems with `secret`, and checks that the record and the reply name account `a` and team `t`, and that the record has not expired.
+2. Fetches the inviter's log, and checks that the root's fingerprint equals `fp`. It **fails hard** if it does not.
+3. Verifies the invite signature under `inviter_device_id`, which must be active in that log, and checks `SHA-256(secret) == secret_hash`.
+4. Pins the inviter's account, recorded as verified by the link.
+
+If any step fails, or its outcome cannot be read (the relay unreachable mid-way included), the app **quarantines** every team listed now that was not listed before the redeem, and team `t` unless it was listed before (whether or not the relay lists or names it now): it persists them, never shows them, never pins a member through them on first use, and leaves them (again at each sync while the relay lists them). If `a`'s log contradicted `fp`, it also refuses `a`, persistently, for first-use pins; a later link with the same fingerprint whose checks pass lifts that refusal.
+
+**Nothing the relay alone named is refused or quarantined.** A team or an inviter that appears only in the record or the reply (a rewritten reply can name an innocent account, or one of the user's own teams) is neither refused nor left; only `a`, `t` and the teams that really appeared are acted on. Accepting a targeted invite follows the same rule: if it fails, the teams that appeared since the redeem began are quarantined and left, and no account is refused.
+
+When the team list cannot be read after a failure, the next sync does the comparison; that pending comparison is kept in memory only, and team `t` is quarantined regardless. Nothing is quarantined or left while a redeem runs, so a later redeem can rejoin a quarantined team, and lifts its quarantine on success.
+
+Each pinned teammate records how it was confirmed (`verified_by`): `link` (a link's fingerprint matched), `compared` (the user compared the fingerprint out of band, or re-verified an identity change), or `first_use` (6.7).
+
+The inviter pins the new member on `team_member_joined` from the member's verified log (6.7) and shows the member's fingerprint for optional comparison.
+
+**Operator note on logs.** The relay filters the `invite` parameter from its logs, like `record` and `entry`, although the record is not secret. Phoenix filters by substring, so every parameter whose name contains `invite` (`invite_id` included) also shows as `[FILTERED]` in request and channel logs.
+
+## 13. Push wake (phase 4)
+
+A content-free push that brings a sleeping phone back online when an agent on one of its account's machines needs the user. It carries nothing: the phone learns what is waiting by connecting and opening its session, as at any other time.
+
+### 13.1 Registration
+
+```json
+["4", "40", "device:A6EH...", "push_register",
+ {"platform": "apns", "token": "<platform push token>", "environment": "production"}]
+```
+
+- `platform` is `apns` or `fcm`. `environment` is `production` (the default) or `sandbox`, and applies to APNs only. `token` is 16 to 4096 characters of `A-Z a-z 0-9 _ - : .`. Anything else is `invalid_request`.
+- A device registers **only itself**: the relay takes the device from the socket, never from the payload. Only an enrolled, active device has a socket (7.2), so only such a device can register. The relay stores at most one registration per device, and a new one replaces it. Sending `{"platform": null}` removes it.
+- Under the account's share lock, as for token issuance (5.1), the relay re-checks that the device is active. A device revoked meanwhile gets `device_revoked`.
+- **One token belongs to one device.** Registering a token that another device of the **same account** holds moves it (a phone that enrolled again under a new key). A token held by an **active device of another account** is refused with `unauthorized` and stays where it is: only the phone knows its token, so another account presenting it must not take that phone's wakes. Once the holder is no longer active, the token is free. Registrations of one token, and of one account, are serialised, so two at once cannot both win.
+- **At most 10 devices of an account hold a registration** (15). Registering one more device gets `too_many_push_registrations`; replacing a device's own token, or removing one, is always allowed.
+- **Revocation and recovery delete the device's registration** (6.5, 5.2). The sweeper also drops any registration of a device that is no longer active.
+- A platform the operator did not configure is `feature_disabled`. The discovery document lists the configured ones in `"push": {"platforms": [...]}` (3.1).
+- The operator supplies APNs and FCM credentials in relay configuration. Without any, `push` is reported `false`. CI and the end-to-end harness use a test adapter that sends nothing. Real delivery to APNs and FCM is unverified (#1132).
+- Clients register only after the user turned wake-ups on. Asking the platform for notification permission happens then, never at launch. Turning the relay off or removing it from the device removes the registration first.
+
+### 13.2 Host wake
+
+When an agent needs the user (a question, a plan to approve, a tool to approve), a host pushes:
+
+```json
+["4", "42", "device:A6EH...", "push_wake", {}]
+```
+
+The payload is empty, and the reply is `{}` whatever was woken. The relay then wakes each device that is:
+
+- in the **sender's own account**, and active in its current log epoch;
+- not the sender;
+- registered (13.1);
+- offline, with no joined `device:` topic. A device that is online needs no wake.
+
+**Only the sender's own account.** The relay never wakes another account's device: not a teammate's, not a device shared with a team both are in (12), and not the device of someone the host granted access to. A host has no way to name a target. A wake therefore tells nobody outside the account that a workspace exists, that a grant covers it, or that anything happened in it (17.1).
+
+Each woken device gets one **content-free** push:
+
+- **APNs:** a background notification with exactly `{"aps": {"content-available": 1}}`, sent with `apns-push-type: background`, `apns-priority: 5`, `apns-collapse-id: wake`, the operator's topic and a 300 s expiry.
+- **FCM:** a data message with exactly `"data": {"t": "wake"}`, Android priority `high`, TTL `300s` and collapse key `wake`.
+
+The push carries no device, account, session, workspace, host or guest identifier, and no hint of which machine asked.
+
+**Limits (15).** A device is woken at most once per 60 s; a target over its limit is skipped silently. An account may send 30 `push_wake` per hour, and gets `rate_limited` past that. A host client asks at most once per 60 s on its own side. A token the platform reports dead (APNs `Unregistered`, `BadDeviceToken` or `DeviceTokenNotForTopic`; FCM `UNREGISTERED`) is deleted. Other delivery failures keep the token and are logged without it.
+
+**On a wake,** the phone connects its control socket, so it is online and gets no more wakes. If the machine it used last is online, it reopens a session to it, then fetches as on any connect.
+
+### 13.3 Connect wake (not built)
+
+An earlier draft of this section had the relay hold a `connect_request` for up to 30 s and wake an offline **target**, replying `{"request_id", "waking": true}`. No v1 relay does this: phones are the devices that sleep, and phones never host. A `connect_request` to an offline device fails with `device_offline`, as in 8.2. A relay that adds it later must advertise it with a new feature flag.
+
+## 14. iroh (phase 4, optional)
+
+Behind the client cargo feature `iroh` and the relay flag `features.iroh`. Both are off by default. This section is provisional until the phase 4 spike confirms the binary-size and cold-start budgets (#1111).
+
+### 14.1 Discovery
+
+When it is on, the discovery document carries `"iroh": {"relay_url": "https://iroh.example.com"}`, the operator's stock `iroh-relay`.
+
+### 14.2 Endpoint key and access callout
+
+- Each device has a **separate** Ed25519 key for its iroh endpoint. Its public key is the iroh `EndpointId`. `iroh::endpoint::Builder::secret_key(SecretKey)` accepts a caller-supplied key, and `SecretKey::from_bytes(&[u8; 32])` builds one, so the key can live in the keychain beside the device identity. Reusing the device signing key as the iroh key is an **open question**. This document chooses a separate key so that iroh's TLS handshake signatures and Claudette's signatures never share a key.
+- The device binds it to its device key:
+
+  ```
+  iroh_binding = prefix("iroh-binding")   bytes[32]
+               || device_id               bytes[32]
+               || endpoint_id             bytes[32]
+  ```
+
+  It then registers the binding:
+
+  ```json
+  ["4", "41", "device:A6EH...", "iroh_register",
+   {"endpoint_id": "<base64url>", "signature": "<base64url over iroh_binding>"}]
+  ```
+
+- `iroh-relay` is configured with `access.http.url = "<relay_origin>/internal/iroh/access"` and `access.http.bearer_token` (or `IROH_RELAY_HTTP_BEARER_TOKEN`). For each connection, iroh-relay sends `POST` with no body, the header `X-Iroh-Endpoint-Id: <endpoint id>`, and `Authorization: Bearer <token>`. The Phoenix relay checks the bearer token in constant time. It answers `200` with body `true` if the endpoint id is registered to an **active** device whose account has had a socket connected within the last 30 days. It answers `403` with body `false` otherwise. Per the iroh-relay README, any response other than `200` with body `true` denies the connection.
+- The header's encoding is **unconfirmed**: the README's example shows 64 lowercase hex characters. The relay decodes it as hex, and is to be confirmed against `iroh-relay` 1.x in the spike. The deprecated `X-Iroh-NodeId` header is ignored.
+
+### 14.3 Candidate exchange
+
+Inside Noise, the host sends:
+
+```json
+{"type": "iroh_candidates", "endpoint_id": "<base64url>", "relay_url": "https://iroh.example.com",
+ "direct_addrs": ["192.168.1.20:51820"], "upgrade_token": "<base64url>", "expires_in": 120}
+```
+
+The guest connects with iroh to that `EndpointId`. iroh authenticates the endpoint key, and the Noise channel authenticated `endpoint_id`. On the first stream, the guest sends the same `authenticate` / `relay_upgrade` message as in 11.2, with `cert_fingerprint` replaced by 32 zero bytes in the signed layout. Cutover and fallback follow 11.3 and 11.4 with `"to": "iroh"`. The ALPN string is `claudette/relay-iroh/1`.
+
+## 15. Limits, timeouts and rate limits
+
+All values are defaults, and the operator may change those marked as `limits` in discovery.
+
+| Item | Value |
+|---|---|
+| Access token lifetime | 1 h |
+| Refresh token lifetime | 60 days, rotating |
+| Socket nonce | 60 s, single use |
+| OIDC login request | 600 s; poll interval 2 s |
+| Enrolment ticket | 600 s (`device`), 3600 s (`server`); 5 open per account |
+| Enrolment request (after redeem) | 600 s |
+| Clock skew for signed timestamps | ±120 s |
+| Connect request replay cache (host) | 10 min |
+| Host answer to an offer | 30 s |
+| Pipe ticket | 60 s, single use |
+| Pipe first frame | 10 s |
+| Wait for the other pipe end | 30 s |
+| Noise handshake | 15 s |
+| Peer `hello` after the handshake | 15 s |
+| Offers a host verifies at once | 16 (the rest are dropped unanswered) |
+| Pipe in flight per direction (relay flow control) | 1 MiB, metered at payload + 64 bytes per frame |
+| Pipe idle | 120 s |
+| WebSocket ping to relay (clients) | 15 s |
+| End-to-end liveness (decrypted frames) / keepalive after idle sending | 45 s / 30 s |
+| Host re-validation of guest logs during live sessions | every 10 min |
+| Concurrent logical sessions per guest account (host) | 4 |
+| Channels heartbeat / server timeout | 30 s / 60 s |
+| Control socket frame | 1 MiB |
+| Pipe frame | 65535 bytes |
+| Reassembled RPC message | 16 MiB |
+| Pipe bytes / duration | 1 GiB (metered, 9.2) / 4 h |
+| Account daily pipe bytes | 10 GiB (metered, 9.2) |
+| Concurrent pipes per account | 8 |
+| Upgrade token | 120 s, single use |
+| Direct probe | 5 s per candidate, 10 s total |
+| Cutover drain | 30 s, plus at most one request timeout while requests the moved pipe carried are still running |
+| Direct listener idle check | 30 s (stops when no session holds a live upgrade token or a direct connection) |
+| Logical session grace | 60 s (none after access removal or revocation) |
+| Why a session ended, remembered by the host for resume | 10 min |
+| Team invite (link or targeted) | at most 7 days, plus the 120 s skew allowance |
+| Token nonce (`/tokens/nonce`) | 60 s, single use |
+| Rekey | 65536 messages or 30 min per direction |
+
+**Rate limits** (relay; exceeding one returns HTTP `429` or Channels error `rate_limited`, with `retry_after` in seconds):
+
+| Action | Limit |
+|---|---|
+| `POST /api/v1/login/*` (except `/login/poll`), `/enrolments/redeem` | 10 per minute per IP; 100 per hour per IP |
+| `POST /api/v1/login/poll` | Exempt from the per-IP login limit. It is paced by `slow_down` (5.3) and authorised by its poll secret. |
+| `POST /api/v1/tokens/refresh` | 60 per minute per IP |
+| `POST /api/v1/enrolments/poll` | 120 per minute per IP |
+| `/pipe/v1` upgrades | 60 per minute per IP |
+| `POST /api/v1/devices/root` | 10 per hour per account |
+| Failed invite codes or enrolment codes | 20 per hour per IP, then a 1 h block |
+| `POST /api/v1/socket/nonce` | 30 per minute per device |
+| `connect_request` | 30 per minute per device; 5 pending per guest device; 20 pending per host device |
+| `enrol_ticket_create` | 10 per hour per account |
+| `POST /api/v1/enrolments` (sign-in enrolment) | 3 open per account; 10 per hour per account |
+| `POST /api/v1/tokens/nonce` | 30 per hour per IP; at most 4 outstanding nonces per (account, device), oldest evicted |
+| `POST /api/v1/tokens/device` | 30 per hour per IP; 10 per hour per device, counting only calls whose signature verifies |
+| `device_log_get` | 60 per minute per device |
+| `push_register` | 30 per hour per device; at most 10 devices per account with a registration (`too_many_push_registrations`) |
+| `push_wake` | 30 per hour per account (`rate_limited`); each target device is woken at most once per 60 s (skipped silently) |
+| `team_create` | 10 per hour per account |
+| `team_invite_create` | 30 per hour per account |
+| `team_invite_redeem` | 30 per hour per device |
+| Every other `team_*` event (`team_list`, `team_share_device`, `team_leave`, `team_rename`, `team_remove_member`, `team_invite_decline`) | 60 per minute per device |
+
+**Team caps** (relay, phase 2):
+
+| Cap | Value | Error |
+|---|---|---|
+| Teams per account | 50, exact (create and redeem lock the account) | `too_many_teams` |
+| Members per team | 100 | `team_full` |
+| Open (unused, undeclined, unexpired) invites per team | 50 | `too_many_invites` |
+| Open targeted invites per (team, target) | 1 | `too_many_invites` |
+| Open targeted invites per target account, across teams (`open_invites_per_target`) | 20, **best effort**: counted without a lock on the target, so concurrent invites from different teams can exceed it slightly | `too_many_invites` |
+
+**Keying.** IPv4 clients are keyed by address, and IPv6 clients by their /64 prefix. The relay uses `X-Forwarded-For` only when the socket peer is in `RELAY_TRUSTED_PROXIES`, and otherwise the socket peer. Counters are fixed windows and may reset when the relay restarts.
+
+**Retention.** The relay keeps expired rows long enough that a late request still gets the precise code: expired tickets for 1 more day (`ticket_expired`, not `invalid_ticket`), and expired or revoked tokens for 60 more days, one refresh lifetime (`token_expired` or `token_revoked` rather than `token_invalid`, and refresh reuse is still detected). Expired team invites are kept 1 more day (`invite_expired`, not `invalid_invite`). Nonces, login requests, enrolments and the 24 h connect records are deleted once expired.
+
+## 16. Error codes
+
+HTTP errors use the status code shown and this body:
+
+```json
+{"error": {"code": "invalid_ticket", "message": "Human-readable text", "retry_after": 30}}
+```
+
+`retry_after` is present only with `429`. Channels errors are `phx_reply` frames with `{"status": "error", "response": {"code": "...", "message": "..."}}`. Pipe errors are close codes (9.3). Noise-session errors are `CONTROL {"type": "error", "code", "message"}`.
+
+| Code | Where | Meaning |
+|---|---|---|
+| `unsupported_version` | HTTP 404 on an unknown `/api/vN` | Re-fetch discovery. |
+| `not_found` | HTTP 404 | An unknown path under a supported `/api/v1`. |
+| `feature_disabled` | HTTP 404, Channels, Channels join | The endpoint, event or topic (`team:`, 7.3) belongs to a feature that is off in discovery (3.2). |
+| `unauthorized` | Channels | The device may not perform this action, for example `device_log_get` for a log it may not read (6.6), a team the caller is not in, an owner-only team action (12.2), or a push token held by another account's active device (13.1). |
+| `too_many_tickets` | Channels | 6.4 |
+| `too_many_push_registrations` | Channels: `push_register` | 13.1, 15 |
+| `invalid_request` | HTTP 400, Channels | Malformed JSON, a bad base64url value, or a wrong length. |
+| `invalid_invite`, `invite_expired` | HTTP 400 / 410 | 5.2 |
+| `invalid_invite`, `invite_expired` | Channels: `team_invite_redeem`; `invalid_invite` also for `team_invite_decline` | 12.2 |
+| `already_member`, `too_many_teams`, `team_full`, `too_many_invites` | Channels | 12.2, 15. `too_many_invites` covers the per-team cap, a second open invite to one target in one team, and the per-target cap; its message MUST name which cap was hit. **Relay gap, tracked in #1170:** the current message always says "for this team". |
+| `login_expired`, `slow_down` | HTTP 410 / 429 | 5.3 |
+| `token_invalid`, `token_expired`, `token_revoked` | HTTP 401, socket 403 | 5.1 |
+| `refresh_reused` | HTTP 401 | 5.1 |
+| `pre_enrolment_only` | HTTP 403 | A pre-enrolment token was used where a device-bound one is required. |
+| `log_not_empty` | HTTP 409 | 6.4 |
+| `device_log_invalid`, `seq_conflict` on the root post | HTTP 400 / 409 | 6.4 |
+| `clock_skew` on redeem | HTTP 400 | 6.4 |
+| `token_revoked` | WebSocket close `4010` on control sockets | 5.1 |
+| `invalid_ticket`, `ticket_expired`, `device_known` | HTTP 400 / 410 / 409 | 6.4 |
+| `enrolment_mismatch` | Channels | 6.4 |
+| `access_revoked`, `device_revoked`, `ended_by_host`, `device_log_rollback`, `device_log_unavailable` (session end reasons) | Noise control `session_ended`, direct event `relay-session-ended` | 6.6, 10.5, 11.5 |
+| `enrolment_expired`, `enrolment_closed` | HTTP 410, Channels | 6.4 |
+| `seq_conflict` | Channels | 6.3 |
+| `device_log_invalid` | Channels, client | 6.3 |
+| `device_log_rollback` | client | 6.6 |
+| `identity_changed` | client | 6.7 |
+| `device_revoked` | socket 403, Channels, HTTP 403 | 6.5, 5.4 |
+| `nonce_invalid`, `signature_invalid` | HTTP 403, socket 403, Channels; `signature_invalid` is HTTP 400 on `/enrolments/redeem` and `POST /enrolments` | 7.2, 5.4, 6.4 |
+| `clock_skew` | Channels, client | 2.5 |
+| `unauthorized_topic` | Channels join | 7.3 |
+| `device_offline`, `not_reachable`, `too_many_pending`, `too_many_pipes` | Channels | 8.2, 9.2 |
+| `quota_exceeded` | Channels | 9.2 |
+| `rate_limited` | HTTP 429, Channels | 15 |
+| `handshake_timeout`, `message_too_large`, `unknown_frame` | client, Noise control | 10 |
+| `protocol_error` | Noise control | Any other session protocol violation, including a `hello` with a missing or wrong `head` (10.5). |
+| `device_log_unavailable` | client | 6.6 |
+
+## 17. Threat model
+
+### 17.1 What the relay learns
+
+- **Accounts:** display names, OIDC `iss`, `sub` and the claims used for the display name, and the IP addresses and times of every HTTP and socket connection.
+- **Devices:** public keys, names, kinds, enrolment and revocation history (the log is public to anyone allowed to read it), app versions and online times.
+- **Connections:** who tried to connect to which device and when, accept and deny decisions with reasons, and per-pipe byte counts, timing and frame sizes. That is traffic analysis, not content.
+- **Teams (phase 2):** names, owners, membership, shared devices, and invites (who invited whom, and whether it was used or declined).
+- **Push (phase 4):** each registered device's platform push token and platform, and when a host asked to wake its account's devices. Not why: the wake request is empty, and the push it sends carries only a wake marker (13.2). Apple or Google see a push to a token of the operator's app, with no content.
+- **Never:** RPC content, chat, diffs, terminal output, LAN addresses or certificate fingerprints of hosts (they travel inside Noise), private keys, or role grants.
+
+### 17.2 What a malicious relay can and cannot do
+
+| Attack | Result |
+|---|---|
+| Read or modify session traffic | **Cannot.** Noise KK with the device logs' X25519 keys; any tampering fails AEAD and ends the session. |
+| Substitute a device key in a log | **Detected.** The add record must be signed by an active device in the pinned chain (6.3). A new root is an identity change, and the client refuses (6.7). This is the acceptance test. |
+| Substitute the new device's key during enrolment | **Detected** by the mandatory comparison of the new device's fingerprint on the approving device (6.4). |
+| Give a new device a fake account during enrolment | **Detected** by the QR `d` check, or by the mandatory account-fingerprint confirmation on the new device for the code, sign-in and headless flows (6.4). A user who confirms without comparing defeats it. |
+| Roll back a log to hide a revocation | **Detected** against a client's own pin (6.6). A relay that refuses to serve a guest's log does not end that guest's existing sessions: a host that cannot fetch the log keeps them and retries (11.5). It refuses new sessions and resumes until the log validates. Withholding an entry from a client that has never seen it is **only partly detectable**: through the `hello` head exchange and through any other device that has seen it. Once a host sees it through a `hello`, it ends every live session of that account and refuses the account until its pin catches up (6.6). Revocation therefore also relies on the relay cutting the revoked device's sockets, which an honest relay does. |
+| Forge a connect request or answer | **Cannot.** Both are signed. A forged offer is rejected before the host acts on it. |
+| Replay a connect request | **Rejected** by the host's request-id cache and the ±120 s window. The relay-origin binding stops cross-relay replay. |
+| Redirect the direct upgrade to its own listener | **Cannot.** Candidates and certificate fingerprint arrive inside Noise. The upgrade proof signs the certificate fingerprint the guest saw. |
+| Bridge two unrelated connects | **Fails.** The prologue binds `pipe_id`, `request_id`, `session_id` and both device ids. |
+| Downgrade the protocol or features | Versions are in the URL path, and the `v1` prefix is in every signature. A relay that hides `direct_wss` or `iroh` only keeps traffic on the pipe. Clients do not weaken cryptography because of a flag. No flag disables Noise or signature checks. |
+| Deny service: drop messages, refuse pipes, lie about presence | **Can.** The client shows the failure, and B13 direct pairing still works. |
+| Impersonate a user to a person who has never pinned them | **Can**, at first contact through a targeted invite or team join, unless the user compares fingerprints. Invite links carry the expected fingerprint, which closes this for link invites. A connect offer from an unpinned account is never shown to the user (D66), so it cannot be used for this. |
+| Learn metadata (17.1) | **Can.** It is inherent to a rendezvous service. |
+| Steal sign-in via an OIDC link sent to a victim | Mitigated by the `user_code` confirmation page (5.3). |
+
+### 17.3 Other attackers
+
+- **Stolen access token:** it cannot open a control socket or revoke other devices' tokens without the device key (7.2, 5.1). It expires within 1 h.
+- **Lost tokens:** an enrolled device recovers with its device key alone (5.4). No sign-in and no re-enrolment are needed.
+- **Stolen refresh token:** reuse detection revokes the family (5.1).
+- **Stolen device:** another device revokes it (6.5). Hosts end its sessions. The reverse holds too: any active device can revoke all the others, so a thief with an unlocked device can lock the owner out. Recovery then needs an operator recovery code (5.2), and every peer sees an identity change. v1 accepts this; a quorum or delay for revocations is a possible later change.
+- **Network attacker:** everything uses TLS. Pipe content is additionally protected by Noise.
+- **Guessing codes:** invite codes have 80 bits, enrolment codes 60 bits with a 10-minute TTL, and tickets 256 bits, all rate-limited (15). A guessed enrolment code still needs the fingerprint approval.
+- **Malicious guest with a valid role:** bounded by host-side roles (B12). A remote caller can never write `relay_*` settings or role grants, and the captured shell environment is never sent to a guest (#1111). Two consequences of roles to keep in mind:
+  - An approval can outlast the prompt it answers. `submit_agent_approval` takes an ACP `option_id`, so an Approver can choose an `allow_always` option. The agent then runs that tool for the rest of its session without asking, including on later prompts from a Collaborator, who could not have approved it.
+  - Only an Owner of the whole machine acts as the host user for factory side effects (a lead's held wakes, D34), decided from the authorized role and never from a param. Host cleanup after a revoke never does. Factory runs an Owner started are not stopped when that grant is removed (#1210).
+
+### 17.4 DoS considerations
+
+The relay limits every unauthenticated endpoint per IP, and every authenticated action per device and account (15). Pipes are capped per pipe, per account and per day. The relay caps pending offers per host device (20, 15). A host verifies at most 16 offers at once, drops the rest unanswered, and drops offers from unpinned accounts unanswered and never prompts for them (8.2, D66). The relay meters every pipe frame with a 64-byte overhead (9.2), so floods of tiny frames are charged too. Signature verification happens only after cheap checks (lengths, rate limits, socket identity).
+
+## 18. Libraries
+
+Versions were checked against crates.io, hex.pm and the projects' current docs on 2026-12-09.
+
+| Use | Library | Version checked | Notes |
+|---|---|---|---|
+| Ed25519 | `ed25519-dalek` | 3.0.0 | `SigningKey`, `VerifyingKey::from_bytes`, `verify_strict`, `is_weak`. #1114 implements it. |
+| X25519 | `x25519-dalek` | 3.0.0 | `StaticSecret` (feature `static_secrets`), `PublicKey`, zeroize on drop (default feature `zeroize`). |
+| Noise | `snow` | 0.10.3 | `Builder::new("Noise_KK_25519_ChaChaPoly_BLAKE2s".parse()?)`, `.local_private_key(..)?`, `.remote_public_key(..)?`, `.prologue(..)?`. Each setter returns `Result` in 0.10. Then `build_initiator()` / `build_responder()`, `into_transport_mode()`, `rekey_outgoing()` / `rekey_incoming()`. `MAXMSGLEN` is 65535 with a 16-byte tag. KK is in snow's supported patterns. The default resolver provides 25519, ChaChaPoly and BLAKE2s. |
+| SHA-256, base64url, hex | `sha2` 0.10, `base64` 0.22, `hex` 0.4 | already in the workspace | |
+| Relay framework | Phoenix | 1.8.17 | Channels with `Phoenix.Socket.V2.JSONSerializer` (`vsn=2.0.0`). Socket `auth_token: true` (token in `Sec-WebSocket-Protocol`, read from `connect_info[:auth_token]`). Websocket `max_frame_size` and `error_handler` options. `Phoenix.Presence`. `Phoenix.Token` is **not** used for account tokens (5.1). |
+| Relay crypto | Erlang/OTP `:crypto` | OTP in mise (B3) | `:crypto.verify(:eddsa, :none, msg, sig, [pub, :ed25519])` and `:crypto.hash(:sha256, ...)`. The relay verifies but never signs device structures. |
+| OIDC (relay) | `oidcc` (OpenID-certified, Erlang Ecosystem Foundation) | 3.9.2 (`~> 3.9`) | Discovery, JWKS, PKCE `S256` and nonce. The relay also checks `iss` and `iat` itself. The checks required are listed in 5.3. |
+| Push (relay, phase 4) | `pigeon` | 2.1.0 (`~> 2.1`, checked on hex.pm 2026-12-10) | `Pigeon.APNS` with token (JWT, `.p8`) auth, one dispatcher per APNs environment; `Pigeon.FCM` (HTTP v1) with a `Goth` 1.4 worker for the service account. Wakes are built as `Pigeon.APNS.Notification` and `Pigeon.FCM.Notification` structs and encoded by Pigeon. |
+| iroh (phase 4) | `iroh`, `iroh-relay` | 1.6.0 | `Builder::secret_key`, `SecretKey::from_bytes`. HTTP access callout as in 14.2. The header encoding is unconfirmed. |
+| Rust Channels client | small owned client, or a vetted crate (B10) | n/a | It must speak exactly the frames in 7.1. |
+
+## 19. Test vectors
+
+Implementations MUST reproduce these bytes exactly. They were computed with Python `cryptography` 45.0.6 (Ed25519 is deterministic). The keys are test-only.
+
+**Keys.** Device A: the Ed25519 seed is bytes `0x00..0x1f`, and the X25519 secret is bytes `0x20..0x3f`. Device B: the Ed25519 seed is `0x40..0x5f`, and the X25519 secret is `0x60..0x7f`.
+
+| | Device A | Device B |
+|---|---|---|
+| Ed25519 public (hex) | `03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8` | `2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d` |
+| `device_id` | `A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg` | `JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0` |
+| X25519 public (hex) | `358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254` | `675dd574ed7789310b3d2e7681f3790b466c773b1521fecf36577958371ea52f` |
+| `binding_sig` | `THSQEDdmJERKvySlZOuUdqY_t7Mas2r2EnAiVX3L6GPdEdYammH2126AB5WhA3fTjCHRRJL_Wa9Qe63vKZcOAw` | `IUuo1fzmaL-VxOIlFaMOQLOR_DHopGbyGdShsOb2NVJOKPfpO_OtPxwmbss5Z9ZkCXbHexhn6IZdrdy9nwupAQ` |
+| Fingerprint | `80550 84038 13966 57820 24000 48639` | `19509 52531 81339 81854 79436 48391` |
+
+**Binding message for A** (98 bytes, hex):
+
+```
+636c617564657474652d72656c6179007832353531392d62696e64696e6700763100
+03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8
+358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254
+```
+
+**Device log** for `account_id` `0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e`:
+
+Entry 0 is A's self-signed root: `created_at` = 1765300000000, `device_kind` = 1, `name` = `Studio Mac`. It is 271 bytes. Hex, wrapped:
+
+```
+636c617564657474652d72656c6179006465766963652d7265636f72640076310001
+0190f5a27c3e7b1a9d2e3f4a5b6c7d8e
+0000000000000000
+0000000000000000000000000000000000000000000000000000000000000000
+0000019b04145500
+03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8
+03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8
+358072d6365880d1aeea329adf9121383851ed21a28e3b75e965d0d2cd166254
+4c749010376624444abf24a564eb9476a63fb7b31ab36af6127022557dcbe863dd11d61a9a61f6d76e800795a10377d38c21d14492ff59af507badef29970e03
+01
+000a53747564696f204d6163
+```
+
+- `signature`: `T5iDBpFsjAJ5nM0Oc3FFhRyVl0L2YOAgJnE-CN7q4WVt2GVDAgicZ8YGr82wpzvLlDbUCW-KvwW--pw7Y5I-Bw`
+- `entry_hash`: `iGCRtWvTCMqXT75w-7KPjvt76ZNqSNFPw8YaOfKrcME`
+
+Entry 1 is A adding B: `prev_hash` = entry 0's hash, `created_at` = 1765300060000, `device_kind` = 2, `name` = `Pixel`. It is 266 bytes.
+
+- `record`: `Y2xhdWRldHRlLXJlbGF5AGRldmljZS1yZWNvcmQAdjEAAQGQ9aJ8PnsanS4_SltsfY4AAAAAAAAAAYhgkbVr0wjKl0--cPuyj477e-mTakjRT8PGGjnyq3DBAAABmwQVP2ADoQe_884Qvh1w3RjnS8CZZ-TWMJulDV8d3IZkElUxuCVDuS_xCVURR2rcg2nbbdyTNmWhGXjdoUBO4QZsqVWdZ13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8hS6jV_OZov5XE4iUVow5As5H8MeikZvIZ1KGw5vY1Uk4o9-k7860_HCZuyzln1mQJdsd7GGfohl2t3L2fC6kBAgAFUGl4ZWw`
+- `signature`: `l4aLgaMXkg1mcqMW06tQv2N09CiakMleb6L-8i7CrZZhNcrqmXdmuhbmF1ar9ubIvPiVrpFQGCshafH62vP6BQ`
+- `entry_hash`: `px5MxQeJYVaSG_fmMs3gSI914JyTNfdHGzR4Jq3O3No`
+
+**Socket auth by B** (`relay_origin` `https://relay.example.com`, nonce = 32 bytes of `0xaa`). It is 138 bytes:
+
+```
+636c617564657474652d72656c617900736f636b65742d617574680076310000
+1968747470733a2f2f72656c61792e6578616d706c652e636f6d
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+0190f5a27c3e7b1a9d2e3f4a5b6c7d8e
+2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d
+```
+
+- `sig`: `LQacl20T-8BCyNADvJR_eAinUEocbGYyqfYNo_YKKU9aFJz_txSXMGbK_fe-Fe4BgCHBuHE2J5e2inOL4tu_Ag`
+
+**Connect request from B to A** (`request_id` `0190f5a3-0000-7000-8000-000000000001`, `issued_at` 1765300120000, no resume). It is 182 bytes:
+
+- `request`: `Y2xhdWRldHRlLXJlbGF5AGNvbm5lY3QtcmVxdWVzdAB2MQAAGWh0dHBzOi8vcmVsYXkuZXhhbXBsZS5jb20BkPWjAABwAIAAAAAAAAABAAABmwQWKcABkPWifD57Gp0uP0pbbH2OJUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0DoQe_884Qvh1w3RjnS8CZZ-TWMJulDV8d3IZkElUxuAAAAAAAAAAAAAAAAAAAAAA`
+- `signature`: `5D5ixMS2JO_YnohsABCyeOpiQXD7-CBxU2IVLfCre522a3wp4H2ZhxoJvLMPC8dj0EY27ggdH1oNjpmtVWIUCA`
+
+**Connect response from A** (accept, `issued_at` 1765300125000, `session_id` `0190f5a3-0000-7000-8000-000000000002`). It is 169 bytes:
+
+- `response`: `Y2xhdWRldHRlLXJlbGF5AGNvbm5lY3QtcmVzcG9uc2UAdjEAABlodHRwczovL3JlbGF5LmV4YW1wbGUuY29tAZD1owAAcACAAAAAAAAAAQAAAZsEFj1IA6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbglQ7kv8QlVEUdq3INp223ckzZloRl43aFATuEGbKlVnQEAAZD1owAAcACAAAAAAAAAAg`
+- `signature`: `glRdCDRUeqXU6B9ASD1qfU-0LLHBGZJQIiAxlPxEylAk1H3jIX6qOpqqu9_QoGWQ3oAmN_zk4XAluEoxaYGDAQ`
+
+**Noise prologue** (`pipe_id` `0190f5a3-0000-7000-8000-000000000003`). It is 146 bytes:
+
+```
+636c617564657474652d72656c6179006e6f6973652d70726f6c6f67756500763100
+0190f5a3000070008000000000000003
+0190f5a3000070008000000000000001
+0190f5a3000070008000000000000002
+2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d
+03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8
+```
+
+**Token operation by B** (op = 1, issue; nonce = 32 bytes of `0xbb`). It is 136 bytes:
+
+```
+636c617564657474652d72656c617900746f6b656e2d6f7000763100
+01
+001968747470733a2f2f72656c61792e6578616d706c652e636f6d
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+0190f5a27c3e7b1a9d2e3f4a5b6c7d8e
+2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d
+```
+
+- `signature`: `hDOpABcNISqrXOxPR1_LXEg1-s3okE3dQwkqtBuAkBBk4czmkaFyzHZ6ju0Tz6rbZpTKYlkncJzhBlVt92cYCw`
+- The same layout with op = 2 (same origin, nonce `0xbb`×32 and account, `device_id` = A's), signed by A: `RAYWBq0T6cVMin0G9HgBBfYZ7H6nbvzzad6uXGf28bOoCr5NeSKi1JKuX7zbn-SKQn8xvqcPmkP6YBbaPhJPDg`
+
+**Enrolment request by B** (redeeming code `K7QM2XPA9DRT`, `issued_at` 1765300030000, `account_id` zero). `ticket_hash` = SHA-256(`"K7QM2XPA9DRT"`) = `8cecfea36189e33632a31f7d2360ead4c568d6ffd8edc33a31d177910dd9512d`. It is 180 bytes:
+
+- `request`: `Y2xhdWRldHRlLXJlbGF5AGVucm9sLXJlcXVlc3QAdjEAABlodHRwczovL3JlbGF5LmV4YW1wbGUuY29tAAABmwQUyjAAAAAAAAAAAAAAAAAAAAAAjOz-o2GJ4zYyox99I2Dq1MVo1v_Y7cM6MdF3kQ3ZUS0lQ7kv8QlVEUdq3INp223ckzZloRl43aFATuEGbKlVnWdd1XTtd4kxCz0udoHzeQtGbHc7FSH-zzZXeVg3HqUv`
+- `signature`: `fVa0UnZhYxvrsIiJ4QDlpUv6vv8up-h8ZhzbOkIvmRq8JP9Pj7VxpcIzL5vzNZCncVx0hA0U3BkZWMsUzV3MAA`
+
+**Direct upgrade proof by B** (token = 32 bytes of `0x55`, `session_id` `0190f5a3-0000-7000-8000-000000000002`, guest = B, host = A, certificate fingerprint `b00724f2cdfd2ddab21a9963967f35eaf8268c48360a4b656bce4d11a20a5afb`, the SHA-256 of the ASCII bytes `example cert`). It is 178 bytes:
+
+- `signature`: `mk7owXgCylC84Rjf1KOLrHSyWR8wGB9agEkfyJ5fH6ktoIXG19Ru8pIq0zTZDPp9kHGnmbOtPfgjSWsZfLWoCw`
+
+**Team invite by A** (12.3; a link invite, `invite_id` `0190f5a6-0000-7000-8000-000000000004`, `team_id` `0190f5a6-0000-7000-8000-000000000001`, inviter account `0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e`, no target, link secret = 32 bytes of `0xcc`, `expires_at` 1765904920000). `secret_hash` = SHA-256 of the secret = `c2f480d4dda9f4522b9f6d590011636d904accfe59f12f9d66a0221c2558e3a2`. It is 194 bytes:
+
+```
+636c617564657474652d72656c6179007465616d2d696e7669746500763100
+001968747470733a2f2f72656c61792e6578616d706c652e636f6d
+0190f5a6000070008000000000000004
+0190f5a6000070008000000000000001
+0190f5a27c3e7b1a9d2e3f4a5b6c7d8e
+03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8
+00000000000000000000000000000000
+c2f480d4dda9f4522b9f6d590011636d904accfe59f12f9d66a0221c2558e3a2
+0000019b2822adc0
+```
+
+- `signature`: `k9VqkETpDtlr8S1rk4F5K3Z513P7t-EL2k3MoLdOCrxuQkn5QN1hOj-kXBYFCJhHqFPDrYHM8nB1BhqE8PbuDQ`
+- The link for it (`k` = the secret as base64url, `fp` = A's account fingerprint, A being the account's root):
+
+  ```
+  https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004#v=2&k=zMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMw&fp=805508403813966578202400048639&a=0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e&t=0190f5a6-0000-7000-8000-000000000001
+  ```
+
+## 20. Changelog
+
+Amendments since the first reviewed draft (#1135), each made to match the code as built and merged on `feat/relay`. "D" numbers are lead decisions recorded on #1111.
+
+| Amendment | Sections | Source |
+|---|---|---|
+| Errors and close codes for disabled features, ticket cap, redeem clock skew, root post, reused `request_id`, data before `paired` (`4009`) and oversize frames (`1009`); revoked control sockets close with `4010 token_revoked`; `/login/poll` exempt from the login limit; extra per-IP and per-account rate limits keyed on IPv6 /64; canonical code form for ticket hashes; pipe backpressure; sweeper retention; serialized refreshes (D38); readiness and no re-delivery of missed pushes (D44, D45) | 3.2, 5.1, 5.2, 6.4, 7.3, 8.2, 9.1, 9.3, 15, 16 | #1139 and #1140, folded into #1135 before it merged (D44); listed for completeness |
+| Pipe frames are metered at payload + 64 bytes against `pipe_max_bytes`, the daily quota and the in-flight limit (D46); the both-full flow-control rule | 3.1, 9.2, 9.3, 15, 17.4 | #1139 |
+| Recovery closes sockets with reason `token_revoked` and pipes with `revoked`, after pushing `device_revoked` | 5.2 | #1139 (code), editorial |
+| `:crypto.verify` key form confirmed by the vector tests; OIDC library is `oidcc` 3.9 | 2.3, 18 | #1139 |
+| `hello` `head` is required; a missing head or one naming another account is `protocol_error`; peer `hello` timeout 15 s; `session_ended` may come instead of the host's `hello` | 10.5, 15, 16 | #1143 |
+| How a reported head is checked; `session_ended` reasons `device_log_rollback` and `device_log_unavailable` (D54) | 6.6, 10.5, 11.5, 16 | #1143 |
+| A rollback seen through a `hello` ends every live session of the account (D53), plus the in-memory rollback floor | 6.6, 6.7, 17.2 | #1143 |
+| A resume of a session that ended for `access_revoked` or `device_revoked` is denied `no_access`; resume matches device and account; end reasons remembered 10 min; `server-events-dropped` always sent on resume | 11.4, 15 | #1143 |
+| The re-check on resume is the offer's log fetch, the `hello` head check and a check against the pin just before serving | 11.4, 11.5 | #1143 |
+| Offers that fail verification, or come from an account in rollback, get no answer; at most 16 offers verified at once | 8.2, 15, 17.4 | #1143 |
+| A host lists `direct_wss` in `hello` only when it can offer a direct listener | 10.5 | #1143, #1150 |
+| Direct upgrade: relay-mode listener, IPv4 candidates, guest candidate filter, drain extension, `transport_moved` without a direct socket, `transport` in the session list, role on a new direct socket | 11.1 to 11.5, 15 | #1150 (amended there; checked for consistency here) |
+| Presence is kept for consumers that start listening later | 7.5 | #1146 |
+| A rewritten root must be told apart from a rollback by refetching from `seq = 0`; the current client reports it as a rollback (#1149) | 6.6 | #1146 |
+| Over a real relay a revoked guest learns why from `device_revoked` on its control socket, not from the session (D58, #1148) | 11.5 | #1146 |
+| When a client stops reconnecting, with typed stop reasons | 7.2 | #1145, #1153 |
+| The approver binds approve and deny to the `enrolment_id` and the device it showed; a changed re-push withdraws the request | 6.4 | #1153 |
+| The approver turns `expires_in` into an absolute expiry, forgets the ticket at expiry or once answered, and does not offer the QR link for copying | 6.4 | #1153 |
+| A `device_revoked` push, `4010` or refused token never makes a client forget its account without the verified log; local, user-confirmed removal (D63); sign-out replaces the key | 6.5 | #1153 |
+| What one install is: data directory on desktop and server (D32, D34), per-install id on iOS with `AfterFirstUnlockThisDeviceOnly` (D60) | 4.1 | #1145 |
+| Events `team_rename`, `team_remove_member`, `team_invite_decline`; push `team_renamed`; who may send each event | 7.4, 12.2 | #1166 |
+| `owner_account_id` in `team_list` and `team_member_left`; `invites` in `team_list`; `head` may be `null`; `reason` in `team_member_left`, which also reaches the former member | 12.2 | #1166 |
+| No rejoin after `phx_close` on `team:`; `feature_disabled` as a `team:` join error; optional `app_version` in the `team:` join | 7.3, 12.2, 16 | #1166 |
+| Store fields (`owner_account_id`, `inviter_account_id`, `used_by_account_id`, `declined_at`, the shared device's account); owner rules (D50); removal scope (D51); invite life | 12.1, 17.1 | #1166 |
+| Team errors and check order; `invalid_invite` and `invite_expired` as Channels codes; new codes `already_member`, `too_many_teams`, `team_full`, `too_many_invites` | 12.2, 16 | #1166 |
+| Team rate limits and caps, with the best-effort `open_invites_per_target`; invite retention; targeted invites also limited to 7 days | 12.3, 15 | #1166 |
+| `/i/<invite_id>` page, and `404 feature_disabled` with teams off; the `invite` log filter note | 12.3 | #1166 |
+| Team log access ends with the shared team, recent-connect access does not; no `device_log_updated` to teammates | 6.6 | #1166 |
+| `team-invite` test vector | 19 | #1166 (`team_invite_test.exs`), checked independently with Python `cryptography` 45.0.6 |
+| The rate-limit table in 15 was split by the Keying and Retention paragraphs; rows moved back into the table | 15 | editorial |
+| Connect offers from unpinned accounts get no answer and no prompt; the TOFU prompt for them is removed; other accounts are trusted only through team membership (pinned via their logs) and host grants (D66) | 6.7, 8.2, 12.3, 17.2, 17.4 | lead decision on #1167 |
+| An invalid peer log at `hello` counts as a rollback (fail closed); client gap tracked in #1168 | 6.6, 10.5 | lead decision on #1167 |
+| Non-token socket refusals stop after N consecutive attempts with the typed stop reason `relay_refused`; client gap tracked in #1169 | 7.2 | lead decision on #1167 |
+| A sender MUST NOT send a `null` hello head; `too_many_invites` must name the cap hit; both tracked in #1170 | 10.5, 16 | lead decision on #1167 |
+| Team invites may expire up to 7 days plus the 120 s skew allowance, as intended | 12.3, 15 | lead decision on #1167 |
+| Only link invites carry the expected fingerprint; trust in another account is conferred by a host grant, and the grant UI shows the account's fingerprint; leftover prompt wording removed | 6.7, 8.2, 17.2 | review of #1167 |
+| Attribution of prompts, steers, answers and approvals, and workspace presence (`presence.update`, `presence.leave`, `workspace-presence`) | 11.6 | #1127 |
+| Link version 2 (`v`, `a`, `t` in the fragment): the link's fingerprint is bound to the inviter account before the redeem and persisted; a failed or unresolved link redeem quarantines the teams that appeared; pins record `verified_by`; the client checks invite expiry itself; §19 gains the link; the limit of the `head` shortcut is stated (D71) | 12.2, 12.3, 19 | review of #1227 |
+| Version 2 is the only link format, a link without `v=2`, `a` or `t` is malformed; a bound fingerprint is never replaced; on a failed redeem only `t` and the teams that appeared are quarantined, and only `a`, when its log contradicts `fp`, is refused: nothing the relay alone named is (D72) | 12.3, 19 | review of #1227 |
+| Push wake: `push_register` rules (own device only, re-checked active under the account share lock, one device per token, deleted on revoke and recovery, platforms in discovery); host wake `push_wake` to the sender's own account only, never another account, team or grantee, and no target can be named; exact APNs and FCM payloads and headers; limits per device and per account; dead tokens dropped; the held-connect wake of the earlier draft is not built (13.3) | 3.1, 3.2, 7.4, 13, 15, 17.1, 18 | #1132. PROTOCOL did not say whom a host may wake, so wakes are limited to the own account |
+| Push wake, after review: a token held by another account's active device is refused (`unauthorized`), not moved; at most 10 devices per account hold a registration (`too_many_push_registrations`); registrations of one token and of one account are serialised | 13.1, 15, 16 | #1132 (review of #1269) |

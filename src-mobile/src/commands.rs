@@ -11,7 +11,7 @@ use claudette::transport::ws::WebSocketTransport;
 use serde::Serialize;
 use tauri::Emitter;
 
-use crate::state::{Connection, ConnectionManager};
+use crate::state::{Connection, ConnectionManager, Route};
 use crate::storage::{self, SavedConnection};
 
 /// Spawn the per-connection event-forwarder task. Consumes
@@ -21,7 +21,7 @@ use crate::storage::{self, SavedConnection};
 /// `agent-permission-prompt`). Each payload carries the originating
 /// `connection_id` so screens can filter to the active server when
 /// multiple connections are paired.
-fn spawn_event_forwarder(
+pub(crate) fn spawn_event_forwarder(
     app: tauri::AppHandle,
     connection_id: String,
     transport: Arc<dyn Transport>,
@@ -184,10 +184,12 @@ pub async fn pair_with_connection_string(
     manager
         .insert(Connection {
             id: saved.id.clone(),
-            host: saved.host.clone(),
-            port: saved.port,
+            route: Route::Direct {
+                host: saved.host.clone(),
+                port: saved.port,
+                fingerprint,
+            },
             server_name: saved.name.clone(),
-            fingerprint,
             transport: transport_arc,
             event_forwarder: Some(forwarder),
         })
@@ -256,10 +258,12 @@ pub async fn connect_saved(
     manager
         .insert(Connection {
             id: saved.id.clone(),
-            host: saved.host.clone(),
-            port: saved.port,
+            route: Route::Direct {
+                host: saved.host.clone(),
+                port: saved.port,
+                fingerprint: saved.fingerprint.clone(),
+            },
             server_name: saved.name.clone(),
-            fingerprint: saved.fingerprint.clone(),
             transport: transport_arc,
             event_forwarder: Some(forwarder),
         })

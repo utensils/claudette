@@ -5,8 +5,18 @@
 //! machine" runs the same transport in-process but implements [`RpcHost`]
 //! on top of its own command core, so remote clients drive exactly the same
 //! agent sessions the local window shows.
+//!
+//! Every call reaches a host as a [`AuthorizedCall`], which only
+//! [`claudette::remote_access::authorize`] can produce: the caller's role
+//! is checked against the shared method table before any host sees the
+//! call, whichever host and whichever acceptor.
 
+use std::path::PathBuf;
 use std::sync::Arc;
+
+use claudette::db::Database;
+use claudette::remote_access::scope::{self, ScopeEnv};
+use claudette::remote_access::{self, AccessDenied, AuthorizedCall, CallerContext};
 
 use tokio::sync::broadcast;
 
@@ -19,23 +29,21 @@ use crate::ws::ServerState;
 #[allow(clippy::double_must_use)]
 #[async_trait::async_trait]
 pub trait RpcHost: Send + Sync + 'static {
-    /// Handle one request. `Err` becomes a JSON-RPC error response.
-    async fn dispatch(
-        &self,
-        method: &str,
-        params: serde_json::Value,
-    ) -> Result<serde_json::Value, String>;
+    /// Handle one request that passed the role check. `Err` becomes a
+    /// JSON-RPC error response.
+    async fn dispatch(&self, call: AuthorizedCall) -> Result<serde_json::Value, String>;
 
     /// As [`Self::dispatch`], with an error that can carry structured
     /// `data` (the desktop's factory methods return `{code, message}`
-    /// there). The transport calls this one; the default wraps
-    /// [`Self::dispatch`]'s message with no `data`.
+    /// there). The transports call this one for a caller's request; like
+    /// [`Self::dispatch`] it only takes a call that passed the role and
+    /// scope checks. The default wraps [`Self::dispatch`]'s message with no
+    /// `data`.
     async fn dispatch_rpc(
         &self,
-        method: &str,
-        params: serde_json::Value,
+        call: AuthorizedCall,
     ) -> Result<serde_json::Value, claudette::rpc::RpcError> {
-        self.dispatch(method, params)
+        self.dispatch(call)
             .await
             .map_err(|message| claudette::rpc::RpcError {
                 code: -1,
@@ -46,6 +54,184 @@ pub trait RpcHost: Send + Sync + 'static {
 
     /// Subscribe to `{"event", "payload"}` envelopes to push to a client.
     fn subscribe(&self) -> broadcast::Receiver<serde_json::Value>;
+
+    /// Whether the running agent session for `chat_session_id` executes
+    /// tools without asking (`full`). `None` when there is no running
+    /// session or its level is unknown. Used by [`authorize_call`] to gate
+    /// prompting and steering below the Approver role.
+    async fn session_bypasses_approval(&self, chat_session_id: &str) -> Option<bool>;
+
+    /// The database scoping looks workspaces and chats up in, for callers
+    /// whose scope is narrower than the whole machine (#1126). `None`: such
+    /// callers are refused everything.
+    fn db_path(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// The chat a `send_chat_message` or `steer_queued_chat_message` with
+    /// `params` acts on, read the way this host's handler reads it (hosts
+    /// disagree on which spelling wins). Only that chat is recorded as
+    /// prompted, so a second spelling naming another chat is never
+    /// stopped on the guest's behalf. The default is the standalone
+    /// handler's: `chat_session_id`, else `session_id`.
+    fn prompted_chat(&self, method: &str, params: &serde_json::Value) -> Option<String> {
+        let _ = method;
+        chat_id_preferring(params, "chat_session_id", "session_id")
+    }
+
+    /// `caller` disconnected for good (a paired socket closed, a relayed
+    /// session ended): drop what it left behind, such as its presence
+    /// (#1127). Must not block.
+    fn caller_left(&self, caller: &CallerContext) {
+        let _ = caller;
+    }
+}
+
+/// `params[first]`, or `params[second]` when `first` is absent, as a
+/// non-empty string. A present `first` that is not a string (`null`) does
+/// not fall through, exactly as the hosts' handlers read it.
+pub fn chat_id_preferring(params: &serde_json::Value, first: &str, second: &str) -> Option<String> {
+    params
+        .get(first)
+        .or_else(|| params.get(second))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+/// The role check every acceptor runs before dispatching to a host: the
+/// shared method table and param rules ([`remote_access::authorize`]), plus
+/// the checks that need the host's live state (steering).
+pub async fn authorize_call(
+    host: &dyn RpcHost,
+    caller: &CallerContext,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<AuthorizedCall, AccessDenied> {
+    authorize_session_call(host, caller, method, params, &|_| false).await
+}
+
+/// [`authorize_call`] for a caller that may have a narrower scope than the
+/// whole machine (a person grant, #1126): the scope is checked against the
+/// host's database ([`RpcHost::db_path`]). `owns_pty` says which terminals
+/// the calling session opened.
+pub async fn authorize_session_call(
+    host: &dyn RpcHost,
+    caller: &CallerContext,
+    method: &str,
+    params: serde_json::Value,
+    owns_pty: &(dyn Fn(u64) -> bool + Sync),
+) -> Result<AuthorizedCall, AccessDenied> {
+    // A prompt or steer gets its message id now, so its author can be
+    // recorded against the message it creates (#1127).
+    let mut params = params;
+    claudette::attribution::normalize_params(method, &mut params);
+    let call = if caller.scope.is_machine() {
+        remote_access::authorize(caller, method, params)?
+    } else {
+        let unreadable = || AccessDenied::NotGranted {
+            detail: "this host cannot check what is shared with you".into(),
+        };
+        let db_path = host.db_path().ok_or_else(unreadable)?;
+        let call = {
+            let db = Database::open(&db_path).map_err(|_| unreadable())?;
+            remote_access::authorize_scoped(
+                caller,
+                method,
+                params,
+                &ScopeEnv { db: &db, owns_pty },
+            )?
+        };
+        // Revisions a diff request names: worked out or checked with git.
+        remote_access::confine_scoped_call(call, &db_path).await?
+    };
+    if !matches!(method, "steer_queued_chat_message" | "send_chat_message") {
+        return Ok(call);
+    }
+    // Hosts disagree on which spelling wins, so every one present is
+    // checked and the strictest answer applies: any bypassing session
+    // counts as bypassing, and only all-known-safe counts as safe.
+    let mut answers = Vec::new();
+    for key in ["chat_session_id", "session_id"] {
+        if let Some(id) = call.params().get(key).and_then(|v| v.as_str()) {
+            answers.push(host.session_bypasses_approval(id).await);
+        }
+    }
+    let bypasses = if answers.contains(&Some(true)) {
+        Some(true)
+    } else if !answers.is_empty() && answers.iter().all(|a| *a == Some(false)) {
+        Some(false)
+    } else {
+        None
+    };
+    if method == "steer_queued_chat_message" {
+        remote_access::check_steer(caller, bypasses)?;
+    } else {
+        remote_access::check_prompt(caller, bypasses)?;
+    }
+    Ok(call)
+}
+
+/// Run an authorized call on `host`, recording its author when it is a
+/// prompt, steer, answer or approval (#1127). The author comes from the
+/// call's caller. A prompt whose message id is already taken is refused
+/// before it runs. Hosts without a database ([`RpcHost::db_path`]) record
+/// nothing.
+pub async fn dispatch_attributed(
+    host: &dyn RpcHost,
+    call: AuthorizedCall,
+) -> Result<serde_json::Value, claudette::rpc::RpcError> {
+    let pending = match host.db_path() {
+        Some(db_path) if claudette::attribution::Action::of_method(call.method()).is_some() => {
+            let chat = attributed_chat(host, call.method(), call.params());
+            claudette::attribution::claim(
+                &db_path,
+                call.caller(),
+                call.method(),
+                call.params(),
+                chat.as_deref(),
+            )
+            .map_err(|e| claudette::rpc::RpcError {
+                code: -1,
+                message: e.to_string(),
+                data: None,
+            })?
+        }
+        _ => None,
+    };
+    let result = host.dispatch_rpc(call).await;
+    if let Some(pending) = pending {
+        pending.finish(result.is_ok());
+    }
+    result
+}
+
+/// The chat an attributed call acts on, read as `host` reads it.
+fn attributed_chat(host: &dyn RpcHost, method: &str, params: &serde_json::Value) -> Option<String> {
+    if matches!(method, "send_chat_message" | "steer_queued_chat_message") {
+        host.prompted_chat(method, params)
+    } else {
+        chat_id_preferring(params, "chat_session_id", "session_id")
+    }
+}
+
+/// The result a caller receives: listings narrowed to its scope
+/// ([`scope::filter_result`]). Unchanged for the whole machine. A scoped
+/// caller on a host whose database cannot be read gets nothing.
+pub fn scoped_result(
+    host: &dyn RpcHost,
+    caller: &CallerContext,
+    method: &str,
+    result: serde_json::Value,
+) -> serde_json::Value {
+    if caller.scope.is_machine() || scope::method_scope(method) != Some(scope::MethodScope::Listing)
+    {
+        return result;
+    }
+    match host.db_path().and_then(|p| Database::open(&p).ok()) {
+        Some(db) => scope::filter_result(&caller.scope, &db, method, result),
+        None => serde_json::Value::Null,
+    }
 }
 
 /// [`RpcHost`] backed by the server's own state and handlers.
@@ -55,15 +241,100 @@ pub struct StandaloneHost {
 
 #[async_trait::async_trait]
 impl RpcHost for StandaloneHost {
-    async fn dispatch(
-        &self,
-        method: &str,
-        params: serde_json::Value,
-    ) -> Result<serde_json::Value, String> {
-        crate::handler::dispatch(&self.state, method, params).await
+    async fn dispatch(&self, call: AuthorizedCall) -> Result<serde_json::Value, String> {
+        let (caller, method, params) = call.into_parts();
+        // Methods served here rather than by `handler::dispatch`
+        // (`tests/remote_method_coverage.rs` reads these arms too).
+        match method.as_str() {
+            "presence.update" | "presence.leave" => {
+                let db = Database::open(&self.state.db_path).ok();
+                claudette::presence::serve_remote_call(
+                    &self.state.presence,
+                    db.as_ref(),
+                    &caller,
+                    &method,
+                    &params,
+                )
+            }
+            _ => crate::handler::dispatch(&self.state, &method, params).await,
+        }
     }
 
     fn subscribe(&self) -> broadcast::Receiver<serde_json::Value> {
         self.state.events.subscribe()
+    }
+
+    async fn session_bypasses_approval(&self, chat_session_id: &str) -> Option<bool> {
+        crate::handler::session_bypasses_approval(&self.state, chat_session_id).await
+    }
+
+    fn db_path(&self) -> Option<PathBuf> {
+        Some(self.state.db_path.clone())
+    }
+
+    fn caller_left(&self, caller: &CallerContext) {
+        self.state
+            .presence
+            .leave(&claudette::presence::participant_key(caller));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use claudette::remote_access::scope::Scope;
+    use claudette::remote_access::{AuthorizedCall, CallerContext, Role};
+    use serde_json::{Value, json};
+    use tokio::sync::broadcast;
+
+    use super::{RpcHost, scoped_result};
+
+    /// A host whose database scoping cannot read.
+    struct NoDatabase;
+
+    #[async_trait::async_trait]
+    impl RpcHost for NoDatabase {
+        async fn dispatch(&self, _call: AuthorizedCall) -> Result<Value, String> {
+            Ok(Value::Null)
+        }
+        fn subscribe(&self) -> broadcast::Receiver<Value> {
+            broadcast::channel(1).1
+        }
+        async fn session_bypasses_approval(&self, _id: &str) -> Option<bool> {
+            None
+        }
+    }
+
+    /// Only listings are rebuilt, so only they need the database: other
+    /// results (already confined when the call was checked) pass without
+    /// opening it, and a listing the host cannot filter is withheld.
+    #[test]
+    fn only_listings_need_the_database() {
+        let caller = CallerContext::relay_session(
+            "s",
+            "Kim",
+            Role::Viewer,
+            Arc::new(Scope::Granted {
+                workspaces: ["wa".to_string()].into(),
+                repositories: Default::default(),
+            }),
+            "dev",
+            "acct",
+        );
+        let chat = json!({"messages": ["hi"]});
+        assert_eq!(
+            scoped_result(&NoDatabase, &caller, "load_chat_history", chat.clone()),
+            chat
+        );
+        assert_eq!(
+            scoped_result(
+                &NoDatabase,
+                &caller,
+                "list_workspaces",
+                json!([{"id": "wb"}])
+            ),
+            Value::Null
+        );
     }
 }

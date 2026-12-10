@@ -2,6 +2,9 @@ pub mod auth;
 pub mod handler;
 pub mod host;
 pub mod mdns;
+pub mod pairing;
+pub mod relay;
+pub mod relay_direct;
 pub mod snapshot;
 pub mod tls;
 pub mod ws;
@@ -12,11 +15,8 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 
 use crate::auth::ServerConfig;
-pub use crate::host::{RpcHost, StandaloneHost};
-
-/// Revocation notices buffered per connection. A connection that lags
-/// re-checks its token against the config instead.
-const REVOCATION_CHANNEL_CAPACITY: usize = 64;
+pub use crate::host::{RpcHost, StandaloneHost, authorize_call};
+pub use crate::pairing::Pairing;
 
 /// Default WebSocket port for claudette-server.
 pub const DEFAULT_PORT: u16 = 7683;
@@ -61,8 +61,8 @@ pub fn db_path() -> PathBuf {
 
 /// A running server's public details plus the means to stop it.
 pub struct ServerHandle {
-    /// `claudette://host:port/pairing-token` for pairing new clients.
-    pub connection_string: String,
+    /// Pairing state: the live connection string, paired devices, roles.
+    pairing: Arc<Pairing>,
     /// SHA-256 hex of the TLS certificate (what clients pin).
     pub cert_fingerprint: String,
     pub server_name: String,
@@ -73,6 +73,18 @@ pub struct ServerHandle {
 }
 
 impl ServerHandle {
+    /// `claudette://host:port/pairing-token` for pairing the next client.
+    /// Pairing tokens are single use, so this changes after every
+    /// successful pairing; [`Pairing::subscribe`] follows it.
+    pub fn connection_string(&self) -> String {
+        self.pairing.connection_string()
+    }
+
+    /// Paired devices and roles, for the machine's owner. Local-only.
+    pub fn pairing(&self) -> &Arc<Pairing> {
+        &self.pairing
+    }
+
     /// Stop accepting connections, close every established one, and drop
     /// the mDNS advertisement. Idempotent.
     pub fn stop(&mut self) {
@@ -108,24 +120,22 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
     let config_path = options.config_path.unwrap_or_else(default_config_path);
 
     // Load or create config, applying overrides.
-    let mut config = ServerConfig::load_or_create(&config_path).map_err(|e| e.to_string())?;
-    config.server.port = options.port;
-    config.server.bind = options.bind.clone();
-    if let Some(ref name) = options.name {
-        config.server.name = name.clone();
-    }
-    config.save(&config_path).map_err(|e| e.to_string())?;
+    let config = ServerConfig::edit_file(&config_path, |config| {
+        config.server.port = options.port;
+        config.server.bind = options.bind.clone();
+        if let Some(ref name) = options.name {
+            config.server.name = name.clone();
+        }
+        config.clone()
+    })
+    .map_err(|e| e.to_string())?;
 
     // Load or generate TLS certificate.
     let tls_dir = options.tls_dir.clone().unwrap_or_else(config_dir);
     let tls_config = tls::load_or_generate_tls(&tls_dir).map_err(|e| e.to_string())?;
     let fingerprint = tls::cert_fingerprint(&tls_dir).map_err(|e| e.to_string())?;
 
-    // Wrap config in shared state so all connections see session mutations.
-    let pairing_token = config.auth.pairing_token.clone();
     let server_name = config.server.name.clone();
-    let config = Arc::new(tokio::sync::Mutex::new(config));
-    let config_path = Arc::new(config_path);
 
     let addr: std::net::SocketAddr = format!("{}:{}", options.bind, options.port)
         .parse()
@@ -155,45 +165,36 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
         }
     };
 
+    // Shared by every connection, so they all see pairing changes.
     let hostname = gethostname::gethostname().to_string_lossy().to_string();
-    let connection_string = format!("claudette://{}:{}/{}", hostname, port, pairing_token);
+    let pairing = Arc::new(Pairing::new(config, config_path, hostname, port));
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let ctx = ws::ConnectionContext {
         host,
-        config,
-        config_path,
-        revocations: tokio::sync::broadcast::channel(REVOCATION_CHANNEL_CAPACITY).0,
+        pairing: Some(Arc::clone(&pairing)),
+        relay: None,
         shutdown: shutdown_rx.clone(),
     };
-    let mut accept_shutdown = shutdown_rx;
+    let accept_shutdown = shutdown_rx;
+    let sync_pairing = Arc::clone(&pairing);
     let task = tokio::spawn(async move {
-        // Owned here so stopping waits for every connection, including ones
-        // still handshaking or authenticating, not just the listener.
-        let mut connections = tokio::task::JoinSet::new();
-        loop {
-            let accepted = tokio::select! {
-                accepted = listener.accept() => accepted,
-                // Reap finished connections so the set doesn't grow forever.
-                Some(_) = connections.join_next(), if !connections.is_empty() => continue,
-                _ = async { accept_shutdown.wait_for(|stop| *stop).await.is_ok() } => break,
-            };
-            let (stream, peer_addr) = match accepted {
-                Ok(pair) => pair,
-                Err(e) => {
-                    tracing::warn!(target: "claudette::ws", error = %e, "accept failed");
-                    continue;
+        // Picks up edits the `claudette-server` subcommands make to
+        // `server.toml` while this server runs. Its own task, so a slow
+        // file lock never holds up accepting connections.
+        let mut sync_shutdown = accept_shutdown.clone();
+        let sync = tokio::spawn(async move {
+            let mut tick = tokio::time::interval(pairing::SYNC_INTERVAL);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => sync_pairing.sync().await,
+                    _ = async { sync_shutdown.wait_for(|stop| *stop).await.is_ok() } => break,
                 }
-            };
-            connections.spawn(ws::handle_connection(
-                ctx.clone(),
-                acceptor.clone(),
-                stream,
-                peer_addr,
-            ));
-        }
-        drop(listener);
-        while connections.join_next().await.is_some() {}
+            }
+        });
+        accept_loop(listener, acceptor, ctx, accept_shutdown).await;
+        let _ = sync.await;
         if let Some(daemon) = mdns {
             let _ = daemon.shutdown();
         }
@@ -201,7 +202,7 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
     });
 
     Ok(ServerHandle {
-        connection_string,
+        pairing,
         cert_fingerprint: fingerprint,
         server_name,
         bind: options.bind,
@@ -209,6 +210,41 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
         shutdown: shutdown_tx,
         task,
     })
+}
+
+/// Accept connections on `listener` until `shutdown`, then close it and
+/// wait for every connection task, including ones still handshaking or
+/// authenticating, to end.
+pub(crate) async fn accept_loop(
+    listener: TcpListener,
+    acceptor: tokio_rustls::TlsAcceptor,
+    ctx: ws::ConnectionContext,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut connections = tokio::task::JoinSet::new();
+    loop {
+        let accepted = tokio::select! {
+            accepted = listener.accept() => accepted,
+            // Reap finished connections so the set doesn't grow forever.
+            Some(_) = connections.join_next(), if !connections.is_empty() => continue,
+            _ = async { shutdown.wait_for(|stop| *stop).await.is_ok() } => break,
+        };
+        let (stream, peer_addr) = match accepted {
+            Ok(pair) => pair,
+            Err(e) => {
+                tracing::warn!(target: "claudette::ws", error = %e, "accept failed");
+                continue;
+            }
+        };
+        connections.spawn(ws::handle_connection(
+            ctx.clone(),
+            acceptor.clone(),
+            stream,
+            peer_addr,
+        ));
+    }
+    drop(listener);
+    while connections.join_next().await.is_some() {}
 }
 
 /// Build the standalone host: the server's own DB-backed state, plugin
@@ -290,7 +326,8 @@ pub fn standalone_host() -> Arc<StandaloneHost> {
 /// Prints the connection string to stdout once the listener is bound.
 pub async fn run(options: ServerOptions) -> Result<(), Box<dyn std::error::Error>> {
     let no_mdns = options.no_mdns;
-    let handle = start(options, standalone_host()).await?;
+    let host = standalone_host();
+    let handle = start(options, host.clone()).await?;
 
     if !no_mdns {
         println!(
@@ -306,14 +343,63 @@ pub async fn run(options: ServerOptions) -> Result<(), Box<dyn std::error::Error
     );
     println!("Name: {}", handle.server_name);
     println!();
-    println!("Connection string (paste into Claudette):");
-    println!("  {}", handle.connection_string);
+    println!("Connection string (paste into Claudette; it pairs one device):");
+    println!("  {}", handle.connection_string());
     println!();
     println!("Certificate fingerprint: {}", handle.cert_fingerprint);
     println!();
     println!("Ready for connections.\n");
 
+    // Announce each new device.
+    let mut paired = handle.pairing().subscribe_paired();
+    tokio::spawn(async move {
+        while let Ok(device) = paired.recv().await {
+            println!("Paired {} ({}) as {}.", device.name, device.id, device.role);
+        }
+    });
+
+    // Each pairing uses the connection string up; print its replacement.
+    let mut changes = handle.pairing().subscribe();
+    let mut shown = changes.borrow_and_update().clone();
+    tokio::spawn(async move {
+        while changes.changed().await.is_ok() {
+            let current = changes.borrow_and_update().clone();
+            if current != shown {
+                println!("New connection string (the previous one no longer pairs):");
+                println!("  {current}");
+                println!();
+                shown = current;
+            }
+        }
+    });
+
+    // Relayed sessions, only when the relay is enabled for this data
+    // directory and the server is enrolled.
+    let relay = match relay::start_relay_host_if_enabled(
+        &db_path(),
+        host,
+        handle.server_name.clone(),
+        env!("CARGO_PKG_VERSION"),
+    )
+    .await
+    {
+        Ok(relay) => relay,
+        Err(e) => {
+            eprintln!("Relay: not accepting relayed sessions: {e}");
+            None
+        }
+    };
+    if let Some(relay) = &relay {
+        println!(
+            "Relay: accepting sessions through {}",
+            relay.client().origin().as_str()
+        );
+    }
+
     handle.wait().await;
+    if let Some(relay) = relay {
+        relay.stop().await;
+    }
     Ok(())
 }
 

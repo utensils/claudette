@@ -1,0 +1,76 @@
+/* Who sent a message or is present. Names keep their own case. */
+.name {
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text-muted);
+}
+
+.author {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qualifier {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-faint);
+  font-size: var(--type-micro-size);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.fingerprint {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text-faint);
+}
+
+.presenceBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+}
+
+.presenceLabel {
+  color: var(--text-faint);
+}
+
+.presenceChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--hover-bg);
+  color: var(--text-primary);
+}
+
+.presenceActivity {
+  color: var(--text-muted);
+}
+
+/* Read by screen readers, not shown: the full author detail. */
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

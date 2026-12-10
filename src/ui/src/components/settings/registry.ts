@@ -130,6 +130,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     legacyLabelKey: "nav_cli",
     keywords: ["claudette cli", "path", "install", "terminal command"],
   },
+  {
+    id: "relay",
+    group: "system",
+    labelKey: "nav_relay",
+    keywords: ["remote", "my machines", "devices", "enrol", "fingerprint", "sign in", "oidc", "invite"],
+  },
   { id: "plugins", group: "system", labelKey: "nav_plugins", keywords: ["lua", "scm", "env provider", "extensions"] },
   {
     id: "claude-code-plugins",
@@ -737,6 +743,38 @@ export const SETTINGS: readonly SettingDef[] = [
     keywords: ["snapshots", "restore"],
     kind: "number",
     keys: [{ key: "checkpoint_retention_count", default: "50" }],
+  },
+  // Relay. Not resettable from search: turning the relay on or off, or
+  // changing its URL, starts or stops the client (Settings > Relay).
+  {
+    id: "relay-enabled",
+    section: "relay",
+    labelKey: "relay_enabled",
+    descKey: "relay_enabled_desc",
+    keywords: ["relay", "remote access"],
+    kind: "bool",
+    keys: bool("relay_enabled", "false"),
+    resettable: false,
+  },
+  {
+    id: "relay-url",
+    section: "relay",
+    labelKey: "relay_url",
+    descKey: "relay_url_desc",
+    keywords: ["relay", "server", "address"],
+    kind: "text",
+    keys: [{ key: "relay_url", default: "" }],
+    resettable: false,
+  },
+  {
+    id: "relay-direct-connections",
+    section: "relay",
+    labelKey: "relay_direct",
+    descKey: "relay_direct_desc",
+    keywords: ["relay", "lan", "peer to peer"],
+    kind: "bool",
+    keys: bool("relay_direct_connections", "true"),
+    resettable: false,
   },
   // Experimental
   {

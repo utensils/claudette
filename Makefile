@@ -19,6 +19,7 @@ endif
 
 CORE_CRATES := -p claudette -p claudette-server -p claudette-cli
 UI := src/ui
+RELAY := relay
 T ?=
 ARGS ?=
 
@@ -26,10 +27,11 @@ ARGS ?=
 
 .PHONY: help setup dev run build docs-dev sidecar \
 	fmt fmt-check lint lint-rust lint-ui lint-tauri lint-mobile typecheck \
-	test test-rust test-ui test-tauri test-mobile check check-tauri coverage
+	test test-rust test-ui test-tauri test-mobile check check-tauri coverage \
+	relay-setup relay-check relay-dev relay-e2e
 
 help: ## List available targets
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 
 # --- Setup and running -------------------------------------------------------
 
@@ -115,3 +117,27 @@ coverage: ## Rust test coverage like CI: lcov.info + HTML report
 check: fmt-check lint typecheck test ## Everything CI checks on a PR, minus platform jobs
 
 check-tauri: lint-tauri test-tauri ## The claudette-tauri checks CI skips
+
+# --- Relay (relay/, Phoenix) ------------------------------------------------------
+# The relay has its own targets and CI job (Relay); `make check` stays app-only.
+# Tests need a local Postgres on localhost:5432 (user postgres); see relay/AGENTS.md.
+
+relay-setup: ## Trust relay/mise.toml, fetch relay (Phoenix) deps, create its dev database
+	@if command -v mise >/dev/null 2>&1 && [ -z "$(DEVSHELL_DIR)$(IN_NIX_SHELL)" ]; then cd $(RELAY) && mise trust && mise install; fi
+	cd $(RELAY) && $(RUN) mix local.hex --force --if-missing
+	cd $(RELAY) && $(RUN) mix deps.get
+	cd $(RELAY) && $(RUN) mix ecto.setup
+
+relay-check: ## Relay format check, warnings-as-errors compile, tests (CI: Relay; T=<test path>)
+	cd $(RELAY) && $(RUN) mix format --check-formatted
+	cd $(RELAY) && MIX_ENV=test $(RUN) mix compile --warnings-as-errors
+	cd $(RELAY) && $(RUN) mix test --warnings-as-errors $(T)
+
+relay-dev: ## Run the relay locally on PORT (default 4000)
+	cd $(RELAY) && $(RUN) mix ecto.setup
+	cd $(RELAY) && $(RUN) mix phx.server
+
+# Run from relay/ so mise merges relay/mise.toml (Elixir) with the root file
+# (Rust). RELAY_DIR=<path> runs another relay checkout (CI: Relay skew).
+relay-e2e: ## End-to-end: a real relay on a throwaway DB, the Rust client and a headless host
+	cd $(RELAY) && $(RUN) ../scripts/relay-e2e.sh

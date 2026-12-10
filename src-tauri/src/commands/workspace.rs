@@ -864,6 +864,7 @@ pub(crate) async fn archive_workspace_inner(
                             cache_read_tokens: None,
                             cache_creation_tokens: None,
                             scheduled_task_id: None,
+                            author: None,
                         };
                         if let Err(err) = db.insert_chat_message(&msg) {
                             tracing::warn!(
@@ -2423,6 +2424,7 @@ mod tests {
             cache_read_tokens: None,
             cache_creation_tokens: None,
             scheduled_task_id: None,
+            author: None,
         }
     }
 

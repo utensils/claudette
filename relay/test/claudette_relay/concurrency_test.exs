@@ -1,0 +1,472 @@
+defmodule ClaudetteRelay.ConcurrencyTest do
+  @moduledoc """
+  Exactly-once actions under real concurrency. These tests run outside the
+  SQL sandbox (`:auto` mode, so each racer has its own connection and its own
+  transaction): inside the sandbox every process shares one connection and
+  the races could not happen. The module is synchronous, so nothing else runs
+  meanwhile; the tables are emptied afterwards.
+  """
+  use ExUnit.Case, async: false
+
+  import ClaudetteRelay.Fixtures
+  import Ecto.Query, only: [from: 2]
+
+  alias ClaudetteRelay.{
+    Accounts,
+    Config,
+    Devices,
+    Enrolments,
+    Nonces,
+    Oidc,
+    Pipe,
+    RateLimit,
+    Repo,
+    Teams,
+    TestDevice,
+    TokenOps,
+    Tokens
+  }
+
+  alias ClaudetteRelay.Pipe.Quota
+  alias ClaudetteRelay.Protocol.{Encoding, Keys, Layouts}
+  alias ClaudetteRelay.Schemas.{Account, Device, LogEntry, LoginRequest, TeamMember}
+  alias Ecto.Adapters.SQL.Sandbox
+
+  @racers 16
+  @tables ~w(team_invites team_shared_devices team_members teams recent_connects login_requests enrolments enrol_tickets devices device_log_entries nonces tokens invites accounts)
+
+  setup do
+    Sandbox.mode(Repo, :auto)
+    truncate()
+    RateLimit.reset()
+    Quota.reset()
+
+    on_exit(fn ->
+      truncate()
+      Sandbox.mode(Repo, :manual)
+    end)
+  end
+
+  defp truncate, do: Repo.query!("TRUNCATE " <> Enum.join(@tables, ", ") <> " CASCADE")
+
+  # Starts `@racers` processes, releases them together, and returns their results.
+  defp race(fun, n \\ @racers) do
+    parent = self()
+
+    tasks =
+      for i <- 1..n do
+        Task.async(fn ->
+          send(parent, {:ready, self()})
+
+          receive do
+            :go -> fun.(i)
+          end
+        end)
+      end
+
+    for _ <- tasks, do: assert_receive({:ready, _}, 5_000)
+    for t <- tasks, do: send(t.pid, :go)
+    Task.await_many(tasks, 15_000)
+  end
+
+  defp pipe_server(results),
+    do:
+      Enum.find_value(results, fn
+        {:ok, _, p} -> p.server
+        _ -> nil
+      end)
+
+  defp oks(results), do: Enum.count(results, &match?({:ok, _}, &1))
+
+  test "an invite with one use is redeemed exactly once" do
+    {:ok, code} = Accounts.create_invite(uses: 1)
+    results = race(fn i -> Accounts.redeem_invite(code, "Racer #{i}") end)
+    assert oks(results) == 1
+    assert Repo.aggregate(Account, :count) == 1
+  end
+
+  test "an invite with three uses is redeemed exactly three times" do
+    {:ok, code} = Accounts.create_invite(uses: 3)
+    results = race(fn i -> Accounts.redeem_invite(code, "Racer #{i}") end)
+    assert oks(results) == 3
+    assert Repo.aggregate(Account, :count) == 3
+  end
+
+  test "a refresh token rotates exactly once" do
+    %{tokens: tokens} = account_with_root()
+    results = race(fn _ -> Tokens.refresh(tokens.refresh_token) end)
+    assert oks(results) == 1
+    # Every loser presented a used token: reuse, and the family is revoked,
+    # including the pair the winner was just issued.
+    assert Enum.all?(
+             results -- Enum.filter(results, &match?({:ok, _}, &1)),
+             &(&1 == {:error, :refresh_reused})
+           )
+
+    {:ok, winner} = Enum.find(results, &match?({:ok, _}, &1))
+    assert {:error, :token_revoked} = Tokens.authenticate_access(winner.access_token)
+    assert {:error, :token_revoked} = Tokens.refresh(winner.refresh_token)
+  end
+
+  # Plays an append or a recovery in progress: holds the account row FOR
+  # UPDATE and revokes `device` until told to commit.
+  defp hold_revocation(account_id, device) do
+    parent = self()
+
+    holder =
+      Task.async(fn ->
+        Repo.transaction(fn ->
+          Repo.query!("SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE", [
+            Ecto.UUID.dump!(account_id)
+          ])
+
+          Repo.update_all(from(d in Device, where: d.device_id == ^device.ed_pub),
+            set: [revoked_seq: 99, revoked_at: DateTime.utc_now()]
+          )
+
+          send(parent, :holding)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :holding, 5_000
+    holder
+  end
+
+  defp blocked?(task) do
+    :timer.sleep(300)
+    Task.yield(task, 0) == nil
+  end
+
+  test "a refresh waits for a revocation in progress, then gets no pair" do
+    ctx = account_with_root()
+    dev = TestDevice.new("Phone")
+    tokens = enrol(ctx.account_id, ctx.root, dev)
+
+    holder = hold_revocation(ctx.account_id, dev)
+    refresh = Task.async(fn -> Tokens.refresh(tokens.refresh_token) end)
+    assert blocked?(refresh)
+    send(holder.pid, :commit)
+    Task.await(holder)
+    assert {:error, :token_revoked} = Task.await(refresh)
+  end
+
+  test "a device-signed token request waits for a revocation in progress, then is refused" do
+    ctx = account_with_root()
+    dev = TestDevice.new("Phone")
+    enrol(ctx.account_id, ctx.root, dev)
+    nonce = Nonces.issue_token_op(ctx.account_id, dev.ed_pub)
+
+    sig =
+      TestDevice.sign(
+        dev,
+        Layouts.token_op(1, Config.origin(), nonce, ctx.account_bin, dev.ed_pub)
+      )
+
+    holder = hold_revocation(ctx.account_id, dev)
+
+    issue =
+      Task.async(fn ->
+        TokenOps.issue(ctx.account_id, ctx.account_bin, dev.ed_pub, nonce, sig)
+      end)
+
+    assert blocked?(issue)
+    send(holder.pid, :commit)
+    Task.await(holder)
+    assert {:error, :device_revoked} = Task.await(issue)
+  end
+
+  test "a socket nonce is consumed exactly once" do
+    %{root: root, tokens: tokens} = ctx = account_with_root()
+    row = token_row(tokens)
+    nonce = Nonces.issue_socket(ctx.account_id, root.ed_pub, row.id)
+    results = race(fn _ -> Nonces.consume("socket", nonce) end)
+    assert oks(results) == 1
+  end
+
+  test "an enrolment ticket is redeemed exactly once" do
+    ctx = account_with_root()
+    {:ok, ticket} = Enrolments.create_ticket(ctx.account_id, ctx.root.ed_pub, "device")
+    sent = String.replace(ticket.code, "-", "")
+
+    results =
+      race(fn i ->
+        dev = TestDevice.new("Racer #{i}")
+
+        {request, sig} =
+          TestDevice.enrol_request(dev, Config.origin(), <<0::128>>, Keys.sha256(sent))
+
+        params = %{
+          "code" => sent,
+          "device" => TestDevice.device_json(dev),
+          "request" => request,
+          "signature" => sig
+        }
+
+        # Distinct addresses, so the failed-code limiter is not what stops them.
+        Enrolments.redeem(params, {10, 0, 0, i})
+      end)
+
+    assert oks(results) == 1
+  end
+
+  defp pending_enrolment(ctx) do
+    {:ok, ticket} = Enrolments.create_ticket(ctx.account_id, ctx.root.ed_pub, "device")
+    sent = String.replace(ticket.code, "-", "")
+    dev = TestDevice.new("New")
+    {request, sig} = TestDevice.enrol_request(dev, Config.origin(), <<0::128>>, Keys.sha256(sent))
+
+    params = %{
+      "code" => sent,
+      "device" => TestDevice.device_json(dev),
+      "request" => request,
+      "signature" => sig
+    }
+
+    {:ok, %{enrolment_id: id, poll_secret: secret}} = Enrolments.redeem(params, {127, 0, 0, 1})
+    {dev, id, secret}
+  end
+
+  test "an enrolment is approved exactly once, and the log grows by one entry" do
+    ctx = account_with_root()
+    {dev, id, _secret} = pending_enrolment(ctx)
+    entry = add_entry(ctx.account_id, ctx.root, dev)
+
+    results = race(fn _ -> Enrolments.approve(ctx.account_id, ctx.root.ed_pub, id, entry) end)
+    assert oks(results) == 1
+    assert Repo.aggregate(LogEntry, :count) == 2
+    assert %{seq: 1} = Devices.head(ctx.account_id)
+  end
+
+  test "approve and deny racing on one enrolment: exactly one wins" do
+    ctx = account_with_root()
+    {dev, id, secret} = pending_enrolment(ctx)
+    entry = add_entry(ctx.account_id, ctx.root, dev)
+
+    results =
+      race(fn i ->
+        if rem(i, 2) == 0,
+          do: Enrolments.approve(ctx.account_id, ctx.root.ed_pub, id, entry),
+          else: Enrolments.deny(ctx.account_id, ctx.root.ed_pub, id)
+      end)
+
+    approved = oks(results)
+    denied = Enum.count(results, &(&1 == :ok))
+    assert approved + denied == 1
+
+    # The poll agrees with whichever won, and the log with it.
+    {:ok, %{status: status}} = Enrolments.poll(id, secret)
+    assert status == if(approved == 1, do: "approved", else: "denied")
+    assert Repo.aggregate(LogEntry, :count) == 1 + approved
+  end
+
+  test "an approved enrolment delivers its tokens exactly once" do
+    ctx = account_with_root()
+    {dev, id, secret} = pending_enrolment(ctx)
+
+    {:ok, _} =
+      Enrolments.approve(
+        ctx.account_id,
+        ctx.root.ed_pub,
+        id,
+        add_entry(ctx.account_id, ctx.root, dev)
+      )
+
+    results = race(fn _ -> Enrolments.poll(id, secret) end)
+    assert Enum.count(results, &match?({:ok, %{status: "approved"}}, &1)) == 1
+  end
+
+  test "concurrent appends at the same seq: exactly one wins, no fork" do
+    ctx = account_with_root()
+
+    entries =
+      for i <- 1..@racers, do: add_entry(ctx.account_id, ctx.root, TestDevice.new("Racer #{i}"))
+
+    results = race(fn i -> Devices.append(ctx.account_id, Enum.at(entries, i - 1)) end)
+    assert oks(results) == 1
+    assert Repo.aggregate(LogEntry, :count) == 2
+  end
+
+  test "the root entry is posted exactly once" do
+    account = Accounts.insert_account("Sean")
+    account_bin = bin(account.id)
+
+    results =
+      race(fn i ->
+        dev = TestDevice.new("Root #{i}")
+        {entry, _} = TestDevice.entry(dev, TestDevice.add_record(dev, dev, account_bin, 0))
+        Devices.append(account.id, entry, root: true)
+      end)
+
+    assert oks(results) == 1
+    assert Repo.aggregate(LogEntry, :count) == 1
+  end
+
+  test "a completed OIDC login delivers its tokens exactly once" do
+    {:ok, login} = Oidc.start("Laptop")
+    account = Accounts.insert_account("Ada")
+
+    Repo.update_all(LoginRequest,
+      set: [status: "complete", account_id: account.id, account_created: true]
+    )
+
+    results = race(fn _ -> Oidc.poll(login.login_id, login.poll_secret) end)
+    assert Enum.count(results, &match?({:ok, %{status: "complete"}}, &1)) == 1
+  end
+
+  test "a pipe ticket is claimed exactly once" do
+    {:ok, pipe} =
+      Pipe.create(%{
+        request_id: Ecto.UUID.bingenerate(),
+        guest_device: Keys.random(32),
+        guest_account: Ecto.UUID.generate(),
+        host_device: Keys.random(32),
+        host_account: Ecto.UUID.generate()
+      })
+
+    # Racers stay alive until every result is in: an end that leaves would
+    # stop the pipe and turn later claims into errors for the wrong reason.
+    parent = self()
+
+    racers =
+      for _ <- 1..@racers do
+        spawn_link(fn ->
+          receive do: (:go -> send(parent, {:claim, Pipe.claim(pipe.initiator_ticket)}))
+          receive do: (:done -> :ok)
+        end)
+      end
+
+    Enum.each(racers, &send(&1, :go))
+
+    results =
+      for _ <- racers,
+          do: receive(do: ({:claim, r} -> r), after: (5_000 -> flunk("racer timed out")))
+
+    assert Enum.count(results, &match?({:ok, _, _}, &1)) == 1
+    assert Process.alive?(pipe_server(results))
+    Enum.each(racers, &send(&1, :done))
+  end
+
+  defp teams_on do
+    features = Application.fetch_env!(:claudette_relay, :features)
+    Application.put_env(:claudette_relay, :features, Map.put(features, :teams, true))
+    on_exit(fn -> Application.put_env(:claudette_relay, :features, features) end)
+  end
+
+  defp team_ctx(a),
+    do: %{account_id: a.account_id, account_bin: a.account_bin, device_id: a.root.ed_pub}
+
+  defp members(team_id),
+    do: Repo.aggregate(from(m in TeamMember, where: m.team_id == ^team_id), :count)
+
+  test "a link invite is redeemed exactly once, by one of many accounts" do
+    teams_on()
+    owner = account_with_root()
+
+    {:ok, %{team_id: team_id}} =
+      Teams.dispatch("team_create", team_ctx(owner), %{"name" => "Race"})
+
+    {_, secret, record, sig} = TestDevice.team_invite(owner.root, bin(team_id), owner.account_bin)
+
+    {:ok, %{invite_id: invite_id}} =
+      Teams.dispatch("team_invite_create", team_ctx(owner), %{
+        "team_id" => team_id,
+        "invite" => record,
+        "signature" => sig
+      })
+
+    racers = for _ <- 1..@racers, do: account_with_root()
+    payload = %{"invite_id" => invite_id, "secret" => Encoding.b64(secret)}
+
+    results =
+      race(fn i ->
+        Teams.dispatch("team_invite_redeem", team_ctx(Enum.at(racers, i - 1)), payload)
+      end)
+
+    assert oks(results) == 1
+    assert Enum.count(results, &(&1 == {:error, :invalid_invite})) == @racers - 1
+    assert members(team_id) == 2
+  end
+
+  test "a targeted invite redeemed by several devices of its account at once joins it once" do
+    teams_on()
+    owner = account_with_root()
+    target = account_with_root()
+    devices = for _ <- 2..@racers, do: TestDevice.new()
+    Enum.each(devices, &enrol(target.account_id, target.root, &1))
+
+    {:ok, %{team_id: team_id}} =
+      Teams.dispatch("team_create", team_ctx(owner), %{"name" => "Race"})
+
+    {_, nil, record, sig} =
+      TestDevice.team_invite(owner.root, bin(team_id), owner.account_bin,
+        target: target.account_bin
+      )
+
+    {:ok, %{invite_id: invite_id}} =
+      Teams.dispatch("team_invite_create", team_ctx(owner), %{
+        "team_id" => team_id,
+        "target_account_id" => target.account_id,
+        "invite" => record,
+        "signature" => sig
+      })
+
+    ctxs = [team_ctx(target) | Enum.map(devices, &%{team_ctx(target) | device_id: &1.ed_pub})]
+
+    results =
+      race(fn i ->
+        Teams.dispatch("team_invite_redeem", Enum.at(ctxs, i - 1), %{"invite_id" => invite_id})
+      end)
+
+    assert oks(results) == 1
+    assert members(team_id) == 2
+  end
+
+  test "teams_per_account is exact under concurrent creates and redeems by one account" do
+    teams_on()
+
+    owner = account_with_root()
+    joiner = account_with_root()
+    half = div(@racers, 2)
+
+    invites =
+      for i <- 1..half do
+        {:ok, %{team_id: team_id}} =
+          Teams.dispatch("team_create", team_ctx(owner), %{"name" => "T#{i}"})
+
+        {_, secret, record, sig} =
+          TestDevice.team_invite(owner.root, bin(team_id), owner.account_bin)
+
+        {:ok, %{invite_id: id}} =
+          Teams.dispatch("team_invite_create", team_ctx(owner), %{
+            "team_id" => team_id,
+            "invite" => record,
+            "signature" => sig
+          })
+
+        %{"invite_id" => id, "secret" => Encoding.b64(secret)}
+      end
+
+    # The owner made its teams; now cap every account at 4.
+    policy = Application.fetch_env!(:claudette_relay, :policy)
+    Application.put_env(:claudette_relay, :policy, Keyword.put(policy, :teams_per_account, 4))
+    on_exit(fn -> Application.put_env(:claudette_relay, :policy, policy) end)
+
+    results =
+      race(fn i ->
+        if i <= half,
+          do: Teams.dispatch("team_create", team_ctx(joiner), %{"name" => "J#{i}"}),
+          else:
+            Teams.dispatch("team_invite_redeem", team_ctx(joiner), Enum.at(invites, i - half - 1))
+      end)
+
+    assert oks(results) == 4
+    assert Enum.count(results, &(&1 == {:error, :too_many_teams})) == @racers - 4
+
+    assert Repo.aggregate(
+             from(m in TeamMember, where: m.account_id == ^joiner.account_id),
+             :count
+           ) ==
+             4
+  end
+end

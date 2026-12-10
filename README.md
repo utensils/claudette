@@ -163,6 +163,7 @@ src-server/
     handler.rs          # JSON-RPC command dispatcher
     tls.rs              # Self-signed TLS certificate management
     auth.rs             # Pairing token + session token auth
+    pairing.rs          # Live pairing state: single-use tokens, device roles
     mdns.rs             # mDNS service advertisement
 src-cli/
   Cargo.toml            # Command-line client crate (`claudette` binary)
@@ -246,9 +247,11 @@ On startup the server prints a connection string:
 claudette-server v0.24.0 listening on wss://0.0.0.0:7683
 Name: Work Laptop
 
-Connection string (paste into Claudette):
+Connection string (paste into Claudette; it pairs one device):
   claudette://work-laptop.local:7683/aBcDeFgH1234...
 ```
+
+Each connection string pairs one device; a new one replaces it after every pairing. The Share modal also lists paired devices, sets each one's role, and revokes them.
 
 ### Headless server (standalone)
 
@@ -274,8 +277,16 @@ claudette-server
 # Regenerate the pairing token (revokes all existing sessions)
 claudette-server regenerate-token
 
-# Print the current connection string
+# Print the current connection string (it pairs one device)
 claudette-server show-connection-string
+
+# Print a fresh connection string, optionally choosing the next device's role
+claudette-server new-pairing --role viewer
+
+# List paired devices, change one's role, or revoke one
+claudette-server devices
+claudette-server set-role <id> collaborator
+claudette-server revoke <id>
 
 # Bind to a specific interface or port
 claudette-server --bind 192.168.1.50 --port 9000
