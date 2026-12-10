@@ -16,7 +16,18 @@ import {
   type ChatSnapshot,
 } from "../client";
 import { modelChoices, type ModelChoice } from "../client/claudeModels";
-import { recallSession, rememberSession, type SessionModel } from "../chat/sessionSettings";
+import { recallSession, rememberSession, type SessionSettings } from "../chat/sessionSettings";
+import {
+  clearSentTaps,
+  hostSettingsOf,
+  inOrder,
+  listedIn,
+  rereadReport,
+  resolveTurnSettings,
+  sendParams,
+  type HostSettings,
+  type Tapped,
+} from "../chat/turnSettings";
 import { asRecord, str } from "../client/decode";
 import { TimelineList } from "../chat/ChatParts";
 import { allowOnceOptionId, pendingFromPrompt, pendingFromSnapshot, planOf, questionsOf, targetOf, type PendingControl } from "../chat/pending";
@@ -99,18 +110,55 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
   const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set());
   const [sheet, setSheet] = useState<PendingControl | null>(null);
   const [text, setText] = useState("");
-  // What this phone last sent the session with (the host reports neither; see `chat/sessionSettings.ts`).
-  // A session it knows nothing about shows what the host applies to a message without them: plan off, default model.
-  const [planMode, setPlanMode] = useState<boolean>(() => recallSession(machine.id, chatSessionId).plan ?? false);
+  // The session's plan mode and model, per field (`chat/turnSettings.ts`): a chip the user tapped
+  // since the last send, else the host's report, else what this phone remembers, else off/default.
+  // The chips and every send read `resolveTurnSettings`, so what is shown is what is sent.
   const [models, setModels] = useState<ModelChoice[]>([]);
-  const [remembered, setModel] = useState<SessionModel | null>(() => recallSession(machine.id, chatSessionId).model ?? null);
-  // A remembered model the host no longer lists is shown, and sent, as the default.
-  const model = remembered && (models.length === 0 || models.some((m) => m.id === `${remembered.backend_id}/${remembered.model}`)) ? remembered : null;
+  const [reported, setReported] = useState<HostSettings | null>(null);
+  const [tapped, setTapped] = useState<Tapped>({});
+  // Mirrors for `submit`, which reads them after an await (never from its closure).
+  const reportedRef = useRef<HostSettings | null>(null);
+  const tappedRef = useRef<Tapped>({});
+  const modelsRef = useRef<ModelChoice[]>([]);
+  modelsRef.current = models;
+  const takeReport = useCallback(
+    (report: HostSettings | null) => {
+      reportedRef.current = report;
+      setReported(report);
+      // Remember what the host reported, so a later host that knows nothing (restarted) is not
+      // answered with an older remembered value (a plan since approved on the desktop).
+      if (report) {
+        const patch: SessionSettings = {};
+        if (report.plan !== undefined) patch.plan = report.plan;
+        if (report.model !== undefined) patch.model = report.model;
+        rememberSession(machine.id, chatSessionId, patch);
+      }
+    },
+    [machine.id, chatSessionId],
+  );
+  const tap = useCallback((patch: Tapped) => {
+    tappedRef.current = { ...tappedRef.current, ...patch };
+    setTapped(tappedRef.current);
+  }, []);
+  const resolveNow = useCallback(
+    (list: ModelChoice[], rep: HostSettings | null, tp: Tapped) =>
+      resolveTurnSettings({
+        tapped: tp,
+        reported: rep,
+        remembered: recallSession(machine.id, chatSessionId),
+        // A remembered model the host no longer lists is shown, and sent, as the default.
+        isListed: listedIn(list),
+      }),
+    [machine.id, chatSessionId],
+  );
+  const { plan: planMode, model } = resolveNow(models, reported, tapped);
+  const modelLabel = model ? (models.find((m) => m.id === `${model.backend_id}/${model.model}`)?.label ?? model.label) : null;
   const [modelSheet, setModelSheet] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const scroller = useRef<HTMLElement | null>(null);
 
   const applySnapshot = useCallback((snap: ChatSnapshot) => {
+    takeReport(hostSettingsOf(snap));
     setSnapshot(snap);
     setLoadError(null);
     setPrompts(pendingFromSnapshot(snap));
@@ -120,7 +168,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
     setRunning(active);
     // A finished turn's tools and text are persisted now; a running one's are still live.
     if (!active) setLive(EMPTY_TURN);
-  }, []);
+  }, [takeReport]);
 
   const fetchSnapshot = useCallback(async () => {
     try {
@@ -249,24 +297,40 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
     setFailure(null);
     setOptimistic((prev) => [...prev, { id, text: content }]);
     setText("");
-    try {
-      await session.rpc.call("send_chat_message", {
-        chat_session_id: chatSessionId,
-        content,
-        message_id: id,
-        permission_level: "full",
-        ...(planMode ? { plan_mode: true } : {}),
-        ...(model ? { model: model.model, backend_id: model.backend_id } : {}),
-      });
-      rememberSession(machine.id, chatSessionId, { plan: planMode, model });
-      stopArmedAt.current = Date.now() + STOP_GUARD_MS;
-      setRunning(true);
-    } catch (e) {
-      setOptimistic((prev) => prev.filter((o) => o.id !== id));
-      setText(content);
-      setFailure(toRpcError(e).message);
-    }
-  }, [text, connected, canSend, session, machine.id, chatSessionId, planMode, model]);
+    // One send at a time per chat, in tap order: a second message waits for the first.
+    await inOrder(`${machine.id}\u0000${chatSessionId}`, async () => {
+      // Re-read the session's settings first: a choice made on the desktop since the last report
+      // would otherwise be undone by this message. Meanwhile the chips keep what they show; a read
+      // that fails or takes longer than SETTINGS_REREAD_MS sends with that.
+      const fresh = await rereadReport(() => session.rpc.call("get_chat_snapshot", { chat_session_id: chatSessionId, limit: 1 }));
+      if (fresh !== undefined) takeReport(fresh);
+      // Decided now, from current state: the chips show the same.
+      const sent = resolveNow(modelsRef.current, reportedRef.current, tappedRef.current);
+      const tappedAtSend = tappedRef.current;
+      try {
+        await session.rpc.call("send_chat_message", {
+          chat_session_id: chatSessionId,
+          content,
+          message_id: id,
+          permission_level: "full",
+          ...sendParams(sent),
+        });
+        rememberSession(machine.id, chatSessionId, sent);
+        // A host that reports now runs the session with what was sent; show that until its next report.
+        if (reportedRef.current) takeReport({ plan: sent.plan, model: sent.model });
+        // The taps are sent; a field tapped during the send stays for the next message.
+        tappedRef.current = clearSentTaps(tappedRef.current, tappedAtSend);
+        setTapped(tappedRef.current);
+        stopArmedAt.current = Date.now() + STOP_GUARD_MS;
+        setRunning(true);
+      } catch (e) {
+        setOptimistic((prev) => prev.filter((o) => o.id !== id));
+        // Give the words back, unless something new was typed meanwhile.
+        setText((current) => (current === "" ? content : current));
+        setFailure(toRpcError(e).message);
+      }
+    });
+  }, [text, connected, canSend, session, machine.id, chatSessionId, takeReport, resolveNow]);
 
   const stop = useCallback(async () => {
     // A second tap of a double tap on Send lands on Stop: ignore it.
@@ -384,8 +448,9 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
             onApprove={() =>
               void respond(c, async () => {
                 await session.rpc.call("submit_plan_approval", { ...ids, tool_use_id: c.toolUseId, approved: true });
-                // An approved plan leaves plan mode: the next message must not put the agent back in it.
-                setPlanMode(false);
+                // An approved plan leaves plan mode (the host reports it too): the next message must not
+                // put the agent back in it.
+                tap({ plan: false });
                 rememberSession(machine.id, chatSessionId, { plan: false });
               })
             }
@@ -440,10 +505,10 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
             <PillButton
               label={planMode ? t("plan_on") : t("plan_off")}
               variant="ghost"
-              onPress={() => setPlanMode((v) => !v)}
+              onPress={() => tap({ plan: !planMode })}
             />
             {modelsGate === "supported" ? (
-              <PillButton label={model?.label ?? t("model_default")} variant="ghost" onPress={() => setModelSheet(true)} />
+              <PillButton label={modelLabel ?? t("model_default")} variant="ghost" onPress={() => setModelSheet(true)} />
             ) : null}
           </PillRow>
           <TextInputRow
@@ -491,7 +556,7 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
           selected={new Set([model ? `${model.backend_id}/${model.model}` : ""])}
           onToggle={(id) => {
             const picked = models.find((m) => m.id === id);
-            setModel(picked ? { backend_id: picked.backend_id, model: picked.model, label: picked.label } : null);
+            tap({ model: picked ? { backend_id: picked.backend_id, model: picked.model, label: picked.label } : null });
             setModelSheet(false);
           }}
         />

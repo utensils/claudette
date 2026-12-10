@@ -111,7 +111,7 @@ claudette workspace purge --repo <repo-id> --older-than-days 90 --dry-run
 # Inspect
 claudette chat list <workspace-id>
 claudette chat list <workspace-id> --include-archived
-claudette chat show <session-id>                  # Snapshot: metadata, recent messages, pending controls
+claudette chat show <session-id>                  # Snapshot: metadata, recent messages, pending controls, turn_settings (plan mode, model, backend; absent when unknown)
 claudette chat show <session-id> --limit 50 --before <message-id>
 claudette chat turns <session-id>                 # Persisted completed turns + tool activity
 claudette chat attachments <session-id>           # Attachment metadata

@@ -42,6 +42,10 @@ pub struct ChatSnapshot {
     pub pending_controls: Vec<PendingAgentControl>,
     pub has_more: bool,
     pub total_count: i64,
+    /// The session's plan mode and model; absent when unknown
+    /// (`claudette::chat_turn_settings`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_settings: Option<claudette::chat_turn_settings::ChatTurnSettings>,
 }
 
 /// Attachment metadata safe to send inline in a JSON-RPC response.
@@ -149,6 +153,8 @@ pub async fn build(
         )
     };
 
+    let turn_settings = state.turn_settings.report(chat_session_id);
+
     Ok(ChatSnapshot {
         session,
         messages,
@@ -157,6 +163,7 @@ pub async fn build(
         pending_controls,
         has_more,
         total_count,
+        turn_settings,
     })
 }
 

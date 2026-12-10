@@ -1651,6 +1651,7 @@ pub async fn send_chat_message(
             disable_1m_context: agent_settings.disable_1m_context,
         },
     );
+    super::turn_settings::record(state.inner(), &chat_session_id, &agent_settings);
 
     // `--permission-mode` and `--allowedTools` are baked into the persistent
     // `claude` process at spawn — subsequent stdin turns cannot change them.

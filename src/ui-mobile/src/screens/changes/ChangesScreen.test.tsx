@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { forgetSessions, rememberSession } from "../../chat/sessionSettings";
 import { BASELINE_FEATURES } from "../../client";
 import { MACHINE, setup } from "../../test/harness";
 import { storingHost } from "../../test/storingHost";
@@ -239,6 +240,49 @@ describe("Comment", () => {
     expect(String(params.content)).toContain("+    let ts = timestamp(&req)?;");
     expect(String(params.content)).toContain("-    hmac_eq(sig, body)");
     expect(await screen.findByText("Comment sent to the chat.")).toBeInTheDocument();
+  });
+
+  it("keeps the chat's plan mode and model the host reports (a comment does not drop plan mode)", async () => {
+    const { host, renderUi } = await setup({
+      configure: (h) =>
+        h.reply("get_chat_snapshot", () => ({
+          session: { id: "chat-9" },
+          messages: [],
+          has_more: false,
+          total_count: 0,
+          turn_settings: { plan_mode: true, model: "haiku", backend_id: "anthropic" },
+        })),
+    });
+    await openHunk(renderUi);
+    await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Your comment" }), "Use a constant");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1));
+    const params = host.rpcCalls("send_chat_message")[0].params;
+    expect({ plan_mode: params.plan_mode, model: params.model, backend_id: params.backend_id }).toEqual({
+      plan_mode: true,
+      model: "haiku",
+      backend_id: "anthropic",
+    });
+  });
+
+  it("does not send a remembered model the host no longer lists (an older host that reports nothing)", async () => {
+    forgetSessions();
+    rememberSession(MACHINE.id, "chat-9", { plan: true, model: { backend_id: "anthropic", model: "retired-model", label: "Retired" } });
+    const { host, renderUi } = await setup();
+    await openHunk(renderUi);
+    await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Your comment" }), "Use a constant");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1));
+    const params = host.rpcCalls("send_chat_message")[0].params;
+    expect(host.rpcCalls("list_models")).not.toHaveLength(0);
+    expect({ plan_mode: params.plan_mode, model: params.model, backend_id: params.backend_id }).toEqual({
+      plan_mode: true,
+      model: undefined,
+      backend_id: undefined,
+    });
+    forgetSessions();
   });
 
   it("keeps the sheet and text when the host refuses, and the retry takes a NEW message id", async () => {

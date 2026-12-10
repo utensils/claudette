@@ -940,6 +940,48 @@ mod scoping {
         ));
     }
 
+    /// A chat's plan mode and model (`chat-turn-settings`, and
+    /// `turn_settings` in `get_chat_snapshot`) reach only a caller who can
+    /// read that chat: its workspace's guest, not another's, not one with
+    /// no grant.
+    #[test]
+    fn a_chats_turn_settings_reach_only_who_can_read_the_chat() {
+        let f = fixture();
+        let event = |ws: &str, chat: &str| {
+            json!({"event": "chat-turn-settings", "payload": {
+                "workspaceId": ws, "chatSessionId": chat,
+                "model": "haiku", "backendId": "anthropic", "planMode": true,
+            }})
+        };
+        let mut lookup = &f.db;
+        let a = event("wa", &f.chat_a);
+        let b = event("wb", &f.chat_b);
+        assert!(events::may_receive(Role::Viewer, &a));
+        assert!(scope::event_in_scope(
+            &workspace_a(),
+            &mut lookup,
+            &owns_7,
+            &a
+        ));
+        assert!(!scope::event_in_scope(
+            &workspace_a(),
+            &mut lookup,
+            &owns_7,
+            &b
+        ));
+        assert!(!scope::event_in_scope(
+            &Scope::Nothing,
+            &mut lookup,
+            &owns_7,
+            &a
+        ));
+
+        let snap = |chat: &str| json!({"chat_session_id": chat});
+        assert!(check(&f, workspace_a(), "get_chat_snapshot", snap(&f.chat_a)).is_ok());
+        assert!(check(&f, workspace_a(), "get_chat_snapshot", snap(&f.chat_b)).is_err());
+        assert!(check(&f, Scope::Nothing, "get_chat_snapshot", snap(&f.chat_a)).is_err());
+    }
+
     #[test]
     fn grant_and_ask_settings_are_not_remotely_writable() {
         use super::super::check_remote_setting_write;

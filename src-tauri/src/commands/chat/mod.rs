@@ -11,6 +11,7 @@ pub mod send;
 pub mod session;
 pub(crate) mod session_end;
 pub(crate) mod subagents;
+pub(crate) mod turn_settings;
 
 use std::sync::Arc;
 
