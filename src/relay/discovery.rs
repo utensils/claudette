@@ -225,13 +225,16 @@ fn origin_host(o: &RelayOrigin) -> Option<String> {
 }
 
 /// `localhost` (or a name under it), `127.0.0.0/8`, or `[::1]`.
+/// A host that reaches this machine: loopback, or an unspecified address
+/// (`0.0.0.0`, `[::]`), which connects to this machine on most systems.
 fn is_loopback(host: &str) -> bool {
     host == "localhost"
         || host.ends_with(".localhost")
         || host == "[::1]"
+        || host == "[::]"
         || host
             .parse::<std::net::Ipv4Addr>()
-            .is_ok_and(|ip| ip.is_loopback())
+            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
 }
 
 #[cfg(test)]
@@ -339,6 +342,8 @@ mod tests {
             "https://localhost:4001",
             "https://127.0.0.2",
             "https://pages.localhost",
+            "https://0.0.0.0",
+            "http://0.0.0.0:4001",
         ] {
             let d = Discovery::parse(pages_doc(local_content).as_bytes()).unwrap();
             assert!(d.pages_content_origin(&relay).is_none(), "{local_content}");

@@ -42,6 +42,9 @@ pub struct PagesFake {
     /// Lose the answers to the next posts: each is handled, then the
     /// caller sees a network error.
     pub drop_answers: usize,
+    /// Refuse the post with this index in `uploads` (counting from 0)
+    /// with this error, whatever it is.
+    pub fail_at: HashMap<usize, (u16, &'static str)>,
     /// Refuse the next unpublish with this error.
     pub fail_unpublish: Option<(u16, &'static str)>,
     /// Hold the next list's answer (computed at once) until released.
@@ -222,6 +225,10 @@ fn post(
         }
     };
     if let Some((status, code)) = st.pages_fake.fail_next.pop_front() {
+        return fail(st, status, code);
+    }
+    let index = st.pages_fake.uploads.len() - 1;
+    if let Some((status, code)) = st.pages_fake.fail_at.remove(&index) {
         return fail(st, status, code);
     }
     if binary.content_type != crate::relay::api::PAGE_OP_CONTENT_TYPE {

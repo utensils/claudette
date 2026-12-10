@@ -138,7 +138,10 @@ pub struct RelayControl {
     /// Serializes start, stop and URL changes.
     lifecycle: tokio::sync::Mutex<()>,
     /// Serializes the page operations, so a list never reconciles rows
-    /// against a relay answer that predates a publish (#1283).
+    /// against a relay answer that predates a publish (#1283). A `list`
+    /// can therefore wait behind an upload: up to about 5 minutes for an
+    /// 8 MiB page sent twice (30 s + 1 s per 64 KiB each), plus its
+    /// clean-up. The UI (#1284) must show a loading state.
     pages_lock: tokio::sync::Mutex<()>,
 }
 

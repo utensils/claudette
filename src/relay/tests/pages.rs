@@ -571,7 +571,9 @@ async fn a_publish_without_a_usable_answer_is_resent_once() {
 #[tokio::test]
 async fn a_publish_never_confirmed_stays_pending_until_the_relay_says() {
     let fx = fixture("pages-pending").await;
-    // Refused twice with a 5xx: nothing stored, the clean-up finds nothing.
+    // Refused twice with a 5xx: nothing stored, but the clean-up's
+    // `not_found` proves nothing (the relay may still be processing the
+    // first request): the row stays pending until its window passes.
     fx.phoenix
         .relay
         .lock()
@@ -581,9 +583,15 @@ async fn a_publish_never_confirmed_stays_pending_until_the_relay_says() {
     let e = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
         .await
         .unwrap_err();
-    assert_eq!(e.code(), "http_502");
+    assert_eq!(e, PagesError::PublishUnconfirmed);
     assert_eq!(fx.uploads().len(), 3, "publish, resend, clean-up unpublish");
-    assert!(rows(&fx).is_empty());
+    let kept = rows(&fx);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].state, crate::db::RelayPageState::Pending);
+    Database::open(&fx.db_path)
+        .unwrap()
+        .relay_page_delete(&kept[0].id)
+        .unwrap();
 
     // Stored, every answer lost, the clean-up's too: pending, and kept
     // by a list while its publish could still arrive.
@@ -636,6 +644,60 @@ async fn a_publish_never_confirmed_stays_pending_until_the_relay_says() {
     assert_eq!(listed.pages.len(), 1);
     assert_eq!(listed.pages[0].state, "live");
     assert_eq!(rows(&fx)[0].state, crate::db::RelayPageState::Live);
+    fx.client().close().await;
+}
+
+/// The first answer is lost (the page is live), and the resend is refused
+/// outright: with `clock_skew` (the relay checks the skew before its
+/// identical-retry rule) or `429`. Neither says the page is not live, so
+/// the row is forgotten only once the clean-up unpublish is confirmed:
+/// never a live page without its row.
+#[tokio::test]
+async fn a_refused_resend_never_forgets_a_live_page() {
+    let fx = fixture("pages-refused-resend").await;
+    for (status, code) in [(400, "clock_skew"), (429, "rate_limited")] {
+        {
+            let mut st = fx.phoenix.relay.lock();
+            let next = st.pages_fake.uploads.len();
+            st.pages_fake.drop_answers = 1;
+            st.pages_fake.fail_at.insert(next + 1, (status, code));
+        }
+        let before = fx.uploads().len();
+        let e = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.code(), code);
+        assert_eq!(
+            fx.uploads().len(),
+            before + 3,
+            "{code}: publish, resend, clean-up"
+        );
+        assert_eq!(fx.phoenix.relay.lock().pages_fake.live(), 0, "{code}");
+        assert!(rows(&fx).is_empty(), "{code}");
+    }
+
+    // The clean-up refused too: the page is live and its row pending.
+    {
+        let mut st = fx.phoenix.relay.lock();
+        let next = st.pages_fake.uploads.len();
+        st.pages_fake.drop_answers = 1;
+        st.pages_fake.fail_at.insert(next + 1, (400, "clock_skew"));
+        st.pages_fake.fail_unpublish = Some((429, "rate_limited"));
+    }
+    let e = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(e, PagesError::PublishUnconfirmed);
+    assert_eq!(fx.phoenix.relay.lock().pages_fake.live(), 1);
+    let kept = rows(&fx);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].state, crate::db::RelayPageState::Pending);
+    // It can still be unpublished.
+    outgoing::unpublish(fx.client(), &fx.ctx(), &kept[0].id)
+        .await
+        .unwrap();
+    assert_eq!(fx.phoenix.relay.lock().pages_fake.live(), 0);
+    assert!(rows(&fx).is_empty());
     fx.client().close().await;
 }
 
@@ -1094,5 +1156,107 @@ async fn no_page_id_or_link_reaches_logs_events_or_errors() {
         for t in texts.iter().chain(&debug).chain(&seen_events) {
             assert!(!t.contains(secret.as_str()), "a page secret reached: {t}");
         }
+    }
+}
+
+/// Only the page commands and the control's page wrappers reach the
+/// outgoing page operations, however they are imported; the CLI's IPC and
+/// the remote host have no page arm at all (D79). A source scan of every
+/// crate, in the core crate so CI runs it.
+#[test]
+fn only_the_page_commands_reach_outgoing_pages() {
+    use std::path::Path;
+
+    fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let skip = path
+                .file_name()
+                .is_some_and(|n| n == "node_modules" || n == "target" || n == "ui");
+            if path.is_dir() && !skip {
+                files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Whether `text` names the page operations: by path, or inside a
+    /// braced import of `pages` (`pages::{outgoing}`, `pages::{self, ..}`).
+    fn reaches_pages(text: &str) -> Option<&'static str> {
+        for needle in [
+            "::outgoing",
+            "outgoing::",
+            "page_publish(",
+            "page_republish(",
+        ] {
+            if text.contains(needle) {
+                return Some(needle);
+            }
+        }
+        let mut rest = text;
+        while let Some(at) = rest.find("pages::{") {
+            let inner = &rest[at + "pages::{".len()..];
+            let end = inner.find('}').unwrap_or(inner.len());
+            if inner[..end].contains("outgoing") {
+                return Some("pages::{outgoing}");
+            }
+            rest = inner;
+        }
+        None
+    }
+
+    assert_eq!(
+        reaches_pages("use crate::relay::pages::{outgoing};"),
+        Some("pages::{outgoing}")
+    );
+    assert_eq!(
+        reaches_pages("use crate::relay::pages::{\n    PageRequest,\n    outgoing as o,\n};"),
+        Some("pages::{outgoing}")
+    );
+    assert_eq!(
+        reaches_pages("use crate::relay::mailbox::pages::{PageId};"),
+        None
+    );
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let allowed = [
+        "src/relay/pages/",
+        "src/relay/tests/",
+        "src/relay/control/pages.rs",
+        "src-tauri/src/commands/relay_pages.rs",
+    ];
+    let mut scanned = 0;
+    for top in [
+        "src",
+        "src-tauri/src",
+        "src-server/src",
+        "src-cli/src",
+        "src-mobile/src",
+    ] {
+        let dir = root.join(top);
+        assert!(dir.is_dir(), "{top} is missing");
+        let mut found = Vec::new();
+        files(&dir, &mut found);
+        for path in found {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            scanned += 1;
+            if allowed.iter().any(|a| rel.starts_with(a)) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            if let Some(needle) = reaches_pages(&text) {
+                panic!("{rel} references {needle}");
+            }
+        }
+    }
+    assert!(scanned > 100, "the source scan found too few files");
+    for rel in ["src-tauri/src/ipc.rs", "src-tauri/src/remote_host.rs"] {
+        let text = std::fs::read_to_string(root.join(rel)).unwrap();
+        assert!(!text.contains("relay_page"), "{rel} has a relay_page arm");
     }
 }

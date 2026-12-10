@@ -464,8 +464,8 @@ async fn publish_new(
         state: RelayPageState::Pending,
     };
     ctx.open()?.relay_page_insert(&row).map_err(db_err)?;
-    match send_publish(client, &signed).await {
-        Ok(accepted) => {
+    let error = match send_publish(client, &signed).await {
+        Sent::Accepted(accepted) => {
             row.revision = accepted.revision;
             row.expires_at = accepted.expires_at;
             row.state = RelayPageState::Live;
@@ -475,53 +475,67 @@ async fn publish_new(
             let _ = ctx
                 .open()
                 .and_then(|db| db.relay_page_update(&row).map_err(db_err));
-            Ok(Published {
+            return Ok(Published {
                 page: view(&row, Some(title), Some(config)),
                 link: Secret::new(link.as_str()),
-            })
+            });
         }
-        // Refused: nothing is live.
-        Err(e) if !inconclusive(&e) => {
+        // The first attempt was refused outright: nothing is live.
+        Sent::Refused(e) => {
             ctx.open()?.relay_page_delete(&row.id).map_err(db_err)?;
-            Err(e.into())
+            return Err(e.into());
         }
-        // Still no usable answer: the page may be live. Try to take it
-        // down; keep the row pending unless that is confirmed.
-        Err(e) => {
-            let cleanup = client
-                .page_operation(PageRequest {
-                    op: PageOpKind::Unpublish,
-                    page_id,
-                    mode,
-                    revision: 1,
-                    expires_in_ms: 0,
-                    content: &[],
-                })
-                .await
-                .map_err(PagesError::from);
-            match cleanup {
-                Ok(_) => {}
-                Err(c) if is_code(&c, "not_found") => {}
-                Err(_) => return Err(PagesError::PublishUnconfirmed),
-            }
+        Sent::Unconfirmed(e) => e,
+    };
+    // The page may be live. Take it down with a freshly signed unpublish,
+    // and forget the row only once the relay confirms that. Anything else,
+    // `not_found` included (the relay may still be processing the first
+    // request), leaves the row pending: `list` promotes it if the relay
+    // lists it, and drops it once its publish can no longer arrive.
+    let cleanup = client
+        .page_operation(PageRequest {
+            op: PageOpKind::Unpublish,
+            page_id,
+            mode,
+            revision: 1,
+            expires_in_ms: 0,
+            content: &[],
+        })
+        .await;
+    match cleanup {
+        Ok(_) => {
             ctx.open()?.relay_page_delete(&row.id).map_err(db_err)?;
-            Err(e.into())
+            Err(error.into())
         }
+        Err(_) => Err(PagesError::PublishUnconfirmed),
     }
+}
+
+/// How a publish went: see [`send_publish`].
+enum Sent {
+    Accepted(PageAccepted),
+    /// The first attempt was refused outright: nothing was made live.
+    Refused(RelayError),
+    /// No confirmation either way: the page may be live.
+    Unconfirmed(RelayError),
 }
 
 /// Send a signed publish; on no usable answer (a network error, a
 /// malformed answer, a `5xx`), resend the identical bytes once. The relay
 /// answers a repeated publish of a page it holds with the same `200`
-/// (§22.5), and the retry follows at once, well within the signed time's
-/// skew.
-async fn send_publish(
-    client: &RelayClient,
-    signed: &SignedPageOp,
-) -> Result<PageAccepted, RelayError> {
+/// (§22.5). Once the first attempt was inconclusive, any failure of the
+/// resend is too: the relay checks the signed time's skew before its
+/// identical-retry rule, so a late resend (after a long upload timeout)
+/// gets `clock_skew` for a page that is live, and a `429` says nothing
+/// about the first attempt either.
+async fn send_publish(client: &RelayClient, signed: &SignedPageOp) -> Sent {
     match client.send_page_operation(signed).await {
-        Err(e) if inconclusive(&e) => client.send_page_operation(signed).await,
-        other => other,
+        Ok(accepted) => Sent::Accepted(accepted),
+        Err(e) if !inconclusive(&e) => Sent::Refused(e),
+        Err(_) => match client.send_page_operation(signed).await {
+            Ok(accepted) => Sent::Accepted(accepted),
+            Err(e) => Sent::Unconfirmed(e),
+        },
     }
 }
 
