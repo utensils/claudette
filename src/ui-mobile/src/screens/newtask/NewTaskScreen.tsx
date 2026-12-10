@@ -8,7 +8,6 @@ import {
   errorMessage,
   PHOTO_LIMITS,
   USAGE_FEATURE,
-  newMessageId,
   useCan,
   useConnectionStatus,
   useFeatureGate,
@@ -22,7 +21,7 @@ import { PhaseNotice } from "../../shell/PhaseNotice";
 import { Screen } from "../../shell/Screen";
 import { screenPhase, useHostData } from "../../shell/useHostData";
 import type { ActiveConnection } from "../../types";
-import { alreadyStored } from "../../shell/duplicate";
+import { alreadyStored, failed, freshIdState, settled, takeId } from "../../shell/messageId";
 import { admit, readBase64, megabytes, slugFrom, titleFrom, type Photo, type PhotoProblem } from "./photos";
 import styles from "./NewTask.module.css";
 
@@ -93,7 +92,7 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [created, setCreated] = useState<Created | null>(null);
-  const messageId = useRef<string | null>(null);
+  const idState = useRef(freshIdState());
   const busy = useRef(false);
   const finished = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -117,6 +116,7 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
     setProblems(refused);
     try {
       const read = await Promise.all(accepted.map(async (f, i) => ({ id: `${Date.now()}-${i}-${f.name}`, name: f.name, size: f.size, data: await readBase64(f) })));
+      settled(idState.current);
       setPhotos((prev) => [...prev, ...read]);
     } catch {
       setProblems((prev) => [...prev, { kind: "type", name: "" }]);
@@ -143,12 +143,12 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
       chatId = (await session.rpc.call("create_chat_session", { workspace_id: target.workspaceId })).id;
       setCreated({ ...target, chatSessionId: chatId });
     }
-    // One id per task, so a retry after a lost reply is recognised rather than sent twice.
-    messageId.current ??= newMessageId();
+    // The id is reused only after an attempt with no reply (see `shell/messageId.ts`); after a host error it is new.
+    const { id: messageId, repeat } = takeId(idState.current);
     const common = {
       chat_session_id: chatId,
       content: description.trim(),
-      message_id: messageId.current,
+      message_id: messageId,
       plan_mode: planFirst,
       ...(choice.backendId && choice.model ? { backend_id: choice.backendId, model: choice.model } : {}),
     };
@@ -159,9 +159,11 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
         await session.rpc.call("send_chat_message", common);
       }
     } catch (e) {
-      // The first attempt landed and only its reply was lost: the task is sent.
-      if (!alreadyStored(e)) throw e;
+      // A repeat of an attempt with no reply: the host already has the row, so the first attempt landed.
+      // Photos have their own answer (`duplicate: true`), so only a plain message is read this way.
+      if (photos.length > 0 || !alreadyStored(e, repeat)) throw e;
     }
+    settled(idState.current);
     finished.current = true;
     onStarted({ chatSessionId: chatId, workspaceId: target.workspaceId, title: target.name });
   };
@@ -181,6 +183,7 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
       }
       await sendFirstMessage(target);
     } catch (e) {
+      failed(idState.current, e);
       setFailure(errorMessage(e));
     } finally {
       busy.current = false;
@@ -202,8 +205,8 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
             <ListRow
               title={t("repository")}
               subtitle={repo ? [repo.name, repo.base_branch].filter(Boolean).join(" · ") : undefined}
-              trailing={<Icon name="chevron-right" size={16} />}
-              onPress={() => setSheet("repo")}
+              trailing={created ? undefined : <Icon name="chevron-right" size={16} />}
+              onPress={created ? undefined : () => setSheet("repo")}
               className=""
             />
             {modelsOn ? (
@@ -213,7 +216,10 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
           </GroupedList>
           {models.error && modelsOn ? <p className={styles.note}>{t("models_failed", { reason: models.error })}</p> : null}
           <p className={styles.label}>{t("description")}</p>
-          <TextArea label={t("description")} value={description} onChange={setDescription} placeholder={t("description_placeholder")} rows={6} disabled={starting} />
+          <TextArea label={t("description")} value={description} onChange={(v) => {
+              settled(idState.current);
+              setDescription(v);
+            }} placeholder={t("description_placeholder")} rows={6} disabled={starting} />
           {photosGate && canPhotos ? (
             <>
               {photos.length > 0 ? (
@@ -222,7 +228,10 @@ export function NewTaskScreen({ machine, onCancel, onPairAgain, onStarted }: New
                     <li key={p.id} className={styles.photo}>
                       <span className={styles.photoName}>{p.name}</span>
                       <span className={styles.photoSize}>{mb(p.size)}</span>
-                      <IconButton icon="close" variant="plain" label={t("photo_remove", { name: p.name })} onPress={() => setPhotos((prev) => prev.filter((x) => x.id !== p.id))} />
+                      <IconButton icon="close" variant="plain" label={t("photo_remove", { name: p.name })} onPress={() => {
+                          settled(idState.current);
+                          setPhotos((prev) => prev.filter((x) => x.id !== p.id));
+                        }} />
                     </li>
                   ))}
                 </ul>

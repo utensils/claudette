@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { BASELINE_FEATURES } from "../../client";
 import { MACHINE, setup } from "../../test/harness";
+import { storingHost } from "../../test/storingHost";
 import { quoteHunk } from "./format";
 import { ChangesScreen, type ChangesScreenProps } from "./ChangesScreen";
 import { fileDiff } from "../../dev/fixtures";
@@ -204,26 +205,51 @@ describe("Comment", () => {
     expect(await screen.findByText("Comment sent to the chat.")).toBeInTheDocument();
   });
 
-  it("keeps the sheet and the text when sending fails, and a retry reuses the message id", async () => {
-    let fail = true;
-    const { host, renderUi } = await setup({
+  it("keeps the sheet and text when the host refuses, and the retry takes a NEW message id", async () => {
+    const store = storingHost(["host_error", "ok"]);
+    const { host, renderUi } = await setup({ configure: (h) => h.reply("send_chat_message", store.handler) });
+    await openHunk(renderUi);
+    await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Your comment" }), "Rename this");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("The agent could not start")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Your comment" })).toHaveValue("Rename this");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Comment sent to the chat.")).toBeInTheDocument();
+    const [a, b] = host.rpcCalls("send_chat_message");
+    expect(a.params.message_id).not.toBe(b.params.message_id);
+  });
+
+  it("after a lost reply the retry repeats the id, and the host's key error counts as sent", async () => {
+    const store = storingHost(["lost_reply"]);
+    const { host, renderUi } = await setup({ configure: (h) => h.reply("send_chat_message", store.handler) });
+    await openHunk(renderUi);
+    await userEvent.click(screen.getByRole("button", { name: "Comment" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Your comment" }), "Rename this");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("The connection dropped");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Comment sent to the chat.")).toBeInTheDocument();
+    const [a, b] = host.rpcCalls("send_chat_message");
+    expect(a.params.message_id).toBe(b.params.message_id);
+  });
+
+  it("a host error is never read as 'already sent'", async () => {
+    let n = 0;
+    const { renderUi } = await setup({
       configure: (h) =>
         h.reply("send_chat_message", () => {
-          if (fail) throw "The agent is gone";
-          return null;
+          throw n++ === 0 ? "The agent could not start" : "UNIQUE constraint failed: chat_messages.id";
         }),
     });
     await openHunk(renderUi);
     await userEvent.click(screen.getByRole("button", { name: "Comment" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Your comment" }), "Rename this");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText("The agent is gone")).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Your comment" })).toHaveValue("Rename this");
-    fail = false;
+    await screen.findByText("The agent could not start");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(2));
-    const [a, b] = host.rpcCalls("send_chat_message");
-    expect(a.params.message_id).toBe(b.params.message_id);
+    expect(await screen.findByText("UNIQUE constraint failed: chat_messages.id")).toBeInTheDocument();
+    expect(screen.queryByText("Comment sent to the chat.")).not.toBeInTheDocument();
   });
 
   it("is disabled until a hunk is on screen", async () => {

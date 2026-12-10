@@ -6,7 +6,6 @@ import {
   CHANGES_FEATURE,
   FEATURE,
   errorMessage,
-  newMessageId,
   useCan,
   useConnectionStatus,
   useFeatureGate,
@@ -31,7 +30,7 @@ import { CommentSheet } from "./CommentSheet";
 import { hunkRange, quoteHunk, splitPath, statusKey } from "./format";
 import { HunkView } from "./HunkView";
 import { PullRequestSheet, type PullRequestDraft } from "./PullRequestSheet";
-import { alreadyStored } from "../../shell/duplicate";
+import { alreadyStored, failed, freshIdState, settled, takeId } from "../../shell/messageId";
 import segmented from "../../shell/Segmented.module.css";
 import styles from "./Changes.module.css";
 
@@ -84,7 +83,8 @@ export function ChangesScreen({ machine, target, onBack, onPairAgain, onOpenChat
   const [prOpen, setPrOpen] = useState(false);
   const [created, setCreated] = useState<{ pr: PullRequest; isNew: boolean } | null>(null);
   const [sentTo, setSentTo] = useState<string | null>(null);
-  const messageId = useRef<string | null>(null);
+  const idState = useRef(freshIdState());
+  const lastComment = useRef<string | null>(null);
   const opening = useRef(false);
 
   const mergeBase = files.data?.merge_base ?? "";
@@ -118,25 +118,28 @@ export function ChangesScreen({ machine, target, onBack, onPairAgain, onOpenChat
 
   const sendComment = async (comment: string): Promise<string | null> => {
     if (!hunk || !filePath) return t("no_hunk");
-    // One id per comment, so a retry after a lost reply is recognised rather than sent twice.
-    messageId.current ??= newMessageId();
+    // Reused only after an attempt with no reply; a host error means the next try takes a new id (`shell/messageId.ts`).
+    if (lastComment.current !== comment) settled(idState.current); // other words are a new message
+    lastComment.current = comment;
+    const { id: messageId, repeat } = takeId(idState.current);
     try {
       const chatId = await chatSessionId();
       try {
         await session.rpc.call("send_chat_message", {
           chat_session_id: chatId,
           content: quoteHunk(filePath, hunk, comment),
-          message_id: messageId.current,
+          message_id: messageId,
         });
       } catch (e) {
-        // The first attempt landed and only its reply was lost: the comment is sent.
-        if (!alreadyStored(e)) throw e;
+        // A repeat of an attempt with no reply: the host already has the row, so the first attempt landed.
+        if (!alreadyStored(e, repeat)) throw e;
       }
-      messageId.current = null;
+      settled(idState.current);
       setSentTo(chatId);
       setCommentOpen(false);
       return null;
     } catch (e) {
+      failed(idState.current, e);
       return errorMessage(e);
     }
   };
@@ -252,7 +255,7 @@ export function ChangesScreen({ machine, target, onBack, onPairAgain, onOpenChat
           open
           about={t("comment_about", { path: filePath, from: hunkRange(hunk)[0], to: hunkRange(hunk)[1] })}
           onClose={() => {
-            messageId.current = null;
+            settled(idState.current);
             setCommentOpen(false);
           }}
           onSend={sendComment}

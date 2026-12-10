@@ -5,6 +5,7 @@ import { BASELINE_FEATURES, PHOTO_LIMITS } from "../../client";
 import { DESKTOP_FEATURES } from "../../client/mockHost";
 
 import { MACHINE, setup } from "../../test/harness";
+import { storingHost } from "../../test/storingHost";
 import { admit, slugFrom, titleFrom } from "./photos";
 import { NewTaskScreen, type NewTaskScreenProps } from "./NewTaskScreen";
 
@@ -246,16 +247,10 @@ describe("start", () => {
     await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
   });
 
-  it("keeps the workspace when the first message fails, says so, and retries only the send with the same message id", async () => {
-    let fail = true;
+  it("keeps the workspace when the host refuses the message, and Send again uses a NEW message id", async () => {
     const onStarted = vi.fn();
-    const { host, renderUi } = await setup({
-      configure: (h) =>
-        h.reply("send_chat_message", () => {
-          if (fail) throw "The agent could not start";
-          return null;
-        }),
-    });
+    const store = storingHost(["host_error", "ok"]);
+    const { host, renderUi } = await setup({ configure: (h) => h.reply("send_chat_message", store.handler) });
     renderUi(ui({ onStarted }));
     await describe_("Go");
     await userEvent.click(await waitFor(() => start()));
@@ -263,12 +258,59 @@ describe("start", () => {
     expect(screen.getByText("Message not sent")).toBeInTheDocument();
     expect(screen.getByText(/was created/)).toBeInTheDocument();
     expect(onStarted).not.toHaveBeenCalled();
-    fail = false;
     await userEvent.click(screen.getByRole("button", { name: "Send again" }));
     await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
     expect(host.rpcCalls("create_workspace")).toHaveLength(1);
     const [a, b] = host.rpcCalls("send_chat_message");
+    expect(a.params.message_id).not.toBe(b.params.message_id);
+  });
+
+  it("a host error is never read as 'already sent', even if the host answers with the key error", async () => {
+    const onStarted = vi.fn();
+    let n = 0;
+    const { renderUi } = await setup({
+      configure: (h) =>
+        h.reply("send_chat_message", () => {
+          throw n++ === 0 ? "The agent could not start" : "UNIQUE constraint failed: chat_messages.id";
+        }),
+    });
+    renderUi(ui({ onStarted }));
+    await describe_("Go");
+    await userEvent.click(await waitFor(() => start()));
+    await screen.findByText("The agent could not start");
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }));
+    expect(await screen.findByText("UNIQUE constraint failed: chat_messages.id")).toBeInTheDocument();
+    expect(onStarted).not.toHaveBeenCalled();
+  });
+
+  it("after a lost reply, Send again repeats the id and the host's key error counts as sent", async () => {
+    const onStarted = vi.fn();
+    const store = storingHost(["lost_reply"]);
+    const { host, renderUi } = await setup({ configure: (h) => h.reply("send_chat_message", store.handler) });
+    renderUi(ui({ onStarted }));
+    await describe_("Go");
+    await userEvent.click(await waitFor(() => start()));
+    await screen.findByText("The connection dropped");
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const [a, b] = host.rpcCalls("send_chat_message");
     expect(a.params.message_id).toBe(b.params.message_id);
+  });
+
+  it("locks the repository once the workspace exists, and edited text is a new message", async () => {
+    const store = storingHost(["lost_reply", "ok"]);
+    const { host, renderUi } = await setup({ configure: (h) => h.reply("send_chat_message", store.handler) });
+    renderUi(ui());
+    await describe_("Go");
+    await userEvent.click(await waitFor(() => start()));
+    await screen.findByText("The connection dropped");
+    expect(screen.queryByRole("button", { name: /^Repository/ })).not.toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox", { name: "Description" }), " now");
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }));
+    await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(2));
+    const [a, b] = host.rpcCalls("send_chat_message");
+    expect(a.params.message_id).not.toBe(b.params.message_id);
+    expect(host.rpcCalls("create_workspace")).toHaveLength(1);
   });
 
   it("offers to open the workspace after a failed send", async () => {
