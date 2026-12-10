@@ -25,6 +25,8 @@
 //!   (§12).
 //! - [`push`]: push-token registration and the host's content-free wake
 //!   requests (§13).
+//! - [`mailbox`]: the phase 3 envelope and page sealing (§21, §22),
+//!   pure code with no I/O.
 //!
 //! Nothing here runs unless the relay is enabled: see
 //! [`RelayClient::start_if_enabled`].
@@ -41,6 +43,7 @@ pub mod error;
 pub mod grants;
 pub mod http;
 pub mod layouts;
+pub mod mailbox;
 pub mod path_stats;
 pub mod pins;
 pub mod push;
