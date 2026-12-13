@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Replaces the theme the Tauri CLI generates (a Material DayNight theme with
+  a white window in light mode). The UI is dark only (color-scheme: dark in
+  src/ui-mobile/src/design/theme.css), so the window behind the web view is
+  the app background in both modes; without this the app flashes white
+  between launch and the first frame of the page. @color/app_bg is written
+  by `make android-init` from the same value the iOS launch screen uses.
+  The style's name is the one the generated manifest refers to.
+-->
+<resources>
+    <style name="Theme.claudette_mobile" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/app_bg</item>
+        <item name="android:colorBackground">@color/app_bg</item>
+    </style>
+</resources>

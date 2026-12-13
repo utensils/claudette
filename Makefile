@@ -195,3 +195,29 @@ ios-archive: ## Signed App Store Connect IPA (APPLE_DEVELOPMENT_TEAM=<team id> I
 
 ios-upload: ## Upload the ios-archive IPA to TestFlight (APPLE_API_KEY, APPLE_API_ISSUER, APPLE_API_KEY_PATH)
 	$(RUN) scripts/ios-sim.sh upload
+
+# --- Android (src-mobile) -----------------------------------------------------------
+# macOS or Linux with a JDK (17+) and the Android SDK; `android-setup` names any
+# missing SDK package. The debug targets need no signing setup; android-release
+# signs with the keystore in ANDROID_KEYSTORE_*. src-mobile/gen/ is generated
+# (gitignored); see src-mobile/README.md "Build for Android".
+
+.PHONY: android-setup android-init android-build android-run android-smoke android-release
+
+android-setup: ## Android Rust targets + src/ui-mobile deps; checks the JDK, Android SDK and NDK
+	$(RUN) scripts/android.sh setup
+
+android-init: ## Regenerate src-mobile/gen/android (the Gradle project) from tracked config
+	$(RUN) scripts/android.sh init
+
+android-build: ## Debug APK (runs android-init if needed; ANDROID_TARGETS="aarch64 x86_64" optional)
+	$(RUN) scripts/android.sh build
+
+android-run: ## Install and launch the last debug APK on the connected emulator or phone (ANDROID_SERIAL=<device>)
+	$(RUN) scripts/android.sh run
+
+android-smoke: ## Install and launch, then fail unless the app shows, its QR scanner opens and nothing crashes (ARGS=release for the release APK)
+	$(RUN) scripts/android.sh smoke $(ARGS)
+
+android-release: ## Signed release APK + AAB (ANDROID_BUILD_NUMBER=<n> and the ANDROID_KEYSTORE_* variables)
+	$(RUN) scripts/android.sh release

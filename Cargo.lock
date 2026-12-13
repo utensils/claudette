@@ -102,6 +102,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "android-native-keyring-store"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e7549eeb03c580838eb31a569a6784b55e81411c04e33de4e2756369c04f8f9"
+dependencies = [
+ "base64 0.22.1",
+ "jni",
+ "keyring-core",
+ "log",
+ "ndk-context",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tracing",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1050,14 +1068,18 @@ dependencies = [
 name = "claudette-mobile"
 version = "0.30.0"
 dependencies = [
+ "android-native-keyring-store",
  "apple-native-keyring-store",
  "async-trait",
  "chrono",
  "claudette",
  "gethostname",
+ "jni",
  "keyring-core",
+ "ndk-context",
  "objc2",
  "objc2-foundation",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "tauri",

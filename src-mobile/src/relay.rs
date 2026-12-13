@@ -6,16 +6,16 @@
 //!
 //! - **Where secrets live.** iOS: the Keychain, through the Protected Data
 //!   store of `apple-native-keyring-store`, injected into core per D35.
-//!   Android: none yet (no vetted Keystore-backed store that builds and is
-//!   tested here), so relay support reports
-//!   [`IdentityError::KeychainUnavailable`] and the UI hides it. There is
-//!   never a file fallback (B11).
+//!   Android: the Android Keystore, through `android-native-keyring-store`
+//!   (`crate::android`), injected the same way. There is never a file
+//!   fallback (B11).
 //! - **Where pins and settings live.** A small `relay/relay.sqlite` in the
 //!   app's data directory, opened through core's `Database` (the same
 //!   tables as the desktop). Pins are public data; no secret is written
-//!   there. The `relay/` directory is excluded from backups
-//!   ([`exclude_from_backup`]) so a restore onto another phone never brings
-//!   back an enrolment without its device-only key.
+//!   there. The `relay/` directory is excluded from backups (iOS:
+//!   [`exclude_from_backup`]; Android: the app turns backups off altogether
+//!   in `android/AndroidManifest.overlay.xml`) so a restore onto another
+//!   phone never brings back an enrolment without its device-only key.
 //! - **When the enrolment is gone.** A key missing from the keychain, a
 //!   device the own log no longer lists, or a socket the relay refuses
 //!   puts the phone in a "removed" state ([`RelayStatus::removed`]) with a
@@ -77,17 +77,12 @@ const IOS_KEYCHAIN_MODIFIERS: &[(&str, &str)] =
     &[("access-policy", "AfterFirstUnlockThisDeviceOnly")];
 
 /// Why this build cannot use the relay, or `None` when it can. Static: it
-/// never touches the keychain.
+/// never touches the keychain. Every platform this crate builds for has a
+/// store now (Android was the last without one), so this is `None`; the
+/// webview still reads it, and a future platform without a store would
+/// name its reason here.
 pub fn unsupported_reason() -> Option<&'static str> {
-    if cfg!(target_os = "android") {
-        Some(
-            "Relay sign-in is not available on Android yet: there is no supported \
-             Android Keystore storage for this phone's device key. Pair with a QR code \
-             from Share this machine instead.",
-        )
-    } else {
-        None
-    }
+    None
 }
 
 /// This platform's secret store for the device identity and relay tokens.
@@ -98,9 +93,7 @@ pub fn platform_store() -> Result<Arc<dyn SecretStore>, IdentityError> {
     }
     #[cfg(target_os = "android")]
     {
-        Err(IdentityError::KeychainUnavailable(
-            unsupported_reason().unwrap_or_default().to_string(),
-        ))
+        Ok(Arc::new(crate::android::keystore_store()?))
     }
     // The desktop-fallback build (UI iteration on a Mac, Linux or Windows):
     // the OS keychain core already supports.
@@ -151,6 +144,12 @@ pub fn install_id(db_path: &Path) -> Result<uuid::Uuid, RelayError> {
 /// install's keychain account ([`install_account`]) and the app's relay
 /// database.
 pub fn native_deps(db_path: PathBuf) -> Result<RelayDeps, RelayError> {
+    // Before any relay connection is made: on Android the certificate
+    // verifier the relay's HTTPS client and control socket use has to be
+    // given the JVM first. Here rather than at launch, so nothing
+    // relay-related runs until the user asks for the relay.
+    #[cfg(target_os = "android")]
+    crate::android::init_platform_verifier().map_err(RelayError::Network)?;
     let identity_account = install_account(&install_id(&db_path)?);
     Ok(RelayDeps {
         http: Arc::new(ReqwestBackend::new().map_err(RelayError::Network)?),
@@ -269,8 +268,8 @@ pub fn is_excluded_from_backup(dir: &Path) -> Result<bool, String> {
 }
 
 /// The relay database under the app's data directory `data_dir`. Creates
-/// the relay directory (excluded from backups on iOS) but not the
-/// database.
+/// the relay directory (excluded from backups on iOS; on Android the app
+/// has backups off for all of its data) but not the database.
 pub fn relay_db_path(data_dir: &Path) -> Result<PathBuf, String> {
     let dir = data_dir.join(RELAY_DIR);
     std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
@@ -434,7 +433,7 @@ fn store_name() -> Option<String> {
     if cfg!(target_os = "ios") {
         Some("the iOS Keychain".into())
     } else if cfg!(target_os = "android") {
-        None
+        Some("the Android Keystore".into())
     } else {
         Some("the system keychain".into())
     }

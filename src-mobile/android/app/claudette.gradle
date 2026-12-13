@@ -1,0 +1,46 @@
+// Applied by the generated app/build.gradle.kts (`make android-init` appends
+// the `apply` line; the Tauri CLI has no setting for extra Gradle
+// dependencies). Copied here from src-mobile/android/app/.
+//
+// rustls-platform-verifier, which the relay's HTTPS client and control
+// socket use to check certificates against Android's trust store, is a Rust
+// crate with a small Kotlin half: the Rust side calls
+// org.rustls.platformverifier.CertificateVerifier through JNI
+// (src-mobile/src/android.rs sets it up). The Kotlin half is not on Maven
+// Central: it ships inside the rustls-platform-verifier-android crate, as a
+// local Maven repository. Asking cargo where that crate is, as the crate's
+// README prescribes, keeps the Kotlin half at exactly the version
+// Cargo.lock pins for the Rust half.
+
+import groovy.json.JsonSlurper
+
+// app/ is src-mobile/gen/android/app, so this is src-mobile/Cargo.toml (the
+// same directory the generated `rust { rootDirRel }` points at).
+def mobileManifest = new File(projectDir, "../../../Cargo.toml").canonicalFile
+
+def verifierCrate = {
+    def metadata = providers.exec {
+        commandLine("cargo", "metadata", "--locked", "--format-version", "1",
+                "--filter-platform", "aarch64-linux-android",
+                "--manifest-path", mobileManifest.path)
+    }.standardOutput.asText.get()
+    def crate = new JsonSlurper().parseText(metadata).packages.find {
+        it.name == "rustls-platform-verifier-android"
+    }
+    if (crate == null) {
+        throw new GradleException("rustls-platform-verifier-android is not in ${mobileManifest}'s dependency tree; " +
+                "remove src-mobile/android/app/claudette.gradle's use of it, or restore the dependency")
+    }
+    crate
+}()
+
+repositories {
+    maven {
+        url = uri(new File(new File(verifierCrate.manifest_path).parentFile, "maven"))
+        metadataSources.artifact()
+    }
+}
+
+dependencies {
+    implementation "rustls:rustls-platform-verifier:${verifierCrate.version}"
+}
