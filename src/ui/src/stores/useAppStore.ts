@@ -8,6 +8,10 @@ import {
   createComposerDocRefsSlice,
   type ComposerDocRefsSlice,
 } from "./slices/composerDocRefsSlice";
+import {
+  createComposerPastedTextSlice,
+  type ComposerPastedTextSlice,
+} from "./slices/composerPastedTextSlice";
 import { create } from "zustand";
 import { setRemoteRoutingResolver } from "../services/tauri/remoteRouting";
 import {
@@ -126,6 +130,7 @@ export type AppState = RepositoriesSlice &
   ChildRunsSlice &
   DocumentsSlice &
   ComposerDocRefsSlice &
+  ComposerPastedTextSlice &
   AgentInteractionSlice &
   CheckpointsSlice &
   NotificationsSlice &
@@ -159,6 +164,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createChildRunsSlice(...a),
   ...createDocumentsSlice(...a),
   ...createComposerDocRefsSlice(...a),
+  ...createComposerPastedTextSlice(...a),
   ...createAgentInteractionSlice(...a),
   ...createCheckpointsSlice(...a),
   ...createNotificationsSlice(...a),

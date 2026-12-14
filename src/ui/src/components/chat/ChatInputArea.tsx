@@ -33,6 +33,8 @@ import { COMPOSER_MIN_HEIGHT, useComposerResize } from "./composer/useComposerRe
 import { useComposerVoice } from "./composer/useComposerVoice";
 import { usePinnedPromptLaunch } from "./composer/usePinnedPromptLaunch";
 import { useComposerAppend } from "./composer/useComposerAppend";
+import { useComposerPastedText } from "./composer/useComposerPastedText";
+import { renderComposerHighlightContent } from "./composer/ComposerHighlightOverlay";
 import { ResizeHandle } from "../layout/ResizeHandle";
 import { AttachMenu } from "./AttachMenu";
 import { ADD_DIR_COMMAND_NAME, matchesAddDirMention } from "./addDirCommand";
@@ -43,7 +45,7 @@ import { useDocumentMentionPicker } from "./documents/useDocumentMentionPicker";
 import { SlashCommandPicker } from "./SlashCommandPicker";
 import { useSlashPicker } from "../../hooks/useSlashPicker";
 import { formatEnvProviderName } from "../../utils/workspaceEnvironment";
-import { hasUltrathink, renderUltrathinkText } from "./ultrathink";
+import { hasUltrathink } from "./ultrathink";
 import { setPlanModeAndPersist } from "./planModePersistence";
 import styles from "./ChatPanel.module.css";
 
@@ -218,6 +220,17 @@ export function ChatInputArea({
     handlePaste,
     handleAttachClick,
   } = useComposerAttachments({ sessionId, isRemote });
+  const pastedText = useComposerPastedText({
+    sessionId,
+    composerMode,
+    chatInput,
+    setChatInput,
+    setCursorPos,
+    textareaRef,
+    onAttachmentPaste: handlePaste,
+    t,
+  });
+  const clearPastedText = pastedText.clear;
   const docRefs = useComposerDocRefs(sessionId, {
     text: chatInput,
     mode: composerMode,
@@ -334,6 +347,7 @@ export function ChatInputArea({
   const setChatInputPrefill = useAppStore((s) => s.setChatInputPrefill);
   useEffect(() => {
     if (chatInputPrefill) {
+      clearPastedText();
       const next = parseComposerDraft(restoreDocRefs(chatInputPrefill));
       setChatInputPrefill(null);
       // Focus and move cursor to end after React re-renders.
@@ -349,7 +363,7 @@ export function ChatInputArea({
         });
       });
     }
-  }, [chatInputPrefill, setChatInputPrefill, restoreDocRefs]);
+  }, [chatInputPrefill, setChatInputPrefill, restoreDocRefs, clearPastedText]);
 
   // "Commit…" in the right rail adds to the draft instead of replacing it.
   useComposerAppend(setChatInput, setComposerMode, textareaRef);
@@ -394,6 +408,7 @@ export function ChatInputArea({
   // keeps the argument hint visible for native commands like `/plugin install …`.
   const handleSlashSelect = useCallback(
     (cmd: SlashCommand, send: string) => {
+      clearPastedText();
       onSend(send);
       setChatInput("");
       // Native commands record their canonical name from inside the
@@ -405,7 +420,7 @@ export function ChatInputArea({
           .catch((e) => console.error("Failed to record slash command usage:", e));
       }
     },
-    [onSend, selectedWorkspaceId, refreshSlashCommands],
+    [onSend, selectedWorkspaceId, refreshSlashCommands, clearPastedText],
   );
 
   const handleSlashAutocomplete = useCallback(
@@ -558,11 +573,12 @@ export function ChatInputArea({
   // pile of stuff.
   const consumeComposer = () => {
     voice.cancel();
+    const expandedInput = pastedText.expandAndClear(chatInput);
     // Only include files whose @path tokens are still in the text, so that
     // removed references don't get expanded.
     const activeFiles = new Set<string>();
     for (const path of mentionedFilesRef.current) {
-      if (chatInput.includes(`@${path}`)) {
+      if (expandedInput.includes(`@${path}`)) {
         activeFiles.add(path);
       }
     }
@@ -577,7 +593,7 @@ export function ChatInputArea({
           }))
         : undefined;
     // Document pills become blocks; commands leave them for the next message.
-    const content = docRefs.consume(chatInput);
+    const content = docRefs.consume(expandedInput);
     setComposerMode("prompt");
     setChatInput("");
     // Revoke blob URLs to free memory (data: URLs don't need cleanup).
@@ -672,6 +688,10 @@ export function ChatInputArea({
     if (e.key === "Tab" && e.shiftKey) {
       e.preventDefault();
       void setPlanModeAndPersist(sessionId, !planMode);
+      return;
+    }
+
+    if (pastedText.handleKeyDown(e)) {
       return;
     }
 
@@ -782,7 +802,9 @@ export function ChatInputArea({
     }
   };
 
-  const showUltrathinkOverlay = composerMode === "prompt" && hasUltrathink(chatInput);
+  const showInputHighlight =
+    composerMode === "prompt" &&
+    (hasUltrathink(chatInput) || pastedText.hasActiveTokens);
   const sendDisabled = workspaceEnvironmentPreparing;
   // Env warmup only blocks dispatch; composer configuration remains editable.
   const configDisabled = false;
@@ -844,12 +866,12 @@ export function ChatInputArea({
           composerMode === "shell" ? ` ${styles.inputTextWrapShell}` : ""
         }`}
       >
-        {showUltrathinkOverlay && (
+        {showInputHighlight && (
           <div className={styles.inputHighlight} aria-hidden="true">
             <div style={{ transform: `translateY(-${inputScrollTop}px)` }}>
-              {renderUltrathinkText(chatInput, {
-                animated: true,
-                styles: {
+              {renderComposerHighlightContent(chatInput, {
+                pastedBlocks: pastedText.blocks,
+                ultrathinkStyles: {
                   ultrathinkChar: styles.ultrathinkChar,
                   ultrathinkCharAnimated: styles.ultrathinkCharAnimated,
                 },
@@ -871,7 +893,7 @@ export function ChatInputArea({
           // focus into the prompt from anywhere in the app.
           data-chat-input
           className={`${styles.input}${planMode ? ` ${styles.inputPlanMode}` : ""}${
-            showUltrathinkOverlay ? ` ${styles.inputWithHighlight}` : ""
+            showInputHighlight ? ` ${styles.inputWithHighlight}` : ""
           }${composerMode === "shell" ? ` ${styles.inputShellMode}` : ""
           }`}
           value={chatInput}
@@ -895,7 +917,7 @@ export function ChatInputArea({
             setInputScrollTop((e.target as HTMLTextAreaElement).scrollTop);
           }}
           onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
+          onPaste={pastedText.handlePaste}
           placeholder={
             docRefs.count > 0 && composerMode === "prompt" && !isRunning
               ? t("composer_placeholder_with_refs")

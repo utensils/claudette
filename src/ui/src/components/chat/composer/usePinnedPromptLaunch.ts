@@ -154,11 +154,13 @@ export function usePinnedPromptLaunch({
             // well as the slice, so it's only safe while this composer is
             // still showing the clicked session.
             setPendingAttachmentsBoth(sessionId, () => []);
+            useAppStore.getState().clearComposerPastedTexts(sessionId);
             mentionedFilesRef.current = new Set();
           } else {
             const store = useAppStore.getState();
             store.setChatDraft(sessionId, "");
             store.setPendingAttachmentsForSession(sessionId, []);
+            store.clearComposerPastedTexts(sessionId);
           }
           return;
         }

@@ -359,5 +359,7 @@
 
   "files_filter_placeholder": "Dateien filtern…",
   "files_filter_aria": "Dateien nach Name oder Pfad filtern",
-  "files_filter_no_matches": "Keine passenden Dateien"
+  "files_filter_no_matches": "Keine passenden Dateien",
+  "pasted_text_token_lines": "[Eingefügter Text #{{index}} +{{count}} Zeilen]",
+  "pasted_text_token_chars": "[Eingefügter Text #{{index}} · {{count}} Zeichen]"
 }
