@@ -281,5 +281,7 @@
 
   "files_filter_placeholder": "筛选文件…",
   "files_filter_aria": "按名称或路径筛选文件",
-  "files_filter_no_matches": "没有匹配的文件"
+  "files_filter_no_matches": "没有匹配的文件",
+  "pasted_text_token_lines": "[粘贴文本 #{{index}} +{{count}} 行]",
+  "pasted_text_token_chars": "[粘贴文本 #{{index}} · {{count}} 字符]"
 }

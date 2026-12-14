@@ -287,5 +287,7 @@
 
   "files_filter_placeholder": "Filtrar archivos…",
   "files_filter_aria": "Filtrar archivos por nombre o ruta",
-  "files_filter_no_matches": "No hay archivos coincidentes"
+  "files_filter_no_matches": "No hay archivos coincidentes",
+  "pasted_text_token_lines": "[Texto pegado #{{index}} +{{count}} líneas]",
+  "pasted_text_token_chars": "[Texto pegado #{{index}} · {{count}} caracteres]"
 }

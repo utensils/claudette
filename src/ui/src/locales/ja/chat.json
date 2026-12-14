@@ -281,5 +281,7 @@
 
   "files_filter_placeholder": "ファイルを絞り込む…",
   "files_filter_aria": "名前またはパスでファイルを絞り込む",
-  "files_filter_no_matches": "一致するファイルはありません"
+  "files_filter_no_matches": "一致するファイルはありません",
+  "pasted_text_token_lines": "[貼り付けテキスト #{{index}} +{{count}}行]",
+  "pasted_text_token_chars": "[貼り付けテキスト #{{index}} · {{count}}文字]"
 }
