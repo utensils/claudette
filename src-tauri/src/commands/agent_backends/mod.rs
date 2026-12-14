@@ -1053,7 +1053,12 @@ mod tests {
                 .iter()
                 .map(|model| model.id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"]
+            vec![
+                "gpt-6.2-sol",
+                "gpt-6.3-astra",
+                "gpt-6.2-astra",
+                "gpt-6-luna"
+            ]
         );
         assert!(models.iter().all(|model| model.discovered));
         assert_eq!(models[0].label, "gpt-6.2-sol");
