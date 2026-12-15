@@ -62,8 +62,13 @@ pub enum Action {
         #[arg(long, value_parser = parse_budget)]
         budget: Option<f64>,
         /// An initial backlog task title. Repeat for more, in order.
-        #[arg(long = "task")]
+        #[arg(long = "task", conflicts_with = "tasks_file")]
         tasks: Vec<String>,
+        /// Initial backlog tasks as a JSON array file (objects with `title`
+        /// and optional `spec`, `acceptance`, `out_of_scope`, `risk`,
+        /// `depends_on_index`, `hot_files`).
+        #[arg(long, conflicts_with = "tasks")]
+        tasks_file: Option<PathBuf>,
         /// Create it paused as a draft: no brief is sent and nothing runs
         /// until `claudette factory resume` starts it.
         #[arg(long)]
@@ -79,6 +84,15 @@ pub enum Action {
         /// Custom integration branch name (requires or implies `--delivery integration-branch`).
         #[arg(long)]
         integration_branch: Option<String>,
+        /// Accept an open agent factory proposal (`claudette factory proposal list`).
+        #[arg(long)]
+        proposal: Option<String>,
+        /// Chat session whose context is included in the lead's first brief.
+        #[arg(long)]
+        source_chat: Option<String>,
+        /// Validate the setup without creating a factory; prints any issues as JSON.
+        #[arg(long)]
+        validate: bool,
     },
     /// Link a factory to its single pull request (for integration-branch delivery).
     Link {
@@ -137,6 +151,12 @@ pub enum Action {
         /// Replace the recipe with this JSON file.
         #[arg(long)]
         recipe_file: Option<PathBuf>,
+        /// Replace the factory's standing permissions with these (repeat for more).
+        #[arg(long = "permission", value_parser = PERMISSIONS, conflicts_with = "clear_permissions")]
+        permissions: Vec<String>,
+        /// Revoke all standing permissions.
+        #[arg(long, conflicts_with = "permissions")]
+        clear_permissions: bool,
     },
     /// Backlog tasks.
     Task {
@@ -213,6 +233,42 @@ pub enum Action {
         /// and the inbox total instead of JSON. `--json` wins.
         #[arg(long)]
         text: bool,
+    },
+    /// Estimate a factory's cost and wall-clock time from this repository's history.
+    Estimate {
+        /// Repository id or unambiguous name (`claudette repo list`).
+        #[arg(long)]
+        repo: String,
+        /// Number of tasks in the plan.
+        #[arg(long)]
+        tasks: usize,
+        /// How many of those tasks are risky.
+        #[arg(long, default_value_t = 0)]
+        risky: usize,
+        /// Parallel worker limit.
+        #[arg(long, default_value_t = 3)]
+        max_workers: i64,
+    },
+    /// All-factories portfolio rows and inbox counts as JSON.
+    Portfolio {
+        /// Count spend since this RFC 3339 time (default: today's local
+        /// midnight on the app's machine).
+        #[arg(long)]
+        since: Option<String>,
+    },
+    /// Agent factory proposals (`propose_factory`).
+    Proposal {
+        #[command(subcommand)]
+        action: ProposalAction,
+    },
+    /// Parse a natural-language review loop description into a loop config (saves nothing).
+    #[command(name = "describe-review-loop")]
+    DescribeReviewLoop {
+        /// Plain-English description of the review loop.
+        text: String,
+        /// Repository id or unambiguous name for role catalog lookup.
+        #[arg(long)]
+        repo: Option<String>,
     },
     /// A task's review loop: its rounds (the default), or your answer when
     /// the loop stopped to ask, or the task's own loop. Answers and loop
@@ -373,6 +429,36 @@ pub enum TaskAction {
         /// Pull request URL.
         #[arg(long)]
         pr_url: Option<String>,
+    },
+    /// Print a task's story (runs, reviews, events, decisions) as JSON.
+    Story {
+        /// Task id.
+        task: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ProposalAction {
+    /// List proposals created in a chat session.
+    List {
+        /// Chat session id.
+        chat_session_id: String,
+    },
+    /// Print one factory proposal as JSON.
+    Get {
+        /// Proposal id.
+        proposal: String,
+    },
+    /// Dismiss an open proposal ("keep working here"). Owner only.
+    Dismiss {
+        /// Proposal id.
+        proposal: String,
+    },
+    /// Allow the agent to propose a factory again in a chat after a dismissal. Owner only.
+    #[command(name = "clear-refusal")]
+    ClearRefusal {
+        /// Chat session id.
+        chat_session_id: String,
     },
 }
 
@@ -536,6 +622,7 @@ enum Render {
     Events,
     OwnerActions,
     Overview,
+    Proposals,
 }
 
 /// One IPC call, before `<factory>` and `--repo` are resolved to ids.
@@ -548,10 +635,10 @@ struct Request {
     /// A `--repo` argument to resolve into `params.repository_id`.
     repo: Option<String>,
     render: Render,
-    /// A method the running app must list in `capabilities` before this
+    /// Methods the running app must list in `capabilities` before this
     /// call is sent: an older app would silently drop a field the call
-    /// relies on.
-    requires: Option<&'static str>,
+    /// relies on. Each pair is `(ipc_method, user_facing_feature)`.
+    requires: Vec<(&'static str, &'static str)>,
 }
 
 impl Request {
@@ -562,7 +649,7 @@ impl Request {
             factory: None,
             repo: None,
             render: Render::Json,
-            requires: None,
+            requires: Vec::new(),
         }
     }
     fn of(mut self, factory: String) -> Self {
@@ -571,6 +658,10 @@ impl Request {
     }
     fn render(mut self, render: Render) -> Self {
         self.render = render;
+        self
+    }
+    fn require(mut self, method: &'static str, feature: &'static str) -> Self {
+        self.requires.push((method, feature));
         self
     }
 }
@@ -625,10 +716,14 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
             max_workers,
             budget,
             tasks,
+            tasks_file,
             draft,
             permissions,
             delivery,
             integration_branch,
+            proposal,
+            source_chat,
+            validate,
         } => {
             let mut params = json!({ "name": name, "goal": resolve_prompt(&goal)? });
             put(
@@ -638,7 +733,15 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
             );
             put(&mut params, "max_workers", max_workers);
             put(&mut params, "budget_usd", budget);
-            if !tasks.is_empty() {
+            if let Some(path) = tasks_file.as_ref() {
+                let value = read_json_file(path)?;
+                if !value.is_array() {
+                    return Err(
+                        format!("{} must contain a JSON array of tasks", path.display()).into(),
+                    );
+                }
+                params["tasks"] = value;
+            } else if !tasks.is_empty() {
                 params["tasks"] = tasks.iter().map(|t| json!({ "title": t })).collect();
             }
             if !permissions.is_empty() {
@@ -662,19 +765,39 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
             };
             put(&mut params, "delivery_mode", effective_delivery);
             put(&mut params, "integration_branch", integration_branch);
-            let mut r = Request::new("factory_create", params);
+            put(&mut params, "proposal_id", proposal.as_deref());
+            put(
+                &mut params,
+                "source_chat_session_id",
+                source_chat.as_deref(),
+            );
+            let method = if validate {
+                DRAFT_METHOD
+            } else {
+                "factory_create"
+            };
+            let mut r = Request::new(method, params);
+            if validate {
+                r = r.require(DRAFT_METHOD, "--validate");
+            }
             if draft {
                 // An app from before drafts ignores `start` and would
                 // start the factory (and spend): check it knows drafts.
                 // `--permission` needs no check: `permissions` predates it.
                 r.params["start"] = json!(false);
-                r.requires = Some(DRAFT_METHOD);
+                r = r.require(DRAFT_METHOD, "--draft");
+            }
+            if source_chat.is_some() {
+                r = r.require(DRAFT_METHOD, "--source-chat");
+            }
+            if proposal.is_some() {
+                r = r.require(PROPOSAL_METHOD, "--proposal");
             }
             if effective_delivery.is_some() {
                 // An app from before integration-branch delivery ignores
                 // `delivery_mode` / `integration_branch`: check it lists
                 // `factory_link_pr` (which ships together with it).
-                r.requires = Some(DELIVERY_MODE_METHOD);
+                r = r.require(DELIVERY_MODE_METHOD, "--delivery / --integration-branch");
             }
             r.repo = Some(repo);
             r
@@ -711,6 +834,8 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
             budget,
             clear_budget,
             recipe_file,
+            permissions,
+            clear_permissions,
         } => {
             let mut patch = json!({});
             put(&mut patch, "name", name);
@@ -729,6 +854,14 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
                 "recipe",
                 recipe_file.as_ref().map(read_json_file).transpose()?,
             );
+            if clear_permissions {
+                patch["permissions"] = json!({});
+            } else if !permissions.is_empty() {
+                patch["permissions"] = permissions
+                    .iter()
+                    .map(|p| (p.clone(), json!(true)))
+                    .collect();
+            }
             if patch.as_object().is_some_and(|o| o.is_empty()) {
                 return Err("nothing to change: pass at least one setting flag".into());
             }
@@ -831,6 +964,10 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
                     );
                 }
                 Request::new("factory_task_link", params).of(factory)
+            }
+            TaskAction::Story { task } => {
+                Request::new("factory_task_story", json!({ "task_id": task }))
+                    .require("factory_task_story", "factory task story")
             }
         },
         Action::Backlog {
@@ -956,6 +1093,63 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
                 Render::Json
             })
         }
+        Action::Estimate {
+            repo,
+            tasks,
+            risky,
+            max_workers,
+        } => {
+            let mut r = Request::new(
+                "factory_setup_estimate",
+                json!({
+                    "task_count": tasks,
+                    "risky_count": risky,
+                    "max_workers": max_workers,
+                }),
+            )
+            .require("factory_setup_estimate", "factory estimate");
+            r.repo = Some(repo);
+            r
+        }
+        Action::Portfolio { since } => {
+            let mut params = json!({});
+            put(&mut params, "since", since);
+            Request::new("factory_portfolio", params)
+                .require("factory_portfolio", "factory portfolio")
+        }
+        Action::Proposal { action } => match action {
+            ProposalAction::List { chat_session_id } => Request::new(
+                "factory_proposal_list",
+                json!({ "chat_session_id": chat_session_id }),
+            )
+            .render(Render::Proposals)
+            .require("factory_proposal_list", "factory proposal list"),
+            ProposalAction::Get { proposal } => {
+                Request::new("factory_proposal_get", json!({ "id": proposal }))
+                    .require("factory_proposal_get", "factory proposal get")
+            }
+            ProposalAction::Dismiss { proposal } => {
+                Request::new("factory_proposal_dismiss", json!({ "id": proposal }))
+                    .require("factory_proposal_dismiss", "factory proposal dismiss")
+            }
+            ProposalAction::ClearRefusal { chat_session_id } => Request::new(
+                "factory_proposal_clear_refusal",
+                json!({ "chat_session_id": chat_session_id }),
+            )
+            .require(
+                "factory_proposal_clear_refusal",
+                "factory proposal clear-refusal",
+            ),
+        },
+        Action::DescribeReviewLoop { text, repo } => {
+            let mut r = Request::new("factory_describe_review_loop", json!({ "text": text }))
+                .require(
+                    "factory_describe_review_loop",
+                    "factory describe-review-loop",
+                );
+            r.repo = repo;
+            r
+        }
         Action::ReviewLoop {
             factory,
             task,
@@ -975,39 +1169,34 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
                 None
             };
             match (answer, loop_file, clear_loop) {
-                (Some(answer), _, _) => {
-                    let mut r = Request::new(
-                        "factory_review_loop_answer",
-                        json!({ "task_id": task, "answer": answer }),
-                    )
-                    .of(factory);
-                    r.requires = Some("factory_review_loop_answer");
-                    r
-                }
-                (None, Some(path), _) => {
-                    let mut r = Request::new(
-                        "factory_review_loop_override",
-                        json!({ "task_id": task, "review_loop": read_json_file(&path)? }),
-                    )
-                    .of(factory);
-                    r.requires = Some("factory_review_loop_override");
-                    r
-                }
-                (None, None, true) => {
-                    let mut r = Request::new(
-                        "factory_review_loop_override",
-                        json!({ "task_id": task, "review_loop": null }),
-                    )
-                    .of(factory);
-                    r.requires = Some("factory_review_loop_override");
-                    r
-                }
+                (Some(answer), _, _) => Request::new(
+                    "factory_review_loop_answer",
+                    json!({ "task_id": task, "answer": answer }),
+                )
+                .of(factory)
+                .require("factory_review_loop_answer", "factory_review_loop_answer"),
+                (None, Some(path), _) => Request::new(
+                    "factory_review_loop_override",
+                    json!({ "task_id": task, "review_loop": read_json_file(&path)? }),
+                )
+                .of(factory)
+                .require(
+                    "factory_review_loop_override",
+                    "factory_review_loop_override",
+                ),
+                (None, None, true) => Request::new(
+                    "factory_review_loop_override",
+                    json!({ "task_id": task, "review_loop": null }),
+                )
+                .of(factory)
+                .require(
+                    "factory_review_loop_override",
+                    "factory_review_loop_override",
+                ),
                 (None, None, false) => {
-                    let mut r =
-                        Request::new("factory_task_review_rounds", json!({ "task_id": task }))
-                            .of(factory);
-                    r.requires = Some("factory_task_review_rounds");
-                    r
+                    Request::new("factory_task_review_rounds", json!({ "task_id": task }))
+                        .of(factory)
+                        .require("factory_task_review_rounds", "factory_task_review_rounds")
                 }
             }
         }
@@ -1206,6 +1395,8 @@ fn is_unknown_method(err: &(dyn Error + 'static), method: &str) -> bool {
 const DRAFT_METHOD: &str = "factory_validate_setup";
 /// A method only an app that knows delivery modes (`integration_branch`) lists.
 const DELIVERY_MODE_METHOD: &str = "factory_link_pr";
+/// A method only an app that knows factory proposals (`proposal_id`) lists.
+const PROPOSAL_METHOD: &str = "factory_proposal_get";
 const APP_TOO_OLD: &str = "app_too_old";
 
 /// One IPC call to the running app (a fake in tests).
@@ -1226,21 +1417,20 @@ async fn send(
     mut req: Request,
     caller: Option<&str>,
 ) -> Result<Value, Box<dyn Error>> {
-    if let Some(method) = req.requires {
+    if !req.requires.is_empty() {
         let caps = app.call("capabilities", json!({})).await?;
-        let listed = caps["methods"]
-            .as_array()
-            .is_some_and(|m| m.iter().any(|v| v.as_str() == Some(method)));
-        if !listed {
-            let feature = match method {
-                DRAFT_METHOD => "--draft",
-                DELIVERY_MODE_METHOD => "--delivery / --integration-branch",
-                other => other,
-            };
-            return Err(Box::new(Refusal {
-                code: APP_TOO_OLD,
-                message: format!("the running app is too old for {feature}; restart or update it"),
-            }));
+        for &(method, feature) in &req.requires {
+            let listed = caps["methods"]
+                .as_array()
+                .is_some_and(|m| m.iter().any(|v| v.as_str() == Some(method)));
+            if !listed {
+                return Err(Box::new(Refusal {
+                    code: APP_TOO_OLD,
+                    message: format!(
+                        "the running app is too old for {feature}; restart or update it"
+                    ),
+                }));
+            }
         }
     }
     if let Some(factory) = req.factory.take() {
@@ -1297,13 +1487,25 @@ fn owner_only(action: &Action) -> bool {
         Action::Task {
             action: TaskAction::Move { stage, .. },
         } => stage.trim() == "done",
+        Action::Proposal {
+            action: ProposalAction::Dismiss { .. } | ProposalAction::ClearRefusal { .. },
+        } => true,
         Action::Settings {
             max_workers,
             budget,
             clear_budget,
             recipe_file,
+            permissions,
+            clear_permissions,
             ..
-        } => max_workers.is_some() || budget.is_some() || *clear_budget || recipe_file.is_some(),
+        } => {
+            max_workers.is_some()
+                || budget.is_some()
+                || *clear_budget
+                || recipe_file.is_some()
+                || !permissions.is_empty()
+                || *clear_permissions
+        }
         _ => false,
     }
 }

@@ -958,3 +958,112 @@ fn factory_link_pr_authorization_and_validation() {
         );
     }
 }
+
+#[test]
+fn factory_tools_tolerate_null_optionals_and_stringified_blocking_findings() {
+    let fx = fx();
+
+    // Explicit `null` for optional fields on `task_create`, `run_spawn`, `review_spawn`.
+    let created = authorize(
+        &fx.db,
+        LEAD_A,
+        TASK_CREATE,
+        json!({
+            "title": "Clean up logs",
+            "spec": null,
+            "acceptance": null,
+            "out_of_scope": null,
+            "risk": null,
+            "depends_on": null,
+            "hot_files": null
+        }),
+    )
+    .unwrap();
+    assert!(matches!(created, FactoryCall::TaskCreate { .. }));
+
+    let spawned = authorize(
+        &fx.db,
+        LEAD_A,
+        RUN_SPAWN,
+        json!({
+            "task_id": fx.a1.id,
+            "role_id": "implement-routine",
+            "choice_reason": null,
+            "risks": null,
+            "decided": null
+        }),
+    )
+    .unwrap();
+    assert!(matches!(spawned, FactoryCall::RunSpawn { .. }));
+
+    let reviewed = authorize(
+        &fx.db,
+        LEAD_A,
+        REVIEW_SPAWN,
+        json!({
+            "task_id": fx.a1.id,
+            "role_id": null,
+            "risks": null,
+            "decided": null
+        }),
+    )
+    .unwrap();
+    assert!(matches!(reviewed, FactoryCall::ReviewSpawn { .. }));
+
+    // `run_resume` accepts `blocking_findings` as `null` or as a JSON-encoded array string.
+    let resumed_null = authorize(
+        &fx.db,
+        LEAD_A,
+        RUN_RESUME,
+        json!({
+            "run_id": fx.worker_run.id,
+            "blocking_findings": null,
+            "note": null
+        }),
+    )
+    .unwrap();
+    assert!(matches!(
+        resumed_null,
+        FactoryCall::RunResume { ref blocking_findings, .. } if blocking_findings.is_empty()
+    ));
+
+    let findings_json = serde_json::to_string(&json!([{
+        "path": "src/lib.rs",
+        "line": 12,
+        "scenario": "Null panics",
+        "fix": "Handle None"
+    }]))
+    .unwrap();
+    let resumed_str = authorize(
+        &fx.db,
+        LEAD_A,
+        RUN_RESUME,
+        json!({
+            "run_id": fx.worker_run.id,
+            "blocking_findings": findings_json
+        }),
+    )
+    .unwrap();
+    assert!(matches!(
+        resumed_str,
+        FactoryCall::RunResume { ref blocking_findings, .. } if blocking_findings.len() == 1
+    ));
+
+    // A null element inside `blocking_findings` hints at the JSON-string fallback.
+    let null_elem = authorize(
+        &fx.db,
+        LEAD_A,
+        RUN_RESUME,
+        json!({
+            "run_id": fx.worker_run.id,
+            "blocking_findings": [null]
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(null_elem.code, "invalid");
+    assert!(
+        null_elem.message.contains("JSON string"),
+        "{}",
+        null_elem.message
+    );
+}

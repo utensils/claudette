@@ -17,6 +17,8 @@
 
 use serde_json::{Value, json};
 
+use super::serde_helpers::null_array_element_hint;
+
 /// Hard cap on questions per `ask_user` call. Mirrors the 1–4 range the
 /// native `AskUserQuestion` UI is designed around (see `AgentQuestionCard`).
 pub const MAX_QUESTIONS: usize = 4;
@@ -35,6 +37,15 @@ pub const MAX_SUMMARY_LEN: usize = 16_384;
 /// `question` string; `options`, `header`, and `multiSelect` are optional and
 /// passed through so the existing card renders them.
 pub fn validate_questions(value: &Value) -> Result<Value, String> {
+    let parsed;
+    let value = match value {
+        Value::String(text) => {
+            parsed = serde_json::from_str::<Value>(text)
+                .map_err(|e| format!("`questions` is not valid JSON: {e}"))?;
+            &parsed
+        }
+        other => other,
+    };
     let arr = value
         .as_array()
         .ok_or("`questions` must be an array of question objects")?;
@@ -48,9 +59,14 @@ pub fn validate_questions(value: &Value) -> Result<Value, String> {
         ));
     }
     for (i, q) in arr.iter().enumerate() {
-        let obj = q
-            .as_object()
-            .ok_or_else(|| format!("question {i} must be an object"))?;
+        let obj = q.as_object().ok_or_else(|| {
+            let hint = if q.is_null() {
+                null_array_element_hint("questions")
+            } else {
+                String::new()
+            };
+            format!("question {i} must be an object{hint}")
+        })?;
         let text = obj
             .get("question")
             .and_then(Value::as_str)
@@ -171,6 +187,16 @@ mod tests {
             "options": [{"label": "A", "description": "first"}, {"label": "B"}]
         }]);
         assert_eq!(validate_questions(&v).unwrap(), v);
+    }
+
+    #[test]
+    fn accepts_json_encoded_questions_string_and_hints_on_null_element() {
+        let raw = json!([{ "question": "Proceed?" }]);
+        let as_str = Value::String(raw.to_string());
+        assert_eq!(validate_questions(&as_str).unwrap(), raw);
+
+        let err = validate_questions(&json!([null])).unwrap_err();
+        assert!(err.contains("JSON string"), "{err}");
     }
 
     #[test]

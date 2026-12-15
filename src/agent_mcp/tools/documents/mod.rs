@@ -16,6 +16,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::agent_mcp::protocol::BridgePayload;
+use crate::agent_mcp::tools::serde_helpers::{
+    has_null_array_element, null_array_element_hint, null_as_default, option_vec_or_json_string,
+    vec_or_json_string,
+};
 use crate::documents::error::DocumentError;
 use crate::documents::rules;
 use crate::model::{DocumentEdit, DocumentLink, DocumentMetaUpdate, DocumentStatus};
@@ -102,7 +106,7 @@ pub enum DocSearchKind {
 pub struct DocSearchArgs {
     #[serde(default)]
     pub query: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub tags: Vec<String>,
     /// Defaults to [`DocScope::Repo`].
     #[serde(default)]
@@ -130,7 +134,7 @@ pub struct DocCreateArgs {
     pub html: String,
     #[serde(default)]
     pub description: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub tags: Vec<String>,
 }
 
@@ -139,6 +143,7 @@ pub struct DocCreateArgs {
 pub struct DocEditArgs {
     pub id: String,
     pub base_version: u32,
+    #[serde(deserialize_with = "vec_or_json_string")]
     pub edits: Vec<DocumentEdit>,
     pub change_summary: String,
 }
@@ -195,7 +200,7 @@ pub struct DocUpdateMetaArgs {
     #[serde(default)]
     pub reviewers: Option<Vec<String>>,
     /// Replaces the whole list.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "option_vec_or_json_string")]
     pub links: Option<Vec<DocumentLink>>,
     #[serde(default)]
     pub supersedes: Option<String>,
@@ -286,9 +291,19 @@ pub fn parse(name: &str, args: Value) -> Result<BridgePayload, DocumentError> {
 }
 
 fn from_args<T: serde::de::DeserializeOwned>(tool: &str, args: Value) -> Result<T, DocumentError> {
-    serde_json::from_value(args).map_err(|e| DocumentError::Invalid {
-        field: "arguments",
-        message: format!("{tool}: {e}. Check the tool's input schema and call it again."),
+    let null_array_field = match tool {
+        DOC_EDIT if has_null_array_element(&args, "edits") => Some("edits"),
+        DOC_UPDATE_META if has_null_array_element(&args, "links") => Some("links"),
+        _ => None,
+    };
+    serde_json::from_value(args).map_err(|e| {
+        let hint = null_array_field
+            .map(null_array_element_hint)
+            .unwrap_or_default();
+        DocumentError::Invalid {
+            field: "arguments",
+            message: format!("{tool}: {e}.{hint} Check the tool's input schema and call it again."),
+        }
     })
 }
 
