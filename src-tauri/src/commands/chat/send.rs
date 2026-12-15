@@ -2771,6 +2771,11 @@ pub async fn send_chat_message(
         &chat_session_id,
         &ws.repository_id,
     );
+    let naming_target = crate::commands::agent_backends::resolve_naming_target(
+        &db,
+        &agent_settings.backend_runtime,
+        agent_settings.model.as_deref(),
+    );
     drop(ws_env); // consumed by rename_ws_env; notification path rebuilds from DB
     tokio::spawn(async move {
         if claimed_rename {
@@ -2783,6 +2788,7 @@ pub async fn send_chat_message(
             let app2 = app.clone();
             let prefs2 = rename_prefs.clone();
             let ws_env2 = rename_ws_env.clone();
+            let naming_target2 = naming_target.clone();
             tokio::spawn(async move {
                 try_auto_rename(
                     &ws_id2,
@@ -2794,6 +2800,7 @@ pub async fn send_chat_message(
                     &db_path2,
                     &app2,
                     &ws_env2,
+                    &naming_target2,
                 )
                 .await;
             });
@@ -2813,9 +2820,18 @@ pub async fn send_chat_message(
             let db_path2 = db_path.clone();
             let app2 = app.clone();
             let ws_env2 = rename_ws_env.clone();
+            let naming_target2 = naming_target.clone();
             tokio::spawn(async move {
-                try_generate_session_name(&sid2, &wt_path2, &prompt2, &db_path2, &app2, &ws_env2)
-                    .await;
+                try_generate_session_name(
+                    &sid2,
+                    &wt_path2,
+                    &prompt2,
+                    &db_path2,
+                    &app2,
+                    &ws_env2,
+                    &naming_target2,
+                )
+                .await;
             });
         }
 
