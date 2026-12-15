@@ -45,6 +45,7 @@ pub use gateway::BackendGateway;
 pub(crate) use harness::{agent_identity, lacks_slash_commands};
 pub use runtime_dispatch::{
     backend_kind_for_id, resolve_backend_request_defaults, resolve_backend_runtime,
+    resolve_naming_target,
 };
 
 use antigravity_gate::{apply_detected_first_class_gates, resolve_gated_backend_list_default};
@@ -262,6 +263,9 @@ pub async fn delete_agent_backend(
     let mut backends = load_backend_configs(&db)?;
     backends.retain(|backend| backend.id != backend_id);
     save_backend_configs(&db, &backends)?;
+    let _ = db.delete_app_setting(&claudette::agent::workspace_naming_model_setting_key(
+        &backend_id,
+    ));
     let _ = delete_secure_secret(SECRET_BUCKET, &backend_id);
     load_backend_configs(&db)
 }

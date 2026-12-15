@@ -52,7 +52,10 @@ pub use harness::{
     PersistentSessionStart,
 };
 pub use naming::{
-    generate_branch_name, generate_session_name, persist_claude_custom_title, sanitize_branch_name,
+    DEFAULT_CLAUDE_NAMING_MODEL, NamingTarget, WORKSPACE_NAMING_MODEL_SETTING_PREFIX,
+    default_auto_naming_model, generate_branch_name, generate_branch_name_with_target,
+    generate_session_name, generate_session_name_with_target, persist_claude_custom_title,
+    resolve_naming_model, sanitize_branch_name, workspace_naming_model_setting_key,
 };
 pub use process::{AgentEvent, TurnHandle, run_turn, stop_agent, stop_agent_graceful};
 pub use provider_subagents::ChildControlReplay;

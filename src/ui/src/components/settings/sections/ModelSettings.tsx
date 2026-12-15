@@ -60,6 +60,12 @@ import {
   showsApiProtocol,
 } from "../backendApiProtocol";
 import { backendModelRows, supportsModelCuration } from "../backendModelSelection";
+import { WorkspaceNamingModelField } from "../WorkspaceNamingModelField";
+import {
+  WORKSPACE_NAMING_MODEL_PREFIX,
+  parseWorkspaceNamingModels,
+  workspaceNamingModelKey,
+} from "../workspaceNamingModel";
 import { ClaudeCodeAuthSetting } from "../../auth/ClaudeCodeAuthSetting";
 import { SettingGroup, SettingRow, SettingToggle } from "../SettingRow";
 import { defaultBool, defaultOf, isKeyModified } from "../registry";
@@ -98,6 +104,7 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
   const [defaultShowThinking, setDefaultShowThinking] = useState(
     defaultBool("default_show_thinking"),
   );
+  const [namingModels, setNamingModels] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   // Tolerant-loader diagnostics: non-fatal warnings emitted when stored
   // backend entries have a `kind` this build doesn't recognize — i.e. a
@@ -169,7 +176,34 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
     getAppSetting("default_show_thinking")
       .then((val) => setDefaultShowThinking(val === "true"))
       .catch(() => {});
+    listAppSettingsWithPrefix(WORKSPACE_NAMING_MODEL_PREFIX)
+      .then((entries) => setNamingModels(parseWorkspaceNamingModels(entries)))
+      .catch(() => {});
   }, [setAgentBackends, setDefaultAgentBackendId]);
+
+  const handleNamingModelChange = useCallback(async (backendId: string, model: string) => {
+    const trimmed = model.trim();
+    const key = workspaceNamingModelKey(backendId);
+    setNamingModels((prev) => {
+      const next = { ...prev };
+      if (trimmed) {
+        next[backendId] = trimmed;
+      } else {
+        delete next[backendId];
+      }
+      return next;
+    });
+    try {
+      setError(null);
+      if (trimmed) {
+        await setAppSetting(key, trimmed);
+      } else {
+        await deleteAppSetting(key);
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
 
   const saveSetting = async (key: string, value: string) => {
     try {
@@ -759,6 +793,8 @@ export function ModelSettings({ part = "all" }: { part?: ModelSettingsPart } = {
           anthropicBackend={anthropicBackend}
           backends={visibleBackends}
           allowCustomAcp={alternativeBackendsAvailable && alternativeBackendsEnabled}
+          namingModels={namingModels}
+          onNamingModelChange={(backendId, model) => void handleNamingModelChange(backendId, model)}
           onBackends={setAgentBackends}
         />
       )}
@@ -770,11 +806,15 @@ function BackendSettingsPanel({
   anthropicBackend,
   backends,
   allowCustomAcp,
+  namingModels,
+  onNamingModelChange,
   onBackends,
 }: {
   anthropicBackend: AgentBackendConfig | null;
   backends: AgentBackendConfig[];
   allowCustomAcp: boolean;
+  namingModels: Record<string, string>;
+  onNamingModelChange: (backendId: string, model: string) => void;
   onBackends: (backends: AgentBackendConfig[]) => void;
 }) {
   const { t } = useTranslation("settings");
@@ -788,7 +828,13 @@ function BackendSettingsPanel({
           </div>
         </div>
       </div>
-      {anthropicBackend && <ClaudeCodeAuthSetting />}
+      {anthropicBackend && (
+        <ClaudeCodeAuthSetting
+          anthropicBackend={anthropicBackend}
+          namingModel={namingModels[anthropicBackend.id] ?? ""}
+          onNamingModelChange={(model) => onNamingModelChange(anthropicBackend.id, model)}
+        />
+      )}
       {groupBackendCards(backends.filter((b) => b.id !== "anthropic")).map((item) =>
         item.kind === "endpoints" ? (
           // Every API endpoint lives in this one card, as tabs.
@@ -803,6 +849,8 @@ function BackendSettingsPanel({
                 key={endpoint.id}
                 backend={endpoint}
                 heading={heading}
+                namingModel={namingModels[endpoint.id] ?? ""}
+                onNamingModelChange={(model) => onNamingModelChange(endpoint.id, model)}
                 onSaved={onBackends}
               />
             )}
@@ -811,6 +859,8 @@ function BackendSettingsPanel({
           <BackendCard
             key={item.backend.id}
             backend={item.backend}
+            namingModel={namingModels[item.backend.id] ?? ""}
+            onNamingModelChange={(model) => onNamingModelChange(item.backend.id, model)}
             onSaved={onBackends}
           />
         ),
@@ -828,6 +878,8 @@ function BackendSettingsPanel({
 function BackendCard({
   backend,
   heading,
+  namingModel,
+  onNamingModelChange,
   onSaved,
 }: {
   backend: AgentBackendConfig;
@@ -835,6 +887,8 @@ function BackendCard({
    *  several backends: the API endpoints card puts its tabs here, and the
    *  selected tab renames the endpoint this card is showing. */
   heading?: EndpointHeading;
+  namingModel: string;
+  onNamingModelChange: (model: string) => void;
   onSaved: (backends: AgentBackendConfig[]) => void;
 }) {
   const { t } = useTranslation("settings");
@@ -1218,6 +1272,12 @@ function BackendCard({
               />
             </label>
           )}
+          <WorkspaceNamingModelField
+            backend={draft}
+            value={namingModel}
+            onChange={onNamingModelChange}
+            isDiscoveryBackend={discoveryBackend}
+          />
         </div>
         {curatesModels && (
           <BackendModelList

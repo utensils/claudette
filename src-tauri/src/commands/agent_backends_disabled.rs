@@ -143,6 +143,26 @@ pub fn backend_kind_for_id(
     (backend_id == "anthropic").then_some(claudette::agent_backend::AgentBackendKind::Anthropic)
 }
 
+pub fn resolve_naming_target(
+    db: &claudette::db::Database,
+    backend_runtime: &AgentBackendRuntime,
+    session_model: Option<&str>,
+) -> claudette::agent::NamingTarget {
+    let configured = db
+        .get_app_setting(&claudette::agent::workspace_naming_model_setting_key(
+            "anthropic",
+        ))
+        .ok()
+        .flatten();
+    let backend = AgentBackendConfig::builtin_anthropic();
+    let model =
+        claudette::agent::resolve_naming_model(&backend, configured.as_deref(), session_model);
+    claudette::agent::NamingTarget {
+        runtime: backend_runtime.clone(),
+        model,
+    }
+}
+
 pub fn resolve_backend_request_defaults(
     db: &claudette::db::Database,
     backend_id: Option<&str>,
