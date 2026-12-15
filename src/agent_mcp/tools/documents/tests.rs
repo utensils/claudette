@@ -1307,3 +1307,65 @@ async fn doc_search_finds_decisions_by_scope() {
     }
     assert_eq!(f.sink.calls.load(Ordering::SeqCst), calls);
 }
+
+#[test]
+fn document_tools_tolerate_null_tags_and_stringified_arrays() {
+    // Explicit `null` tags default to empty.
+    let search = parse(DOC_SEARCH, json!({ "query": "x", "tags": null })).unwrap();
+    assert!(matches!(search, BridgePayload::DocSearch(a) if a.tags.is_empty()));
+
+    let create = parse(
+        DOC_CREATE,
+        json!({ "title": "T", "html": "<p>x</p>", "tags": null }),
+    )
+    .unwrap();
+    assert!(matches!(create, BridgePayload::DocCreate(a) if a.tags.is_empty()));
+
+    // `doc_edit` accepts `edits` as a JSON-encoded array string.
+    let edits_json = serde_json::to_string(&json!([
+        { "old_string": "a", "new_string": "b" }
+    ]))
+    .unwrap();
+    let edit = parse(
+        DOC_EDIT,
+        json!({
+            "id": "doc-1",
+            "base_version": 1,
+            "edits": edits_json,
+            "change_summary": "update"
+        }),
+    )
+    .unwrap();
+    assert!(matches!(edit, BridgePayload::DocEdit(a) if a.edits.len() == 1));
+
+    // A null element inside `edits` hints at the JSON-string fallback.
+    let err = parse(
+        DOC_EDIT,
+        json!({
+            "id": "doc-1",
+            "base_version": 1,
+            "edits": [null],
+            "change_summary": "update"
+        }),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("JSON string"), "{err}");
+
+    // `doc_update_meta` accepts `links` as a JSON-encoded array string and hints on null element.
+    let links_json = serde_json::to_string(&json!([
+        { "kind": "url", "target": "https://example.com" }
+    ]))
+    .unwrap();
+    let meta = parse(
+        DOC_UPDATE_META,
+        json!({ "id": "doc-1", "links": links_json }),
+    )
+    .unwrap();
+    assert!(matches!(
+        meta,
+        BridgePayload::DocUpdateMeta(a) if a.links.as_ref().is_some_and(|l| l.len() == 1)
+    ));
+
+    let meta_err = parse(DOC_UPDATE_META, json!({ "id": "doc-1", "links": [null] })).unwrap_err();
+    assert!(meta_err.to_string().contains("JSON string"), "{meta_err}");
+}

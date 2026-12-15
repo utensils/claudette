@@ -32,6 +32,10 @@ use crate::model::{
     BlockingFinding, Factory, FactoryRun, FactoryStatus, FactoryTask, RoleKind, TaskRisk, TaskStage,
 };
 
+use super::serde_helpers::{
+    has_null_array_element, null_array_element_hint, null_as_default, null_or_vec_or_json_string,
+};
+
 // ----- names -----
 
 pub const FACTORY_STATUS: &str = "factory_status";
@@ -248,17 +252,17 @@ struct NoArgs {}
 #[serde(deny_unknown_fields)]
 struct TaskCreateArgs {
     title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     spec: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     acceptance: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     out_of_scope: String,
     #[serde(default)]
     risk: Option<TaskRisk>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     depends_on: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     hot_files: Vec<String>,
 }
 
@@ -296,9 +300,9 @@ struct RunSpawnArgs {
     task_id: String,
     role_id: String,
     choice_reason: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     risks: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     decided: Vec<String>,
 }
 
@@ -306,7 +310,7 @@ struct RunSpawnArgs {
 #[serde(deny_unknown_fields)]
 struct RunResumeArgs {
     run_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_or_vec_or_json_string")]
     blocking_findings: Vec<BlockingFinding>,
     note: Option<String>,
 }
@@ -339,9 +343,9 @@ struct RunRespondArgs {
 struct ReviewSpawnArgs {
     task_id: String,
     role_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     risks: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     decided: Vec<String>,
 }
 
@@ -388,8 +392,15 @@ struct ReportArgs {
 fn parse<T: DeserializeOwned>(tool: &str, args: Value) -> ToolResult<T> {
     // A call with no arguments arrives as null.
     let args = if args.is_null() { json!({}) } else { args };
-    serde_json::from_value(args)
-        .map_err(|e| ToolError::invalid(format!("{tool}: invalid arguments: {e}")))
+    let null_findings = tool == RUN_RESUME && has_null_array_element(&args, "blocking_findings");
+    serde_json::from_value(args).map_err(|e| {
+        let hint = if null_findings {
+            null_array_element_hint("blocking_findings")
+        } else {
+            String::new()
+        };
+        ToolError::invalid(format!("{tool}: invalid arguments: {e}{hint}"))
+    })
 }
 
 // ----- authorized calls -----

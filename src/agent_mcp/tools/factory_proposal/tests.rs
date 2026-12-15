@@ -237,6 +237,87 @@ fn proposals_are_validated_like_a_setup() {
 }
 
 #[test]
+fn tasks_accept_null_optionals_and_json_string_fallback_and_hint_on_null_elements() {
+    let fx = fx();
+
+    // Explicit `null` for optional task fields should default cleanly.
+    let p_null_opts = propose(
+        &fx.db,
+        &fx.ordinary,
+        json!({
+            "goal": "Revamp checkout",
+            "name": null,
+            "max_workers": null,
+            "tasks": [{
+                "title": "Saved payments",
+                "spec": null,
+                "acceptance": null,
+                "risk": null,
+                "depends_on": null,
+                "hot_files": null
+            }],
+            "reason": "Independent changes."
+        }),
+    )
+    .unwrap();
+    assert_eq!(p_null_opts.payload.tasks.len(), 1);
+    assert_eq!(p_null_opts.payload.tasks[0].title, "Saved payments");
+    assert_eq!(p_null_opts.payload.tasks[0].spec, "");
+    assert!(p_null_opts.payload.tasks[0].acceptance.is_empty());
+
+    // A JSON-encoded array string in `tasks` succeeds (fallback for lazy MCP bridges).
+    let tasks_json = serde_json::to_string(&json!([
+        { "title": "First", "risk": "routine", "hot_files": ["src/a.rs"] },
+        { "title": "Second", "depends_on": [0] }
+    ]))
+    .unwrap();
+    let p_str = propose(
+        &fx.db,
+        &fx.other_ordinary,
+        json!({
+            "goal": "Revamp checkout",
+            "tasks": tasks_json,
+            "reason": "Independent changes."
+        }),
+    )
+    .unwrap();
+    assert_eq!(p_str.payload.tasks.len(), 2);
+    assert_eq!(p_str.payload.tasks[1].depends_on, [0]);
+
+    // A malformed JSON string is refused with `invalid`.
+    let bad_str = propose(
+        &fx.db,
+        &fx.ordinary,
+        json!({
+            "goal": "Revamp checkout",
+            "tasks": "not json",
+            "reason": "Independent changes."
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(bad_str.code, "invalid");
+
+    // When a lazy bridge coerces objects in `tasks` to `null`, the error hints at the string fallback.
+    let null_elem = propose(
+        &fx.db,
+        &fx.ordinary,
+        json!({
+            "goal": "Revamp checkout",
+            "tasks": [null],
+            "reason": "Independent changes."
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(null_elem.code, "invalid");
+    assert!(
+        null_elem.message.contains("invalid type: null")
+            && null_elem.message.contains("JSON string"),
+        "{}",
+        null_elem.message
+    );
+}
+
+#[test]
 fn after_a_dismissal_the_chat_refuses_until_the_owner_asks_again() {
     let fx = fx();
     let p = propose(&fx.db, &fx.ordinary, args()).unwrap();
