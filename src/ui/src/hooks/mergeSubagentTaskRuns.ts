@@ -20,10 +20,11 @@ export function isLiveSubagentStatus(status?: string | null): boolean {
   return ["running", "starting", "delegated", "needs_approval"].includes(status?.toLowerCase() ?? "");
 }
 
-/** Join native child identity to the launching Claude activity. Keep that
+/** Join native child identity to its launching Agent/Task activity. Keep that
  * activity's checklist, even when the native terminal update arrives after
  * the launch turn was checkpointed. A wait targeting several Codex workers
- * can share a tool call ID, so only Claude activities are joined by tool ID. */
+ * can share a tool call ID, so Codex runs stay separate while Claude and
+ * ACP/Antigravity runs join 1:1 by tool ID. */
 export function mergeSubagentTaskRuns(
   state: TaskTrackerWithHistory, rows: SubagentRun[], prunedIds?: ReadonlySet<string>,
 ): TaskTrackerWithHistory {
@@ -47,7 +48,7 @@ export function mergeSubagentTaskRuns(
   const finished: TaskRun[] = [];
   let sequence = state.history.reduce((max, run) => Math.max(max, run.sequence), 0);
   for (const row of rows) {
-    const previous = row.harness === "claude"
+    const previous = row.harness !== "codex"
       ? legacy.get(row.tool_use_id ?? row.run_id) ?? legacy.get(row.run_id)
       : undefined;
     if (previous) consumed.add(previous);

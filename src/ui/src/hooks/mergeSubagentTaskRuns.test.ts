@@ -114,4 +114,27 @@ describe("subagent snapshots", () => {
     expect(state.history[0].tasks[0].description).toBe("Check imports");
     expect(state.history[0].agent?.status).toBe("failed");
   });
+
+  it("joins Antigravity invoke_subagent runs to their normalized Agent activity without duplicates", () => {
+    const activity = {
+      toolName: "Agent", toolUseId: "call_agy_1", collapsed: true,
+      inputJson: JSON.stringify({ description: "Color Helper", prompt: "Reply with blue.", subagent_type: "research" }),
+      resultText: "", summary: "",
+    };
+    const live = deriveTaskState([], [activity], [row({
+      harness: "antigravity", run_id: "call_agy_1", tool_use_id: "call_agy_1",
+      assignment: "Reply with blue.", status: "delegated",
+    })]);
+    expect(live.subagents).toHaveLength(1);
+    expect(live.subagents[0].agent).toMatchObject({ nativeId: "call_agy_1", toolUseId: "call_agy_1", status: "delegated" });
+    expect(live.history).toEqual([]);
+
+    const done = deriveTaskState([{ id: "turn-1", activities: [activity] }], [], [row({
+      harness: "antigravity", run_id: "call_agy_1", tool_use_id: "call_agy_1",
+      assignment: "Reply with blue.", status: "completed",
+    })]);
+    expect(done.subagents).toEqual([]);
+    expect(done.history).toHaveLength(1);
+    expect(done.history[0].agent).toMatchObject({ nativeId: "call_agy_1", toolUseId: "call_agy_1", status: "completed" });
+  });
 });

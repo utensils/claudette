@@ -17,12 +17,12 @@ function rowKey(run: SubagentRun) {
   return JSON.stringify([run.harness, run.run_id]);
 }
 
-function withPrunedClaudeIds(
+function withPrunedActivityIds(
   current: SubagentRunsSlice["prunedSubagentIds"], key: string, removed: Iterable<SubagentRun>,
 ): SubagentRunsSlice["prunedSubagentIds"] {
   const ids = new Set(current[key]);
   for (const run of removed) {
-    if (run.harness !== "claude") continue;
+    if (run.harness === "codex") continue;
     ids.add(run.run_id);
     if (run.tool_use_id) ids.add(run.tool_use_id);
   }
@@ -61,7 +61,7 @@ export const createSubagentRunsSlice: StateCreator<AppState, [], [], SubagentRun
       if (invalidate) {
         set((s) => ({
           subagentRuns: { ...s.subagentRuns, [key]: EMPTY_RUNS },
-          prunedSubagentIds: withPrunedClaudeIds(s.prunedSubagentIds, key, before),
+          prunedSubagentIds: withPrunedActivityIds(s.prunedSubagentIds, key, before),
         }));
       }
       try {
@@ -94,7 +94,7 @@ export const createSubagentRunsSlice: StateCreator<AppState, [], [], SubagentRun
           return {
             subagentRuns: { ...s.subagentRuns, [key]: next },
             liveAgentTasks: withHostEndedRuns(s.liveAgentTasks, next),
-            prunedSubagentIds: withPrunedClaudeIds(s.prunedSubagentIds, key, removed),
+            prunedSubagentIds: withPrunedActivityIds(s.prunedSubagentIds, key, removed),
           };
         });
       } catch (err) {

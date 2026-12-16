@@ -244,6 +244,7 @@ pub struct AcpSession {
     agent_label: String,
     harness_name: String,
     child_approvals: ChildApprovals,
+    delegations: subagents::Delegations,
     stdin: Option<AcpStdin>,
     event_tx: broadcast::Sender<AgentEvent>,
     pending: PendingAcpRequests,
@@ -385,6 +386,7 @@ impl AcpSession {
             harness_name,
             stdin: Some(Arc::new(tokio::sync::Mutex::new(stdin))),
             child_approvals: ChildApprovals::default(),
+            delegations: subagents::Delegations::default(),
             event_tx,
             pending: Arc::new(tokio::sync::Mutex::new(BTreeMap::new())),
             next_request_id: AtomicI64::new(1),
@@ -454,6 +456,7 @@ impl AcpSession {
             harness_name: dialect.default_harness_name().to_string(),
             stdin: None,
             child_approvals: ChildApprovals::default(),
+            delegations: subagents::Delegations::default(),
             event_tx,
             pending: Arc::new(tokio::sync::Mutex::new(BTreeMap::new())),
             next_request_id: AtomicI64::new(1),
@@ -673,6 +676,9 @@ impl AcpSession {
         let child_auth = self.child_auth.clone();
         let dialect = self.dialect;
         let agent_label = self.agent_label.clone();
+        let harness_name = self.harness_name.clone();
+        let child_approvals = self.child_approvals.clone();
+        let delegations = self.delegations.clone();
         let started_at = Instant::now();
 
         let (tx, rx) = oneshot::channel();
@@ -711,7 +717,7 @@ impl AcpSession {
             }
             let in_plan_mode = *plan_mode_flag.lock().await
                 || current_mode_flag.lock().await.as_deref() == Some("plan");
-            let result_event = match outcome {
+            let (result_event, fallback_status) = match outcome {
                 Ok(Ok(response)) => {
                     let stop_reason = response
                         .result
@@ -720,26 +726,37 @@ impl AcpSession {
                         .unwrap_or("end_turn");
                     let usage = token_usage_from_prompt_result(&response.result, last_window);
                     if let Some(notice) = failure_notice {
-                        AgentEvent::Stream(StreamEvent::Result {
-                            subtype: "error".to_string(),
-                            result: Some(notice),
-                            total_cost_usd: None,
-                            duration_ms,
-                            usage,
-                            model_usage: None,
-                            is_error: None,
-                        })
+                        (
+                            AgentEvent::Stream(StreamEvent::Result {
+                                subtype: "error".to_string(),
+                                result: Some(notice),
+                                total_cost_usd: None,
+                                duration_ms,
+                                usage,
+                                model_usage: None,
+                                is_error: None,
+                            }),
+                            Some("failed"),
+                        )
                     } else if stop_reason == "refusal" {
-                        AgentEvent::Stream(StreamEvent::Result {
-                            subtype: "error".to_string(),
-                            result: Some(format!("{agent_label} refused the prompt.")),
-                            total_cost_usd: None,
-                            duration_ms,
-                            usage,
-                            model_usage: None,
-                            is_error: None,
-                        })
+                        (
+                            AgentEvent::Stream(StreamEvent::Result {
+                                subtype: "error".to_string(),
+                                result: Some(format!("{agent_label} refused the prompt.")),
+                                total_cost_usd: None,
+                                duration_ms,
+                                usage,
+                                model_usage: None,
+                                is_error: None,
+                            }),
+                            Some("failed"),
+                        )
                     } else {
+                        let fallback_status = if matches!(stop_reason, "cancelled" | "canceled") {
+                            Some("stopped")
+                        } else {
+                            Some("completed")
+                        };
                         if in_plan_mode
                             && stop_reason == "end_turn"
                             && !last_assistant_text.trim().is_empty()
@@ -760,49 +777,66 @@ impl AcpSession {
                                     },
                                 }));
                         }
-                        AgentEvent::Stream(StreamEvent::Result {
-                            subtype: "success".to_string(),
-                            result: None,
-                            total_cost_usd: None,
-                            duration_ms,
-                            usage,
-                            model_usage: None,
-                            is_error: None,
-                        })
+                        (
+                            AgentEvent::Stream(StreamEvent::Result {
+                                subtype: "success".to_string(),
+                                result: None,
+                                total_cost_usd: None,
+                                duration_ms,
+                                usage,
+                                model_usage: None,
+                                is_error: None,
+                            }),
+                            fallback_status,
+                        )
                     }
                 }
-                Ok(Err(rpc_error)) => AgentEvent::Stream(StreamEvent::Result {
-                    subtype: "error".to_string(),
-                    result: Some(
-                        crate::child_run::redact_child_auth_text(
-                            &format_acp_rpc_error_for_dialect(
-                                dialect,
-                                &agent_label,
-                                "session/prompt",
-                                &rpc_error,
+                Ok(Err(rpc_error)) => {
+                    let fallback_status = if rpc_error.error.code == -32800 {
+                        Some("stopped")
+                    } else {
+                        Some("failed")
+                    };
+                    (
+                        AgentEvent::Stream(StreamEvent::Result {
+                            subtype: "error".to_string(),
+                            result: Some(
+                                crate::child_run::redact_child_auth_text(
+                                    &format_acp_rpc_error_for_dialect(
+                                        dialect,
+                                        &agent_label,
+                                        "session/prompt",
+                                        &rpc_error,
+                                    ),
+                                    child_auth.as_deref(),
+                                )
+                                .into_owned(),
                             ),
-                            child_auth.as_deref(),
-                        )
-                        .into_owned(),
-                    ),
-                    total_cost_usd: None,
-                    duration_ms,
-                    usage: None,
-                    model_usage: None,
-                    is_error: None,
-                }),
-                Err(_) => AgentEvent::Stream(StreamEvent::Result {
-                    subtype: "error".to_string(),
-                    result: Some(format!(
-                        "{agent_label} ACP response channel closed before the turn completed."
-                    )),
-                    total_cost_usd: None,
-                    duration_ms,
-                    usage: None,
-                    model_usage: None,
-                    is_error: None,
-                }),
+                            total_cost_usd: None,
+                            duration_ms,
+                            usage: None,
+                            model_usage: None,
+                            is_error: None,
+                        }),
+                        fallback_status,
+                    )
+                }
+                Err(_) => (
+                    AgentEvent::Stream(StreamEvent::Result {
+                        subtype: "error".to_string(),
+                        result: Some(format!(
+                            "{agent_label} ACP response channel closed before the turn completed."
+                        )),
+                        total_cost_usd: None,
+                        duration_ms,
+                        usage: None,
+                        model_usage: None,
+                        is_error: None,
+                    }),
+                    None,
+                ),
             };
+            delegations.finish_turn(fallback_status, &child_approvals, &harness_name, &event_tx);
             let _ = event_tx.send(result_event);
         });
 
@@ -1226,6 +1260,7 @@ impl AcpSession {
     fn spawn_stdout_reader(&self, stdout: tokio::process::ChildStdout) {
         let event_tx = self.event_tx.clone();
         let approvals = self.child_approvals.clone();
+        let delegations = self.delegations.clone();
         let pending = self.pending.clone();
         let stdin = self.stdin.clone();
         let turn_state = self.turn_state.clone();
@@ -1259,7 +1294,7 @@ impl AcpSession {
             known_mcp_servers,
             root_session,
             resume_session,
-            delegations: subagents::Delegations::default(),
+            delegations,
         };
         tokio::spawn(async move {
             let mut reader = tokio::io::BufReader::new(stdout);
