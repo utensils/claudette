@@ -193,5 +193,7 @@
   "next_run_more_tasks_one": "{{count}} weitere Aufgabe hier",
   "next_run_more_tasks_other": "{{count}} weitere Aufgaben hier",
   "context_sleep_wakes_at": "Weckzeit {{when}} für {{task}}",
-  "context_next_run": "Nächster Lauf · {{when}}"
+  "context_next_run": "Nächster Lauf · {{when}}",
+  "next_run_aria": "Nächster Lauf {{when}}",
+  "next_run_wakes_aria": "Wacht {{when}} auf"
 }

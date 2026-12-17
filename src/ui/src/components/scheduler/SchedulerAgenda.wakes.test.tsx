@@ -68,6 +68,7 @@ describe("wakesToRun", () => {
     expect(wakesToRun(makeTask("b", { workspace_id: "w2" }), asleep)).toBe(false);
     expect(wakesToRun(makeTask("c", { create_new_workspace: true }), asleep)).toBe(false);
     expect(wakesToRun(makeTask("d", { workspace_id: null }), asleep)).toBe(false);
+    expect(wakesToRun(makeTask("e", { enabled: false }), asleep)).toBe(false);
   });
 });
 

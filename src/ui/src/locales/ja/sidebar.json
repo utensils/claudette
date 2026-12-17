@@ -191,5 +191,7 @@
   "next_run_more_tasks_one": "ほか {{count}} 件のタスク",
   "next_run_more_tasks_other": "ほか {{count}} 件のタスク",
   "context_sleep_wakes_at": "{{task}} のため {{when}} に起動",
-  "context_next_run": "次回の実行 · {{when}}"
+  "context_next_run": "次回の実行 · {{when}}",
+  "next_run_aria": "次回の実行 {{when}}",
+  "next_run_wakes_aria": "{{when}} に起動"
 }

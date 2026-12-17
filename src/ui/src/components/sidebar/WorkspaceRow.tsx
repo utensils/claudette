@@ -169,9 +169,16 @@ export const WorkspaceRow = memo(function WorkspaceRow({
     nextAtMs === null
       ? ""
       : wakingRow
-        ? t("next_run_wakes", { when: formatWakesAt(nextAtMs, now, lang) })
-        : nextRunTimeText(formatNextRun(nextAtMs, now, lang), t);
-  const prTag = showNextRun ? resolvePrTag(scmSummary) : null;
+        ? t("next_run_wakes", { when: formatWakesAt(nextAtMs, now, lang, { compact: true }) })
+        : nextRunTimeText(formatNextRun(nextAtMs, now, lang, { compact: true }), t);
+  // The spoken form carries the full time the compact one drops.
+  const nextRunAria =
+    nextAtMs === null
+      ? ""
+      : wakingRow
+        ? t("next_run_wakes_aria", { when: formatWakesAt(nextAtMs, now, lang) })
+        : t("next_run_aria", { when: nextRunTimeText(formatNextRun(nextAtMs, now, lang), t) });
+  const prTag = showNextRun && showPrTag ? resolvePrTag(scmSummary) : null;
   const nextRunCard = showNextRun
     ? buildNextRunCard({
         t,
@@ -401,7 +408,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
           <span className={styles.turnCountNumber}>{turnCount}</span>
         </span>
       )}
-      {showNextRun && <NextRunLabel text={nextRunText} dim={!!wakingRow} />}
+      {showNextRun && <NextRunLabel text={nextRunText} ariaLabel={nextRunAria} dim={Boolean(wakingRow)} />}
       {showPrTag && !showNextRun && ws.status !== "Archived" && (
         <PrTag summary={scmSummary} number={prNumber} />
       )}

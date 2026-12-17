@@ -191,5 +191,7 @@
   "next_run_more_tasks_one": "mais {{count}} tarefa aqui",
   "next_run_more_tasks_other": "mais {{count}} tarefas aqui",
   "context_sleep_wakes_at": "Desperta {{when}} para {{task}}",
-  "context_next_run": "Próxima execução · {{when}}"
+  "context_next_run": "Próxima execução · {{when}}",
+  "next_run_aria": "Próxima execução {{when}}",
+  "next_run_wakes_aria": "Desperta {{when}}"
 }

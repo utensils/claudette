@@ -203,5 +203,7 @@
   "next_run_more_tasks_one": "{{count}} more task here",
   "next_run_more_tasks_other": "{{count}} more tasks here",
   "context_sleep_wakes_at": "Wakes at {{when}} for {{task}}",
-  "context_next_run": "Next run · {{when}}"
+  "context_next_run": "Next run · {{when}}",
+  "next_run_aria": "Next run {{when}}",
+  "next_run_wakes_aria": "Wakes {{when}}"
 }

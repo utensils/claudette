@@ -191,5 +191,7 @@
   "next_run_more_tasks_one": "此处还有 {{count}} 个任务",
   "next_run_more_tasks_other": "此处还有 {{count}} 个任务",
   "context_sleep_wakes_at": "{{when}} 唤醒，执行 {{task}}",
-  "context_next_run": "下次运行 · {{when}}"
+  "context_next_run": "下次运行 · {{when}}",
+  "next_run_aria": "下次运行 {{when}}",
+  "next_run_wakes_aria": "{{when}} 唤醒"
 }

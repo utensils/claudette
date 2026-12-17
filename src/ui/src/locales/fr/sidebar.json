@@ -203,5 +203,7 @@
   "next_run_more_tasks_one": "{{count}} autre tâche ici",
   "next_run_more_tasks_other": "{{count}} autres tâches ici",
   "context_sleep_wakes_at": "Réveil {{when}} pour {{task}}",
-  "context_next_run": "Prochaine exécution · {{when}}"
+  "context_next_run": "Prochaine exécution · {{when}}",
+  "next_run_aria": "Prochaine exécution {{when}}",
+  "next_run_wakes_aria": "Réveil {{when}}"
 }

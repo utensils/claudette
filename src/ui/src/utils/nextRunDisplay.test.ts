@@ -45,11 +45,18 @@ describe("formatNextRun", () => {
     expect(r.kind === "absolute" && r.text).toMatch(/10:00/);
   });
 
-  it("is a date beyond a week", () => {
+  it("is a date beyond a week (with the time in the full form)", () => {
     const r = formatNextRun(at(30, 10), NOW, "en");
     expect(r.kind).toBe("absolute");
     expect(r.kind === "absolute" && r.text).toMatch(/Dec/);
-    expect(r.kind === "absolute" && r.text).not.toMatch(/10:00/);
+    expect(r.kind === "absolute" && r.text).toMatch(/10:00/);
+  });
+
+  it("is a bare date beyond a week in the row's compact form", () => {
+    expect(formatNextRun(at(30, 10), NOW, "en", { compact: true })).toEqual({
+      kind: "absolute",
+      text: "Dec 30",
+    });
   });
 
   it("is due when the time has passed", () => {
@@ -81,6 +88,52 @@ describe("formatWakesAt", () => {
     const far = formatWakesAt(at(30, 6), NOW, "en");
     expect(far).toMatch(/Dec/);
     expect(far).toMatch(/6:00/);
+  });
+});
+
+describe("compact row forms fit the 260px sidebar's right edge", () => {
+  // Measured in the running app at a 260px sidebar (row 244px wide, 11px
+  // sans, tabular figures): the slot holds about 104px. Widest labels were
+  // 97px (en) and 100px (de) for "wakes <weekday> <time>", and 76px with the
+  // clock glyph. Character counts stand in for the pixels.
+  const MAX_CHARS_NO_ICON = 18;
+  const MAX_CHARS_WITH_ICON = 12;
+  const wakes: Record<string, (when: string) => string> = {
+    en: (when) => `wakes ${when}`,
+    de: (when) => `wacht ${when} auf`,
+  };
+  const widest = [at(17, 12, 56), at(20, 12, 56), at(30, 12, 56), at(16, 23, 59), at(16, 12, 59)];
+
+  it.each(["en", "de"])("keeps every %s wakes form within the no-glyph budget", (lang) => {
+    for (const ms of widest) {
+      for (const now of [NOW, at(16, 0, 1)]) {
+        const text = wakes[lang](formatWakesAt(ms, now, lang, { compact: true }));
+        expect(text.length, text).toBeLessThanOrEqual(MAX_CHARS_NO_ICON);
+      }
+    }
+  });
+
+  it.each(["en", "de"])("keeps every %s next-run form within the glyph budget", (lang) => {
+    for (const ms of [...widest, NOW + 23 * 3_600_000 + 59 * 60_000]) {
+      const r = formatNextRun(ms, NOW, lang, { compact: true });
+      const text = r.kind === "relative" ? `in ${r.countdown}` : r.kind === "absolute" ? r.text : "";
+      expect(text.length, text).toBeLessThanOrEqual(MAX_CHARS_WITH_ICON);
+    }
+  });
+
+  it("writes 12-hour times with the period as a letter and no space", () => {
+    expect(formatWakesAt(at(16, 14, 5), NOW, "en", { compact: true })).toBe("2:05p");
+    expect(formatWakesAt(at(17, 9, 0), NOW, "en", { compact: true })).toBe("Thu 9:00a");
+  });
+
+  it("leaves 24-hour locales unchanged and drops the weekday's period", () => {
+    expect(formatWakesAt(at(16, 14, 5), NOW, "de", { compact: true })).toBe("14:05");
+    expect(formatWakesAt(at(17, 9, 0), NOW, "de", { compact: true })).toBe("Do 9:00");
+  });
+
+  it("shows only the date beyond a week", () => {
+    expect(formatWakesAt(at(30, 6), NOW, "en", { compact: true })).toBe("Dec 30");
+    expect(formatWakesAt(at(30, 6), NOW, "de", { compact: true })).toBe("30. Dez.");
   });
 });
 

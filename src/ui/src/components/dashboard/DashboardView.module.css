@@ -401,7 +401,7 @@
   flex-shrink: 0;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
+  color: var(--status-waiting);
 }
 
 .cardNextTask {
