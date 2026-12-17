@@ -697,7 +697,7 @@ async fn run_claude_naming_prompt(
         env.apply(&mut cmd);
     }
     target.runtime.apply_to_command(&mut cmd);
-    if target.runtime.routes_to_alternative_endpoint()
+    if !target.runtime.env.is_empty()
         && let Some(model) = non_empty(target.model.as_deref())
     {
         // Register the naming model with Claude CLI when routing through an

@@ -40,20 +40,24 @@ Claude Code keeps its login with its config directory (`CLAUDE_CONFIG_DIR`). Cla
 
 So that conversations, settings and plugins stay the same whichever account runs, each account directory links these back to your normal Claude config directory (`~/.claude`, or `$CLAUDE_CONFIG_DIR` if you set one):
 
-- folders: `projects`, `plugins`, `agents`, `commands`, `skills`, `output-styles`, `todos`, `plans`
-- files, when they exist: `settings.json`, `settings.local.json`, `CLAUDE.md`, `keybindings.json`
+- folders: `projects`, `file-history`, `plugins`, `agents`, `commands`, `skills`, `output-styles`, `themes`, `todos`, `plans`, `teams`, `tasks`
+- files, when they exist: `settings.json`, `settings.local.json`, `CLAUDE.md`, `keybindings.json`, `history.jsonl`
 
-Transcripts are shared, so resuming, forking and rewinding a chat work after switching accounts. On Windows, folders are linked with a junction when a symbolic link isn't allowed, and a file that can't be linked is left unshared.
+A folder missing from your config directory is created there first, so the link always resolves. Anything already present in an account directory is left alone.
+
+Transcripts and Claude Code's checkpoints are shared, so a chat resumes under the new account after a switch. On Windows, folders are linked with a junction when a symbolic link isn't allowed; files need a symbolic link, which Windows allows only with Developer Mode on or as administrator, so otherwise each account keeps its own `settings.json` and `CLAUDE.md`.
 
 What stays per account:
 
 - **The login** (`.credentials.json` or the keychain entry).
 - **`.claude.json`**, which holds the account's identity and the MCP servers added with `claude mcp add --scope user`. Add a user-scoped MCP server again for an account if you want it there, or configure it per repository instead.
 
-While an account is in use, an `ANTHROPIC_API_KEY` inherited from your shell is not passed to Claude, so the account's own login is what gets used.
+While an account is in use, `ANTHROPIC_API_KEY` is not passed to Claude, whether it comes from your shell or an environment provider such as direnv, so the account's own login is what gets used.
 
 ## Limits and notes
 
 - Accounts apply to the Claude Code harness only. Codex, Antigravity and custom endpoints have their own sign-in.
-- The **Usage** panel shows the system login's subscription usage.
+- The **Usage** panel and the composer's usage meter show the system login's subscription usage, whichever account the workspace runs as.
+- The model picker's subscription-only models follow the system login's sign-in method.
+- Accounts are managed in the desktop app only; the `claudette` CLI and paired remote clients have no account commands. Chats started from them still run as the workspace's account.
 - Workspace and session names are generated with the workspace's account, like its chats.

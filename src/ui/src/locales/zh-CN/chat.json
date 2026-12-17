@@ -289,5 +289,6 @@
   "claude_account_menu_title": "Claude 账号",
   "claude_account_repo_default": "仓库默认",
   "claude_account_switch_hint": "从下一条消息开始生效。聊天将以新账号继续。",
-  "claude_account_switch_failed": "无法切换 Claude 账号。"
+  "claude_account_switch_failed": "无法切换 Claude 账号。",
+  "claude_account_lookup_failed": "无法确定此工作区使用的 Claude 账号,因此未开始登录。请重试。"
 }

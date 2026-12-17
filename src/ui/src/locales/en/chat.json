@@ -753,5 +753,6 @@
   "claude_account_menu_title": "Claude account",
   "claude_account_repo_default": "Repository default",
   "claude_account_switch_hint": "Takes effect on the next message. The chat resumes under the new account.",
-  "claude_account_switch_failed": "Couldn't switch the Claude account."
+  "claude_account_switch_failed": "Couldn't switch the Claude account.",
+  "claude_account_lookup_failed": "Couldn't tell which Claude account this workspace uses, so sign-in didn't start. Try again."
 }

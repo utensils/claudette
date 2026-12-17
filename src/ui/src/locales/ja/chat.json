@@ -289,5 +289,6 @@
   "claude_account_menu_title": "Claude アカウント",
   "claude_account_repo_default": "リポジトリの既定",
   "claude_account_switch_hint": "次のメッセージから適用されます。チャットは新しいアカウントで再開されます。",
-  "claude_account_switch_failed": "Claude アカウントを切り替えられませんでした。"
+  "claude_account_switch_failed": "Claude アカウントを切り替えられませんでした。",
+  "claude_account_lookup_failed": "このワークスペースが使う Claude アカウントを特定できなかったため、サインインを開始しませんでした。もう一度お試しください。"
 }

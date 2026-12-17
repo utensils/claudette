@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useAppStore } from "../../stores/useAppStore";
+import i18n from "../../i18n";
 import { ClaudeCodeAuthPanelView } from "./ClaudeCodeAuthPanel";
 import {
   type AuthErrorProvider,
@@ -9,7 +10,7 @@ import {
   useClaudeAuthRecovery,
   useCodexAuthLogin,
 } from "./claudeAuth";
-import { useWorkspaceClaudeAccount } from "./claudeAccountChoice";
+import { claudeSignInTarget, useWorkspaceClaudeAccount } from "./claudeAccountChoice";
 
 export function ChatAuthFailureCallout({
   error,
@@ -43,8 +44,11 @@ export function ChatAuthFailureCallout({
   const repoId = useAppStore(
     (s) => s.workspaces.find((w) => w.id === s.selectedWorkspaceId)?.repository_id ?? null,
   );
-  const claudeAccountId =
-    useWorkspaceClaudeAccount(workspaceId, repoId).workspace?.effectiveAccountId ?? null;
+  const signInTarget = claudeSignInTarget(useWorkspaceClaudeAccount(workspaceId, repoId));
+  const claudeAccountId = signInTarget.kind === "ready" ? signInTarget.accountId : null;
+  // Only the Claude flow depends on the account; Codex and Antigravity can
+  // start straight away.
+  const signInBlocked = provider === "claude" && signInTarget.kind !== "ready";
   // Both hooks must be called unconditionally — React rules-of-hooks.
   // The unused controller stays inert (idle authState, never invoked).
   const claudeController = useClaudeAuthLogin({
@@ -73,12 +77,28 @@ export function ChatAuthFailureCallout({
   } = controller;
   const startedKeyRef = useRef<number | null>(null);
 
+  const signInTargetError = signInTarget.kind === "error" ? signInTarget.error : null;
   const startAuthLogin = useCallback(async () => {
+    if (signInTargetError !== null && provider === "claude") {
+      // Never fall back to the system login: the user would sign in as one
+      // account and overwrite another's login.
+      useAppStore.getState().addToast(i18n.t("chat:claude_account_lookup_failed"));
+      return;
+    }
+    if (signInBlocked) return;
     if (messageId && error) {
       setClaudeAuthFailure({ messageId, error });
     }
     await startControllerAuthLogin();
-  }, [error, messageId, setClaudeAuthFailure, startControllerAuthLogin]);
+  }, [
+    error,
+    messageId,
+    provider,
+    setClaudeAuthFailure,
+    signInBlocked,
+    signInTargetError,
+    startControllerAuthLogin,
+  ]);
 
   const cancelChatAuthLogin = useCallback(async () => {
     try {
@@ -92,14 +112,17 @@ export function ChatAuthFailureCallout({
     if (
       autoStartKey === null ||
       autoStartedKey === autoStartKey ||
-      startedKeyRef.current === autoStartKey
+      startedKeyRef.current === autoStartKey ||
+      // Wait until the workspace's Claude account is known (or known to be
+      // unknowable, which startAuthLogin reports).
+      (signInBlocked && signInTargetError === null)
     ) {
       return;
     }
     startedKeyRef.current = autoStartKey;
     onAutoStarted?.(autoStartKey);
     void startAuthLogin();
-  }, [autoStartedKey, autoStartKey, onAutoStarted, startAuthLogin]);
+  }, [autoStartedKey, autoStartKey, onAutoStarted, signInBlocked, signInTargetError, startAuthLogin]);
 
   useEffect(() => {
     if (authState.status === "success") {

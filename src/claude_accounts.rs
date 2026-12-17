@@ -27,14 +27,22 @@ pub const CLAUDE_CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 /// Directories every account shares with the system config dir. They are
 /// created in the system dir when missing so the link always resolves.
 pub const SHARED_DIRS: &[&str] = &[
+    // Transcripts: resume, fork, rewind and naming read them.
     "projects",
+    // Claude Code's own checkpoints for `/rewind`.
+    "file-history",
     "plugins",
     "agents",
     "commands",
     "skills",
     "output-styles",
+    "themes",
     "todos",
     "plans",
+    // Agent teams: Claudette's teammate bridge reads `teams/<team>/inboxes`
+    // from the system config dir.
+    "teams",
+    "tasks",
 ];
 
 /// Files every account shares, linked only when they exist in the system
@@ -44,6 +52,8 @@ pub const SHARED_FILES: &[&str] = &[
     "settings.local.json",
     "CLAUDE.md",
     "keybindings.json",
+    // Prompt history.
+    "history.jsonl",
 ];
 
 /// Root of every account's config dir.
@@ -197,36 +207,38 @@ pub fn resolve_workspace_account(
     }
 }
 
-/// Point a resolved backend runtime at `account`.
+/// Point a resolved backend runtime at an account's config dir.
 ///
-/// Only the first-party Claude Code path is affected: a runtime that already
-/// carries env (Ollama, a custom Anthropic endpoint, a gateway) authenticates
-/// through that env, and other harnesses don't run `claude`. Setting the env
-/// also changes the runtime hash, so a running session restarts (and
-/// resumes) under the new account when the workspace switches.
+/// Only the first-party Claude Code path is affected: a runtime that carries
+/// env (Ollama, a custom Anthropic endpoint, a gateway) authenticates through
+/// that env, and other harnesses don't run `claude`. Changing the hash makes
+/// a running session restart (and resume) under the new account when the
+/// workspace switches.
 pub fn apply_account_to_runtime(runtime: &mut AgentBackendRuntime, account_dir: &Path) {
     if runtime.harness != AgentBackendRuntimeHarness::ClaudeCode || !runtime.env.is_empty() {
         return;
     }
-    runtime.env.push((
-        CLAUDE_CONFIG_DIR_ENV.to_string(),
-        account_dir.to_string_lossy().into_owned(),
-    ));
+    runtime.claude_config_dir = Some(account_dir.to_path_buf());
     runtime.hash = format!("claude-account:{}", account_dir.display());
 }
 
+/// Point a `claude` command at an account's config dir. An
+/// `ANTHROPIC_API_KEY` in the inherited or env-provider environment would
+/// otherwise win over the account's login, so it is removed.
+pub fn apply_config_dir_to_command(cmd: &mut tokio::process::Command, dir: &Path) {
+    cmd.env(CLAUDE_CONFIG_DIR_ENV, dir);
+    cmd.env_remove("ANTHROPIC_API_KEY");
+}
+
 /// Prepare `id`'s config dir and point a `claude` command at it, for the
-/// account-scoped `claude auth` commands. Mirrors what
-/// [`AgentBackendRuntime::apply_to_command`] does for an agent: an inherited
-/// `ANTHROPIC_API_KEY` would otherwise win over the account's login.
+/// account-scoped `claude auth` commands.
 pub fn apply_account_to_command(
     cmd: &mut tokio::process::Command,
     id: &str,
 ) -> Result<PathBuf, String> {
     let dir = account_config_dir(id)?;
     ensure_account_dir(&dir, &crate::plugin::claude_config_dir())?;
-    cmd.env(CLAUDE_CONFIG_DIR_ENV, &dir);
-    cmd.env_remove("ANTHROPIC_API_KEY");
+    apply_config_dir_to_command(cmd, &dir);
     Ok(dir)
 }
 
@@ -316,7 +328,7 @@ pub async fn delete_account(db_path: &Path, id: &str) -> Result<(), String> {
             .kill_on_drop(true)
             .env("PATH", crate::env::enriched_path());
         crate::process::sanitize_claude_subprocess_env(&mut cmd);
-        cmd.env(CLAUDE_CONFIG_DIR_ENV, &dir);
+        apply_config_dir_to_command(&mut cmd, &dir);
         match tokio::time::timeout(LOGOUT_TIMEOUT, cmd.status()).await {
             Ok(Ok(_)) => {}
             Ok(Err(e)) => {
@@ -335,6 +347,33 @@ mod tests {
     use super::*;
     use crate::db::test_support::*;
     use crate::model::RepositoryClaudeAccounts;
+
+    #[tokio::test]
+    async fn account_runtime_sets_config_dir_without_stripping_backend_env() {
+        let mut runtime = AgentBackendRuntime::default();
+        apply_account_to_runtime(&mut runtime, Path::new("/accounts/a"));
+        let mut cmd = crate::process::command("true");
+        cmd.env("ANTHROPIC_BASE_URL", "http://proxy")
+            .env("ANTHROPIC_API_KEY", "sk-ant-api-x");
+        runtime.apply_to_command(&mut cmd);
+        let envs: Vec<_> = cmd.as_std().get_envs().collect();
+        let get = |k: &str| envs.iter().find(|(key, _)| *key == k).map(|(_, v)| *v);
+        assert_eq!(
+            get(CLAUDE_CONFIG_DIR_ENV),
+            Some(Some(std::ffi::OsStr::new("/accounts/a")))
+        );
+        assert_eq!(get("ANTHROPIC_API_KEY"), Some(None), "API key removed");
+        assert_eq!(
+            get("ANTHROPIC_BASE_URL"),
+            Some(Some(std::ffi::OsStr::new("http://proxy"))),
+            "other env is left alone"
+        );
+
+        // The system login leaves the command untouched.
+        let mut cmd = crate::process::command("true");
+        AgentBackendRuntime::default().apply_to_command(&mut cmd);
+        assert_eq!(cmd.as_std().get_envs().count(), 0);
+    }
 
     #[test]
     fn rejects_path_like_ids() {
@@ -407,10 +446,8 @@ mod tests {
 
         let mut anthropic = AgentBackendRuntime::default();
         apply_account_to_runtime(&mut anthropic, dir);
-        assert_eq!(
-            anthropic.env,
-            vec![(CLAUDE_CONFIG_DIR_ENV.to_string(), "/accounts/a".to_string())]
-        );
+        assert_eq!(anthropic.claude_config_dir.as_deref(), Some(dir));
+        assert!(anthropic.env.is_empty(), "backend env stays untouched");
         assert!(!anthropic.hash.is_empty(), "hash change forces a respawn");
 
         let mut custom = AgentBackendRuntime {

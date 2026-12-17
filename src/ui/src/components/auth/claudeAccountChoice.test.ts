@@ -3,6 +3,7 @@ import type { ClaudeAccount } from "../../services/tauri/claudeAccounts";
 import {
   buildClaudeAccountMenuOptions,
   claudeAccountLabel,
+  claudeSignInTarget,
 } from "./claudeAccountChoice";
 
 const account = (id: string, label: string, sort_order = 0): ClaudeAccount => ({
@@ -58,5 +59,34 @@ describe("claudeAccountLabel", () => {
     expect(claudeAccountLabel(accounts, null, "System login")).toBe("System login");
     expect(claudeAccountLabel(accounts, "a2", "System login")).toBe("Personal");
     expect(claudeAccountLabel(accounts, "gone", "System login")).toBe("gone");
+  });
+});
+
+describe("claudeSignInTarget", () => {
+  it("waits while the account is loading instead of using the system login", () => {
+    expect(claudeSignInTarget({ status: "loading", repo: null, workspace: null })).toEqual({
+      kind: "wait",
+    });
+  });
+
+  it("fails when the account can't be determined", () => {
+    expect(
+      claudeSignInTarget({ status: "error", repo: null, workspace: null, error: "boom" }),
+    ).toEqual({ kind: "error", error: "boom" });
+  });
+
+  it("targets the workspace's effective account, or the system login", () => {
+    const repo = { account_ids: ["a1"], default_account_id: "a1" };
+    expect(
+      claudeSignInTarget({
+        status: "ready",
+        repo,
+        workspace: { choice: { kind: "inherit" }, effectiveAccountId: "a1" },
+      }),
+    ).toEqual({ kind: "ready", accountId: "a1" });
+    expect(claudeSignInTarget({ status: "ready", repo: null, workspace: null })).toEqual({
+      kind: "ready",
+      accountId: null,
+    });
   });
 });

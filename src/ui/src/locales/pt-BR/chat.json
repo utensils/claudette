@@ -295,5 +295,6 @@
   "claude_account_menu_title": "Conta Claude",
   "claude_account_repo_default": "Padrão do repositório",
   "claude_account_switch_hint": "Vale a partir da próxima mensagem. O chat continua com a nova conta.",
-  "claude_account_switch_failed": "Não foi possível trocar a conta Claude."
+  "claude_account_switch_failed": "Não foi possível trocar a conta Claude.",
+  "claude_account_lookup_failed": "Não foi possível saber qual conta Claude este workspace usa, então o login não foi iniciado. Tente novamente."
 }

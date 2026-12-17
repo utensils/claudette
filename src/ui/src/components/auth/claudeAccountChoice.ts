@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   getRepositoryClaudeAccounts,
   getWorkspaceClaudeAccount,
@@ -80,42 +80,72 @@ export function buildClaudeAccountMenuOptions(
   }));
 }
 
-export interface WorkspaceClaudeAccountState {
-  repo: RepositoryClaudeAccounts | null;
-  workspace: WorkspaceClaudeAccount | null;
-  refresh: () => Promise<void>;
+export type WorkspaceClaudeAccountState =
+  | { status: "loading"; repo: null; workspace: null }
+  | { status: "error"; repo: null; workspace: null; error: string }
+  | {
+      status: "ready";
+      repo: RepositoryClaudeAccounts | null;
+      workspace: WorkspaceClaudeAccount | null;
+    };
+
+/** Who a Claude sign-in started from a workspace must target. */
+export type ClaudeSignInTarget =
+  | { kind: "wait" }
+  | { kind: "error"; error: string }
+  | { kind: "ready"; accountId: string | null };
+
+/**
+ * Never guess: until the workspace's account is known, a sign-in must wait,
+ * and if it can't be known it must fail. Falling back to the system login
+ * would let the user complete a browser flow as one account and overwrite
+ * another's login.
+ */
+export function claudeSignInTarget(state: WorkspaceClaudeAccountState): ClaudeSignInTarget {
+  if (state.status === "loading") return { kind: "wait" };
+  if (state.status === "error") return { kind: "error", error: state.error };
+  return { kind: "ready", accountId: state.workspace?.effectiveAccountId ?? null };
 }
 
-/** A workspace's account assignment, refetched whenever accounts change. */
+const LOADING: WorkspaceClaudeAccountState = { status: "loading", repo: null, workspace: null };
+
+/** A workspace's account assignment, refetched whenever accounts change.
+ *  Goes back to `loading` when the workspace changes, so a previous
+ *  workspace's account is never reported for the new one. */
 export function useWorkspaceClaudeAccount(
   workspaceId: string | null,
   repoId: string | null,
 ): WorkspaceClaudeAccountState {
   const revision = useAppStore((s) => s.claudeAccountsRevision);
-  const [repo, setRepo] = useState<RepositoryClaudeAccounts | null>(null);
-  const [workspace, setWorkspace] = useState<WorkspaceClaudeAccount | null>(null);
-
-  const load = useCallback(async () => {
-    if (!workspaceId || !repoId) {
-      setRepo(null);
-      setWorkspace(null);
-      return;
-    }
-    try {
-      const [r, w] = await Promise.all([
-        getRepositoryClaudeAccounts(repoId),
-        getWorkspaceClaudeAccount(workspaceId),
-      ]);
-      setRepo(r);
-      setWorkspace(w);
-    } catch (err) {
-      console.error("Failed to load the workspace's Claude account:", err);
-    }
-  }, [workspaceId, repoId]);
+  const key = `${workspaceId ?? ""}|${repoId ?? ""}`;
+  const [loaded, setLoaded] = useState<{ key: string; state: WorkspaceClaudeAccountState }>({
+    key: "",
+    state: LOADING,
+  });
 
   useEffect(() => {
-    void load();
-  }, [load, revision]);
+    let cancelled = false;
+    if (!workspaceId || !repoId) {
+      setLoaded({ key, state: { status: "ready", repo: null, workspace: null } });
+      return;
+    }
+    Promise.all([getRepositoryClaudeAccounts(repoId), getWorkspaceClaudeAccount(workspaceId)])
+      .then(([repo, workspace]) => {
+        if (!cancelled) setLoaded({ key, state: { status: "ready", repo, workspace } });
+      })
+      .catch((err) => {
+        console.error("Failed to load the workspace's Claude account:", err);
+        if (!cancelled) {
+          setLoaded({
+            key,
+            state: { status: "error", repo: null, workspace: null, error: String(err) },
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [key, workspaceId, repoId, revision]);
 
-  return { repo, workspace, refresh: load };
+  return loaded.key === key ? loaded.state : LOADING;
 }

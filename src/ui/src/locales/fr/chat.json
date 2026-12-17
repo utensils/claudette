@@ -733,5 +733,6 @@
   "claude_account_menu_title": "Compte Claude",
   "claude_account_repo_default": "Valeur par défaut du dépôt",
   "claude_account_switch_hint": "Prend effet au prochain message. Le chat reprend avec le nouveau compte.",
-  "claude_account_switch_failed": "Impossible de changer de compte Claude."
+  "claude_account_switch_failed": "Impossible de changer de compte Claude.",
+  "claude_account_lookup_failed": "Impossible de savoir quel compte Claude utilise cet espace de travail ; la connexion n'a pas démarré. Réessayez."
 }

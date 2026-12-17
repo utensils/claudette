@@ -367,5 +367,6 @@
   "claude_account_menu_title": "Claude-Konto",
   "claude_account_repo_default": "Repository-Standard",
   "claude_account_switch_hint": "Gilt ab der nächsten Nachricht. Der Chat wird mit dem neuen Konto fortgesetzt.",
-  "claude_account_switch_failed": "Das Claude-Konto konnte nicht gewechselt werden."
+  "claude_account_switch_failed": "Das Claude-Konto konnte nicht gewechselt werden.",
+  "claude_account_lookup_failed": "Es ließ sich nicht ermitteln, welches Claude-Konto dieser Workspace nutzt, daher wurde die Anmeldung nicht gestartet. Versuche es erneut."
 }
