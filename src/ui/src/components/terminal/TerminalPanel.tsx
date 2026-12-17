@@ -85,7 +85,7 @@ import {
 } from "../chat/AttachmentContextMenu";
 import { adjustTerminalFontSize } from "../../utils/fontSettings";
 import { reclaimScrollLines } from "./terminalReclaim";
-import { holdsTerminalsClosedForRunWake } from "./terminalRunWake";
+import { holdsTerminalsClosedForRunWake, noteRunWakeOpen } from "./terminalRunWake";
 import "@xterm/xterm/css/xterm.css";
 import styles from "./TerminalPanel.module.css";
 
@@ -424,6 +424,8 @@ export const TerminalPanel = memo(function TerminalPanel() {
   const markTabShown = useCallback((tabId: number) => {
     setShownTabIds((prev) => (prev.has(tabId) ? prev : new Set(prev).add(tabId)));
   }, []);
+  // Run-wake markers the user has opened (see terminalRunWake.ts).
+  const runWakeOpensRef = useRef(new Map<string, string>());
   const dispatchingTerminalCommandRef = useRef(false);
   const [terminalCommandDrainTick, setTerminalCommandDrainTick] = useState(0);
   const selectedWorkspaceIdRef = useRef(selectedWorkspaceId);
@@ -1050,14 +1052,15 @@ export const TerminalPanel = memo(function TerminalPanel() {
       // Remote rows are skipped by the paired server, never here.
       if (!worktreePath || (workspace?.sleeping && !workspace.remote_connection_id)) continue;
       // A run wake the user hasn't opened keeps terminals closed like sleep.
-      let hasLive = false;
-      for (const inst of instancesRef.current.values()) {
-        if (inst.workspaceId === wsId) {
-          hasLive = true;
-          break;
-        }
+      noteRunWakeOpen(
+        runWakeOpensRef.current,
+        workspace,
+        selectedWorkspaceId,
+        pendingTerminalCommands.some((c) => c.workspaceId === wsId),
+      );
+      if (holdsTerminalsClosedForRunWake(workspace, selectedWorkspaceId, runWakeOpensRef.current)) {
+        continue;
       }
-      if (holdsTerminalsClosedForRunWake(workspace, selectedWorkspaceId, hasLive)) continue;
       for (const tab of wsTabs) {
         // The tab on screen counts as shown in this same pass, so it gets
         // its instance (and focus) without waiting for `markTabShown`.
@@ -1202,6 +1205,7 @@ export const TerminalPanel = memo(function TerminalPanel() {
     activeTerminalTabId,
     terminalPanelVisible,
     selectedWorkspaceId,
+    pendingTerminalCommands,
     shownTabIds,
     createInstance,
     destroyInstance,

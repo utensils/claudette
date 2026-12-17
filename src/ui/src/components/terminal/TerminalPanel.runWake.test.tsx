@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const closePty = vi.fn((..._args: unknown[]) => Promise.resolve());
 const spawnPty = vi.fn((..._args: unknown[]) => Promise.resolve(7));
 
 vi.mock("../../services/tauri", async (importOriginal) => ({
@@ -23,7 +24,7 @@ vi.mock("../../services/tauri", async (importOriginal) => ({
   ),
   writePty: vi.fn(),
   resizePty: vi.fn(() => Promise.resolve()),
-  closePty: vi.fn(() => Promise.resolve()),
+  closePty: (...args: unknown[]) => closePty(...args),
 }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(() => Promise.resolve(() => {})),
@@ -35,6 +36,7 @@ vi.mock("./terminalTabActions", async (importOriginal) => ({
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     unicode = { activeVersion: "" };
+    options: Record<string, unknown> = {};
     cols = 80;
     rows = 24;
     buffer = { active: { baseY: 0, cursorY: 0 } };
@@ -141,6 +143,7 @@ async function settle() {
 
 beforeEach(() => {
   spawnPty.mockClear();
+  closePty.mockClear();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -192,6 +195,47 @@ describe("TerminalPanel run wake", () => {
     // The user opens it: terminals come back.
     await act(async () => {
       useAppStore.setState({ selectedWorkspaceId: WS_B });
+    });
+    await settle();
+    expect(spawnPty.mock.calls.filter((c) => c[2] === WS_B)).toHaveLength(1);
+  });
+
+  const WOKEN = "2026-12-17T10:00:00Z";
+
+  function wakeForRun(id: string) {
+    useAppStore.setState((s) => ({
+      workspaces: s.workspaces.map((w) => (w.id === id ? { ...w, woken_for_run_at: WOKEN } : w)),
+    }));
+  }
+
+  it("keeps the shells of an opened run-woken workspace when the user switches away", async () => {
+    await act(async () => wakeForRun(WS_B));
+    act(() => root.render(<TerminalPanel />));
+    await settle();
+    expect(spawnPty.mock.calls.filter((c) => c[2] === WS_B)).toHaveLength(1);
+
+    await act(async () => {
+      useAppStore.setState({ selectedWorkspaceId: WS_A });
+    });
+    await settle();
+    expect(closePty).not.toHaveBeenCalled();
+    expect(useAppStore.getState().terminalTabs[WS_B]?.map((t) => t.id)).toEqual([2]);
+  });
+
+  it("still runs a composer command queued for a run-woken workspace the user left", async () => {
+    // B is run-woken and selected with no terminal view yet; the composer
+    // queues a shell command, then the user switches away mid-dispatch.
+    await act(async () => {
+      wakeForRun(WS_B);
+      useAppStore.setState({ terminalViewByWorkspace: {}, activeTerminalTabId: {} });
+    });
+    act(() => root.render(<TerminalPanel />));
+    await settle();
+    expect(spawnPty).not.toHaveBeenCalled();
+
+    await act(async () => {
+      useAppStore.getState().enqueueTerminalCommand(WS_B, "npm run dev");
+      useAppStore.setState({ selectedWorkspaceId: WS_A });
     });
     await settle();
     expect(spawnPty.mock.calls.filter((c) => c[2] === WS_B)).toHaveLength(1);
