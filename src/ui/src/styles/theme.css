@@ -166,6 +166,7 @@
 
   /* ---- Attention badges ---- */
   --badge-done:          #6ccc80;
+  --status-waiting:      #5cc8b8;
   --badge-plan:          #8cb8e0;
   --badge-ask:           #f5a0b8;
 
@@ -516,6 +517,12 @@
   --data-track:      color-mix(in srgb, var(--surface-raised) 92%, var(--text-primary));
 }
 
+/* Waiting (teal) for user themes: halfway between their done green and plan
+   blue. Built-in themes set literals. */
+:root[data-user-theme] {
+  --status-waiting: color-mix(in srgb, var(--badge-done) 50%, var(--badge-plan));
+}
+
 /* Document status marks for user themes, derived from their palette. The
    built-in themes set literals (four lightness steps, checked by
    components/documents/status/statusDots.test.ts). */
@@ -577,6 +584,7 @@
   --status-running: #b4502d;
   --status-stopped: #c42020;
   --badge-done: #1a7f37;
+  --status-waiting:      #1a8a7d;
   --badge-plan: #6848a8;
   --badge-ask:  #a04828;
 
@@ -652,6 +660,7 @@
   --status-running: #99ad6a;
   --status-stopped: #cf6a4c;
   --badge-done: #99ad6a;
+  --status-waiting:      #6cb8a8;
   --badge-plan: #8fbfdc;
   --badge-ask:  #fad07a;
   --accent-warning: #fad07a;  /* warning has no upstream source; track --badge-ask hue */
@@ -692,6 +701,7 @@
   --status-running: #00ffdd;
   --status-stopped: #ff4444;
   --badge-done: #00ffdd;
+  --status-waiting:      #3fd0c0;
   --badge-plan: #66bbff;
   --badge-ask:  #ffbb44;
 
@@ -754,6 +764,7 @@
   --status-running: #9ccfd8;
   --status-stopped: #eb6f92;
   --badge-done: #31748f;
+  --status-waiting:      #5fb3a8;
   --badge-plan: #9ccfd8;
   --badge-ask:  #f6c177;
   --accent-warning: #f6c177;  /* warning has no upstream source */
@@ -843,6 +854,7 @@
   --status-running: #9ccfd8;
   --status-stopped: #eb6f92;
   --badge-done: #3e8fb0;
+  --status-waiting:      #5fb3a8;
   --badge-plan: #9ccfd8;
   --badge-ask:  #f6c177;
   --accent-warning: #f6c177;  /* warning has no upstream source */
@@ -940,6 +952,7 @@
   --status-running: #56949f;
   --status-stopped: #b4637a;
   --badge-done: #286983;
+  --status-waiting:      #3a8f86;
   --badge-plan: #56949f;
   --badge-ask:  #ea9d34;
   --accent-warning: #ea9d34;  /* warning has no upstream source */
@@ -1029,6 +1042,7 @@
   --status-running: #859900;
   --status-stopped: #dc322f;
   --badge-done: #859900;
+  --status-waiting:      #2aa198;
   --badge-plan: #2aa198;
   --badge-ask:  #b58900;
   --accent-warning: #b58900;  /* warning has no upstream source */
@@ -1137,6 +1151,7 @@
   --status-running: #859900;
   --status-stopped: #dc322f;
   --badge-done: #859900;
+  --status-waiting:      #2aa198;
   --badge-plan: #2aa198;
   --badge-ask:  #b58900;
   --accent-warning: #b58900;  /* warning has no upstream source */
@@ -1229,6 +1244,7 @@
   --status-running: #f9cc6c;
   --status-stopped: #fd6883;
   --badge-done: #85dacc;
+  --status-waiting:      #5cc8b8;
   --badge-plan: #a8a9eb;
   --badge-ask:  #f38d70;
   --accent-warning:   #f9cc6c;  /* warning has no upstream source */
@@ -1284,6 +1300,7 @@
   --status-running: #829868;
   --status-stopped: #b56a53;
   --badge-done: #829868;
+  --status-waiting:      #6cb8a8;
   --badge-plan: #7aa8c0;
   --badge-ask:  #d4b880;
   --accent-warning: #d4b880;  /* warning has no upstream source */
@@ -1338,6 +1355,7 @@
   --status-running: #4a9eff;
   --status-stopped: #f05050;
   --badge-done: #4a9eff;
+  --status-waiting:      #4ab8b0;
   --badge-plan: rgb(100, 160, 240);
   --badge-ask:  #f0a050;
   /* Midnight Blue ships a brighter green for success than --badge-done would
@@ -1396,6 +1414,7 @@
   --status-running: #f0a050;
   --status-stopped: #e85050;
   --badge-done: #50d8a0;
+  --status-waiting:      #5cc8b8;
   --badge-plan: rgb(120, 170, 230);
   --badge-ask:  #f0a050;
 
@@ -1456,6 +1475,7 @@
   --status-running: #aa87ed;
   --status-stopped: #ef4343;
   --badge-done: #76e0a7;
+  --status-waiting:      #4cc0b0;
   --badge-plan: #8adcff;
   --badge-ask:  #ed87ae;
 

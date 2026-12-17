@@ -71,6 +71,46 @@ describe("agentStatusState", () => {
     ).toBe("needs-you");
   });
 
+  describe("waiting (an upcoming scheduled run)", () => {
+    const nextRunAt = "2026-12-18T09:00:00Z";
+
+    it("replaces idle, including with background work or a missing status", () => {
+      expect(agentStatusState({ agentStatus: "Idle", nextRunAt })).toBe("waiting");
+      expect(agentStatusState({ agentStatus: "IdleWithBackground", nextRunAt })).toBe("waiting");
+      expect(agentStatusState({ agentStatus: null, nextRunAt })).toBe("waiting");
+    });
+
+    it("stays idle with no next run", () => {
+      expect(agentStatusState({ agentStatus: "Idle", nextRunAt: null })).toBe("idle");
+      expect(agentStatusState({ agentStatus: "Idle", nextRunAt: undefined })).toBe("idle");
+    });
+
+    it("loses to needs-you and plan", () => {
+      expect(
+        agentStatusState({ agentStatus: "Idle", needsAttention: true, attentionKind: "Ask", nextRunAt }),
+      ).toBe("needs-you");
+      expect(
+        agentStatusState({ agentStatus: "Idle", needsAttention: true, attentionKind: "Plan", nextRunAt }),
+      ).toBe("plan");
+    });
+
+    it("loses to done and running", () => {
+      expect(agentStatusState({ agentStatus: "Idle", unreadCompletion: true, nextRunAt })).toBe("done");
+      expect(agentStatusState({ agentStatus: "Running", nextRunAt })).toBe("running");
+      expect(agentStatusState({ agentStatus: "Compacting", nextRunAt })).toBe("running");
+      expect(agentStatusState({ agentStatus: "Idle", backgroundAgents: true, nextRunAt })).toBe("running");
+    });
+
+    it("loses to stopped", () => {
+      expect(agentStatusState({ agentStatus: "Stopped", nextRunAt })).toBe("stopped");
+      expect(agentStatusState({ agentStatus: { Error: "boom" }, nextRunAt })).toBe("stopped");
+    });
+
+    it("keeps a sleeping workspace with a schedule sleeping", () => {
+      expect(agentStatusState({ agentStatus: "Idle", sleeping: true, nextRunAt })).toBe("sleeping");
+    });
+  });
+
   it("treats a missing status as idle", () => {
     expect(agentStatusState({ agentStatus: null })).toBe("idle");
     expect(agentStatusState({ agentStatus: undefined })).toBe("idle");

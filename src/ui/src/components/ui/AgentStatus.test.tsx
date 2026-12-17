@@ -14,7 +14,7 @@ import { join } from "node:path";
 
 afterEach(cleanupUi);
 
-const STATES: AgentStatusState[] = ["running", "needs-you", "plan", "done", "stopped", "idle", "sleeping"];
+const STATES: AgentStatusState[] = ["running", "needs-you", "plan", "done", "stopped", "idle", "waiting", "sleeping"];
 
 function litPattern(state: AgentStatusState): string {
   return [0, 1, 2, 3, 4, 5, 6, 7, 8]
@@ -23,14 +23,15 @@ function litPattern(state: AgentStatusState): string {
 }
 
 describe("AgentStatus", () => {
-  it("draws seven shapes that are distinct without colour", () => {
-    expect(new Set(STATES.map(litPattern)).size).toBe(7);
+  it("draws eight shapes that are distinct without colour", () => {
+    expect(new Set(STATES.map(litPattern)).size).toBe(8);
     expect(litPattern("running")).toBe("###......"); // snake, frozen on the top row
     expect(litPattern("needs-you")).toBe(".#.###.#."); // plus
     expect(litPattern("plan")).toBe("#.##.##.#"); // two bars
     expect(litPattern("done")).toBe("..##.#.#."); // check
     expect(litPattern("stopped")).toBe("#.#.#.#.#"); // X
     expect(litPattern("idle")).toBe("....#...."); // centre pixel
+    expect(litPattern("waiting")).toBe(".#..##..."); // two ring cells and the centre
     expect(litPattern("sleeping")).toBe("##.#..##."); // crescent
     expect(RING_ORDER).toEqual([0, 1, 2, 5, 8, 7, 6, 3]);
   });
@@ -108,6 +109,17 @@ describe("AgentStatus motion CSS", () => {
 
   it("blinks needs-you every 1.6s", () => {
     expect(block(".needsYou .on {")).toMatch(/animation:\s*agentStatusBlink\s+1\.6s/);
+  });
+
+  it("never animates waiting, with or without reduced motion", () => {
+    const waiting = css
+      .split("@media")[0]
+      .split("}")
+      .filter((rule) => /\.waiting\b/.test(rule.split("{")[0]));
+    expect(waiting.length).toBeGreaterThan(0);
+    for (const rule of waiting) expect(rule).not.toMatch(/animation/);
+    expect(reduced).not.toMatch(/\.waiting/);
+    expect(css).not.toMatch(/\.waiting[^{]*\.ring/);
   });
 
   it("freezes running on its top row and holds needs-you steady under reduced motion", () => {

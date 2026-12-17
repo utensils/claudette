@@ -15,7 +15,9 @@ import {
 } from "../components/dashboard/dashboardModel";
 import { workspaceRowBadge } from "../components/sidebar/workspaceRowState";
 import { agentStatusState, type AgentStatusState } from "./agentStatusState";
+import type { ScheduledTask } from "../services/tauri";
 import { sessionsHaveLiveAgents } from "./liveAgentTasks";
+import { nextRunAtByWorkspace } from "./workspaceNextRun";
 import {
   baseBranchMap,
   buildStatusBuckets,
@@ -161,6 +163,7 @@ export function workspaceAgentState(
   sessions: readonly Pick<ChatSession, "needs_attention" | "attention_kind">[] | undefined,
   unreadCompletion: boolean,
   backgroundAgents = false,
+  nextRunAt: string | null = null,
 ): AgentStatusState {
   const badge = workspaceRowBadge(sessions, false, undefined);
   return cardStatus(
@@ -169,6 +172,7 @@ export function workspaceAgentState(
     unreadCompletion,
     false,
     backgroundAgents,
+    nextRunAt,
   );
 }
 
@@ -193,6 +197,8 @@ export interface SidebarActivitySource {
   liveAgentTasks?: Readonly<Record<string, readonly string[]>>;
   /** Host-tracked subagent runs (includes live Codex/ACP workers). */
   subagentRuns?: Readonly<Record<string, readonly SubagentRun[]>>;
+  /** Scheduled tasks, for the derived Waiting state (`nextRunAtByWorkspace`). */
+  scheduledTasks?: readonly ScheduledTask[];
 }
 
 /** Whether the current view needs agent state or last activity at all. */
@@ -207,6 +213,7 @@ export function viewNeedsActivity(groupBy: SidebarGroupBy, sortBy: SidebarSortBy
  * dashboard's `lastUsed`: the last message, else the creation time.
  */
 export function sidebarActivityKey(s: SidebarActivitySource): string {
+  const nextRuns = nextRunAtByWorkspace(s.scheduledTasks ?? [], s.workspaces);
   return s.workspaces
     .map((ws) => {
       const state = workspaceAgentState(
@@ -218,6 +225,8 @@ export function sidebarActivityKey(s: SidebarActivitySource): string {
           s.sessionsByWorkspace[ws.id],
           s.subagentRuns,
         ),
+        // A sleeping workspace keeps its place; Waiting only replaces idle.
+        ws.sleeping ? null : (nextRuns.get(ws.id) ?? null),
       );
       const lastUsed = s.lastMessages[ws.id]?.created_at ?? ws.created_at;
       return `${ws.id}\t${state}\t${lastUsed}`;

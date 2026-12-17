@@ -4,6 +4,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import { isAgentBusy } from "../../utils/agentStatus";
 import { agentStatusState } from "../../utils/agentStatusState";
 import { workspaceHasLiveAgents } from "../../utils/liveAgentTasks";
+import { nextRunAtForWorkspace } from "../../utils/workspaceNextRun";
 import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
 import { formatElapsedCompact } from "../../utils/format";
 import { AgentStatus, Icon } from "../ui";
@@ -89,10 +90,17 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   lead,
 }: WorkspaceRowProps) {
   const { t } = useTranslation("sidebar");
+  const { t: tc } = useTranslation("common");
   const ws = useAppStore((s) => s.workspaces.find((w) => w.id === workspaceId));
   const agentStatus = ws?.agent_status;
   // Background agents still working after the parent's turn ended.
   const backgroundAgents = useAppStore((s) => workspaceHasLiveAgents(s, workspaceId));
+  // The soonest scheduled run of this workspace, as a primitive so the row
+  // re-renders only when it changes (the Waiting glyph).
+  const nextRunAt = useAppStore((s) => {
+    const w = s.workspaces.find((x) => x.id === workspaceId);
+    return w ? nextRunAtForWorkspace(s.scheduledTasks, w) : null;
+  });
   const badge = useAppStore((s) =>
     workspaceRowBadge(
       s.sessionsByWorkspace[workspaceId],
@@ -224,13 +232,15 @@ export const WorkspaceRow = memo(function WorkspaceRow({
         // this slot whether or not there is a PR. Stopped and errored agents read as stopped; anything else at
         // rest is idle, unless background agents it launched are still
         // working.
-        const state = agentStatusState({ agentStatus: ws.agent_status, backgroundAgents });
+        const state = agentStatusState({ agentStatus: ws.agent_status, backgroundAgents, nextRunAt });
         const label =
           state === "running"
             ? t("status_running")
             : state === "stopped"
               ? t("status_stopped")
-              : t("status_idle");
+              : state === "waiting"
+                ? tc("agent_status_waiting")
+                : t("status_idle");
         return (
           <span className={rowStyles.glyph} title={label}>
             <AgentStatus state={state} label={label} />

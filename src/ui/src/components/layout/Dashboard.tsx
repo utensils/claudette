@@ -32,6 +32,7 @@ import {
   type DashboardEntry,
 } from "../dashboard/dashboardModel";
 import { sessionsHaveLiveAgents } from "../../utils/liveAgentTasks";
+import { nextRunAtByWorkspace } from "../../utils/workspaceNextRun";
 import styles from "./Dashboard.module.css";
 import viewStyles from "../dashboard/DashboardView.module.css";
 
@@ -63,6 +64,7 @@ export function Dashboard() {
   const agentApprovals = useAppStore((s) => s.agentApprovals);
   const subagentControls = useAppStore((s) => s.subagentControls);
   const unreadCompletions = useAppStore((s) => s.unreadCompletions);
+  const scheduledTasks = useAppStore((s) => s.scheduledTasks);
   const sessionsByWorkspace = useAppStore((s) => s.sessionsByWorkspace);
   const liveAgentTasks = useAppStore((s) => s.liveAgentTasks);
   const subagentRuns = useAppStore((s) => s.subagentRuns);
@@ -133,6 +135,7 @@ export function Dashboard() {
   const attention = useMemo(() => attentionFlagsByWorkspace(needsYouInput), [needsYouInput]);
 
   const entries = useMemo<DashboardEntry[]>(() => {
+    const nextRuns = nextRunAtByWorkspace(scheduledTasks, workspaces);
     const rows = activeWorkspaces.map((ws) => ({
       id: ws.id,
       name: ws.name,
@@ -145,6 +148,7 @@ export function Dashboard() {
         unreadCompletions.has(ws.id),
         ws.sleeping,
         sessionsHaveLiveAgents(liveAgentTasks, sessionsByWorkspace[ws.id], subagentRuns),
+        ws.sleeping ? null : (nextRuns.get(ws.id) ?? null),
       ),
       lastUsed: lastUsedById.get(ws.id) ?? ws.created_at,
     }));
@@ -154,7 +158,7 @@ export function Dashboard() {
       return order !== 0 ? order : b.lastUsed.localeCompare(a.lastUsed);
     });
     return rows;
-  }, [activeWorkspaces, attention, unreadCompletions, lastUsedById, repoMap, liveAgentTasks, subagentRuns, sessionsByWorkspace]);
+  }, [activeWorkspaces, attention, unreadCompletions, lastUsedById, repoMap, liveAgentTasks, subagentRuns, sessionsByWorkspace, scheduledTasks, workspaces]);
 
   // Same buckets as the status chips, so the live line matches them.
   const live = useMemo(() => liveCounts(entries), [entries]);
