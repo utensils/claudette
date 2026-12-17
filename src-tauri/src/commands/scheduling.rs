@@ -497,6 +497,9 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
         due
     };
 
+    // Wake auto-slept workspaces a few minutes ahead of their runs.
+    let early_wake_at = crate::scheduled_wake::wake_early(&app, &state).await;
+
     for task in due {
         if let Err(err) = mark_and_dispatch_due_task(app.clone(), task, now).await {
             tracing::warn!(target: "claudette::scheduling", error = %err, "failed to fire scheduled task");
@@ -507,12 +510,10 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
         .ok()
         .and_then(|db| db.next_agent_schedule_fire_at().ok().flatten());
 
-    next_fire
+    let next_fire = next_fire
         .and_then(|value| DateTime::parse_from_rfc3339(&value).ok())
-        .map(|dt| dt.with_timezone(&Utc))
-        .and_then(|dt| (dt - Utc::now()).to_std().ok())
-        .unwrap_or_else(|| Duration::from_secs(60))
-        .clamp(Duration::from_millis(250), Duration::from_secs(60))
+        .map(|dt| dt.with_timezone(&Utc));
+    claudette::ops::scheduled_wake::scheduler_wait(Utc::now(), next_fire, early_wake_at)
 }
 
 async fn mark_and_dispatch_due_task(
@@ -844,8 +845,14 @@ pub(crate) async fn dispatch_prompt_with(
             app.clone(),
             state,
         ),
-    )
-    .await;
+    );
+    // A scheduled send that woke a sleeping workspace and failed puts it
+    // back to sleep.
+    let result = if scheduled_task_id.is_some() {
+        crate::scheduled_wake::sleep_again_if_send_fails(&app, &chat_session_id, result).await
+    } else {
+        result.await
+    };
 
     if result.is_ok() {
         if let Some(session) = announce_session {

@@ -26,6 +26,7 @@ mod remote;
 #[cfg(feature = "server")]
 mod remote_host;
 mod remote_pty;
+mod scheduled_wake;
 mod state;
 mod subprocess_cleanup;
 mod tail_backoff;

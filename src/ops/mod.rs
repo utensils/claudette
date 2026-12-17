@@ -14,6 +14,7 @@
 
 pub mod auto_sleep;
 pub mod run_wake;
+pub mod scheduled_wake;
 pub mod workspace;
 pub mod workspace_sleep;
 

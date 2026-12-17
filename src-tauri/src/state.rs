@@ -663,6 +663,10 @@ pub struct AppState {
     /// purpose: after a restart a run-woken workspace counts as unopened, so
     /// the background loops keep skipping it until it is selected.
     pub run_wake_opens: claudette::ops::run_wake::RunWakeOpens,
+    /// Scheduled sends in flight and unclaimed early wakes, per workspace:
+    /// decides whether a failed scheduled send may put its workspace back
+    /// to sleep (`claudette::ops::scheduled_wake::RunSends`).
+    pub run_sends: claudette::ops::scheduled_wake::RunSends,
     /// Pending updater handle from the most recent `check_for_updates_with_channel`
     /// call. The Update struct holds the downloaded payload + signature context
     /// and is not Serialize, so it lives here instead of crossing the IPC boundary.
@@ -767,6 +771,7 @@ impl AppState {
             workspace_activity: RwLock::new(HashMap::new()),
             scm_last_polled: RwLock::new(HashMap::new()),
             run_wake_opens: Default::default(),
+            run_sends: Default::default(),
             pending_update: tokio::sync::Mutex::new(None),
             boot_probation: Arc::new(BootProbationState::default()),
             cesp_playback: Mutex::new(claudette::cesp::SoundPlaybackState::new()),

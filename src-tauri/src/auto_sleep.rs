@@ -129,11 +129,11 @@ struct AgentView {
     pending: HashSet<String>,
 }
 
-fn session_busy(s: &AgentSessionState) -> bool {
+pub(crate) fn session_busy(s: &AgentSessionState) -> bool {
     s.active_pid.is_some() || !s.running_background_tasks.is_empty() || s.background_wake_active
 }
 
-fn session_pending(s: &AgentSessionState) -> bool {
+pub(crate) fn session_pending(s: &AgentSessionState) -> bool {
     s.needs_attention || s.attention_kind.is_some() || !s.pending_permissions.is_empty()
 }
 
@@ -290,7 +290,10 @@ async fn apply(
 ) -> Result<(), String> {
     if action == SweepAction::EndRunWake {
         let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-        if run_wake::end_run_wake(&db, &state.run_wake_opens, id).map_err(|e| e.to_string())? {
+        let hooks = TauriHooks::new(app.clone());
+        if run_wake::end_run_wake(&db, hooks.as_ref(), &state.run_wake_opens, id)
+            .map_err(|e| e.to_string())?
+        {
             tracing::info!(target: "claudette::workspace", workspace_id = %id, "run wake ended; staying awake");
         }
         return Ok(());

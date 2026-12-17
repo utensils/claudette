@@ -1168,11 +1168,12 @@ pub async fn send_chat_message(
         .as_ref()
         .ok_or("Workspace has no worktree")?
         .clone();
-    // A turn starting in a sleeping workspace (a CLI or remote send) wakes
-    // it, so the flag never claims "asleep" while an agent runs there.
-    if ws.sleeping {
-        crate::commands::workspace_sleep::wake_workspace_inner(&workspace_id, &app, &state).await?;
-    }
+    // A turn starting in a sleeping workspace wakes it, so the flag never
+    // claims "asleep" while an agent runs there. A scheduled fire wakes it
+    // for the run only (no watcher, no forced poll); the user's own send
+    // ends such a run wake.
+    let background_work =
+        crate::scheduled_wake::wake_for_send(ws, scheduled_task_id.is_some(), &app, &state).await?;
 
     // Save user message to DB. Use the frontend-provided ID so optimistic
     // UI state (attachments keyed by message ID) stays consistent.
@@ -1897,12 +1898,14 @@ pub async fn send_chat_message(
         }
         resolved
     };
-    crate::commands::env::register_resolved_with_watcher(
-        &state,
-        std::path::Path::new(&worktree_path),
-        &resolved_env.sources,
-    )
-    .await;
+    if background_work {
+        crate::commands::env::register_resolved_with_watcher(
+            &state,
+            std::path::Path::new(&worktree_path),
+            &resolved_env.sources,
+        )
+        .await;
+    }
 
     // Env-provider drift teardown: the env baked into the current
     // persistent session is fixed at spawn time; Claude's subprocess

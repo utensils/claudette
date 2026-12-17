@@ -4,8 +4,9 @@
 //! process runs for the workspace: agent processes (in-flight turns and the
 //! idle persistent CLI), env-provider and file watchers. The persisted flag
 //! (`claudette::ops::workspace_sleep`) makes the background loops skip the
-//! workspace: SCM / CI polling, branch reconcile and scheduled tasks. The
-//! frontend closes the workspace's terminals when it sees the flag.
+//! workspace: SCM / CI polling and branch reconcile. A scheduled task still
+//! fires and wakes the workspace for the run only (`crate::scheduled_wake`).
+//! The frontend closes the workspace's terminals when it sees the flag.
 //!
 //! Waking only clears the flag. Everything stopped here comes back lazily:
 //! the next chat turn respawns the agent with `--resume`, terminals respawn
@@ -140,7 +141,7 @@ pub(crate) async fn wake_workspace_inner(
     };
     if woke {
         // Poll SCM on the next tick instead of waiting out the tier
-        // interval, and let the scheduler fire any task held while asleep.
+        // interval, and let the scheduler re-read its deadlines.
         state.scm_last_polled.write().await.remove(id);
         state.scheduler_notify.notify_one();
     }
