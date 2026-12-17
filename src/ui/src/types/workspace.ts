@@ -29,6 +29,13 @@ export interface Workspace {
    *  Optional because a paired server from an older release omits it;
    *  absent means awake. */
   sleeping?: boolean;
+  /** Why the workspace sleeps (`user`, `auto`, ...). Optional: an older
+   *  paired server omits it. */
+  sleep_reason?: "user" | "auto";
+  /** RFC 3339 time a scheduled run woke this sleeping workspace. Set means
+   *  it is awake only for the run: background work (terminals) stays off
+   *  until the user opens it. Null or absent otherwise. */
+  woken_for_run_at?: string | null;
   /** Non-null when this workspace belongs to a remote connection. */
   remote_connection_id: string | null;
 }
