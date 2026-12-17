@@ -29,6 +29,13 @@ use chrono::{DateTime, Utc};
 use crate::model::{SleepReason, Workspace, WorkspaceStatus};
 use crate::sleep_settings::SleepSettings;
 
+/// How long after a run wake with no turn ending the run counts as over
+/// anyway: the longest early wake
+/// ([`crate::sleep_settings::MAX_WAKE_EARLY_MINUTES`]) plus ten minutes for
+/// the dispatch to start the turn.
+pub const RUN_WAKE_GIVE_UP: Duration =
+    Duration::from_secs((crate::sleep_settings::MAX_WAKE_EARLY_MINUTES as u64 + 10) * 60);
+
 /// Everything [`decide`] needs about one workspace besides its row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SweepInputs {
@@ -281,15 +288,24 @@ impl ActivitySnapshot {
     }
 
     /// Whether the scheduled run that woke the workspace at `marker` (RFC
-    /// 3339) has happened: one of its turns ended after the wake, or the
-    /// wake predates this process (whatever ran then is gone). An
-    /// unreadable marker counts as old, so it can't hold a workspace awake
-    /// for good.
-    pub fn run_finished<'a>(&self, marker: &str, sessions: impl Iterator<Item = &'a str>) -> bool {
+    /// 3339) is over at `now`: one of its turns ended after the wake; or the
+    /// wake predates this process (whatever ran then is gone); or
+    /// [`RUN_WAKE_GIVE_UP`] passed with no turn ending (the task was paused
+    /// or deleted after an early wake, or its dispatch failed). A running
+    /// turn still keeps the workspace awake: the caller reports it as busy.
+    /// An unreadable marker counts as old, so it can't hold a workspace
+    /// awake for good.
+    pub fn run_finished<'a>(
+        &self,
+        marker: &str,
+        sessions: impl Iterator<Item = &'a str>,
+        now: DateTime<Utc>,
+    ) -> bool {
         let Ok(woke) = DateTime::parse_from_rfc3339(marker).map(|d| d.with_timezone(&Utc)) else {
             return true;
         };
         woke < self.started_at
+            || (now - woke).to_std().unwrap_or_default() >= RUN_WAKE_GIVE_UP
             || self
                 .last_turn_end(sessions)
                 .is_some_and(|ended| ended > woke)
@@ -666,22 +682,24 @@ mod tests {
         let tr = ActivityTracker::new(t(0));
         let marker = t(5).to_rfc3339();
         tr.turn_ended("s1", t(4));
-        assert!(!tr.snapshot().run_finished(&marker, sessions()));
+        assert!(!tr.snapshot().run_finished(&marker, sessions(), t(7)));
         tr.turn_ended("s1", t(6));
-        assert!(tr.snapshot().run_finished(&marker, sessions()));
+        assert!(tr.snapshot().run_finished(&marker, sessions(), t(7)));
 
         // A wake from before this process started: the run is gone.
+        let fresh = ActivityTracker::new(t(0)).snapshot();
         let old = t(-5).to_rfc3339();
-        assert!(
-            ActivityTracker::new(t(0))
-                .snapshot()
-                .run_finished(&old, std::iter::empty())
-        );
-        assert!(
-            ActivityTracker::new(t(0))
-                .snapshot()
-                .run_finished("garbage", std::iter::empty())
-        );
+        assert!(fresh.run_finished(&old, std::iter::empty(), t(1)));
+        assert!(fresh.run_finished("garbage", std::iter::empty(), t(1)));
+    }
+
+    #[test]
+    fn run_wake_with_no_turn_gives_up_after_a_while() {
+        // Woken early, then the task was paused: no turn ever ends.
+        let snap = ActivityTracker::new(t(0)).snapshot();
+        let marker = t(1).to_rfc3339();
+        assert!(!snap.run_finished(&marker, std::iter::empty(), t(15)));
+        assert!(snap.run_finished(&marker, std::iter::empty(), t(16)));
     }
 
     #[test]

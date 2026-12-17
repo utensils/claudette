@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use tauri::{AppHandle, Manager};
@@ -129,6 +129,7 @@ fn session_pending(s: &AgentSessionState) -> bool {
 
 async fn sweep_once(app: &AppHandle) {
     let state = app.state::<AppState>();
+    let gathered = Instant::now();
     let snapshot = ACTIVITY.snapshot();
     let tracked: Vec<String> = snapshot.known_sessions().map(str::to_string).collect();
     let view = match read_db(&state, &tracked) {
@@ -215,11 +216,11 @@ async fn sweep_once(app: &AppHandle) {
             run_finished: ws
                 .woken_for_run_at
                 .as_deref()
-                .is_some_and(|m| snapshot.run_finished(m, iter())),
+                .is_some_and(|m| snapshot.run_finished(m, iter(), now)),
         };
         let action = decide(ws, &inputs, &view.settings);
         if action != SweepAction::Stay
-            && let Err(error) = apply(app, &state, &ws.id, sessions, action).await
+            && let Err(error) = apply(app, &state, &ws.id, sessions, action, gathered).await
         {
             tracing::warn!(
                 target: "claudette::workspace",
@@ -232,15 +233,50 @@ async fn sweep_once(app: &AppHandle) {
     }
 }
 
+/// The in-memory rules again, just before a sleep, under the agents write
+/// lock: the workspace isn't open, no session of it is busy or waiting on
+/// the user, no turn is open or unseen, and nothing touched it since the
+/// sweep gathered its inputs at `gathered`. The last check catches a send
+/// in flight: `send_chat_message` stamps `workspace_activity` before it
+/// wakes the workspace or registers its agent.
+fn still_eligible(
+    id: &str,
+    selected: Option<&str>,
+    agents: &HashMap<String, AgentSessionState>,
+    sessions: &[String],
+    snapshot: &claudette::ops::auto_sleep::ActivitySnapshot,
+    last_activity: Option<Instant>,
+    gathered: Instant,
+) -> bool {
+    if selected == Some(id) || last_activity.is_some_and(|at| at >= gathered) {
+        return false;
+    }
+    if agents
+        .values()
+        .any(|s| s.workspace_id == id && (session_busy(s) || session_pending(s)))
+    {
+        return false;
+    }
+    let mut ids: Vec<&str> = sessions.iter().map(String::as_str).collect();
+    ids.extend(
+        agents
+            .iter()
+            .filter(|(_, s)| s.workspace_id == id)
+            .map(|(k, _)| k.as_str()),
+    );
+    !snapshot.turn_open(ids.iter().copied()) && !snapshot.unseen_result(id, ids.iter().copied())
+}
+
 /// Carry out one decision. A sleep re-checks the in-memory rules under the
-/// agents write lock and writes the flag under it, so a turn that started
-/// since the gather isn't killed by the teardown.
+/// agents write lock ([`still_eligible`]) and writes the flag under it, so
+/// a turn that started since the gather isn't killed by the teardown.
 async fn apply(
     app: &AppHandle,
     state: &AppState,
     id: &str,
     sessions: &[String],
     action: SweepAction,
+    gathered: Instant,
 ) -> Result<(), String> {
     if action == SweepAction::EndRunWake {
         let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
@@ -251,24 +287,17 @@ async fn apply(
     }
 
     let mut agents = state.agents.write().await;
-    if state.selected_workspace_id.read().await.as_deref() == Some(id) {
-        return Ok(());
-    }
-    if agents
-        .values()
-        .any(|s| s.workspace_id == id && (session_busy(s) || session_pending(s)))
-    {
-        return Ok(());
-    }
-    let snapshot = ACTIVITY.snapshot();
-    let mut ids: Vec<&str> = sessions.iter().map(String::as_str).collect();
-    ids.extend(
-        agents
-            .iter()
-            .filter(|(_, s)| s.workspace_id == id)
-            .map(|(k, _)| k.as_str()),
-    );
-    if snapshot.turn_open(ids.iter().copied()) || snapshot.unseen_result(id, ids.iter().copied()) {
+    let selected = state.selected_workspace_id.read().await.clone();
+    let last_activity = state.workspace_activity.read().await.get(id).copied();
+    if !still_eligible(
+        id,
+        selected.as_deref(),
+        &agents,
+        sessions,
+        &ACTIVITY.snapshot(),
+        last_activity,
+        gathered,
+    ) {
         return Ok(());
     }
 
@@ -300,4 +329,153 @@ async fn apply(
     tracing::info!(target: "claudette::workspace", workspace_id = %id, ?action, "auto-sleep");
     teardown_slept_workspace(id, worktree_path.as_deref(), removed, app, state).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::ClaudeRemoteControlStatus;
+    use claudette::ops::auto_sleep::ActivityTracker;
+
+    fn session(workspace_id: &str) -> AgentSessionState {
+        AgentSessionState {
+            workspace_id: workspace_id.into(),
+            session_id: String::new(),
+            turn_count: 0,
+            active_pid: None,
+            custom_instructions: None,
+            needs_attention: false,
+            attention_kind: None,
+            attention_notification_sent: false,
+            persistent_session: None,
+            claude_remote_control: ClaudeRemoteControlStatus::disabled(),
+            claude_remote_control_monitor_pid: None,
+            local_user_message_uuids: Default::default(),
+            mcp_config_dirty: false,
+            session_plan_mode: false,
+            session_allowed_tools: Vec::new(),
+            session_fast_mode: false,
+            session_disable_1m_context: false,
+            session_backend_hash: String::new(),
+            session_additional_dirs: Vec::new(),
+            pending_permissions: HashMap::new(),
+            running_background_tasks: Default::default(),
+            background_wake_active: false,
+            background_task_output_paths: HashMap::new(),
+            session_exited_plan: false,
+            session_resolved_env: Default::default(),
+            session_resolved_env_signature: String::new(),
+            mcp_bridge: None,
+            last_user_msg_id: None,
+            posted_env_trust_warning: false,
+            pending_history_prelude: None,
+        }
+    }
+
+    /// Every chat stream path creates a factory `TurnObserver` per turn;
+    /// it must mark the turn open until it is dropped, or the sweep can't
+    /// see running turns, unseen results or finished runs.
+    #[test]
+    fn turn_observer_marks_the_turn_open_until_dropped() {
+        let sid = format!("auto-sleep-test-{}", uuid::Uuid::new_v4());
+        let before = Utc::now();
+        let observer = crate::commands::factory::orchestrator::TurnObserver::for_session(&sid);
+        assert!(ACTIVITY.snapshot().turn_open(std::iter::once(sid.as_str())));
+        drop(observer);
+        let snap = ACTIVITY.snapshot();
+        assert!(!snap.turn_open(std::iter::once(sid.as_str())));
+        // The end is recorded: it finishes a run woken before it.
+        let marker = before.to_rfc3339();
+        assert!(snap.run_finished(&marker, std::iter::once(sid.as_str()), Utc::now()));
+    }
+
+    struct Case {
+        agents: HashMap<String, AgentSessionState>,
+        tracker: ActivityTracker,
+        selected: Option<&'static str>,
+        last_activity: Option<Instant>,
+        gathered: Instant,
+    }
+
+    impl Case {
+        fn new() -> Self {
+            let gathered = Instant::now();
+            let mut agents = HashMap::new();
+            agents.insert("s1".to_string(), session("w1"));
+            agents.insert("other".to_string(), session("w2"));
+            Self {
+                agents,
+                tracker: ActivityTracker::default(),
+                selected: Some("w2"),
+                last_activity: gathered.checked_sub(Duration::from_secs(60)),
+                gathered,
+            }
+        }
+
+        fn eligible(&self) -> bool {
+            still_eligible(
+                "w1",
+                self.selected,
+                &self.agents,
+                &["s1".to_string()],
+                &self.tracker.snapshot(),
+                self.last_activity,
+                self.gathered,
+            )
+        }
+    }
+
+    #[test]
+    fn recheck_passes_when_nothing_changed() {
+        assert!(Case::new().eligible());
+    }
+
+    #[test]
+    fn recheck_fails_when_the_user_opened_it() {
+        let mut c = Case::new();
+        c.selected = Some("w1");
+        assert!(!c.eligible());
+    }
+
+    #[test]
+    fn recheck_fails_on_a_send_in_flight() {
+        let mut c = Case::new();
+        c.last_activity = Some(Instant::now());
+        assert!(!c.eligible());
+    }
+
+    #[test]
+    fn recheck_fails_when_a_turn_started() {
+        let mut c = Case::new();
+        c.agents.get_mut("s1").unwrap().active_pid = Some(42);
+        assert!(!c.eligible());
+        let c = Case::new();
+        c.tracker.turn_started("s1");
+        assert!(!c.eligible());
+    }
+
+    #[test]
+    fn recheck_fails_when_the_agent_waits_on_the_user() {
+        let mut c = Case::new();
+        c.agents.get_mut("s1").unwrap().needs_attention = true;
+        assert!(!c.eligible());
+    }
+
+    #[test]
+    fn recheck_fails_on_an_unseen_result() {
+        let c = Case::new();
+        c.tracker.turn_ended("s1", Utc::now());
+        assert!(!c.eligible());
+        let c = Case::new();
+        c.tracker.mark_unread("w1");
+        assert!(!c.eligible());
+    }
+
+    #[test]
+    fn other_workspaces_do_not_block() {
+        let mut c = Case::new();
+        c.agents.get_mut("other").unwrap().active_pid = Some(7);
+        c.agents.get_mut("other").unwrap().needs_attention = true;
+        assert!(c.eligible());
+    }
 }
