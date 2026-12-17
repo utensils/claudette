@@ -85,6 +85,7 @@ import {
 } from "../chat/AttachmentContextMenu";
 import { adjustTerminalFontSize } from "../../utils/fontSettings";
 import { reclaimScrollLines } from "./terminalReclaim";
+import { holdsTerminalsClosedForRunWake } from "./terminalRunWake";
 import "@xterm/xterm/css/xterm.css";
 import styles from "./TerminalPanel.module.css";
 
@@ -1048,6 +1049,15 @@ export const TerminalPanel = memo(function TerminalPanel() {
       // out closes their PTYs, and waking brings fresh shells back.
       // Remote rows are skipped by the paired server, never here.
       if (!worktreePath || (workspace?.sleeping && !workspace.remote_connection_id)) continue;
+      // A run wake the user hasn't opened keeps terminals closed like sleep.
+      let hasLive = false;
+      for (const inst of instancesRef.current.values()) {
+        if (inst.workspaceId === wsId) {
+          hasLive = true;
+          break;
+        }
+      }
+      if (holdsTerminalsClosedForRunWake(workspace, selectedWorkspaceId, hasLive)) continue;
       for (const tab of wsTabs) {
         // The tab on screen counts as shown in this same pass, so it gets
         // its instance (and focus) without waiting for `markTabShown`.
