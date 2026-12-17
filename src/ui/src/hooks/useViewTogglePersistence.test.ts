@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getAppSettingMock } = vi.hoisted(() => ({
+const { getAppSettingMock, notifyMock } = vi.hoisted(() => ({
   getAppSettingMock: vi.fn<(key: string) => Promise<string | null>>(async () => null),
+  notifyMock: vi.fn<(id: string | null) => Promise<void>>(async () => {}),
 }));
 vi.mock("../services/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../services/tauri")>()),
   getAppSetting: (key: string) => getAppSettingMock(key),
+  notifyWorkspaceSelected: (id: string | null) => notifyMock(id),
 }));
 
 import {
@@ -477,5 +479,29 @@ describe("view state persistence", () => {
 
     expect(cleared).toEqual([0]);
     expect(writes).toEqual(["latest-before-close"]);
+  });
+});
+
+describe("hydratePersistedViewState selection notify", () => {
+  const key = "view:state";
+
+  it("tells the backend which workspace was restored", async () => {
+    const state = buildPersistedViewState(useAppStore.getState());
+    getAppSettingMock.mockImplementation(async (k) =>
+      k === key ? JSON.stringify({ ...state, selectedWorkspaceId: "ws-r" }) : null,
+    );
+    notifyMock.mockClear();
+    await hydratePersistedViewState([makeWorkspace("ws-r")]);
+    expect(useAppStore.getState().selectedWorkspaceId).toBe("ws-r");
+    expect(notifyMock).toHaveBeenCalledWith("ws-r");
+    getAppSettingMock.mockReset();
+    getAppSettingMock.mockImplementation(async () => null);
+  });
+
+  it("does not notify when nothing was restored", async () => {
+    notifyMock.mockClear();
+    useAppStore.setState({ selectedWorkspaceId: null });
+    await hydratePersistedViewState([]);
+    expect(notifyMock).not.toHaveBeenCalled();
   });
 });
