@@ -70,8 +70,9 @@ export const FactoryGroup = memo(function FactoryGroup({
         node,
         needsAttentionFrom(sessionsByWorkspace),
         (ws) => unreadCompletions.has(ws.id) && !isAgentBusy(ws.agent_status),
+        runs,
       ),
-    [node, sessionsByWorkspace, unreadCompletions],
+    [node, sessionsByWorkspace, unreadCompletions, runs],
   );
 
   const toggleLabel = expanded
@@ -90,6 +91,7 @@ export const FactoryGroup = memo(function FactoryGroup({
     const run = activeRunForTask(runs, child.task.id);
     const stage = tFactory(`stage.${child.task.stage}`);
     if (!run) return { title: child.task.title, chip: stage };
+    const running = run.status === "running";
     const backend = run.backend_id
       ? (agentBackends.find((b) => b.id === run.backend_id)?.label ?? run.backend_id)
       : null;
@@ -98,6 +100,7 @@ export const FactoryGroup = memo(function FactoryGroup({
       title: child.task.title,
       chip: backend ? `${role} · ${backend}` : role,
       chipTitle: stage,
+      running,
     };
   };
 
