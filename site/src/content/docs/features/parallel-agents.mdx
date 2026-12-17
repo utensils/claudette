@@ -127,7 +127,7 @@ While a workspace sleeps:
 - Its integrated terminals are closed. The terminal tabs stay, and fresh shells start when the workspace wakes.
 - Claudette stops polling its pull request and CI status, so CI auto-fix and archive-on-merge don't act on it.
 - Claudette stops checking its branch for external renames.
-- Its scheduled tasks are held, not disabled. A task that came due while the workspace slept fires once when it wakes.
+- Its scheduled tasks keep their schedule. When one comes due, Claudette wakes the workspace just for that run (see [Scheduled runs wake a sleeping workspace](#scheduled-runs-wake-a-sleeping-workspace)). To stop a sleeping workspace from waking, pause the task.
 
 The worktree, branch, chat history, and terminal tabs are kept, and the workspace stays asleep across app restarts.
 
@@ -136,6 +136,36 @@ To wake a workspace, open it, or right-click it and choose **Wake**. A message s
 To keep sleeping workspaces out of the sidebar, open the sidebar's view menu and turn on **Hide sleeping** under **Filters**. The setting is remembered across restarts. Each group then ends with a line such as "3 sleeping hidden"; click **Show sleeping** on it to bring them back.
 
 Sleep is available for local workspaces only. Workspaces on a paired remote machine don't show the option.
+
+### Waiting
+
+A workspace that is idle but has an enabled [scheduled task](/features/agent-scheduling/) coming up shows **Waiting** instead of **Idle**: its status glyph is a dim ring with a teal mark, and its row shows the next run at the right edge ("in 2h 14m" within a day, a weekday and time within a week, a date beyond that). Hover the row for **Next run**, the task name, and its schedule. Right-click it for a **Next run** item that opens the task in the schedules view. Waiting never replaces a more urgent state: running, needs-you, plan, done, stopped, and sleeping all take precedence. Paused tasks and tasks that create a new workspace don't count. Dashboard cards show **Next run** (or **Wakes** when the workspace sleeps), and the dashboard's group-by-status view lists Waiting as its own group between Idle and Sleeping.
+
+A sleeping workspace with a schedule keeps its crescent and shows "wakes Sun 06:00" in place of the next-run time.
+
+### Scheduled runs wake a sleeping workspace
+
+A scheduled run no longer waits for you to open a sleeping workspace. When a task comes due, Claudette wakes the workspace for that run and sends the prompt. The wake runs the agent only: no terminal shells are started, and file watchers, pull request and CI polling, and branch checks stay off until you open the workspace. In the schedules agenda, a run whose workspace is asleep is marked **wakes to run**. The missed-run catch-up rule is unchanged: a run that came due while the app was closed still fires once.
+
+To keep a sleeping workspace from waking, pause its scheduled task. Sleeping a workspace by hand does not cancel its schedule.
+
+Opening the workspace brings it fully awake: terminals start and background checks resume. If you send a message of your own, the run wake ends and the workspace stays awake. **Run now** on a task counts as a scheduled run. Otherwise, once the run has finished and you have seen the result, the workspace goes back to sleep, after at least 3 minutes without activity, keeping the reason it originally slept for. This is controlled by **Go back to sleep after a run** in Settings. If the scheduled send fails, the workspace goes back to sleep too, unless you have it open.
+
+The first time you start a version with this behavior, a task that was held while its workspace slept fires once.
+
+### Auto-sleep
+
+Claudette can also put idle workspaces to sleep for you. It is off by default; turn it on in **Settings > Workspaces > Sleep** (see [Settings](/features/settings/#sleep)). It checks every 30 seconds, and puts a workspace to sleep only when all of these hold:
+
+- The workspace is idle: no agent is running, none is waiting on a permission or question, and no background task or sub-agent run is going.
+- It is not the selected workspace.
+- It has nothing unread or pending: no finished turn you haven't opened, no workspace you marked as unread, no attention request.
+- No command is running in one of its terminals. An idle shell prompt doesn't block sleep.
+- The idle time you chose has passed, and at least 3 minutes have passed with no activity.
+
+Auto-sleep never puts a workspace to sleep over a result you haven't seen. By default it also only applies to workspaces that are Waiting on a schedule, so a plain idle workspace is left alone; turn off **Only if it's waiting on a schedule** to include those. It only touches local workspaces, never ones on a paired remote machine, and never changes a workspace you slept by hand. After a restart, the idle time counts from launch.
+
+Optionally, Claudette wakes a workspace a few minutes before a scheduled run (**Wake a few minutes early**). This only wakes the workspace; the agent itself starts at the run.
 
 ## Setup and Archive Scripts
 
