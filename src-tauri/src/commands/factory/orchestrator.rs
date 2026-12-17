@@ -1594,6 +1594,8 @@ pub(crate) struct TurnObserver {
     /// When this turn last recorded activity, to record at most once per
     /// [`super::stall::ACTIVITY_EVERY`].
     last_noted: Option<std::time::Instant>,
+    /// Marks the turn running for the auto-sleep sweep until dropped.
+    _auto_sleep_turn: Option<crate::auto_sleep::OpenTurn>,
 }
 
 impl TurnObserver {
@@ -1618,6 +1620,7 @@ impl TurnObserver {
         }
         Self {
             session: Some(chat_session_id.to_string()),
+            _auto_sleep_turn: Some(crate::auto_sleep::OpenTurn::begin(chat_session_id)),
             ..Default::default()
         }
     }

@@ -102,20 +102,29 @@ pub fn wake_for_run(
     Ok(woke)
 }
 
-/// End a run wake without sleeping: the workspace stays awake for good (the
-/// user sent a message of their own). Returns `true` when a marker was
-/// cleared.
+/// End a run wake without sleeping: the workspace stays awake for good.
+/// Called when the user sends a message of their own, and by the auto-sleep
+/// sweep once the run is done when the workspace should not go back to
+/// sleep (auto-sleep on, "go back to sleep after a run" off; see
+/// [`super::auto_sleep::SweepAction::EndRunWake`]). Returns `true` when a
+/// marker was cleared.
 ///
-/// Fires no event: the sleep flag doesn't change, and nothing in the UI
-/// renders the marker. The background loops pick the change up on their
+/// Fires one [`WorkspaceChangeKind::SleepChanged`] when it clears a marker
+/// (none for a no-op): the UI reads `woken_for_run_at` (a run-woken
+/// workspace keeps its terminals closed until opened), so its row must not
+/// keep a stale marker. The background loops pick the change up on their
 /// next tick.
 pub fn end_run_wake(
     db: &Database,
+    hooks: &dyn OpsHooks,
     opens: &RunWakeOpens,
     workspace_id: &str,
 ) -> Result<bool, OpsError> {
     let cleared = db.clear_workspace_run_wake(workspace_id)?;
     opens.forget(workspace_id);
+    if cleared {
+        hooks.workspace_changed(workspace_id, WorkspaceChangeKind::SleepChanged);
+    }
     Ok(cleared)
 }
 
@@ -310,18 +319,21 @@ mod tests {
     }
 
     /// The user's own send ends the run wake: awake for good, background
-    /// work on, nothing left to return to sleep. No event.
+    /// work on, nothing left to return to sleep. One event for the cleared
+    /// marker (the UI reads it), none for a no-op.
     #[test]
     fn end_run_wake_keeps_the_workspace_awake() {
         let (db, hooks) = run_woken(SleepReason::Auto);
         let opens = RunWakeOpens::default();
-        assert!(end_run_wake(&db, &opens, "w1").unwrap());
-        assert!(!end_run_wake(&db, &opens, "w1").unwrap());
+        assert!(end_run_wake(&db, &hooks, &opens, "w1").unwrap());
+        assert_eq!(hooks.count(), 3, "sleep + run wake + end of run wake");
+        assert!(!end_run_wake(&db, &hooks, &opens, "w1").unwrap());
+        assert_eq!(hooks.count(), 3, "a no-op fires nothing");
         let ws = row(&db);
         assert!(!ws.sleeping && ws.woken_for_run_at.is_none());
         assert!(runs_background_work(&ws, &opens));
         assert!(!return_to_sleep(&db, &hooks, &opens, "w1").unwrap());
-        assert_eq!(hooks.count(), 2, "sleep + run wake only");
+        assert_eq!(hooks.count(), 3);
     }
 
     /// One `SleepChanged` per real change across the run-wake ops; no-ops

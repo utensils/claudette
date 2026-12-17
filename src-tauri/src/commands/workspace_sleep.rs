@@ -51,6 +51,14 @@ pub async fn wake_workspace(
     wake_workspace_inner(&id, &app, &state).await
 }
 
+/// The user marked a workspace unread by hand. Auto-sleep then keeps it
+/// awake until it is opened again, as for a result the user hasn't seen.
+/// In memory only, like the UI's unread dot.
+#[tauri::command]
+pub fn mark_workspace_unread(id: String) {
+    crate::auto_sleep::ACTIVITY.mark_unread(&id);
+}
+
 /// Put a workspace to sleep by hand ([`SleepReason::User`]) and stop
 /// everything this process runs for it.
 ///
@@ -70,28 +78,37 @@ pub(crate) async fn sleep_workspace_inner(
             SleepReason::User,
         )
         .map_err(|e| e.to_string())?;
-        db.list_workspaces()
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .find(|w| w.id == id)
-            .and_then(|w| w.worktree_path)
+        worktree_path_of(&db, id)?
     };
 
-    teardown_slept_workspace(id, worktree_path.as_deref(), app, state).await;
+    let removed = take_workspace_sessions(&mut *state.agents.write().await, id);
+    teardown_slept_workspace(id, worktree_path.as_deref(), removed, app, state).await;
     Ok(())
 }
 
-/// Stop everything this process runs for a workspace that was just put to
-/// sleep: agent processes, the env-provider and file watchers (and the
-/// cached env they kept fresh), then rebuild the tray. Shared by the hand
-/// sleep and every automatic return to sleep so they can't drift.
+/// A workspace's worktree path, read after its sleep flag was written.
+pub(crate) fn worktree_path_of(db: &Database, id: &str) -> Result<Option<String>, String> {
+    Ok(db
+        .list_workspaces()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|w| w.id == id)
+        .and_then(|w| w.worktree_path))
+}
+
+/// Stop everything this process runs for a workspace whose sleep flag is
+/// already written: the agent sessions `removed` from `AppState.agents`
+/// (see [`take_workspace_sessions`]), env and file watchers. Shared by the
+/// hand sleep and the auto-sleep sweep (`crate::auto_sleep`), so both tear
+/// down the same way.
 pub(crate) async fn teardown_slept_workspace(
     id: &str,
     worktree_path: Option<&str>,
+    removed: Vec<(String, crate::state::AgentSessionState)>,
     app: &AppHandle,
     state: &AppState,
 ) {
-    stop_workspace_agents(id, state).await;
+    stop_workspace_agents(removed, state).await;
 
     if let Some(wt_path) = worktree_path {
         if let Some(watcher) = state.env_watcher.read().await.as_ref() {
@@ -131,25 +148,33 @@ pub(crate) async fn wake_workspace_inner(
     Ok(woke)
 }
 
-/// Stop every agent process belonging to `workspace_id` and drop its
-/// in-memory session state.
+/// Remove every agent session of `workspace_id` from `agents` (the
+/// caller holds the write lock), for [`teardown_slept_workspace`].
+pub(crate) fn take_workspace_sessions(
+    agents: &mut std::collections::HashMap<String, crate::state::AgentSessionState>,
+    workspace_id: &str,
+) -> Vec<(String, crate::state::AgentSessionState)> {
+    let keys: Vec<String> = agents
+        .iter()
+        .filter(|(_, s)| s.workspace_id == workspace_id)
+        .map(|(k, _)| k.clone())
+        .collect();
+    keys.into_iter()
+        .filter_map(|k| agents.remove(&k).map(|s| (k, s)))
+        .collect()
+}
+
+/// Stop every agent process of the sessions `removed` from
+/// `AppState.agents`, dropping their in-memory state.
 ///
 /// Unlike `stop_agent`, this also kills the idle persistent CLI, its
 /// remote-control monitor and the MCP bridge (dropped with the state).
 /// The resume id and turn count live in `chat_sessions`, so the next turn
 /// continues the conversation with `--resume`, as after an app restart.
-async fn stop_workspace_agents(workspace_id: &str, state: &AppState) {
-    let removed: Vec<(String, crate::state::AgentSessionState)> = {
-        let mut agents = state.agents.write().await;
-        let keys: Vec<String> = agents
-            .iter()
-            .filter(|(_, s)| s.workspace_id == workspace_id)
-            .map(|(k, _)| k.clone())
-            .collect();
-        keys.into_iter()
-            .filter_map(|k| agents.remove(&k).map(|s| (k, s)))
-            .collect()
-    };
+async fn stop_workspace_agents(
+    removed: Vec<(String, crate::state::AgentSessionState)>,
+    state: &AppState,
+) {
     if removed.is_empty() {
         return;
     }

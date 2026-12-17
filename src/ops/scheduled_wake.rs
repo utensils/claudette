@@ -238,7 +238,7 @@ pub fn wake_for_send(
             })
         }
         SendWakeTransition::EndRunWake => {
-            run_wake::end_run_wake(db, opens, &ws.id)?;
+            run_wake::end_run_wake(db, hooks, opens, &ws.id)?;
             Ok(SendWake {
                 background_work: true,
                 ..SendWake::default()
@@ -649,7 +649,8 @@ mod tests {
     }
 
     /// The user's own send ends the run wake: awake for good, background
-    /// work on, nothing to return to sleep, no event.
+    /// work on, nothing to return to sleep, one event for the cleared
+    /// marker.
     #[test]
     fn owner_send_ends_the_run_wake() {
         let (db, hooks) = asleep(SleepReason::Auto);
@@ -682,7 +683,11 @@ mod tests {
         assert_eq!(ws.woken_for_run_at, None, "marker cleared");
         assert!(run_wake::runs_background_work(&ws, &opens));
         assert!(!run_wake::return_to_sleep(&db, &hooks, &opens, "w1").unwrap());
-        assert_eq!(hooks.count(), events, "no event");
+        assert_eq!(
+            hooks.count(),
+            events + 1,
+            "one event for the cleared marker"
+        );
     }
 
     /// The user woke it between the send's read and the run wake: the run

@@ -135,10 +135,13 @@ where
     if result.is_ok() || !run_woke {
         return result;
     }
+    // Decide and sleep under the agents write lock, as the auto-sleep sweep
+    // does, so a turn that starts meanwhile isn't killed by the teardown.
+    let mut agents = state.agents.write().await;
     let failed = FailedSend {
         run_woke,
         selected: state.selected_workspace_id.read().await.as_deref() == Some(ws_id.as_str()),
-        agent_running: state.agents.read().await.values().any(|s| {
+        agent_running: agents.values().any(|s| {
             s.workspace_id == ws_id && (s.active_pid.is_some() || s.persistent_session.is_some())
         }),
         other_sends: state.run_sends.others_in_flight(&ws_id),
@@ -154,26 +157,29 @@ where
                 failed,
             )
             .map_err(|e| e.to_string())?;
-            let worktree_path = if slept {
-                db.list_workspaces()
-                    .map_err(|e| e.to_string())?
-                    .into_iter()
-                    .find(|w| w.id == ws_id)
-                    .and_then(|w| w.worktree_path)
+            Ok(if slept {
+                Some(crate::commands::workspace_sleep::worktree_path_of(
+                    &db, &ws_id,
+                )?)
             } else {
                 None
-            };
-            Ok(slept.then_some(worktree_path))
+            })
         });
     match slept {
         Ok(Some(worktree_path)) => {
+            let removed =
+                crate::commands::workspace_sleep::take_workspace_sessions(&mut agents, &ws_id);
+            drop(agents);
             crate::commands::workspace_sleep::teardown_slept_workspace(
                 &ws_id,
                 worktree_path.as_deref(),
+                removed,
                 app,
                 &state,
             )
             .await;
+            // The workspace may now have an early wake to plan for.
+            state.scheduler_notify.notify_one();
         }
         Ok(None) => {}
         Err(error) => tracing::warn!(
@@ -234,7 +240,9 @@ mod tests {
     #[test]
     fn scheduled_dispatch_runs_inside_the_failed_send_scope() {
         let src = include_str!("commands/scheduling.rs");
-        let body = &src[src.find("pub(crate) async fn dispatch_prompt_with(").unwrap()..];
+        let body = &src[src
+            .find("pub(crate) async fn dispatch_prompt_with(")
+            .unwrap()..];
         assert!(body.contains("if scheduled_task_id.is_some() {"));
         assert!(body.contains("crate::scheduled_wake::sleep_again_if_send_fails("));
     }

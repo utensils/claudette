@@ -4,6 +4,7 @@
 mod agent_mcp_documents;
 mod agent_mcp_sink;
 mod app_info;
+mod auto_sleep;
 mod boot_probation;
 mod claude_teammate_bridge;
 mod commands;
@@ -1170,6 +1171,7 @@ fn main() {
             commands::workspace::archive_workspace,
             commands::workspace_sleep::sleep_workspace,
             commands::workspace_sleep::wake_workspace,
+            commands::workspace_sleep::mark_workspace_unread,
             commands::workspace::restore_workspace,
             commands::workspace::rename_workspace,
             commands::workspace::reorder_workspaces,

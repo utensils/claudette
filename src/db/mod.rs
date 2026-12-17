@@ -119,6 +119,9 @@ mod turn_usage;
 mod child_run;
 pub use child_run::{ChildRunWrite, NewChildRun};
 
+mod auto_sleep;
+pub use auto_sleep::AutoSleepGate;
+
 mod workspace;
 pub use workspace::WORKSPACE_ORDER_MODE_PREFIX;
 
