@@ -141,6 +141,8 @@ describe("formatElapsedCompact", () => {
 describe("WorkspaceRow waiting glyph", () => {
   const task = {
     id: "t-w",
+    name: null,
+    prompt: "run the nightly check",
     workspace_id: "a",
     enabled: true,
     create_new_workspace: false,
@@ -166,6 +168,107 @@ describe("WorkspaceRow waiting glyph", () => {
     );
     await actUi(() => useAppStore.setState({ scheduledTasks: [] }));
     expect(container.querySelector('[data-state="waiting"]')).toBeNull();
+  });
+
+  describe("next run on the right edge", () => {
+    afterEach(() => {
+      useAppStore.setState({ scheduledTasks: [] });
+    });
+
+    const soon = {
+      ...task,
+      name: "Triage new issues",
+      prompt: "triage",
+      human_schedule: "Weekdays at 09:00",
+      next_fire_at: new Date(Date.now() + (2 * 60 + 14) * 60_000).toISOString(),
+    } as unknown as ScheduledTask;
+
+    function seed(wsOverrides: Partial<Workspace> = {}, tasks: ScheduledTask[] = [soon]) {
+      useAppStore.setState({
+        workspaces: [makeWorkspace("a", wsOverrides)],
+        sessionsByWorkspace: { a: [makeSession("sa", "a")] },
+        unreadCompletions: new Set<string>(),
+        scheduledTasks: tasks,
+        scmSummary: { a: { hasPr: true, prState: "open", ciState: null, lastUpdated: 0 } },
+        scmDetails: {},
+        sidebarShowPrTag: true,
+      });
+    }
+
+    it("shows when a Waiting row runs and moves the PR tag into the hover card", async () => {
+      seed();
+      const { container } = await renderUi(row("a", {}));
+      const label = container.querySelector('[data-testid="workspace-next-run"]');
+      expect(label?.textContent).toBe("next_run_in");
+      // Spoken in full, not the compact text; the row tooltip carries the
+      // rest, so the label has no title of its own.
+      expect(label?.getAttribute("aria-label")).toBe("next_run_aria");
+      expect(label?.getAttribute("title")).toBeNull();
+      expect(container.querySelector("[data-pr-state]")).toBeNull();
+      const card = container
+        .querySelector("[data-sidebar-workspace-id], [data-tooltip]")
+        ?.getAttribute("data-tooltip");
+      expect(card?.split("\n")).toEqual([
+        "next_run_card_waiting",
+        "Triage new issues",
+        "Weekdays at 09:00",
+        expect.stringContaining("open"),
+      ]);
+    });
+
+    it("leaves the PR out of the hover card when the PR tag setting is off", async () => {
+      seed();
+      useAppStore.setState({ sidebarShowPrTag: false });
+      const { container } = await renderUi(row("a", {}));
+      expect(container.querySelector("[data-pr-state]")).toBeNull();
+      const lines = container.querySelector("[data-tooltip]")?.getAttribute("data-tooltip")?.split("\n");
+      expect(lines).toHaveLength(3);
+    });
+
+    it("keeps the failing CI signal in the hover card's PR line", async () => {
+      seed();
+      useAppStore.setState({
+        scmSummary: { a: { hasPr: true, prState: "open", ciState: "failure", lastUpdated: 0 } },
+      });
+      const { container } = await renderUi(row("a", {}));
+      const prLine = container.querySelector("[data-tooltip]")?.getAttribute("data-tooltip")?.split("\n")[3];
+      expect(prLine).toMatch(/failure|pr_status_title_ci/);
+    });
+
+    it("says how many more tasks fire in the workspace", async () => {
+      seed({}, [soon, { ...soon, id: "t2", name: "Other" } as ScheduledTask]);
+      const { container } = await renderUi(row("a", {}));
+      const card = container.querySelector("[data-tooltip]")?.getAttribute("data-tooltip");
+      expect(card?.split("\n")[2]).toBe("Weekdays at 09:00 · next_run_more_tasks");
+    });
+
+    it("keeps the PR tag and shows no label on an idle row without a schedule", async () => {
+      seed({}, []);
+      const { container } = await renderUi(row("a", {}));
+      expect(container.querySelector('[data-testid="workspace-next-run"]')).toBeNull();
+      expect(container.querySelector("[data-pr-state]")).not.toBeNull();
+    });
+
+    it("reads wakes on a sleeping row with a schedule, dimmed, and nothing without one", async () => {
+      seed({ sleeping: true });
+      const { container } = await renderUi(row("a", {}));
+      const wakes = container.querySelector('[data-testid="workspace-next-run"]');
+      expect(wakes?.textContent).toBe("next_run_wakes");
+      expect(wakes?.getAttribute("aria-label")).toBe("next_run_wakes_aria");
+      expect(wakes?.querySelector("svg")).toBeNull();
+      expect(container.querySelector('[data-state="sleeping"]')).not.toBeNull();
+      expect(container.querySelector("[data-tooltip]")?.getAttribute("data-tooltip")).toContain(
+        "next_run_card_sleeping",
+      );
+      await actUi(() => useAppStore.setState({ scheduledTasks: [] }));
+      expect(container.querySelector('[data-testid="workspace-next-run"]')).toBeNull();
+    });
+
+    it("shows no next run while the agent is running", async () => {
+      seed({ agent_status: "Running" });
+      const { container } = await renderUi(row("a", {}));
+      expect(container.querySelector('[data-testid="workspace-next-run"]')).toBeNull();
+    });
   });
 });
 

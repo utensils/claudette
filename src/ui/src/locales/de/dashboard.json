@@ -159,5 +159,8 @@
   "detail_success_workspace_deleted": "Gelöschter Workspace",
   "detail_success_hint_deleted": "Der Workspace wurde gelöscht, daher kann sie nicht geöffnet werden",
   "detail_success_hint_unlinked": "Der Chat ist weitergezogen, daher kann sie nicht geöffnet werden",
-  "detail_success_rows_capped": "Die {{shown}} neuesten von {{total}} Sitzungen. Tages- und Grundfilter gelten nur für diese."
+  "detail_success_rows_capped": "Die {{shown}} neuesten von {{total}} Sitzungen. Tages- und Grundfilter gelten nur für diese.",
+  "card_next_run": "Nächster Lauf {{when}}",
+  "card_wakes": "Wacht {{when}} auf",
+  "card_schedule_once": "Einmalig"
 }

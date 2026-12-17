@@ -148,5 +148,6 @@
   "empty_title": "Aún no hay nada programado",
   "empty_body_before": "Los bucles ejecutan un prompt según un cron; las tareas únicas se ejecutan una vez. Pídeselo a un agente con",
   "empty_example": "/loop 15m check CI",
-  "empty_body_after": "en cualquier chat, o usa Nueva tarea programada."
+  "empty_body_after": "en cualquier chat, o usa Nueva tarea programada.",
+  "agenda_wakes_to_run": "despierta para ejecutarse"
 }

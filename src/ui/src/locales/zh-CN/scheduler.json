@@ -148,5 +148,6 @@
   "empty_title": "还没有计划任务",
   "empty_body_before": "循环按 cron 计划运行提示词；一次性任务只运行一次。在任意聊天中用",
   "empty_example": "/loop 15m check CI",
-  "empty_body_after": "让智能体创建，或使用“新建计划任务”。"
+  "empty_body_after": "让智能体创建，或使用“新建计划任务”。",
+  "agenda_wakes_to_run": "唤醒后运行"
 }

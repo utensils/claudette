@@ -152,6 +152,13 @@ export interface UiSlice {
     mode?: "wakeup" | "cron";
   }) => void;
   closeScheduler: () => void;
+  /** A scheduled task the Schedules page should select on open ("Next run"
+   *  in a workspace's context menu). The page clears it once it has shown the
+   *  task. UI-only; never persisted. */
+  schedulerFocusTaskId: string | null;
+  /** Opens Schedules and asks it to select `taskId`'s next fire. */
+  openSchedulerForTask: (taskId: string) => void;
+  clearSchedulerFocus: () => void;
 
   // Documents library. Like the scheduler it replaces the center view, and
   // opening it closes Settings and the scheduler (and the reverse). Never
@@ -459,6 +466,15 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
     });
   },
   closeScheduler: () => set({ schedulerOpen: false }),
+  schedulerFocusTaskId: null,
+  openSchedulerForTask: (taskId) =>
+    set({
+      schedulerOpen: true,
+      settingsOpen: false,
+      documentsOpen: false,
+      schedulerFocusTaskId: taskId,
+    }),
+  clearSchedulerFocus: () => set({ schedulerFocusTaskId: null }),
 
   // Documents library
   documentsOpen: false,

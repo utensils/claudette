@@ -148,5 +148,6 @@
   "empty_title": "Nothing scheduled yet",
   "empty_body_before": "Loops run a prompt on a cron schedule; one-shots fire once. Ask an agent with",
   "empty_example": "/loop 15m check CI",
-  "empty_body_after": "in any chat, or use New scheduled task."
+  "empty_body_after": "in any chat, or use New scheduled task.",
+  "agenda_wakes_to_run": "wakes to run"
 }

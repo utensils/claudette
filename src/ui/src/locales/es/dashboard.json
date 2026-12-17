@@ -159,5 +159,8 @@
   "detail_success_workspace_deleted": "Espacio de trabajo eliminado",
   "detail_success_hint_deleted": "Su espacio de trabajo se eliminó, así que no se puede abrir",
   "detail_success_hint_unlinked": "Su chat ha cambiado, así que no se puede abrir",
-  "detail_success_rows_capped": "Se muestran las {{shown}} más recientes de {{total}} sesiones. Los filtros por día y motivo solo cubren estas."
+  "detail_success_rows_capped": "Se muestran las {{shown}} más recientes de {{total}} sesiones. Los filtros por día y motivo solo cubren estas.",
+  "card_next_run": "Próxima ejecución {{when}}",
+  "card_wakes": "Despierta {{when}}",
+  "card_schedule_once": "Una vez"
 }

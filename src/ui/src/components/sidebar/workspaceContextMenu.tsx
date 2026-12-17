@@ -2,12 +2,17 @@ import { Icon } from "../ui";
 import type { ContextMenuItem } from "../shared/ContextMenu";
 import type { TFunction } from "i18next";
 import type { WorkspaceStatus } from "../../types/workspace";
+import type { NextRunMenuInfo } from "../../utils/nextRunDisplay";
 
 export interface WorkspaceContextMenuLabels {
   renameWorkspace: string;
   markAsUnread: string;
   sleepWorkspace: string;
   wakeWorkspace: string;
+  /** "Wakes at 09:00 for Triage new issues": the Sleep item's second line. */
+  sleepWakesAt: (when: string, task: string) => string;
+  /** "Next run · Today 09:00". */
+  nextRun: (when: string) => string;
   openInFileManager: string;
   openInTerminal: string;
   copyWorkingDirectory: string;
@@ -29,6 +34,8 @@ export interface WorkspaceContextMenuTarget {
   sleeping?: boolean;
   /** "Delete branch on archive" is on: Archive names that cost. */
   archiveDeletesBranch?: boolean;
+  /** The workspace's soonest scheduled run, when it has one. */
+  nextRun?: NextRunMenuInfo | null;
 }
 
 export interface WorkspaceContextMenuCallbacks {
@@ -36,6 +43,8 @@ export interface WorkspaceContextMenuCallbacks {
   /** Tooltip for the disabled Rename item when `rename` is absent. */
   renameDisabledReason?: string;
   markAsUnread: () => void;
+  /** Opens the next run's task in Schedules. Offered with `target.nextRun`. */
+  openNextRun?: () => void;
   /** Sleep and wake are offered only when the caller wires them (local
    *  workspaces), and only for an active workspace with a worktree. */
   sleep?: () => void | Promise<void>;
@@ -88,6 +97,7 @@ export function buildWorkspaceContextMenuItems(
       onSelect: callbacks.markAsUnread,
     },
     ...sleepItems(target, labels, callbacks, hasWorktree),
+    ...nextRunItems(target, labels, callbacks),
     { type: "separator" },
     {
       label: labels.openInFileManager,
@@ -185,9 +195,27 @@ function sleepItems(
           label: labels.sleepWorkspace,
           icon: <Icon name="sleep" size={16} />,
           onSelect: callbacks.sleep,
+          description: target.nextRun
+            ? labels.sleepWakesAt(target.nextRun.wakesWhen, target.nextRun.taskTitle)
+            : undefined,
         },
       ]
     : [];
+}
+
+function nextRunItems(
+  target: WorkspaceContextMenuTarget,
+  labels: WorkspaceContextMenuLabels,
+  callbacks: WorkspaceContextMenuCallbacks,
+): ContextMenuItem[] {
+  if (target.status !== "Active" || !target.nextRun || !callbacks.openNextRun) return [];
+  return [
+    {
+      label: labels.nextRun(target.nextRun.nextWhen),
+      icon: <Icon name="schedule" size={16} />,
+      onSelect: callbacks.openNextRun,
+    },
+  ];
 }
 
 export function workspaceContextMenuLabels(t: TFunction<"sidebar">): WorkspaceContextMenuLabels {
@@ -196,6 +224,8 @@ export function workspaceContextMenuLabels(t: TFunction<"sidebar">): WorkspaceCo
     markAsUnread: t("context_mark_as_unread"),
     sleepWorkspace: t("context_sleep_workspace"),
     wakeWorkspace: t("context_wake_workspace"),
+    sleepWakesAt: (when, task) => t("context_sleep_wakes_at", { when, task }),
+    nextRun: (when) => t("context_next_run", { when }),
     openInFileManager: t("context_open_in_file_manager"),
     openInTerminal: t("context_open_in_terminal"),
     copyWorkingDirectory: t("context_copy_working_directory"),

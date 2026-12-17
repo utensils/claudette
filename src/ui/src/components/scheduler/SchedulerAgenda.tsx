@@ -3,7 +3,7 @@ import type { ScheduledTask } from "../../services/tauri";
 import { AgentStatus, Button, Icon } from "../ui";
 import { type Agenda, type AgendaRow, startOfDay } from "./calendarModel";
 import { type TaskContext, formatDay, formatTime, taskTitle } from "./calendarFormat";
-import { formatCountdown } from "./schedulerModel";
+import { formatCountdown, wakesToRun } from "./schedulerModel";
 import { statusLabel } from "./SchedulerTaskRow";
 import styles from "./SchedulerCalendar.module.css";
 
@@ -47,6 +47,7 @@ export const SchedulerAgenda = memo(function SchedulerAgenda({
         : (task.human_schedule ?? task.cron_expr ?? "")
       : `${ctx.workspaceLabel(task)} · ${ctx.targetLabel(task)}`;
     const soon = r.atMs - now < 24 * 60 * 60 * 1000;
+    const wakes = wakesToRun(task, ctx.asleepWorkspaceIds);
     return (
       <button
         key={r.key}
@@ -69,9 +70,16 @@ export const SchedulerAgenda = memo(function SchedulerAgenda({
           <span className={styles.laneName}>{taskTitle(task)}</span>
           <span className={styles.laneSub}>{sub}</span>
         </span>
-        <span className={styles.agendaWhen}>
-          {soon ? formatCountdown(new Date(r.atMs).toISOString(), now) : ""}
-        </span>
+        {wakes ? (
+          <span className={styles.agendaWakes} data-testid="agenda-wakes-to-run">
+            <Icon name="sleep" size={14} />
+            {t("agenda_wakes_to_run")}
+          </span>
+        ) : (
+          <span className={styles.agendaWhen}>
+            {soon ? formatCountdown(new Date(r.atMs).toISOString(), now) : ""}
+          </span>
+        )}
       </button>
     );
   };

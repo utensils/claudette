@@ -49,6 +49,8 @@ export interface TaskContext {
   targetLabel: (task: ScheduledTask) => string;
   backendLabel: (task: ScheduledTask) => string | null;
   sessionName: (workspaceId: string, sessionId: string) => string;
+  /** Ids of sleeping workspaces: a fire aimed at one wakes it to run. */
+  asleepWorkspaceIds: ReadonlySet<string>;
   busyId: string | null;
   onOpenSession: (workspaceId: string, sessionId: string) => void;
   onRun: (task: ScheduledTask) => void;

@@ -181,5 +181,17 @@
   "context_rename_factory_lead_disabled": "工厂负责人不能重命名",
   "factory_unread_pill_one": "{{count}} 个已完成",
   "factory_unread_pill_other": "{{count}} 个已完成",
-  "factory_unread_pill_aria": "打开 {{name}} 中第一个有未查看完成结果的工作区"
+  "factory_unread_pill_aria": "打开 {{name}} 中第一个有未查看完成结果的工作区",
+  "next_run_in": "{{time}}后",
+  "next_run_due": "即将执行",
+  "next_run_wakes": "{{when}} 唤醒",
+  "next_run_one_time": "仅一次",
+  "next_run_card_waiting": "等待中 · 下次运行 {{when}}",
+  "next_run_card_sleeping": "休眠中 · {{when}} 唤醒",
+  "next_run_more_tasks_one": "此处还有 {{count}} 个任务",
+  "next_run_more_tasks_other": "此处还有 {{count}} 个任务",
+  "context_sleep_wakes_at": "{{when}} 唤醒，执行 {{task}}",
+  "context_next_run": "下次运行 · {{when}}",
+  "next_run_aria": "下次运行 {{when}}",
+  "next_run_wakes_aria": "{{when}} 唤醒"
 }

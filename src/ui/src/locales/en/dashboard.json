@@ -159,5 +159,8 @@
   "detail_success_workspace_deleted": "Deleted workspace",
   "detail_success_hint_deleted": "Its workspace was deleted, so it can't be opened",
   "detail_success_hint_unlinked": "Its chat has moved on, so it can't be opened",
-  "detail_success_rows_capped": "Showing the {{shown}} most recent of {{total}} sessions. Day and reason filters cover only these."
+  "detail_success_rows_capped": "Showing the {{shown}} most recent of {{total}} sessions. Day and reason filters cover only these.",
+  "card_next_run": "Next run {{when}}",
+  "card_wakes": "Wakes {{when}}",
+  "card_schedule_once": "Once"
 }

@@ -5,11 +5,20 @@ import { isAgentBusy } from "../../utils/agentStatus";
 import { agentStatusState } from "../../utils/agentStatusState";
 import { workspaceHasLiveAgents } from "../../utils/liveAgentTasks";
 import { nextRunAtForWorkspace } from "../../utils/workspaceNextRun";
+import { upcomingTasksForWorkspace } from "../../utils/workspaceNextTasks";
+import {
+  buildNextRunCard,
+  formatNextRun,
+  formatWakesAt,
+  nextRunTimeText,
+} from "../../utils/nextRunDisplay";
+import { useNow } from "../../hooks/useNow";
+import i18n from "../../i18n";
 import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
 import { formatElapsedCompact } from "../../utils/format";
 import { AgentStatus, Icon } from "../ui";
 import { WorkspaceSleepIcon } from "./WorkspaceSleepIcon";
-import { interruptPtyForeground } from "../../services/tauri";
+import { interruptPtyForeground, type ScheduledTask } from "../../services/tauri";
 import { tooltipForBoundHotkey } from "../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../hotkeys/platform";
 import type { HotkeyActionId } from "../../hotkeys/actions";
@@ -17,6 +26,8 @@ import { WorkspaceEnvSpinner } from "./WorkspaceEnvSpinner";
 import { WorkspaceScmLinkIcon } from "./WorkspaceScmLinkIcon";
 import { JumpShortcutBadge } from "./JumpShortcutBadge";
 import { PrTag } from "./PrTag";
+import { NextRunLabel } from "./NextRunLabel";
+import { resolvePrTag } from "./prTagModel";
 import { workspaceRowBadge } from "./workspaceRowState";
 import styles from "./Sidebar.module.css";
 import rowStyles from "./WorkspaceRow.module.css";
@@ -66,6 +77,8 @@ export interface WorkspaceRowProps {
   lead?: { name: string; chevron: ReactNode; pills: ReactNode };
 }
 
+const NO_TASKS: readonly ScheduledTask[] = [];
+
 function truncateCommand(cmd: string, maxLen: number): string {
   if (cmd.length <= maxLen) return cmd;
   return cmd.slice(0, maxLen - 3) + "...";
@@ -101,6 +114,9 @@ export const WorkspaceRow = memo(function WorkspaceRow({
     const w = s.workspaces.find((x) => x.id === workspaceId);
     return w ? nextRunAtForWorkspace(s.scheduledTasks, w) : null;
   });
+  // Only a row with a next run reads the task list (hover card), so a task
+  // change re-renders just those rows.
+  const scheduledTasks = useAppStore((s) => (nextRunAt ? s.scheduledTasks : NO_TASKS));
   const badge = useAppStore((s) =>
     workspaceRowBadge(
       s.sessionsByWorkspace[workspaceId],
@@ -130,8 +146,49 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   const keybindings = useAppStore((s) => s.keybindings);
   const running = isAgentBusy(agentStatus);
   const elapsed = useWorkspaceElapsedSeconds(workspaceId, running);
+  // The shared one-second clock, only while this row shows a next run.
+  const now = useNow(nextRunAt !== null);
 
   if (!ws) return null;
+
+  // A schedule's next run takes the right-edge slot (and the PR tag moves
+  // into the hover card): a Waiting row says when it runs, a sleeping row
+  // says when it wakes.
+  const waitingRow =
+    nextRunAt !== null &&
+    !badge &&
+    !running &&
+    !ws.sleeping &&
+    agentStatusState({ agentStatus: ws.agent_status, backgroundAgents, nextRunAt }) === "waiting";
+  const wakingRow = nextRunAt !== null && ws.sleeping && ws.status === "Active";
+  const upcoming = waitingRow || wakingRow ? upcomingTasksForWorkspace(scheduledTasks, ws) : [];
+  const nextAtMs = upcoming[0]?.atMs ?? null;
+  const showNextRun = nextAtMs !== null;
+  const lang = i18n.language;
+  const nextRunText =
+    nextAtMs === null
+      ? ""
+      : wakingRow
+        ? t("next_run_wakes", { when: formatWakesAt(nextAtMs, now, lang, { compact: true }) })
+        : nextRunTimeText(formatNextRun(nextAtMs, now, lang, { compact: true }), t);
+  // The spoken form carries the full time the compact one drops.
+  const nextRunAria =
+    nextAtMs === null
+      ? ""
+      : wakingRow
+        ? t("next_run_wakes_aria", { when: formatWakesAt(nextAtMs, now, lang) })
+        : t("next_run_aria", { when: nextRunTimeText(formatNextRun(nextAtMs, now, lang), t) });
+  const prTag = showNextRun && showPrTag ? resolvePrTag(scmSummary) : null;
+  const nextRunCard = showNextRun
+    ? buildNextRunCard({
+        t,
+        lang,
+        now,
+        sleeping: Boolean(wakingRow),
+        upcoming,
+        prLine: prTag ? `${prTag.title}${prNumber !== undefined ? ` #${prNumber}` : ""}` : null,
+      })
+    : "";
 
   const jumpActionId =
     jumpNumber && jumpNumber >= 1 && jumpNumber <= 9
@@ -146,6 +203,11 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   const jumpTooltip = jumpActionId && jumpLabelText
     ? tooltipForBoundHotkey(jumpLabelText, jumpActionId, keybindings, isMacHotkeyPlatform())
     : undefined;
+  const rowTooltip = nextRunCard
+    ? jumpTooltip
+      ? `${nextRunCard}\n${jumpTooltip}`
+      : nextRunCard
+    : jumpTooltip;
 
   const commandEntries = commands ? Object.entries(commands) : [];
   const listId = `running-commands-${ws.id}`;
@@ -155,7 +217,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
       data-sidebar-workspace-id={dragEnabled ? ws.id : undefined}
       data-drop-before={(dragEnabled && dropPlacement === "before") || undefined}
       data-drop-after={(dragEnabled && dropPlacement === "after") || undefined}
-      data-tooltip={jumpTooltip}
+      data-tooltip={rowTooltip}
       data-tooltip-placement="bottom"
       className={`${styles.wsItem} ${selected ? styles.wsSelected : ""} ${badge ? styles.wsUnread : ""} ${isDragging ? styles.wsDragging : ""} ${ws.sleeping ? styles.wsSleeping : ""}${child ? ` ${styles.wsChild}` : ""}${lead ? ` ${styles.factoryHeader}` : ""}`}
       onClick={() => actions.onClick(ws.id, dragEnabled)}
@@ -346,7 +408,10 @@ export const WorkspaceRow = memo(function WorkspaceRow({
           <span className={styles.turnCountNumber}>{turnCount}</span>
         </span>
       )}
-      {showPrTag && ws.status !== "Archived" && <PrTag summary={scmSummary} number={prNumber} />}
+      {showNextRun && <NextRunLabel text={nextRunText} ariaLabel={nextRunAria} dim={Boolean(wakingRow)} />}
+      {showPrTag && !showNextRun && ws.status !== "Archived" && (
+        <PrTag summary={scmSummary} number={prNumber} />
+      )}
       <WorkspaceScmLinkIcon workspaceId={ws.id} />
       <div className={styles.wsActions}>
         {ws.status === "Active" ? (

@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getAppSettingMock } = vi.hoisted(() => ({
+const { getAppSettingMock, notifyMock } = vi.hoisted(() => ({
   getAppSettingMock: vi.fn<(key: string) => Promise<string | null>>(async () => null),
+  notifyMock: vi.fn<(id: string | null) => Promise<void>>(async () => {}),
 }));
 vi.mock("../services/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../services/tauri")>()),
   getAppSetting: (key: string) => getAppSettingMock(key),
+  notifyWorkspaceSelected: (id: string | null) => notifyMock(id),
 }));
 
 import {
@@ -477,5 +479,59 @@ describe("view state persistence", () => {
 
     expect(cleared).toEqual([0]);
     expect(writes).toEqual(["latest-before-close"]);
+  });
+});
+
+describe("hydratePersistedViewState selection notify", () => {
+  const key = "view:state";
+
+  it("tells the backend which workspace was restored", async () => {
+    const state = buildPersistedViewState(useAppStore.getState());
+    getAppSettingMock.mockImplementation(async (k) =>
+      k === key ? JSON.stringify({ ...state, selectedWorkspaceId: "ws-r" }) : null,
+    );
+    notifyMock.mockClear();
+    await hydratePersistedViewState([makeWorkspace("ws-r")]);
+    expect(useAppStore.getState().selectedWorkspaceId).toBe("ws-r");
+    expect(notifyMock).toHaveBeenCalledWith("ws-r");
+    getAppSettingMock.mockReset();
+    getAppSettingMock.mockImplementation(async () => null);
+  });
+
+  async function hydrateWith(selectedWorkspaceId: string | null, workspaces: Workspace[]) {
+    const state = buildPersistedViewState(useAppStore.getState());
+    getAppSettingMock.mockImplementation(async (k) =>
+      k === key ? JSON.stringify({ ...state, selectedWorkspaceId }) : null,
+    );
+    useAppStore.setState({ selectedWorkspaceId: null });
+    notifyMock.mockClear();
+    await hydratePersistedViewState(workspaces);
+    getAppSettingMock.mockReset();
+    getAppSettingMock.mockImplementation(async () => null);
+  }
+
+  it("does not notify for a persisted selection whose workspace is gone", async () => {
+    await hydrateWith("ws-deleted", [makeWorkspace("ws-other")]);
+    expect(useAppStore.getState().selectedWorkspaceId).toBeNull();
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it("does not notify for a persisted selection that is archived", async () => {
+    await hydrateWith("ws-old", [makeWorkspace("ws-old", "Archived")]);
+    expect(useAppStore.getState().selectedWorkspaceId).toBeNull();
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it("does not notify when the persisted state has no selection", async () => {
+    await hydrateWith(null, [makeWorkspace("ws-a")]);
+    expect(useAppStore.getState().selectedWorkspaceId).toBeNull();
+    expect(notifyMock).not.toHaveBeenCalled();
+  });
+
+  it("does not notify when there is no persisted state at all", async () => {
+    notifyMock.mockClear();
+    useAppStore.setState({ selectedWorkspaceId: null });
+    await hydratePersistedViewState([makeWorkspace("ws-a")]);
+    expect(notifyMock).not.toHaveBeenCalled();
   });
 });

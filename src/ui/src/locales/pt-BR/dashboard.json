@@ -159,5 +159,8 @@
   "detail_success_workspace_deleted": "Workspace excluído",
   "detail_success_hint_deleted": "O workspace foi excluído, então não pode ser aberta",
   "detail_success_hint_unlinked": "O chat mudou, então não pode ser aberta",
-  "detail_success_rows_capped": "Mostrando as {{shown}} mais recentes de {{total}} sessões. Os filtros por dia e motivo cobrem só estas."
+  "detail_success_rows_capped": "Mostrando as {{shown}} mais recentes de {{total}} sessões. Os filtros por dia e motivo cobrem só estas.",
+  "card_next_run": "Próxima execução {{when}}",
+  "card_wakes": "Desperta {{when}}",
+  "card_schedule_once": "Uma vez"
 }

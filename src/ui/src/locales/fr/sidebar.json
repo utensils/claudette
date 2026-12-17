@@ -193,5 +193,17 @@
   "context_rename_factory_lead_disabled": "Le renommage n'est pas disponible pour le responsable d'une usine",
   "factory_unread_pill_one": "{{count}} terminé",
   "factory_unread_pill_other": "{{count}} terminés",
-  "factory_unread_pill_aria": "Ouvrir le premier espace de travail de {{name}} avec un tour terminé non consulté"
+  "factory_unread_pill_aria": "Ouvrir le premier espace de travail de {{name}} avec un tour terminé non consulté",
+  "next_run_in": "dans {{time}}",
+  "next_run_due": "imminente",
+  "next_run_wakes": "réveil {{when}}",
+  "next_run_one_time": "Une fois",
+  "next_run_card_waiting": "En attente · prochaine exécution {{when}}",
+  "next_run_card_sleeping": "En veille · réveil {{when}}",
+  "next_run_more_tasks_one": "{{count}} autre tâche ici",
+  "next_run_more_tasks_other": "{{count}} autres tâches ici",
+  "context_sleep_wakes_at": "Réveil {{when}} pour {{task}}",
+  "context_next_run": "Prochaine exécution · {{when}}",
+  "next_run_aria": "Prochaine exécution {{when}}",
+  "next_run_wakes_aria": "Réveil {{when}}"
 }

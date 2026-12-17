@@ -148,5 +148,6 @@
   "empty_title": "Rien de planifié pour l’instant",
   "empty_body_before": "Les boucles exécutent un prompt selon un cron ; les tâches ponctuelles s’exécutent une fois. Demandez-le à un agent avec",
   "empty_example": "/loop 15m check CI",
-  "empty_body_after": "dans n’importe quel chat, ou utilisez Nouvelle tâche planifiée."
+  "empty_body_after": "dans n’importe quel chat, ou utilisez Nouvelle tâche planifiée.",
+  "agenda_wakes_to_run": "se réveille pour s’exécuter"
 }
