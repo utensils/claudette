@@ -509,17 +509,10 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
         .ok()
         .and_then(|db| db.next_agent_schedule_fire_at().ok().flatten());
 
-    // An early-wake deadline that passed while tasks dispatched is due now.
-    let early_wake_in = early_wake_at.map(|dt| (dt - Utc::now()).to_std().unwrap_or_default());
-    next_fire
+    let next_fire = next_fire
         .and_then(|value| DateTime::parse_from_rfc3339(&value).ok())
-        .map(|dt| dt.with_timezone(&Utc))
-        .and_then(|dt| (dt - Utc::now()).to_std().ok())
-        .into_iter()
-        .chain(early_wake_in)
-        .min()
-        .unwrap_or_else(|| Duration::from_secs(60))
-        .clamp(Duration::from_millis(250), Duration::from_secs(60))
+        .map(|dt| dt.with_timezone(&Utc));
+    claudette::ops::scheduled_wake::scheduler_wait(Utc::now(), next_fire, early_wake_at)
 }
 
 async fn mark_and_dispatch_due_task(

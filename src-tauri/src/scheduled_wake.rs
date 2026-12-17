@@ -3,12 +3,14 @@
 //! scheduler loop's early wake. Decisions live in core; this applies them to
 //! `AppState`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use chrono::{DateTime, Utc};
 use tauri::{AppHandle, Manager};
 
 use claudette::db::Database;
 use claudette::model::Workspace;
-use claudette::ops::scheduled_wake::{self, SendOrigin};
+use claudette::ops::scheduled_wake::{self, FailedSend, SendOrigin};
 use claudette::sleep_settings::SleepSettings;
 
 use crate::ops_hooks::TauriHooks;
@@ -33,6 +35,7 @@ pub(crate) async fn wake_for_send(
             &db,
             TauriHooks::new(app.clone()).as_ref(),
             &state.run_wake_opens,
+            &state.run_sends,
             ws,
             origin,
             || is_selected(state, &ws.id),
@@ -44,6 +47,11 @@ pub(crate) async fn wake_for_send(
     }
     if wake.notify_scheduler {
         state.scheduler_notify.notify_one();
+    }
+    if wake.run_woke {
+        // Tell `sleep_again_if_send_fails` that this send owns the run
+        // wake. Outside its scope (not a scheduled dispatch) nobody asks.
+        let _ = SEND_RUN_WOKE.try_with(|owned| owned.store(true, Ordering::Relaxed));
     }
     Ok(wake.background_work)
 }
@@ -59,6 +67,7 @@ pub(crate) async fn wake_early(app: &AppHandle, state: &AppState) -> Option<Date
                 &db,
                 TauriHooks::new(app.clone()).as_ref(),
                 &state.run_wake_opens,
+                &state.run_sends,
                 &SleepSettings::load(&db),
                 Utc::now(),
                 |id| is_selected(state, id),
@@ -85,11 +94,18 @@ pub(crate) async fn wake_early(app: &AppHandle, state: &AppState) -> Option<Date
     }
 }
 
-/// Run a scheduled send. If it fails and the workspace was asleep before
-/// it (so the send run-woke it and the turn never started), put the
-/// workspace back to sleep with its original reason
-/// ([`scheduled_wake::return_after_failed_send`]) instead of leaving it
-/// awake until the auto-sleep sweep gives up on it.
+tokio::task_local! {
+    /// Set by [`wake_for_send`] when the send running in this scope owns
+    /// its workspace's run wake ([`scheduled_wake::SendWake::run_woke`]).
+    static SEND_RUN_WOKE: AtomicBool;
+}
+
+/// Run a scheduled send. If it fails and it owned its workspace's run wake
+/// (it woke the workspace for the run, or claimed the early wake ahead of
+/// it), put the workspace back to sleep with its original reason
+/// ([`scheduled_wake::return_after_failed_send`]) and tear it down like a
+/// hand sleep, instead of leaving it awake until the auto-sleep sweep gives
+/// up on it.
 pub(crate) async fn sleep_again_if_send_fails<F>(
     app: &AppHandle,
     chat_session_id: &str,
@@ -99,53 +115,67 @@ where
     F: std::future::Future<Output = Result<(), String>>,
 {
     let state = app.state::<AppState>();
-    let before = Database::open(&state.db_path).ok().and_then(|db| {
-        let ws_id = db.get_chat_session(chat_session_id).ok()??.workspace_id;
-        let ws = db
-            .list_workspaces()
-            .ok()?
-            .into_iter()
-            .find(|w| w.id == ws_id)?;
-        Some((ws.id, ws.sleeping, ws.worktree_path))
-    });
-    let result = send.await;
-    let (Err(_), Some((ws_id, true, worktree_path))) = (&result, before) else {
-        return result;
+    let Some(ws_id) = Database::open(&state.db_path)
+        .ok()
+        .and_then(|db| db.get_chat_session(chat_session_id).ok().flatten())
+        .map(|session| session.workspace_id)
+    else {
+        return send.await;
     };
-    let selected = state.selected_workspace_id.read().await.as_deref() == Some(ws_id.as_str());
-    let agent_running = state.agents.read().await.values().any(|s| {
-        s.workspace_id == ws_id && (s.active_pid.is_some() || s.persistent_session.is_some())
-    });
+    let _in_flight = state.run_sends.enter(&ws_id);
+    let (result, run_woke) = SEND_RUN_WOKE
+        .scope(AtomicBool::new(false), async {
+            let result = send.await;
+            (
+                result,
+                SEND_RUN_WOKE.with(|owned| owned.load(Ordering::Relaxed)),
+            )
+        })
+        .await;
+    if result.is_ok() || !run_woke {
+        return result;
+    }
+    let failed = FailedSend {
+        run_woke,
+        selected: state.selected_workspace_id.read().await.as_deref() == Some(ws_id.as_str()),
+        agent_running: state.agents.read().await.values().any(|s| {
+            s.workspace_id == ws_id && (s.active_pid.is_some() || s.persistent_session.is_some())
+        }),
+        other_sends: state.run_sends.others_in_flight(&ws_id),
+    };
     let slept = Database::open(&state.db_path)
         .map_err(|e| e.to_string())
         .and_then(|db| {
-            scheduled_wake::return_after_failed_send(
+            let slept = scheduled_wake::return_after_failed_send(
                 &db,
                 TauriHooks::new(app.clone()).as_ref(),
                 &state.run_wake_opens,
                 &ws_id,
-                true,
-                selected,
-                agent_running,
+                failed,
             )
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+            let worktree_path = if slept {
+                db.list_workspaces()
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .find(|w| w.id == ws_id)
+                    .and_then(|w| w.worktree_path)
+            } else {
+                None
+            };
+            Ok(slept.then_some(worktree_path))
         });
     match slept {
-        Ok(true) => {
-            // No agent is running and a run wake registers no watcher, but
-            // drop any as a hand sleep does, in case the user opened it
-            // during the failed send.
-            if let Some(wt) = worktree_path.as_deref() {
-                if let Some(watcher) = state.env_watcher.read().await.as_ref() {
-                    watcher.unregister(std::path::Path::new(wt), None);
-                }
-                state.env_cache.invalidate(std::path::Path::new(wt), None);
-            }
-            if let Some(watcher) = state.file_watcher.read().await.as_ref() {
-                watcher.unregister_workspace(&ws_id);
-            }
+        Ok(Some(worktree_path)) => {
+            crate::commands::workspace_sleep::teardown_slept_workspace(
+                &ws_id,
+                worktree_path.as_deref(),
+                app,
+                &state,
+            )
+            .await;
         }
-        Ok(false) => {}
+        Ok(None) => {}
         Err(error) => tracing::warn!(
             target: "claudette::scheduling",
             workspace_id = %ws_id,
@@ -197,5 +227,15 @@ mod tests {
             !body[gate..call].contains('}'),
             "the watcher call must sit directly inside the background_work gate"
         );
+    }
+
+    /// Scheduled dispatches run inside the scope that learns whether the
+    /// send owned its run wake, so a failed one can return it to sleep.
+    #[test]
+    fn scheduled_dispatch_runs_inside_the_failed_send_scope() {
+        let src = include_str!("commands/scheduling.rs");
+        let body = &src[src.find("pub(crate) async fn dispatch_prompt_with(").unwrap()..];
+        assert!(body.contains("if scheduled_task_id.is_some() {"));
+        assert!(body.contains("crate::scheduled_wake::sleep_again_if_send_fails("));
     }
 }

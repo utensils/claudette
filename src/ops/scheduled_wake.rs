@@ -18,6 +18,9 @@
 //! prewarm to start, so the early wake only clears the flag; the agent
 //! starts at the fire.
 
+use std::collections::HashMap;
+use std::sync::Mutex;
+
 use chrono::{DateTime, Duration, Utc};
 
 use crate::db::Database;
@@ -77,6 +80,97 @@ pub struct SendWake {
     pub force_scm_poll: bool,
     /// Wake the scheduler loop so it re-reads its deadlines.
     pub notify_scheduler: bool,
+    /// This send owns the run wake: it woke the workspace for its run, or
+    /// claimed the early wake made ahead of it. Only such a send may put
+    /// the workspace back to sleep when it fails
+    /// ([`return_after_failed_send`]).
+    pub run_woke: bool,
+}
+
+/// Scheduled sends per workspace, for deciding whether a failed one may put
+/// its workspace back to sleep. One per process (the GUI keeps it in
+/// `AppState`); in memory on purpose, like [`RunWakeOpens`].
+#[derive(Debug, Default)]
+pub struct RunSends {
+    inner: Mutex<RunSendsInner>,
+}
+
+#[derive(Debug, Default)]
+struct RunSendsInner {
+    /// Scheduled sends running now, per workspace.
+    in_flight: HashMap<String, usize>,
+    /// Early wakes not yet claimed by their run's send, keyed by workspace
+    /// and holding the wake's marker (a later run wake doesn't match).
+    early: HashMap<String, String>,
+}
+
+/// Marks one scheduled send in flight until dropped
+/// ([`RunSends::enter`]).
+#[derive(Debug)]
+pub struct InFlight<'a> {
+    sends: &'a RunSends,
+    workspace_id: String,
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        let mut inner = self.sends.lock();
+        if let Some(n) = inner.in_flight.get_mut(&self.workspace_id) {
+            *n -= 1;
+            if *n == 0 {
+                inner.in_flight.remove(&self.workspace_id);
+            }
+        }
+    }
+}
+
+impl RunSends {
+    /// Count a scheduled send into `workspace_id` as in flight until the
+    /// returned guard drops.
+    pub fn enter(&self, workspace_id: &str) -> InFlight<'_> {
+        *self
+            .lock()
+            .in_flight
+            .entry(workspace_id.to_string())
+            .or_default() += 1;
+        InFlight {
+            sends: self,
+            workspace_id: workspace_id.to_string(),
+        }
+    }
+
+    /// Whether a scheduled send other than the caller's (which holds one
+    /// [`InFlight`]) is running in `workspace_id`.
+    pub fn others_in_flight(&self, workspace_id: &str) -> bool {
+        self.lock()
+            .in_flight
+            .get(workspace_id)
+            .is_some_and(|n| *n > 1)
+    }
+
+    fn record_early(&self, workspace_id: &str, marker: &str) {
+        self.lock()
+            .early
+            .insert(workspace_id.to_string(), marker.to_string());
+    }
+
+    /// Claim the early wake `marker` of `workspace_id` for a send. Only the
+    /// first scheduled send after the early wake gets it.
+    fn claim_early(&self, workspace_id: &str, marker: &str) -> bool {
+        let mut inner = self.lock();
+        if inner.early.get(workspace_id).is_some_and(|m| m == marker) {
+            inner.early.remove(workspace_id);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, RunSendsInner> {
+        // Plain counters and strings; recover from poisoning like
+        // `RunWakeOpens`.
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// The result of [`run_wake`].
@@ -115,6 +209,7 @@ pub fn wake_for_send(
     db: &Database,
     hooks: &dyn OpsHooks,
     opens: &RunWakeOpens,
+    sends: &RunSends,
     ws: &Workspace,
     origin: SendOrigin,
     is_selected: impl FnOnce() -> bool,
@@ -126,6 +221,7 @@ pub fn wake_for_send(
                 background_work: true,
                 force_scm_poll: woke,
                 notify_scheduler: woke,
+                run_woke: false,
             })
         }
         SendWakeTransition::ForRun => {
@@ -138,6 +234,7 @@ pub fn wake_for_send(
                 // An open does what selecting does: poll it now.
                 force_scm_poll: woken.opened,
                 notify_scheduler: false,
+                run_woke: woken.woke,
             })
         }
         SendWakeTransition::EndRunWake => {
@@ -147,10 +244,15 @@ pub fn wake_for_send(
                 ..SendWake::default()
             })
         }
-        SendWakeTransition::None => Ok(SendWake {
-            background_work: not_quiet_for_run(&ws.id, ws.woken_for_run_at.as_deref(), opens),
-            ..SendWake::default()
-        }),
+        SendWakeTransition::None => {
+            let marker = ws.woken_for_run_at.as_deref();
+            Ok(SendWake {
+                background_work: not_quiet_for_run(&ws.id, marker, opens),
+                // The first fire after an early wake owns that run wake.
+                run_woke: origin.scheduled && marker.is_some_and(|m| sends.claim_early(&ws.id, m)),
+                ..SendWake::default()
+            })
+        }
     }
 }
 
@@ -169,26 +271,45 @@ fn not_quiet_for_run(workspace_id: &str, marker: Option<&str>, opens: &RunWakeOp
     marker.is_none_or(|m| opens.opened_during(workspace_id, m))
 }
 
-/// A scheduled send into a workspace that was asleep failed (the turn never
+/// What the caller knows about a scheduled send that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FailedSend {
+    /// The send owned the run wake ([`SendWake::run_woke`]).
+    pub run_woke: bool,
+    /// The user has the workspace on screen.
+    pub selected: bool,
+    /// An agent of the workspace is running (another session's turn).
+    pub agent_running: bool,
+    /// Another scheduled send into the workspace is still running
+    /// ([`RunSends::others_in_flight`]): its turn may not have started yet.
+    pub other_sends: bool,
+}
+
+/// A scheduled send that owned its run wake failed (the turn never
 /// started). Put the workspace back to sleep with the reason it had, rather
 /// than leave it awake for a run that isn't happening. Returns `true` when
-/// it went back to sleep (one `SleepChanged`).
+/// it went back to sleep (one `SleepChanged`); the caller then does the
+/// hand sleep's teardown.
 ///
-/// Leaves it awake when it wasn't asleep before the send (the user, or an
-/// early wake, woke it; a later run or the auto-sleep sweep handles it), when
-/// the user has it selected, or when an agent of its own is running (another
-/// session's turn). Only a still-set run-wake marker is returned to sleep, so
-/// a workspace the user woke or sent into meanwhile stays awake.
+/// Leaves it awake when the send didn't own the run wake, the user has it
+/// selected or opened it during the run wake, an agent of its own is
+/// running, or another scheduled send into it is still on its way. Only a
+/// still-set marker is returned to sleep, so a workspace the user woke or
+/// sent into meanwhile stays awake.
 pub fn return_after_failed_send(
     db: &Database,
     hooks: &dyn OpsHooks,
     opens: &RunWakeOpens,
     workspace_id: &str,
-    was_sleeping: bool,
-    selected: bool,
-    agent_running: bool,
+    failed: FailedSend,
 ) -> Result<bool, OpsError> {
-    if !was_sleeping || selected || agent_running {
+    if !failed.run_woke || failed.selected || failed.agent_running || failed.other_sends {
+        return Ok(false);
+    }
+    let Some(marker) = db.workspace_woken_for_run_at(workspace_id)? else {
+        return Ok(false);
+    };
+    if opens.opened_during(workspace_id, &marker) {
         return Ok(false);
     }
     run_wake::return_to_sleep(db, hooks, opens, workspace_id)
@@ -215,6 +336,7 @@ pub fn wake_early(
     db: &Database,
     hooks: &dyn OpsHooks,
     opens: &RunWakeOpens,
+    sends: &RunSends,
     settings: &SleepSettings,
     now: DateTime<Utc>,
     is_selected: impl Fn(&str) -> bool,
@@ -228,7 +350,13 @@ pub fn wake_early(
     let mut woken = Vec::new();
     for id in db.auto_slept_workspaces_firing_by(horizon)? {
         match run_wake(db, hooks, opens, &id, || is_selected(&id)) {
-            Ok(r) if r.woke => woken.push(id),
+            Ok(r) if r.woke => {
+                // The run's send claims this wake (see `RunSends`).
+                if let Some(marker) = db.workspace_woken_for_run_at(&id)? {
+                    sends.record_early(&id, &marker);
+                }
+                woken.push(id);
+            }
             Ok(_) => {}
             Err(error) => tracing::warn!(
                 target: "claudette::scheduling",
@@ -243,6 +371,30 @@ pub fn wake_early(
         .and_then(|at| DateTime::parse_from_rfc3339(&at).ok())
         .map(|at| at.with_timezone(&Utc) - window);
     Ok(WakeEarly { woken, next_at })
+}
+
+/// How long the scheduler loop sleeps: until the next fire or the next
+/// early wake, whichever is sooner, between 250ms and 60s.
+///
+/// A next fire already in the past waits the full 60s, as before (a fire
+/// the loop couldn't dispatch must not spin it). An early wake whose time
+/// passed while tasks dispatched is due now, so it waits only the floor.
+pub fn scheduler_wait(
+    now: DateTime<Utc>,
+    next_fire: Option<DateTime<Utc>>,
+    early_wake_at: Option<DateTime<Utc>>,
+) -> std::time::Duration {
+    let next_fire_in = next_fire.and_then(|at| (at - now).to_std().ok());
+    let early_wake_in = early_wake_at.map(|at| (at - now).to_std().unwrap_or_default());
+    next_fire_in
+        .into_iter()
+        .chain(early_wake_in)
+        .min()
+        .unwrap_or(std::time::Duration::from_secs(60))
+        .clamp(
+            std::time::Duration::from_millis(250),
+            std::time::Duration::from_secs(60),
+        )
 }
 
 #[cfg(test)]
@@ -356,10 +508,25 @@ mod tests {
         let (db, hooks) = asleep(SleepReason::User);
         let opens = RunWakeOpens::default();
         let before = hooks.count();
-        let wake =
-            wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), SCHEDULED, || false).unwrap();
+        let wake = wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &row(&db, "w1"),
+            SCHEDULED,
+            || false,
+        )
+        .unwrap();
 
-        assert_eq!(wake, quiet(), "run wake starts no background work");
+        assert_eq!(
+            wake,
+            SendWake {
+                run_woke: true,
+                ..quiet()
+            },
+            "run wake starts no background work"
+        );
         let ws = row(&db, "w1");
         assert!(!ws.sleeping);
         assert!(ws.woken_for_run_at.is_some(), "marker set");
@@ -374,18 +541,43 @@ mod tests {
     fn later_sends_in_an_unopened_run_wake_stay_quiet() {
         let (db, hooks) = asleep(SleepReason::Auto);
         let opens = RunWakeOpens::default();
-        wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), SCHEDULED, || false).unwrap();
+        wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &row(&db, "w1"),
+            SCHEDULED,
+            || false,
+        )
+        .unwrap();
         for origin in [SCHEDULED, APP] {
-            let wake =
-                wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), origin, || false).unwrap();
+            let wake = wake_for_send(
+                &db,
+                &hooks,
+                &opens,
+                &RunSends::default(),
+                &row(&db, "w1"),
+                origin,
+                || false,
+            )
+            .unwrap();
             assert_eq!(wake, quiet());
             assert!(row(&db, "w1").woken_for_run_at.is_some());
         }
         // Once opened, turns do background work again, and the marker
         // stays (the return intent survives the open).
         run_wake::note_user_opened(&db, &opens, "w1").unwrap();
-        let wake =
-            wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), SCHEDULED, || false).unwrap();
+        let wake = wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &row(&db, "w1"),
+            SCHEDULED,
+            || false,
+        )
+        .unwrap();
         assert!(wake.background_work);
         assert!(row(&db, "w1").woken_for_run_at.is_some());
     }
@@ -398,10 +590,18 @@ mod tests {
         let (db, hooks) = asleep(SleepReason::User);
         let opens = RunWakeOpens::default();
         let mut saw_marker = false;
-        let wake = wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), SCHEDULED, || {
-            saw_marker = db.workspace_woken_for_run_at("w1").unwrap().is_some();
-            true
-        })
+        let wake = wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &row(&db, "w1"),
+            SCHEDULED,
+            || {
+                saw_marker = db.workspace_woken_for_run_at("w1").unwrap().is_some();
+                true
+            },
+        )
         .unwrap();
         assert!(saw_marker, "selection must be read after the marker is set");
         assert_eq!(
@@ -410,6 +610,7 @@ mod tests {
                 background_work: true,
                 force_scm_poll: true,
                 notify_scheduler: false,
+                run_woke: true,
             }
         );
         let ws = row(&db, "w1");
@@ -423,14 +624,23 @@ mod tests {
         for origin in [OWNER, APP] {
             let (db, hooks) = asleep(SleepReason::User);
             let opens = RunWakeOpens::default();
-            let wake =
-                wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), origin, || false).unwrap();
+            let wake = wake_for_send(
+                &db,
+                &hooks,
+                &opens,
+                &RunSends::default(),
+                &row(&db, "w1"),
+                origin,
+                || false,
+            )
+            .unwrap();
             assert_eq!(
                 wake,
                 SendWake {
                     background_work: true,
                     force_scm_poll: true,
                     notify_scheduler: true,
+                    run_woke: false,
                 }
             );
             let ws = row(&db, "w1");
@@ -444,10 +654,28 @@ mod tests {
     fn owner_send_ends_the_run_wake() {
         let (db, hooks) = asleep(SleepReason::Auto);
         let opens = RunWakeOpens::default();
-        wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), SCHEDULED, || false).unwrap();
+        wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &row(&db, "w1"),
+            SCHEDULED,
+            || false,
+        )
+        .unwrap();
         let events = hooks.count();
 
-        let wake = wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), OWNER, || false).unwrap();
+        let wake = wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &row(&db, "w1"),
+            OWNER,
+            || false,
+        )
+        .unwrap();
         assert!(wake.background_work);
         let ws = row(&db, "w1");
         assert!(!ws.sleeping);
@@ -465,7 +693,16 @@ mod tests {
         let opens = RunWakeOpens::default();
         let stale = row(&db, "w1");
         workspace_sleep::wake(&db, &hooks, "w1").unwrap();
-        let wake = wake_for_send(&db, &hooks, &opens, &stale, SCHEDULED, || true).unwrap();
+        let wake = wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &stale,
+            SCHEDULED,
+            || true,
+        )
+        .unwrap();
         assert_eq!(
             wake,
             SendWake {
@@ -482,8 +719,16 @@ mod tests {
         let hooks = CountingHooks::default();
         let opens = RunWakeOpens::default();
         for origin in [SCHEDULED, OWNER, APP] {
-            let wake =
-                wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), origin, || false).unwrap();
+            let wake = wake_for_send(
+                &db,
+                &hooks,
+                &opens,
+                &RunSends::default(),
+                &row(&db, "w1"),
+                origin,
+                || false,
+            )
+            .unwrap();
             assert_eq!(
                 wake,
                 SendWake {
@@ -495,49 +740,269 @@ mod tests {
         assert_eq!(hooks.count(), 0);
     }
 
-    /// A scheduled send that run-woke the workspace and then failed puts it
-    /// back to sleep with its original reason; not when it was awake before,
-    /// is on screen, or has another agent running, or when the user ended
-    /// the run wake meanwhile.
+    const FAILED_OWNER: FailedSend = FailedSend {
+        run_woke: true,
+        selected: false,
+        agent_running: false,
+        other_sends: false,
+    };
+
+    /// A scheduled send that owned its run wake and then failed puts the
+    /// workspace back to sleep with its original reason.
     #[test]
-    fn failed_scheduled_send_returns_the_workspace_to_sleep() {
+    fn failed_send_that_owned_the_run_wake_returns_it_to_sleep() {
         let (db, hooks) = asleep(SleepReason::Auto);
         let opens = RunWakeOpens::default();
-        wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), SCHEDULED, || false).unwrap();
-
-        for (was_sleeping, selected, agent_running) in [
-            (false, false, false),
-            (true, true, false),
-            (true, false, true),
-        ] {
-            assert!(
-                !return_after_failed_send(
-                    &db,
-                    &hooks,
-                    &opens,
-                    "w1",
-                    was_sleeping,
-                    selected,
-                    agent_running
-                )
-                .unwrap()
-            );
-            assert!(!row(&db, "w1").sleeping);
-        }
+        let sends = RunSends::default();
+        let wake = wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &sends,
+            &row(&db, "w1"),
+            SCHEDULED,
+            || false,
+        )
+        .unwrap();
+        assert!(wake.run_woke);
         let events = hooks.count();
-        assert!(return_after_failed_send(&db, &hooks, &opens, "w1", true, false, false).unwrap());
+        let failed = FailedSend {
+            run_woke: wake.run_woke,
+            ..FAILED_OWNER
+        };
+        assert!(return_after_failed_send(&db, &hooks, &opens, "w1", failed).unwrap());
         let ws = row(&db, "w1");
         assert!(ws.sleeping);
         assert_eq!(ws.sleep_reason, SleepReason::Auto);
         assert_eq!(ws.woken_for_run_at, None);
         assert_eq!(hooks.count(), events + 1);
+    }
 
-        // The user's send ended the run wake first: stays awake.
+    /// Each guard keeps the workspace awake on its own.
+    #[test]
+    fn failed_send_stays_awake_when_any_guard_holds() {
+        for failed in [
+            FailedSend {
+                run_woke: false,
+                ..FAILED_OWNER
+            },
+            FailedSend {
+                selected: true,
+                ..FAILED_OWNER
+            },
+            FailedSend {
+                agent_running: true,
+                ..FAILED_OWNER
+            },
+            FailedSend {
+                other_sends: true,
+                ..FAILED_OWNER
+            },
+        ] {
+            let (db, hooks) = asleep(SleepReason::Auto);
+            let opens = RunWakeOpens::default();
+            wake_for_send(
+                &db,
+                &hooks,
+                &opens,
+                &RunSends::default(),
+                &row(&db, "w1"),
+                SCHEDULED,
+                || false,
+            )
+            .unwrap();
+            assert!(
+                !return_after_failed_send(&db, &hooks, &opens, "w1", failed).unwrap(),
+                "{failed:?}"
+            );
+            assert!(!row(&db, "w1").sleeping, "{failed:?}");
+        }
+    }
+
+    /// The user opened it during the run wake (then switched away): their
+    /// terminals and commands there must not be killed by a failed send.
+    #[test]
+    fn failed_send_stays_awake_when_opened_during_the_run_wake() {
         let (db, hooks) = asleep(SleepReason::User);
-        wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), SCHEDULED, || false).unwrap();
-        wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), OWNER, || false).unwrap();
-        assert!(!return_after_failed_send(&db, &hooks, &opens, "w1", true, false, false).unwrap());
+        let opens = RunWakeOpens::default();
+        wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &row(&db, "w1"),
+            SCHEDULED,
+            || false,
+        )
+        .unwrap();
+        run_wake::note_user_opened(&db, &opens, "w1").unwrap();
+        assert!(!return_after_failed_send(&db, &hooks, &opens, "w1", FAILED_OWNER).unwrap());
         assert!(!row(&db, "w1").sleeping);
+    }
+
+    /// The user's send ended the run wake first: stays awake.
+    #[test]
+    fn failed_send_stays_awake_after_the_owner_ended_the_run_wake() {
+        let (db, hooks) = asleep(SleepReason::User);
+        let opens = RunWakeOpens::default();
+        let sends = RunSends::default();
+        wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &sends,
+            &row(&db, "w1"),
+            SCHEDULED,
+            || false,
+        )
+        .unwrap();
+        wake_for_send(&db, &hooks, &opens, &sends, &row(&db, "w1"), OWNER, || {
+            false
+        })
+        .unwrap();
+        assert!(!return_after_failed_send(&db, &hooks, &opens, "w1", FAILED_OWNER).unwrap());
+        assert!(!row(&db, "w1").sleeping);
+    }
+
+    /// A second send into a workspace another fire already run-woke does
+    /// not own the run wake, so its failure can't sleep the workspace
+    /// under the first send's turn.
+    #[test]
+    fn only_the_send_that_woke_it_owns_the_run_wake() {
+        let (db, hooks) = asleep(SleepReason::Auto);
+        let opens = RunWakeOpens::default();
+        let sends = RunSends::default();
+        let first = wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &sends,
+            &row(&db, "w1"),
+            SCHEDULED,
+            || false,
+        )
+        .unwrap();
+        let second = wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &sends,
+            &row(&db, "w1"),
+            SCHEDULED,
+            || false,
+        )
+        .unwrap();
+        assert!(first.run_woke);
+        assert!(!second.run_woke);
+    }
+
+    /// After an early wake, the first fire claims the run wake (its failure
+    /// may return the workspace to sleep); later sends don't.
+    #[test]
+    fn the_first_fire_after_an_early_wake_owns_the_run_wake() {
+        let now = Utc::now();
+        let (db, hooks) = fire_in(SleepReason::Auto, now, 60);
+        let opens = RunWakeOpens::default();
+        let sends = RunSends::default();
+        let r = wake_early(
+            &db,
+            &hooks,
+            &opens,
+            &sends,
+            &settings(true, "2"),
+            now,
+            |_| false,
+        )
+        .unwrap();
+        assert_eq!(r.woken.len(), 1);
+
+        // An app send (Monitor) doesn't claim it.
+        let app =
+            wake_for_send(&db, &hooks, &opens, &sends, &row(&db, "w1"), APP, || false).unwrap();
+        assert!(!app.run_woke);
+        let fire = wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &sends,
+            &row(&db, "w1"),
+            SCHEDULED,
+            || false,
+        )
+        .unwrap();
+        assert!(fire.run_woke);
+        let again = wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &sends,
+            &row(&db, "w1"),
+            SCHEDULED,
+            || false,
+        )
+        .unwrap();
+        assert!(!again.run_woke);
+        // With a separate record (no early wake recorded), nothing claims.
+        let (db, hooks) = fire_in(SleepReason::Auto, now, 60);
+        wake_early(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &settings(true, "2"),
+            now,
+            |_| false,
+        )
+        .unwrap();
+        let fire = wake_for_send(
+            &db,
+            &hooks,
+            &opens,
+            &sends,
+            &row(&db, "w1"),
+            SCHEDULED,
+            || false,
+        )
+        .unwrap();
+        assert!(!fire.run_woke);
+    }
+
+    #[test]
+    fn in_flight_counts_other_sends() {
+        let sends = RunSends::default();
+        let a = sends.enter("w1");
+        assert!(!sends.others_in_flight("w1"));
+        let b = sends.enter("w1");
+        let _other = sends.enter("w2");
+        assert!(sends.others_in_flight("w1"));
+        drop(b);
+        assert!(!sends.others_in_flight("w1"));
+        drop(a);
+        assert!(!sends.others_in_flight("w1"));
+        assert!(sends.lock().in_flight.get("w1").is_none());
+    }
+
+    #[test]
+    fn scheduler_wait_takes_the_sooner_deadline() {
+        let now = Utc::now();
+        let secs = |s: i64| Some(now + Duration::seconds(s));
+        let d = std::time::Duration::from_secs;
+        let floor = std::time::Duration::from_millis(250);
+        // Nothing scheduled: the 60s cap.
+        assert_eq!(scheduler_wait(now, None, None), d(60));
+        // Only a fire, or only an early wake.
+        assert_eq!(scheduler_wait(now, secs(10), None), d(10));
+        assert_eq!(scheduler_wait(now, None, secs(20)), d(20));
+        // The sooner of the two, either way round.
+        assert_eq!(scheduler_wait(now, secs(30), secs(20)), d(20));
+        assert_eq!(scheduler_wait(now, secs(15), secs(20)), d(15));
+        // Capped at 60s.
+        assert_eq!(scheduler_wait(now, secs(600), secs(300)), d(60));
+        // An early wake that already passed is due now (the floor).
+        assert_eq!(scheduler_wait(now, secs(30), secs(-5)), floor);
+        // A past fire keeps today's 60s wait; an early wake still wins.
+        assert_eq!(scheduler_wait(now, secs(-5), None), d(60));
+        assert_eq!(scheduler_wait(now, secs(-5), secs(12)), d(12));
     }
 
     // ---- wake early ----
@@ -575,7 +1040,16 @@ mod tests {
         let opens = RunWakeOpens::default();
 
         // 4 minutes out, window 3: not yet; the next pass is at fire - 3.
-        let r = wake_early(&db, &hooks, &opens, &settings(true, "3"), now, |_| false).unwrap();
+        let r = wake_early(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &settings(true, "3"),
+            now,
+            |_| false,
+        )
+        .unwrap();
         assert!(r.woken.is_empty());
         assert!(row(&db, "w1").sleeping);
         let next = r.next_at.unwrap();
@@ -586,7 +1060,16 @@ mod tests {
         );
 
         // At fire - 3 it wakes for the run, quietly.
-        let r = wake_early(&db, &hooks, &opens, &settings(true, "3"), next, |_| false).unwrap();
+        let r = wake_early(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &settings(true, "3"),
+            next,
+            |_| false,
+        )
+        .unwrap();
         assert_eq!(r.woken, vec!["w1".to_string()]);
         let ws = row(&db, "w1");
         assert!(!ws.sleeping);
@@ -602,19 +1085,46 @@ mod tests {
         // Auto-sleep off: no early wake, even with minutes stored.
         let (db, hooks) = fire_in(SleepReason::Auto, now, 60);
         let opens = RunWakeOpens::default();
-        let r = wake_early(&db, &hooks, &opens, &settings(false, "5"), now, |_| false).unwrap();
+        let r = wake_early(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &settings(false, "5"),
+            now,
+            |_| false,
+        )
+        .unwrap();
         assert_eq!(r, WakeEarly::default());
         assert!(row(&db, "w1").sleeping);
 
         // Slept by hand: wakes at the fire, never early.
         let (db, hooks) = fire_in(SleepReason::User, now, 60);
-        let r = wake_early(&db, &hooks, &opens, &settings(true, "5"), now, |_| false).unwrap();
+        let r = wake_early(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &settings(true, "5"),
+            now,
+            |_| false,
+        )
+        .unwrap();
         assert!(r.woken.is_empty());
         assert!(row(&db, "w1").sleeping);
 
         // Minutes 0: wakes at the fire.
         let (db, hooks) = fire_in(SleepReason::Auto, now, 30);
-        let r = wake_early(&db, &hooks, &opens, &settings(true, "0"), now, |_| false).unwrap();
+        let r = wake_early(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &settings(true, "0"),
+            now,
+            |_| false,
+        )
+        .unwrap();
         assert_eq!(r, WakeEarly::default());
         assert!(row(&db, "w1").sleeping);
     }
@@ -625,12 +1135,22 @@ mod tests {
         let now = Utc::now();
         let opens = RunWakeOpens::default();
         let (db, hooks) = fire_in(SleepReason::Auto, now, 6 * 60);
-        let r = wake_early(&db, &hooks, &opens, &settings(true, "60"), now, |_| false).unwrap();
+        let r = wake_early(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &settings(true, "60"),
+            now,
+            |_| false,
+        )
+        .unwrap();
         assert!(r.woken.is_empty(), "6 minutes out is past the 5-minute cap");
         let r = wake_early(
             &db,
             &hooks,
             &opens,
+            &RunSends::default(),
             &settings(true, "60"),
             now + Duration::seconds(61),
             |_| false,
@@ -645,9 +1165,15 @@ mod tests {
         let now = Utc::now();
         let (db, hooks) = fire_in(SleepReason::Auto, now, 60);
         let opens = RunWakeOpens::default();
-        wake_early(&db, &hooks, &opens, &settings(true, "2"), now, |id| {
-            id == "w1"
-        })
+        wake_early(
+            &db,
+            &hooks,
+            &opens,
+            &RunSends::default(),
+            &settings(true, "2"),
+            now,
+            |id| id == "w1",
+        )
         .unwrap();
         let ws = row(&db, "w1");
         assert!(ws.woken_for_run_at.is_some());

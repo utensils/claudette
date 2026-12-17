@@ -77,9 +77,23 @@ pub(crate) async fn sleep_workspace_inner(
             .and_then(|w| w.worktree_path)
     };
 
+    teardown_slept_workspace(id, worktree_path.as_deref(), app, state).await;
+    Ok(())
+}
+
+/// Stop everything this process runs for a workspace that was just put to
+/// sleep: agent processes, the env-provider and file watchers (and the
+/// cached env they kept fresh), then rebuild the tray. Shared by the hand
+/// sleep and every automatic return to sleep so they can't drift.
+pub(crate) async fn teardown_slept_workspace(
+    id: &str,
+    worktree_path: Option<&str>,
+    app: &AppHandle,
+    state: &AppState,
+) {
     stop_workspace_agents(id, state).await;
 
-    if let Some(ref wt_path) = worktree_path {
+    if let Some(wt_path) = worktree_path {
         if let Some(watcher) = state.env_watcher.read().await.as_ref() {
             watcher.unregister(Path::new(wt_path), None);
         }
@@ -92,7 +106,6 @@ pub(crate) async fn sleep_workspace_inner(
     }
 
     crate::tray::rebuild_tray(app);
-    Ok(())
 }
 
 /// Wake a workspace. Returns whether it was asleep.
