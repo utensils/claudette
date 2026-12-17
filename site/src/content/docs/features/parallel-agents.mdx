@@ -99,11 +99,18 @@ Each agent session has a lifecycle:
 
 - **Running** — the agent is actively processing a prompt (shown with a status indicator in the sidebar)
 - **Idle** — the agent is waiting for your next prompt
+- **Waiting** — the agent is idle and a scheduled task is set to run in this workspace; see [Next run in the sidebar](#next-run-in-the-sidebar)
 - **Stopped** — the session has ended; send a new message to restart it
 
 Press **Escape** to stop a running agent at any time.
 
 When an agent mentions a workspace file such as `README.md` or `src/main.rs` in the chat transcript, click it to open that file in Claudette's editor tab. Absolute paths in inline code, such as `/tmp/report.csv`, can also be clicked; Claudette opens them with your system's default app when they are outside the current workspace. Web links in the transcript still open in your default browser.
+
+### Next run in the sidebar
+
+A Waiting workspace shows when it runs next at the right edge of its sidebar row: a countdown under 24 hours (`in 2h 14m`), the weekday and time within a week (`Fri 10:00`), otherwise a date. The pull request tag moves into the row's hover card, which reads **Waiting · next run in …**, then the task, its schedule, and how many more tasks run in the workspace. A sleeping workspace with a scheduled task reads `wakes Sun 06:00` in place of the countdown.
+
+Right-click the workspace for **Next run · Today 09:00**, which opens the task in the Loops and Schedules view, and for **Wakes at 09:00 for …** under **Sleep**. On the dashboard, a Waiting card shows **Next run** with the task and its schedule, and Waiting workspaces count under **Idle** in the status chips. In the Loops and Schedules agenda, a fire whose workspace is asleep is marked **wakes to run**.
 
 ## Workspace Context Menu
 

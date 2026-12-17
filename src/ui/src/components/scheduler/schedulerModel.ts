@@ -26,6 +26,12 @@ export function liveWorkspaceId(task: ScheduledTask): string | null {
   return task.workspace_id;
 }
 
+/** Whether a fire of `task` wakes its workspace: it targets an existing
+ *  workspace (not a new one per run) that is asleep right now. */
+export function wakesToRun(task: ScheduledTask, asleepWorkspaceIds: ReadonlySet<string>): boolean {
+  return !task.create_new_workspace && task.workspace_id !== null && asleepWorkspaceIds.has(task.workspace_id);
+}
+
 /** The session whose live agent status tells us if this task is running:
  *  its fixed target, or — for new-session / new-workspace tasks — the session
  *  the last fire created. */

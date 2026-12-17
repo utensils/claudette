@@ -181,5 +181,15 @@
   "context_rename_factory_lead_disabled": "ファクトリーのリードは名前を変更できません",
   "factory_unread_pill_one": "{{count}} 件完了",
   "factory_unread_pill_other": "{{count}} 件完了",
-  "factory_unread_pill_aria": "{{name}} 内で未確認の完了がある最初のワークスペースを開く"
+  "factory_unread_pill_aria": "{{name}} 内で未確認の完了がある最初のワークスペースを開く",
+  "next_run_in": "{{time}} 後",
+  "next_run_due": "まもなく",
+  "next_run_wakes": "{{when}} に起動",
+  "next_run_one_time": "1 回のみ",
+  "next_run_card_waiting": "実行待ち · 次回 {{when}}",
+  "next_run_card_sleeping": "スリープ中 · {{when}} に起動",
+  "next_run_more_tasks_one": "ほか {{count}} 件のタスク",
+  "next_run_more_tasks_other": "ほか {{count}} 件のタスク",
+  "context_sleep_wakes_at": "{{task}} のため {{when}} に起動",
+  "context_next_run": "次回の実行 · {{when}}"
 }

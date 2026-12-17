@@ -159,5 +159,8 @@
   "detail_success_workspace_deleted": "已删除的工作区",
   "detail_success_hint_deleted": "其工作区已删除，无法打开",
   "detail_success_hint_unlinked": "其聊天已切换到新会话，无法打开",
-  "detail_success_rows_capped": "显示 {{total}} 个会话中最近的 {{shown}} 个。按日和按原因筛选只覆盖这些会话。"
+  "detail_success_rows_capped": "显示 {{total}} 个会话中最近的 {{shown}} 个。按日和按原因筛选只覆盖这些会话。",
+  "card_next_run": "下次运行 {{when}}",
+  "card_wakes": "{{when}} 唤醒",
+  "card_schedule_once": "仅一次"
 }

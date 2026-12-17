@@ -148,5 +148,6 @@
   "empty_title": "スケジュールはまだありません",
   "empty_body_before": "ループは cron スケジュールでプロンプトを実行し、単発タスクは 1 回だけ実行されます。チャットでエージェントに",
   "empty_example": "/loop 15m check CI",
-  "empty_body_after": "と頼むか、「新しいスケジュールタスク」を使ってください。"
+  "empty_body_after": "と頼むか、「新しいスケジュールタスク」を使ってください。",
+  "agenda_wakes_to_run": "実行のため起動"
 }

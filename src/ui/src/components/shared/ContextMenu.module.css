@@ -69,6 +69,31 @@
   white-space: nowrap;
 }
 
+/* An item with a second line: the icon stays level with the label. */
+.itemWithDescription {
+  align-items: flex-start;
+}
+
+.itemWithDescription .icon {
+  margin-top: 2px;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-faint);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
 .shortcut {
   margin-left: auto;
   color: var(--text-dim);

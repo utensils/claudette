@@ -148,5 +148,6 @@
   "empty_title": "Nada agendado ainda",
   "empty_body_before": "Loops executam um prompt em um agendamento cron; tarefas únicas executam uma vez. Peça a um agente com",
   "empty_example": "/loop 15m check CI",
-  "empty_body_after": "em qualquer chat, ou use Nova tarefa agendada."
+  "empty_body_after": "em qualquer chat, ou use Nova tarefa agendada.",
+  "agenda_wakes_to_run": "desperta para executar"
 }

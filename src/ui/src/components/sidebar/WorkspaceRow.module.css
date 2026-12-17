@@ -46,3 +46,36 @@
 .pendingGlyph {
   color: var(--text-muted);
 }
+
+/* Next run (Waiting rows) or wake time (sleeping rows with a schedule): the
+   right-edge slot the elapsed time and PR tag use. Mono, tabular, never
+   coral. Shrinks and ellipsizes before it can overlap the name or clip. */
+.nextRun {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  font-family: var(--font-mono);
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  font-weight: var(--type-micro-weight);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.nextRun > svg {
+  flex-shrink: 0;
+}
+
+.nextRunText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nextRunDim {
+  color: var(--text-faint);
+}

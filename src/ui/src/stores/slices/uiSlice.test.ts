@@ -112,6 +112,18 @@ describe("uiSlice documents library and pane", () => {
     expect(s.schedulerOpen).toBe(false);
   });
 
+  it("opening Schedules for a task remembers it until the page clears it", () => {
+    useAppStore.setState({ settingsOpen: true, documentsOpen: true });
+    useAppStore.getState().openSchedulerForTask("t1");
+    const s = useAppStore.getState();
+    expect(s.schedulerOpen).toBe(true);
+    expect(s.settingsOpen).toBe(false);
+    expect(s.documentsOpen).toBe(false);
+    expect(s.schedulerFocusTaskId).toBe("t1");
+    useAppStore.getState().clearSchedulerFocus();
+    expect(useAppStore.getState().schedulerFocusTaskId).toBeNull();
+  });
+
   it("opening Settings or the scheduler closes the library", () => {
     useAppStore.getState().openDocuments();
     useAppStore.getState().openSettings();

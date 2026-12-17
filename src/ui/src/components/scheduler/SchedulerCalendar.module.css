@@ -850,6 +850,18 @@
   color: var(--text-dim);
 }
 
+/* A fire whose workspace is asleep: it wakes the workspace to run. Takes the
+   countdown's slot; faint, never coral. */
+.agendaWakes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--type-micro-size);
+  line-height: 20px;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
 .agendaEmpty {
   margin: 0;
   padding: 6px 16px;

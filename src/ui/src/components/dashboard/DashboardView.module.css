@@ -381,6 +381,36 @@
 .stateSleeping { color: var(--text-dim); }
 .stateWaiting { color: var(--status-waiting); }
 
+/* A waiting or sleeping card's soonest scheduled run: when, then which task. */
+.cardNext {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.cardNext > svg {
+  flex-shrink: 0;
+}
+
+.cardNextWhen {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.cardNextTask {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-faint);
+}
+
 .cardSub {
   display: flex;
   align-items: center;

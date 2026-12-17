@@ -148,5 +148,6 @@
   "empty_title": "Noch nichts geplant",
   "empty_body_before": "Schleifen führen einen Prompt nach Cron-Zeitplan aus; Einmal-Aufgaben laufen einmal. Bitte einen Agenten mit",
   "empty_example": "/loop 15m check CI",
-  "empty_body_after": "in einem Chat darum, oder nutze „Neue geplante Aufgabe“."
+  "empty_body_after": "in einem Chat darum, oder nutze „Neue geplante Aufgabe“.",
+  "agenda_wakes_to_run": "wacht zum Ausführen auf"
 }
