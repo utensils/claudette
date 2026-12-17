@@ -12,6 +12,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import type { Workspace } from "../../types/workspace";
 import type { ChatSession } from "../../types/chat";
 import { actUi, cleanupUi, renderUi } from "../ui/test-render";
+import type { ScheduledTask } from "../../services/tauri";
 import { WorkspaceRow, type WorkspaceRowActions } from "./WorkspaceRow";
 import { formatElapsedCompact } from "../../utils/format";
 import { repoAttention, workspaceRowBadge } from "./workspaceRowState";
@@ -134,6 +135,37 @@ describe("formatElapsedCompact", () => {
     expect(formatElapsedCompact(22)).toBe("22s");
     expect(formatElapsedCompact(4 * 60 + 12)).toBe("4m");
     expect(formatElapsedCompact(65 * 60)).toBe("1h 5m");
+  });
+});
+
+describe("WorkspaceRow waiting glyph", () => {
+  const task = {
+    id: "t-w",
+    workspace_id: "a",
+    enabled: true,
+    create_new_workspace: false,
+    next_fire_at: "2099-01-01T00:00:00Z",
+  } as unknown as ScheduledTask;
+
+  afterEach(async () => {
+    await cleanupUi();
+  });
+
+  it("shows waiting for an idle workspace with an active task, idle otherwise", async () => {
+    useAppStore.setState({
+      workspaces: [makeWorkspace("a"), makeWorkspace("b")],
+      sessionsByWorkspace: { a: [makeSession("sa", "a")], b: [makeSession("sb", "b")] },
+      unreadCompletions: new Set<string>(),
+      scheduledTasks: [task],
+    });
+    const { container } = await renderUi(<>{row("a", {})}{row("b", {})}</>);
+    const states = [...container.querySelectorAll("[data-state]")].map((e) => e.getAttribute("data-state"));
+    expect(states).toEqual(["waiting", "idle"]);
+    expect(container.querySelector('[data-state="waiting"]')?.getAttribute("aria-label")).toBe(
+      "agent_status_waiting",
+    );
+    await actUi(() => useAppStore.setState({ scheduledTasks: [] }));
+    expect(container.querySelector('[data-state="waiting"]')).toBeNull();
   });
 });
 

@@ -77,6 +77,7 @@ const KIND_FOR_STATE: Record<AgentStatusState, SessionStatusKind["kind"]> = {
   done: "unread",
   stopped: "stopped",
   idle: "idle",
+  waiting: "idle",
   sleeping: "idle",
 };
 

@@ -354,6 +354,7 @@
   "agent_status_done": "Terminé",
   "agent_status_stopped": "Arrêté",
   "agent_status_idle": "Inactif",
+  "agent_status_waiting": "En attente",
   "agent_status_sleeping": "En veille",
   "metrics_usage_title": "Utilisation par modèle",
   "metrics_usage_range_label": "Période",

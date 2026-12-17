@@ -38,6 +38,7 @@ function entry(id: string, overrides: Partial<DashboardEntry> = {}): DashboardEn
 
 describe("statusBucket", () => {
   it("maps glyph states to chips, with done and plan both under To review", () => {
+    expect(statusBucket("waiting")).toBe("idle");
     expect(statusBucket("running")).toBe("running");
     expect(statusBucket("needs-you")).toBe("needs-you");
     expect(statusBucket("plan")).toBe("review");

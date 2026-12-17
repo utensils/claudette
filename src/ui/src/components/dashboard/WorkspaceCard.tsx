@@ -35,6 +35,7 @@ const STATE_KEY = {
   done: "agent_status_done",
   stopped: "agent_status_stopped",
   idle: "agent_status_idle",
+  waiting: "agent_status_waiting",
   sleeping: "agent_status_sleeping",
 } as const satisfies Record<AgentStatusState, string>;
 
@@ -45,6 +46,7 @@ const STATE_CLASS: Record<AgentStatusState, string> = {
   done: styles.stateDone,
   stopped: styles.stateStopped,
   idle: styles.stateIdle,
+  waiting: styles.stateWaiting,
   sleeping: styles.stateSleeping,
 };
 

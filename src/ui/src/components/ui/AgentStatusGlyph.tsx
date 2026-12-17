@@ -26,7 +26,7 @@ type CellIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
  *  walks this path; position in the array is the cell's step offset. */
 export const RING_ORDER: readonly CellIndex[] = [0, 1, 2, 5, 8, 7, 6, 3];
 
-/** Cells lit (full opacity) for each glyph; all seven patterns differ, so the
+/** Cells lit (full opacity) for each glyph; all eight patterns differ, so the
  *  states read in greyscale. Running shows its 3-cell snake (top row is
  *  the reduced-motion freeze frame) over the dim ring; when animating,
  *  the CSS walks the lit run around RING_ORDER. */
@@ -37,6 +37,7 @@ export const GLYPH_CELLS: Record<AgentStatusState, readonly CellIndex[]> = {
   done: [3, 7, 5, 2], // check
   stopped: [0, 2, 4, 6, 8], // X
   idle: [4], // single dim centre pixel
+  waiting: [1, 4, 5], // lit over the dim ring (as running's ring), never animated
   sleeping: [0, 1, 3, 6, 7], // crescent: the ring without its right column
 };
 
@@ -47,6 +48,7 @@ const STATE_CLASS: Record<AgentStatusState, string> = {
   done: styles.done,
   stopped: styles.stopped,
   idle: styles.idle,
+  waiting: styles.waiting,
   sleeping: styles.sleeping,
 };
 
@@ -56,7 +58,7 @@ const CELLS: readonly CellIndex[] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
  * The pixel glyph for an agent's state, without any i18n dependency (the
  * rich block kit uses it directly; `AgentStatus` adds the default label).
  * A 3×3 grid that reads at 9px.
- * Shape carries the meaning and colour confirms it, so all seven states are
+ * Shape carries the meaning and colour confirms it, so all eight states are
  * distinct in greyscale. Only `running` (snake, one cell per
  * `--pulse-step`) and `needs-you` (1.6s blink) move, both in pure CSS.
  */

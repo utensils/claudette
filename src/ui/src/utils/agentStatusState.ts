@@ -3,7 +3,7 @@ import type { SessionAgentStatus, SessionAttentionKind } from "../types/chat";
 import type { SessionStatusKind } from "../components/shared/SessionStatusIcon";
 import { isAgentBusy } from "./agentStatus";
 
-/** The seven glyphs the `components/ui` AgentStatus primitive can draw. */
+/** The eight glyphs the `components/ui` AgentStatus primitive can draw. */
 export type AgentStatusState =
   | "running"
   | "needs-you"
@@ -11,6 +11,7 @@ export type AgentStatusState =
   | "done"
   | "stopped"
   | "idle"
+  | "waiting"
   | "sleeping";
 
 export interface AgentStatusStateInput {
@@ -29,6 +30,10 @@ export interface AgentStatusStateInput {
    *  (`utils/liveAgentTasks.ts`). Reads as running; background Bash does
    *  not, so a long-lived dev server never makes a workspace look busy. */
   backgroundAgents?: boolean;
+  /** The soonest upcoming scheduled run of this workspace
+   *  (`nextRunAtByWorkspace` in `utils/workspaceNextRun.ts`), or none. It
+   *  only replaces idle: every busier state, sleeping and stopped win. */
+  nextRunAt?: string | null;
 }
 
 /**
@@ -41,10 +46,11 @@ export interface AgentStatusStateInput {
  *   → Running / Compacting, or background agents working → running
  *   → Stopped / { Error } → stopped
  *   → asleep (and not busy) → sleeping
+ *   → a scheduled run is upcoming → waiting
  *   → Idle / IdleWithBackground / unknown → idle
  */
 export function agentStatusState(input: AgentStatusStateInput): AgentStatusState {
-  const { agentStatus, needsAttention, attentionKind, unreadCompletion, sleeping, backgroundAgents } = input;
+  const { agentStatus, needsAttention, attentionKind, unreadCompletion, sleeping, backgroundAgents, nextRunAt } = input;
   if (needsAttention) {
     return attentionKind === "Plan" ? "plan" : "needs-you";
   }
@@ -58,7 +64,7 @@ export function agentStatusState(input: AgentStatusStateInput): AgentStatusState
   if (agentStatus === "Stopped" || (agentStatus != null && typeof agentStatus === "object")) {
     return "stopped";
   }
-  return "idle";
+  return nextRunAt ? "waiting" : "idle";
 }
 
 /** SessionStatusIcon's existing `status.kind` vocabulary → glyph state. */

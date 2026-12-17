@@ -379,6 +379,7 @@
 .stateStopped { color: var(--status-stopped); }
 .stateIdle { color: var(--text-muted); }
 .stateSleeping { color: var(--text-dim); }
+.stateWaiting { color: var(--status-waiting); }
 
 .cardSub {
   display: flex;
