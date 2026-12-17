@@ -1,0 +1,26 @@
+.wrap {
+  position: relative;
+}
+
+.menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  min-width: 240px;
+  z-index: 40;
+}
+
+.check {
+  visibility: hidden;
+}
+
+.checkSelected {
+  visibility: visible;
+}
+
+.hint {
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+}

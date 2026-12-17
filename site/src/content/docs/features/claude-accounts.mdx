@@ -1,0 +1,59 @@
+---
+title: Multiple Claude accounts
+description: Sign in to more than one Claude account and choose which accounts each repository's workspaces may use.
+---
+
+Claudette can run Claude Code as more than one account, for example a work subscription and a personal one. Each repository lists the accounts its workspaces may use and which one they use by default, and each workspace can switch between them from the composer.
+
+If you never add an account, nothing changes: every workspace uses the account `claude` is signed in to on your machine, which Claudette calls the **system login**.
+
+## Add an account
+
+1. Open **Settings › Models**. Under **Claude Code** is a **Claude accounts** card.
+2. Click **Add account**, name it (for example "Work") and click **Add**.
+3. Click **Sign in** on the new row. Claudette runs `claude auth login` for that account only; finish the browser flow, pasting the code back if Claude Code asks for one.
+
+The row then shows the signed-in email. **Rename** changes the name, the refresh button re-checks the login with a real request, and **Remove** (click twice to confirm) signs the account out and deletes it.
+
+## Choose accounts for a repository
+
+In **Settings › Repository**, the **Claude accounts** section lists every account with a checkbox:
+
+- Tick the accounts this repository's workspaces may use. An account that is not ticked is never used in this repository.
+- **Default** picks the account a workspace uses until it chooses another. It can be the system login or any ticked account.
+
+## Switch a workspace's account
+
+When the repository has at least one account ticked and the chat uses Claude Code's own login (not an Ollama, OpenAI or custom endpoint), the composer toolbar shows an account pill. Its menu offers:
+
+- **Repository default**, which follows the repository's default (shown underneath) even if that changes later.
+- **System login**.
+- Each account ticked for the repository.
+
+The choice applies to the whole workspace and takes effect on the next message: the running Claude process restarts as the new account and resumes the same conversation.
+
+If a workspace's account is later unticked for the repository or removed, the workspace falls back to the repository default; if the default account is removed, it falls back to the system login.
+
+## How it works
+
+Claude Code keeps its login with its config directory (`CLAUDE_CONFIG_DIR`). Claudette gives each account its own directory under `~/.claudette/claude-accounts/<id>/` and starts Claude with `CLAUDE_CONFIG_DIR` pointing there, so each account has its own login: a separate keychain entry on macOS, a separate `.credentials.json` on Linux and Windows.
+
+So that conversations, settings and plugins stay the same whichever account runs, each account directory links these back to your normal Claude config directory (`~/.claude`, or `$CLAUDE_CONFIG_DIR` if you set one):
+
+- folders: `projects`, `plugins`, `agents`, `commands`, `skills`, `output-styles`, `todos`, `plans`
+- files, when they exist: `settings.json`, `settings.local.json`, `CLAUDE.md`, `keybindings.json`
+
+Transcripts are shared, so resuming, forking and rewinding a chat work after switching accounts. On Windows, folders are linked with a junction when a symbolic link isn't allowed, and a file that can't be linked is left unshared.
+
+What stays per account:
+
+- **The login** (`.credentials.json` or the keychain entry).
+- **`.claude.json`**, which holds the account's identity and the MCP servers added with `claude mcp add --scope user`. Add a user-scoped MCP server again for an account if you want it there, or configure it per repository instead.
+
+While an account is in use, an `ANTHROPIC_API_KEY` inherited from your shell is not passed to Claude, so the account's own login is what gets used.
+
+## Limits and notes
+
+- Accounts apply to the Claude Code harness only. Codex, Antigravity and custom endpoints have their own sign-in.
+- The **Usage** panel shows the system login's subscription usage.
+- Workspace and session names are generated with the workspace's account, like its chats.

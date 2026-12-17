@@ -467,6 +467,14 @@ pub struct AgentBackendRuntime {
 }
 
 impl AgentBackendRuntime {
+    /// Whether this runtime routes Claude Code to an alternative endpoint
+    /// (its env carries more than the Claude account's config dir).
+    pub fn routes_to_alternative_endpoint(&self) -> bool {
+        self.env
+            .iter()
+            .any(|(key, _)| key != crate::claude_accounts::CLAUDE_CONFIG_DIR_ENV)
+    }
+
     pub fn apply_to_command(&self, cmd: &mut tokio::process::Command) {
         if self.env.is_empty() {
             return;

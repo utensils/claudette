@@ -128,6 +128,8 @@ mod usage;
 
 mod documents;
 
+mod claude_account;
+
 #[cfg(test)]
 pub(crate) mod test_support;
 

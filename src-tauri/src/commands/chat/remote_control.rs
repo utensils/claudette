@@ -540,12 +540,21 @@ async fn ensure_persistent_session_for_remote_control(
             launch_options.model.as_deref(),
         )?
     };
-    let backend_runtime = crate::commands::agent_backends::resolve_backend_runtime(
+    let mut backend_runtime = crate::commands::agent_backends::resolve_backend_runtime(
         state,
         resolved_backend_id.as_deref(),
         resolved_model.as_deref(),
     )
     .await?;
+    {
+        // Run as the workspace's Claude account (none = the system login).
+        let db = Database::open(db_path).map_err(|e| e.to_string())?;
+        claudette::claude_accounts::apply_workspace_account(
+            &db,
+            &workspace.id,
+            &mut backend_runtime,
+        )?;
+    }
     // Claude Remote Control is a Claude-CLI feature (it requires the
     // `--remote-control` flag and the Claudette MCP bridge that ships
     // with the CLI). If the selected backend resolves to any other

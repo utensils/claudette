@@ -361,5 +361,11 @@
   "files_filter_aria": "Dateien nach Name oder Pfad filtern",
   "files_filter_no_matches": "Keine passenden Dateien",
   "pasted_text_token_lines": "[Eingefügter Text #{{index}} +{{count}} Zeilen]",
-  "pasted_text_token_chars": "[Eingefügter Text #{{index}} · {{count}} Zeichen]"
+  "pasted_text_token_chars": "[Eingefügter Text #{{index}} · {{count}} Zeichen]",
+  "claude_account_system_login": "System-Anmeldung",
+  "claude_account_pill_title": "Claude-Konto für diesen Workspace",
+  "claude_account_menu_title": "Claude-Konto",
+  "claude_account_repo_default": "Repository-Standard",
+  "claude_account_switch_hint": "Gilt ab der nächsten Nachricht. Der Chat wird mit dem neuen Konto fortgesetzt.",
+  "claude_account_switch_failed": "Das Claude-Konto konnte nicht gewechselt werden."
 }

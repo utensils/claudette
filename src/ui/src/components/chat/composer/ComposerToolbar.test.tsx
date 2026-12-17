@@ -124,6 +124,10 @@ vi.mock("./ReasoningPill", () => ({
   ),
 }));
 
+vi.mock("./ClaudeAccountPill", () => ({
+  ClaudeAccountPill: () => null,
+}));
+
 vi.mock("./OverflowMenu", () => ({
   OverflowMenu: ({
     configDisabled,

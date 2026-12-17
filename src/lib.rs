@@ -7,6 +7,7 @@ pub mod cesp;
 pub mod chat;
 pub mod checkpoint_backfill;
 pub mod child_run;
+pub mod claude_accounts;
 pub mod claude_flags_store;
 pub mod claude_help;
 pub mod code_excerpt;

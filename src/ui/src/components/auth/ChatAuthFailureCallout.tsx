@@ -9,6 +9,7 @@ import {
   useClaudeAuthRecovery,
   useCodexAuthLogin,
 } from "./claudeAuth";
+import { useWorkspaceClaudeAccount } from "./claudeAccountChoice";
 
 export function ChatAuthFailureCallout({
   error,
@@ -36,11 +37,20 @@ export function ChatAuthFailureCallout({
     (s) => s.closeChatAuthLoginPanel,
   );
   const { markAuthRecovered, validateAuthLoginSuccess } = useClaudeAuthRecovery();
+  // A workspace running as one of Claudette's extra Claude accounts signs
+  // that account back in, not the system login.
+  const workspaceId = useAppStore((s) => s.selectedWorkspaceId);
+  const repoId = useAppStore(
+    (s) => s.workspaces.find((w) => w.id === s.selectedWorkspaceId)?.repository_id ?? null,
+  );
+  const claudeAccountId =
+    useWorkspaceClaudeAccount(workspaceId, repoId).workspace?.effectiveAccountId ?? null;
   // Both hooks must be called unconditionally — React rules-of-hooks.
   // The unused controller stays inert (idle authState, never invoked).
   const claudeController = useClaudeAuthLogin({
+    accountId: claudeAccountId,
     onSuccess: async () => {
-      await validateAuthLoginSuccess();
+      await validateAuthLoginSuccess(claudeAccountId);
     },
   });
   const codexController = useCodexAuthLogin({

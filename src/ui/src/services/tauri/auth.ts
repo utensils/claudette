@@ -7,20 +7,27 @@ export interface ClaudeAuthStatus {
   authMethod: string | null;
   apiProvider: string | null;
   message: string | null;
+  email?: string | null;
+  orgName?: string | null;
+  subscriptionType?: string | null;
 }
 
+/** `accountId` checks one of Claudette's extra Claude accounts; omit it for
+ *  the system login. */
 export function getClaudeAuthStatus(
   validate = false,
-  options: { quiet?: boolean } = {},
+  options: { quiet?: boolean; accountId?: string | null } = {},
 ): Promise<ClaudeAuthStatus> {
   return invoke("get_claude_auth_status", {
     validate,
     quiet: options.quiet ?? false,
+    accountId: options.accountId ?? null,
   });
 }
 
-export function claudeAuthLogin(): Promise<void> {
-  return invoke("claude_auth_login");
+/** Sign in the system login, or the extra account `accountId`. */
+export function claudeAuthLogin(accountId: string | null = null): Promise<void> {
+  return invoke("claude_auth_login", { accountId });
 }
 
 export function submitClaudeAuthCode(code: string): Promise<void> {

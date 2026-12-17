@@ -67,6 +67,7 @@ import {
   workspaceNamingModelKey,
 } from "../workspaceNamingModel";
 import { ClaudeCodeAuthSetting } from "../../auth/ClaudeCodeAuthSetting";
+import { ClaudeAccountsSetting } from "../../auth/ClaudeAccountsSetting";
 import { SettingGroup, SettingRow, SettingToggle } from "../SettingRow";
 import { defaultBool, defaultOf, isKeyModified } from "../registry";
 import styles from "../Settings.module.css";
@@ -835,6 +836,7 @@ function BackendSettingsPanel({
           onNamingModelChange={(model) => onNamingModelChange(anthropicBackend.id, model)}
         />
       )}
+      {anthropicBackend && <ClaudeAccountsSetting />}
       {groupBackendCards(backends.filter((b) => b.id !== "anthropic")).map((item) =>
         item.kind === "endpoints" ? (
           // Every API endpoint lives in this one card, as tabs.
