@@ -188,13 +188,10 @@ mod tests {
             with(&[(AUTO_SLEEP_WAKE_EARLY_MINUTES_KEY, "0")]).wake_early_minutes,
             0
         );
-        assert_eq!(
-            with(&[(AUTO_SLEEP_IDLE_MINUTES_KEY, "0")]).idle_minutes,
-            MIN_IDLE_MINUTES
-        );
+        assert_eq!(with(&[(AUTO_SLEEP_IDLE_MINUTES_KEY, "0")]).idle_minutes, 1);
         assert_eq!(
             with(&[(AUTO_SLEEP_IDLE_MINUTES_KEY, "100000")]).idle_minutes,
-            MAX_IDLE_MINUTES
+            1440
         );
     }
 
