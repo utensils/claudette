@@ -4,7 +4,7 @@
 //! `AppState`.
 
 use chrono::{DateTime, Utc};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use claudette::db::Database;
 use claudette::model::Workspace;
@@ -83,6 +83,77 @@ pub(crate) async fn wake_early(app: &AppHandle, state: &AppState) -> Option<Date
             None
         }
     }
+}
+
+/// Run a scheduled send. If it fails and the workspace was asleep before
+/// it (so the send run-woke it and the turn never started), put the
+/// workspace back to sleep with its original reason
+/// ([`scheduled_wake::return_after_failed_send`]) instead of leaving it
+/// awake until the auto-sleep sweep gives up on it.
+pub(crate) async fn sleep_again_if_send_fails<F>(
+    app: &AppHandle,
+    chat_session_id: &str,
+    send: F,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = Result<(), String>>,
+{
+    let state = app.state::<AppState>();
+    let before = Database::open(&state.db_path).ok().and_then(|db| {
+        let ws_id = db.get_chat_session(chat_session_id).ok()??.workspace_id;
+        let ws = db
+            .list_workspaces()
+            .ok()?
+            .into_iter()
+            .find(|w| w.id == ws_id)?;
+        Some((ws.id, ws.sleeping, ws.worktree_path))
+    });
+    let result = send.await;
+    let (Err(_), Some((ws_id, true, worktree_path))) = (&result, before) else {
+        return result;
+    };
+    let selected = state.selected_workspace_id.read().await.as_deref() == Some(ws_id.as_str());
+    let agent_running = state.agents.read().await.values().any(|s| {
+        s.workspace_id == ws_id && (s.active_pid.is_some() || s.persistent_session.is_some())
+    });
+    let slept = Database::open(&state.db_path)
+        .map_err(|e| e.to_string())
+        .and_then(|db| {
+            scheduled_wake::return_after_failed_send(
+                &db,
+                TauriHooks::new(app.clone()).as_ref(),
+                &state.run_wake_opens,
+                &ws_id,
+                true,
+                selected,
+                agent_running,
+            )
+            .map_err(|e| e.to_string())
+        });
+    match slept {
+        Ok(true) => {
+            // No agent is running and a run wake registers no watcher, but
+            // drop any as a hand sleep does, in case the user opened it
+            // during the failed send.
+            if let Some(wt) = worktree_path.as_deref() {
+                if let Some(watcher) = state.env_watcher.read().await.as_ref() {
+                    watcher.unregister(std::path::Path::new(wt), None);
+                }
+                state.env_cache.invalidate(std::path::Path::new(wt), None);
+            }
+            if let Some(watcher) = state.file_watcher.read().await.as_ref() {
+                watcher.unregister_workspace(&ws_id);
+            }
+        }
+        Ok(false) => {}
+        Err(error) => tracing::warn!(
+            target: "claudette::scheduling",
+            workspace_id = %ws_id,
+            %error,
+            "failed to return a workspace to sleep after a failed scheduled send"
+        ),
+    }
+    result
 }
 
 /// Whether `workspace_id` is the workspace on screen.

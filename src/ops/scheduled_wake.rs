@@ -169,6 +169,31 @@ fn not_quiet_for_run(workspace_id: &str, marker: Option<&str>, opens: &RunWakeOp
     marker.is_none_or(|m| opens.opened_during(workspace_id, m))
 }
 
+/// A scheduled send into a workspace that was asleep failed (the turn never
+/// started). Put the workspace back to sleep with the reason it had, rather
+/// than leave it awake for a run that isn't happening. Returns `true` when
+/// it went back to sleep (one `SleepChanged`).
+///
+/// Leaves it awake when it wasn't asleep before the send (the user, or an
+/// early wake, woke it; a later run or the auto-sleep sweep handles it), when
+/// the user has it selected, or when an agent of its own is running (another
+/// session's turn). Only a still-set run-wake marker is returned to sleep, so
+/// a workspace the user woke or sent into meanwhile stays awake.
+pub fn return_after_failed_send(
+    db: &Database,
+    hooks: &dyn OpsHooks,
+    opens: &RunWakeOpens,
+    workspace_id: &str,
+    was_sleeping: bool,
+    selected: bool,
+    agent_running: bool,
+) -> Result<bool, OpsError> {
+    if !was_sleeping || selected || agent_running {
+        return Ok(false);
+    }
+    run_wake::return_to_sleep(db, hooks, opens, workspace_id)
+}
+
 /// The result of one [`wake_early`] pass.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WakeEarly {
@@ -468,6 +493,51 @@ mod tests {
             );
         }
         assert_eq!(hooks.count(), 0);
+    }
+
+    /// A scheduled send that run-woke the workspace and then failed puts it
+    /// back to sleep with its original reason; not when it was awake before,
+    /// is on screen, or has another agent running, or when the user ended
+    /// the run wake meanwhile.
+    #[test]
+    fn failed_scheduled_send_returns_the_workspace_to_sleep() {
+        let (db, hooks) = asleep(SleepReason::Auto);
+        let opens = RunWakeOpens::default();
+        wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), SCHEDULED, || false).unwrap();
+
+        for (was_sleeping, selected, agent_running) in [
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            assert!(
+                !return_after_failed_send(
+                    &db,
+                    &hooks,
+                    &opens,
+                    "w1",
+                    was_sleeping,
+                    selected,
+                    agent_running
+                )
+                .unwrap()
+            );
+            assert!(!row(&db, "w1").sleeping);
+        }
+        let events = hooks.count();
+        assert!(return_after_failed_send(&db, &hooks, &opens, "w1", true, false, false).unwrap());
+        let ws = row(&db, "w1");
+        assert!(ws.sleeping);
+        assert_eq!(ws.sleep_reason, SleepReason::Auto);
+        assert_eq!(ws.woken_for_run_at, None);
+        assert_eq!(hooks.count(), events + 1);
+
+        // The user's send ended the run wake first: stays awake.
+        let (db, hooks) = asleep(SleepReason::User);
+        wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), SCHEDULED, || false).unwrap();
+        wake_for_send(&db, &hooks, &opens, &row(&db, "w1"), OWNER, || false).unwrap();
+        assert!(!return_after_failed_send(&db, &hooks, &opens, "w1", true, false, false).unwrap());
+        assert!(!row(&db, "w1").sleeping);
     }
 
     // ---- wake early ----

@@ -509,13 +509,15 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
         .ok()
         .and_then(|db| db.next_agent_schedule_fire_at().ok().flatten());
 
+    // An early-wake deadline that passed while tasks dispatched is due now.
+    let early_wake_in = early_wake_at.map(|dt| (dt - Utc::now()).to_std().unwrap_or_default());
     next_fire
         .and_then(|value| DateTime::parse_from_rfc3339(&value).ok())
         .map(|dt| dt.with_timezone(&Utc))
-        .into_iter()
-        .chain(early_wake_at)
-        .min()
         .and_then(|dt| (dt - Utc::now()).to_std().ok())
+        .into_iter()
+        .chain(early_wake_in)
+        .min()
         .unwrap_or_else(|| Duration::from_secs(60))
         .clamp(Duration::from_millis(250), Duration::from_secs(60))
 }
@@ -849,8 +851,14 @@ pub(crate) async fn dispatch_prompt_with(
             app.clone(),
             state,
         ),
-    )
-    .await;
+    );
+    // A scheduled send that woke a sleeping workspace and failed puts it
+    // back to sleep.
+    let result = if scheduled_task_id.is_some() {
+        crate::scheduled_wake::sleep_again_if_send_fails(&app, &chat_session_id, result).await
+    } else {
+        result.await
+    };
 
     if result.is_ok() {
         if let Some(session) = announce_session {

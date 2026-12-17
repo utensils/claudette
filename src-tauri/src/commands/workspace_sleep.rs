@@ -111,7 +111,7 @@ pub(crate) async fn wake_workspace_inner(
     };
     if woke {
         // Poll SCM on the next tick instead of waiting out the tier
-        // interval, and let the scheduler fire any task held while asleep.
+        // interval, and let the scheduler re-read its deadlines.
         state.scm_last_polled.write().await.remove(id);
         state.scheduler_notify.notify_one();
     }
