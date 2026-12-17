@@ -716,5 +716,20 @@
   "repo_claude_accounts_system_login": "系统登录",
   "repo_claude_accounts_save_failed": "无法保存此仓库的 Claude 账号。",
   "claude_accounts_create_failed": "无法添加账号。",
-  "claude_accounts_remove_failed": "无法移除账号。"
+  "claude_accounts_remove_failed": "无法移除账号。",
+  "nav_sleep": "休眠",
+  "sleep_heading": "两次运行之间自动休眠",
+  "sleep_auto": "自动休眠空闲的工作区",
+  "sleep_auto_desc": "仅限空闲、未被选中、没有未读内容且终端中没有命令在运行的工作区。",
+  "sleep_idle_time": "休眠前的空闲时间",
+  "sleep_idle_after_minutes_other": "{{count}} 分钟后",
+  "sleep_idle_after_hours_other": "{{count}} 小时后",
+  "sleep_only_waiting": "仅在等待计划任务时",
+  "sleep_only_waiting_desc": "不处理普通的空闲工作区;只让那些本来就会为下一次运行而被唤醒的工作区休眠。",
+  "sleep_wake_early": "提前几分钟唤醒",
+  "sleep_wake_early_desc": "在运行前启动智能体,避免迟到。终端和文件监视器仍会等到你打开工作区后再启动。",
+  "sleep_wake_early_minutes_other": "{{count}} 分钟",
+  "sleep_wake_early_none": "准点",
+  "sleep_return_after_run": "运行结束后重新休眠",
+  "sleep_return_after_run_desc": "在运行结果被查看之后。"
 }

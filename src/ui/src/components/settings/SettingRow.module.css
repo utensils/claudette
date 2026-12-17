@@ -104,3 +104,8 @@
     transition: none;
   }
 }
+
+/* A row whose controls are switched off by another setting. */
+.disabled .info {
+  opacity: 0.55;
+}
