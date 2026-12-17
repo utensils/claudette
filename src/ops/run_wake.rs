@@ -102,9 +102,12 @@ pub fn wake_for_run(
     Ok(woke)
 }
 
-/// End a run wake without sleeping: the workspace stays awake for good (the
-/// user sent a message of their own). Returns `true` when a marker was
-/// cleared.
+/// End a run wake without sleeping: the workspace stays awake for good.
+/// Called when the user sends a message of their own, and by the auto-sleep
+/// sweep once the run is done when the workspace should not go back to
+/// sleep (auto-sleep on, "go back to sleep after a run" off; see
+/// [`super::auto_sleep::SweepAction::EndRunWake`]). Returns `true` when a
+/// marker was cleared.
 ///
 /// Fires no event: the sleep flag doesn't change, and nothing in the UI
 /// renders the marker. The background loops pick the change up on their

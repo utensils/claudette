@@ -63,6 +63,12 @@ export function wakeWorkspace(id: string): Promise<boolean> {
   return invoke("wake_workspace", { id });
 }
 
+/** Tell the backend the user marked a local workspace unread, so auto-sleep
+ *  keeps it awake until it is opened again. Fire-and-forget. */
+export function markWorkspaceUnread(id: string): void {
+  invoke("mark_workspace_unread", { id }).catch(() => {});
+}
+
 /** Restore an archived workspace; resolves to its recreated worktree path. */
 export async function restoreWorkspace(id: string): Promise<string> {
   const connectionId = remoteConnectionForWorkspace(id);

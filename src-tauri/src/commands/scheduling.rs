@@ -444,6 +444,7 @@ pub async fn run_scheduled_routine(
 }
 
 pub fn start_scheduler(app: AppHandle) {
+    crate::auto_sleep::start(app.clone());
     tauri::async_runtime::spawn(async move {
         loop {
             let wait = run_due_tasks_once(app.clone()).await;

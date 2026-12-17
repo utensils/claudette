@@ -21,6 +21,8 @@ use std::os::fd::{FromRawFd, OwnedFd};
 #[cfg(unix)]
 use std::sync::Arc;
 #[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -48,9 +50,20 @@ struct CommandEvent {
 /// caller signals shutdown by waking `cancel`; the task exits on the next
 /// poll without one further `tcgetpgrp` call.
 ///
+/// `busy` mirrors the events for the backend (the auto-sleep sweep): `true`
+/// while a foreground command runs, `false` once it stops or the task
+/// exits.
+///
 /// On non-Unix platforms this is a no-op.
 #[cfg(unix)]
-pub fn spawn(pty_id: u64, shell_pid: i32, master_fd: OwnedFd, cancel: Arc<Notify>, app: AppHandle) {
+pub fn spawn(
+    pty_id: u64,
+    shell_pid: i32,
+    master_fd: OwnedFd,
+    cancel: Arc<Notify>,
+    busy: Arc<AtomicBool>,
+    app: AppHandle,
+) {
     use std::os::fd::AsRawFd;
 
     tokio::spawn(async move {
@@ -87,6 +100,7 @@ pub fn spawn(pty_id: u64, shell_pid: i32, master_fd: OwnedFd, cancel: Arc<Notify
 
             if fg == shell_pid {
                 // Returned to the shell prompt — command finished.
+                busy.store(false, Ordering::Relaxed);
                 let _ = app.emit(
                     "pty-command-stopped",
                     CommandEvent {
@@ -97,6 +111,7 @@ pub fn spawn(pty_id: u64, shell_pid: i32, master_fd: OwnedFd, cancel: Arc<Notify
                 );
             } else {
                 // New foreground group — a command started.
+                busy.store(true, Ordering::Relaxed);
                 let cmd = lookup_command(fg).await;
                 last_command = cmd.clone();
                 let _ = app.emit(
@@ -112,6 +127,8 @@ pub fn spawn(pty_id: u64, shell_pid: i32, master_fd: OwnedFd, cancel: Arc<Notify
             last_pgrp = fg;
         }
 
+        // No tracker, no "stopped" event: don't leave the flag set.
+        busy.store(false, Ordering::Relaxed);
         drop(master_fd);
     });
 }

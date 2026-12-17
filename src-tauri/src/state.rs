@@ -351,6 +351,13 @@ pub struct PtyHandle {
     /// drops its duplicated master FD and exits before this handle is freed.
     /// `None` on platforms where the tracker is not spawned (Windows).
     pub tracker_cancel: Option<Arc<tokio::sync::Notify>>,
+    /// The workspace the terminal belongs to (auto-sleep skips a workspace
+    /// whose terminal runs a command).
+    pub workspace_id: String,
+    /// `true` while `pty_tracker` sees a foreground command running. `None`
+    /// where there is no tracker (Windows): the auto-sleep sweep then
+    /// treats the live terminal as busy.
+    pub foreground_busy: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 pub struct AgentTaskTailHandle {
