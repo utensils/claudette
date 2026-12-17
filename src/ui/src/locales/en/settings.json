@@ -1131,7 +1131,7 @@
   "sleep_only_waiting": "Only if it's waiting on a schedule",
   "sleep_only_waiting_desc": "Leave plain idle workspaces alone; sleep the ones that will be woken for their next run anyway.",
   "sleep_wake_early": "Wake a few minutes early",
-  "sleep_wake_early_desc": "Starts the agent before the run so it isn't late. Terminals and watchers still wait until you open the workspace.",
+  "sleep_wake_early_desc": "Wakes the workspace a little before the run. Terminals and watchers still wait until you open it.",
   "sleep_wake_early_minutes_one": "{{count}} minute",
   "sleep_wake_early_minutes_other": "{{count}} minutes",
   "sleep_wake_early_none": "On the dot",

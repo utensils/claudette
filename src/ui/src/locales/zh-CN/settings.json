@@ -727,7 +727,7 @@
   "sleep_only_waiting": "仅在等待计划任务时",
   "sleep_only_waiting_desc": "不处理普通的空闲工作区;只让那些本来就会为下一次运行而被唤醒的工作区休眠。",
   "sleep_wake_early": "提前几分钟唤醒",
-  "sleep_wake_early_desc": "在运行前启动智能体,避免迟到。终端和文件监视器仍会等到你打开工作区后再启动。",
+  "sleep_wake_early_desc": "在运行前稍早唤醒工作区。终端和文件监视器仍会等到你打开工作区后再启动。",
   "sleep_wake_early_minutes_other": "{{count}} 分钟",
   "sleep_wake_early_none": "准点",
   "sleep_return_after_run": "运行结束后重新休眠",
