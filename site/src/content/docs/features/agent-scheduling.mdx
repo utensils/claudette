@@ -24,7 +24,7 @@ Claude Code also ships its own built-in `ScheduleWakeup` / `Cron*` tools, but th
 
 Wakeups and routines survive app restarts. If a fire time passes while Claudette is closed, the scheduler fires the overdue task when the app starts again.
 
-A task whose workspace is asleep still fires: Claudette wakes the workspace to run it, starting the agent only (no terminal shells, file watchers, or pull request polling until you open it), then puts it back to sleep once you have seen the result. To stop those runs, pause the task. See [Scheduled runs wake a sleeping workspace](/features/parallel-agents/#scheduled-runs-wake-a-sleeping-workspace). A workspace with an upcoming enabled task shows the **Waiting** state with its **Next run** instead of Idle.
+A task whose workspace is asleep still fires: Claudette wakes the workspace to run it, starting the agent only (no terminal shells, file watchers, or pull request polling until you open it), then puts it back to sleep once you have seen the result. To stop those runs, pause the task. See [Scheduled runs wake a sleeping workspace](/claudette/features/parallel-agents/#scheduled-runs-wake-a-sleeping-workspace). A workspace with an upcoming enabled task shows the **Waiting** state with its **Next run** instead of Idle.
 
 ## Reporting delegated work
 
