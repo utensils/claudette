@@ -1042,7 +1042,7 @@
   --status-running: #859900;
   --status-stopped: #dc322f;
   --badge-done: #859900;
-  --status-waiting:      #2aa198;
+  --status-waiting:      #4fc4ae;
   --badge-plan: #2aa198;
   --badge-ask:  #b58900;
   --accent-warning: #b58900;  /* warning has no upstream source */
@@ -1151,7 +1151,7 @@
   --status-running: #859900;
   --status-stopped: #dc322f;
   --badge-done: #859900;
-  --status-waiting:      #2aa198;
+  --status-waiting:      #4fc4ae;
   --badge-plan: #2aa198;
   --badge-ask:  #b58900;
   --accent-warning: #b58900;  /* warning has no upstream source */

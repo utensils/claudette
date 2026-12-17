@@ -25,7 +25,7 @@
   "agent_status_done": "完了",
   "agent_status_stopped": "停止",
   "agent_status_idle": "待機中",
-  "agent_status_waiting": "待機中",
+  "agent_status_waiting": "実行待ち",
   "agent_status_sleeping": "スリープ中",
   "metrics_usage_title": "モデル別の使用量",
   "metrics_usage_range_label": "期間",

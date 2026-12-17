@@ -29,7 +29,17 @@ import {
   statusFilterCounts,
   type DashboardEntry,
 } from "../dashboard/dashboardModel";
+import type { ScheduledTask } from "../../services/tauri";
 import { Dashboard } from "./Dashboard";
+
+const waitingTask = {
+  id: "t-w",
+  workspace_id: "idle1",
+  enabled: true,
+  create_new_workspace: false,
+  next_fire_at: "2099-01-01T00:00:00Z",
+} as unknown as ScheduledTask;
+
 
 function makeWorkspace(id: string, overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -170,6 +180,21 @@ describe("live counts", () => {
     expect(chips.running).toBe(3);
     expect(chips["needs-you"]).toBe(1);
     expect(chips.review).toBe(1);
+  });
+});
+
+describe("Dashboard waiting glyph", () => {
+  it("shows the waiting glyph for an idle workspace with an active task, and only then", async () => {
+    useAppStore.setState({
+      workspaces: [...workspaces, makeWorkspace("idle1"), makeWorkspace("idle2")],
+      scheduledTasks: [waitingTask],
+    });
+    const { container } = await renderUi(<Dashboard />);
+    const waiting = container.querySelectorAll('[data-state="waiting"]');
+    expect(waiting.length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('[data-state="idle"]').length).toBeGreaterThan(0);
+    await actUi(() => useAppStore.setState({ scheduledTasks: [] }));
+    expect(container.querySelectorAll('[data-state="waiting"]')).toHaveLength(0);
   });
 });
 

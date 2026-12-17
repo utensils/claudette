@@ -112,13 +112,10 @@ describe("AgentStatus motion CSS", () => {
   });
 
   it("never animates waiting, with or without reduced motion", () => {
-    const waiting = css
-      .split("@media")[0]
-      .split("}")
-      .filter((rule) => /\.waiting\b/.test(rule.split("{")[0]));
-    expect(waiting.length).toBeGreaterThan(0);
-    for (const rule of waiting) expect(rule).not.toMatch(/animation/);
-    expect(reduced).not.toMatch(/\.waiting/);
+    // Every rule in the file, including those nested in @media blocks.
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel]) => /\.waiting\b/.test(sel));
+    expect(rules.length).toBeGreaterThan(0);
+    for (const [, , body] of rules) expect(body).not.toMatch(/animation/);
     expect(css).not.toMatch(/\.waiting[^{]*\.ring/);
   });
 
