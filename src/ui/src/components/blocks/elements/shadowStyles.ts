@@ -65,6 +65,7 @@ export const TOKEN_MAP: Readonly<Record<string, string>> = {
   "--accent-error": cd("danger"),
   "--status-stopped": cd("danger"),
   "--status-running": cd("primary"),
+  "--status-waiting": cd("success"),
   "--badge-done": cd("success"),
   "--badge-plan": cd("primary"),
   "--badge-ask": cd("warning"),
