@@ -15,9 +15,13 @@ export function parseStoredBool(raw: string | null | undefined, fallback: boolea
   return fallback;
 }
 
+const I64_MIN = -(2n ** 63n);
+const I64_MAX = 2n ** 63n - 1n;
+
 /**
- * Stored minutes clamped to the allowed range; a missing or unreadable value
- * is the default, as the backend reads it.
+ * Stored minutes, read like `parse_minutes` in `src/sleep_settings.rs`: an
+ * optionally signed integer that fits an i64 is clamped to the range; anything
+ * else (missing, unreadable, too long) is the default.
  */
 export function parseStoredMinutes(
   raw: string | null | undefined,
@@ -26,8 +30,10 @@ export function parseStoredMinutes(
   max: number,
 ): number {
   const trimmed = raw?.trim();
-  if (!trimmed || !/^\d+$/.test(trimmed)) return fallback;
-  return Math.min(max, Math.max(min, Number(trimmed)));
+  if (!trimmed || !/^[+-]?\d+$/.test(trimmed)) return fallback;
+  const n = BigInt(trimmed);
+  if (n < I64_MIN || n > I64_MAX) return fallback;
+  return Number(n < BigInt(min) ? min : n > BigInt(max) ? max : n);
 }
 
 function withCurrent(presets: readonly number[], current: number): number[] {

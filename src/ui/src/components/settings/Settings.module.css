@@ -2712,3 +2712,8 @@
   border-color: var(--text-dim);
   color: var(--text-primary);
 }
+
+.select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

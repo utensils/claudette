@@ -40,7 +40,14 @@ describe("parseStoredMinutes", () => {
     expect(parseStoredMinutes("0", 2, 0, 5)).toBe(0);
     expect(parseStoredMinutes(null, 30, 1, 1440)).toBe(30);
     expect(parseStoredMinutes("soon", 30, 1, 1440)).toBe(30);
-    expect(parseStoredMinutes("-3", 2, 0, 5)).toBe(2);
+    // Same as parse_minutes in Rust: signed values parse, then clamp.
+    expect(parseStoredMinutes("-3", 2, 0, 5)).toBe(0);
+    expect(parseStoredMinutes("-3", 30, 1, 1440)).toBe(1);
+    expect(parseStoredMinutes("+5", 30, 1, 1440)).toBe(5);
+    expect(parseStoredMinutes(" 7 ", 30, 1, 1440)).toBe(7);
+    expect(parseStoredMinutes("9223372036854775807", 30, 1, 1440)).toBe(1440);
+    expect(parseStoredMinutes("9223372036854775808", 30, 1, 1440)).toBe(30);
+    expect(parseStoredMinutes("1.5", 30, 1, 1440)).toBe(30);
   });
 });
 

@@ -19,7 +19,7 @@ export interface SettingRowProps {
   onReset?: () => void;
   /** Stack the control under the text (wide controls such as text areas). */
   stacked?: boolean;
-  /** Dims the row; the control passed in is expected to be disabled too. */
+  /** Only dims the row's text. The caller must disable the controls it passes in. */
   disabled?: boolean;
   children?: ReactNode;
 }
