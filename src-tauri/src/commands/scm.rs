@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use claudette::db::{Database, RepoScmListCacheRow, WorkspaceScmLinkRow};
 use claudette::mcp_supervisor::McpSupervisor;
+use claudette::ops::run_wake::{self, RunWakeOpens};
 use claudette::plugin_runtime::PluginError;
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::scm::auto_archive::{self, AutoArchiveVerdict, ObservedPr};
@@ -1643,23 +1644,23 @@ fn parse_ci_auto_fix_cooldown_seconds(raw: Option<String>) -> u64 {
 }
 
 /// Whether the background SCM loop should poll this workspace at all. A
-/// sleeping workspace is skipped entirely, which also keeps archive-on-merge
-/// and CI auto-fix (both driven off this loop's results) from acting on it.
-fn is_scm_pollable(ws: &claudette::model::Workspace) -> bool {
-    ws.status == claudette::model::WorkspaceStatus::Active
-        && !ws.sleeping
+/// sleeping workspace, or one awake only for a scheduled run the user hasn't
+/// opened, is skipped entirely, which also keeps archive-on-merge and CI
+/// auto-fix (both driven off this loop's results) from acting on it.
+fn is_scm_pollable(ws: &claudette::model::Workspace, opens: &RunWakeOpens) -> bool {
+    run_wake::runs_background_work(ws, opens)
         && ws
             .worktree_path
             .as_deref()
             .is_some_and(|path| !path.trim().is_empty())
 }
 
-fn load_scm_poll_settings_snapshot(db: &Database) -> ScmPollSettingsSnapshot {
+fn load_scm_poll_settings_snapshot(db: &Database, opens: &RunWakeOpens) -> ScmPollSettingsSnapshot {
     let active_workspaces: Vec<claudette::model::Workspace> = db
         .list_workspaces()
         .unwrap_or_default()
         .into_iter()
-        .filter(is_scm_pollable)
+        .filter(|ws| is_scm_pollable(ws, opens))
         .collect();
     let workspace_created_at: HashMap<String, String> = active_workspaces
         .iter()
@@ -1819,7 +1820,7 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
                         continue;
                     }
                 };
-                load_scm_poll_settings_snapshot(&db)
+                load_scm_poll_settings_snapshot(&db, &app_state.run_wake_opens)
             };
 
             // Snapshot the per-tick decision inputs once so all tier
@@ -2869,6 +2870,8 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            sleep_reason: Default::default(),
+            woken_for_run_at: None,
         }
     }
 
@@ -3034,12 +3037,13 @@ mod tests {
 
     #[test]
     fn scm_poll_skips_sleeping_workspaces() {
+        let opens = RunWakeOpens::default();
         let mut ws = fixture_workspace("w1", "r1", "feature/x");
         ws.worktree_path = Some("/tmp/w1".into());
-        assert!(is_scm_pollable(&ws));
+        assert!(is_scm_pollable(&ws, &opens));
 
         ws.sleeping = true;
-        assert!(!is_scm_pollable(&ws));
+        assert!(!is_scm_pollable(&ws, &opens));
 
         let db = Database::open_in_memory().unwrap();
         db.insert_repository(&fixture_repo("r1", "/tmp/repo1"))
@@ -3052,10 +3056,37 @@ mod tests {
         db.insert_workspace(&asleep).unwrap();
         db.set_workspace_sleeping("asleep", true).unwrap();
 
-        let snapshot = load_scm_poll_settings_snapshot(&db);
+        let snapshot = load_scm_poll_settings_snapshot(&db, &opens);
         assert_eq!(
             snapshot.workspace_ids,
             vec![("awake".to_string(), "r1".to_string())]
+        );
+    }
+
+    /// I1 / I2 for PR / CI polling: a workspace awake only for a scheduled
+    /// run is not polled until the user opens it, then it is.
+    #[test]
+    fn scm_poll_skips_run_woken_workspace_until_opened() {
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&fixture_repo("r1", "/tmp/repo1"))
+            .unwrap();
+        let mut ws = fixture_workspace("ran", "r1", "a");
+        ws.worktree_path = Some("/tmp/ran".into());
+        db.insert_workspace(&ws).unwrap();
+        db.set_workspace_sleeping("ran", true).unwrap();
+        assert!(run_wake::wake_for_run(&db, &claudette::ops::NoopHooks, "ran").unwrap());
+
+        let opens = RunWakeOpens::default();
+        assert!(
+            load_scm_poll_settings_snapshot(&db, &opens)
+                .workspace_ids
+                .is_empty()
+        );
+
+        assert!(run_wake::note_user_opened(&db, &opens, "ran").unwrap());
+        assert_eq!(
+            load_scm_poll_settings_snapshot(&db, &opens).workspace_ids,
+            vec![("ran".to_string(), "r1".to_string())]
         );
     }
 

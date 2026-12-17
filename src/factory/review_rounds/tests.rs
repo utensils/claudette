@@ -914,6 +914,8 @@ async fn the_sweep_measures_growth_and_a_preexisting_p0_asks_the_owner() {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            sleep_reason: Default::default(),
+            woken_for_run_at: None,
         })
         .unwrap();
         let t = add_task(&db, &f, "t");
@@ -1500,6 +1502,8 @@ fn repo_task(db: &Database, f: &Factory, repo: &Path) -> FactoryTask {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        sleep_reason: Default::default(),
+        woken_for_run_at: None,
     })
     .unwrap();
     let t = add_task(db, f, "t");

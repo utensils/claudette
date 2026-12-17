@@ -18,6 +18,7 @@ use tokio::sync::Semaphore;
 use crate::db::Database;
 use crate::git;
 use crate::model::WorkspaceStatus;
+use crate::ops::run_wake::{self, RunWakeOpens};
 
 /// Caps concurrent `git rev-parse` invocations driven by the periodic
 /// branch reconcile. Bounded so a user with dozens of active workspaces
@@ -39,10 +40,15 @@ const RECONCILE_GIT_PROBE_CONCURRENCY: usize = 6;
 /// DB writes are still gated on actual diff so the polling path doesn't
 /// rewrite identical values every tick.
 ///
+/// Workspaces that get no background work (asleep, or awake only for a
+/// scheduled run the user hasn't opened; see
+/// [`run_wake::runs_background_work`]) are skipped too.
+///
 /// DB access is split into short synchronous blocks around the async git
 /// calls, because `rusqlite::Connection` is not `Send`.
 pub async fn reconcile_all_workspace_branches(
     db_path: &Path,
+    run_wake_opens: &RunWakeOpens,
 ) -> Result<Vec<(String, String)>, String> {
     let workspaces = {
         let db = Database::open(db_path).map_err(|e| e.to_string())?;
@@ -55,10 +61,11 @@ pub async fn reconcile_all_workspace_branches(
     let sem = Arc::new(Semaphore::new(RECONCILE_GIT_PROBE_CONCURRENCY));
     let probe_futures: Vec<_> = workspaces
         .iter()
-        // Sleeping workspaces are skipped: the user asked for no background
-        // git work against them. Selecting one wakes it, and selection runs
+        // Sleeping and unopened run-woken workspaces are skipped: no
+        // background git work against them. Selecting one wakes it (or
+        // marks the run wake opened), and selection runs
         // `reconcile_single_workspace_branch`, so drift catches up then.
-        .filter(|ws| ws.status == WorkspaceStatus::Active && !ws.sleeping)
+        .filter(|ws| run_wake::runs_background_work(ws, run_wake_opens))
         .filter_map(|ws| {
             ws.worktree_path.as_ref().map(|wt_path| {
                 let id = ws.id.clone();
@@ -199,6 +206,8 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            sleep_reason: Default::default(),
+            woken_for_run_at: None,
         }
     }
 
@@ -240,7 +249,9 @@ mod tests {
 
         // First pass: DB already matches git. Level-triggered reconcile still
         // reports the current branch so a stale store can self-heal.
-        let updates = reconcile_all_workspace_branches(&db_path).await.unwrap();
+        let updates = reconcile_all_workspace_branches(&db_path, &RunWakeOpens::default())
+            .await
+            .unwrap();
         assert_eq!(
             updates,
             vec![("w1".to_string(), "claudette/original".to_string())]
@@ -249,7 +260,9 @@ mod tests {
         // Simulate the user renaming the branch externally.
         rename_branch(repo_dir.path(), "user/renamed-branch");
 
-        let updates = reconcile_all_workspace_branches(&db_path).await.unwrap();
+        let updates = reconcile_all_workspace_branches(&db_path, &RunWakeOpens::default())
+            .await
+            .unwrap();
         assert_eq!(
             updates,
             vec![("w1".to_string(), "user/renamed-branch".to_string())]
@@ -282,13 +295,51 @@ mod tests {
         drop(db);
 
         rename_branch(repo_dir.path(), "user/renamed-branch");
-        let updates = reconcile_all_workspace_branches(&db_path).await.unwrap();
+        let updates = reconcile_all_workspace_branches(&db_path, &RunWakeOpens::default())
+            .await
+            .unwrap();
         assert!(updates.is_empty(), "sleeping workspace must not be probed");
 
         // The stored branch is untouched until the workspace wakes.
         let db = Database::open(&db_path).unwrap();
         let ws = db.list_workspaces().unwrap().remove(0);
         assert_eq!(ws.branch_name, "claudette/original");
+    }
+
+    /// I1 / I2 for branch reconcile: a workspace awake only for a scheduled
+    /// run is not probed until the user opens it, then it is.
+    #[tokio::test]
+    async fn reconcile_all_skips_run_woken_workspace_until_opened() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_git_repo(repo_dir.path(), "claudette/original");
+
+        let db_dir = tempfile::tempdir().unwrap();
+        let db_path = db_dir.path().join("test.db");
+        let db = Database::open(&db_path).unwrap();
+        db.insert_repository(&make_repo("r1", repo_dir.path()))
+            .unwrap();
+        db.insert_workspace(&make_ws("w1", "r1", "claudette/original", repo_dir.path()))
+            .unwrap();
+        db.set_workspace_sleeping("w1", true).unwrap();
+        let hooks = crate::ops::NoopHooks;
+        assert!(run_wake::wake_for_run(&db, &hooks, "w1").unwrap());
+
+        rename_branch(repo_dir.path(), "user/renamed-branch");
+        let opens = RunWakeOpens::default();
+        let updates = reconcile_all_workspace_branches(&db_path, &opens)
+            .await
+            .unwrap();
+        assert!(updates.is_empty(), "unopened run wake must not be probed");
+
+        assert!(run_wake::note_user_opened(&db, &opens, "w1").unwrap());
+        drop(db);
+        let updates = reconcile_all_workspace_branches(&db_path, &opens)
+            .await
+            .unwrap();
+        assert_eq!(
+            updates,
+            vec![("w1".to_string(), "user/renamed-branch".to_string())]
+        );
     }
 
     #[tokio::test]
@@ -376,7 +427,9 @@ mod tests {
         // update or appear in the level-triggered result set.
         rename_branch(repo_dir.path(), "something/else");
 
-        let updates = reconcile_all_workspace_branches(&db_path).await.unwrap();
+        let updates = reconcile_all_workspace_branches(&db_path, &RunWakeOpens::default())
+            .await
+            .unwrap();
         assert!(updates.is_empty());
 
         let db = Database::open(&db_path).unwrap();
@@ -403,7 +456,9 @@ mod tests {
         db.insert_workspace(&ws).unwrap();
         drop(db);
 
-        let updates = reconcile_all_workspace_branches(&db_path).await.unwrap();
+        let updates = reconcile_all_workspace_branches(&db_path, &RunWakeOpens::default())
+            .await
+            .unwrap();
         assert!(updates.is_empty());
     }
 
@@ -431,7 +486,9 @@ mod tests {
 
         rename_branch(drifted.path(), "user/renamed");
 
-        let mut updates = reconcile_all_workspace_branches(&db_path).await.unwrap();
+        let mut updates = reconcile_all_workspace_branches(&db_path, &RunWakeOpens::default())
+            .await
+            .unwrap();
         updates.sort();
         assert_eq!(
             updates,
@@ -486,7 +543,9 @@ mod tests {
         }
         drop(db);
 
-        let mut updates = reconcile_all_workspace_branches(&db_path).await.unwrap();
+        let mut updates = reconcile_all_workspace_branches(&db_path, &RunWakeOpens::default())
+            .await
+            .unwrap();
         updates.sort();
         expected_results.sort();
         assert_eq!(updates, expected_results);
@@ -516,7 +575,9 @@ mod tests {
             .unwrap();
         drop(db);
 
-        let updates = reconcile_all_workspace_branches(&db_path).await.unwrap();
+        let updates = reconcile_all_workspace_branches(&db_path, &RunWakeOpens::default())
+            .await
+            .unwrap();
         assert_eq!(
             updates,
             vec![("w1".to_string(), "claudette/agreed".to_string())]

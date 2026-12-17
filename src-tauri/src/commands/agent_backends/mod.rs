@@ -793,6 +793,8 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            sleep_reason: Default::default(),
+            woken_for_run_at: None,
         };
 
         assert_eq!(codex_login_worktree_path(&workspace), None);

@@ -1164,6 +1164,38 @@ mod tests {
         assert_eq!(default, None, "end_reason must have no default");
     }
 
+    /// Workspaces from before the sleep-reason migration: an existing
+    /// sleeping row reads `sleep_reason = user` and no run-wake marker,
+    /// through the store's own row reader.
+    #[test]
+    fn test_migrations_workspace_sleep_reason_reads_old_rows_as_user() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        Database::configure_connection(&mut conn, true).unwrap();
+        let db = Database { conn };
+        let pos = MIGRATIONS
+            .iter()
+            .position(|m| m.id == "20261217161403_workspace_sleep_reason")
+            .expect("workspace sleep reason migration registered");
+        db.migrate_with(&MIGRATIONS[..pos]).unwrap();
+        db.conn()
+            .execute_batch(
+                "INSERT INTO repositories (id, path, name) VALUES ('r1', '/tmp/r1', 'r1');
+                 INSERT INTO workspaces (id, repository_id, name, branch_name, sleeping)
+                 VALUES ('asleep', 'r1', 'a', 'claudette/a', 1),
+                        ('awake', 'r1', 'b', 'claudette/b', 0);",
+            )
+            .unwrap();
+
+        db.migrate_with(MIGRATIONS).unwrap();
+        let rows = db.list_workspaces().unwrap();
+        assert_eq!(rows.len(), 2);
+        for ws in rows {
+            assert_eq!(ws.sleep_reason, crate::model::SleepReason::User);
+            assert_eq!(ws.woken_for_run_at, None);
+            assert_eq!(ws.sleeping, ws.id == "asleep");
+        }
+    }
+
     /// Documents written before the lifecycle migration (#1215) read as
     /// `draft` with empty metadata, through the store's own row reader.
     #[test]
