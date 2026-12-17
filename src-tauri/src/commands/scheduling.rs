@@ -595,7 +595,7 @@ pub async fn dispatch_task_prompt(
 
 /// Fire a task and report which workspace and session took the prompt (`None`
 /// when the fire failed before one accepted it).
-async fn dispatch_task_prompt_inner(
+pub(crate) async fn dispatch_task_prompt_inner(
     app: AppHandle,
     task: ScheduledTask,
     source: &str,
@@ -621,7 +621,10 @@ async fn dispatch_task_prompt_inner(
         };
         let slug = claudette::names::NameGenerator::new().generate().slug();
         let input_values = default_repository_inputs(&repo);
-        let created = match crate::commands::workspace::create_workspace_inner(
+        // Boxed for the same reason as the send in `dispatch_prompt_with`:
+        // inline, this large future grows every frame of the scheduler
+        // chain (#1318).
+        let created = match Box::pin(crate::commands::workspace::create_workspace_inner(
             &task.repository_id,
             &slug,
             false,
@@ -632,7 +635,7 @@ async fn dispatch_task_prompt_inner(
             false,
             &app,
             &state,
-        )
+        ))
         .await
         {
             Ok(created) => created,
@@ -846,6 +849,10 @@ pub(crate) async fn dispatch_prompt_with(
             state,
         ),
     );
+    // On the heap: the send's future is tens of KB, and held inline it
+    // grows every future up the scheduler chain, whose debug-build poll
+    // frames then overflow the 2 MiB tokio worker stack (#1318).
+    let result = Box::pin(result);
     // A scheduled send that woke a sleeping workspace and failed puts it
     // back to sleep.
     let result = if scheduled_task_id.is_some() {
