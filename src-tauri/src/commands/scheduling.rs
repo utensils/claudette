@@ -595,7 +595,7 @@ pub async fn dispatch_task_prompt(
 
 /// Fire a task and report which workspace and session took the prompt (`None`
 /// when the fire failed before one accepted it).
-async fn dispatch_task_prompt_inner(
+pub(crate) async fn dispatch_task_prompt_inner(
     app: AppHandle,
     task: ScheduledTask,
     source: &str,
@@ -621,7 +621,10 @@ async fn dispatch_task_prompt_inner(
         };
         let slug = claudette::names::NameGenerator::new().generate().slug();
         let input_values = default_repository_inputs(&repo);
-        let created = match crate::commands::workspace::create_workspace_inner(
+        // Boxed for the same reason as the send in `dispatch_prompt_with`:
+        // inline, this large future grows every frame of the scheduler
+        // chain (#1318).
+        let created = match Box::pin(crate::commands::workspace::create_workspace_inner(
             &task.repository_id,
             &slug,
             false,
@@ -632,7 +635,7 @@ async fn dispatch_task_prompt_inner(
             false,
             &app,
             &state,
-        )
+        ))
         .await
         {
             Ok(created) => created,

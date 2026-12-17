@@ -240,21 +240,26 @@ mod tests {
     /// KB) sat inline in each future of the scheduler chain, and each
     /// debug-build poll frame reserves several copies of the future it
     /// polls: about 2 MB of frames before the env provider's Lua compile.
-    /// `dispatch_prompt_with` boxes the send; these were 69,472 and 73,888
-    /// bytes before, 4,088 and 8,584 after.
+    /// `dispatch_prompt_with` boxes the send and `dispatch_task_prompt_inner`
+    /// boxes `create_workspace_inner`. Before the boxes: `dispatch_prompt_with`
+    /// 69,472 and `dispatch_task_prompt` 73,888 bytes.
     #[test]
     fn scheduler_dispatch_futures_stay_small() {
         let with = future_size4(crate::commands::scheduling::dispatch_prompt_with);
+        let inner = future_size3(crate::commands::scheduling::dispatch_task_prompt_inner);
         let task = future_size3(crate::commands::scheduling::dispatch_task_prompt);
-        assert!(
-            with <= 16 * 1024,
-            "dispatch_prompt_with future is {with} bytes"
+        eprintln!(
+            "dispatch_prompt_with={with} dispatch_task_prompt_inner={inner} dispatch_task_prompt={task}"
         );
-        assert!(
-            task <= 32 * 1024,
-            "dispatch_task_prompt future is {task} bytes"
-        );
+        for (name, size) in [
+            ("dispatch_prompt_with", with),
+            ("dispatch_task_prompt_inner", inner),
+            ("dispatch_task_prompt", task),
+        ] {
+            assert!(size <= 16 * 1024, "{name} future is {size} bytes");
+        }
     }
+
     use std::time::{Duration, Instant};
 
     /// A stamp after this send's wake (another send entering the workspace,
