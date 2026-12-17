@@ -2260,6 +2260,8 @@ pub async fn notify_workspace_selected(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     *state.selected_workspace_id.write().await = workspace_id.clone();
+    // Auto-sleep: the workspace left and the one opened count as seen now.
+    crate::auto_sleep::ACTIVITY.selection_changed(workspace_id.as_deref(), chrono::Utc::now());
     if let Some(id) = workspace_id {
         let now = std::time::Instant::now();
         state

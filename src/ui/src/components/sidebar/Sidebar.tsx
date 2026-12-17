@@ -15,6 +15,7 @@ import {
   openInEditor,
   openWorkspaceInTerminal,
   listChatSessions,
+  markWorkspaceUnread,
 } from "../../services/tauri";
 import { createWorkspaceOrchestrated } from "../../hooks/useCreateWorkspace";
 import { Icon, LoadingLabel } from "../ui";
@@ -512,6 +513,7 @@ export const Sidebar = memo(function Sidebar() {
           : undefined,
         markAsUnread: () => {
           markWorkspaceAsUnread(ws.id);
+          markWorkspaceUnread(ws.id);
           addToast(t("context_marked_as_unread"));
         },
         openInFileManager: ws.worktree_path
