@@ -227,6 +227,34 @@ fn is_selected(state: &AppState, workspace_id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Size of the future an `async fn` returns, without calling it.
+    fn future_size3<A, B, C, R>(_: fn(A, B, C) -> R) -> usize {
+        std::mem::size_of::<R>()
+    }
+    fn future_size4<A, B, C, D, R>(_: fn(A, B, C, D) -> R) -> usize {
+        std::mem::size_of::<R>()
+    }
+
+    /// Regression (#1318): every scheduled run overflowed the 2 MiB tokio
+    /// worker stack in debug builds. `send_chat_message`'s future (tens of
+    /// KB) sat inline in each future of the scheduler chain, and each
+    /// debug-build poll frame reserves several copies of the future it
+    /// polls: about 2 MB of frames before the env provider's Lua compile.
+    /// `dispatch_prompt_with` boxes the send; these were 69,472 and 73,888
+    /// bytes before, 4,088 and 8,584 after.
+    #[test]
+    fn scheduler_dispatch_futures_stay_small() {
+        let with = future_size4(crate::commands::scheduling::dispatch_prompt_with);
+        let task = future_size3(crate::commands::scheduling::dispatch_task_prompt);
+        assert!(
+            with <= 16 * 1024,
+            "dispatch_prompt_with future is {with} bytes"
+        );
+        assert!(
+            task <= 32 * 1024,
+            "dispatch_task_prompt future is {task} bytes"
+        );
+    }
     use std::time::{Duration, Instant};
 
     /// A stamp after this send's wake (another send entering the workspace,

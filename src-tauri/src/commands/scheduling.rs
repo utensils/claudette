@@ -846,6 +846,10 @@ pub(crate) async fn dispatch_prompt_with(
             state,
         ),
     );
+    // On the heap: the send's future is tens of KB, and held inline it
+    // grows every future up the scheduler chain, whose debug-build poll
+    // frames then overflow the 2 MiB tokio worker stack (#1318).
+    let result = Box::pin(result);
     // A scheduled send that woke a sleeping workspace and failed puts it
     // back to sleep.
     let result = if scheduled_task_id.is_some() {
