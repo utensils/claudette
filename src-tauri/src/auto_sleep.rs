@@ -129,11 +129,11 @@ struct AgentView {
     pending: HashSet<String>,
 }
 
-fn session_busy(s: &AgentSessionState) -> bool {
+pub(crate) fn session_busy(s: &AgentSessionState) -> bool {
     s.active_pid.is_some() || !s.running_background_tasks.is_empty() || s.background_wake_active
 }
 
-fn session_pending(s: &AgentSessionState) -> bool {
+pub(crate) fn session_pending(s: &AgentSessionState) -> bool {
     s.needs_attention || s.attention_kind.is_some() || !s.pending_permissions.is_empty()
 }
 

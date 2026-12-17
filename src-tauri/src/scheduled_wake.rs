@@ -3,7 +3,8 @@
 //! scheduler loop's early wake. Decisions live in core; this applies them to
 //! `AppState`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
 
 use chrono::{DateTime, Utc};
 use tauri::{AppHandle, Manager};
@@ -25,6 +26,9 @@ pub(crate) async fn wake_for_send(
     app: &AppHandle,
     state: &AppState,
 ) -> Result<bool, String> {
+    // Just after this send stamped `workspace_activity` (send.rs) and
+    // before its wake: any later stamp is someone else's.
+    let woke_at = Instant::now();
     let origin = SendOrigin {
         scheduled,
         by_owner: crate::commands::factory::orchestrator::by_the_owner(),
@@ -51,7 +55,9 @@ pub(crate) async fn wake_for_send(
     if wake.run_woke {
         // Tell `sleep_again_if_send_fails` that this send owns the run
         // wake. Outside its scope (not a scheduled dispatch) nobody asks.
-        let _ = SEND_RUN_WOKE.try_with(|owned| owned.store(true, Ordering::Relaxed));
+        let _ = SEND_RUN_WOKE.try_with(|owned| {
+            *owned.lock().unwrap_or_else(|e| e.into_inner()) = Some(woke_at);
+        });
     }
     Ok(wake.background_work)
 }
@@ -96,8 +102,9 @@ pub(crate) async fn wake_early(app: &AppHandle, state: &AppState) -> Option<Date
 
 tokio::task_local! {
     /// Set by [`wake_for_send`] when the send running in this scope owns
-    /// its workspace's run wake ([`scheduled_wake::SendWake::run_woke`]).
-    static SEND_RUN_WOKE: AtomicBool;
+    /// its workspace's run wake ([`scheduled_wake::SendWake::run_woke`]):
+    /// the instant just before its wake.
+    static SEND_RUN_WOKE: Mutex<Option<Instant>>;
 }
 
 /// Run a scheduled send. If it fails and it owned its workspace's run wake
@@ -123,28 +130,35 @@ where
         return send.await;
     };
     let _in_flight = state.run_sends.enter(&ws_id);
-    let (result, run_woke) = SEND_RUN_WOKE
-        .scope(AtomicBool::new(false), async {
+    let (result, woke_at) = SEND_RUN_WOKE
+        .scope(Mutex::new(None), async {
             let result = send.await;
-            (
-                result,
-                SEND_RUN_WOKE.with(|owned| owned.load(Ordering::Relaxed)),
-            )
+            let woke_at =
+                SEND_RUN_WOKE.with(|owned| *owned.lock().unwrap_or_else(|e| e.into_inner()));
+            (result, woke_at)
         })
         .await;
-    if result.is_ok() || !run_woke {
+    let (Err(_), Some(woke_at)) = (&result, woke_at) else {
         return result;
-    }
+    };
     // Decide and sleep under the agents write lock, as the auto-sleep sweep
     // does, so a turn that starts meanwhile isn't killed by the teardown.
     let mut agents = state.agents.write().await;
+    // The same in-memory rules as the auto-sleep sweep's `still_eligible`.
     let failed = FailedSend {
-        run_woke,
+        run_woke: true,
         selected: state.selected_workspace_id.read().await.as_deref() == Some(ws_id.as_str()),
         agent_running: agents.values().any(|s| {
-            s.workspace_id == ws_id && (s.active_pid.is_some() || s.persistent_session.is_some())
+            s.workspace_id == ws_id
+                && (crate::auto_sleep::session_busy(s)
+                    || crate::auto_sleep::session_pending(s)
+                    || s.persistent_session.is_some())
         }),
         other_sends: state.run_sends.others_in_flight(&ws_id),
+        activity_since_wake: activity_since(
+            state.workspace_activity.read().await.get(&ws_id).copied(),
+            woke_at,
+        ),
     };
     let slept = Database::open(&state.db_path)
         .map_err(|e| e.to_string())
@@ -192,6 +206,12 @@ where
     result
 }
 
+/// Whether the workspace was stamped active (a send started in it, or it
+/// was selected) after `woke_at`.
+fn activity_since(last_activity: Option<Instant>, woke_at: Instant) -> bool {
+    last_activity.is_some_and(|at| at > woke_at)
+}
+
 /// Whether `workspace_id` is the workspace on screen.
 ///
 /// Called right after a run wake writes its marker. A `try_read` that fails
@@ -207,6 +227,36 @@ fn is_selected(state: &AppState, workspace_id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    /// A stamp after this send's wake (another send entering the workspace,
+    /// or a selection) blocks the return to sleep; this send's own earlier
+    /// stamp doesn't.
+    #[test]
+    fn activity_after_the_wake_blocks_the_return_to_sleep() {
+        let own_stamp = Instant::now();
+        let woke_at = own_stamp + Duration::from_millis(1);
+        assert!(!super::activity_since(None, woke_at));
+        assert!(!super::activity_since(Some(own_stamp), woke_at));
+        assert!(super::activity_since(
+            Some(woke_at + Duration::from_millis(5)),
+            woke_at
+        ));
+    }
+
+    /// The wake instant is taken in `wake_for_send`, which `send.rs` calls
+    /// after stamping `workspace_activity` for this send.
+    #[test]
+    fn send_stamps_activity_before_the_wake() {
+        let src = include_str!("commands/chat/send.rs");
+        let body = &src[src.find("pub async fn send_chat_message(").unwrap()..];
+        let stamp = body.find(".workspace_activity").expect("activity stamp");
+        let wake = body
+            .find("crate::scheduled_wake::wake_for_send(")
+            .expect("wake call");
+        assert!(stamp < wake);
+    }
+
     /// The send path must route its wake through [`super::wake_for_send`]
     /// and register the env-provider watcher only when that says so: a run
     /// wake registers no watcher. Source-level pin, like the factory's

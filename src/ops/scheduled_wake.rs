@@ -166,6 +166,15 @@ impl RunSends {
         }
     }
 
+    /// Drop early wakes whose marker is gone (the run never came: the task
+    /// was paused or deleted, the workspace went back to sleep or the run
+    /// wake ended), so the record doesn't outlive them.
+    fn prune_early(&self, marker_now: impl Fn(&str) -> Option<String>) {
+        self.lock()
+            .early
+            .retain(|id, marker| marker_now(id).as_deref() == Some(marker.as_str()));
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, RunSendsInner> {
         // Plain counters and strings; recover from poisoning like
         // `RunWakeOpens`.
@@ -283,6 +292,10 @@ pub struct FailedSend {
     /// Another scheduled send into the workspace is still running
     /// ([`RunSends::others_in_flight`]): its turn may not have started yet.
     pub other_sends: bool,
+    /// The workspace saw activity after this send's wake: another send
+    /// (Monitor, factory, an agent's CLI) or a selection stamped it, and its
+    /// turn may not have started yet.
+    pub activity_since_wake: bool,
 }
 
 /// A scheduled send that owned its run wake failed (the turn never
@@ -303,7 +316,12 @@ pub fn return_after_failed_send(
     workspace_id: &str,
     failed: FailedSend,
 ) -> Result<bool, OpsError> {
-    if !failed.run_woke || failed.selected || failed.agent_running || failed.other_sends {
+    if !failed.run_woke
+        || failed.selected
+        || failed.agent_running
+        || failed.other_sends
+        || failed.activity_since_wake
+    {
         return Ok(false);
     }
     let Some(marker) = db.workspace_woken_for_run_at(workspace_id)? else {
@@ -341,6 +359,7 @@ pub fn wake_early(
     now: DateTime<Utc>,
     is_selected: impl Fn(&str) -> bool,
 ) -> Result<WakeEarly, OpsError> {
+    sends.prune_early(|id| db.workspace_woken_for_run_at(id).ok().flatten());
     let minutes = settings.effective_wake_early_minutes();
     if minutes == 0 {
         return Ok(WakeEarly::default());
@@ -750,6 +769,7 @@ mod tests {
         selected: false,
         agent_running: false,
         other_sends: false,
+        activity_since_wake: false,
     };
 
     /// A scheduled send that owned its run wake and then failed puts the
@@ -801,6 +821,10 @@ mod tests {
             },
             FailedSend {
                 other_sends: true,
+                ..FAILED_OWNER
+            },
+            FailedSend {
+                activity_since_wake: true,
                 ..FAILED_OWNER
             },
         ] {
@@ -970,6 +994,53 @@ mod tests {
         )
         .unwrap();
         assert!(!fire.run_woke);
+    }
+
+    /// An early wake whose fire never comes is forgotten once its marker
+    /// is gone, on the next pass.
+    #[test]
+    fn early_wake_record_is_pruned_when_its_marker_goes() {
+        let now = Utc::now();
+        let (db, hooks) = fire_in(SleepReason::Auto, now, 60);
+        let opens = RunWakeOpens::default();
+        let sends = RunSends::default();
+        wake_early(
+            &db,
+            &hooks,
+            &opens,
+            &sends,
+            &settings(true, "2"),
+            now,
+            |_| false,
+        )
+        .unwrap();
+        assert_eq!(sends.lock().early.len(), 1);
+        // A pass with the marker still set keeps it (even with early wakes
+        // turned off since).
+        wake_early(
+            &db,
+            &hooks,
+            &opens,
+            &sends,
+            &settings(false, "2"),
+            now,
+            |_| false,
+        )
+        .unwrap();
+        assert_eq!(sends.lock().early.len(), 1);
+        // Back to sleep without a run: the next pass drops it.
+        assert!(run_wake::return_to_sleep(&db, &hooks, &opens, "w1").unwrap());
+        wake_early(
+            &db,
+            &hooks,
+            &opens,
+            &sends,
+            &settings(false, "2"),
+            now,
+            |_| false,
+        )
+        .unwrap();
+        assert!(sends.lock().early.is_empty());
     }
 
     #[test]
