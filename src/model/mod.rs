@@ -87,4 +87,4 @@ pub use repository_input::{
 };
 pub use terminal_tab::{TerminalTab, TerminalTabKind};
 pub use turn_usage::{CostSource, TurnUsage};
-pub use workspace::{AgentStatus, Workspace, WorkspaceStatus};
+pub use workspace::{AgentStatus, SleepReason, Workspace, WorkspaceStatus};

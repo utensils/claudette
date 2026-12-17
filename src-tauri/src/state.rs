@@ -652,6 +652,10 @@ pub struct AppState {
     /// Combined with `workspace_activity` to decide whether a workspace is
     /// due for another poll on the current tick.
     pub scm_last_polled: RwLock<HashMap<String, Instant>>,
+    /// Run wakes the user has opened since they began. In memory on
+    /// purpose: after a restart a run-woken workspace counts as unopened, so
+    /// the background loops keep skipping it until it is selected.
+    pub run_wake_opens: claudette::ops::run_wake::RunWakeOpens,
     /// Pending updater handle from the most recent `check_for_updates_with_channel`
     /// call. The Update struct holds the downloaded payload + signature context
     /// and is not Serialize, so it lives here instead of crossing the IPC boundary.
@@ -755,6 +759,7 @@ impl AppState {
             selected_workspace_id: RwLock::new(None),
             workspace_activity: RwLock::new(HashMap::new()),
             scm_last_polled: RwLock::new(HashMap::new()),
+            run_wake_opens: Default::default(),
             pending_update: tokio::sync::Mutex::new(None),
             boot_probation: Arc::new(BootProbationState::default()),
             cesp_playback: Mutex::new(claudette::cesp::SoundPlaybackState::new()),

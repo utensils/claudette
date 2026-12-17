@@ -327,6 +327,8 @@ async fn create_inner(
         // value comes from `validated_inputs`.
         input_values: None,
         sleeping: false,
+        sleep_reason: Default::default(),
+        woken_for_run_at: None,
     };
 
     if let Err(e) = db.insert_workspace(&ws) {

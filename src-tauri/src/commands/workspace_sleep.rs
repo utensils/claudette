@@ -16,6 +16,7 @@ use std::path::Path;
 use tauri::{AppHandle, State};
 
 use claudette::db::Database;
+use claudette::model::SleepReason;
 use claudette::ops::workspace_sleep;
 
 use crate::ops_hooks::TauriHooks;
@@ -49,7 +50,8 @@ pub async fn wake_workspace(
     wake_workspace_inner(&id, &app, &state).await
 }
 
-/// Put a workspace to sleep and stop everything this process runs for it.
+/// Put a workspace to sleep by hand ([`SleepReason::User`]) and stop
+/// everything this process runs for it.
 ///
 /// The flag is written first, so a background loop that ticks during the
 /// teardown already sees the workspace as asleep.
@@ -60,8 +62,13 @@ pub(crate) async fn sleep_workspace_inner(
 ) -> Result<(), String> {
     let worktree_path = {
         let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-        workspace_sleep::set_sleeping(&db, TauriHooks::new(app.clone()).as_ref(), id, true)
-            .map_err(|e| e.to_string())?;
+        workspace_sleep::sleep(
+            &db,
+            TauriHooks::new(app.clone()).as_ref(),
+            id,
+            SleepReason::User,
+        )
+        .map_err(|e| e.to_string())?;
         db.list_workspaces()
             .map_err(|e| e.to_string())?
             .into_iter()
@@ -98,7 +105,7 @@ pub(crate) async fn wake_workspace_inner(
 ) -> Result<bool, String> {
     let woke = {
         let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-        workspace_sleep::set_sleeping(&db, TauriHooks::new(app.clone()).as_ref(), id, false)
+        workspace_sleep::wake(&db, TauriHooks::new(app.clone()).as_ref(), id)
             .map_err(|e| e.to_string())?
     };
     if woke {

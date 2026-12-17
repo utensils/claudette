@@ -50,6 +50,7 @@ pub mod scm;
 pub mod secrets;
 pub mod session_dirs;
 pub mod slash_commands;
+pub mod sleep_settings;
 pub mod snapshot;
 pub mod transport;
 pub mod usage;
