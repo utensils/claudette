@@ -98,7 +98,7 @@ describe("sections", () => {
       "automation",
       "experimental",
     ]);
-    expect(placed("workspaces")).toEqual(["git", "factories", "storage", "environment"]);
+    expect(placed("workspaces")).toEqual(["git", "factories", "storage", "sleep", "environment"]);
     expect(placed("interface")).toEqual(["appearance", "editor", "keyboard", "notifications"]);
     expect(placed("system")).toEqual([
       "general",

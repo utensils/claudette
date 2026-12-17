@@ -716,5 +716,20 @@
   "repo_claude_accounts_system_login": "システムのログイン",
   "repo_claude_accounts_save_failed": "このリポジトリの Claude アカウントを保存できませんでした。",
   "claude_accounts_create_failed": "アカウントを追加できませんでした。",
-  "claude_accounts_remove_failed": "アカウントを削除できませんでした。"
+  "claude_accounts_remove_failed": "アカウントを削除できませんでした。",
+  "nav_sleep": "スリープ",
+  "sleep_heading": "実行の合間の自動スリープ",
+  "sleep_auto": "アイドル状態のワークスペースを自動でスリープ",
+  "sleep_auto_desc": "アイドル状態で、選択されておらず、未読がなく、ターミナルでコマンドが実行されていないワークスペースのみが対象です。",
+  "sleep_idle_time": "スリープまでのアイドル時間",
+  "sleep_idle_after_minutes_other": "{{count}}分後",
+  "sleep_idle_after_hours_other": "{{count}}時間後",
+  "sleep_only_waiting": "スケジュール待ちのときだけ",
+  "sleep_only_waiting_desc": "通常のアイドル中のワークスペースはそのままにし、次の実行のためにどのみち起動されるものだけをスリープします。",
+  "sleep_wake_early": "数分早めに起動",
+  "sleep_wake_early_desc": "実行に遅れないよう、実行前にエージェントを起動します。ターミナルとウォッチャーは、ワークスペースを開くまで待機します。",
+  "sleep_wake_early_minutes_other": "{{count}}分",
+  "sleep_wake_early_none": "ちょうどの時刻",
+  "sleep_return_after_run": "実行後にスリープへ戻す",
+  "sleep_return_after_run_desc": "実行結果を確認したあとで。"
 }
