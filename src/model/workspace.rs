@@ -130,13 +130,20 @@ pub struct Workspace {
     /// already coerced to strings on the way in. `None` when the repo had
     /// no inputs declared (the common case).
     pub input_values: Option<std::collections::HashMap<String, String>>,
-    /// User-set "sleep" flag (`workspaces.sleeping`). A sleeping workspace
-    /// is still `Active` and keeps its worktree, but background work for it
-    /// (agent processes, terminals, SCM polling, branch reconcile, scheduled
-    /// tasks) is stopped or skipped until the user opens it again.
+    /// "Sleep" flag (`workspaces.sleeping`). A sleeping workspace is still
+    /// `Active` and keeps its worktree, but background work for it (agent
+    /// processes, terminals, SCM polling, branch reconcile) is stopped or
+    /// skipped until the user opens it again. A scheduled task still fires:
+    /// it wakes the workspace for the run only
+    /// (`claudette::ops::scheduled_wake`).
     pub sleeping: bool,
     /// Why the workspace sleeps (`workspaces.sleep_reason`); see
-    /// [`SleepReason`]. Defaults to `User` for payloads from an older peer.
+    /// [`SleepReason`].
+    ///
+    /// `Workspace` only derives `Serialize`, so the `#[serde(default)]` on
+    /// this field and the next has no effect here. A peer that deserializes
+    /// this payload into its own type must default both fields itself: an
+    /// older desktop or server sends neither.
     #[serde(default)]
     pub sleep_reason: SleepReason,
     /// When a sleeping workspace was woken only for a scheduled run

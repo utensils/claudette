@@ -337,6 +337,11 @@ impl Database {
             .collect()
     }
 
+    /// Enabled tasks whose next fire is at or before `now`, on an active
+    /// workspace with a worktree (or creating a new one). A sleeping
+    /// workspace's task is due like any other: the fire wakes the workspace
+    /// for the run (`claudette::ops::scheduled_wake`). Pausing the task is
+    /// how to stop it.
     pub fn due_agent_scheduled_tasks(
         &self,
         now: DateTime<Utc>,
@@ -359,7 +364,6 @@ impl Database {
                    OR (
                        w.id IS NOT NULL
                        AND w.status = 'active'
-                       AND w.sleeping = 0
                        AND w.worktree_path IS NOT NULL
                        AND TRIM(w.worktree_path) <> ''
                    )
@@ -384,7 +388,6 @@ impl Database {
                        OR (
                            w.id IS NOT NULL
                            AND w.status = 'active'
-                           AND w.sleeping = 0
                            AND w.worktree_path IS NOT NULL
                            AND TRIM(w.worktree_path) <> ''
                        )
@@ -392,6 +395,67 @@ impl Database {
                  ORDER BY t.next_fire_at
                  LIMIT 1",
                 [],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// Workspaces slept by the idle sweep (`sleep_reason = 'auto'`) with an
+    /// enabled task targeting them that fires at or before `until`. These
+    /// are woken early, ahead of the fire (`claudette::ops::scheduled_wake`).
+    /// Tasks that create a new workspace don't target an existing one, so
+    /// they don't count.
+    pub fn auto_slept_workspaces_firing_by(
+        &self,
+        until: DateTime<Utc>,
+    ) -> Result<Vec<String>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT w.id
+             FROM agent_scheduled_tasks t
+             JOIN repositories r ON r.id = t.repository_id
+             JOIN workspaces w ON w.id = t.workspace_id
+             WHERE t.enabled = 1
+               AND t.create_new_workspace = 0
+               AND t.next_fire_at IS NOT NULL
+               AND t.next_fire_at <= ?1
+               AND w.status = 'active'
+               AND w.sleeping = 1
+               AND w.sleep_reason = 'auto'
+               AND w.worktree_path IS NOT NULL
+               AND TRIM(w.worktree_path) <> ''
+             ORDER BY w.id",
+        )?;
+        stmt.query_map(params![until.to_rfc3339()], |row| row.get(0))?
+            .collect()
+    }
+
+    /// The soonest fire after `after` of an enabled task targeting a
+    /// workspace slept by the idle sweep: when the scheduler loop next has
+    /// an early wake to do (minus the wake-early window). Fires at or
+    /// before `after` are left out on purpose, so a wake that failed can't
+    /// pin the loop to its 250ms floor; it is retried on the next tick.
+    pub fn next_auto_slept_workspace_fire_after(
+        &self,
+        after: DateTime<Utc>,
+    ) -> Result<Option<String>, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT t.next_fire_at
+                 FROM agent_scheduled_tasks t
+                 JOIN repositories r ON r.id = t.repository_id
+                 JOIN workspaces w ON w.id = t.workspace_id
+                 WHERE t.enabled = 1
+                   AND t.create_new_workspace = 0
+                   AND t.next_fire_at IS NOT NULL
+                   AND t.next_fire_at > ?1
+                   AND w.status = 'active'
+                   AND w.sleeping = 1
+                   AND w.sleep_reason = 'auto'
+                   AND w.worktree_path IS NOT NULL
+                   AND TRIM(w.worktree_path) <> ''
+                 ORDER BY t.next_fire_at
+                 LIMIT 1",
+                params![after.to_rfc3339()],
                 |row| row.get(0),
             )
             .optional()
@@ -1109,8 +1173,11 @@ mod tests {
         assert_eq!(db.mark_agent_scheduled_task_fired(&task, now).unwrap(), 0);
     }
 
+    /// Intentional change (#1318): sleep no longer holds a task. A due task
+    /// on a sleeping workspace is due, and it is the scheduler's next
+    /// deadline; the fire wakes the workspace for the run.
     #[test]
-    fn due_tasks_hold_sleeping_workspace_rows_without_disabling_them() {
+    fn due_tasks_include_sleeping_workspace_rows() {
         let db = Database::open_in_memory().unwrap();
         let repo = make_repo("repo", "/tmp/repo", "repo");
         db.insert_repository(&repo).unwrap();
@@ -1131,24 +1198,108 @@ mod tests {
             .unwrap();
         assert!(db.set_workspace_sleeping("ws", true).unwrap());
 
-        // Asleep: not due, and not the scheduler's next deadline (a past
-        // deadline would spin the scheduler loop at its 250ms floor).
-        assert!(db.due_agent_scheduled_tasks(now).unwrap().is_empty());
-        assert!(db.next_agent_schedule_fire_at().unwrap().is_none());
-        // ...and not disabled either: sleep only holds the task.
+        let due = db.due_agent_scheduled_tasks(now).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].id, wakeup.id);
+        assert_eq!(
+            db.next_agent_schedule_fire_at().unwrap(),
+            wakeup.next_fire_at
+        );
+        // Sleep is not "unavailable": the task is not disabled.
         let disabled = db
             .disable_due_agent_scheduled_tasks_without_worktrees(now, "workspace_unavailable", "x")
             .unwrap();
         assert_eq!(disabled, 0);
-        let held = db.get_agent_scheduled_task(&wakeup.id).unwrap().unwrap();
-        assert!(held.enabled);
-        assert!(held.next_fire_at.is_some());
+        let task = db.get_agent_scheduled_task(&wakeup.id).unwrap().unwrap();
+        assert!(task.enabled);
 
-        // Waking makes the held task due again.
-        assert!(db.set_workspace_sleeping("ws", false).unwrap());
-        let due = db.due_agent_scheduled_tasks(now).unwrap();
-        assert_eq!(due.len(), 1);
-        assert_eq!(due[0].id, wakeup.id);
+        // A paused task on a sleeping workspace still doesn't fire.
+        db.pause_agent_scheduled_task(&wakeup.id, now).unwrap();
+        assert!(db.due_agent_scheduled_tasks(now).unwrap().is_empty());
+        assert!(db.next_agent_schedule_fire_at().unwrap().is_none());
+    }
+
+    /// Seed a repo, a workspace with a worktree, and a session in it.
+    fn seed_wake_early(db: &Database, ws_id: &str) -> String {
+        if db.get_repository("repo").unwrap().is_none() {
+            db.insert_repository(&make_repo("repo", "/tmp/repo", "repo"))
+                .unwrap();
+        }
+        let mut ws = make_workspace(ws_id, "repo", ws_id);
+        ws.worktree_path = Some(format!("/tmp/repo-{ws_id}"));
+        db.insert_workspace(&ws).unwrap();
+        db.create_chat_session(ws_id).unwrap().id
+    }
+
+    #[test]
+    fn wake_early_queries_pick_auto_slept_workspaces_with_an_active_fire() {
+        use crate::model::SleepReason;
+        let db = Database::open_in_memory().unwrap();
+        let now = Utc::now();
+        let in_3 = now + chrono::Duration::minutes(3);
+        let window_end = now + chrono::Duration::minutes(5);
+
+        let auto = seed_wake_early(&db, "auto");
+        let user = seed_wake_early(&db, "user");
+        let awake = seed_wake_early(&db, "awake");
+        let paused = seed_wake_early(&db, "paused");
+        let later = seed_wake_early(&db, "later");
+        for (sid, at) in [
+            (&auto, in_3),
+            (&user, in_3),
+            (&awake, in_3),
+            (&paused, in_3),
+            (&later, now + chrono::Duration::minutes(30)),
+        ] {
+            db.create_agent_wakeup(
+                &ScheduleTarget::Session(sid.clone()),
+                at,
+                "p",
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        }
+        for id in ["auto", "paused", "later"] {
+            assert!(db.sleep_workspace(id, SleepReason::Auto).unwrap());
+        }
+        assert!(db.sleep_workspace("user", SleepReason::User).unwrap());
+        let paused_task = db
+            .list_agent_scheduled_tasks_for_chat_session(&paused)
+            .unwrap()
+            .remove(0);
+        db.pause_agent_scheduled_task(&paused_task.id, now).unwrap();
+
+        // Only the auto-slept workspace whose active fire is in the window.
+        assert_eq!(
+            db.auto_slept_workspaces_firing_by(window_end).unwrap(),
+            vec!["auto".to_string()]
+        );
+        // The next early-wake deadline skips fires already in the window
+        // (so a failed wake can't spin the loop) and finds the later one.
+        let next = db
+            .next_auto_slept_workspace_fire_after(window_end)
+            .unwrap()
+            .unwrap();
+        let next = DateTime::parse_from_rfc3339(&next).unwrap();
+        assert!(next > window_end);
+        // A new-workspace task in the repo targets no existing workspace.
+        db.create_agent_wakeup(
+            &ScheduleTarget::NewWorkspaceInRepository("repo".into()),
+            in_3,
+            "p",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            db.auto_slept_workspaces_firing_by(window_end)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]

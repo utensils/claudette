@@ -4,9 +4,11 @@
 //! runs nothing in the background. This op owns only the persisted flag,
 //! the sleep reason and the change notification. Each caller stops what its
 //! own process runs for the workspace (agent processes, watchers,
-//! terminals); the background loops (SCM polling, branch reconcile,
-//! scheduled tasks) read the row and skip it on their own (see
-//! [`super::run_wake::runs_background_work`]).
+//! terminals); the background loops (SCM polling, branch reconcile) read
+//! the row and skip it on their own (see
+//! [`super::run_wake::runs_background_work`]). Scheduled tasks still fire:
+//! the fire wakes the workspace for the run only
+//! ([`super::scheduled_wake`]).
 //!
 //! Waking for a scheduled run, and returning to sleep after it, live in
 //! [`super::run_wake`].

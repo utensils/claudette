@@ -496,6 +496,9 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
         due
     };
 
+    // Wake auto-slept workspaces a few minutes ahead of their runs.
+    let early_wake_at = crate::scheduled_wake::wake_early(&app, &state).await;
+
     for task in due {
         if let Err(err) = mark_and_dispatch_due_task(app.clone(), task, now).await {
             tracing::warn!(target: "claudette::scheduling", error = %err, "failed to fire scheduled task");
@@ -509,6 +512,9 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
     next_fire
         .and_then(|value| DateTime::parse_from_rfc3339(&value).ok())
         .map(|dt| dt.with_timezone(&Utc))
+        .into_iter()
+        .chain(early_wake_at)
+        .min()
         .and_then(|dt| (dt - Utc::now()).to_std().ok())
         .unwrap_or_else(|| Duration::from_secs(60))
         .clamp(Duration::from_millis(250), Duration::from_secs(60))

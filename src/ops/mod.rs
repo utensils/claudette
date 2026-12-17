@@ -13,6 +13,7 @@
 //! invokes the GUI's own hook implementation over IPC.
 
 pub mod run_wake;
+pub mod scheduled_wake;
 pub mod workspace;
 pub mod workspace_sleep;
 
