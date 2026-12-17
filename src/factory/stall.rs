@@ -9,7 +9,9 @@
 //! 2. `run_silent`: a `running` run has produced no output for at least the
 //!    silence threshold.
 //! 3. `no_run`: the task is in flight or in review and nothing is working
-//!    it (the old `stalled` rule), unless its review round is being merged.
+//!    it (the old `stalled` rule), unless its review round is being merged
+//!    or the lead is mid-turn: a settled run wakes the lead, and the task
+//!    waits on the lead's next move, not on nobody.
 //! 4. `waiting_on_lease`: a ready backlog task needs a lease another run
 //!    holds.
 //!
@@ -141,6 +143,20 @@ pub struct TaskFacts<'a> {
     /// The open action that is the task's approval ask, if any.
     pub approval_action_id: Option<i64>,
     pub lease_wait: Option<LeaseWait<'a>>,
+    /// The factory's lead is mid-turn ([`lead_mid_turn`]).
+    pub lead_busy: bool,
+}
+
+/// The factory's lead run is unsettled and its session has a turn in
+/// flight: the lead is acting, most often on the wake a settled run sent it.
+pub(crate) fn lead_mid_turn(runs: &[FactoryRun], inputs: &StallInputs) -> bool {
+    runs.iter().any(|r| {
+        r.role_kind == RoleKind::Lead
+            && is_unsettled(r)
+            && r.chat_session_id
+                .as_ref()
+                .is_some_and(|s| inputs.busy_sessions.contains(s))
+    })
 }
 
 fn is_unsettled(run: &FactoryRun) -> bool {
@@ -339,6 +355,12 @@ pub fn task_stall(f: &TaskFacts<'_>, ctx: &StallContext<'_>) -> Option<StallInfo
         if task.stage == TaskStage::InReview && f.review_in_progress {
             return None;
         }
+        // The lead is handling the run that just settled (or something
+        // else first); it is not stuck until the lead ends its turn
+        // without moving it.
+        if f.lead_busy {
+            return None;
+        }
         let last = f.runs.last();
         let resume = f.runs.iter().rev().find(|r| {
             matches!(r.role_kind, RoleKind::Implement | RoleKind::Fix) && !is_unsettled(r)
@@ -456,6 +478,7 @@ pub(crate) fn gather(
     let existing = db.existing_workspace_ids(&ws_ids)?;
     let leases = db.list_factory_leases(&factory.id)?;
     let run_by_id: HashMap<&str, &FactoryRun> = runs.iter().map(|r| (r.id.as_str(), r)).collect();
+    let lead_busy = lead_mid_turn(runs, inputs);
     let none: Vec<&FactoryRun> = Vec::new();
     let no_actions: Vec<&FactoryEvent> = Vec::new();
     let mut out = HashMap::new();
@@ -496,6 +519,7 @@ pub(crate) fn gather(
             open_actions: actions_by_task.get(task.id.as_str()).unwrap_or(&no_actions),
             approval_action_id: approvals.get(&task.id).and_then(|a| a.pending_action_id),
             lease_wait,
+            lead_busy,
         };
         if let Some(stall) = task_stall(&facts, &ctx) {
             out.insert(task.id.clone(), stall);

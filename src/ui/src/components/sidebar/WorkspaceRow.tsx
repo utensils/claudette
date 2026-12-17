@@ -57,7 +57,14 @@ export interface WorkspaceRowProps {
   actions: WorkspaceRowActions;
   /** Set for a factory worker nested under its lead: the row shows the task
    *  title and a role chip in place of the branch name. */
-  child?: { title: string; chip: string; chipTitle?: string };
+  child?: {
+    title: string;
+    chip: string;
+    chipTitle?: string;
+    /** The factory's run for the task is working: show the row as running
+     *  even when the workspace's own agent status missed the turn. */
+    running?: boolean;
+  };
   /** Set for a factory's lead workspace: the row is an ordinary workspace
    *  row (status, badges, archive controls, context menu, drag) that shows
    *  the factory name with a collapse chevron and roll-up pills in place of
@@ -120,7 +127,7 @@ export const WorkspaceRow = memo(function WorkspaceRow({
   const showPrTag = useAppStore((s) => s.sidebarShowPrTag);
   const showBranch = useAppStore((s) => s.sidebarShowBranch);
   const keybindings = useAppStore((s) => s.keybindings);
-  const running = isAgentBusy(agentStatus);
+  const running = isAgentBusy(agentStatus) || child?.running === true;
   const elapsed = useWorkspaceElapsedSeconds(workspaceId, running);
 
   if (!ws) return null;

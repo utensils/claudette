@@ -190,6 +190,7 @@
     "empty": "Noch nichts abgeschlossen.",
     "awaiting": "Wartet auf Sie",
     "changes_in_progress": "Ihre Änderungen laufen",
+    "with_lead": "Beim Lead",
     "open_pr_aria": "PR {{pr}} öffnen",
     "fixes_one": "{{count}} Korrektur",
     "fixes_other": "{{count}} Korrekturen",

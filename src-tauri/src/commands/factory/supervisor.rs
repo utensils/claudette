@@ -9,7 +9,8 @@
 //! attention flags are synced from the live sessions, reconcile runs again,
 //! silent runs are found (`stall.rs`), member prompts the lead left
 //! unanswered escalate to the owner (`prompt_escalation.rs`), and pending
-//! wakes are re-triggered.
+//! wakes are re-triggered. After each tick the workspaces of finished tasks
+//! are archived (`done_workers.rs`).
 //!
 //! It touches no microphone or other permission-prompting API, and never
 //! holds a DB connection across an await. Its only sound is an escalated
@@ -19,7 +20,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use claudette::factory::orchestration as orch;
 use claudette::factory::runs::{self, LiveSessions, RunOutcome};
@@ -40,12 +41,19 @@ pub(crate) const MEMBERSHIP_REFRESH_TICKS: u64 = 4;
 /// Start the supervisor. Call once from app setup.
 pub(crate) fn start(app: &AppHandle) {
     let host = TauriHost::for_app(app);
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
         load_membership(&host);
         startup(&host, Utc::now()).await;
         loop {
             tokio::time::sleep(TICK).await;
             tick(&host, Utc::now()).await;
+            let state = app.state::<crate::state::AppState>();
+            let manager = super::manage::TauriHost {
+                app: &app,
+                state: &state,
+            };
+            super::done_workers::sweep(&manager, &host).await;
         }
     });
 }

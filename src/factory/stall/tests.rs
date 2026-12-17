@@ -66,6 +66,7 @@ fn facts<'a>(task: &'a FactoryTask, runs: &'a [&'a FactoryRun]) -> TaskFacts<'a>
         open_actions: &[],
         approval_action_id: None,
         lease_wait: None,
+        lead_busy: false,
     }
 }
 
@@ -795,4 +796,46 @@ fn a_silent_run_wakes_the_lead_once_per_episode() {
     touch_activity(&db, &r.id, Utc::now() + Duration::seconds(5)).unwrap();
     let r = db.get_factory_run(&r.id).unwrap().unwrap();
     assert!(note_run_silent(&db, &r, 600).unwrap().is_some());
+}
+
+#[test]
+fn no_run_waits_on_the_lead_while_it_is_mid_turn() {
+    // A worker's run settled; the wake it sent has the lead mid-turn. The
+    // task waits on the lead's next move, so it is not stalled.
+    let i = inputs();
+    let t = task(TaskStage::InReview);
+    let r = settled("r1", RoleKind::Review, RunStatus::Completed, 100);
+    let runs = [&r];
+    let busy = TaskFacts {
+        lead_busy: true,
+        ..facts(&t, &runs)
+    };
+    assert_eq!(task_stall(&busy, &ctx(&i, 300)), None);
+    // The lead ended its turn without moving the task: now it is stuck.
+    assert_eq!(
+        task_stall(&facts(&t, &runs), &ctx(&i, 300)).unwrap().cause,
+        StallCause::NoRun
+    );
+}
+
+#[test]
+fn lead_mid_turn_needs_an_unsettled_lead_run_with_a_busy_session() {
+    let mut i = inputs();
+    let lead = FactoryRun {
+        task_id: None,
+        ..run("lead", RoleKind::Lead, RunStatus::Running)
+    };
+    let worker = run("w", RoleKind::Implement, RunStatus::Running);
+    i.busy_sessions.insert("s-w".into());
+    assert!(
+        !lead_mid_turn(&[lead.clone(), worker.clone()], &i),
+        "idle lead"
+    );
+    i.busy_sessions.insert("s-lead".into());
+    assert!(lead_mid_turn(&[lead.clone(), worker], &i));
+    let stopped = FactoryRun {
+        status: RunStatus::Stopped,
+        ..lead
+    };
+    assert!(!lead_mid_turn(&[stopped], &i), "settled lead run");
 }

@@ -3,6 +3,7 @@
 //! Policy lives in `claudette::factory`.
 
 pub(crate) mod agent_tools;
+mod done_workers;
 mod host;
 pub mod insights;
 pub mod ipc;
