@@ -114,6 +114,7 @@ export default defineConfig({
             { slug: 'features/slash-commands' },
             { slug: 'features/pinned-prompts' },
             { slug: 'features/authentication' },
+            { slug: 'features/claude-accounts' },
             { slug: 'features/usage-and-metrics' },
           ],
         },

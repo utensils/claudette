@@ -464,10 +464,17 @@ pub struct AgentBackendRuntime {
     /// Display label for [`AgentBackendRuntimeHarness::Acp`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acp_label: Option<String>,
+    /// `CLAUDE_CONFIG_DIR` of the Claude account the workspace runs as
+    /// (see [`crate::claude_accounts`]). `None` is the system login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_config_dir: Option<std::path::PathBuf>,
 }
 
 impl AgentBackendRuntime {
     pub fn apply_to_command(&self, cmd: &mut tokio::process::Command) {
+        if let Some(dir) = &self.claude_config_dir {
+            crate::claude_accounts::apply_config_dir_to_command(cmd, dir);
+        }
         if self.env.is_empty() {
             return;
         }

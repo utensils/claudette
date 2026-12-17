@@ -8,6 +8,7 @@ pub mod cesp;
 mod chat_message;
 mod chat_session;
 mod checkpoint;
+mod claude_account;
 pub mod code_excerpt;
 pub mod diff;
 mod document;
@@ -38,6 +39,7 @@ pub use cesp::{
 pub use chat_message::{ChatMessage, ChatRole};
 pub use chat_session::{AttentionKind, ChatSession, SessionStatus, validate_session_name};
 pub use checkpoint::{CheckpointFile, CompletedTurnData, ConversationCheckpoint, TurnToolActivity};
+pub use claude_account::{ClaudeAccount, RepositoryClaudeAccounts, WorkspaceClaudeAccountChoice};
 pub use document::{
     ClaudeArtifactsMode, ConflictVersion, DiffKind, DiffOp, DiffRow, DiffStats, Document,
     DocumentAuthor, DocumentConflict, DocumentDiff, DocumentEdit, DocumentFacetEntry,

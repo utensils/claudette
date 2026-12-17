@@ -747,5 +747,12 @@
   "composer_placeholder_with_refs": "Add a note, or press Return to send",
   "rich_block_image_failed": "Couldn't draw {{path}} as an image",
   "pasted_text_token_lines": "[Pasted text #{{index}} +{{count}} lines]",
-  "pasted_text_token_chars": "[Pasted text #{{index}} · {{count}} chars]"
+  "pasted_text_token_chars": "[Pasted text #{{index}} · {{count}} chars]",
+  "claude_account_system_login": "System login",
+  "claude_account_pill_title": "Claude account for this workspace",
+  "claude_account_menu_title": "Claude account",
+  "claude_account_repo_default": "Repository default",
+  "claude_account_switch_hint": "Takes effect on the next message. The chat resumes under the new account.",
+  "claude_account_switch_failed": "Couldn't switch the Claude account.",
+  "claude_account_lookup_failed": "Couldn't tell which Claude account this workspace uses, so sign-in didn't start. Try again."
 }

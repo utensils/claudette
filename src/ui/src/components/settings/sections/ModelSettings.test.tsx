@@ -160,6 +160,10 @@ vi.mock("../../../stores/useAppStore", () => {
 
 vi.mock("../../../services/tauri", () => serviceMocks);
 
+vi.mock("../../auth/ClaudeAccountsSetting", () => ({
+  ClaudeAccountsSetting: () => null,
+}));
+
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, callback: (event: { payload: unknown }) => void) => {
     const listeners = eventMocks.listeners.get(event) ?? [];

@@ -76,6 +76,10 @@ import {
   type SchedulingSlice,
 } from "./slices/schedulingSlice";
 import {
+  createClaudeAccountsSlice,
+  type ClaudeAccountsSlice,
+} from "./slices/claudeAccountsSlice";
+import {
   createSessionDirsSlice,
   type SessionDirsSlice,
 } from "./slices/sessionDirsSlice";
@@ -146,6 +150,7 @@ export type AppState = RepositoriesSlice &
   SchedulingSlice &
   FactorySlice &
   SessionDirsSlice &
+  ClaudeAccountsSlice &
   SettingsSlice &
   RemoteSlice &
   SystemSlice &
@@ -180,6 +185,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createSchedulingSlice(...a),
   ...createFactorySlice(...a),
   ...createSessionDirsSlice(...a),
+  ...createClaudeAccountsSlice(...a),
   ...createSettingsSlice(...a),
   ...createRemoteSlice(...a),
   ...createSystemSlice(...a),

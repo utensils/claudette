@@ -156,6 +156,7 @@ pub(super) fn build_acp_runtime(
         acp_command: Some(command.to_string()),
         acp_args: backend.args.clone(),
         acp_label: Some(backend.label.clone()),
+        claude_config_dir: None,
     })
 }
 

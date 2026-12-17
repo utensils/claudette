@@ -283,5 +283,12 @@
   "files_filter_aria": "按名称或路径筛选文件",
   "files_filter_no_matches": "没有匹配的文件",
   "pasted_text_token_lines": "[粘贴文本 #{{index}} +{{count}} 行]",
-  "pasted_text_token_chars": "[粘贴文本 #{{index}} · {{count}} 字符]"
+  "pasted_text_token_chars": "[粘贴文本 #{{index}} · {{count}} 字符]",
+  "claude_account_system_login": "系统登录",
+  "claude_account_pill_title": "此工作区的 Claude 账号",
+  "claude_account_menu_title": "Claude 账号",
+  "claude_account_repo_default": "仓库默认",
+  "claude_account_switch_hint": "从下一条消息开始生效。聊天将以新账号继续。",
+  "claude_account_switch_failed": "无法切换 Claude 账号。",
+  "claude_account_lookup_failed": "无法确定此工作区使用的 Claude 账号,因此未开始登录。请重试。"
 }

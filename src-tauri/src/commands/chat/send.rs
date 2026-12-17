@@ -1201,6 +1201,8 @@ pub async fn send_chat_message(
         resolved_model.as_deref(),
     )
     .await?;
+    // Run as the workspace's Claude account (none = the system login).
+    claudette::claude_accounts::apply_workspace_account(&db, &workspace_id, &mut backend_runtime)?;
     // Native `/compact` doesn't take attachments — `start_compact()`
     // ignores them. Reject up-front so attachments never get persisted as
     // orphan rows under the synthesized `/compact` user message (the body

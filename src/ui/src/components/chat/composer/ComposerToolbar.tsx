@@ -21,6 +21,7 @@ import { resolveNewChatDefaultModel } from "../newChatMenuModel";
 import { ReasoningPill } from "./ReasoningPill";
 import { OverflowMenu } from "./OverflowMenu";
 import { ClaudeFlagsTooltip } from "./ClaudeFlagsTooltip";
+import { ClaudeAccountPill } from "./ClaudeAccountPill";
 import styles from "./ComposerToolbar.module.css";
 
 const UNPREFIXED_COMPOSER_PROVIDER_KINDS: ReadonlySet<string> = new Set([
@@ -242,6 +243,13 @@ export function ComposerToolbar({
           />
         )}
       </div>
+
+      <ClaudeAccountPill
+        sessionId={sessionId}
+        workspaceId={workspaceId}
+        repoId={repoId}
+        disabled={mutationDisabled}
+      />
 
       <ToolbarPill
         icon={<Icon name="docs" size={14} />}

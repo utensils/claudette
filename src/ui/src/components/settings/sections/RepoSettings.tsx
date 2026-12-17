@@ -18,6 +18,7 @@ import { IconPicker } from "../../modals/IconPicker";
 import { ClaudeFlagsSettings } from "./ClaudeFlagsSettings";
 import { EnvPanel } from "./EnvPanel";
 import { RequiredInputsEditor } from "./RequiredInputsEditor";
+import { RepoClaudeAccountsSection } from "./RepoClaudeAccountsSection";
 import {
   InheritedGlobalsList,
   PinnedPromptsManager,
@@ -526,6 +527,8 @@ export function RepoSettings({ repoId }: RepoSettingsProps) {
       </div>
 
       <RequiredInputsEditor repoId={repoId} />
+
+      <RepoClaudeAccountsSection repoId={repoId} />
 
       <div className={styles.fieldGroup}>
         <div className={styles.fieldLabel}>{t("repo_custom_instructions")}</div>
