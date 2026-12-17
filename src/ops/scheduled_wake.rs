@@ -984,7 +984,7 @@ mod tests {
         assert!(!sends.others_in_flight("w1"));
         drop(a);
         assert!(!sends.others_in_flight("w1"));
-        assert!(sends.lock().in_flight.get("w1").is_none());
+        assert!(!sends.lock().in_flight.contains_key("w1"));
     }
 
     #[test]
