@@ -729,7 +729,7 @@
   "sleep_only_waiting": "Só se estiver aguardando um agendamento",
   "sleep_only_waiting_desc": "Deixa em paz os workspaces ociosos comuns; suspende os que serão acordados de qualquer forma para a próxima execução.",
   "sleep_wake_early": "Acordar alguns minutos antes",
-  "sleep_wake_early_desc": "Inicia o agente antes da execução para que não se atrase. Terminais e observadores continuam esperando até você abrir o workspace.",
+  "sleep_wake_early_desc": "Acorda o workspace um pouco antes da execução. Terminais e observadores continuam esperando até você abri-lo.",
   "sleep_wake_early_minutes_one": "{{count}} minuto",
   "sleep_wake_early_minutes_other": "{{count}} minutos",
   "sleep_wake_early_none": "Na hora exata",

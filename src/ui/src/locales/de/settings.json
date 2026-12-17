@@ -857,7 +857,7 @@
   "sleep_only_waiting": "Nur wenn der Workspace auf einen Zeitplan wartet",
   "sleep_only_waiting_desc": "Gewöhnliche inaktive Workspaces bleiben unberührt; nur solche, die ohnehin für ihren nächsten Lauf geweckt werden, gehen schlafen.",
   "sleep_wake_early": "Ein paar Minuten früher aufwecken",
-  "sleep_wake_early_desc": "Startet den Agenten vor dem Lauf, damit er nicht zu spät ist. Terminals und Watcher warten weiter, bis du den Workspace öffnest.",
+  "sleep_wake_early_desc": "Weckt den Workspace kurz vor dem Lauf. Terminals und Watcher warten weiter, bis du ihn öffnest.",
   "sleep_wake_early_minutes_one": "{{count}} Minute",
   "sleep_wake_early_minutes_other": "{{count}} Minuten",
   "sleep_wake_early_none": "Pünktlich",
