@@ -36,6 +36,15 @@ use crate::sleep_settings::SleepSettings;
 pub const RUN_WAKE_GIVE_UP: Duration =
     Duration::from_secs((crate::sleep_settings::MAX_WAKE_EARLY_MINUTES as u64 + 10) * 60);
 
+/// The least idle time before any sleep, the return to sleep included.
+///
+/// A send stamps the workspace's activity well before its agent counts as
+/// busy: between the two it resolves the env (up to two minutes with a
+/// slow env provider) and spawns the agent. Sleeping in that window would
+/// drop the session the send is about to use. Any activity this recent
+/// blocks a sleep, so the window is covered with room to spare.
+pub const MIN_IDLE_BEFORE_SLEEP: Duration = Duration::from_secs(3 * 60);
+
 /// Everything [`decide`] needs about one workspace besides its row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SweepInputs {
@@ -102,22 +111,26 @@ pub fn decide(ws: &Workspace, inputs: &SweepInputs, settings: &SleepSettings) ->
     // Awake for a scheduled run: only the return path applies, so the
     // original sleep reason survives (an Auto sleep would overwrite it).
     if ws.woken_for_run_at.is_some() {
-        if !inputs.run_finished {
+        // Ending the run wake turns background work back on: not while the
+        // run (or anything else) still uses the workspace.
+        if !inputs.run_finished || in_use(inputs) {
             return SweepAction::Stay;
         }
         if !settings.effective_return_after_run() {
             return SweepAction::EndRunWake;
         }
-        return if in_use(inputs) {
+        return if inputs.idle_for < MIN_IDLE_BEFORE_SLEEP {
             SweepAction::Stay
         } else {
             SweepAction::ReturnToSleep
         };
     }
 
+    let idle_needed =
+        Duration::from_secs(u64::from(settings.idle_minutes) * 60).max(MIN_IDLE_BEFORE_SLEEP);
     if !settings.auto_sleep_enabled
         || in_use(inputs)
-        || inputs.idle_for < Duration::from_secs(u64::from(settings.idle_minutes) * 60)
+        || inputs.idle_for < idle_needed
         || (settings.only_when_waiting && !inputs.waiting_on_schedule)
     {
         return SweepAction::Stay;
@@ -380,8 +393,9 @@ mod tests {
     fn finished_run() -> SweepInputs {
         SweepInputs {
             run_finished: true,
-            // Return-to-sleep ignores idle time and schedules.
-            idle_for: Duration::ZERO,
+            // Return-to-sleep ignores the idle setting and schedules, but
+            // not recent activity.
+            idle_for: MIN_IDLE_BEFORE_SLEEP,
             waiting_on_schedule: false,
             ..eligible()
         }
@@ -543,6 +557,63 @@ mod tests {
     }
 
     #[test]
+    fn return_waits_out_recent_activity() {
+        // A send stamped activity just before the tick (its agent isn't
+        // registered as busy yet): the return must wait.
+        let tr = ActivityTracker::new(t(0));
+        let now = t(60);
+        let idle = tr.snapshot().idle_for(
+            "w1",
+            std::iter::empty(),
+            Some(now - chrono::Duration::seconds(5)),
+            now,
+        );
+        let i = SweepInputs {
+            idle_for: idle,
+            ..finished_run()
+        };
+        assert_eq!(
+            decide(&run_woken(SleepReason::User), &i, &on()),
+            SweepAction::Stay
+        );
+        // The idle sweep has the same floor even with a 1-minute setting.
+        let quick = SleepSettings {
+            idle_minutes: 1,
+            ..on()
+        };
+        let i = SweepInputs {
+            idle_for: Duration::from_secs(90),
+            ..eligible()
+        };
+        assert_eq!(decide(&awake(), &i, &quick), SweepAction::Stay);
+    }
+
+    #[test]
+    fn end_run_wake_waits_while_the_workspace_is_in_use() {
+        let keep_awake = SleepSettings {
+            return_after_run: false,
+            ..on()
+        };
+        let ws = run_woken(SleepReason::Auto);
+        for i in [
+            SweepInputs {
+                agent_busy: true,
+                ..finished_run()
+            },
+            SweepInputs {
+                input_pending: true,
+                ..finished_run()
+            },
+            SweepInputs {
+                terminal_busy: true,
+                ..finished_run()
+            },
+        ] {
+            assert_eq!(decide(&ws, &i, &keep_awake), SweepAction::Stay, "{i:?}");
+        }
+    }
+
+    #[test]
     fn return_waits_for_the_run_to_happen() {
         // Woken early, or the run is still starting: no turn has ended.
         let i = SweepInputs {
@@ -691,6 +762,53 @@ mod tests {
         let old = t(-5).to_rfc3339();
         assert!(fresh.run_finished(&old, std::iter::empty(), t(1)));
         assert!(fresh.run_finished("garbage", std::iter::empty(), t(1)));
+    }
+
+    /// Woken early (up to the longest wake-early before the fire), with no
+    /// turn yet: the run is not over, so the workspace is neither returned
+    /// to sleep nor given up on, including right after launch.
+    #[test]
+    fn early_woken_workspace_waits_for_its_run() {
+        let max_early =
+            chrono::Duration::minutes(i64::from(crate::sleep_settings::MAX_WAKE_EARLY_MINUTES));
+        let ws = run_woken(SleepReason::Auto);
+        let keep_awake = SleepSettings {
+            return_after_run: false,
+            ..on()
+        };
+        // Launch at t(0); the scheduler wakes it early a second later.
+        let tr = ActivityTracker::new(t(0));
+        let woke = t(0) + chrono::Duration::seconds(1);
+        let marker = woke.to_rfc3339();
+        // A turn of an earlier run, ended before the wake, doesn't count.
+        tr.turn_ended("s1", t(0));
+        let snap = tr.snapshot();
+        for now in [
+            woke + chrono::Duration::seconds(30),
+            woke + max_early,
+            // Through the fire and a slow dispatch, up to the give-up.
+            woke + chrono::Duration::from_std(RUN_WAKE_GIVE_UP).unwrap()
+                - chrono::Duration::seconds(1),
+        ] {
+            let i = SweepInputs {
+                run_finished: snap.run_finished(&marker, sessions(), now),
+                idle_for: snap.idle_for("w1", sessions(), None, now),
+                ..finished_run()
+            };
+            assert!(!i.run_finished, "{now}");
+            assert_eq!(decide(&ws, &i, &on()), SweepAction::Stay, "{now}");
+            assert_eq!(decide(&ws, &i, &keep_awake), SweepAction::Stay, "{now}");
+        }
+        // Once its turn ends, it goes back.
+        tr.turn_ended("s1", woke + max_early + chrono::Duration::minutes(1));
+        let now = woke + max_early + chrono::Duration::minutes(5);
+        let snap = tr.snapshot();
+        let i = SweepInputs {
+            run_finished: snap.run_finished(&marker, sessions(), now),
+            idle_for: snap.idle_for("w1", sessions(), None, now),
+            ..finished_run()
+        };
+        assert_eq!(decide(&ws, &i, &on()), SweepAction::ReturnToSleep);
     }
 
     #[test]

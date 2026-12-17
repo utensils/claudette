@@ -58,12 +58,22 @@ impl Drop for OpenTurn {
 /// Start the sweep next to the scheduler. The first sweep runs one period
 /// after launch, so the UI has reported its restored selection by then.
 pub(crate) fn start(app: AppHandle) {
+    stamp_process_start();
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(SWEEP_EVERY).await;
             sweep_once(&app).await;
         }
     });
+}
+
+/// Create the tracker now, so its `started_at` is (close to) process start
+/// and before the scheduler can run-wake anything. A run wake older than
+/// `started_at` counts as finished; were the tracker created lazily at its
+/// first use, an early wake at launch would look like one from before the
+/// restart and go straight back to sleep.
+fn stamp_process_start() -> chrono::DateTime<Utc> {
+    LazyLock::force(&ACTIVITY).started_at()
 }
 
 /// What the database says, read in one go (a `Database` can't be held
@@ -328,6 +338,9 @@ async fn apply(
     drop(agents);
     tracing::info!(target: "claudette::workspace", workspace_id = %id, ?action, "auto-sleep");
     teardown_slept_workspace(id, worktree_path.as_deref(), removed, app, state).await;
+    // The scheduler may now have an early wake to plan for this workspace;
+    // let it recompute its deadline instead of waiting out its tick.
+    state.scheduler_notify.notify_one();
     Ok(())
 }
 
@@ -387,6 +400,42 @@ mod tests {
         // The end is recorded: it finishes a run woken before it.
         let marker = before.to_rfc3339();
         assert!(snap.run_finished(&marker, std::iter::once(sid.as_str()), Utc::now()));
+    }
+
+    /// A run wake made after `start` stamped the tracker is not "from
+    /// before the restart": it isn't finished until a turn of it ends.
+    #[test]
+    fn run_wake_after_start_is_not_mistaken_for_a_stale_one() {
+        let started = stamp_process_start();
+        assert!(started <= Utc::now());
+        let marker = Utc::now().to_rfc3339();
+        assert!(
+            !ACTIVITY
+                .snapshot()
+                .run_finished(&marker, std::iter::empty(), Utc::now())
+        );
+    }
+
+    /// The tracker is stamped before the sweep and the scheduler start, so
+    /// no run wake of this process can predate `started_at`.
+    #[test]
+    fn tracker_is_stamped_before_the_scheduler_runs() {
+        let me = include_str!("auto_sleep.rs");
+        let start = me.find("pub(crate) fn start(app: AppHandle) {").unwrap();
+        let body = &me[start..];
+        assert!(
+            body.find("stamp_process_start();").unwrap()
+                < body.find("tauri::async_runtime::spawn").unwrap()
+        );
+        let sched = include_str!("commands/scheduling.rs");
+        let at = sched
+            .find("pub fn start_scheduler(app: AppHandle) {")
+            .unwrap();
+        let body = &sched[at..];
+        assert!(
+            body.find("crate::auto_sleep::start(app.clone());").unwrap()
+                < body.find("run_due_tasks_once").unwrap()
+        );
     }
 
     struct Case {
