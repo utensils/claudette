@@ -39,7 +39,10 @@ describe("callout", () => {
     expect(ok("callout", { kind: "note", text: "x".repeat(400), by: null, extra: 1 })).toMatchObject({ level: "note" });
   });
   it("treats a body that is not JSON as not a block (old transcripts stay plain)", () => {
-    expect(parse("callout", "{nope")).toMatchObject({ ok: false, notABlock: true });
+    expect(parse("callout", "Heads up: nope")).toMatchObject({ ok: false, notABlock: true });
+  });
+  it("treats a broken object body as an error, not plain code", () => {
+    expect(parse("callout", "{nope")).toMatchObject({ ok: false, field: "" });
   });
 });
 
@@ -157,11 +160,25 @@ describe("D16: code and plan fences that are not blocks", () => {
   it.each(["callout", "choice", "decision", "compare", "annotate"] as const)(
     "%s: a body that is not JSON is not a block (old transcripts stay plain)",
     (kind) => {
-      for (const body of ["{nope", "Which one do you prefer?", ""]) {
+      for (const body of ["Which one do you prefer?", "[nope", ""]) {
         expect(parse(kind, body)).toMatchObject({ ok: false, notABlock: true });
       }
     },
   );
+  it.each(["callout", "choice", "decision", "compare", "annotate"] as const)(
+    "%s: a body that opens like an object but is not JSON is an error, not plain code",
+    (kind) => {
+      for (const body of ["{nope", '  {"kind": "ask", "text": "x"']) {
+        const r = parse(kind, body);
+        expect(r).toMatchObject({ ok: false, field: "" });
+        expect(r).not.toHaveProperty("notABlock");
+        if (!r.ok) expect(r.error).toMatch(/^Not valid JSON/);
+      }
+    },
+  );
+  it.each(["code", "plan"] as const)("%s: a broken object body stays plain code", (kind) => {
+    expect(parse(kind, "{nope")).toMatchObject({ ok: false, notABlock: true });
+  });
   it.each(["callout", "choice", "decision", "compare", "annotate", "code", "plan"] as const)(
     "%s: JSON that parses but fails the schema is still a validation error",
     (kind) => {

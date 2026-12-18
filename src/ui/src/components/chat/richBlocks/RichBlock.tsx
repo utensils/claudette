@@ -30,8 +30,8 @@ export function RichBlock({ kind, source, fallback }: Props) {
   const streaming = useContext(StreamingContext);
   const host = useChatBlockHost();
   const result = useMemo(
-    () => (enabled ? parseRichBlock(kind, source) : null),
-    [enabled, kind, source],
+    () => (enabled ? parseRichBlock(kind, source, { repair: !streaming }) : null),
+    [enabled, kind, source, streaming],
   );
 
   if (!result) return <>{fallback}</>;

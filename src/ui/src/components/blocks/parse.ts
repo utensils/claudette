@@ -14,6 +14,7 @@ import {
   optStrMax,
   str,
 } from "./fields";
+import { repairJson } from "./jsonRepair";
 import { looksLikeUrl, sourcePathProblem } from "./sourcePath";
 import {
   isBlockObject,
@@ -61,18 +62,53 @@ const NEW_KINDS: ReadonlySet<RichBlockKind> = new Set<RichBlockKind>([
   "code",
 ]);
 
+/**
+ * Kinds no one tags real code with, so a body that opens like a JSON object
+ * but fails to parse is a broken block, not code.
+ */
+const NEVER_CODE_KINDS: ReadonlySet<RichBlockKind> = new Set<RichBlockKind>([
+  "callout",
+  "choice",
+  "decision",
+  "compare",
+  "annotate",
+]);
+
+export interface ParseOptions {
+  /**
+   * Try {@link repairJson} on a body that is not valid JSON. Off while a
+   * block is still streaming, where an unfinished body would be "repaired"
+   * into a truncated block.
+   */
+  repair?: boolean;
+}
+
 /** Parse and validate the JSON body of a rich block fence. Never throws. */
-export function parseRichBlock(kind: RichBlockKind, source: string): ParseResult<RichBlockSpec> {
+export function parseRichBlock(
+  kind: RichBlockKind,
+  source: string,
+  options: ParseOptions = {},
+): ParseResult<RichBlockSpec> {
   let data: unknown;
   try {
     data = JSON.parse(source);
   } catch (e) {
-    // A fence of a kind older transcripts may already hold, with a body that
-    // is not JSON at all, is ordinary code (D1, D16). The four original kinds
-    // keep their error card.
-    if (NEW_KINDS.has(kind)) return { ok: false, error: "Not a block", notABlock: true };
-    const detail = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: `Not valid JSON: ${detail}`, field: "" };
+    const repaired = options.repair ? parseRepaired(source) : undefined;
+    if (repaired !== undefined) {
+      data = repaired;
+    } else {
+      // A fence of a kind older transcripts may already hold, with a body that
+      // is not JSON at all, is ordinary code (D1, D16). The four original kinds
+      // keep their error card, as does a never-code kind whose body opens like
+      // a JSON object: that is a block the agent got wrong, and showing it as
+      // plain code hides the mistake.
+      const looksLikeObject = source.trimStart().startsWith("{");
+      if (NEW_KINDS.has(kind) && !(NEVER_CODE_KINDS.has(kind) && looksLikeObject)) {
+        return { ok: false, error: "Not a block", notABlock: true };
+      }
+      const detail = e instanceof Error ? e.message : String(e);
+      return { ok: false, error: `Not valid JSON: ${detail}`, field: "" };
+    }
   }
   if (kind === "code" && !isBlockObject(data, "path")) return { ok: false, error: "Not a block", notABlock: true };
   if (kind === "plan" && !isBlockObject(data, "steps")) return { ok: false, error: "Not a block", notABlock: true };
@@ -104,6 +140,17 @@ export function parseRichBlock(kind: RichBlockKind, source: string): ParseResult
   } catch (e) {
     if (e instanceof SpecError) return { ok: false, error: e.message, field: e.field };
     throw e;
+  }
+}
+
+/** The repaired body's value, or undefined when it cannot be repaired. */
+function parseRepaired(source: string): unknown {
+  const repaired = repairJson(source);
+  if (repaired === null) return undefined;
+  try {
+    return JSON.parse(repaired);
+  } catch {
+    return undefined;
   }
 }
 

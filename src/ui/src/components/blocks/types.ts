@@ -205,8 +205,10 @@ export type RichBlockSpec =
 
 /**
  * `field` is the JSON path of the failing value (`join` notation, "" for the
- * root). `notABlock` marks a `code` / `plan` fence that is not a block at all
- * (D16): the chat shows the plain code block with no error frame.
+ * root). `notABlock` marks a fence that is not a block at all (D16): a `code`
+ * / `plan` fence that is not a block object, or a newer kind whose body is not
+ * JSON and does not open like an object. The chat shows the plain code block
+ * with no error frame.
  */
 export type ParseResult<T> =
   | { ok: true; spec: T }
