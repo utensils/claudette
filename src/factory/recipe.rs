@@ -421,6 +421,11 @@ pub fn describe_standing_permissions(permissions: &FactoryPermissions) -> String
     } else {
         "Never merge; the owner merges."
     });
+    if permissions.auto_approve_tasks {
+        lines.push(
+            "Tasks auto-approve once review passes (no per-task owner approval click needed).",
+        );
+    }
     lines.join(" ")
 }
 
@@ -476,6 +481,14 @@ pub fn describe_standing_permissions_for(
                     "Never merge the integration pull request into `{target}`; the owner merges."
                 )
             });
+            if permissions.auto_approve_tasks {
+                lines.push(
+                    "Tasks auto-approve once review passes: merge verified task branches onto the \
+                     integration branch and move them to done without waiting for a per-task owner \
+                     approval click."
+                        .to_string(),
+                );
+            }
             lines.join(" ")
         }
         RoleKind::Implement | RoleKind::Fix => format!(
@@ -2113,6 +2126,7 @@ mod tests {
             open_prs: true,
             mark_ready: true,
             merge_after_approval: true,
+            auto_approve_tasks: false,
         };
         assert_eq!(
             describe_standing_permissions(&all),
@@ -2277,6 +2291,7 @@ mod tests {
             open_prs: true,
             mark_ready: true,
             merge_after_approval: false,
+            auto_approve_tasks: false,
         };
         assert_eq!(
             describe_standing_permissions_for(

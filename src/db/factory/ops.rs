@@ -826,10 +826,14 @@ impl Database {
             }
             if require_approval {
                 // On `self.conn`, the transaction's own connection.
+                let auto_approve = get_factory_in(&tx, &current.factory_id)?
+                    .is_some_and(|f| f.permissions.auto_approve_tasks);
                 let events =
                     self.list_factory_timeline_events(&current.factory_id, ROUND_NOTE_KEYS)?;
                 let approval = approval_from_events(&events, task_id);
-                if approval != TaskApproval::Approved {
+                let ok = approval == TaskApproval::Approved
+                    || (auto_approve && approval == TaskApproval::NotRequested);
+                if !ok {
                     return Ok(StageMoveOutcome::ApprovalRequired(approval));
                 }
             }
@@ -928,7 +932,7 @@ impl Database {
             &format!(
                 "UPDATE factory_tasks SET title = ?2, spec = ?3, acceptance_json = ?4,
                     out_of_scope = ?5, risk = ?6, depends_on_json = ?7, hot_files_json = ?8,
-                    updated_at = ?9
+                    implement_role = ?9, review_role = ?10, updated_at = ?11
                  WHERE id = ?1 RETURNING {TASK_COLUMNS}"
             ),
             params![
@@ -940,6 +944,8 @@ impl Database {
                 task.risk.as_str(),
                 to_json(&task.depends_on)?,
                 to_json(&task.hot_files)?,
+                task.implement_role,
+                task.review_role,
                 now(),
             ],
             read_task,

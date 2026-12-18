@@ -1205,11 +1205,12 @@ fn request(action: Action) -> Result<Request, Box<dyn Error>> {
 
 /// `--permission`: the standing permissions a factory can be granted
 /// (`FactoryPermissions`).
-const PERMISSIONS: [&str; 4] = [
+const PERMISSIONS: [&str; 5] = [
     "push_branches",
     "open_prs",
     "mark_ready",
     "merge_after_approval",
+    "auto_approve_tasks",
 ];
 
 /// `--delivery`: how a factory delivers completed tasks.

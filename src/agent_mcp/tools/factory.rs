@@ -264,6 +264,10 @@ struct TaskCreateArgs {
     depends_on: Vec<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     hot_files: Vec<String>,
+    #[serde(default)]
+    implement_role: Option<String>,
+    #[serde(default)]
+    review_role: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -284,6 +288,8 @@ struct TaskUpdateArgs {
     risk: Option<TaskRisk>,
     depends_on: Option<Vec<String>>,
     hot_files: Option<Vec<String>>,
+    implement_role: Option<String>,
+    review_role: Option<String>,
     issue_number: Option<i64>,
     issue_url: Option<String>,
     pr_number: Option<i64>,
@@ -606,6 +612,8 @@ pub fn authorize(
                     depends_on: a.depends_on,
                     hot_files: a.hot_files,
                     depends_on_index: Vec::new(),
+                    implement_role: a.implement_role,
+                    review_role: a.review_role,
                 },
             }
         }
@@ -803,7 +811,11 @@ pub fn authorize(
 /// inside its write transaction (`state::move_task_for_agent`), because
 /// the owner can withdraw an approval in between.
 fn require_approval(db: &Database, factory: &Factory, task_id: &str) -> ToolResult<()> {
-    match approval::task_approval(db, &factory.id, task_id)?.refusal(task_id) {
+    let status = approval::task_approval(db, &factory.id, task_id)?;
+    if factory.permissions.auto_approve_tasks && status == approval::TaskApproval::NotRequested {
+        return Ok(());
+    }
+    match status.refusal(task_id) {
         None => Ok(()),
         Some(message) => Err(ToolError::new(codes::APPROVAL_REQUIRED, message)),
     }
@@ -837,6 +849,14 @@ fn task_update(db: &Database, factory: &Factory, a: TaskUpdateArgs) -> ToolResul
         risk: a.risk,
         depends_on: a.depends_on,
         hot_files: a.hot_files,
+        implement_role: a.implement_role.map(|r| {
+            let trimmed = r.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }),
+        review_role: a.review_role.map(|r| {
+            let trimmed = r.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }),
     };
     let link = TaskLink {
         issue_number: a.issue_number,
