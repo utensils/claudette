@@ -292,8 +292,8 @@ pub fn factory_status_with(
                 .unwrap_or(0);
             RunSummary {
                 overdue: is_overdue(&r, now),
-                last_activity_at: Some(r.activity_at().to_string()),
-                silent_seconds: super::stall::silent_seconds(&r, now),
+                last_activity_at: Some(super::stall::effective_activity_stamp(&r, inputs)),
+                silent_seconds: super::stall::silent_seconds_with(&r, now, inputs),
                 silent: super::stall::silence(&r, &ctx).is_some(),
                 id: r.id,
                 task_id: r.task_id,

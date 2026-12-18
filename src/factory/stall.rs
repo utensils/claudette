@@ -55,6 +55,9 @@ pub struct StallInputs {
     /// their completion turn about to be injected). Their runs are waiting
     /// on their own work, not silent.
     pub background_sessions: HashSet<String>,
+    /// Newest in-memory activity observed per chat session. May be ahead of
+    /// the run's persisted `last_activity_at` until the supervisor flushes it.
+    pub session_activity: HashMap<String, DateTime<Utc>>,
     /// Hot-file keys fold case (as `PlanRun::case_insensitive_paths`).
     pub case_insensitive_paths: bool,
 }
@@ -66,6 +69,7 @@ impl Default for StallInputs {
             steerable_sessions: HashSet::new(),
             busy_sessions: HashSet::new(),
             background_sessions: HashSet::new(),
+            session_activity: HashMap::new(),
             case_insensitive_paths: cfg!(any(target_os = "macos", windows)),
         }
     }
@@ -166,6 +170,41 @@ fn is_unsettled(run: &FactoryRun) -> bool {
     )
 }
 
+/// Effective newest activity time of `run`, taking the later of its persisted
+/// `activity_at()` and any newer in-memory observation in
+/// `inputs.session_activity`.
+pub(crate) fn effective_activity_at(
+    run: &FactoryRun,
+    inputs: &StallInputs,
+) -> Option<DateTime<Utc>> {
+    let persisted = parse_time(run.activity_at());
+    let noted = run
+        .chat_session_id
+        .as_deref()
+        .and_then(|s| inputs.session_activity.get(s))
+        .copied();
+    match (persisted, noted) {
+        (Some(p), Some(n)) => Some(p.max(n)),
+        (p, n) => p.or(n),
+    }
+}
+
+/// Effective activity timestamp formatted as RFC 3339, preserving
+/// `run.activity_at()` verbatim when no newer in-memory observation exists.
+pub(crate) fn effective_activity_stamp(run: &FactoryRun, inputs: &StallInputs) -> String {
+    let persisted = parse_time(run.activity_at());
+    let noted = run
+        .chat_session_id
+        .as_deref()
+        .and_then(|s| inputs.session_activity.get(s))
+        .copied();
+    match (persisted, noted) {
+        (Some(p), Some(n)) if n > p => stamp(n),
+        (None, Some(n)) => stamp(n),
+        _ => run.activity_at().to_string(),
+    }
+}
+
 /// Seconds since a `running` run last produced output; `None` in any
 /// other status (a queued run has not started; one waiting on a person is
 /// not silent).
@@ -177,7 +216,21 @@ pub fn silent_seconds(run: &FactoryRun, now: DateTime<Utc>) -> Option<i64> {
     })
 }
 
-/// [`silent_seconds`] when the run counts as silent: the factory is
+/// Like [`silent_seconds`], also honoring any newer in-memory observation in
+/// `inputs.session_activity`.
+pub fn silent_seconds_with(
+    run: &FactoryRun,
+    now: DateTime<Utc>,
+    inputs: &StallInputs,
+) -> Option<i64> {
+    (run.status == RunStatus::Running).then(|| {
+        effective_activity_at(run, inputs)
+            .map(|t| (now - t).num_seconds().max(0))
+            .unwrap_or(0)
+    })
+}
+
+/// [`silent_seconds_with`] when the run counts as silent: the factory is
 /// active, the silence reached the threshold, its session has no background
 /// task still running, and a lead run is mid-turn.
 pub fn silence(run: &FactoryRun, ctx: &StallContext<'_>) -> Option<i64> {
@@ -199,7 +252,8 @@ pub fn silence(run: &FactoryRun, ctx: &StallContext<'_>) -> Option<i64> {
     {
         return None;
     }
-    silent_seconds(run, ctx.now).filter(|s| *s >= ctx.inputs.silence_threshold_seconds)
+    silent_seconds_with(run, ctx.now, ctx.inputs)
+        .filter(|s| *s >= ctx.inputs.silence_threshold_seconds)
 }
 
 fn run_detail(run: &FactoryRun, ctx: &StallContext<'_>) -> StallDetail {
@@ -207,7 +261,7 @@ fn run_detail(run: &FactoryRun, ctx: &StallContext<'_>) -> StallDetail {
         run_id: Some(run.id.clone()),
         session_id: run.chat_session_id.clone(),
         workspace_id: run.workspace_id.clone(),
-        silent_seconds: silent_seconds(run, ctx.now),
+        silent_seconds: silent_seconds_with(run, ctx.now, ctx.inputs),
         deadline_at: run.deadline_at.clone(),
         deadline_in_seconds: run
             .deadline_at
@@ -268,9 +322,10 @@ fn silent_info(run: &FactoryRun, ctx: &StallContext<'_>, can_stop: bool) -> Stal
     if can_stop {
         actions.push(StallAction::Stop);
     }
+    let since = effective_activity_stamp(run, ctx.inputs);
     info(
         StallCause::RunSilent,
-        run.activity_at(),
+        &since,
         run_detail(run, ctx),
         actions,
         ctx,
