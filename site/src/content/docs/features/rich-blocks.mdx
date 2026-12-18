@@ -37,7 +37,9 @@ Each block has limits, such as the length of a text field or the number of optio
 
 While an answer is still streaming, an unfinished block shows a placeholder. A finished block whose JSON parses but breaks a rule shows a card naming the field that is wrong, with the agent's JSON below it, so nothing the agent wrote is lost.
 
-A fence that is not JSON at all stays an ordinary code block, with no error card, for `callout`, `choice`, `decision`, `plan`, `compare`, `annotate` and `code`. That keeps older transcripts, where `code` or `plan` was only the name of a language, looking as they did. For `metrics`, `chart`, `table` and `status`, a fence that cannot be read shows the error card.
+A fence that is not JSON at all stays an ordinary code block, with no error card, for `callout`, `choice`, `decision`, `plan`, `compare`, `annotate` and `code`. That keeps older transcripts, where `code` or `plan` was only the name of a language, looking as they did. For `metrics`, `chart`, `table` and `status`, a fence that cannot be read shows the error card. So does a `callout`, `choice`, `decision`, `compare` or `annotate` fence whose body starts with `{` but is not valid JSON, since that is a block the agent got wrong rather than code.
+
+Once an answer has finished, chat repairs small bracket slips in a block before giving up: a missing `]` or `}`, or a trailing comma. The repaired block is still checked against its schema, and its source toggle shows the fence exactly as the agent wrote it. Documents do not repair blocks.
 
 ## Blocks that help you decide
 
