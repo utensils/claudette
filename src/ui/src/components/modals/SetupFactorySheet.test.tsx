@@ -153,7 +153,7 @@ describe("SetupFactorySheet", () => {
     expect(text).toContain("create.recipe_source_repo");
     expect(byId<HTMLInputElement>("factory-workers").value).toBe("3");
     const boxes = [...document.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
-    expect(boxes).toHaveLength(4);
+    expect(boxes).toHaveLength(5);
     expect(boxes.every((b) => !b.checked)).toBe(true);
     expect(submitButton().disabled).toBe(false);
   });
@@ -246,6 +246,7 @@ describe("SetupFactorySheet", () => {
         open_prs: true,
         mark_ready: false,
         merge_after_approval: false,
+        auto_approve_tasks: false,
       },
       tasks: [
         expect.objectContaining({ title: "First", acceptance: [], risk: null }),

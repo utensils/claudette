@@ -174,6 +174,8 @@ mod tests {
             issue_url: None,
             pr_number: None,
             pr_url: None,
+            implement_role: None,
+            review_role: None,
             sort_order: 0,
             created_at: String::new(),
             updated_at: String::new(),

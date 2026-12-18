@@ -195,7 +195,7 @@ fn read_factory(row: &Row<'_>) -> rusqlite::Result<Factory> {
 
 const TASK_COLUMNS: &str = "id, factory_id, title, spec, acceptance_json, out_of_scope, stage,
     blocked_reason, risk, depends_on_json, hot_files_json, workspace_id, issue_number, issue_url,
-    pr_number, pr_url, sort_order, created_at, updated_at";
+    pr_number, pr_url, sort_order, created_at, updated_at, implement_role, review_role";
 
 fn read_task(row: &Row<'_>) -> rusqlite::Result<FactoryTask> {
     Ok(FactoryTask {
@@ -218,6 +218,8 @@ fn read_task(row: &Row<'_>) -> rusqlite::Result<FactoryTask> {
         sort_order: row.get(16)?,
         created_at: row.get(17)?,
         updated_at: row.get(18)?,
+        implement_role: row.get(19)?,
+        review_role: row.get(20)?,
     })
 }
 
@@ -432,7 +434,7 @@ impl Database {
             &format!(
                 "INSERT INTO factory_tasks ({TASK_COLUMNS})
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                         ?17, ?18, ?18)
+                         ?17, ?18, ?18, ?19, ?20)
                  RETURNING {TASK_COLUMNS}"
             ),
             params![
@@ -454,6 +456,8 @@ impl Database {
                 t.pr_url,
                 t.sort_order,
                 stamp,
+                t.implement_role,
+                t.review_role,
             ],
             read_task,
         )
@@ -487,7 +491,7 @@ impl Database {
                         out_of_scope = ?5, stage = ?6, blocked_reason = ?7, risk = ?8,
                         depends_on_json = ?9, hot_files_json = ?10, workspace_id = ?11,
                         issue_number = ?12, issue_url = ?13, pr_number = ?14, pr_url = ?15,
-                        sort_order = ?16, updated_at = ?17
+                        sort_order = ?16, updated_at = ?17, implement_role = ?18, review_role = ?19
                      WHERE id = ?1 RETURNING {TASK_COLUMNS}"
                 ),
                 params![
@@ -508,6 +512,8 @@ impl Database {
                     t.pr_url,
                     t.sort_order,
                     now(),
+                    t.implement_role,
+                    t.review_role,
                 ],
                 read_task,
             )
@@ -789,6 +795,8 @@ mod tests {
             issue_url: Some("https://example.test/issues/12".into()),
             pr_number: Some(34),
             pr_url: Some("https://example.test/pull/34".into()),
+            implement_role: Some("implement-risky".into()),
+            review_role: Some("review".into()),
             sort_order: 2,
             created_at: STAMP.into(),
             updated_at: STAMP.into(),
@@ -814,6 +822,8 @@ mod tests {
             issue_url: None,
             pr_number: None,
             pr_url: None,
+            implement_role: None,
+            review_role: None,
             sort_order: 0,
             created_at: STAMP.into(),
             updated_at: STAMP.into(),
@@ -1180,6 +1190,7 @@ mod tests {
                 open_prs: true,
                 mark_ready: true,
                 merge_after_approval: true,
+                auto_approve_tasks: true,
             },
             max_workers: 7,
             budget_usd: Some(99.25),
@@ -1267,6 +1278,8 @@ mod tests {
             issue_url: Some("https://example.test/issues/56".into()),
             pr_number: Some(78),
             pr_url: Some("https://example.test/pull/78".into()),
+            implement_role: Some("implement-routine".into()),
+            review_role: Some("review-panel".into()),
             sort_order: 9,
             ..t1.clone()
         };

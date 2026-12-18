@@ -180,6 +180,12 @@ pub struct FactoryPermissions {
     pub open_prs: bool,
     pub mark_ready: bool,
     pub merge_after_approval: bool,
+    /// Automatically approve tasks once review passes so they do not wait on a
+    /// human approval click. In `per_task_pr` mode without `merge_after_approval`,
+    /// the state machine moves them straight to `done`; in `integration_branch`
+    /// mode (or with `merge_after_approval`), the lead can merge and finish them
+    /// without waiting for an owner click.
+    pub auto_approve_tasks: bool,
 }
 
 /// Who runs a role: a backend, model and effort. Any field left out means
@@ -334,6 +340,12 @@ pub struct FactoryTask {
     pub pr_number: Option<i64>,
     #[serde(default)]
     pub pr_url: Option<String>,
+    /// Optional explicit implement role id for deterministic scheduling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implement_role: Option<String>,
+    /// Optional explicit review role id for deterministic scheduling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_role: Option<String>,
     #[serde(default)]
     pub sort_order: i64,
     pub created_at: String,

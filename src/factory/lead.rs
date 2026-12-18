@@ -88,6 +88,16 @@ fn create_with_lead(
         .collect();
     let mut rows = Vec::with_capacity(tasks.len());
     for (i, t) in tasks.into_iter().enumerate() {
+        let implement_role = super::state::clean_optional_role(
+            &factory.recipe,
+            t.implement_role.as_deref(),
+            RoleKind::Implement,
+        )?;
+        let review_role = super::state::clean_optional_role(
+            &factory.recipe,
+            t.review_role.as_deref(),
+            RoleKind::Review,
+        )?;
         rows.push(FactoryTask {
             id: ids[i].clone(),
             factory_id: factory.id.clone(),
@@ -105,6 +115,8 @@ fn create_with_lead(
             issue_url: None,
             pr_number: None,
             pr_url: None,
+            implement_role,
+            review_role,
             sort_order: i as i64,
             created_at: String::new(),
             updated_at: String::new(),

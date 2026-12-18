@@ -593,6 +593,27 @@ struct Pending {
     cost_before: Option<f64>,
 }
 
+/// Whether any unresolved review round in `factory_id` has all of its
+/// reviewers settled and is ready for [`sweep`] to resolve.
+pub fn has_ready_round(db: &Database, factory_id: &str, now: DateTime<Utc>) -> Result<bool> {
+    let Some(factory) = db.get_factory(factory_id)? else {
+        return Ok(false);
+    };
+    let tasks = db.list_factory_tasks(factory_id)?;
+    let open = db.list_open_factory_owner_actions(factory_id)?;
+    let loops = factory_loops(db, &factory.recipe, &tasks, &open)?;
+    let index = GroupIndex::load(db, factory_id)?;
+    for task in &tasks {
+        let Some(latest) = loops.get(&task.id).and_then(TaskLoop::latest) else {
+            continue;
+        };
+        if latest.resolved.is_none() && gather(db, latest, &index, now)?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Resolve every round of the factory whose reviewers have settled, and
 /// keep each task's asks in step with its loop: an ask whose round no
 /// longer waits (a restarted task, an ended factory) is closed, and a

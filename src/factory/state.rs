@@ -421,6 +421,12 @@ pub struct NewTask {
     /// factory is written. Refused anywhere else, where the ids exist.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub depends_on_index: Vec<usize>,
+    /// Optional explicit implement role id for deterministic scheduling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implement_role: Option<String>,
+    /// Optional explicit review role id for deterministic scheduling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_role: Option<String>,
 }
 
 /// A partial edit of a task's definition. `None` leaves a field unchanged.
@@ -435,6 +441,39 @@ pub struct TaskPatch {
     pub risk: Option<TaskRisk>,
     pub depends_on: Option<Vec<String>>,
     pub hot_files: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub implement_role: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub review_role: Option<Option<String>>,
+}
+
+pub(crate) fn clean_optional_role(
+    recipe: &Recipe,
+    role_id: Option<&str>,
+    kind: crate::model::RoleKind,
+) -> Result<Option<String>> {
+    let Some(trimmed) = role_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if !recipe
+        .roles
+        .iter()
+        .any(|r| r.id == trimmed && r.kind == kind)
+    {
+        return Err(FactoryError::UnknownRole {
+            role_id: trimmed.to_string(),
+            role_kind: kind,
+        });
+    }
+    Ok(Some(trimmed.to_string()))
 }
 
 pub(crate) fn clean_title(title: &str) -> Result<String> {
@@ -555,6 +594,16 @@ fn new_task_row(db: &Database, new: NewTask) -> Result<FactoryTask> {
     let id = uuid::Uuid::new_v4().to_string();
     let others = db.list_factory_tasks(&factory.id)?;
     check_dependencies(&id, &new.depends_on, &others)?;
+    let implement_role = clean_optional_role(
+        &factory.recipe,
+        new.implement_role.as_deref(),
+        crate::model::RoleKind::Implement,
+    )?;
+    let review_role = clean_optional_role(
+        &factory.recipe,
+        new.review_role.as_deref(),
+        crate::model::RoleKind::Review,
+    )?;
     let task = FactoryTask {
         id,
         factory_id: factory.id.clone(),
@@ -572,6 +621,8 @@ fn new_task_row(db: &Database, new: NewTask) -> Result<FactoryTask> {
         issue_url: None,
         pr_number: None,
         pr_url: None,
+        implement_role,
+        review_role,
         sort_order: db.next_factory_task_sort_order(&factory.id)?,
         created_at: String::new(),
         updated_at: String::new(),
@@ -588,6 +639,28 @@ pub fn update_task(db: &Database, task_id: &str, patch: TaskPatch) -> Result<Fac
         .as_deref()
         .map(clean_hot_files)
         .transpose()?;
+    let implement_role = if let Some(role) = &patch.implement_role {
+        let current = get_task(db, task_id)?;
+        let factory = get_factory(db, &current.factory_id)?;
+        Some(clean_optional_role(
+            &factory.recipe,
+            role.as_deref(),
+            crate::model::RoleKind::Implement,
+        )?)
+    } else {
+        None
+    };
+    let review_role = if let Some(role) = &patch.review_role {
+        let current = get_task(db, task_id)?;
+        let factory = get_factory(db, &current.factory_id)?;
+        Some(clean_optional_role(
+            &factory.recipe,
+            role.as_deref(),
+            crate::model::RoleKind::Review,
+        )?)
+    } else {
+        None
+    };
     db.edit_factory_task_definition(task_id, |task, others| -> Result<()> {
         if let Some(deps) = &patch.depends_on {
             check_dependencies(&task.id, deps, others)?;
@@ -610,6 +683,12 @@ pub fn update_task(db: &Database, task_id: &str, patch: TaskPatch) -> Result<Fac
         }
         if let Some(h) = hot_files {
             task.hot_files = h;
+        }
+        if let Some(ir) = implement_role {
+            task.implement_role = ir;
+        }
+        if let Some(rr) = review_role {
+            task.review_role = rr;
         }
         Ok(())
     })?

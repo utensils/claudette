@@ -82,6 +82,7 @@ pub mod session_identity;
 pub mod setup;
 pub mod stall;
 pub mod state;
+pub mod state_machine;
 pub mod status;
 pub mod task_restart;
 pub mod templates;

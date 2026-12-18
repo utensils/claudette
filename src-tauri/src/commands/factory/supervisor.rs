@@ -99,6 +99,7 @@ pub(crate) async fn tick(host: &Host, now: DateTime<Utc>) {
     log(sync_attention(host).await, "attention sync");
     log(reconcile_now(host, now).await, "reconcile");
     super::review::resolve_all_groups(host, false).await;
+    super::state_machine::advance_all(host).await;
     log(
         super::stall::watch_silence(host, now).await,
         "silence check",
