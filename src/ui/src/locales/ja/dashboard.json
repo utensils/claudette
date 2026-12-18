@@ -159,5 +159,8 @@
   "detail_success_workspace_deleted": "削除されたワークスペース",
   "detail_success_hint_deleted": "ワークスペースが削除されたため開けません",
   "detail_success_hint_unlinked": "チャットが別のセッションに移ったため開けません",
-  "detail_success_rows_capped": "{{total}} 件中最新の {{shown}} 件を表示しています。日付と理由の絞り込みはこの範囲だけが対象です。"
+  "detail_success_rows_capped": "{{total}} 件中最新の {{shown}} 件を表示しています。日付と理由の絞り込みはこの範囲だけが対象です。",
+  "card_next_run": "次回 {{when}}",
+  "card_wakes": "{{when}} に起動",
+  "card_schedule_once": "1 回のみ"
 }

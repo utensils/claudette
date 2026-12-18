@@ -25,6 +25,7 @@ export const STATUS_ORDER: readonly AgentStatusState[] = [
   "done",
   "stopped",
   "idle",
+  "waiting",
   "sleeping",
 ];
 
@@ -41,6 +42,7 @@ export function statusBucket(state: AgentStatusState): DashboardStatusBucket {
     case "stopped":
       return "failed";
     case "idle":
+    case "waiting":
       return "idle";
     case "sleeping":
       return "sleeping";
@@ -61,11 +63,13 @@ export function cardStatus(
   unreadCompletion: boolean,
   sleeping = false,
   backgroundAgents = false,
+  nextRunAt: string | null = null,
 ): AgentStatusState {
   return agentStatusState({
     agentStatus,
     sleeping,
     backgroundAgents,
+    nextRunAt,
     needsAttention: flags.question || flags.plan,
     attentionKind: flags.question ? "Ask" : flags.plan ? "Plan" : null,
     unreadCompletion,

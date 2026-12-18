@@ -89,6 +89,8 @@ fn make_workspace(repo_id: &str, worktree: &str) -> Workspace {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        sleep_reason: Default::default(),
+        woken_for_run_at: None,
     }
 }
 

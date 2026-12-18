@@ -4,6 +4,7 @@
 mod agent_mcp_documents;
 mod agent_mcp_sink;
 mod app_info;
+mod auto_sleep;
 mod boot_probation;
 mod claude_teammate_bridge;
 mod commands;
@@ -25,6 +26,7 @@ mod remote;
 #[cfg(feature = "server")]
 mod remote_host;
 mod remote_pty;
+mod scheduled_wake;
 mod state;
 mod subprocess_cleanup;
 mod tail_backoff;
@@ -1173,6 +1175,7 @@ fn main() {
             commands::workspace::archive_workspace,
             commands::workspace_sleep::sleep_workspace,
             commands::workspace_sleep::wake_workspace,
+            commands::workspace_sleep::mark_workspace_unread,
             commands::workspace::restore_workspace,
             commands::workspace::rename_workspace,
             commands::workspace::reorder_workspaces,

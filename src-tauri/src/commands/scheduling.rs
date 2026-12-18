@@ -444,6 +444,7 @@ pub async fn run_scheduled_routine(
 }
 
 pub fn start_scheduler(app: AppHandle) {
+    crate::auto_sleep::start(app.clone());
     tauri::async_runtime::spawn(async move {
         loop {
             let wait = run_due_tasks_once(app.clone()).await;
@@ -496,6 +497,9 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
         due
     };
 
+    // Wake auto-slept workspaces a few minutes ahead of their runs.
+    let early_wake_at = crate::scheduled_wake::wake_early(&app, &state).await;
+
     for task in due {
         if let Err(err) = mark_and_dispatch_due_task(app.clone(), task, now).await {
             tracing::warn!(target: "claudette::scheduling", error = %err, "failed to fire scheduled task");
@@ -506,12 +510,10 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
         .ok()
         .and_then(|db| db.next_agent_schedule_fire_at().ok().flatten());
 
-    next_fire
+    let next_fire = next_fire
         .and_then(|value| DateTime::parse_from_rfc3339(&value).ok())
-        .map(|dt| dt.with_timezone(&Utc))
-        .and_then(|dt| (dt - Utc::now()).to_std().ok())
-        .unwrap_or_else(|| Duration::from_secs(60))
-        .clamp(Duration::from_millis(250), Duration::from_secs(60))
+        .map(|dt| dt.with_timezone(&Utc));
+    claudette::ops::scheduled_wake::scheduler_wait(Utc::now(), next_fire, early_wake_at)
 }
 
 async fn mark_and_dispatch_due_task(
@@ -593,7 +595,7 @@ pub async fn dispatch_task_prompt(
 
 /// Fire a task and report which workspace and session took the prompt (`None`
 /// when the fire failed before one accepted it).
-async fn dispatch_task_prompt_inner(
+pub(crate) async fn dispatch_task_prompt_inner(
     app: AppHandle,
     task: ScheduledTask,
     source: &str,
@@ -619,7 +621,10 @@ async fn dispatch_task_prompt_inner(
         };
         let slug = claudette::names::NameGenerator::new().generate().slug();
         let input_values = default_repository_inputs(&repo);
-        let created = match crate::commands::workspace::create_workspace_inner(
+        // Boxed for the same reason as the send in `dispatch_prompt_with`:
+        // inline, this large future grows every frame of the scheduler
+        // chain (#1318).
+        let created = match Box::pin(crate::commands::workspace::create_workspace_inner(
             &task.repository_id,
             &slug,
             false,
@@ -630,7 +635,7 @@ async fn dispatch_task_prompt_inner(
             false,
             &app,
             &state,
-        )
+        ))
         .await
         {
             Ok(created) => created,
@@ -843,8 +848,18 @@ pub(crate) async fn dispatch_prompt_with(
             app.clone(),
             state,
         ),
-    )
-    .await;
+    );
+    // On the heap: the send's future is tens of KB, and held inline it
+    // grows every future up the scheduler chain, whose debug-build poll
+    // frames then overflow the 2 MiB tokio worker stack (#1318).
+    let result = Box::pin(result);
+    // A scheduled send that woke a sleeping workspace and failed puts it
+    // back to sleep.
+    let result = if scheduled_task_id.is_some() {
+        crate::scheduled_wake::sleep_again_if_send_fails(&app, &chat_session_id, result).await
+    } else {
+        result.await
+    };
 
     if result.is_ok() {
         if let Some(session) = announce_session {

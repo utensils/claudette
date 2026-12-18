@@ -1552,7 +1552,11 @@ pub async fn reorder_workspaces(
 /// integrated terminal flow back into SQLite as well.
 #[tauri::command]
 pub async fn refresh_branches(state: State<'_, AppState>) -> Result<Vec<(String, String)>, String> {
-    claudette::workspace_sync::reconcile_all_workspace_branches(&state.db_path).await
+    claudette::workspace_sync::reconcile_all_workspace_branches(
+        &state.db_path,
+        &state.run_wake_opens,
+    )
+    .await
 }
 
 /// Re-read the current branch for a single workspace, persist any change,
@@ -1934,6 +1938,8 @@ pub async fn import_worktrees(
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            sleep_reason: Default::default(),
+            woken_for_run_at: None,
         };
 
         created.push(ws);
@@ -2171,6 +2177,8 @@ pub async fn notify_workspace_selected(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     *state.selected_workspace_id.write().await = workspace_id.clone();
+    // Auto-sleep: the workspace left and the one opened count as seen now.
+    crate::auto_sleep::ACTIVITY.selection_changed(workspace_id.as_deref(), chrono::Utc::now());
     if let Some(id) = workspace_id {
         let now = std::time::Instant::now();
         state
@@ -2181,6 +2189,24 @@ pub async fn notify_workspace_selected(
         // Force the next polling tick to refresh this workspace even if it
         // was polled within the previous 30s — the user just looked at it.
         state.scm_last_polled.write().await.remove(&id);
+        // Opening a workspace that is awake only for a scheduled run turns
+        // its background work back on (it still returns to sleep later).
+        // A failure here only leaves the loops skipping it until the next
+        // selection, so log it rather than fail the selection.
+        if let Err(error) = Database::open(&state.db_path)
+            .map_err(|e| e.to_string())
+            .and_then(|db| {
+                claudette::ops::run_wake::note_user_opened(&db, &state.run_wake_opens, &id)
+                    .map_err(|e| e.to_string())
+            })
+        {
+            tracing::warn!(
+                target: "claudette::workspace",
+                workspace_id = %id,
+                %error,
+                "failed to record opening a run-woken workspace"
+            );
+        }
     }
     Ok(())
 }

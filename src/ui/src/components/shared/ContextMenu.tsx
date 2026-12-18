@@ -23,6 +23,8 @@ export type ContextMenuItem =
       onSelect: () => void | Promise<void>;
       icon?: ReactNode;
       shortcut?: string;
+      /** A second, quieter line under the label ("Wakes at 09:00 for …"). */
+      description?: string;
       disabled?: boolean;
       /** Shown as the tooltip while the item is disabled, saying why. */
       disabledReason?: string;
@@ -326,14 +328,21 @@ export function ContextMenu({
           type="button"
           role="menuitem"
           title={item.disabled && item.disabledReason ? item.disabledReason : item.label}
-          className={`${styles.item} ${item.variant === "danger" ? styles.danger : ""}`}
+          className={`${styles.item} ${item.variant === "danger" ? styles.danger : ""} ${item.description ? styles.itemWithDescription : ""}`}
           disabled={disabled}
           onMouseEnter={() => options.onItemEnter?.(i, item)}
           onFocus={() => options.onItemEnter?.(i, item)}
           onClick={() => void handleItemActivate(item, i)}
         >
           {item.icon ? <span className={styles.icon}>{item.icon}</span> : null}
-          <span className={styles.label}>{item.label}</span>
+          {item.description ? (
+            <span className={styles.text}>
+              <span className={styles.label}>{item.label}</span>
+              <span className={styles.description}>{item.description}</span>
+            </span>
+          ) : (
+            <span className={styles.label}>{item.label}</span>
+          )}
           {item.shortcut ? (
             <span className={styles.shortcut} aria-hidden="true">
               {item.shortcut}

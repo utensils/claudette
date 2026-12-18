@@ -233,6 +233,7 @@ pub async fn spawn_pty(
 
     // Set workspace context env vars for scripts and tools. Applied AFTER
     // resolved_env so CLAUDETTE_* markers always win.
+    let ws_workspace_id = workspace_id.clone();
     let ws_env = claudette::env::WorkspaceEnv {
         workspace_name,
         workspace_id,
@@ -309,7 +310,7 @@ pub async fn spawn_pty(
     // sidebar command indicator without requiring shell-side cooperation.
     // Skipped on Windows (no POSIX process groups) and if we can't read
     // either the master FD or the shell's pid.
-    let tracker_cancel = {
+    let (tracker_cancel, foreground_busy) = {
         #[cfg(unix)]
         {
             let shell_pid = child.process_id().map(|p| p as i32);
@@ -317,15 +318,23 @@ pub async fn spawn_pty(
             match (shell_pid, dup_fd) {
                 (Some(pid), Some(fd)) => {
                     let cancel = std::sync::Arc::new(tokio::sync::Notify::new());
-                    crate::pty_tracker::spawn(pty_id, pid, fd, cancel.clone(), app.clone());
-                    Some(cancel)
+                    let busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    crate::pty_tracker::spawn(
+                        pty_id,
+                        pid,
+                        fd,
+                        cancel.clone(),
+                        busy.clone(),
+                        app.clone(),
+                    );
+                    (Some(cancel), Some(busy))
                 }
-                _ => None,
+                _ => (None, None),
             }
         }
         #[cfg(not(unix))]
         {
-            None
+            (None, None)
         }
     };
 
@@ -334,6 +343,8 @@ pub async fn spawn_pty(
         master: Mutex::new(pair.master),
         child: Mutex::new(child),
         tracker_cancel,
+        workspace_id: ws_workspace_id,
+        foreground_busy,
     };
 
     state.ptys.write().await.insert(pty_id, handle);

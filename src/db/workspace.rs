@@ -10,7 +10,7 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use crate::model::{EndReason, Workspace, WorkspaceStatus};
+use crate::model::{EndReason, SleepReason, Workspace, WorkspaceStatus};
 
 use super::{Database, PostDeleteHousekeeping, retry_on_busy};
 
@@ -139,7 +139,8 @@ impl Database {
 
     pub fn list_workspaces(&self) -> Result<Vec<Workspace>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, repository_id, name, branch_name, worktree_path, status, status_line, created_at, sort_order, input_values, sleeping
+            "SELECT id, repository_id, name, branch_name, worktree_path, status, status_line, created_at, sort_order, input_values, sleeping,
+                    sleep_reason, woken_for_run_at
              FROM workspaces ORDER BY repository_id, sort_order, created_at",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -184,6 +185,8 @@ impl Database {
                 sort_order: row.get(8)?,
                 input_values,
                 sleeping: row.get::<_, i64>(10)? != 0,
+                sleep_reason: SleepReason::from_db(&row.get::<_, String>(11)?),
+                woken_for_run_at: row.get(12)?,
             })
         })?;
         rows.collect()
@@ -195,17 +198,106 @@ impl Database {
     /// selection, for instance). Only `Active` rows can sleep: an archived
     /// workspace already runs nothing, and leaving its flag untouched keeps
     /// restore from bringing it back asleep.
+    ///
+    /// Sleeping here records [`SleepReason::User`]; see
+    /// [`Self::sleep_workspace`] for the other reasons.
     pub fn set_workspace_sleeping(
         &self,
         workspace_id: &str,
         sleeping: bool,
     ) -> Result<bool, rusqlite::Error> {
+        if sleeping {
+            self.sleep_workspace(workspace_id, SleepReason::User)
+        } else {
+            self.wake_workspace(workspace_id)
+        }
+    }
+
+    /// Put an active, awake workspace to sleep with `reason`, in one UPDATE.
+    /// Clears `woken_for_run_at`: a workspace slept while awake for a run is
+    /// simply asleep now. Returns `true` only on a real change; sleeping a
+    /// workspace that is already asleep keeps its first reason.
+    pub fn sleep_workspace(
+        &self,
+        workspace_id: &str,
+        reason: SleepReason,
+    ) -> Result<bool, rusqlite::Error> {
         let changed = self.conn.execute(
-            "UPDATE workspaces SET sleeping = ?1
-             WHERE id = ?2 AND status = 'active' AND sleeping != ?1",
-            params![sleeping as i64, workspace_id],
+            "UPDATE workspaces SET sleeping = 1, sleep_reason = ?2, woken_for_run_at = NULL
+             WHERE id = ?1 AND status = 'active' AND sleeping = 0",
+            params![workspace_id, reason.as_str()],
         )?;
         Ok(changed > 0)
+    }
+
+    /// Clear the sleep flag. Leaves `sleep_reason` alone (it is only read
+    /// while asleep or awake for a run). Returns `true` on a real change.
+    pub fn wake_workspace(&self, workspace_id: &str) -> Result<bool, rusqlite::Error> {
+        let changed = self.conn.execute(
+            "UPDATE workspaces SET sleeping = 0
+             WHERE id = ?1 AND status = 'active' AND sleeping = 1",
+            params![workspace_id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Wake a sleeping workspace for a scheduled run: clear the sleep flag
+    /// and set `woken_for_run_at = at` in one UPDATE, keeping
+    /// `sleep_reason` for the return to sleep. Only a sleeping, active row
+    /// changes; returns `true` when it did.
+    pub fn wake_workspace_for_run(
+        &self,
+        workspace_id: &str,
+        at: &str,
+    ) -> Result<bool, rusqlite::Error> {
+        let changed = self.conn.execute(
+            "UPDATE workspaces SET sleeping = 0, woken_for_run_at = ?2
+             WHERE id = ?1 AND status = 'active' AND sleeping = 1",
+            params![workspace_id, at],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Clear `woken_for_run_at` without touching the sleep flag (the
+    /// workspace stays awake for good). Returns `true` when a marker was
+    /// cleared.
+    pub fn clear_workspace_run_wake(&self, workspace_id: &str) -> Result<bool, rusqlite::Error> {
+        let changed = self.conn.execute(
+            "UPDATE workspaces SET woken_for_run_at = NULL
+             WHERE id = ?1 AND woken_for_run_at IS NOT NULL",
+            params![workspace_id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Put a run-woken workspace back to sleep with the reason it had
+    /// before the run, clearing `woken_for_run_at` in the same UPDATE.
+    /// Only rows with the marker set change; returns `true` when one did.
+    pub fn return_workspace_to_sleep(&self, workspace_id: &str) -> Result<bool, rusqlite::Error> {
+        let changed = self.conn.execute(
+            "UPDATE workspaces SET sleeping = 1, woken_for_run_at = NULL
+             WHERE id = ?1 AND status = 'active' AND sleeping = 0
+               AND woken_for_run_at IS NOT NULL",
+            params![workspace_id],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// The workspace's `woken_for_run_at` marker, or `None` when it is not
+    /// awake for a run (or the id is unknown).
+    pub fn workspace_woken_for_run_at(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Option<String>, rusqlite::Error> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT woken_for_run_at FROM workspaces WHERE id = ?1",
+                params![workspace_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
     }
 
     /// Persist the values a workspace was created with for its repo's
@@ -304,7 +396,10 @@ impl Database {
             // Any lifecycle transition clears the sleep flag: an archived
             // workspace runs nothing anyway, and a restored one should come
             // back awake rather than inheriting a sleep from before archive.
-            "UPDATE workspaces SET status = ?1, worktree_path = ?2, sleeping = 0 WHERE id = ?3",
+            // The sleep reason and run-wake marker go with it.
+            "UPDATE workspaces SET status = ?1, worktree_path = ?2, sleeping = 0,
+                 sleep_reason = 'user', woken_for_run_at = NULL
+             WHERE id = ?3",
             params![status.as_str(), worktree_path, id],
         )?;
         Ok(())
@@ -912,6 +1007,17 @@ mod tests {
         assert!(!db.list_workspaces().unwrap()[0].sleeping);
         assert!(!db.set_workspace_sleeping("w1", false).unwrap());
         assert!(!db.set_workspace_sleeping("missing", true).unwrap());
+    }
+
+    #[test]
+    fn test_unknown_sleep_reason_reads_as_user() {
+        let db = setup_db_with_workspace();
+        db.set_workspace_sleeping("w1", true).unwrap();
+        db.conn()
+            .execute("UPDATE workspaces SET sleep_reason = 'later'", [])
+            .unwrap();
+        let ws = db.list_workspaces().unwrap().remove(0);
+        assert_eq!(ws.sleep_reason, SleepReason::User);
     }
 
     #[test]

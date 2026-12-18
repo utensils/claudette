@@ -159,5 +159,8 @@
   "detail_success_workspace_deleted": "Espace de travail supprimé",
   "detail_success_hint_deleted": "Son espace de travail a été supprimé, elle ne peut pas être ouverte",
   "detail_success_hint_unlinked": "Son chat a changé, elle ne peut pas être ouverte",
-  "detail_success_rows_capped": "Affichage des {{shown}} plus récentes sur {{total}} sessions. Les filtres par jour et par motif ne portent que sur celles-ci."
+  "detail_success_rows_capped": "Affichage des {{shown}} plus récentes sur {{total}} sessions. Les filtres par jour et par motif ne portent que sur celles-ci.",
+  "card_next_run": "Prochaine exécution {{when}}",
+  "card_wakes": "Réveil {{when}}",
+  "card_schedule_once": "Une fois"
 }

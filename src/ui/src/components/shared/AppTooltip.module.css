@@ -10,7 +10,8 @@
   box-shadow: var(--shadow-md);
   font-size: var(--fs-sm);
   line-height: 1.2;
-  white-space: normal;
+  /* Keeps explicit line breaks (a multi-line card) and wraps the rest. */
+  white-space: pre-line;
   overflow-wrap: anywhere;
   pointer-events: none;
 }

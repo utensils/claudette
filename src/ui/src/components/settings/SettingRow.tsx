@@ -19,6 +19,8 @@ export interface SettingRowProps {
   onReset?: () => void;
   /** Stack the control under the text (wide controls such as text areas). */
   stacked?: boolean;
+  /** Only dims the row's text. The caller must disable the controls it passes in. */
+  disabled?: boolean;
   children?: ReactNode;
 }
 
@@ -36,6 +38,7 @@ export function SettingRow({
   modified = false,
   onReset,
   stacked = false,
+  disabled = false,
   children,
 }: SettingRowProps) {
   const { t } = useTranslation("settings");
@@ -50,7 +53,11 @@ export function SettingRow({
   }, [modified]);
 
   return (
-    <div className={stacked ? `${styles.row} ${styles.stacked}` : styles.row} data-setting-id={id} id={anchorId}>
+    <div
+      className={[styles.row, stacked && styles.stacked, disabled && styles.disabled].filter(Boolean).join(" ")}
+      data-setting-id={id}
+      id={anchorId}
+    >
       <div className={styles.info}>
         <div className={styles.label}>
           <span>{label}</span>

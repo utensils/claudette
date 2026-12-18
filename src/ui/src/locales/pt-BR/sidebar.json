@@ -181,5 +181,17 @@
   "context_rename_factory_lead_disabled": "Renomear não está disponível para o líder de uma fábrica",
   "factory_unread_pill_one": "{{count}} concluído",
   "factory_unread_pill_other": "{{count}} concluídos",
-  "factory_unread_pill_aria": "Abrir o primeiro workspace de {{name}} com um turno concluído não visto"
+  "factory_unread_pill_aria": "Abrir o primeiro workspace de {{name}} com um turno concluído não visto",
+  "next_run_in": "em {{time}}",
+  "next_run_due": "agora",
+  "next_run_wakes": "desperta {{when}}",
+  "next_run_one_time": "Uma vez",
+  "next_run_card_waiting": "Aguardando · próxima execução {{when}}",
+  "next_run_card_sleeping": "Suspenso · desperta {{when}}",
+  "next_run_more_tasks_one": "mais {{count}} tarefa aqui",
+  "next_run_more_tasks_other": "mais {{count}} tarefas aqui",
+  "context_sleep_wakes_at": "Desperta {{when}} para {{task}}",
+  "context_next_run": "Próxima execução · {{when}}",
+  "next_run_aria": "Próxima execução {{when}}",
+  "next_run_wakes_aria": "Desperta {{when}}"
 }

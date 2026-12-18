@@ -101,6 +101,9 @@ const HelpSettings = lazy(() =>
     default: m.HelpSettings,
   })),
 );
+const SleepSettings = lazy(() =>
+  import("./sections/SleepSettings").then((m) => ({ default: m.SleepSettings })),
+);
 const ClaudeFlagsSettings = lazy(() =>
   import("./sections/ClaudeFlagsSettings").then((m) => ({
     default: m.ClaudeFlagsSettings,
@@ -130,6 +133,7 @@ function SectionContent({
   if (section === "diagnostics") return <DiagnosticsSettings />;
   if (section === "storage") return <StorageSettings />;
   if (section === "git") return <GitSettings />;
+  if (section === "sleep") return <SleepSettings />;
   if (section === "factories") return <FactoriesSettings />;
   if (section === "keyboard") return <KeyboardSettings />;
   if (section === "cli") return <CliSettings />;

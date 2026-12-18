@@ -159,6 +159,18 @@ App-level recipe templates for [factories](/claudette/features/factories/): who 
 | Edit | Opens a template in the editor. Saving under a different name adds a template and keeps the original. | — |
 | Delete | Removes a template after a confirming second click. | — |
 
+### Sleep
+
+Automatically puts idle workspaces to sleep. See [Sleeping workspaces](/claudette/features/parallel-agents/#auto-sleep) for exactly when a workspace qualifies. These settings sit in the **Auto-sleep between runs** group. The idle time select shares the main row, and it and the three rows below are disabled until the main switch is on.
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| Sleep idle workspaces automatically | Main switch. Only a workspace that is idle, unselected, has nothing unread and no command running in a terminal is slept. | Off |
+| Idle time before sleeping | How long a workspace must be idle first: 5, 10, 15, 30 minutes, or 1, 2, 4, 8, 24 hours. Never less than 3 minutes without activity, whatever the value. | after 30 minutes |
+| Only if it's waiting on a schedule | Leave plain idle workspaces alone; sleep the ones that will be woken for their next run anyway. | On |
+| Wake a few minutes early | Wakes the workspace 0 to 5 minutes before a scheduled run (**On the dot** is 0). Only applies when auto-sleep is on, to workspaces auto-sleep put to sleep. The agent still starts at the run, and terminals and watchers wait until you open the workspace. | 2 minutes |
+| Go back to sleep after a run | Once the run's result has been seen. With auto-sleep off, a workspace you slept by hand still goes back to sleep. | On |
+
 ### Repositories
 
 Per-repository settings (setup and archive scripts, branch overrides, Claude CLI flag overrides, pinned prompts, and more) are documented in [Per-Repo Settings](/claudette/features/per-repo-settings/). Each registered repository has its own entry in the nav, under **Repositories**.

@@ -67,6 +67,7 @@ function makeCtx(onRun = vi.fn()): TaskContext {
     targetLabel: () => "new session each run",
     backendLabel: () => null,
     sessionName: () => "s",
+    asleepWorkspaceIds: new Set<string>(),
     busyId: null,
     onOpenSession: vi.fn(),
     onRun,

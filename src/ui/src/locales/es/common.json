@@ -25,6 +25,7 @@
   "agent_status_done": "Listo",
   "agent_status_stopped": "Detenido",
   "agent_status_idle": "Inactivo",
+  "agent_status_waiting": "Esperando",
   "agent_status_sleeping": "Suspendido",
   "metrics_usage_title": "Uso por modelo",
   "metrics_usage_range_label": "Intervalo de tiempo",

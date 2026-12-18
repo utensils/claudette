@@ -12,6 +12,9 @@
 //! (until we wire it up), and the CLI inherits the GUI's behavior because it
 //! invokes the GUI's own hook implementation over IPC.
 
+pub mod auto_sleep;
+pub mod run_wake;
+pub mod scheduled_wake;
 pub mod workspace;
 pub mod workspace_sleep;
 

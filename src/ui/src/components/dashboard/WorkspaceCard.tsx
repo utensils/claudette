@@ -1,6 +1,7 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentStatus, Icon, Surface } from "../ui";
+import type { ScheduledTask } from "../../services/tauri";
 import { useAppStore } from "../../stores/useAppStore";
 import type { AgentStatusState } from "../../utils/agentStatusState";
 import { PrTag } from "../sidebar/PrTag";
@@ -9,6 +10,8 @@ import { MicroStats } from "../metrics";
 import { findModelInRegistry, type Model } from "../chat/modelRegistry";
 import { useWorkspaceElapsedSeconds } from "../../hooks/useWorkspaceElapsedSeconds";
 import { formatCost, formatElapsedCompact } from "../../utils/format";
+import { formatRunWhen, scheduleSummary, upcomingTaskTitle } from "../../utils/nextRunDisplay";
+import { upcomingTasksForWorkspace } from "../../utils/workspaceNextTasks";
 import styles from "./DashboardView.module.css";
 
 /** Strip markdown syntax for a clean one-line preview. */
@@ -28,6 +31,8 @@ export function stripMarkdown(s: string): string {
     .trim();
 }
 
+const NO_TASKS: readonly ScheduledTask[] = [];
+
 const STATE_KEY = {
   running: "agent_status_running",
   "needs-you": "agent_status_needs_you",
@@ -35,6 +40,7 @@ const STATE_KEY = {
   done: "agent_status_done",
   stopped: "agent_status_stopped",
   idle: "agent_status_idle",
+  waiting: "agent_status_waiting",
   sleeping: "agent_status_sleeping",
 } as const satisfies Record<AgentStatusState, string>;
 
@@ -45,6 +51,7 @@ const STATE_CLASS: Record<AgentStatusState, string> = {
   done: styles.stateDone,
   stopped: styles.stateStopped,
   idle: styles.stateIdle,
+  waiting: styles.stateWaiting,
   sleeping: styles.stateSleeping,
 };
 
@@ -75,7 +82,7 @@ export const WorkspaceCard = memo(function WorkspaceCard({
   onOpen,
 }: WorkspaceCardProps) {
   const { t } = useTranslation();
-  const { t: td } = useTranslation("dashboard");
+  const { t: td, i18n } = useTranslation("dashboard");
   const ws = useAppStore((s) => s.workspaces.find((w) => w.id === workspaceId));
   const repo = useAppStore((s) =>
     ws ? s.repositories.find((r) => r.id === ws.repository_id) : undefined,
@@ -102,6 +109,14 @@ export const WorkspaceCard = memo(function WorkspaceCard({
     const sessionId = s.selectedSessionIdByWorkspaceId[workspaceId];
     return sessionId ? s.selectedModelProvider[sessionId] : undefined;
   });
+  // Only a waiting or sleeping card reads the task list: its soonest run.
+  const scheduledTasks = useAppStore((s) =>
+    status === "waiting" || status === "sleeping" ? s.scheduledTasks : NO_TASKS,
+  );
+  const next = useMemo(
+    () => (ws ? upcomingTasksForWorkspace(scheduledTasks, ws)[0] : undefined),
+    [scheduledTasks, ws],
+  );
   const running = status === "running";
   const elapsed = useWorkspaceElapsedSeconds(workspaceId, running);
 
@@ -157,6 +172,19 @@ export const WorkspaceCard = memo(function WorkspaceCard({
           </span>
         )}
       </span>
+      {next && (
+        <span className={styles.cardNext}>
+          <Icon name="schedule" size={14} />
+          <span className={styles.cardNextWhen}>
+            {td(status === "sleeping" ? "card_wakes" : "card_next_run", {
+              when: formatRunWhen(next.atMs, Date.now(), i18n.language, { omitToday: true }),
+            })}
+          </span>
+          <span className={styles.cardNextTask}>
+            {upcomingTaskTitle(next.task)} · {scheduleSummary(next.task, td("card_schedule_once"))}
+          </span>
+        </span>
+      )}
       {lastMsg ? (
         <span className={styles.cardLast}>
           <span className={styles.cardRole}>

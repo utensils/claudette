@@ -252,6 +252,8 @@ async fn fork_after_worktree(
         sort_order: 0,
         input_values: source_ws.input_values.clone(),
         sleeping: false,
+        sleep_reason: Default::default(),
+        woken_for_run_at: None,
     };
     db.insert_workspace(&new_ws)?;
     if let Some(o) = db.lookup_workspace_sort_order(&new_ws.id)? {
@@ -658,6 +660,8 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            sleep_reason: Default::default(),
+            woken_for_run_at: None,
         }
     }
 
@@ -1218,6 +1222,8 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            sleep_reason: Default::default(),
+            woken_for_run_at: None,
         };
         db.insert_workspace(&source_ws).unwrap();
 

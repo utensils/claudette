@@ -358,6 +358,46 @@ export function SchedulerPage() {
     setSelectedKey(null);
   }, [anchorMs, dayCount, view]);
 
+  const asleepWorkspaceIds = useMemo(
+    () => new Set(workspaces.filter((w) => w.sleeping).map((w) => w.id)),
+    [workspaces],
+  );
+  // "Next run" in a workspace's context menu opens a task here: show the week
+  // of its next fire, then select that fire once the calendar has loaded.
+  const focusTaskId = useAppStore((s) => s.schedulerFocusTaskId);
+  const clearSchedulerFocus = useAppStore((s) => s.clearSchedulerFocus);
+  const focusFireMs = useMemo(() => {
+    const task = focusTaskId ? scheduledTasks.find((x) => x.id === focusTaskId) : undefined;
+    return task?.next_fire_at ? Date.parse(task.next_fire_at) : Number.NaN;
+  }, [focusTaskId, scheduledTasks]);
+  useEffect(() => {
+    if (!focusTaskId || Number.isNaN(focusFireMs)) return;
+    setAnchor(startOfDay(focusFireMs));
+  }, [focusTaskId, focusFireMs]);
+  useEffect(() => {
+    if (!focusTaskId) return;
+    if (view === "list") {
+      // The list has no fire to select; the page itself is the answer.
+      clearSchedulerFocus();
+      return;
+    }
+    if (!Number.isNaN(focusFireMs) && anchorMs !== startOfDay(focusFireMs).getTime()) return;
+    const found = agenda.repeating.find((r) => r.taskId === focusTaskId)
+      ? { row: agenda.repeating.find((r) => r.taskId === focusTaskId) as AgendaRow, repeating: true }
+      : agenda.groups
+          .flatMap((g) => g.rows)
+          .map((row) => ({ row, repeating: false }))
+          .find((x) => x.row.taskId === focusTaskId);
+    if (found) {
+      setSelectedKey(keyFor(found.row, found.repeating));
+      clearSchedulerFocus();
+    } else if (calendar !== null || Number.isNaN(focusFireMs)) {
+      // The fire is outside the loaded range, or the task has none: the
+      // page still opened; nothing to select.
+      clearSchedulerFocus();
+    }
+  }, [focusTaskId, focusFireMs, anchorMs, view, agenda, calendar, keyFor, clearSchedulerFocus]);
+
   const taskById = useMemo(() => new Map(scheduledTasks.map((x) => [x.id, x])), [scheduledTasks]);
   const ctx: TaskContext = useMemo(
     () => ({
@@ -367,6 +407,7 @@ export function SchedulerPage() {
       targetLabel,
       backendLabel,
       sessionName,
+      asleepWorkspaceIds,
       busyId,
       onOpenSession: (ws, sid) => void openSession(ws, sid),
       onRun: (x) => void act(x, runScheduledRoutine),
@@ -380,7 +421,7 @@ export function SchedulerPage() {
     // The label and action helpers close over these; they are rebuilt each
     // render but only change meaning when these do.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [taskById, statusOf, repositories, workspaces, sessionInfo, agentBackends, busyId, editTask, t, lang],
+    [taskById, statusOf, repositories, workspaces, sessionInfo, agentBackends, asleepWorkspaceIds, busyId, editTask, t, lang],
   );
 
   const shift = (dir: -1 | 1) => setAnchor((a) => addDays(a, dir * dayCount));

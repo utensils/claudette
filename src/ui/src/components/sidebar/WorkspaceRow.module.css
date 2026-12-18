@@ -46,3 +46,33 @@
 .pendingGlyph {
   color: var(--text-muted);
 }
+
+/* Next run (Waiting rows) or wake time (sleeping rows with a schedule): the
+   right-edge slot the elapsed time and PR tag use. Teal like the Waiting
+   glyph, faint on a sleeping row. Sans with tabular figures (as on the board),
+   and the strings are written compact so the widest form fits the slot at a
+   260px sidebar without an ellipsis (nextRunDisplay.test.ts pins the lengths). */
+.nextRun {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  font-size: var(--type-micro-size);
+  line-height: var(--type-micro-lh);
+  font-weight: var(--type-micro-weight);
+  font-variant-numeric: tabular-nums;
+  color: var(--status-waiting);
+  white-space: nowrap;
+}
+
+.nextRun > svg {
+  flex-shrink: 0;
+}
+
+.nextRunText {
+  white-space: nowrap;
+}
+
+.nextRunDim {
+  color: var(--text-faint);
+}

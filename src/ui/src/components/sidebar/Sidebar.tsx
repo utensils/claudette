@@ -1,5 +1,8 @@
 import { memo, useRef, useState, useMemo, useCallback, useLayoutEffect } from "react";
 import { useTranslation } from "react-i18next";
+import i18n from "../../i18n";
+import { nextRunMenuInfo } from "../../utils/nextRunDisplay";
+import { upcomingTasksForWorkspace } from "../../utils/workspaceNextTasks";
 import { writeText as clipboardWriteText } from "@tauri-apps/plugin-clipboard-manager";
 import { useAppStore } from "../../stores/useAppStore";
 import { isAgentBusy } from "../../utils/agentStatus";
@@ -15,6 +18,7 @@ import {
   openInEditor,
   openWorkspaceInTerminal,
   listChatSessions,
+  markWorkspaceUnread,
 } from "../../services/tauri";
 import { createWorkspaceOrchestrated } from "../../hooks/useCreateWorkspace";
 import { Icon, LoadingLabel } from "../ui";
@@ -494,6 +498,11 @@ export const Sidebar = memo(function Sidebar() {
     if (!workspaceContextMenu) return [];
     const ws = workspaces.find((w) => w.id === workspaceContextMenu.workspaceId);
     if (!ws) return [];
+    const nextRun = nextRunMenuInfo(
+      upcomingTasksForWorkspace(useAppStore.getState().scheduledTasks, ws),
+      Date.now(),
+      i18n.language,
+    );
     return buildWorkspaceContextMenuItems(
       {
         status: ws.status,
@@ -501,6 +510,7 @@ export const Sidebar = memo(function Sidebar() {
         remote: false,
         sleeping: ws.sleeping,
         archiveDeletesBranch,
+        nextRun,
       },
       workspaceContextMenuLabels(t),
       {
@@ -512,6 +522,7 @@ export const Sidebar = memo(function Sidebar() {
           : undefined,
         markAsUnread: () => {
           markWorkspaceAsUnread(ws.id);
+          markWorkspaceUnread(ws.id);
           addToast(t("context_marked_as_unread"));
         },
         openInFileManager: ws.worktree_path
@@ -548,6 +559,9 @@ export const Sidebar = memo(function Sidebar() {
         },
         sleep: () => workspaceSleep.sleep(ws.id),
         wake: () => workspaceSleep.wake(ws.id),
+        openNextRun: nextRun
+          ? () => useAppStore.getState().openSchedulerForTask(nextRun.taskId)
+          : undefined,
         archive: ws.status === "Active" ? () => handleArchive(ws.id) : undefined,
         restore: ws.status === "Archived" ? () => handleRestore(ws.id) : undefined,
         // Archived rows and active rows both offer Delete; an active one

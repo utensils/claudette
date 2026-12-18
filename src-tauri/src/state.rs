@@ -351,6 +351,13 @@ pub struct PtyHandle {
     /// drops its duplicated master FD and exits before this handle is freed.
     /// `None` on platforms where the tracker is not spawned (Windows).
     pub tracker_cancel: Option<Arc<tokio::sync::Notify>>,
+    /// The workspace the terminal belongs to (auto-sleep skips a workspace
+    /// whose terminal runs a command).
+    pub workspace_id: String,
+    /// `true` while `pty_tracker` sees a foreground command running. `None`
+    /// where there is no tracker (Windows): the auto-sleep sweep then
+    /// treats the live terminal as busy.
+    pub foreground_busy: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 pub struct AgentTaskTailHandle {
@@ -652,6 +659,14 @@ pub struct AppState {
     /// Combined with `workspace_activity` to decide whether a workspace is
     /// due for another poll on the current tick.
     pub scm_last_polled: RwLock<HashMap<String, Instant>>,
+    /// Run wakes the user has opened since they began. In memory on
+    /// purpose: after a restart a run-woken workspace counts as unopened, so
+    /// the background loops keep skipping it until it is selected.
+    pub run_wake_opens: claudette::ops::run_wake::RunWakeOpens,
+    /// Scheduled sends in flight and unclaimed early wakes, per workspace:
+    /// decides whether a failed scheduled send may put its workspace back
+    /// to sleep (`claudette::ops::scheduled_wake::RunSends`).
+    pub run_sends: claudette::ops::scheduled_wake::RunSends,
     /// Pending updater handle from the most recent `check_for_updates_with_channel`
     /// call. The Update struct holds the downloaded payload + signature context
     /// and is not Serialize, so it lives here instead of crossing the IPC boundary.
@@ -755,6 +770,8 @@ impl AppState {
             selected_workspace_id: RwLock::new(None),
             workspace_activity: RwLock::new(HashMap::new()),
             scm_last_polled: RwLock::new(HashMap::new()),
+            run_wake_opens: Default::default(),
+            run_sends: Default::default(),
             pending_update: tokio::sync::Mutex::new(None),
             boot_probation: Arc::new(BootProbationState::default()),
             cesp_playback: Mutex::new(claudette::cesp::SoundPlaybackState::new()),

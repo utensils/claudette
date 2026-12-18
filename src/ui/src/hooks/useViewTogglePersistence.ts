@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import type { AppState } from "../stores/useAppStore";
 import { useAppStore } from "../stores/useAppStore";
-import { getAppSetting, setAppSetting } from "../services/tauri";
+import { getAppSetting, notifyWorkspaceSelected, setAppSetting } from "../services/tauri";
 import { makeUnloadedBuffer, fileBufferKey } from "../stores/slices/fileTreeSlice";
 import type { UnifiedTabEntry } from "../components/chat/sessionTabsLogic";
 import type { DiffFileTab, DiffLayer, TerminalPaneNode, Workspace } from "../types";
@@ -699,6 +699,11 @@ export async function hydratePersistedViewState(workspaces: readonly Workspace[]
     const parsed = parsePersistedViewState(await getAppSetting(VIEW_STATE_KEY));
     if (parsed) {
       applyPersistedViewState(parsed, workspaces);
+      // The restored selection never went through `selectWorkspace`, so tell
+      // the backend which workspace is open (it skips auto-sleep and
+      // scheduled wakes for the one the user is looking at).
+      const restored = useAppStore.getState().selectedWorkspaceId;
+      if (restored) notifyWorkspaceSelected(restored).catch(() => {});
       return;
     }
 

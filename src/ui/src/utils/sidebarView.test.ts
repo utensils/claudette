@@ -1,3 +1,4 @@
+import type { ScheduledTask } from "../services/tauri";
 import { describe, expect, it } from "vitest";
 import type { ScmSummary } from "../types/plugin";
 import type { Repository } from "../types/repository";
@@ -210,6 +211,27 @@ describe("agent state", () => {
     expect(parsed.states.get("a")).toBe("running");
     // An archived session's agents are not this workspace's live work.
     expect(parsed.states.get("b")).toBe("idle");
+  });
+
+  it("reads an idle workspace with an upcoming scheduled run as waiting", () => {
+    const task = {
+      workspace_id: "a",
+      enabled: true,
+      create_new_workspace: false,
+      next_fire_at: "2026-12-18T09:00:00Z",
+    } as ScheduledTask;
+    const key = sidebarActivityKey({
+      workspaces: [workspace("a"), workspace("b"), workspace("c", { sleeping: true }), workspace("d")],
+      sessionsByWorkspace: {},
+      unreadCompletions: new Set(["d"]),
+      lastMessages: {},
+      scheduledTasks: [task, { ...task, workspace_id: "c" }, { ...task, workspace_id: "d" }],
+    });
+    const parsed = parseSidebarActivityKey(key);
+    expect(parsed.states.get("a")).toBe("waiting");
+    expect(parsed.states.get("b")).toBe("idle");
+    expect(parsed.states.get("c")).toBe("idle");
+    expect(parsed.states.get("d")).toBe("done");
   });
 
   it("round-trips through the primitive activity key", () => {
