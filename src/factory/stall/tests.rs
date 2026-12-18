@@ -839,3 +839,40 @@ fn lead_mid_turn_needs_an_unsettled_lead_run_with_a_busy_session() {
     };
     assert!(!lead_mid_turn(&[stopped], &i), "settled lead run");
 }
+
+#[test]
+fn in_memory_session_activity_supersedes_older_persisted_activity_and_never_moves_back() {
+    let (db, f) = db_with_factory();
+    db.set_app_setting(SILENCE_THRESHOLD_SETTING, "120")
+        .unwrap();
+    let a = add_task(&db, &f, "a");
+    let r = plan_ok(&db, &f, Some(&a), RoleKind::Implement);
+    let r = mark_running(&db, &r.id, "w1", "s1").unwrap();
+    let started = parse_time(r.last_activity_at.as_deref().unwrap()).unwrap();
+
+    // Newer in-memory activity prevents a false RunSilent even before DB flush.
+    let recent = started + Duration::seconds(110);
+    let mut inputs = StallInputs::from_settings(&db).unwrap();
+    inputs.session_activity.insert("s1".into(), recent);
+    let snap = factory_status_with(&db, &f.id, started + Duration::seconds(150), &inputs).unwrap();
+    let task = summary(&snap, &a.id);
+    assert_eq!(task.stall, None);
+    assert!(!task.stalled);
+    assert!(!snap.active_runs[0].silent);
+    assert_eq!(snap.active_runs[0].silent_seconds, Some(40));
+    assert_eq!(snap.active_runs[0].last_activity_at, Some(stamp(recent)));
+
+    // Older in-memory activity (e.g. from an earlier run on the same session)
+    // never moves the effective timestamp backwards past the run's persisted one.
+    let mut stale = StallInputs::from_settings(&db).unwrap();
+    stale
+        .session_activity
+        .insert("s1".into(), started - Duration::seconds(600));
+    let snap = factory_status_with(&db, &f.id, started + Duration::seconds(30), &stale).unwrap();
+    assert_eq!(summary(&snap, &a.id).stall, None);
+    assert_eq!(snap.active_runs[0].silent_seconds, Some(30));
+    assert_eq!(
+        snap.active_runs[0].last_activity_at.as_deref(),
+        r.last_activity_at.as_deref()
+    );
+}

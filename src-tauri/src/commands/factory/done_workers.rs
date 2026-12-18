@@ -1,7 +1,8 @@
-//! Archive the worker workspaces of finished tasks, once per supervisor
-//! tick. `claudette::factory::done_workers` decides which qualify; this
-//! archives each the way the owner archives one (agents stopped, branch
-//! and row kept, restorable from the archive) and tells the board.
+//! Archive the worker workspaces of finished tasks, on its own periodic loop
+//! started alongside the supervisor so slow worktree cleanup never blocks the
+//! 30 s supervisor tick. `claudette::factory::done_workers` decides which
+//! qualify; this archives each the way the owner archives one (agents stopped,
+//! branch and row kept, restorable from the archive) and tells the board.
 //!
 //! A workspace that fails to archive is logged once and not retried until
 //! the app restarts, so a stuck one does not fail every 30 s.
