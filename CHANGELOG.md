@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.31.0](https://github.com/utensils/claudette/compare/v0.30.0...v0.31.0) (2026-12-18)
+
+
+### Features
+
+* **accounts:** support multiple Claude accounts per repository and workspace ([#1314](https://github.com/utensils/claudette/issues/1314)) ([ee215a0](https://github.com/utensils/claudette/commit/ee215a062ea197ce71738da7d89e18da1e440ee6))
+* **antigravity:** elevate ACP chat UX to first-class parity ([#1110](https://github.com/utensils/claudette/issues/1110)) ([6186b66](https://github.com/utensils/claudette/commit/6186b667343410f195405277153448e27a3fbe98))
+* **blocks:** decision blocks in chat and documents, document status and a Decisions view ([#1257](https://github.com/utensils/claudette/issues/1257)) ([2f360e1](https://github.com/utensils/claudette/commit/2f360e1d7455151737c337e71ea43e84b95e03ff))
+* **chat:** collapse large fenced blocks into expandable previews ([#1108](https://github.com/utensils/claudette/issues/1108)) ([4f15374](https://github.com/utensils/claudette/commit/4f153743ed2a7a075c11c24eff4c771019ed1bb6))
+* **chat:** redesign subagent rows, agents header and waiting-on pane ([#1082](https://github.com/utensils/claudette/issues/1082)) ([acaefd8](https://github.com/utensils/claudette/commit/acaefd832f5daeea111d890369f636ade3123c17))
+* **composer:** collapse large pasted text into inline tokens ([#1309](https://github.com/utensils/claudette/issues/1309)) ([5059830](https://github.com/utensils/claudette/commit/5059830ddefb72479c54d33b4d0d86d3dae89a9f))
+* **dashboard:** open a detail view from each stat tile ([#1085](https://github.com/utensils/claudette/issues/1085)) ([49d9b9a](https://github.com/utensils/claudette/commit/49d9b9a369c2f7458a30fa68d20767b7f6f4c2ff))
+* **dashboard:** wire the Success and Cost detail modals ([#1142](https://github.com/utensils/claudette/issues/1142)) ([7499a9d](https://github.com/utensils/claudette/commit/7499a9d98145864162f5a29bcccfe687b836b539))
+* **documents:** versioned HTML documents from any agent harness ([#1104](https://github.com/utensils/claudette/issues/1104)) ([eb25768](https://github.com/utensils/claudette/commit/eb25768ce9ce87e52bd8b11c7a2b04ee7373e710))
+* **factory:** add deterministic state machine and auto-approve permission ([#1338](https://github.com/utensils/claudette/issues/1338)) ([8797787](https://github.com/utensils/claudette/commit/8797787920056361b6250dd17aa516fbcf3296d5))
+* **factory:** harden MCP tool parsing, unwrap ACP call_mcp_tool, and extend CLI ([#1312](https://github.com/utensils/claudette/issues/1312)) ([58c6976](https://github.com/utensils/claudette/commit/58c6976dd86115f462d61ef57223db1bc56a9db3))
+* **factory:** software factory with oversight UI, stall causes, setup sheet and review loops ([#1083](https://github.com/utensils/claudette/issues/1083)) ([209d089](https://github.com/utensils/claudette/commit/209d08914de432f03b0720aa58ef8c363dc7021d))
+* **metrics:** add get_metric_detail for sessions, success, commits and churn ([#1086](https://github.com/utensils/claudette/issues/1086)) ([d2b708b](https://github.com/utensils/claudette/commit/d2b708bb1b4b0610631678b07c439f6a80b49efb))
+* **models:** add GPT-6.3 Astra to Codex ([#1308](https://github.com/utensils/claudette/issues/1308)) ([3d337cf](https://github.com/utensils/claudette/commit/3d337cf6b4f23d763fd708f30db3e5af88cce322))
+* **models:** manage several API endpoints in one card ([#1080](https://github.com/utensils/claudette/issues/1080)) ([db9869e](https://github.com/utensils/claudette/commit/db9869e0b693e119f586e4bd67471902b1a5bb1e))
+* **naming:** configure workspace naming model per model group ([#1311](https://github.com/utensils/claudette/issues/1311)) ([d0e5b00](https://github.com/utensils/claudette/commit/d0e5b00f1863831f2dd3064ebf4b8c844345f75b))
+* **scheduler:** support new workspace per run, model pinning, and editing un-run tasks ([#1109](https://github.com/utensils/claudette/issues/1109)) ([3c474bc](https://github.com/utensils/claudette/commit/3c474bcecfac001b4be7064f1c345b94210e6cd9))
+
+
+### Bug Fixes
+
+* **acp:** clean up fallback subagent runs when parent turn ends ([#1313](https://github.com/utensils/claudette/issues/1313)) ([4c0bff5](https://github.com/utensils/claudette/commit/4c0bff50ae3980fae4eb18c33c5f5ff3ffc02fa0))
+* **chat:** repair and surface malformed rich block JSON ([#1337](https://github.com/utensils/claudette/issues/1337)) ([4f6559b](https://github.com/utensils/claudette/commit/4f6559bdb3ab01cc8b9b97f6cb25872034017766))
+* **composer:** remove Antigravity and Codex prefixes from model pill ([#1310](https://github.com/utensils/claudette/issues/1310)) ([ad7c2b3](https://github.com/utensils/claudette/commit/ad7c2b3ad6328ae0be0ad33dbf34e2970f14a9d7))
+* **factory:** prevent false stall reports from blocked supervisor or unflushed activity ([#1339](https://github.com/utensils/claudette/issues/1339)) ([7eb44b1](https://github.com/utensils/claudette/commit/7eb44b1d73bae811488c5eb9a815e511dbb42d0f))
+* **factory:** reflect owner approval, quiet lead handoff stalls, archive done workers ([#1328](https://github.com/utensils/claudette/issues/1328)) ([94fa3f1](https://github.com/utensils/claudette/commit/94fa3f1d268d578ade1939a3c3ead0ddd12ea450))
+* **shell:** open links without a shell on Windows ([#1101](https://github.com/utensils/claudette/issues/1101)) ([64d54d7](https://github.com/utensils/claudette/commit/64d54d710890b93242cb8928372110f65995a0b5))
+* **workspace:** reclaim build output when archiving a worktree with uncommitted work ([#1237](https://github.com/utensils/claudette/issues/1237)) ([2200eda](https://github.com/utensils/claudette/commit/2200eda1e54871edffa9e132b89698d282dfe820))
+* **workspace:** run workspace deletion teardown in the background ([#1336](https://github.com/utensils/claudette/issues/1336)) ([f036eda](https://github.com/utensils/claudette/commit/f036eda8702424575ccefe90d2d459182d3e671a))
+
 ## [0.30.0](https://github.com/utensils/claudette/compare/v0.29.0...v0.30.0) (2026-12-07)
 
 
