@@ -654,6 +654,7 @@ fn main() {
         }
     }
 
+    let sweep_trash_base = peer_instances.is_empty().then(|| worktree_base_dir.clone());
     let app_state = state::AppState::new(db_path.clone(), worktree_base_dir, plugins);
 
     let remote_manager = remote::RemoteConnectionManager::new();
@@ -778,6 +779,9 @@ fn main() {
             boot_probation::start_monitor(app.handle().clone(), boot_state, data_dir.clone());
             commands::chat::child_runs::reconcile_on_start(app.handle());
             doc_protocol::init_availability(app.handle());
+            if let Some(trash_base) = sweep_trash_base {
+                tauri::async_runtime::spawn(claudette::git::sweep_worktree_trash(trash_base));
+            }
 
             // Start mDNS browser to discover nearby claudette-server instances.
             if let Err(e) = mdns::start_mdns_browser(app.handle()) {
