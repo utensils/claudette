@@ -3,6 +3,7 @@
   "delete_workspace_warning": "¿Seguro que quieres eliminar <strong>{{name}}</strong>? La rama y los commits sin fusionar se eliminarán permanentemente.",
   "delete_workspace_deleting": "Eliminando...",
   "delete_workspace_confirm": "Eliminar",
+  "delete_workspace_failed": "No se pudo eliminar el espacio de trabajo: {{error}}",
   "delete_workspace_checking": "Comprobando qué se perdería",
   "delete_workspace_loss_commits_singular": "commit que no está en la rama base",
   "delete_workspace_loss_commits_plural": "commits que no están en la rama base",

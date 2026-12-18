@@ -204,6 +204,11 @@ impl fmt::Display for GitError {
 
 impl std::error::Error for GitError {}
 
+mod worktree_delete;
+pub use worktree_delete::{
+    WORKTREE_TRASH_DIR_NAME, remove_worktree_and_branch_fast, sweep_worktree_trash,
+};
+
 mod worktree_reclaim;
 pub use worktree_reclaim::{
     Survivor, WorktreeRemoval, kept_worktree, remove_or_reclaim_worktree, surviving_worktree,

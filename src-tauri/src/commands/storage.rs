@@ -266,6 +266,9 @@ fn detect_orphaned_dirs(
             Some(n) => n.to_string_lossy().to_string(),
             None => continue,
         };
+        if slug_name == claudette::git::WORKTREE_TRASH_DIR_NAME {
+            continue;
+        }
         let wt_entries = match std::fs::read_dir(&slug_path) {
             Ok(e) => e,
             Err(_) => continue,
@@ -505,6 +508,17 @@ mod tests {
             orphaned.is_empty(),
             "expected no orphaned dirs, got {orphaned:?}"
         );
+    }
+
+    #[test]
+    fn detect_orphaned_ignores_worktree_trash_staging_dir() {
+        let tree = make_tree(&[
+            (claudette::git::WORKTREE_TRASH_DIR_NAME, &["in-flight-uuid"]),
+            ("my-repo", &["real-orphan"]),
+        ]);
+        let orphaned = detect_orphaned_dirs(&tree.base, &HashSet::new());
+        assert_eq!(orphaned.len(), 1, "trash dir entries must not be reported");
+        assert_eq!(orphaned[0].1, "my-repo");
     }
 
     #[test]

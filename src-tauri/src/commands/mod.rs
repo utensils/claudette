@@ -48,4 +48,5 @@ pub mod updater;
 pub mod usage;
 pub mod voice;
 pub mod workspace;
+pub(crate) mod workspace_delete;
 pub mod workspace_sleep;
