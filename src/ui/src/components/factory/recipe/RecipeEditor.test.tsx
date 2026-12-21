@@ -263,7 +263,7 @@ describe("RecipeEditor", () => {
         await mount();
         await click(mustField("review.agents.add_each", container));
         await setSelect(mustField<HTMLSelectElement>("review.merge.agent.model", container), "anthropic::opus");
-        expect(mustField("review.agents.state", container).textContent).toContain("consolidated by Claude Code · Opus 5.5");
+        expect(mustField("review.agents.state", container).textContent).toContain("consolidated by Claude Code · Opus 5.6");
       });
 
       it("is disabled, with the reason, when only one harness is available", async () => {
