@@ -14,12 +14,14 @@ Select a model from the dropdown in the chat header. Available models:
 
 | Model | ID | Description |
 |-------|-----|-------------|
-| **Opus 5.5** | `opus` | Latest Opus; native 1M context window (no extra usage), full effort support incl. XHigh, fast mode — Anthropic's recommended default for everyday, complex tasks |
-| **Sonnet 5** | `sonnet` | Fast and capable; native 1M context window (no extra usage), full effort support incl. XHigh |
+| **Opus 5.6** | `opus` | Native 1M context window and effort levels through Max |
+| **Sonnet 5.6** | `sonnet` | Native 1M context window and effort levels through Max |
 | **Haiku 4.5** | `haiku` | Fastest, most affordable |
 | **Fable 5.2** | `claude-fable-5-2` | Latest Fable; Anthropic's most capable widely released model. Native 1M context window (no extra usage), full effort support incl. XHigh, fast mode |
 
-Earlier-generation models (Opus 5, Fable 5.1, Fable 5, Fable 5 1M, Opus 4.8, Opus 4.8 1M, Opus 4.7, Opus 4.7 1M, Opus 4.6, Opus 4.6 1M, Opus 4.5, Sonnet 4.6, Sonnet 4.6 1M, Sonnet 4.5, Haiku 3.5) remain selectable in the picker as legacy entries.
+Opus 5.6 and Sonnet 5.6 require Claude Code v2.1.354 or later. Alias resolution can vary by provider and organization settings. See [Claude Code model configuration](https://code.claude.com/docs/en/model-config#model-aliases).
+
+Earlier-generation models (Opus 5.5, Opus 5, Fable 5.1, Fable 5, Fable 5 1M, Opus 4.8, Opus 4.8 1M, Opus 4.7, Opus 4.7 1M, Opus 4.6, Opus 4.6 1M, Opus 4.5, Sonnet 5.5, Sonnet 5, Sonnet 4.6, Sonnet 4.6 1M, Sonnet 4.5, Haiku 3.5) remain selectable in the picker as legacy entries.
 
 The model selection is per-workspace — you can use different models for different tasks.
 
@@ -29,12 +31,12 @@ Set the default model for new sessions in `Settings > Models > Default model`.
 
 You can change the model on an active chat at any time — from the toolbar dropdown or with the `/model` slash command. Whether the conversation continues depends on whether the swap stays inside the same runtime:
 
-- **Same runtime (no context loss)** — Switching between models that resolve to the same harness keeps the full transcript. The very next turn streams from the new model with every prior message available. This covers the common cases: Sonnet 5 ↔ Opus 5.5 on the Anthropic Claude Code path, two Ollama models on the same Ollama card, and so on. Claudette tears down the persistent agent subprocess and respawns it with the new `--model` flag while reusing the existing session id, so the new turn resumes the prior transcript.
+- **Same runtime (no context loss)** — Switching between models that resolve to the same harness keeps the full transcript. The very next turn streams from the new model with every prior message available. This covers the common cases: Sonnet 5.6 ↔ Opus 5.6 on the Anthropic Claude Code path, two Ollama models on the same Ollama card, and so on. Claudette tears down the persistent agent subprocess and respawns it with the new `--model` flag while reusing the existing session id, so the new turn resumes the prior transcript.
 - **Different runtime (context migrated as a prelude)** — Switching to a model whose backend uses a different runtime — e.g., Anthropic Claude Code to Codex Native — preserves the conversation by injecting the prior history into the new harness's very first turn. Claudette reads every persisted message on the session, wraps it in a `<conversation-history>` block, and prepends that block to the user's next message before sending it to the new harness. The persisted chat history in the UI is unchanged; the prelude is only visible to the model on the next turn. Tool calls in the history are rendered as text — the new harness reads them for context but does not re-execute them. The first turn after a cross-runtime switch will be slower and use more input tokens than usual because the whole prior conversation is part of its input.
 
 ### When the model's context window is too small
 
-If you switch to a model whose context window can't hold the current conversation, the agent's send fails with a "context length" / "input is too long" error. Claudette detects that error class and inlines a **"Choose a larger-context model →"** link directly into the chat error banner. Clicking it opens the toolbar's model picker so you can pick one of the 1M-context models (Opus 5.5, Sonnet 5, Fable 5.2 — all natively 1M) or another model the registry shows with a larger window. The conversation is not lost — it stays in the chat panel, and your next send under the new model will resume it via the same in-place or cross-runtime path described above.
+If you switch to a model whose context window can't hold the current conversation, the agent's send fails with a "context length" / "input is too long" error. Claudette detects that error class and inlines a **"Choose a larger-context model →"** link directly into the chat error banner. Clicking it opens the toolbar's model picker so you can pick one of the 1M-context models (Opus 5.6, Sonnet 5.6, Fable 5.2 — all natively 1M) or another model the registry shows with a larger window. The conversation is not lost — it stays in the chat panel, and your next send under the new model will resume it via the same in-place or cross-runtime path described above.
 
 ## Reasoning Effort
 
@@ -46,7 +48,7 @@ Control how much reasoning the agent applies to each response:
 | **Low** | Fast, minimal reasoning | Opus, Sonnet, Fable 5+ |
 | **Medium** | Balanced | Opus, Sonnet, Fable 5+ |
 | **High** | Deep reasoning | Opus, Sonnet, Fable 5+ |
-| **XHigh** | Extended reasoning budget | Opus 4.7+, Fable 5+, Sonnet 5 |
+| **XHigh** | Extended reasoning budget | Opus 4.7+, Fable 5+, Sonnet 5+ |
 | **Max** | Maximum reasoning budget | Opus, Sonnet, Fable 5+ (effort-capable models) |
 
 Select the effort level from the dropdown in the chat header, next to the model selector.
@@ -104,7 +106,7 @@ For a whole page the user will want to reopen, search and ask the agent to revis
 
 Fast mode prioritizes speed over depth. When enabled, the agent uses quicker, more concise responses.
 
-The toggle only appears on models that support it: Fable 5.2, Opus 5.5, and the legacy Opus 5 / Opus 4.8 entries. Selecting any other model hides it.
+On the built-in Claude Code backend, the toggle is available for Fable 5.2 and the Opus 5.5, Opus 5, and Opus 4.8 entries under **More**. Select Opus 5.5 for the latest Opus with fast mode on Anthropic. A fast mode preference saved in Claude Code itself can cause the `opus` alias to start on Opus 5.5. See [Opus 5.6 and fast mode](https://code.claude.com/docs/en/fast-mode#opus-5-6-and-fast-mode).
 
 Toggle fast mode in the chat header toolbar. Set the default in `Settings > Models > Default fast mode`.
 

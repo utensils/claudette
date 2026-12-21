@@ -234,7 +234,7 @@
   "palette_effort_high": "High",
   "palette_effort_high_desc": "Deep reasoning",
   "palette_effort_xhigh": "Extra High",
-  "palette_effort_xhigh_desc": "Extended reasoning (Opus 4.7+, Fable 5+, Sonnet 5)",
+  "palette_effort_xhigh_desc": "Extended reasoning (Opus 4.7+, Fable 5+, Sonnet 5+)",
   "palette_effort_max": "Max",
   "palette_effort_max_desc": "Full budget",
   "palette_cmd_toggle_sidebar": "Toggle Sidebar",

@@ -58,6 +58,20 @@ pub fn lookup(model_id: &str) -> Option<ModelPricing> {
         if let Some(price) = billed_row(candidate) {
             break price;
         }
+        // Use Anthropic's list prices until llm-prices adds these models.
+        // https://platform.claude.com/docs/en/models/overview
+        if candidate.eq_ignore_ascii_case("claude-opus-5-6") {
+            return Some(ModelPricing {
+                prompt_per_mtok_usd: 4.00,
+                completion_per_mtok_usd: 20.00,
+            });
+        }
+        if candidate.eq_ignore_ascii_case("claude-sonnet-5-6") {
+            return Some(ModelPricing {
+                prompt_per_mtok_usd: 2.00,
+                completion_per_mtok_usd: 10.00,
+            });
+        }
         // Use OpenAI's standard short-context rates until llm-prices adds this model.
         // https://developers.openai.com/api/docs/models/gpt-6.3-astra
         if candidate.eq_ignore_ascii_case("gpt-6.3-astra") {
@@ -143,10 +157,12 @@ mod tests {
         assert_rates("claude-fable-5-2", 8.00, 40.00);
         assert_rates("claude-fable-5-1", 10.00, 50.00);
         assert_rates("claude-fable-5", 10.00, 50.00);
+        assert_rates("claude-opus-5-6", 4.00, 20.00);
         assert_rates("claude-opus-5-5", 4.00, 20.00);
         assert_rates("claude-opus-5", 5.00, 25.00);
         assert_rates("claude-opus-4-8", 5.00, 25.00);
         assert_rates("claude-opus-4-5", 5.00, 25.00);
+        assert_rates("claude-sonnet-5-6", 2.00, 10.00);
         assert_rates("claude-sonnet-4-6", 3.00, 15.00);
         assert_rates("claude-haiku-4-5", 1.00, 5.00);
     }
@@ -168,6 +184,7 @@ mod tests {
         assert_rates("gpt-5.4-2026-04-01", 2.50, 15.00);
         assert_rates("openai/gpt-5.4-mini", 0.75, 4.50);
         assert_rates("anthropic/claude-sonnet-5", 2.00, 10.00);
+        assert_rates("anthropic/claude-opus-5-6[1m]", 4.00, 20.00);
         assert_rates("GPT-5.4", 2.50, 15.00);
         // The `[1m]` gateway form bills at the bare model's rates.
         assert_rates("claude-fable-5-2[1m]", 8.00, 40.00);

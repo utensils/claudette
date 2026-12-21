@@ -1,9 +1,24 @@
 import { describe, it, expect } from "vitest";
 import { isFastSupported, isEffortSupported, isXhighEffortAllowed, isMaxEffortAllowed } from "./modelCapabilities";
 
+it.each(["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5"])(
+  "allows all effort levels for %s",
+  (model) => {
+    expect(isEffortSupported(model)).toBe(true);
+    expect(isXhighEffortAllowed(model)).toBe(true);
+    expect(isMaxEffortAllowed(model)).toBe(true);
+  },
+);
+
 describe("isFastSupported", () => {
-  it("returns true for opus alias (now Opus 5.5)", () => {
-    expect(isFastSupported("opus")).toBe(true);
+  it("disables fast mode for both 5.6 models on Anthropic", () => {
+    for (const model of ["opus", "sonnet", "claude-opus-5-6", "claude-sonnet-5-6"]) {
+      expect(isFastSupported(model), model).toBe(false);
+    }
+  });
+
+  it("keeps fast mode on pinned Opus 5.5", () => {
+    expect(isFastSupported("claude-opus-5-5")).toBe(true);
   });
 
   it("returns true for claude-opus-5 (demoted but still fast-capable)", () => {
@@ -158,7 +173,7 @@ describe("isXhighEffortAllowed", () => {
     expect(isXhighEffortAllowed("claude-opus-4-6[1m]")).toBe(false);
   });
 
-  it("returns true for sonnet (Sonnet 5 gained xhigh)", () => {
+  it("returns true for the sonnet alias", () => {
     expect(isXhighEffortAllowed("sonnet")).toBe(true);
   });
 

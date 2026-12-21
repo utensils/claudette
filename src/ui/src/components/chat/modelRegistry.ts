@@ -39,13 +39,7 @@ export function is1mContextModel(modelId: string): boolean {
 }
 
 const NON_1M_FALLBACKS: Record<string, string> = {
-  // No `opus` entry: Opus 5.5 is natively 1M with no 200K variant to fall back
-  // to, so `get1mFallback("opus")` correctly returns "opus" unchanged. The same
-  // goes for the demoted `claude-opus-5` row — Opus 5 was already natively 1M.
-  // No `sonnet` entry: Sonnet 5 is natively 1M with no 200K variant to fall
-  // back to, so `get1mFallback("sonnet")` correctly returns "sonnet" unchanged.
-  // No `claude-fable-5-2` / `claude-fable-5-1` entries either, for the same
-  // reason — their 1M window is the default, not an opt-in `[1m]` selection.
+  // Only opt-in `[1m]` entries have a separate 200K model ID.
   "claude-fable-5[1m]": "claude-fable-5",
   "claude-opus-4-8[1m]": "claude-opus-4-8",
   "claude-opus-4-7[1m]": "claude-opus-4-7",
@@ -61,25 +55,13 @@ export const MODELS: readonly Model[] = [
   // 1M context billing per Anthropic's Claude Code docs (Model configuration → Extended context):
   //   Max/Team/Enterprise → legacy Opus 4.8 1M is included with subscription; legacy Sonnet 4.6 1M is extra usage.
   //   Pro                → both legacy Opus 4.8 1M and legacy Sonnet 4.6 1M are extra usage.
-  // Opus 5.5, Opus 5, Sonnet 5, Fable 5.2 and Fable 5.1 are exceptions: their 1M windows are
-  // native and included at standard pricing on every plan, so none of them carries an
-  // `extraUsage` indicator (see the `opus`, `claude-opus-5`, `sonnet`, `claude-fable-5-2`
-  // and `claude-fable-5-1` rows below).
   // The `extraUsage` flag tracks subscription-quota inclusion, not per-token API price.
   // We optimize for Max/Team/Enterprise (Claudette's primary audience), so only legacy
   // Sonnet 4.6 1M carries the indicator; Pro users selecting legacy Opus 4.8 1M see no
   // warning even though it counts against their extra-usage allotment.
-  // `opus` is the bare alias the Claude CLI resolves to the latest Opus — now Opus 5.5,
-  // which (like Opus 5 and Sonnet 5) runs natively at 1M context with no 200K variant, no
-  // `[1m]` suffix to select, and no usage credits on any plan — Anthropic recommends it
-  // as Claude Code's default. So unlike Opus 4.8, there is no separate concrete
-  // `claude-opus-5-5` row: the alias itself is the 1M model.
-  { id: "opus", label: "Opus 5.5", group: "Claude Code", extraUsage: false, contextWindowTokens: 1_000_000 },
-  // `sonnet` is the bare alias the Claude CLI resolves to the latest Sonnet — now Sonnet 5,
-  // which runs natively at 1M context (no 200K variant, no `[1m]` suffix to select, no usage
-  // credits on any plan — Claude Code model-config docs, "Sonnet 5 context window"). So unlike
-  // Sonnet 4.6, there is no separate 1M row: the alias itself is the 1M model.
-  { id: "sonnet", label: "Sonnet 5", group: "Claude Code", extraUsage: false, contextWindowTokens: 1_000_000 },
+  // Claude Code v2.1.354 resolves these aliases to the native 1M models on Anthropic.
+  { id: "opus", label: "Opus 5.6", group: "Claude Code", extraUsage: false, contextWindowTokens: 1_000_000 },
+  { id: "sonnet", label: "Sonnet 5.6", group: "Claude Code", extraUsage: false, contextWindowTokens: 1_000_000 },
   { id: "haiku", label: "Haiku 4.5", group: "Claude Code", extraUsage: false, contextWindowTokens: 200_000 },
   // Fable 5.2 is the current Fable — Anthropic's most capable widely released model,
   // full effort support incl. xhigh/max, and the first non-Opus model to carry fast
@@ -97,6 +79,7 @@ export const MODELS: readonly Model[] = [
   // suffix for its 1M window) so the ids survive the promotion.
   { id: "claude-fable-5", label: "Fable 5", group: "Claude Code", extraUsage: false, legacy: true, contextWindowTokens: 200_000 },
   { id: "claude-fable-5[1m]", label: "Fable 5 1M", group: "Claude Code", extraUsage: false, legacy: true, contextWindowTokens: 1_000_000 },
+  { id: "claude-opus-5-5", label: "Opus 5.5", group: "Claude Code", extraUsage: false, legacy: true, contextWindowTokens: 1_000_000 },
   // Opus 5 demoted to the "More" disclosure when `opus` moved to Opus 5.5. While the alias
   // pointed at it there was no concrete row (the alias *was* Opus 5), so the pinned id is
   // added here to keep Opus 5 selectable. It stays natively 1M with no 200K variant, so a
@@ -112,6 +95,8 @@ export const MODELS: readonly Model[] = [
   { id: "claude-opus-4-6", label: "Opus 4.6", group: "Claude Code", extraUsage: false, legacy: true, contextWindowTokens: 200_000 },
   { id: "claude-opus-4-6[1m]", label: "Opus 4.6 1M", group: "Claude Code", extraUsage: false, legacy: true, contextWindowTokens: 1_000_000 },
   { id: "claude-opus-4-5", label: "Opus 4.5", group: "Claude Code", extraUsage: false, legacy: true, contextWindowTokens: 200_000 },
+  { id: "claude-sonnet-5-5", label: "Sonnet 5.5", group: "Claude Code", extraUsage: false, legacy: true, contextWindowTokens: 1_000_000 },
+  { id: "claude-sonnet-5", label: "Sonnet 5", group: "Claude Code", extraUsage: false, legacy: true, contextWindowTokens: 1_000_000 },
   // Sonnet 4.6 demoted to the "More" disclosure when `sonnet` moved to Sonnet 5.
   // The 200K id is pinned here (the path the `sonnet` alias used to resolve to)
   // so it survives the alias move; the 1M variant keeps its `extraUsage` flag.

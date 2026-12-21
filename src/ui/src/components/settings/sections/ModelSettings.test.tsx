@@ -1028,7 +1028,7 @@ describe("ModelSettings", () => {
       await Promise.resolve();
     });
     const sonnetOption = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(
-      (opt) => opt.textContent?.includes("Sonnet 5"),
+      (opt) => opt.textContent?.includes("Sonnet 5.6"),
     );
     expect(sonnetOption).not.toBeUndefined();
     await act(async () => {
