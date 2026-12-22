@@ -316,6 +316,17 @@ pub async fn dispatch(
             let workspace_id = param_str(&params, "workspace_id");
             handle_restore_workspace(state, &workspace_id).await
         }
+        "allow_workspace_code" => {
+            let workspace_id = param_str(&params, "workspace_id");
+            let head_sha = param_str(&params, "head_sha");
+            handle_allow_workspace_code(state, &workspace_id, &head_sha).await
+        }
+        "workspace_code_head" => {
+            let workspace_id = param_str(&params, "workspace_id");
+            let mut db = open_db(state)?;
+            let head = claudette::ops::code_trust::head(&mut db, &workspace_id).await;
+            Ok(json!({ "head_sha": head.map_err(|e| e.to_string())? }))
+        }
         "load_diff_files" => {
             let workspace_id = param_str(&params, "workspace_id");
             handle_load_diff_files(state, &workspace_id).await
@@ -563,10 +574,6 @@ pub async fn resolve_workspace_env(
     worktree_path: &str,
     disabled: std::collections::HashSet<String>,
 ) -> claudette::env_provider::ResolvedEnv {
-    let Some(plugins_lock) = state.plugins.as_ref() else {
-        return claudette::env_provider::ResolvedEnv::default();
-    };
-
     let ws_info = claudette::plugin_runtime::host_api::WorkspaceInfo {
         id: ws.id.clone(),
         name: ws.name.clone(),
@@ -574,6 +581,13 @@ pub async fn resolve_workspace_env(
         worktree_path: worktree_path.to_string(),
         repo_path: repo.map(|r| r.path.clone()).unwrap_or_default(),
         repo_id: Some(ws.repository_id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            &state.db_path,
+            &ws.id,
+        )),
+    };
+    let Some(plugins_lock) = state.plugins.as_ref() else {
+        return claudette::env_provider::resolve_without_plugins(&ws_info).await;
     };
     let registry = plugins_lock.read().await;
     claudette::env_provider::resolve_with_registry(
@@ -867,6 +881,18 @@ async fn handle_send_chat_message(
             session_exited_plan: false,
         }
     });
+
+    // The user allowed this workspace's code (or it became untrusted) since
+    // the process started: restart it on the same conversation. Checked
+    // before the env drift below, which would start a new conversation.
+    if session.persistent_session.is_some()
+        && claudette::code_trust::gate_moved(&session.session_resolved_env, &resolved_env.vars)
+    {
+        session.persistent_session = None;
+        session.active_pid = None;
+        session.session_resolved_env = Default::default();
+        session.pending_permissions.clear();
+    }
 
     // Env-provider drift teardown: the env baked into a running agent's
     // env is fixed at spawn time, so the subprocess won't see `.envrc` /
@@ -1767,6 +1793,7 @@ async fn handle_create_workspace(
         input_values: input_values.as_ref(),
         base_branch_override: None,
         branch_name_override: None,
+        code_trust: claudette::model::CodeTrust::Trusted,
     };
     let out = if preserve_supplied_name {
         ops_workspace::create_preserving_supplied_name(
@@ -1909,6 +1936,40 @@ pub async fn handle_restore_workspace(
     }))
 }
 
+/// "Allow for this workspace" from a paired client. Emits
+/// `workspaces-changed` so every client's banner goes away.
+pub async fn handle_allow_workspace_code(
+    state: &ServerState,
+    workspace_id: &str,
+    head_sha: &str,
+) -> Result<serde_json::Value, String> {
+    use claudette::ops::{NoopHooks, code_trust};
+
+    let mut db = open_db(state)?;
+    let changed = code_trust::allow(&mut db, &NoopHooks, workspace_id, head_sha)
+        .await
+        .map_err(|e| e.to_string())?;
+    let workspace = db
+        .list_workspaces()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|w| w.id == workspace_id);
+    if let Some(worktree) = workspace.as_ref().and_then(|w| w.worktree_path.as_deref()) {
+        state
+            .env_cache
+            .invalidate(std::path::Path::new(worktree), None);
+    }
+    state.emit(json!({
+        "event": "workspaces-changed",
+        "payload": {
+            "kind": "code_trust_changed",
+            "workspace_id": workspace_id,
+            "workspace": workspace,
+        },
+    }));
+    Ok(json!({ "changed": changed }))
+}
+
 async fn handle_load_diff_files(
     state: &ServerState,
     workspace_id: &str,
@@ -2003,6 +2064,9 @@ async fn handle_spawn_pty(
     cmd.cwd(cwd);
 
     // Inject workspace context env vars (best-effort — DB lookup may fail).
+    let stored_trust = open_db(state).map_or(claudette::model::CodeTrust::Untrusted, |db| {
+        claudette::code_trust::for_workspace(&db, workspace_id)
+    });
     if let Ok(db) = open_db(state)
         && let Ok(wss) = db.list_workspaces()
         && let Some(ws) = wss.iter().find(|w| w.id == workspace_id)
@@ -2021,6 +2085,17 @@ async fn handle_spawn_pty(
         let ws_env = claudette::env::WorkspaceEnv::from_workspace(ws, repo_path, default_branch);
         for (k, v) in ws_env.vars() {
             cmd.env(k, v);
+        }
+    }
+
+    let dir = std::path::Path::new(cwd);
+    if claudette::code_trust::effective(stored_trust, dir).is_untrusted() {
+        let overlay =
+            claudette::code_trust::git_guard::env_overlay(dir, |key| std::env::var(key).ok()).await;
+        for (k, v) in overlay {
+            if let Some(v) = v {
+                cmd.env(k, v);
+            }
         }
     }
 
@@ -2457,6 +2532,7 @@ mod tests {
                 sort_order: 0,
                 input_values: None,
                 sleeping: false,
+                code_trust: claudette::model::CodeTrust::Trusted,
             })
             .unwrap();
         }

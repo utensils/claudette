@@ -572,6 +572,7 @@ pub(crate) fn make_workspace_info_for_repo(repo: &claudette::model::Repository) 
         worktree_path: repo.path.clone(),
         repo_path: repo.path.clone(),
         repo_id: Some(repo.id.clone()),
+        code_trust: None,
     }
 }
 
@@ -1274,6 +1275,7 @@ fn make_workspace_info(
             .unwrap_or_else(|| repo.path.clone()),
         repo_path: repo.path.clone(),
         repo_id: Some(repo.id.clone()),
+        code_trust: Some(workspace.code_trust),
     }
 }
 
@@ -2767,6 +2769,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         }
     }
 

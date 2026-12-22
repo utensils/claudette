@@ -10,7 +10,7 @@
 
 use rusqlite::{OptionalExtension, params};
 
-use crate::model::{EndReason, Workspace, WorkspaceStatus};
+use crate::model::{CodeTrust, EndReason, Workspace, WorkspaceStatus};
 
 use super::{Database, PostDeleteHousekeeping, retry_on_busy};
 
@@ -39,8 +39,8 @@ pub(super) fn insert_workspace_in(
         |row| row.get(0),
     )?;
     tx.execute(
-        "INSERT INTO workspaces (id, repository_id, name, branch_name, worktree_path, status, status_line, sort_order)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO workspaces (id, repository_id, name, branch_name, worktree_path, status, status_line, sort_order, code_trust)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             ws.id,
             ws.repository_id,
@@ -50,6 +50,7 @@ pub(super) fn insert_workspace_in(
             ws.status.as_str(),
             ws.status_line,
             next_sort_order,
+            ws.code_trust.as_str(),
         ],
     )?;
     // Every workspace starts with one active session so the multi-session
@@ -105,9 +106,9 @@ impl Database {
             // transaction because subsequent rows see the just-inserted
             // values.
             let mut ws_stmt = tx.prepare(
-                "INSERT INTO workspaces (id, repository_id, name, branch_name, worktree_path, status, status_line, sort_order)
+                "INSERT INTO workspaces (id, repository_id, name, branch_name, worktree_path, status, status_line, sort_order, code_trust)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
-                    (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM workspaces WHERE repository_id = ?2))",
+                    (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM workspaces WHERE repository_id = ?2), ?8)",
             )?;
             let mut session_stmt = tx.prepare(
                 "INSERT INTO chat_sessions
@@ -124,6 +125,7 @@ impl Database {
                     ws.worktree_path,
                     ws.status.as_str(),
                     ws.status_line,
+                    ws.code_trust.as_str(),
                 ])?;
                 session_stmt.execute(params![uuid::Uuid::new_v4().to_string(), ws.id])?;
             }
@@ -149,7 +151,7 @@ impl Database {
 
     pub fn list_workspaces(&self) -> Result<Vec<Workspace>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, repository_id, name, branch_name, worktree_path, status, status_line, created_at, sort_order, input_values, sleeping
+            "SELECT id, repository_id, name, branch_name, worktree_path, status, status_line, created_at, sort_order, input_values, sleeping, code_trust
              FROM workspaces ORDER BY repository_id, sort_order, created_at",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -194,9 +196,45 @@ impl Database {
                 sort_order: row.get(8)?,
                 input_values,
                 sleeping: row.get::<_, i64>(10)? != 0,
+                // An unreadable value must not hide the row, only close the gate.
+                code_trust: CodeTrust::from_stored(row.get_ref(11)?.as_str().ok()),
             })
         })?;
         rows.collect()
+    }
+
+    /// A workspace's stored [`CodeTrust`] and its worktree path, or `None`
+    /// for an unknown id. Gates go through [`crate::code_trust`] instead.
+    pub fn workspace_code_trust(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Option<(CodeTrust, Option<String>)>, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT code_trust, worktree_path FROM workspaces WHERE id = ?1",
+                params![workspace_id],
+                |row| {
+                    Ok((
+                        CodeTrust::from_stored(row.get_ref(0)?.as_str().ok()),
+                        row.get(1)?,
+                    ))
+                },
+            )
+            .optional()
+    }
+
+    /// Store a workspace's [`CodeTrust`]. Returns whether it changed. Only
+    /// `ops::code_trust` calls this: it keeps the on-disk marker in step.
+    pub(crate) fn set_workspace_code_trust(
+        &self,
+        workspace_id: &str,
+        trust: CodeTrust,
+    ) -> Result<bool, rusqlite::Error> {
+        let changed = self.conn.execute(
+            "UPDATE workspaces SET code_trust = ?1 WHERE id = ?2 AND code_trust != ?1",
+            params![trust.as_str(), workspace_id],
+        )?;
+        Ok(changed > 0)
     }
 
     /// Set or clear a workspace's sleep flag. Returns `true` when the
@@ -910,6 +948,21 @@ mod tests {
         assert_eq!(workspaces.len(), 2);
         assert_eq!(workspaces[0].name, "fix-bug");
         assert_eq!(workspaces[0].status, WorkspaceStatus::Active);
+    }
+
+    /// Rows from before the column existed keep running their scripts.
+    #[test]
+    fn rows_written_without_code_trust_are_trusted() {
+        let db = setup_db_with_workspace();
+        db.conn
+            .execute(
+                "INSERT INTO workspaces (id, repository_id, name, branch_name, status)
+                 VALUES ('old', 'r1', 'old', 'old', 'active')",
+                [],
+            )
+            .unwrap();
+        let (trust, _) = db.workspace_code_trust("old").unwrap().unwrap();
+        assert!(trust.is_trusted());
     }
 
     #[test]

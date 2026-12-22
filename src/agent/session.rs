@@ -283,6 +283,8 @@ impl PersistentSession {
         resolved_env: Option<&crate::env_provider::ResolvedEnv>,
         agent_identity: Option<&crate::child_run::AgentIdentity>,
     ) -> Result<Self, String> {
+        let trust = crate::code_trust::for_spawn(working_dir, resolved_env);
+        let settings = &*crate::code_trust::agent::claude_settings(settings, trust);
         let args = build_persistent_args(
             session_id,
             is_resume,
@@ -290,6 +292,9 @@ impl PersistentSession {
             custom_instructions,
             settings,
         );
+        let args = crate::code_trust::agent::claude_args(args, trust, || {
+            crate::code_trust::agent::claude_plugins(&settings.backend_runtime, resolved_env)
+        })?;
 
         // Pre-check the working directory exists so a deleted worktree does
         // not surface as a misleading MISSING_CLI sentinel — see

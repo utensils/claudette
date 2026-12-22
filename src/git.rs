@@ -4,6 +4,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::model::CodeTrust;
+
 /// Resolve the `git` binary once and reuse the absolute path for every
 /// subsequent call. Caching matters because git is invoked dozens of times
 /// per user action (status / log / diff / branch / worktree / etc.) — doing
@@ -214,9 +216,25 @@ pub use worktree_reclaim::{
     Survivor, WorktreeRemoval, kept_worktree, remove_or_reclaim_worktree, surviving_worktree,
 };
 
+async fn git_in(dir: &str) -> Result<tokio::process::Command, GitError> {
+    crate::code_trust::git_guard::command_in(dir)
+        .await
+        .map_err(GitError::from_spawn_io)
+}
+
 async fn run_git(repo_path: &str, args: &[&str]) -> Result<String, GitError> {
-    let output = crate::process::command(crate::git::resolve_git_path_blocking())
-        .args(["-C", repo_path])
+    run_git_with(repo_path, &[], args).await
+}
+
+/// [`run_git`] with global git options (`-c key=value`) before the command.
+async fn run_git_with(
+    repo_path: &str,
+    options: &[OsString],
+    args: &[&str],
+) -> Result<String, GitError> {
+    let output = git_in(repo_path)
+        .await?
+        .args(options)
         .args(args)
         .output()
         .await
@@ -326,8 +344,8 @@ pub async fn read_blob_at_revision(
     validate_repo(worktree_path).await?;
 
     let spec = format!("{revision}:{file_path}");
-    let exists = crate::process::command(crate::git::resolve_git_path_blocking())
-        .args(["-C", worktree_path])
+    let exists = git_in(worktree_path)
+        .await?
         .args(["cat-file", "-e", &spec])
         .output()
         .await
@@ -344,8 +362,8 @@ pub async fn read_blob_at_revision(
     // decimal byte count followed by a newline. For oversized blobs the
     // frontend disables the gutter regardless, so we short-circuit here to
     // skip a wasteful IPC roundtrip.
-    let size_out = crate::process::command(crate::git::resolve_git_path_blocking())
-        .args(["-C", worktree_path])
+    let size_out = git_in(worktree_path)
+        .await?
         .args(["cat-file", "-s", &spec])
         .output()
         .await
@@ -368,8 +386,8 @@ pub async fn read_blob_at_revision(
         });
     }
 
-    let bytes_out = crate::process::command(crate::git::resolve_git_path_blocking())
-        .args(["-C", worktree_path])
+    let bytes_out = git_in(worktree_path)
+        .await?
         .args(["cat-file", "blob", &spec])
         .output()
         .await
@@ -518,8 +536,9 @@ pub async fn fetch_remote(repo_path: &str, remote_override: Option<&str>) -> Res
     };
 
     // Spawn with kill_on_drop so the child is terminated if the timeout fires.
-    let mut child = match crate::process::command(crate::git::resolve_git_path_blocking())
-        .args(["-C", repo_path, "fetch", &remote])
+    let mut child = match git_in(repo_path)
+        .await?
+        .args(["fetch", &remote])
         .kill_on_drop(true)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -692,6 +711,7 @@ pub async fn create_worktree(
     worktree_path: &str,
     base_branch_override: Option<&str>,
     remote_override: Option<&str>,
+    code_trust: CodeTrust,
 ) -> Result<String, GitError> {
     let base_is_local = match base_branch_override {
         Some(b) => local_branch_exists(repo_path, b).await.unwrap_or(false),
@@ -731,21 +751,13 @@ pub async fn create_worktree(
         ));
     }
 
-    run_git(
+    add_worktree(
         repo_path,
-        &[
-            "worktree",
-            "add",
-            "--no-track",
-            "-b",
-            branch_name,
-            worktree_path,
-            &base,
-        ],
+        worktree_path,
+        &["--no-track", "-b", branch_name, worktree_path, &base],
+        code_trust,
     )
-    .await?;
-
-    canonicalize_worktree_path(worktree_path)
+    .await
 }
 
 pub fn is_worktree_create_collision_error(err: &GitError) -> bool {
@@ -767,22 +779,15 @@ pub async fn create_worktree_from_ref(
     branch_name: &str,
     worktree_path: &str,
     base_ref: &str,
+    code_trust: CodeTrust,
 ) -> Result<String, GitError> {
-    run_git(
+    add_worktree(
         repo_path,
-        &[
-            "worktree",
-            "add",
-            "--no-track",
-            "-b",
-            branch_name,
-            worktree_path,
-            base_ref,
-        ],
+        worktree_path,
+        &["--no-track", "-b", branch_name, worktree_path, base_ref],
+        code_trust,
     )
-    .await?;
-
-    canonicalize_worktree_path(worktree_path)
+    .await
 }
 
 /// Restore a worktree for an existing branch (no -b flag).
@@ -805,19 +810,68 @@ pub async fn restore_worktree(
     repo_path: &str,
     branch_name: &str,
     worktree_path: &str,
+    code_trust: CodeTrust,
 ) -> Result<String, GitError> {
     let _ = run_git(repo_path, &["worktree", "prune"]).await;
     // Archive keeps a worktree that held uncommitted work; pick it back up.
     if let Some(kept) = worktree_reclaim::kept_worktree(repo_path, branch_name, worktree_path).await
     {
+        if code_trust.is_untrusted() {
+            crate::code_trust::write_marker(Path::new(&kept))
+                .map_err(|e| GitError::CommandFailed(e.to_string()))?;
+        }
         return Ok(kept);
     }
-    run_git(
+    add_worktree(
         repo_path,
-        &["worktree", "add", worktree_path, "--", branch_name],
+        worktree_path,
+        &[worktree_path, "--", branch_name],
+        code_trust,
+    )
+    .await
+}
+
+/// `git worktree add <args>`, returning the canonical path.
+///
+/// For untrusted code the add checks out nothing, the marker is written, and
+/// only then do the files arrive, all with hooks and drivers off. So no
+/// moment exists where PR files are on disk and a gate reads "trusted".
+async fn add_worktree(
+    repo_path: &str,
+    worktree_path: &str,
+    args: &[&str],
+    code_trust: CodeTrust,
+) -> Result<String, GitError> {
+    if code_trust.is_trusted() {
+        run_git(repo_path, &[&["worktree", "add"], args].concat()).await?;
+        return canonicalize_worktree_path(worktree_path);
+    }
+
+    let guard = crate::code_trust::git_guard::checkout_args(Path::new(repo_path))
+        .await
+        .map_err(GitError::from_spawn_io)?;
+    run_git_with(
+        repo_path,
+        &guard,
+        &[&["worktree", "add", "--no-checkout"], args].concat(),
     )
     .await?;
-    canonicalize_worktree_path(worktree_path)
+    let filled = async {
+        crate::code_trust::write_marker(Path::new(worktree_path))
+            .map_err(|e| GitError::CommandFailed(e.to_string()))?;
+        // Guarded by the marker from here on.
+        run_git(
+            worktree_path,
+            &["reset", "--hard", "--quiet", "--no-recurse-submodules"],
+        )
+        .await?;
+        canonicalize_worktree_path(worktree_path)
+    }
+    .await;
+    if filled.is_err() {
+        let _ = remove_worktree(repo_path, worktree_path, true).await;
+    }
+    filled
 }
 
 /// Canonicalize a freshly-created worktree path and strip Windows verbatim
@@ -1339,17 +1393,29 @@ mod tests {
         // Create a branch via create_worktree, then remove the worktree.
         let wt_dir = tempfile::tempdir().unwrap();
         let wt_path = wt_dir.path().to_str().unwrap();
-        create_worktree(repo_path, "claudette/restore-test", wt_path, None, None)
-            .await
-            .unwrap();
+        create_worktree(
+            repo_path,
+            "claudette/restore-test",
+            wt_path,
+            None,
+            None,
+            CodeTrust::Trusted,
+        )
+        .await
+        .unwrap();
         remove_worktree(repo_path, wt_path, true).await.unwrap();
 
         // Restore the worktree for the existing branch.
         let wt_dir2 = tempfile::tempdir().unwrap();
         let wt_path2 = wt_dir2.path().to_str().unwrap();
-        let abs = restore_worktree(repo_path, "claudette/restore-test", wt_path2)
-            .await
-            .unwrap();
+        let abs = restore_worktree(
+            repo_path,
+            "claudette/restore-test",
+            wt_path2,
+            CodeTrust::Trusted,
+        )
+        .await
+        .unwrap();
         assert!(!abs.is_empty());
 
         // The restored worktree should be on the expected branch.
@@ -1376,9 +1442,16 @@ mod tests {
 
         let wt_dir = tempfile::tempdir().unwrap();
         let wt_path = wt_dir.path().to_str().unwrap().to_string();
-        create_worktree(repo_path, "claudette/manual-rm", &wt_path, None, None)
-            .await
-            .unwrap();
+        create_worktree(
+            repo_path,
+            "claudette/manual-rm",
+            &wt_path,
+            None,
+            None,
+            CodeTrust::Trusted,
+        )
+        .await
+        .unwrap();
 
         // Simulate user running `rm -rf` on the worktree directory.
         // The git registration in `.git/worktrees/...` is intentionally
@@ -1388,9 +1461,14 @@ mod tests {
         // Without the prune in `restore_worktree`, this would error with
         // `'<path>' is a missing but locked worktree` and the user's
         // Recreate button would fail.
-        let abs = restore_worktree(repo_path, "claudette/manual-rm", &wt_path)
-            .await
-            .expect("restore_worktree should prune stale registration and re-add");
+        let abs = restore_worktree(
+            repo_path,
+            "claudette/manual-rm",
+            &wt_path,
+            CodeTrust::Trusted,
+        )
+        .await
+        .expect("restore_worktree should prune stale registration and re-add");
         assert!(!abs.is_empty());
         let branch = current_branch(&wt_path).await.unwrap();
         assert_eq!(branch, "claudette/manual-rm");
@@ -1427,9 +1505,16 @@ mod tests {
         // Create a worktree which checks out the branch.
         let wt_dir = tempfile::tempdir().unwrap();
         let wt_path = wt_dir.path().to_str().unwrap();
-        create_worktree(repo_path, "claudette/feature", wt_path, None, None)
-            .await
-            .unwrap();
+        create_worktree(
+            repo_path,
+            "claudette/feature",
+            wt_path,
+            None,
+            None,
+            CodeTrust::Trusted,
+        )
+        .await
+        .unwrap();
 
         // Renaming from the worktree (where the branch is checked out) should work.
         rename_branch(wt_path, "claudette/feature", "claudette/renamed")
@@ -1478,9 +1563,16 @@ mod tests {
         run_git(path, &["init", "-b", "main"]).await.unwrap();
 
         let wt = dir.path().join("worktree");
-        let err = create_worktree(path, "test-branch", wt.to_str().unwrap(), None, None)
-            .await
-            .unwrap_err();
+        let err = create_worktree(
+            path,
+            "test-branch",
+            wt.to_str().unwrap(),
+            None,
+            None,
+            CodeTrust::Trusted,
+        )
+        .await
+        .unwrap_err();
         assert!(
             err.to_string().contains("no commits"),
             "expected 'no commits' error, got: {err}"
@@ -1601,9 +1693,16 @@ mod tests {
         // create_worktree should fetch and branch from the latest commit.
         let wt_dir = tempfile::tempdir().unwrap();
         let wt_path = wt_dir.path().to_str().unwrap();
-        create_worktree(clone_path, "test/fresh-branch", wt_path, None, None)
-            .await
-            .unwrap();
+        create_worktree(
+            clone_path,
+            "test/fresh-branch",
+            wt_path,
+            None,
+            None,
+            CodeTrust::Trusted,
+        )
+        .await
+        .unwrap();
 
         // The worktree's HEAD should be the new v2 commit, not the stale v1.
         let wt_head = run_git(wt_path, &["rev-parse", "HEAD"]).await.unwrap();
@@ -1653,6 +1752,7 @@ mod tests {
             wt1.path().to_str().unwrap(),
             None,
             None,
+            CodeTrust::Trusted,
         )
         .await
         .unwrap();
@@ -1662,6 +1762,7 @@ mod tests {
             wt2.path().to_str().unwrap(),
             None,
             None,
+            CodeTrust::Trusted,
         )
         .await
         .unwrap();
@@ -1709,9 +1810,10 @@ mod tests {
         // Fork from the v1 commit — worktree should see "v1" not "v2".
         let fork_dir = tempfile::tempdir().unwrap();
         let fork_path = fork_dir.path().to_str().unwrap();
-        let out = create_worktree_from_ref(repo_path, "forked", fork_path, &hash1)
-            .await
-            .unwrap();
+        let out =
+            create_worktree_from_ref(repo_path, "forked", fork_path, &hash1, CodeTrust::Trusted)
+                .await
+                .unwrap();
         assert!(!out.is_empty());
 
         let forked_file = fork_dir.path().join("data.txt");
@@ -2211,6 +2313,7 @@ mod blob_at_revision_tests {
             wt_path.to_str().unwrap(),
             Some("feat/integration"),
             None,
+            CodeTrust::Trusted,
         )
         .await
         .expect("create_worktree from local branch with slash must succeed");

@@ -716,5 +716,6 @@
   "repo_claude_accounts_system_login": "システムのログイン",
   "repo_claude_accounts_save_failed": "このリポジトリの Claude アカウントを保存できませんでした。",
   "claude_accounts_create_failed": "アカウントを追加できませんでした。",
-  "claude_accounts_remove_failed": "アカウントを削除できませんでした。"
+  "claude_accounts_remove_failed": "アカウントを削除できませんでした。",
+  "env_panel_state_code_blocked": "無効: フォークのコード"
 }

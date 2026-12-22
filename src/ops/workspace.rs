@@ -31,7 +31,9 @@ use crate::db::Database;
 use crate::env::{WorkspaceEnv, enriched_path};
 use crate::env_provider::ResolvedEnv;
 use crate::git;
-use crate::model::{AgentStatus, Repository, Workspace, WorkspaceStatus, coerce_input_value};
+use crate::model::{
+    AgentStatus, CodeTrust, Repository, Workspace, WorkspaceStatus, coerce_input_value,
+};
 use crate::workspace_alloc::{allocate_workspace_name, is_valid_workspace_name};
 
 use super::{NotificationEvent, OpsError, OpsHooks, WorkspaceChangeKind};
@@ -80,6 +82,9 @@ pub struct CreateParams<'a> {
     /// Explicit branch name to create instead of `<branch_prefix><allocated_name>`.
     /// Collisions fail immediately rather than auto-suffixing.
     pub branch_name_override: Option<&'a str>,
+    /// `Untrusted` for commits from a fork, or when that is unknown. Applies
+    /// before the first file is checked out. See [`crate::code_trust`].
+    pub code_trust: CodeTrust,
 }
 
 /// Validate a repository's declared input schema against a supplied value
@@ -216,7 +221,19 @@ async fn create_inner(
         validate_repository_inputs(repo, params.input_values).map_err(OpsError::Validation)?;
 
     let repo_path = repo.path.clone();
+    let existing_workspaces = db.list_workspaces()?;
     let effective_base = params.base_branch_override.or(repo.base_branch.as_deref());
+    // A branch cut from an untrusted workspace's branch holds the same files.
+    let code_trust = if effective_base.is_some_and(|base| {
+        let base = base.strip_prefix("refs/heads/").unwrap_or(base);
+        existing_workspaces.iter().any(|w| {
+            w.repository_id == repo.id && w.branch_name == base && w.code_trust.is_untrusted()
+        })
+    }) {
+        CodeTrust::Untrusted
+    } else {
+        params.code_trust
+    };
 
     if let Some(branch_override) = params.branch_name_override {
         let workspaces = db.list_workspaces()?;
@@ -278,6 +295,7 @@ async fn create_inner(
                 &worktree_path_str,
                 effective_base,
                 repo.default_remote.as_deref(),
+                code_trust,
             )
             .await
             {
@@ -327,6 +345,7 @@ async fn create_inner(
         // value comes from `validated_inputs`.
         input_values: None,
         sleeping: false,
+        code_trust,
     };
 
     if let Err(e) = db.insert_workspace(&ws) {
@@ -470,6 +489,22 @@ pub trait SetupOutputSink: Send + Sync {
     fn line(&self, stream: SetupOutputStream, line: String);
 }
 
+/// Whether a setup or archive script may run. The script itself is the
+/// user's, but it runs in the worktree and calls the worktree's files
+/// (`bun install`, `make`), so untrusted code blocks it.
+fn script_may_run(ws: &Workspace, worktree_path: &Path, phase: &str) -> bool {
+    let trusted = crate::code_trust::effective(ws.code_trust, worktree_path).is_trusted();
+    if !trusted {
+        tracing::info!(
+            target: "claudette::workspace",
+            workspace_id = %ws.id,
+            phase,
+            "script skipped: the workspace's code is untrusted"
+        );
+    }
+    trusted
+}
+
 /// Resolve the setup script (preferring `.claudette.json`, falling back to
 /// the per-repo settings script) and execute it. Returns `None` when no
 /// script is configured — the common case for newly-added repositories.
@@ -528,6 +563,9 @@ pub async fn resolve_and_run_setup_streaming(
     resolved_env: Option<&ResolvedEnv>,
     output: Option<Arc<dyn SetupOutputSink>>,
 ) -> Option<SetupResult> {
+    if !script_may_run(ws, worktree_path, "setup") {
+        return None;
+    }
     let (script, source) = match config::load_config(repo_path) {
         Ok(Some(cfg)) => {
             if let Some(setup) = cfg.scripts.and_then(|s| s.setup) {
@@ -709,6 +747,9 @@ pub async fn resolve_and_run_archive(
     default_remote: Option<&str>,
     resolved_env: Option<&ResolvedEnv>,
 ) -> Option<SetupResult> {
+    if !script_may_run(ws, worktree_path, "archive") {
+        return None;
+    }
     let (script, source) = match config::load_config(repo_path) {
         Ok(Some(cfg)) => {
             if let Some(archive) = cfg.scripts.and_then(|s| s.archive) {
@@ -1246,7 +1287,8 @@ pub async fn restore(
     let worktree_path = worktree_base.join(&repo.path_slug).join(&ws.name);
     let worktree_path_str = worktree_path.to_string_lossy().to_string();
 
-    let actual_path = git::restore_worktree(&repo_path, &branch_name, &worktree_path_str).await?;
+    let actual_path =
+        git::restore_worktree(&repo_path, &branch_name, &worktree_path_str, ws.code_trust).await?;
 
     db.update_workspace_status(&workspace_id, &WorkspaceStatus::Active, Some(&actual_path))?;
 
@@ -1366,6 +1408,98 @@ mod tests {
         (repo_dir, db_dir, db, repo)
     }
 
+    async fn create_with(
+        db: &mut Database,
+        base: &Path,
+        repo: &Repository,
+        name: &str,
+        base_branch: Option<&str>,
+        code_trust: CodeTrust,
+    ) -> Workspace {
+        let params = CreateParams {
+            repo_id: &repo.id,
+            name,
+            branch_prefix: "test/",
+            input_values: None,
+            base_branch_override: base_branch,
+            branch_name_override: None,
+            code_trust,
+        };
+        create(db, &RecordingHooks::default(), base, params)
+            .await
+            .unwrap()
+            .workspace
+    }
+
+    #[tokio::test]
+    async fn untrusted_code_runs_no_setup_script() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let base = tempfile::tempdir().unwrap();
+        for (trust, runs) in [(CodeTrust::Trusted, true), (CodeTrust::Untrusted, false)] {
+            let ws = create_with(&mut db, base.path(), &repo, trust.as_str(), None, trust).await;
+            let worktree = std::path::PathBuf::from(ws.worktree_path.clone().unwrap());
+            let result = resolve_and_run_setup(
+                &ws,
+                Path::new(&repo.path),
+                &worktree,
+                Some("echo ran > setup-ran"),
+                None,
+                None,
+                None,
+            )
+            .await;
+            assert_eq!(result.is_some(), runs);
+            assert_eq!(worktree.join("setup-ran").exists(), runs);
+        }
+    }
+
+    #[tokio::test]
+    async fn untrusted_code_runs_no_archive_script() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let base = tempfile::tempdir().unwrap();
+        for (trust, runs) in [(CodeTrust::Trusted, true), (CodeTrust::Untrusted, false)] {
+            let ws = create_with(&mut db, base.path(), &repo, trust.as_str(), None, trust).await;
+            let worktree = std::path::PathBuf::from(ws.worktree_path.clone().unwrap());
+            let result = resolve_and_run_archive(
+                &ws,
+                Path::new(&repo.path),
+                &worktree,
+                Some("echo ran > archive-ran"),
+                None,
+                None,
+                None,
+            )
+            .await;
+            assert_eq!(result.is_some(), runs);
+            assert_eq!(worktree.join("archive-ran").exists(), runs);
+        }
+    }
+
+    #[tokio::test]
+    async fn create_stores_untrusted_and_a_branch_cut_from_it_inherits() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let base = tempfile::tempdir().unwrap();
+        let review = create_with(
+            &mut db,
+            base.path(),
+            &repo,
+            "review",
+            None,
+            CodeTrust::Untrusted,
+        )
+        .await;
+        assert!(review.code_trust.is_untrusted());
+        assert!(crate::code_trust::for_workspace(&db, &review.id).is_untrusted());
+
+        let trusted = CodeTrust::Trusted;
+        let from = Some(review.branch_name.as_str());
+        let child = create_with(&mut db, base.path(), &repo, "child", from, trusted).await;
+        assert!(crate::code_trust::for_workspace(&db, &child.id).is_untrusted());
+
+        let other = create_with(&mut db, base.path(), &repo, "other", Some("main"), trusted).await;
+        assert!(crate::code_trust::for_workspace(&db, &other.id).is_trusted());
+    }
+
     #[tokio::test]
     async fn create_leaves_auto_rename_available_by_default() {
         let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
@@ -1383,6 +1517,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await
@@ -1412,6 +1547,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await
@@ -1444,6 +1580,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override: Some("feat/release"),
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await
@@ -1463,6 +1600,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override: Some("feat/release"),
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await;
@@ -1503,6 +1641,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: Some("feat/release"),
                 branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await
@@ -1553,6 +1692,7 @@ mod tests {
                 input_values: None, // caller doesn't yet support inputs
                 base_branch_override: None,
                 branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await;
@@ -1612,6 +1752,7 @@ mod tests {
                 input_values: Some(&supplied),
                 base_branch_override: None,
                 branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await
@@ -1658,6 +1799,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await
@@ -1725,6 +1867,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await
@@ -1775,6 +1918,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await
@@ -1904,6 +2048,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await
@@ -1945,6 +2090,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await
@@ -2032,6 +2178,7 @@ mod tests {
                     input_values: None,
                     base_branch_override: None,
                     branch_name_override: None,
+                    code_trust: CodeTrust::Trusted,
                 },
             )
             .await
@@ -2096,6 +2243,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await
@@ -2111,6 +2259,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override: None,
+                code_trust: CodeTrust::Trusted,
             },
         )
         .await
@@ -2182,6 +2331,7 @@ mod tests {
                     input_values: None,
                     base_branch_override: None,
                     branch_name_override: None,
+                    code_trust: CodeTrust::Trusted,
                 },
             )
             .await

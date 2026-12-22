@@ -97,11 +97,14 @@ claudette workspace list --json                   # Scriptable output
 claudette workspace create <repo-id> <name>       # New workspace on a fresh worktree
 claudette workspace archive <id>                  # Archive (worktree removed; chat preserved)
 claudette workspace archive <id> --delete-branch  # Force-delete the branch on archive
+claudette workspace allow-code <id>               # Let code from a fork run its scripts and env
 claudette workspace purge --repo <repo-id>        # Permanently delete archived workspaces in a repo
 claudette workspace purge --repo <repo-id> --older-than-days 90 --dry-run
 ```
 
 `workspace purge` only ever removes **archived** workspaces — the server rejects Active IDs. Add `--older-than-days N` to restrict by age, and `--dry-run` to preview the IDs without deleting.
+
+`workspace allow-code` is the **Allow for this workspace** button for [code from forks](/claudette/features/untrusted-code/). The app asks you to confirm, and the command waits for your answer. It exits with an error when you decline or don't answer within five minutes, and inside an agent session.
 
 `workspace create` returns the new workspace's ID **and** a `default_session_id` that you can immediately target with `chat send`.
 
@@ -457,6 +460,7 @@ Use `claudette capabilities` to see the full method list.
 |---|---|
 | `CLAUDETTE_WORKSPACE_ID` | Default `--workspace` for `pr` and `plugin invoke` |
 | `CLAUDETTE_CHAT_SESSION_ID`, `CLAUDETTE_CHILD_AUTH` | Set by Claudette on its agent processes; `agent run` and `agent report` use them to attribute runs to the chat |
+| `CLAUDETTE_CODE_UNTRUSTED` | Set to `1` by Claudette in a workspace holding [code from a fork](/claudette/features/untrusted-code/) that you have not allowed |
 | `CLAUDETTE_CHILD_RUN_ID` | Set by `agent run` on the wrapped command; the default `--id` for `agent report` |
 
 ## See also
