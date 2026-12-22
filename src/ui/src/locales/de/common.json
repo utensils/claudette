@@ -168,6 +168,7 @@
   "pr_ws_you_reviewed": "Du hast das geprüft",
   "pr_ws_yours": "Dein Arbeitsbereich",
   "pr_ws_link_aria": "Arbeitsbereich {{name}} öffnen: {{state}}",
+  "pr_ws_busy": "Der Arbeitsbereich dieses Reviews ist mit einer anderen Aufgabe beschäftigt. Versuch es erneut, wenn sie fertig ist.",
   "pr_ws_start_failed": "Prüfung konnte nicht gestartet werden: {{error}}",
   "pr_ws_try_again": "Erneut versuchen",
   "pr_ws_fork": "Der Code läuft erst, wenn du es erlaubst",

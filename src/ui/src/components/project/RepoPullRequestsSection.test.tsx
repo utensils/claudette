@@ -294,6 +294,27 @@ describe("review state", () => {
     const ui = await render();
     expect(ui.textContent).toContain("Review 3 new commits");
     expect(listReviewChanges).toHaveBeenCalledTimes(1);
+
+    // A refresh of the list asks again, with the same heads.
+    vi.mocked(listReviewChanges).mockResolvedValue([
+      {
+        workspace_id: "w1",
+        number: 42,
+        reviewed_sha: reviewed,
+        head_sha: head,
+        status: "counted",
+        count: 4,
+      },
+    ]);
+    setOpen([makePr(42, { head_sha: head, is_fork: false })], {
+      fetched_at: "2026-12-22T13:00:00Z",
+    });
+    // The list's hook is mocked here: any store change renders it again.
+    await actUi(() =>
+      useAppStore.setState((st) => ({ workspaces: [...st.workspaces] })),
+    );
+    expect(listReviewChanges).toHaveBeenCalledTimes(2);
+    expect(ui.textContent).toContain("Review 4 new commits");
   });
 });
 

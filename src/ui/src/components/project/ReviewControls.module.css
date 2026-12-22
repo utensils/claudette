@@ -3,6 +3,14 @@
   max-width: 100%;
 }
 
+/* The shared secondary button is all but invisible on a card in the dark
+   themes: a darker fill and an edge that shows. */
+.split .splitMain,
+.split .splitArrow {
+  background-color: var(--app-bg);
+  border-color: color-mix(in srgb, var(--text-primary) 40%, transparent);
+}
+
 .splitMain {
   min-width: 0;
   padding-inline: var(--space-2);
@@ -22,6 +30,9 @@
   padding: 0;
   border-start-start-radius: 0;
   border-end-start-radius: 0;
+}
+
+.split .splitArrow {
   border-inline-start: 0;
 }
 
@@ -45,6 +56,10 @@
   flex-direction: column;
   gap: 12px;
   padding: 16px;
+}
+
+.panelBody [role="listbox"] {
+  max-height: var(--review-list-max);
 }
 
 .panelTitle {

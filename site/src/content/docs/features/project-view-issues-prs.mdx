@@ -49,7 +49,7 @@ The first 10 rows show, plus any that have a workspace; **Show all** expands the
 
 ## Reviewing from the table
 
-**Review** starts a [review workspace](#review-workspaces) with the project's prompt and model. You stay on the page, so you can start several. The arrow beside it changes one review only: the model, the effort where the model takes one, and a note added to the prompt. It says whose prompt will run, and links to the project's review settings.
+**Review** starts a [review workspace](#review-workspaces) with the project's prompt and model. You stay on the page, so you can start several. The arrow beside it changes one review only: the model, the effort where the model takes one, and a note added to the prompt. It says whose prompt will run, and links to the project's review settings. If the project declares [required inputs](/claudette/features/required-inputs/), Claudette asks for them before it makes a new review workspace.
 
 | The row shows | Meaning |
 | --- | --- |
@@ -63,7 +63,7 @@ The first 10 rows show, plus any that have a workspace; **Show all** expands the
 | **Review was stopped**, **Review didn't finish** | No reviewed commit was recorded. This also shows for a review that was waiting on you when Claudette quit. |
 | **Your workspace** | A workspace of yours is on the PR's branch. |
 
-If a review can't be started, the row says why and offers **Try again**. For a PR from a fork, the row says that its code won't run until you allow it. **Setup script not run** shows for a workspace you started from this page, until Claudette restarts.
+If a review can't be started, the row says why and offers **Try again**. That includes a review workspace that is busy with something else, such as a message you sent in it. For a PR from a fork, the row says that its code won't run until you allow it. **Setup script not run** shows for a workspace you started from this page, until Claudette restarts.
 
 ## Row actions
 

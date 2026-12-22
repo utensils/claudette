@@ -5,6 +5,7 @@ import { useAppStore } from "../../stores/useAppStore";
 import { reviewLaunchKey, type ReviewLaunchArgs } from "../../stores/slices/reviewLaunchSlice";
 import type { PullRequest } from "../../types/plugin";
 import type { ReviewChange } from "../../types/reviewState";
+import { subagentSessionKey } from "../../types/subagent";
 import type { Workspace } from "../../types/workspace";
 import { agentStatusState, type AgentStatusState } from "../../utils/agentStatusState";
 import { activeReview, pullRequestRelation, reviewedAtMs } from "../../utils/reviewState";
@@ -38,6 +39,8 @@ export function PullRequestWorkspaceSlot({
   const launch = useAppStore((s) => s.reviewLaunches[launchKey]);
   const setupSkipped = useAppStore((s) => s.reviewSetupSkipped);
   const approvals = useAppStore((s) => s.agentApprovals);
+  const questions = useAppStore((s) => s.agentQuestions);
+  const childControls = useAppStore((s) => s.subagentControls);
   const cell = useRef<HTMLDivElement>(null);
 
   const relation = pullRequestRelation({
@@ -57,14 +60,17 @@ export function PullRequestWorkspaceSlot({
       relation.kind === "reviewed_before",
   );
 
-  // A review that started after a failed click makes its reason stale.
+  // A review that started after a failed click makes its reason stale, and so
+  // does a workspace of your own on the branch.
+  const ownWorkspace = relation.kind === "own_workspace";
   const runStartedAt = review?.link.review_run?.started_at;
   const failedAt = launch?.status === "failed" ? launch.failedAt : null;
   useEffect(() => {
-    if (failedAt !== null && runStartedAt && Date.parse(runStartedAt) > failedAt) {
+    if (failedAt === null) return;
+    if (ownWorkspace || (runStartedAt && Date.parse(runStartedAt) > failedAt)) {
       useAppStore.getState().endReviewLaunch(launchKey);
     }
-  }, [failedAt, runStartedAt, launchKey]);
+  }, [failedAt, ownWorkspace, runStartedAt, launchKey]);
 
   const start = (args: ReviewLaunchArgs) => {
     // The button gives way to the pending state; keep the focus in the cell.
@@ -131,14 +137,26 @@ export function PullRequestWorkspaceSlot({
           (s) => s.needs_attention,
         );
         const sessionId = asking?.id ?? reviewSession;
-        const plan = asking?.attention_kind === "Plan";
-        const text = !asking
-          ? t("pr_ws_waiting")
-          : plan
-            ? t("pr_ws_plan")
-            : approvals[asking.id]
-              ? t("pr_ws_approval")
-              : t("pr_ws_question");
+        // A child agent's requests are held apart from the session's own.
+        const tools = asking
+          ? (childControls[subagentSessionKey(null, asking.id)] ?? []).map(
+              (c) => c.tool_name,
+            )
+          : [];
+        const plan = asking?.attention_kind === "Plan" || tools.includes("ExitPlanMode");
+        const approval =
+          !!asking &&
+          (!!approvals[asking.id] ||
+            tools.some((tool) => tool !== "ExitPlanMode" && tool !== "AskUserQuestion"));
+        const question =
+          !!asking && (!!questions[asking.id] || tools.includes("AskUserQuestion"));
+        const text = plan
+          ? t("pr_ws_plan")
+          : approval
+            ? t("pr_ws_approval")
+            : question
+              ? t("pr_ws_question")
+              : t("pr_ws_waiting");
         return link(relation.workspace, plan ? "plan" : "needs-you", text, sessionId);
       }
       case "reviewing": {
@@ -241,11 +259,14 @@ export function PullRequestWorkspaceSlot({
     if (launch?.status === "failed") {
       return (
         <>
-          {review && link(review.workspace, "stopped", null)}
+          {review &&
+            link(review.workspace, launch.failure.kind === "busy" ? "running" : "stopped", null)}
           {/* The same as was asked; the arrow changes it. */}
           {split(t("pr_ws_try_again"), launch.args)}
           <span className={styles.error} role="alert">
-            {t("pr_ws_start_failed", { error: launch.error })}
+            {launch.failure.kind === "busy"
+              ? t("pr_ws_busy")
+              : t("pr_ws_start_failed", { error: launch.failure.message })}
           </span>
         </>
       );

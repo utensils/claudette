@@ -164,6 +164,7 @@
   "pr_ws_you_reviewed": "你审查过",
   "pr_ws_yours": "你的工作区",
   "pr_ws_link_aria": "打开工作区 {{name}}：{{state}}",
+  "pr_ws_busy": "此审查的工作区正忙于其他任务。请在任务结束后重试。",
   "pr_ws_start_failed": "无法启动审查：{{error}}",
   "pr_ws_try_again": "重试",
   "pr_ws_fork": "在你允许之前不会运行其代码",

@@ -42,6 +42,9 @@ const ISSUE_KEYS = {
 /** Gap to the button and to the window's edges. */
 const GAP = 4;
 const MARGIN = 8;
+/** The model list's search box and borders, above and around its rows. */
+const LIST_CHROME = 48;
+const MIN_LIST = 80;
 
 const FOCUSABLE = "button:not(:disabled), textarea, select, input";
 
@@ -76,7 +79,6 @@ export interface ReviewOptionsPanelProps {
   pr: Pick<PullRequest, "number" | "title">;
   /** The button that opened the panel. */
   anchor: HTMLElement;
-  busy: boolean;
   /** `returnFocus` is false when the user moved elsewhere on their own. */
   onClose: (returnFocus: boolean) => void;
   onStart: (args: ReviewLaunchArgs) => void;
@@ -88,7 +90,6 @@ export function ReviewOptionsPanel({
   repoId,
   pr,
   anchor,
-  busy,
   onClose,
   onStart,
 }: ReviewOptionsPanelProps) {
@@ -114,7 +115,9 @@ export function ReviewOptionsPanel({
   const [modelValue, setModelValue] = useState("");
   const [effort, setEffort] = useState("");
   const [note, setNote] = useState("");
-  const [position, setPosition] = useState<(Position & { overflowY: "auto" | "visible" }) | null>(null);
+  const [position, setPosition] = useState<
+    (Position & { overflowY: "auto" | "visible"; "--review-list-max": string }) | null
+  >(null);
 
   useEffect(() => {
     let live = true;
@@ -151,14 +154,26 @@ export function ReviewOptionsPanel({
       { width: el.offsetWidth, height },
       viewportLayoutSize(),
     );
+    // The model list opens below its button: keep it inside the window.
+    const select = el.querySelector<HTMLElement>('[aria-haspopup="listbox"]')?.parentElement;
+    const listTop = placed.top + (select ? select.offsetTop + select.offsetHeight : 0);
+    const listMax = Math.max(
+      MIN_LIST,
+      viewportLayoutSize().height - listTop - LIST_CHROME - MARGIN,
+    );
     // Clip only when it has to scroll, or the model list is cut off.
-    const next = { ...placed, overflowY: height > placed.maxHeight ? "auto" : "visible" } as const;
+    const next = {
+      ...placed,
+      overflowY: height > placed.maxHeight ? "auto" : "visible",
+      "--review-list-max": `${listMax}px`,
+    } as const;
     setPosition((prev) =>
       prev &&
       prev.left === next.left &&
       prev.top === next.top &&
       prev.maxHeight === next.maxHeight &&
-      prev.overflowY === next.overflowY
+      prev.overflowY === next.overflowY &&
+      prev["--review-list-max"] === next["--review-list-max"]
         ? prev
         : next,
     );
@@ -331,7 +346,7 @@ export function ReviewOptionsPanel({
           >
             {t("pr_ws_edit_prompt")}
           </button>
-          <Button variant="primary" onClick={start} disabled={busy}>
+          <Button variant="primary" onClick={start}>
             {t("pr_ws_start")}
           </Button>
         </div>

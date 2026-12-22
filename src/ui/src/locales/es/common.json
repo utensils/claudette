@@ -166,6 +166,7 @@
   "pr_ws_you_reviewed": "Ya la revisaste",
   "pr_ws_yours": "Tu espacio de trabajo",
   "pr_ws_link_aria": "Abrir el espacio de trabajo {{name}}: {{state}}",
+  "pr_ws_busy": "El espacio de trabajo de esta revisión está ocupado con otra tarea. Vuelve a intentarlo cuando termine.",
   "pr_ws_start_failed": "No se pudo iniciar la revisión: {{error}}",
   "pr_ws_try_again": "Reintentar",
   "pr_ws_fork": "Su código no se ejecutará hasta que lo permitas",

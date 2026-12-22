@@ -102,13 +102,64 @@ describe("startReview", () => {
     expect(useAppStore.getState().workspaceScmLinks["ws-1"].title).toBe("from the event");
   });
 
+  it("says why when a busy workspace is left alone, and keeps what was asked", async () => {
+    backend.createReviewWorkspace.mockResolvedValue(
+      result(1, { outcome: "already_running" }),
+    );
+    const args = { repoId: "repo-1", number: 1, note: "n", model: "m", backendId: "b" };
+    await startReview(args);
+    expect(launches()["repo-1#1"]).toMatchObject({
+      status: "failed",
+      failure: { kind: "busy" },
+      args,
+    });
+  });
+
+  it.each(["running", "waiting"] as const)(
+    "says nothing when what is busy is a %s review",
+    async (state) => {
+      const review_run = {
+        chat_session_id: "s-1",
+        state,
+        head_sha: "a".repeat(40),
+        started_at: "2026-12-22T12:00:00Z",
+        ended_at: null,
+      };
+      useAppStore.getState().setWorkspaceScmLink(link(1, { review_run }));
+      backend.createReviewWorkspace.mockResolvedValue(
+        result(1, { outcome: "already_running" }),
+      );
+      await startReview({ repoId: "repo-1", number: 1 });
+      expect(launches()).toEqual({});
+    },
+  );
+
+  it("does not put an older answer over a row an event delivered", async () => {
+    const newer = {
+      ...result(1).workspace,
+      name: "renamed",
+      code_trust: "untrusted" as const,
+      remote_connection_id: null,
+    };
+    useAppStore.getState().addWorkspace(newer);
+    backend.createReviewWorkspace.mockResolvedValue(result(1));
+    await startReview({ repoId: "repo-1", number: 1 });
+    expect(useAppStore.getState().workspaces[0]).toMatchObject({
+      name: "renamed",
+      code_trust: "untrusted",
+    });
+  });
+
   it("runs three at once, and one failing leaves the others alone", async () => {
     const calls = deferredCalls();
     const all = [1, 2, 3].map((number) => startReview({ repoId: "repo-1", number }));
     expect(backend.createReviewWorkspace).toHaveBeenCalledTimes(3);
     calls[1].reject("no network");
     await all[1];
-    expect(launches()["repo-1#2"]).toMatchObject({ status: "failed", error: "no network" });
+    expect(launches()["repo-1#2"]).toMatchObject({
+      status: "failed",
+      failure: { kind: "error", message: "no network" },
+    });
     expect(launches()["repo-1#1"]).toEqual({ status: "pending" });
     calls[0].resolve(result(1));
     calls[2].resolve(result(3));
@@ -120,7 +171,12 @@ describe("startReview", () => {
     backend.createReviewWorkspace.mockRejectedValueOnce(new Error("unusable model"));
     const args = { repoId: "repo-1", number: 1, note: "n", model: "m", backendId: "b" };
     await startReview(args);
-    expect(launches()["repo-1#1"]).toEqual({ status: "failed", error: "unusable model", args, failedAt: expect.any(Number) });
+    expect(launches()["repo-1#1"]).toEqual({
+      status: "failed",
+      failure: { kind: "error", message: "unusable model" },
+      args,
+      failedAt: expect.any(Number),
+    });
     backend.createReviewWorkspace.mockResolvedValue(result(1));
     await startReview(args);
     expect(backend.createReviewWorkspace).toHaveBeenLastCalledWith(args);

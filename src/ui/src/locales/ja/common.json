@@ -164,6 +164,7 @@
   "pr_ws_you_reviewed": "レビュー済みです",
   "pr_ws_yours": "あなたのワークスペース",
   "pr_ws_link_aria": "ワークスペース {{name}} を開く：{{state}}",
+  "pr_ws_busy": "このレビューのワークスペースは別の作業中です。終わってからもう一度お試しください。",
   "pr_ws_start_failed": "レビューを開始できませんでした：{{error}}",
   "pr_ws_try_again": "再試行",
   "pr_ws_fork": "許可するまでコードは実行されません",

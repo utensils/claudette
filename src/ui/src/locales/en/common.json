@@ -495,6 +495,7 @@
   "pr_ws_you_reviewed": "You reviewed this",
   "pr_ws_yours": "Your workspace",
   "pr_ws_link_aria": "Open workspace {{name}}: {{state}}",
+  "pr_ws_busy": "This review's workspace is busy with another task. Try again when it finishes.",
   "pr_ws_start_failed": "Couldn't start the review: {{error}}",
   "pr_ws_try_again": "Try again",
   "pr_ws_fork": "Its code won't run until you allow it",
