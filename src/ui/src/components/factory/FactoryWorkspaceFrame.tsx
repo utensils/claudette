@@ -5,6 +5,7 @@ import { FactoryBreadcrumb } from "./FactoryBreadcrumb";
 import { FactoryHeader } from "./FactoryHeader";
 import { placementForWorkspace } from "./factoryModel";
 import { LazyFactoryView, lazyView } from "./lazyView";
+import { RightSidebarToggleHost } from "../shared/PanelToggles";
 import styles from "./FactoryView.module.css";
 
 // Only a factory lead's workspace shows these; loaded the first time one is
@@ -103,7 +104,11 @@ export function FactoryWorkspaceFrame({ children }: { children: ReactNode }) {
           data-factory-chat-slot={chatHidden ? "hidden" : "visible"}
           aria-hidden={chatHidden ? true : undefined}
         >
-          {children}
+          {/* Always mounted with a boolean prop so switching between ordinary,
+              lead, and worker workspaces never remounts `children` (the chat). */}
+          <RightSidebarToggleHost owned={lead !== null}>
+            {children}
+          </RightSidebarToggleHost>
         </div>
         {lead && (
           <>
