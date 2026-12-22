@@ -102,6 +102,7 @@ export function ReviewOptionsPanel({
   const effortId = useId();
   const noteId = useId();
   const panel = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
 
   const [settings, setSettings] = useState<ReviewSettingsInfo | null>(null);
   const [settingsError, setSettingsError] = useState<string | null>(null);
@@ -113,7 +114,7 @@ export function ReviewOptionsPanel({
   const [modelValue, setModelValue] = useState("");
   const [effort, setEffort] = useState("");
   const [note, setNote] = useState("");
-  const [position, setPosition] = useState<Position | null>(null);
+  const [position, setPosition] = useState<(Position & { overflowY: "auto" | "visible" }) | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -142,16 +143,22 @@ export function ReviewOptionsPanel({
     const rect = anchor.getBoundingClientRect();
     const topRight = viewportToFixed(rect.right, rect.top);
     const bottom = viewportToFixed(rect.right, rect.bottom).y;
-    const next = panelPosition(
+    // The body, not the panel's scroll height: an open model list hangs out of
+    // the panel and must not move it. Plus the border.
+    const height = (body.current?.offsetHeight ?? 0) + 2;
+    const placed = panelPosition(
       { top: topRight.y, bottom, right: topRight.x },
-      { width: el.offsetWidth, height: el.scrollHeight },
+      { width: el.offsetWidth, height },
       viewportLayoutSize(),
     );
+    // Clip only when it has to scroll, or the model list is cut off.
+    const next = { ...placed, overflowY: height > placed.maxHeight ? "auto" : "visible" } as const;
     setPosition((prev) =>
       prev &&
       prev.left === next.left &&
       prev.top === next.top &&
-      prev.maxHeight === next.maxHeight
+      prev.maxHeight === next.maxHeight &&
+      prev.overflowY === next.overflowY
         ? prev
         : next,
     );
@@ -246,86 +253,88 @@ export function ReviewOptionsPanel({
       // Portal events bubble to the row, which has its own right-click menu.
       onContextMenu={(e) => e.stopPropagation()}
     >
-      <div>
-        <div id={titleId} className={styles.panelTitle}>
-          {t("pr_ws_panel_title", { number: pr.number })}
+      <div ref={body} className={styles.panelBody}>
+        <div>
+          <div id={titleId} className={styles.panelTitle}>
+            {t("pr_ws_panel_title", { number: pr.number })}
+          </div>
+          <div className={styles.sub} dir="auto">
+            {pr.title}
+          </div>
         </div>
-        <div className={styles.sub} dir="auto">
-          {pr.title}
-        </div>
-      </div>
-      <div className={styles.field}>
-        <span id={modelId} className={styles.fieldLabel}>
-          {t("pr_ws_model")}
-        </span>
-        <SearchableSelect
-          options={options}
-          value={modelValue}
-          onChange={setModelValue}
-          autoOption={{ value: "", label: defaultLabel }}
-          ariaLabelledBy={modelId}
-        />
-        {!choice && settings?.model_issue && (
-          <span className={styles.error} role="status">
-            {tSettings(ISSUE_KEYS[settings.model_issue.code], {
-              backend: settings.model_issue.backend,
-            })}
-          </span>
-        )}
-      </div>
-      {levels.length > 0 && (
         <div className={styles.field}>
-          <label className={styles.fieldLabel} htmlFor={effortId}>
-            {t("pr_ws_effort")}
+          <span id={modelId} className={styles.fieldLabel}>
+            {t("pr_ws_model")}
+          </span>
+          <SearchableSelect
+            options={options}
+            value={modelValue}
+            onChange={setModelValue}
+            autoOption={{ value: "", label: defaultLabel }}
+            ariaLabelledBy={modelId}
+          />
+          {!choice && settings?.model_issue && (
+            <span className={styles.error} role="status">
+              {tSettings(ISSUE_KEYS[settings.model_issue.code], {
+                backend: settings.model_issue.backend,
+              })}
+            </span>
+          )}
+        </div>
+        {levels.length > 0 && (
+          <div className={styles.field}>
+            <label className={styles.fieldLabel} htmlFor={effortId}>
+              {t("pr_ws_effort")}
+            </label>
+            <select
+              id={effortId}
+              className={styles.input}
+              value={effortValue}
+              onChange={(e) => setEffort(e.target.value)}
+            >
+              <option value="">{t("pr_ws_effort_default")}</option>
+              {levels.map((level) => (
+                <option key={level.id} value={level.id}>
+                  {level.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div className={styles.field}>
+          <label className={styles.fieldLabel} htmlFor={noteId}>
+            {t("pr_ws_note")}
           </label>
-          <select
-            id={effortId}
+          <textarea
+            id={noteId}
             className={styles.input}
-            value={effortValue}
-            onChange={(e) => setEffort(e.target.value)}
+            rows={3}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            {...PLAIN_TEXT_INPUT_PROPS}
+          />
+        </div>
+        {settings && <div className={styles.sub}>{t(PROMPT_KEYS[settings.prompt.source])}</div>}
+        {settingsError && (
+          <div className={styles.error} role="alert">
+            {t("pr_ws_settings_error", { error: settingsError })}
+          </div>
+        )}
+        <div className={styles.panelFooter}>
+          <button
+            type="button"
+            className={styles.textButton}
+            onClick={() => {
+              onClose(false);
+              openSettings(`repo:${repoId}`, "review");
+            }}
           >
-            <option value="">{t("pr_ws_effort_default")}</option>
-            {levels.map((level) => (
-              <option key={level.id} value={level.id}>
-                {level.label}
-              </option>
-            ))}
-          </select>
+            {t("pr_ws_edit_prompt")}
+          </button>
+          <Button variant="primary" onClick={start} disabled={busy}>
+            {t("pr_ws_start")}
+          </Button>
         </div>
-      )}
-      <div className={styles.field}>
-        <label className={styles.fieldLabel} htmlFor={noteId}>
-          {t("pr_ws_note")}
-        </label>
-        <textarea
-          id={noteId}
-          className={styles.input}
-          rows={3}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          {...PLAIN_TEXT_INPUT_PROPS}
-        />
-      </div>
-      {settings && <div className={styles.sub}>{t(PROMPT_KEYS[settings.prompt.source])}</div>}
-      {settingsError && (
-        <div className={styles.error} role="alert">
-          {t("pr_ws_settings_error", { error: settingsError })}
-        </div>
-      )}
-      <div className={styles.panelFooter}>
-        <button
-          type="button"
-          className={styles.textButton}
-          onClick={() => {
-            onClose(false);
-            openSettings(`repo:${repoId}`, "review");
-          }}
-        >
-          {t("pr_ws_edit_prompt")}
-        </button>
-        <Button variant="primary" onClick={start} disabled={busy}>
-          {t("pr_ws_start")}
-        </Button>
       </div>
     </div>,
     document.body,

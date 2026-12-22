@@ -200,6 +200,22 @@ describe("ReviewSplitButton", () => {
     expect(seen).toEqual([""]);
   });
 
+  it("clips the panel only when it has to scroll, so the model list can hang out", async () => {
+    // happy-dom lays nothing out: give the panel's body a height.
+    let height = 400;
+    const spy = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(() => height);
+    await render();
+    await click(arrow());
+    expect(panel()?.style.overflowY).toBe("visible");
+
+    height = 5000;
+    await actUi(() => void window.dispatchEvent(new Event("resize")));
+    expect(panel()?.style.overflowY).toBe("auto");
+    spy.mockRestore();
+  });
+
   it("closes on Escape and returns focus to the arrow", async () => {
     await render();
     await click(arrow());

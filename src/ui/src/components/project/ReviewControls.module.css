@@ -29,12 +29,7 @@
   position: fixed;
   z-index: 1000;
   box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
   width: min(340px, calc(100vw - 16px));
-  padding: 16px;
-  overflow-y: auto;
   background: var(--surface-overlay);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
@@ -43,6 +38,13 @@
   line-height: var(--type-body-lh);
   color: var(--text-primary);
   text-align: start;
+}
+
+.panelBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
 }
 
 .panelTitle {
