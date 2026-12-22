@@ -1,0 +1,52 @@
+---
+title: Code from Forks
+description: What Claudette keeps off in a workspace made from a fork pull request, and how to allow it.
+---
+
+A pull request from a fork is code from someone you may not know. Checking it out is safe, but many tools run files they find in a folder: a setup script, `.envrc`, `mise.toml`, an agent's hooks. So a workspace that holds code from a fork starts **untrusted**, and nothing from its files runs until you allow it. A pull request whose origin Claudette can't determine is treated the same way.
+
+You can read the code, view diffs, chat with an agent about it, and open a terminal.
+
+## What stays off
+
+| Part | While untrusted |
+|---|---|
+| Scripts | The setup and archive scripts don't run, whether they come from `.claudette.json` or from settings |
+| Environment | No provider runs: direnv, mise, dotenv, nix devshell. The **Trust** button skips the workspace |
+| Claude Code | Your own settings load; the project's `.claude/` and `.mcp.json` don't. Your extra CLI flags are left out |
+| Codex | The project's `.codex/` doesn't load, and plugins are off |
+| Other agents | Antigravity and custom ACP agents don't start, because they have no way to ignore a project's config |
+| MCP servers | Servers that run a command don't start. For Claude Code, servers reached by URL keep working |
+| Git | Hooks, `core.fsmonitor`, and filter, diff and merge drivers are off. Git LFS, difftastic and delta keep working |
+
+The git rules also apply to git commands that agents and terminals run in the workspace.
+
+Forking the workspace, or creating one from its branch, gives another untrusted workspace.
+
+## Allow the code
+
+A banner at the bottom of the workspace says the code comes from a fork. Read the changes, then choose **Allow for this workspace**. Claudette resolves the environment, and a running agent restarts on the same conversation with its next message.
+
+- The setup script does not run by itself afterwards. Run its commands in a terminal if you need them.
+- Terminals that were already open keep the restricted git settings. Open a new one.
+- Allowing covers this workspace only, including any commits you pull into it later.
+
+From the command line:
+
+```sh
+claudette workspace allow-code <workspace-id>
+```
+
+This command refuses to run inside an agent session or a terminal of the untrusted workspace, so text in a pull request can't talk an agent into it. That is a guardrail, not a security boundary.
+
+## What it does not cover
+
+The gate stops code from running **by itself**. It does not sandbox commands:
+
+- A command you type, or one you let an agent run, can start anything in the folder (`npm install`, `make`, a test suite). Check permission prompts with that in mind.
+- Your own shell startup files and hooks load as usual. If your shell runs direnv or mise, their own trust prompts apply.
+- Hooks and MCP servers in your user-level agent settings are yours. If one calls a script by a relative path, it finds the fork's copy.
+
+## Environment variable
+
+Processes started in an untrusted workspace have `CLAUDETTE_CODE_UNTRUSTED=1`, so your own hooks and scripts can check for it.
