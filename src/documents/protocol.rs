@@ -17,6 +17,7 @@
 //! (Windows: `claudette-doc://localhost/received/<id>/v<number>`). Their
 //! ids are looked up only with [`DocumentHtmlSource::received_html`], never
 //! among the user's own documents, and the reverse holds too.
+//!
 //! The one other thing served is the block kit (rich blocks D3, D12): exactly
 //! `claudette-doc://kit/blocks.js` (Windows: `http://claudette-doc.localhost/kit/blocks.js`,
 //! reaching the handler as `claudette-doc://localhost/kit/blocks.js`). Every

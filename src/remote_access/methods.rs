@@ -249,6 +249,10 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "set_workspace_claude_account",
     // Accepting a document (#1215): only the user, in the app.
     "documents_accept",
+    // The Decisions view (#1221) and the code excerpts of a document's
+    // blocks (#1220): read by the app's own webview only.
+    "documents_decisions",
+    "read_workspace_code_excerpt",
 ];
 
 /// Local-socket IPC methods only the `claudette` CLI on this machine may
