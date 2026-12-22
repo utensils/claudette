@@ -498,6 +498,7 @@
   "plugins_kind_scm": "Source Control",
   "plugins_kind_env_provider": "Environment-Provider",
   "plugins_kind_language_grammar": "Sprach-Grammatiken",
+  "plugins_kind_decision": "Entscheidungen",
   "plugins_grammar_extensions": "Datei-Erweiterungen",
   "plugins_details": "Details",
   "plugins_hide_details": "Details verbergen",

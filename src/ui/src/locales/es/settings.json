@@ -316,6 +316,7 @@
   "plugins_kind_scm": "Control de código fuente",
   "plugins_kind_env_provider": "Proveedores de entorno",
   "plugins_kind_language_grammar": "Gramáticas de lenguaje",
+  "plugins_kind_decision": "Decisiones",
   "plugins_grammar_extensions": "Extensiones de archivo",
   "plugins_details": "Detalles",
   "plugins_hide_details": "Ocultar detalles",

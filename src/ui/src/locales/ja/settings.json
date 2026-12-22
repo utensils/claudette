@@ -316,6 +316,7 @@
   "plugins_kind_scm": "ソース管理",
   "plugins_kind_env_provider": "環境プロバイダー",
   "plugins_kind_language_grammar": "言語文法",
+  "plugins_kind_decision": "判定",
   "plugins_grammar_extensions": "ファイル拡張子",
   "plugins_details": "詳細",
   "plugins_hide_details": "詳細を隠す",

@@ -292,7 +292,7 @@ pub async fn community_list_installed(
 
     // Plugins. The wire `kind` lives in `.install_meta.json` so the
     // listing always returns a valid wire form (theme | plugin:scm |
-    // plugin:env-provider | plugin:language-grammar) even when the
+    // plugin:env-provider | plugin:language-grammar | plugin:decision) even when the
     // on-disk plugin.json is missing or unparseable. Display fields
     // (name/author/license) still come from the manifest when readable
     // and fall back to the directory name otherwise.
@@ -632,6 +632,7 @@ fn plugin_kind_to_wire(k: claudette::plugin_runtime::manifest::PluginKind) -> Pl
         PluginKind::Scm => PluginKindWire::Scm,
         PluginKind::EnvProvider => PluginKindWire::EnvProvider,
         PluginKind::LanguageGrammar => PluginKindWire::LanguageGrammar,
+        PluginKind::Decision => PluginKindWire::Decision,
     }
 }
 

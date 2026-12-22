@@ -1,3 +1,4 @@
+pub mod decision;
 pub mod host_api;
 pub mod manifest;
 pub mod seed;
@@ -284,8 +285,8 @@ impl PluginRegistry {
 
             // Parse the manifest before checking for `init.lua` so that
             // declarative-only kinds (currently `language-grammar`) can
-            // opt out of the script requirement. Operation-driven kinds
-            // (`scm`, `env-provider`) still need `init.lua` to dispatch.
+            // opt out of the script requirement. Kinds that run Lua (`scm`,
+            // `env-provider`, `decision`) still need `init.lua`.
             match manifest::parse_manifest(&manifest_path) {
                 Ok(manifest) => {
                     let init_path = path.join("init.lua");
@@ -700,6 +701,12 @@ impl PluginRegistry {
             return Err(PluginError::PluginDisabled(plugin_name.to_string()));
         }
 
+        // Everything below builds the full host. A decision plugin must only
+        // ever run in the reduced VM behind `decide_agents`.
+        if plugin.manifest.kind == PluginKind::Decision {
+            return Err(PluginError::OperationNotSupported(operation.to_string()));
+        }
+
         // Capability gate (#580): for community-installed plugins,
         // the live manifest's required_clis must be a subset of the
         // user's approved grants. A plugin update that grew its
@@ -969,12 +976,12 @@ fn resolve_trust(name: &str, dir: &Path) -> PluginTrust {
 }
 
 /// Whether discovery should require an `init.lua` for a plugin of this
-/// kind. Operation-driven kinds (`scm`, `env-provider`) load Lua to
-/// dispatch operations; declarative-only kinds (`language-grammar`)
-/// expose static metadata + asset files instead.
+/// kind. Kinds that run Lua (`scm`, `env-provider`, `decision`) need it;
+/// declarative-only kinds (`language-grammar`) expose static metadata +
+/// asset files instead.
 fn requires_init_lua(kind: PluginKind) -> bool {
     match kind {
-        PluginKind::Scm | PluginKind::EnvProvider => true,
+        PluginKind::Scm | PluginKind::EnvProvider | PluginKind::Decision => true,
         PluginKind::LanguageGrammar => false,
     }
 }
