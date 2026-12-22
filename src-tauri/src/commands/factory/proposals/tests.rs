@@ -52,6 +52,7 @@ fn fx() -> Fx {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: claudette::model::CodeTrust::Trusted,
     })
     .unwrap();
     let chat = db.default_session_id_for_workspace("w1").unwrap().unwrap();
@@ -214,6 +215,7 @@ fn the_real_factory_listing_gains_the_tool_only_for_an_ordinary_chat() {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: claudette::model::CodeTrust::Trusted,
     })
     .unwrap();
     let lead = db

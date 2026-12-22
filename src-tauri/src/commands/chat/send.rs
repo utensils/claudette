@@ -1867,6 +1867,10 @@ pub async fn send_chat_message(
         worktree_path: worktree_path.clone(),
         repo_path: repo_path.to_string(),
         repo_id: repo.as_ref().map(|r| r.id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            &state.db_path,
+            &ws.id,
+        )),
     };
     let disabled_env_providers = {
         let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;

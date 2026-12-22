@@ -564,10 +564,6 @@ pub async fn resolve_workspace_env(
     worktree_path: &str,
     disabled: std::collections::HashSet<String>,
 ) -> claudette::env_provider::ResolvedEnv {
-    let Some(plugins_lock) = state.plugins.as_ref() else {
-        return claudette::env_provider::ResolvedEnv::default();
-    };
-
     let ws_info = claudette::plugin_runtime::host_api::WorkspaceInfo {
         id: ws.id.clone(),
         name: ws.name.clone(),
@@ -575,6 +571,13 @@ pub async fn resolve_workspace_env(
         worktree_path: worktree_path.to_string(),
         repo_path: repo.map(|r| r.path.clone()).unwrap_or_default(),
         repo_id: Some(ws.repository_id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            &state.db_path,
+            &ws.id,
+        )),
+    };
+    let Some(plugins_lock) = state.plugins.as_ref() else {
+        return claudette::env_provider::resolve_without_plugins(&ws_info).await;
     };
     let registry = plugins_lock.read().await;
     claudette::env_provider::resolve_with_registry(
@@ -1762,6 +1765,7 @@ async fn handle_create_workspace(
         input_values: input_values.as_ref(),
         base_branch_override: None,
         branch_name_override: None,
+        code_trust: claudette::model::CodeTrust::Trusted,
     };
     let out = if preserve_supplied_name {
         ops_workspace::create_preserving_supplied_name(
@@ -2452,6 +2456,7 @@ mod tests {
                 sort_order: 0,
                 input_values: None,
                 sleeping: false,
+                code_trust: claudette::model::CodeTrust::Trusted,
             })
             .unwrap();
         }

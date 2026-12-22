@@ -394,4 +394,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261218194012_factory_task_roles.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261222174137_workspace_code_trust",
+        sql: include_str!("20261222174137_workspace_code_trust.sql"),
+        legacy_version: None,
+    },
 ];

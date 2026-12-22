@@ -1198,6 +1198,7 @@ fn workspace_info_for_repo(repo: claudette::model::Repository) -> EnvResolveTarg
         worktree_path: repo.path.clone(),
         repo_path: repo.path.clone(),
         repo_id: Some(repo.id.clone()),
+        code_trust: None,
     };
     (repo.path, ws_info, repo.id)
 }
@@ -1227,6 +1228,7 @@ fn resolve_target_from_db(db: &Database, target: &EnvTarget) -> Result<EnvResolv
                 worktree_path: worktree.clone(),
                 repo_path: repo.path,
                 repo_id: Some(repo_id.clone()),
+                code_trust: Some(claudette::code_trust::for_workspace(db, &ws.id)),
             };
             Ok((worktree, ws_info, repo_id))
         }
@@ -1272,6 +1274,7 @@ fn resolve_worktree_target_from_db(
             worktree_path: worktree_path.clone(),
             repo_path: repo.path,
             repo_id: Some(repo_id.clone()),
+            code_trust: Some(claudette::code_trust::for_workspace(db, &ws.id)),
         };
         return Ok(Some((worktree_path, ws_info, repo_id)));
     }
@@ -1752,6 +1755,7 @@ pub fn spawn_repo_env_warmup(app: AppHandle, repo_id: String) {
             worktree_path: repo.path.clone(),
             repo_path: repo.path.clone(),
             repo_id: Some(repo.id.clone()),
+            code_trust: None,
         };
         let disabled = load_disabled_providers(&db, &repo.id);
         // Best-effort warmup — snapshot so the resolve doesn't stall

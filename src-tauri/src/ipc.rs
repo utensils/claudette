@@ -1917,6 +1917,7 @@ fn build_workspace_info(
             .unwrap_or_else(|| repo.path.clone()),
         repo_path: repo.path,
         repo_id: Some(workspace.repository_id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace(&db, &workspace.id)),
     })
 }
 
@@ -1963,6 +1964,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         }
     }
 
@@ -2355,6 +2357,7 @@ mod tests {
                 sort_order: 0,
                 input_values: None,
                 sleeping: false,
+                code_trust: claudette::model::CodeTrust::Trusted,
             })
             .unwrap();
         }

@@ -160,7 +160,15 @@ impl CodexAppServerSession {
         crate::missing_cli::precheck_cwd(working_dir)?;
 
         let codex_path = super::binary::resolve_codex_path().await;
-        let args = codex_launch_args(&options);
+        let trust = crate::code_trust::for_spawn(working_dir, options.resolved_env.as_ref());
+        let mut args = codex_launch_args(&options);
+        let mut mcp_config = options.mcp_config;
+        if trust.is_untrusted() {
+            args.splice(0..0, crate::code_trust::agent::codex_args(working_dir));
+            mcp_config = mcp_config
+                .as_deref()
+                .and_then(crate::code_trust::agent::safe_mcp_config);
+        }
         let built_command = build_agent_command(
             codex_path.as_os_str(),
             &args,
@@ -211,7 +219,7 @@ impl CodexAppServerSession {
         let child_auth = agent_identity
             .as_ref()
             .map(|identity| identity.child_auth().to_string());
-        let session = Self {
+        let mut session = Self {
             pid,
             stdin: Some(Arc::new(tokio::sync::Mutex::new(stdin))),
             child_approvals: ChildApprovals::default(),
@@ -232,7 +240,7 @@ impl CodexAppServerSession {
                 &options.additional_dirs,
             ),
             additional_dirs: options.additional_dirs,
-            mcp_config: options.mcp_config,
+            mcp_config,
             agent_identity,
             thread_id: Arc::new(tokio::sync::Mutex::new(None)),
             active_turn_id: Arc::new(tokio::sync::Mutex::new(None)),
@@ -244,7 +252,11 @@ impl CodexAppServerSession {
         let stderr_task = session.spawn_stderr_reader(stderr, child_auth);
         session.spawn_exit_watcher(child, stderr_task);
         let _ = session.event_tx.send(codex_command_line_event());
-        if let Err(err) = session.initialize(client_version).await {
+        let mut started = session.initialize(client_version).await;
+        if started.is_ok() && trust.is_untrusted() {
+            started = session.block_user_mcp_servers().await;
+        }
+        if let Err(err) = started {
             fail_pending_requests(&session.pending, "Codex app-server initialize failed").await;
             if let Err(stop_err) = super::process::stop_agent_graceful(pid).await {
                 tracing::warn!(
@@ -649,6 +661,27 @@ impl CodexAppServerSession {
             .await?;
         self.send_notification(build_initialized_notification())
             .await
+    }
+
+    /// Untrusted code: turn off the command-based MCP servers in the user's
+    /// Codex config, which Codex would start in the worktree with the first
+    /// thread. An error stops the launch.
+    async fn block_user_mcp_servers(&mut self) -> Result<(), String> {
+        let request = JsonRpcRequest {
+            id: JsonRpcId::Integer(self.next_id()),
+            method: "config/read".to_string(),
+            params: Some(json!({ "cwd": self.working_dir, "includeLayers": false })),
+        };
+        let response = self
+            .send_request_with_timeout(request, Some(CODEX_INIT_REQUEST_TIMEOUT))
+            .await?;
+        let config = response.result.get("config").ok_or_else(|| {
+            "Codex did not report its config, so its MCP servers can't be kept off untrusted code"
+                .to_string()
+        })?;
+        self.mcp_config =
+            crate::code_trust::agent::disable_codex_servers(self.mcp_config.as_deref(), config);
+        Ok(())
     }
 
     async fn ensure_thread(&self) -> Result<String, String> {

@@ -83,6 +83,8 @@ pub async fn run_turn(
     agent_identity: Option<&crate::child_run::AgentIdentity>,
 ) -> Result<TurnHandle, String> {
     let has_attachments = !attachments.is_empty();
+    let trust = crate::code_trust::for_spawn(working_dir, resolved_env);
+    let settings = &*crate::code_trust::agent::claude_settings(settings, trust);
     let args = build_claude_args(
         session_id,
         prompt,
@@ -92,6 +94,7 @@ pub async fn run_turn(
         settings,
         has_attachments,
     );
+    let args = crate::code_trust::agent::claude_args(args, trust);
 
     // Pre-check the working directory exists so a deleted worktree does not
     // surface as a misleading MISSING_CLI sentinel — see

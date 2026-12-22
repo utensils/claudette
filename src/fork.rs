@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use crate::db::Database;
 use crate::git;
 use crate::model::{
-    AgentStatus, ChatMessage, CheckpointFile, ConversationCheckpoint, TurnToolActivity, Workspace,
-    WorkspaceStatus,
+    AgentStatus, ChatMessage, CheckpointFile, CodeTrust, ConversationCheckpoint, TurnToolActivity,
+    Workspace, WorkspaceStatus,
 };
 use crate::snapshot;
 use crate::workspace_alloc::{
@@ -192,9 +192,19 @@ pub async fn fork_workspace_at_checkpoint(
     .await?;
     let worktree_path_str = worktree_path.to_string_lossy().to_string();
 
-    let actual_path =
-        git::create_worktree_from_ref(&repo.path, &new_branch_name, &worktree_path_str, &base_ref)
-            .await?;
+    // The fork holds the same code, so it needs the same permission.
+    let code_trust = match source_ws.worktree_path.as_deref() {
+        Some(path) => crate::code_trust::effective(source_ws.code_trust, Path::new(path)),
+        None => source_ws.code_trust,
+    };
+    let actual_path = git::create_worktree_from_ref(
+        &repo.path,
+        &new_branch_name,
+        &worktree_path_str,
+        &base_ref,
+        code_trust,
+    )
+    .await?;
 
     // From here on we own a worktree + branch on disk. If any subsequent step
     // fails, roll them back best-effort so we don't leave orphan state.
@@ -206,6 +216,7 @@ pub async fn fork_workspace_at_checkpoint(
         new_name,
         new_branch_name.clone(),
         actual_path.clone(),
+        code_trust,
     )
     .await;
 
@@ -227,6 +238,7 @@ async fn fork_after_worktree(
     new_name: String,
     new_branch_name: String,
     actual_path: String,
+    code_trust: CodeTrust,
 ) -> Result<ForkOutcome, ForkError> {
     // Restore the checkpoint's file snapshot (if present) onto the new
     // worktree so its files match the selected turn, not the base commit.
@@ -252,6 +264,7 @@ async fn fork_after_worktree(
         sort_order: 0,
         input_values: source_ws.input_values.clone(),
         sleeping: false,
+        code_trust,
     };
     db.insert_workspace(&new_ws)?;
     if let Some(o) = db.lookup_workspace_sort_order(&new_ws.id)? {
@@ -658,6 +671,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: crate::model::CodeTrust::Trusted,
         }
     }
 
@@ -1218,6 +1232,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: crate::model::CodeTrust::Trusted,
         };
         db.insert_workspace(&source_ws).unwrap();
 

@@ -603,6 +603,7 @@ async fn resolve_codex_login_workspace_env(
             worktree_path: worktree.to_string_lossy().into_owned(),
             repo_path: repo.path,
             repo_id: Some(repo_id.clone()),
+            code_trust: Some(claudette::code_trust::for_workspace(&db, &workspace.id)),
         };
         (worktree, ws_info, disabled)
     };
@@ -793,6 +794,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         };
 
         assert_eq!(codex_login_worktree_path(&workspace), None);

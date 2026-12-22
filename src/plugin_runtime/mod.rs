@@ -167,6 +167,8 @@ pub enum PluginError {
     OperationNotSupported(String),
     PluginNotFound(String),
     PluginDisabled(String),
+    /// The workspace holds untrusted code the user has not allowed.
+    CodeUntrusted(String),
     /// The plugin's live manifest declares CLI capabilities that the
     /// user-approved `granted_capabilities` does not cover. Fail
     /// closed: the runtime must NOT load the script or invoke
@@ -195,6 +197,10 @@ impl fmt::Display for PluginError {
             Self::OperationNotSupported(op) => write!(f, "Operation '{op}' is not supported"),
             Self::PluginNotFound(name) => write!(f, "Plugin '{name}' not found"),
             Self::PluginDisabled(name) => write!(f, "Plugin '{name}' is disabled"),
+            Self::CodeUntrusted(name) => write!(
+                f,
+                "Plugin '{name}' did not run: this workspace's code comes from a fork and has not been allowed"
+            ),
             Self::NeedsReconsent { plugin, missing } => write!(
                 f,
                 "Plugin '{plugin}' needs re-consent: new capabilities {missing:?}. \
@@ -698,6 +704,15 @@ impl PluginRegistry {
 
         if self.is_disabled(plugin_name) {
             return Err(PluginError::PluginDisabled(plugin_name.to_string()));
+        }
+
+        // An env provider evaluates files from the worktree. The dispatcher
+        // skips it for untrusted code; this holds for every other caller
+        // (`claudette plugin invoke`).
+        if plugin.manifest.kind == PluginKind::EnvProvider
+            && workspace_info.effective_code_trust().is_untrusted()
+        {
+            return Err(PluginError::CodeUntrusted(plugin_name.to_string()));
         }
 
         // Capability gate (#580): for community-installed plugins,

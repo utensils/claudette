@@ -132,6 +132,10 @@ pub async fn spawn_pty(
         worktree_path: working_dir.clone(),
         repo_path: root_path.clone(),
         repo_id: repo_id_opt,
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            &state.db_path,
+            &workspace_id,
+        )),
     };
     let mut resolved_env = {
         // Snapshot the plugin registry — `plugins_snapshot` releases

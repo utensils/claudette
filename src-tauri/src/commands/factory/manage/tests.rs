@@ -1855,6 +1855,7 @@ mod start {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         })
         .unwrap();
         let foreign = db

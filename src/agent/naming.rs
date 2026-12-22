@@ -565,6 +565,9 @@ fn build_claude_naming_args(
         // `.mcp.json` tool catalogs or `.claude/settings.json` overrides.
         "--setting-sources".to_string(),
         "user".to_string(),
+        // Naming uses no tools, and the user's own servers would start with
+        // the worktree as their cwd.
+        "--strict-mcp-config".to_string(),
         // Replace the default system prompt instead of appending so the CLI
         // skips CLAUDE.md auto-discovery — user project context can exceed
         // a small model's input window, and naming doesn't need it.

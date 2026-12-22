@@ -404,6 +404,11 @@ pub async fn resolve_for_workspace_with_progress(
 
     let mut merged = EnvMap::new();
     let mut sources = Vec::with_capacity(names.len());
+    let untrusted =
+        crate::code_trust::effective(ws_info.effective_code_trust(), worktree).is_untrusted();
+    if untrusted {
+        cache.invalidate(worktree, None);
+    }
 
     for name in names {
         // Handle shell-env before the plugin disabled/unavailable checks
@@ -445,6 +450,21 @@ pub async fn resolve_for_workspace_with_progress(
                     error: Some("probe not yet run".to_string()),
                 });
             }
+            continue;
+        }
+
+        // Untrusted code: a provider evaluates files from the worktree
+        // (`.envrc`, `mise.toml`, `flake.nix`, `.env`), and some approve
+        // themselves (direnv by SHA, mise by repo trust). None is called.
+        if untrusted {
+            sources.push(ResolvedSource {
+                plugin_name: name,
+                detected: false,
+                vars_contributed: 0,
+                cached: false,
+                evaluated_at: SystemTime::now(),
+                error: Some(crate::code_trust::SOURCE_BLOCKED.to_string()),
+            });
             continue;
         }
 
@@ -500,10 +520,33 @@ pub async fn resolve_for_workspace_with_progress(
         sources.push(source);
     }
 
+    if untrusted {
+        merged.extend(untrusted_overlay(worktree, &merged).await);
+    }
+
     ResolvedEnv {
         vars: merged,
         sources,
     }
+}
+
+/// The env every process in an untrusted workspace gets on top of `base`.
+async fn untrusted_overlay(worktree: &Path, base: &EnvMap) -> EnvMap {
+    crate::code_trust::git_guard::env_overlay(worktree, |key| match base.get(key) {
+        Some(value) => value.clone(),
+        None => std::env::var(key).ok(),
+    })
+    .await
+}
+
+/// The resolve result when there is no plugin registry to run: empty, or
+/// just the guard env when the workspace's code is untrusted.
+pub async fn resolve_without_plugins(ws_info: &WorkspaceInfo) -> ResolvedEnv {
+    let mut env = ResolvedEnv::default();
+    if ws_info.effective_code_trust().is_untrusted() {
+        env.vars = untrusted_overlay(Path::new(&ws_info.worktree_path), &env.vars).await;
+    }
+    env
 }
 
 async fn resolve_one(
