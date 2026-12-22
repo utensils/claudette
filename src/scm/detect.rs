@@ -67,6 +67,12 @@ pub fn remote_web_url(remote_url: &str) -> Option<String> {
         }
         ("https", authority, path)
     };
+    // GitHub's ssh-over-443 host serves no web pages.
+    let authority = if authority.eq_ignore_ascii_case("ssh.github.com") {
+        "github.com"
+    } else {
+        authority
+    };
     let host = authority.split(':').next()?;
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
@@ -168,6 +174,8 @@ mod tests {
             "ssh://git@github.com:22/user/repo.git",
             "https://github.com/user/repo.git/",
             "https://user:token@github.com/user/repo",
+            "ssh://git@ssh.github.com:443/user/repo.git",
+            "git@ssh.github.com:user/repo.git",
         ] {
             assert_eq!(
                 remote_web_url(remote).as_deref(),

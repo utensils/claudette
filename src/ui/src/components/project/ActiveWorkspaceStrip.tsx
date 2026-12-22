@@ -8,7 +8,7 @@ import { formatChurn, formatElapsedCompact } from "../../utils/format";
 import { PrTag } from "../sidebar/PrTag";
 import { liveCounts, type DashboardEntry, type NeedsYouItem } from "../dashboard/dashboardModel";
 import { stripMarkdown } from "../dashboard/WorkspaceCard";
-import { stripEntries } from "./projectPageModel";
+import { stripEntries, stripNeedsYouCount } from "./projectPageModel";
 import styles from "./ProjectPage.module.css";
 
 const STATE_KEY = {
@@ -41,10 +41,11 @@ interface ActiveWorkspaceStripProps {
 export function ActiveWorkspaceStrip({ entries, needsYou, onOpen }: ActiveWorkspaceStripProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
-  const counts = liveCounts(entries);
+  const needYou = stripNeedsYouCount(entries);
+  const { running } = liveCounts(entries);
   const summary = [
-    counts.needYou > 0 ? t("project_strip_needs_you", { count: counts.needYou }) : null,
-    counts.running > 0 ? t("project_strip_running", { count: counts.running }) : null,
+    needYou > 0 ? t("project_strip_needs_you", { count: needYou }) : null,
+    running > 0 ? t("project_strip_running", { count: running }) : null,
   ]
     .filter(Boolean)
     .join(", ");

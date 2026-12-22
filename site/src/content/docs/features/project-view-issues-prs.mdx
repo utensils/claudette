@@ -6,7 +6,7 @@ description: The page behind a project in the sidebar, with its active workspace
 Click a project in the sidebar to open its page:
 
 - **Header**: the project's name and icon, its path and base branch, and buttons to open the repository on its provider, open the project's settings, and create a **New workspace**.
-- **Active workspaces**: cards for workspaces that need you come first, then running ones, then others, up to four unless more need you or are running. Each card shows the status glyph, the pending question or latest message, lines changed and the pull request. **Show all** expands the strip. A project with no active workspaces shows the "Start a workspace" card instead.
+- **Active workspaces**: cards for workspaces that need you (including a plan waiting for approval) come first, then running ones, then others, up to four unless more need you or are running. Each card shows the status glyph, the pending question or latest message, lines changed and the pull request. **Show all** expands the strip. A project with no active workspaces shows the "Start a workspace" card instead.
 - **Tabs**: **Pull requests** (with the open count) and **Archived workspaces**, where you can restore or clean up. Use the arrow keys to move between tabs.
 
 Pull requests come through the same SCM provider plugin (`scm-github`, `scm-gitlab`) that powers Claudette's per-workspace PR badges. Projects with no matching provider, and projects on a remote server, show a short note in that tab instead.

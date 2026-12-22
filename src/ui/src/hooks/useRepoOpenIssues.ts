@@ -118,6 +118,9 @@ export function useRepoOpenIssues(
       if (cancelled || document.visibilityState !== "visible") return;
       await fetchOnce();
       if (cancelled) return;
+      // A hide/show during the fetch already armed a timer; replace it so
+      // only one polling chain survives.
+      if (timer) clearTimeout(timer);
       timer = setTimeout(tick, POLL_INTERVAL_MS);
     };
     timer = setTimeout(tick, POLL_INTERVAL_MS);
