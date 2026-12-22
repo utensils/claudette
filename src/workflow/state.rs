@@ -24,8 +24,10 @@ pub struct RunState {
     pub rechecks: u32,
     /// Each step's latest result.
     pub evidence: BTreeMap<String, Evidence>,
-    /// The latest answer at a gate about a commit. A stale one stays, to send
-    /// the run back to a gate.
+    /// The latest answer at a gate about a commit. Only this one counts: with
+    /// two gates in a row, an answer at the second is enough even if the first
+    /// was answered for an earlier commit. A stale one stays, to send the run
+    /// back to a gate.
     pub decision: Option<Decision>,
     /// What last went wrong, until a person answers.
     pub problem: Option<Problem>,

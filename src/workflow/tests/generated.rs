@@ -40,7 +40,7 @@ fn definition(random: &mut Random) -> Value {
         "read": { "type": "agents", "use": ["a"], "stage": "in_flight",
             "on": { "answered": to(random) } },
         "scm": { "type": "scm", "action": "push", "stage": "in_flight",
-            "on": { "passed": to(random) } },
+            "on": { "passed": to(random), "conflict": to(random) } },
         "end": { "type": "end", "stage": "done" }
     });
     for name in ["cmd1", "cmd2"] {
@@ -59,6 +59,24 @@ fn definition(random: &mut Random) -> Value {
             _ => {}
         }
     }
+    if random.below(2) == 0 {
+        // One step both before and after a gate, which random targets seldom
+        // give: `via` leads there unasked, and it leads back to the gate.
+        let step = *random.pick(&["cmd1", "cmd2", "scm"]);
+        let via = *random.pick(&["start", "read"]);
+        let outcome = if via == "start" {
+            "completed"
+        } else {
+            "answered"
+        };
+        steps[via]["on"][outcome] = json!(step);
+        if via == "read" {
+            steps["start"]["on"]["completed"] = json!("read");
+        }
+        steps["gate1"]["on"]["approve"] = json!(step);
+        let back = if step == "scm" { "conflict" } else { "failed" };
+        steps[step]["on"][back] = json!(*random.pick(&["gate1", "write", "read"]));
+    }
     let then = if random.below(4) == 0 {
         to(random)
     } else {
@@ -66,7 +84,7 @@ fn definition(random: &mut Random) -> Value {
     };
     json!({
         "version": 1, "id": "generated", "start": "start",
-        "defaults": { "failed": { "retry": 0, "then": then } },
+        "defaults": { "failed": { "retry": random.below(2), "then": then } },
         "steps": steps
     })
 }
@@ -112,7 +130,7 @@ fn settle(
 #[test]
 fn no_generated_workflow_gets_around_a_gate() {
     let mut random = Random(0x5EED);
-    let (mut valid, mut judged) = (0, 0);
+    let (mut valid, mut judged, mut two_ways) = (0, 0, 0);
     while valid < DEFINITIONS {
         let def = definition(&mut random);
         let Ok(workflow) = Workflow::from_value(def.clone()) else {
@@ -120,6 +138,7 @@ fn no_generated_workflow_gets_around_a_gate() {
         };
         valid += 1;
         let graph = Graph::new(&def);
+        two_ways += usize::from(graph.has_two_ways());
         for _ in 0..WALKS {
             let mut walk = Walk::start(&workflow, &graph).unwrap();
             for n in 0..EVENTS {
@@ -140,4 +159,5 @@ fn no_generated_workflow_gets_around_a_gate() {
     }
     // Enough of them got as far as a command or scm step to mean something.
     assert!(judged > 5_000, "{judged}");
+    assert!(two_ways > DEFINITIONS / 5, "{two_ways}");
 }

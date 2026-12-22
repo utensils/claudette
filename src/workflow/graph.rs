@@ -78,6 +78,15 @@ impl Definition {
         self.reach(self.answers(name, answer), Moves::All, same_code)
     }
 
+    /// Whether approving at some commit gate is what starts `step`. A result
+    /// that gate itself rests on does not count: it has to come first.
+    pub(super) fn starts_on_approval(&self, step: &str) -> bool {
+        self.commit_gates().any(|gate| {
+            self.covered(gate, Some(APPROVE)).contains(&step)
+                && !self.approval_needs(gate).iter().any(|n| n == step)
+        })
+    }
+
     /// The steps that can follow gate `name` before the next commit gate.
     pub(super) fn after(&self, name: &str) -> Vec<&str> {
         let same_answer = |_: &str, step: &Step| !is_commit_gate(step);

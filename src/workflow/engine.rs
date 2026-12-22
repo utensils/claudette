@@ -182,24 +182,30 @@ impl<'a> Run<'a> {
     /// The gate that has to be answered before `name` may begin, if any.
     ///
     /// Commands and scm steps act on a commit, so after a commit gate they
-    /// need its say. One may begin when
-    /// - the definition runs it before any commit gate, as a check for one;
-    /// - the latest answer covers it and still stands; or
-    /// - it is a command that checks what was written since that answer, ahead
-    ///   of another gate.
+    /// need its say. One may begin when the latest answer covers it and still
+    /// stands. Without that,
+    /// - before anyone has answered a commit gate, it may begin if the
+    ///   definition leads to it without one. A definition that sends a clean
+    ///   review straight to an scm step has chosen to run that without a
+    ///   person; the first answer at a commit gate ends that choice;
+    /// - after an answer, it may begin only as a check for a commit gate: one
+    ///   the definition runs before any, or a command that checks what was
+    ///   written since the answer. What an approval starts is never a check,
+    ///   whatever other ways lead to it.
     fn undecided(&self, name: &str) -> Handled<Option<String>> {
         if !matches!(self.step(name)?, Step::Command(_) | Step::Scm(_)) {
             return Ok(None);
         }
         let def = self.def;
         let latest = self.state.decision.as_ref();
-        let is_check =
-            def.runs_unasked(name) && (latest.is_none() || def.leads_to_commit_gate(name));
-        let may_begin = |d: &Decision| match d.stale {
-            Some(Stale::Rewritten) => def.checks_after(&d.gate, name),
-            _ => self.state.stands(d) && def.covered(&d.gate, Some(&d.answer)).contains(&name),
+        let may_begin = match latest {
+            None => def.runs_unasked(name),
+            Some(d) => {
+                let covered = || def.covered(&d.gate, Some(&d.answer)).contains(&name);
+                (self.state.stands(d) && covered()) || self.is_check(d, name)
+            }
         };
-        if is_check || latest.is_some_and(may_begin) {
+        if may_begin {
             return Ok(None);
         }
         // Prefer a gate whose answer can start it, the latest answered first.
@@ -217,6 +223,15 @@ impl<'a> Run<'a> {
             .or_else(|| pick(&|g| leads(g) && free(g)))
             .or_else(|| gates.first().copied())
             .map(str::to_string))
+    }
+
+    /// Whether `name` may run after decision `d` without an answer of its own,
+    /// because it only checks something for a gate.
+    fn is_check(&self, d: &Decision, name: &str) -> bool {
+        let def = self.def;
+        let ahead = def.runs_unasked(name) && def.leads_to_commit_gate(name);
+        let of_writing = d.stale == Some(Stale::Rewritten) && def.checks_after(&d.gate, name);
+        !def.starts_on_approval(name) && (ahead || of_writing)
     }
 
     fn start_agents(&mut self, name: &str, step: &AgentsStep, agents: &[String]) {

@@ -411,6 +411,26 @@ fn a_command_an_answer_covers_is_never_a_check_of_a_repair() {
 }
 
 #[test]
+fn a_command_another_answer_covers_is_no_check_of_a_repair_either() {
+    // Approving never leads to `verify`; asking for it does.
+    let mut steps = json!({
+        "verify": command("last"), "repair": writer("verify"), "last": gate("done")
+    });
+    steps["verify"]["on"]["failed"] = json!("repair");
+    steps["repair"]["max_rounds"] = json!(2);
+    let mut def = with_gate("approve", "done", steps);
+    def["steps"]["approve"]["on"]["verify"] = json!("verify");
+    let mut sim = Sim::new(def);
+    sim.finish("completed", "c1");
+    sim.answer("verify");
+    sim.finish("failed", "c1");
+    sim.finish("completed", "c2");
+    sim.expect("approve");
+    sim.answer("verify");
+    sim.expect("verify");
+}
+
+#[test]
 fn a_gate_does_not_start_what_the_person_turned_down() {
     // The second gate rests on `release`, which the first can skip.
     let mut def = release_between_approvals();
@@ -490,6 +510,136 @@ fn a_gate_does_not_start_what_only_another_gate_leads_to() {
     sim.expect("smoke");
 }
 
+/// `open_pr` follows a clean review, or approval of one that was not, and a
+/// conflict leads back to the review.
+fn pull_request_with_or_without_approval() -> Value {
+    let mut steps = json!({
+        "review": reviewer("open_pr"),
+        "fix": writer("review"),
+        "open_pr": scm("done"),
+    });
+    steps["review"]["on"]["blocking"] = json!("approve");
+    steps["open_pr"]["on"]["conflict"] = json!("fix");
+    steps["fix"]["max_rounds"] = json!(3);
+    let mut def = with_gate("review", "open_pr", steps);
+    def["steps"]["approve"]["on"]["request_changes"] = json!("fix");
+    def
+}
+
+/// `pull_request_with_or_without_approval`, approved on `c1`.
+fn opening_an_approved_pull_request() -> Sim {
+    let mut sim = Sim::new(pull_request_with_or_without_approval());
+    sim.finish("completed", "c1");
+    sim.finish("blocking", "c1");
+    sim.answer("approve");
+    sim.expect("open_pr");
+    sim
+}
+
+#[test]
+fn a_way_around_the_gate_does_not_replace_a_lost_approval() {
+    let mut sim = opening_an_approved_pull_request();
+    sim.send(moved("c2"));
+    sim.expect("review");
+    sim.finish("blocking", "c2");
+    sim.expect("approve");
+    sim.answer("approve");
+    sim.expect("open_pr");
+    assert_eq!(sim.open().commit, commit("c2"));
+}
+
+#[test]
+fn a_retry_does_not_take_the_way_around_the_gate() {
+    let mut sim = opening_an_approved_pull_request();
+    sim.fail();
+    sim.fail();
+    let ask = sim.open().id;
+    sim.send(moved("c2"));
+    sim.send(answered(&ask, "retry"));
+    sim.expect("review");
+
+    // With the commit still, a retry is all it takes.
+    let mut sim = opening_an_approved_pull_request();
+    sim.fail();
+    sim.fail();
+    sim.answer("retry");
+    sim.expect("open_pr");
+}
+
+#[test]
+fn a_clean_review_may_skip_the_gate_until_somebody_answers_it() {
+    let mut sim = Sim::new(pull_request_with_or_without_approval());
+    sim.finish("completed", "c1");
+    sim.finish("clean", "c1");
+    sim.expect("open_pr");
+    sim.send(moved("c2"));
+    sim.expect("open_pr");
+
+    // From the first answer on, a person decides.
+    let mut sim = Sim::new(pull_request_with_or_without_approval());
+    sim.finish("completed", "c1");
+    sim.finish("blocking", "c1");
+    sim.answer("request_changes");
+    sim.finish("completed", "c2");
+    sim.finish("clean", "c2");
+    sim.expect("approve");
+    assert!(!started(&sim, "open_pr"));
+}
+
+#[test]
+fn checks_and_a_push_ahead_of_the_gate_run_again_after_changes() {
+    // The checks also follow approval, but it rests on them.
+    let mut steps = json!({
+        "push": scm("checks"),
+        "checks": command("approve"),
+        "fix": writer("push"),
+    });
+    steps["fix"]["max_rounds"] = json!(3);
+    let mut def = with_gate("push", "checks", steps);
+    def["steps"]["approve"]["on"]["request_changes"] = json!("fix");
+    // An answer that is no approval may start the push, too.
+    def["steps"]["approve"]["on"]["push_again"] = json!("push");
+    def["steps"]["checks"]["on"]["failed"] = json!("done");
+    let mut sim = Sim::new(def);
+    sim.finish("completed", "c1");
+    sim.finish("created", "c1");
+    sim.finish("passed", "c1");
+    sim.answer("approve");
+    sim.expect("checks");
+    sim.finish("passed", "c1");
+    sim.answer("request_changes");
+    sim.finish("completed", "c2");
+    sim.expect("push");
+    sim.finish("created", "c2");
+    sim.expect("checks");
+    sim.finish("passed", "c2");
+    sim.expect("approve");
+}
+
+#[test]
+fn only_the_latest_answer_counts() {
+    let steps = json!({
+        "write": writer("second"), "second": gate("merge"), "merge": scm("done")
+    });
+    let mut def = with_gate("approve", "second", steps);
+    def["steps"]["second"]["on"]["request_changes"] = json!("write");
+    def["steps"]["write"]["max_rounds"] = json!(2);
+    let mut sim = Sim::new(def);
+    sim.finish("completed", "c1");
+    sim.answer("approve");
+    sim.expect("second");
+    sim.send(moved("c2"));
+    sim.expect("second");
+    // `approve` was answered for c1, and does not have to be again.
+    sim.answer("approve");
+    sim.expect("merge");
+    assert_eq!(sim.open().commit, commit("c2"));
+    assert_eq!(sim.state.decision.as_ref().unwrap().gate, "second");
+    // Once that is lost too, only the second is asked.
+    sim.send(moved("c3"));
+    sim.expect("second");
+}
+
 /// Try every order of `depth` more events.
 fn walk_all(workflow: &Workflow, graph: &Graph, walk: &Walk, depth: usize) {
     if depth == 0 || walk.state.is_over() {
@@ -516,6 +666,7 @@ fn nothing_after_a_gate_runs_on_a_commit_not_decided_there() {
         changelog_between_approvals(),
         release_between_approvals(),
         release_repaired_between_approvals(),
+        pull_request_with_or_without_approval(),
     ] {
         // Reach the owner in one failure, to look further in as many events.
         def["defaults"] = json!({ "failed": { "retry": 0 } });
