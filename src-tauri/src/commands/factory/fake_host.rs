@@ -1,4 +1,4 @@
-//! A [`FactoryHost`] for tests: a real SQLite file, fake workspaces and
+//! An [`AgentHost`] and [`FactoryHost`] for tests: a real SQLite file, fake workspaces and
 //! sessions written straight to it, and a call log instead of agents.
 
 use std::collections::{HashMap, HashSet};
@@ -15,8 +15,8 @@ use claudette::slash_commands::SlashCommand;
 use crate::commands::workspace::OnRowCreated;
 
 use super::{
-    BackendCheck, CreatedWorkspace, FactoryHost, FactoryRuntime, Host, RestoreError,
-    RestoredWorkspace, SendSpec, SessionLiveness,
+    AgentHost, BackendCheck, CreatedWorkspace, FactoryHost, FactoryRuntime, Host, RestoreError,
+    RestoredWorkspace, SendSpec, SessionLiveness, SessionLocks,
 };
 
 /// One thing the orchestrator asked the host to do.
@@ -223,7 +223,7 @@ impl FakeHost {
 }
 
 #[async_trait::async_trait]
-impl FactoryHost for FakeHost {
+impl AgentHost for FakeHost {
     fn db_path(&self) -> &Path {
         let n = self
             .db_opens
@@ -239,82 +239,8 @@ impl FactoryHost for FakeHost {
         &self.db_path
     }
 
-    fn runtime(&self) -> &FactoryRuntime {
-        &self.runtime
-    }
-
-    async fn create_workspace(
-        &self,
-        repo_id: &str,
-        name: &str,
-        base_branch_override: Option<&str>,
-        on_row_created: &OnRowCreated<'_>,
-    ) -> Result<CreatedWorkspace, String> {
-        self.calls.lock().unwrap().push(Call::CreateWorkspace {
-            repo_id: repo_id.into(),
-            name: name.into(),
-            base_branch_override: base_branch_override.map(str::to_string),
-        });
-        let hook = self.on_create_workspace.lock().unwrap().clone();
-        if let Some(hook) = hook {
-            hook(self.me()).await;
-        }
-        let delay = *self.create_workspace_delay.lock().unwrap();
-        tokio::time::sleep(delay).await;
-        if self.fails("create_workspace") {
-            return Err("setup exploded".into());
-        }
-        let db = Database::open(&self.db_path).map_err(|e| e.to_string())?;
-        let id = uuid::Uuid::new_v4().to_string();
-        // The real allocator suffixes a taken name; so does the fake.
-        let taken: HashSet<String> = db
-            .list_workspaces()
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .map(|w| w.name)
-            .collect();
-        let name = (1..)
-            .map(|i| {
-                if i == 1 {
-                    name.to_string()
-                } else {
-                    format!("{name}-{i}")
-                }
-            })
-            .find(|n| !taken.contains(n))
-            .unwrap();
-        let name = name.as_str();
-        let ws = Workspace {
-            id: id.clone(),
-            repository_id: repo_id.into(),
-            name: name.into(),
-            branch_name: format!("factory/{name}"),
-            worktree_path: Some(format!("/tmp/wt/{id}")),
-            status: WorkspaceStatus::Active,
-            agent_status: AgentStatus::Idle,
-            status_line: String::new(),
-            created_at: String::new(),
-            sort_order: 0,
-            input_values: None,
-            sleeping: false,
-        };
-        db.insert_workspace(&ws).map_err(|e| e.to_string())?;
-        let session = db
-            .default_session_id_for_workspace(&id)
-            .map_err(|e| e.to_string())?
-            .ok_or("no default session")?;
-        drop(db);
-        on_row_created(&id);
-        let hook = self.on_workspace_setup.lock().unwrap().clone();
-        if let Some(hook) = hook {
-            hook(self.me()).await;
-        }
-        Ok(CreatedWorkspace {
-            workspace_id: id,
-            default_session_id: session,
-            worktree_path: ws.worktree_path.unwrap(),
-            branch_name: ws.branch_name,
-        })
+    fn session_locks(&self) -> &SessionLocks {
+        &self.runtime.sessions
     }
 
     async fn branch_shas(
@@ -329,52 +255,6 @@ impl FactoryHost for FakeHost {
                 claudette::factory::review_rounds::resolve::branch_shas(worktree, base_branch).await
             }
         }
-    }
-
-    async fn restore_workspace(
-        &self,
-        workspace_id: &str,
-    ) -> Result<RestoredWorkspace, RestoreError> {
-        let failed = |e: &dyn std::fmt::Display| RestoreError::Failed(e.to_string());
-        self.calls.lock().unwrap().push(Call::RestoreWorkspace {
-            workspace_id: workspace_id.into(),
-        });
-        let base = self.worktree_base.lock().unwrap().clone();
-        if let Some(base) = base {
-            return claudette::factory::worker_restore::restore_archived(
-                &self.db_path,
-                &claudette::ops::NoopHooks,
-                &base,
-                workspace_id,
-            )
-            .await;
-        }
-        let db = Database::open(&self.db_path).map_err(|e| failed(&e))?;
-        if !db
-            .try_claim_archived_for_restore(workspace_id)
-            .map_err(|e| failed(&e))?
-        {
-            return Err(failed(&"its workspace is no longer archived"));
-        }
-        drop(db);
-        let delay = *self.create_workspace_delay.lock().unwrap();
-        tokio::time::sleep(delay).await;
-        let db = Database::open(&self.db_path).map_err(|e| failed(&e))?;
-        let path = format!("/tmp/wt/{workspace_id}");
-        db.update_workspace_status(workspace_id, &WorkspaceStatus::Active, Some(&path))
-            .map_err(|e| failed(&e))?;
-        let ws = db
-            .list_workspaces()
-            .map_err(|e| failed(&e))?
-            .into_iter()
-            .find(|w| w.id == workspace_id)
-            .ok_or_else(|| failed(&"no such workspace"))?;
-        Ok(RestoredWorkspace {
-            workspace_id: ws.id,
-            worktree_path: path,
-            branch_name: ws.branch_name,
-            adopted: false,
-        })
     }
 
     async fn create_session(&self, workspace_id: &str, name: &str) -> Result<String, String> {
@@ -472,25 +352,6 @@ impl FactoryHost for FakeHost {
         self.skills.lock().unwrap().clone()
     }
 
-    fn emit_factory_updated(&self, factory_id: &str) {
-        self.updated.lock().unwrap().push(factory_id.to_string());
-    }
-
-    fn notify_owner_action(&self, factory_id: &str, action_title: &str, is_approval: bool) {
-        self.owner_notifications.lock().unwrap().push((
-            factory_id.to_string(),
-            action_title.to_string(),
-            is_approval,
-        ));
-    }
-
-    fn notify_prompt_escalated(&self, workspace_id: &str, kind: &str) {
-        self.escalation_notifications
-            .lock()
-            .unwrap()
-            .push((workspace_id.to_string(), kind.to_string()));
-    }
-
     async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String> {
         let delay = *self.send_delay.lock().unwrap();
         tokio::time::sleep(delay).await;
@@ -510,50 +371,12 @@ impl FactoryHost for FakeHost {
         Ok(())
     }
 
-    async fn check_backend(&self, agent: &claudette::model::RecipeAgent) -> BackendCheck {
-        let id = agent.backend_id.clone().unwrap_or_default();
-        if self.unavailable.lock().unwrap().contains(&id) {
-            BackendCheck::Unavailable(format!("Unknown backend `{id}`"))
-        } else if self.backend_errors.lock().unwrap().contains(&id) {
-            BackendCheck::Error(format!("model discovery for `{id}` timed out"))
-        } else {
-            BackendCheck::Usable
-        }
-    }
-
-    fn lacks_slash_commands(&self, agent: &claudette::model::RecipeAgent) -> bool {
-        let id = agent.backend_id.clone().unwrap_or_default();
-        let builtin = matches!(id.as_str(), "codex" | "codex-subscription" | "antigravity");
-        builtin || self.no_slash_commands.lock().unwrap().contains(&id)
-    }
-
     fn command_text(&self, _repo_path: &Path, name: &str) -> Option<String> {
         self.command_files
             .lock()
             .unwrap()
             .get(name.trim_start_matches('/'))
             .cloned()
-    }
-
-    // The built-in backends by label; an unset model is `<backend>-default`.
-    fn agent_identity(
-        &self,
-        backend_id: Option<&str>,
-        model: Option<&str>,
-    ) -> Option<claudette::factory::session_identity::AgentIdentity> {
-        let backend = backend_id.unwrap_or("anthropic");
-        let label = match backend {
-            "anthropic" => "Claude",
-            "codex" => "Codex",
-            "antigravity" => "Antigravity",
-            "unresolvable" => return None,
-            other => other,
-        };
-        Some(claudette::factory::session_identity::AgentIdentity {
-            backend_id: backend.to_string(),
-            label: label.to_string(),
-            model: model.map_or_else(|| format!("{backend}-default"), str::to_string),
-        })
     }
 
     async fn pending_requests(
@@ -597,5 +420,198 @@ impl FactoryHost for FakeHost {
             reply,
         });
         Ok(remaining)
+    }
+
+    async fn check_agent(&self, backend_id: Option<&str>, model: Option<&str>) -> BackendCheck {
+        self.check_backend(&claudette::model::RecipeAgent {
+            backend_id: backend_id.map(str::to_string),
+            model: model.map(str::to_string),
+            ..Default::default()
+        })
+        .await
+    }
+}
+
+#[async_trait::async_trait]
+impl FactoryHost for FakeHost {
+    fn runtime(&self) -> &FactoryRuntime {
+        &self.runtime
+    }
+
+    async fn create_workspace(
+        &self,
+        repo_id: &str,
+        name: &str,
+        base_branch_override: Option<&str>,
+        on_row_created: &OnRowCreated<'_>,
+    ) -> Result<CreatedWorkspace, String> {
+        self.calls.lock().unwrap().push(Call::CreateWorkspace {
+            repo_id: repo_id.into(),
+            name: name.into(),
+            base_branch_override: base_branch_override.map(str::to_string),
+        });
+        let hook = self.on_create_workspace.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(self.me()).await;
+        }
+        let delay = *self.create_workspace_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        if self.fails("create_workspace") {
+            return Err("setup exploded".into());
+        }
+        let db = Database::open(&self.db_path).map_err(|e| e.to_string())?;
+        let id = uuid::Uuid::new_v4().to_string();
+        // The real allocator suffixes a taken name; so does the fake.
+        let taken: HashSet<String> = db
+            .list_workspaces()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .map(|w| w.name)
+            .collect();
+        let name = (1..)
+            .map(|i| {
+                if i == 1 {
+                    name.to_string()
+                } else {
+                    format!("{name}-{i}")
+                }
+            })
+            .find(|n| !taken.contains(n))
+            .unwrap();
+        let name = name.as_str();
+        let ws = Workspace {
+            id: id.clone(),
+            repository_id: repo_id.into(),
+            name: name.into(),
+            branch_name: format!("factory/{name}"),
+            worktree_path: Some(format!("/tmp/wt/{id}")),
+            status: WorkspaceStatus::Active,
+            agent_status: AgentStatus::Idle,
+            status_line: String::new(),
+            created_at: String::new(),
+            sort_order: 0,
+            input_values: None,
+            sleeping: false,
+        };
+        db.insert_workspace(&ws).map_err(|e| e.to_string())?;
+        let session = db
+            .default_session_id_for_workspace(&id)
+            .map_err(|e| e.to_string())?
+            .ok_or("no default session")?;
+        drop(db);
+        on_row_created(&id);
+        let hook = self.on_workspace_setup.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(self.me()).await;
+        }
+        Ok(CreatedWorkspace {
+            workspace_id: id,
+            default_session_id: session,
+            worktree_path: ws.worktree_path.unwrap(),
+            branch_name: ws.branch_name,
+        })
+    }
+
+    async fn restore_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> Result<RestoredWorkspace, RestoreError> {
+        let failed = |e: &dyn std::fmt::Display| RestoreError::Failed(e.to_string());
+        self.calls.lock().unwrap().push(Call::RestoreWorkspace {
+            workspace_id: workspace_id.into(),
+        });
+        let base = self.worktree_base.lock().unwrap().clone();
+        if let Some(base) = base {
+            return claudette::factory::worker_restore::restore_archived(
+                &self.db_path,
+                &claudette::ops::NoopHooks,
+                &base,
+                workspace_id,
+            )
+            .await;
+        }
+        let db = Database::open(&self.db_path).map_err(|e| failed(&e))?;
+        if !db
+            .try_claim_archived_for_restore(workspace_id)
+            .map_err(|e| failed(&e))?
+        {
+            return Err(failed(&"its workspace is no longer archived"));
+        }
+        drop(db);
+        let delay = *self.create_workspace_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        let db = Database::open(&self.db_path).map_err(|e| failed(&e))?;
+        let path = format!("/tmp/wt/{workspace_id}");
+        db.update_workspace_status(workspace_id, &WorkspaceStatus::Active, Some(&path))
+            .map_err(|e| failed(&e))?;
+        let ws = db
+            .list_workspaces()
+            .map_err(|e| failed(&e))?
+            .into_iter()
+            .find(|w| w.id == workspace_id)
+            .ok_or_else(|| failed(&"no such workspace"))?;
+        Ok(RestoredWorkspace {
+            workspace_id: ws.id,
+            worktree_path: path,
+            branch_name: ws.branch_name,
+            adopted: false,
+        })
+    }
+
+    fn emit_factory_updated(&self, factory_id: &str) {
+        self.updated.lock().unwrap().push(factory_id.to_string());
+    }
+
+    fn notify_owner_action(&self, factory_id: &str, action_title: &str, is_approval: bool) {
+        self.owner_notifications.lock().unwrap().push((
+            factory_id.to_string(),
+            action_title.to_string(),
+            is_approval,
+        ));
+    }
+
+    fn notify_prompt_escalated(&self, workspace_id: &str, kind: &str) {
+        self.escalation_notifications
+            .lock()
+            .unwrap()
+            .push((workspace_id.to_string(), kind.to_string()));
+    }
+
+    async fn check_backend(&self, agent: &claudette::model::RecipeAgent) -> BackendCheck {
+        let id = agent.backend_id.clone().unwrap_or_default();
+        if self.unavailable.lock().unwrap().contains(&id) {
+            BackendCheck::Unavailable(format!("Unknown backend `{id}`"))
+        } else if self.backend_errors.lock().unwrap().contains(&id) {
+            BackendCheck::Error(format!("model discovery for `{id}` timed out"))
+        } else {
+            BackendCheck::Usable
+        }
+    }
+
+    fn lacks_slash_commands(&self, agent: &claudette::model::RecipeAgent) -> bool {
+        let id = agent.backend_id.clone().unwrap_or_default();
+        let builtin = matches!(id.as_str(), "codex" | "codex-subscription" | "antigravity");
+        builtin || self.no_slash_commands.lock().unwrap().contains(&id)
+    }
+
+    // The built-in backends by label; an unset model is `<backend>-default`.
+    fn agent_identity(
+        &self,
+        backend_id: Option<&str>,
+        model: Option<&str>,
+    ) -> Option<claudette::factory::session_identity::AgentIdentity> {
+        let backend = backend_id.unwrap_or("anthropic");
+        let label = match backend {
+            "anthropic" => "Claude",
+            "codex" => "Codex",
+            "antigravity" => "Antigravity",
+            "unresolvable" => return None,
+            other => other,
+        };
+        Some(claudette::factory::session_identity::AgentIdentity {
+            backend_id: backend.to_string(),
+            label: label.to_string(),
+            model: model.map_or_else(|| format!("{backend}-default"), str::to_string),
+        })
     }
 }

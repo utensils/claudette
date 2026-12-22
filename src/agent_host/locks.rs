@@ -1,0 +1,83 @@
+//! The per-session locks of whoever drives agent sessions: in memory, one
+//! instance per process, never persisted.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// How long a stop waits for a send that is starting the agent. A send
+/// returns once the turn starts; environment setup (direnv, nix) can take a
+/// while, but not this long.
+pub const SEND_WAIT_LIMIT: Duration = Duration::from_secs(120);
+
+/// The send and turn-end locks of every session driven so far. A lock is
+/// made on first use and kept for the life of the process. The maps' own
+/// mutexes are held only to look a lock up, never across an await.
+pub struct SessionLocks {
+    /// One lock per session with a run, held while a turn end is
+    /// acted on, so two stream loops ending on one result act in turn.
+    turn_ends: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// One lock per session sent into, held from the
+    /// run's status check until the send returns, so a stop can wait out
+    /// a send that is starting the agent.
+    sends: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// How long a stop waits for a send before it goes ahead anyway.
+    pub send_wait_limit: Mutex<Duration>,
+}
+
+impl Default for SessionLocks {
+    fn default() -> Self {
+        Self {
+            turn_ends: Mutex::default(),
+            sends: Mutex::default(),
+            send_wait_limit: Mutex::new(SEND_WAIT_LIMIT),
+        }
+    }
+}
+
+impl SessionLocks {
+    /// The send lock of a session, made on first use.
+    pub fn send_lock(&self, chat_session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.sends
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(chat_session_id.to_string())
+            .or_default()
+            .clone()
+    }
+
+    /// Return once no send into the session is in flight, or
+    /// after [`Self::send_wait_limit`] (a stuck send must not hold up the
+    /// supervisor or a Stop for long; the stop then goes ahead as before).
+    /// A session never sent into has no lock and does not wait.
+    pub async fn wait_for_send(&self, chat_session_id: &str) {
+        let lock = self
+            .sends
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(chat_session_id)
+            .cloned();
+        let Some(lock) = lock else { return };
+        let limit = *self
+            .send_wait_limit
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if tokio::time::timeout(limit, lock.lock()).await.is_err() {
+            tracing::warn!(
+                target: "claudette::factory",
+                chat_session_id = %chat_session_id,
+                "a send into this session is still starting; stopping without waiting"
+            );
+        }
+    }
+
+    /// The turn-end lock of a session.
+    pub fn turn_end_lock(&self, chat_session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.turn_ends
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(chat_session_id.to_string())
+            .or_default()
+            .clone()
+    }
+}
