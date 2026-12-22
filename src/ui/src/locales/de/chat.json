@@ -372,5 +372,7 @@
   "untrusted_code_label": "Code aus einem Fork",
   "untrusted_code_message": "Dieser Workspace enthält Code aus einem Fork. Setup-Skript, Umgebung und Agent-Konfiguration sind deshalb ausgeschaltet. Lies die Änderungen, bevor du sie erlaubst.",
   "untrusted_code_allow": "Für diesen Workspace erlauben",
-  "untrusted_code_allow_failed": "Der Code dieses Workspace konnte nicht erlaubt werden: {{error}}"
+  "untrusted_code_allow_failed": "Der Code dieses Workspace konnte nicht erlaubt werden: {{error}}",
+  "permission_level_review": "Review (nur lesen)",
+  "slash_permissions_review_pinned": "Berechtigungsmodus: {{mode}}. In diesem Workspace wird ein Pull Request geprüft, daher lässt sich der Modus nicht ändern."
 }

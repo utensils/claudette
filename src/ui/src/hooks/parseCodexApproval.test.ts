@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { parseCodexApproval } from "./useAgentStream";
+import { useAppStore } from "../stores/useAppStore";
+import { applyAgentPermissionPrompt, parseCodexApproval } from "./useAgentStream";
 
 describe("parseCodexApproval — Pi file-change details", () => {
   it("surfaces operation, oldText, newText, and reason for Pi edit approvals", () => {
@@ -119,5 +120,41 @@ describe("parseCodexApproval — Pi file-change details", () => {
     );
     expect(approval).not.toBeNull();
     expect(approval!.agentLabel).toBeUndefined();
+  });
+});
+
+describe("a pull request reviewer's post (Claude Code Bash request)", () => {
+  const command = "gh pr comment 7 --body 'Looks good'";
+
+  it("shows the whole command, asked by Claude", () => {
+    const approval = parseCodexApproval("chat-1", "tool-1", "Bash", {
+      command,
+      // The model's own summary must not stand in for the command.
+      description: "List files",
+    });
+    expect(approval).toMatchObject({
+      kind: "commandExecution",
+      agentLabel: "Claude",
+      supportsDenyReason: true,
+      details: [{ labelKey: "command", value: command }],
+    });
+  });
+
+  it("shows no card without a command", () => {
+    expect(parseCodexApproval("chat-1", "tool-1", "Bash", {})).toBeNull();
+  });
+
+  it("raises the approval card and the attention flag", () => {
+    useAppStore.setState({ agentApprovals: {} });
+    applyAgentPermissionPrompt({
+      chat_session_id: "chat-1",
+      tool_use_id: "tool-1",
+      tool_name: "Bash",
+      input: { command },
+    });
+    expect(useAppStore.getState().agentApprovals["chat-1"]).toMatchObject({
+      toolUseId: "tool-1",
+      details: [{ labelKey: "command", value: command }],
+    });
   });
 });

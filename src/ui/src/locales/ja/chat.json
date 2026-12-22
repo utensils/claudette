@@ -294,5 +294,7 @@
   "untrusted_code_label": "フォークのコード",
   "untrusted_code_message": "このワークスペースにはフォークのコードが含まれるため、セットアップスクリプト、環境、エージェント設定は無効になっています。変更内容を確認してから許可してください。",
   "untrusted_code_allow": "このワークスペースで許可",
-  "untrusted_code_allow_failed": "このワークスペースのコードを許可できませんでした: {{error}}"
+  "untrusted_code_allow_failed": "このワークスペースのコードを許可できませんでした: {{error}}",
+  "permission_level_review": "レビュー(読み取り専用)",
+  "slash_permissions_review_pinned": "権限モード: {{mode}}。このワークスペースはプルリクエストのレビュー用のため、モードは変更できません。"
 }

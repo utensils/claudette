@@ -536,6 +536,16 @@ pub async fn resolve_and_run_setup(
     .await
 }
 
+/// Whether [`resolve_and_run_setup`] would have a script to run.
+pub fn has_setup_script(repo_path: &Path, settings_script: Option<&str>) -> bool {
+    let in_repo = config::load_config(repo_path)
+        .ok()
+        .flatten()
+        .and_then(|cfg| cfg.scripts)
+        .is_some_and(|s| s.setup.is_some());
+    in_repo || settings_script.is_some()
+}
+
 /// Variant of [`resolve_and_run_setup`] that forwards each line of
 /// the script's stdout/stderr through `output` as it's read. The
 /// returned [`SetupResult::output`] still accumulates the full combined
@@ -1269,6 +1279,7 @@ pub async fn restore(
             "Workspace is not archived".to_string(),
         ));
     }
+    super::review_workspace::check_restorable(db, &ws.id)?;
 
     let workspace_id = ws.id.clone();
     let branch_name = ws.branch_name.clone();
@@ -1312,7 +1323,7 @@ pub fn read_branch_prefix_settings(db: &Database) -> (String, String) {
     (mode, custom)
 }
 
-fn now_iso() -> String {
+pub(super) fn now_iso() -> String {
     let dur = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();

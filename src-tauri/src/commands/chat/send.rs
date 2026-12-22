@@ -153,9 +153,13 @@ fn route_control_request_session_state(
     tool_name: &str,
     tool_use_id: &str,
     input: &serde_json::Value,
+    // The URL of the pull request this session may ask the user to post on.
+    post_url: Option<&str>,
 ) -> ControlRequestSessionRoute {
+    let post = super::review_posts::judge(&session.session_allowed_tools, post_url, input);
     if matches!(tool_name, "AskUserQuestion" | "ExitPlanMode")
         || is_codex_approval_tool_name(tool_name)
+        || (tool_name == "Bash" && post == super::review_posts::Post::Ask)
     {
         let kind = queue_control_prompt(
             session,
@@ -165,6 +169,10 @@ fn route_control_request_session_state(
             input.clone(),
         );
         ControlRequestSessionRoute::Interactive { kind }
+    } else if tool_name == "Bash" && post == super::review_posts::Post::Malformed {
+        ControlRequestSessionRoute::PermissionResponse {
+            response: super::review_posts::malformed_response(post_url.unwrap_or_default()),
+        }
     } else {
         ControlRequestSessionRoute::PermissionResponse {
             response: build_permission_response(
@@ -208,6 +216,8 @@ pub(super) async fn route_process_control_request(
     };
 
     let app_state = app.state::<AppState>();
+    // Read before the lock: no SQLite under the `agents` write lock.
+    let post_url = super::review_posts::post_url(&app_state.db_path, chat_session_id, tool_name);
     let mut agents = app_state.agents.write().await;
     if let Some(owner) = owner_pid
         && agents
@@ -225,6 +235,7 @@ pub(super) async fn route_process_control_request(
             tool_name,
             tool_use_id,
             input,
+            post_url.as_deref(),
         ) {
             ControlRequestSessionRoute::Interactive { kind } => {
                 // Only the process-owned subagent listener supplies owner_pid.
@@ -1223,6 +1234,10 @@ pub async fn send_chat_message(
         &factory_session,
         &chat_session_id,
     );
+    if factory_session.project_review.is_some() {
+        claudette::ops::review_workspace::check_review_harness(backend_runtime.harness)
+            .map_err(|e| e.to_string())?;
+    }
     crate::commands::factory::orchestrator::on_owner_send(
         &app,
         &db,
@@ -1248,6 +1263,7 @@ pub async fn send_chat_message(
     }
     let allowed_tools = tools_for_level(level);
     let codex_permission_level = CodexPermissionLevel::from_claudette_level(level);
+    let review_post_url = factory_session.post_url().map(str::to_string);
 
     // Resolve custom instructions: .claudette.json > repo settings > none.
     // Only resolved on the first turn — cached in the session for subsequent turns.
@@ -1893,6 +1909,9 @@ pub async fn send_chat_message(
             Some(output),
         )
         .await;
+        if factory_session.project_review.is_some() {
+            resolved.keep_users_gh_target();
+        }
         // Layer the workspace's declared input values over the env-provider
         // stack — the agent CLI subprocess sees them as plain env vars,
         // and the drift check below treats them like any other source.
@@ -2063,6 +2082,7 @@ pub async fn send_chat_message(
         let identity = agent_identity.clone();
         let resolved = resolved_env_for_persistent.clone();
         let app_handle_for_this_call = app_for_persistent.clone();
+        let review_post_url = review_post_url.clone();
         async move {
             // Note: do NOT route the error through `crate::missing_cli::handle_err`
             // here. The caller's resume-fallback arm needs to inspect the raw
@@ -2099,6 +2119,7 @@ pub async fn send_chat_message(
                         CodexAppServerOptions {
                             model: settings.model.clone(),
                             permission_level: codex_permission_level_for_persistent,
+                            review_post_url,
                             plan_mode: settings.plan_mode,
                             fast_mode: settings.fast_mode,
                             reasoning_effort: settings.effort.clone(),
@@ -3854,6 +3875,7 @@ mod tests {
             "AskUserQuestion",
             "tool-3",
             &serde_json::json!({"question": "Ship it?"}),
+            None,
         );
 
         assert_eq!(
@@ -3895,6 +3917,7 @@ mod tests {
                 tool,
                 "tool-r",
                 &input,
+                None,
             );
 
             let ControlRequestSessionRoute::PermissionResponse { response } = route else {
@@ -3910,6 +3933,74 @@ mod tests {
         }
     }
 
+    /// A project-page reviewer's post on its own pull request waits for the
+    /// user; everything else it runs, and the same post from a factory
+    /// reviewer, is refused without asking.
+    #[test]
+    fn control_request_route_asks_only_for_a_post_on_the_reviewed_pr() {
+        const URL: &str = "https://github.com/o/r/pull/7";
+        let route = |level: &str, post_url: Option<&str>, tool: &str, command: &str| {
+            let mut session = test_agent_session_state();
+            session.session_allowed_tools = claudette::permissions::tools_for_level(level);
+            let route = route_control_request_session_state(
+                &mut session,
+                "request-p",
+                tool,
+                "tool-p",
+                &serde_json::json!({ "command": command }),
+                post_url,
+            );
+            (route, session)
+        };
+        let post = "gh pr comment https://github.com/o/r/pull/7 --body 'Looks good'";
+
+        let (asked, session) = route("review", Some(URL), "Bash", post);
+        assert_eq!(
+            asked,
+            ControlRequestSessionRoute::Interactive {
+                kind: AttentionKind::Ask
+            }
+        );
+        assert!(session.needs_attention);
+        assert_eq!(
+            session.pending_permissions["tool-p"].original_input["command"],
+            post
+        );
+
+        for (post_url, tool, command) in [
+            // A factory reviewer has no pull request to post on.
+            (None, "Bash", post),
+            (Some("https://github.com/o/r/pull/8"), "Bash", post),
+            (
+                Some(URL),
+                "Bash",
+                "gh pr comment https://github.com/o/r/pull/7 --body 'x' && git push",
+            ),
+            (
+                Some(URL),
+                "Bash",
+                "gh pr comment https://github.com/o/r/pull/7 --body 'x' -R evil/repo",
+            ),
+            (Some(URL), "Bash", "gh pr comment 7 --body 'x'"),
+            (Some(URL), "Bash", "gh pr merge 7"),
+            (Some(URL), "Bash", "git push"),
+            (Some(URL), "Write", post),
+        ] {
+            let (route, session) = route("review", post_url, tool, command);
+            let ControlRequestSessionRoute::PermissionResponse { response } = route else {
+                panic!("{post_url:?} {tool} `{command}` was put to the user");
+            };
+            assert_eq!(response["behavior"], "deny", "{tool} `{command}`");
+            assert!(session.pending_permissions.is_empty());
+        }
+        // At any other level the request is answered as before.
+        let (full, _) = route("full", Some(URL), "Bash", post);
+        assert!(matches!(
+            full,
+            ControlRequestSessionRoute::PermissionResponse { .. }
+        ));
+    }
+
     #[test]
     fn control_request_route_allows_non_interactive_tool_in_bypass_mode() {
         let mut session = test_agent_session_state();
@@ -3921,6 +4012,7 @@ mod tests {
             "Write",
             "tool-4",
             &serde_json::json!({"file_path": "README.md"}),
+            None,
         );
 
         let ControlRequestSessionRoute::PermissionResponse { response } = route else {
@@ -3944,6 +4036,7 @@ mod tests {
             "Write",
             "tool-5",
             &serde_json::json!({"file_path": "README.md"}),
+            None,
         );
 
         let ControlRequestSessionRoute::PermissionResponse { response } = route else {

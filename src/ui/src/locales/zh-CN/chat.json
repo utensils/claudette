@@ -294,5 +294,7 @@
   "untrusted_code_label": "来自分叉的代码",
   "untrusted_code_message": "此工作区包含来自分叉的代码,因此其设置脚本、环境和代理配置均已关闭。请先阅读更改再允许。",
   "untrusted_code_allow": "允许在此工作区运行",
-  "untrusted_code_allow_failed": "无法允许此工作区的代码:{{error}}"
+  "untrusted_code_allow_failed": "无法允许此工作区的代码:{{error}}",
+  "permission_level_review": "审查(只读)",
+  "slash_permissions_review_pinned": "权限模式:{{mode}}。此工作区用于审查拉取请求,因此无法更改模式。"
 }

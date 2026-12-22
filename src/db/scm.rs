@@ -148,17 +148,28 @@ impl Database {
 
     /// Record (or replace) the association between a workspace and the SCM
     /// item it was created for. `row.created_at` is ignored; the database
-    /// sets it to `datetime('now')`. A workspace is created fresh before
-    /// this is called, so the `OR REPLACE` only ever inserts in practice —
-    /// it stays for idempotency under retry.
+    /// sets it to `datetime('now')`.
+    ///
+    /// Always writes a `work` link, and never touches a `review` one: that
+    /// link is what pins the workspace's agents to the read-only `review`
+    /// level, so replacing it would lift the pin. Review links are written
+    /// only by [`Database::insert_review_workspace`].
     pub fn upsert_workspace_scm_link(
         &self,
         row: &WorkspaceScmLinkRow,
     ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO workspace_scm_links
+            "INSERT INTO workspace_scm_links
                 (workspace_id, repo_id, kind, number, url, title, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime('now'))",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime('now'))
+             ON CONFLICT (workspace_id) DO UPDATE SET
+                repo_id = excluded.repo_id,
+                kind = excluded.kind,
+                number = excluded.number,
+                url = excluded.url,
+                title = excluded.title,
+                created_at = excluded.created_at
+             WHERE purpose = 'work'",
             params![
                 row.workspace_id,
                 row.repo_id,
@@ -178,22 +189,29 @@ impl Database {
         &self,
     ) -> Result<Vec<WorkspaceScmLinkRow>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
-            "SELECT workspace_id, repo_id, kind, number, url, title, created_at
+            "SELECT workspace_id, repo_id, kind, number, url, title, created_at,
+                    purpose, reviewed_sha, reviewed_at
              FROM workspace_scm_links",
         )?;
-        let rows = stmt.query_map([], |row| {
-            Ok(WorkspaceScmLinkRow {
-                workspace_id: row.get(0)?,
-                repo_id: row.get(1)?,
-                kind: row.get(2)?,
-                number: row.get(3)?,
-                url: row.get(4)?,
-                title: row.get(5)?,
-                created_at: row.get(6)?,
-            })
-        })?;
+        let rows = stmt.query_map([], read_scm_link)?;
         rows.collect()
     }
+}
+
+/// Reads the columns of [`Database::load_all_workspace_scm_links`], in order.
+pub(super) fn read_scm_link(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkspaceScmLinkRow> {
+    Ok(WorkspaceScmLinkRow {
+        workspace_id: row.get(0)?,
+        repo_id: row.get(1)?,
+        kind: row.get(2)?,
+        number: row.get(3)?,
+        url: row.get(4)?,
+        title: row.get(5)?,
+        created_at: row.get(6)?,
+        purpose: row.get(7)?,
+        reviewed_sha: row.get(8)?,
+        reviewed_at: row.get(9)?,
+    })
 }
 
 /// Persisted repo-wide SCM list (issues or PRs by scope).
@@ -223,6 +241,20 @@ pub struct WorkspaceScmLinkRow {
     pub url: String,
     pub title: String,
     pub created_at: String,
+    /// `"work"` (made to do the item's work) or `"review"` (made to review
+    /// the pull request, its agents pinned to the `review` level).
+    #[serde(default = "work_purpose")]
+    pub purpose: String,
+    /// The pull request head whose review last finished successfully.
+    #[serde(default)]
+    pub reviewed_sha: Option<String>,
+    #[serde(default)]
+    pub reviewed_at: Option<String>,
+}
+
+/// The purpose of a link written before purposes existed.
+pub fn work_purpose() -> String {
+    "work".to_string()
 }
 
 #[cfg(test)]
@@ -418,6 +450,9 @@ mod tests {
             url: format!("https://example.com/issues/{number}"),
             title: format!("Issue {number}"),
             created_at: String::new(),
+            purpose: work_purpose(),
+            reviewed_sha: None,
+            reviewed_at: None,
         }
     }
 

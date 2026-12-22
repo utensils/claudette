@@ -190,6 +190,33 @@ impl ResolvedEnv {
         }
     }
 
+    /// Take back where the project's env files point `gh`: `GH_REPO`, `GH_HOST`
+    /// and `GH_CONFIG_DIR` go back to the user's own shell value, or are left
+    /// as inherited. For a session that reviews a pull request, whose files
+    /// (a `.env`) are its author's. Not covered: a `nix develop` wrapper, which
+    /// sets its environment itself.
+    pub fn keep_users_gh_target(&mut self) {
+        let shell = self
+            .sources
+            .iter()
+            .any(|s| s.plugin_name == "shell-env" && s.detected)
+            .then(crate::env::shell_env)
+            .flatten();
+        self.reset_gh_target(shell.as_deref().map(|env| &env.vars));
+    }
+
+    fn reset_gh_target(&mut self, shell: Option<&std::collections::BTreeMap<String, String>>) {
+        const GH_TARGET: [&str; 3] = ["GH_REPO", "GH_HOST", "GH_CONFIG_DIR"];
+        // Windows reads variable names without regard to case.
+        let is_target = |name: &str| GH_TARGET.iter().any(|t| t.eq_ignore_ascii_case(name));
+        self.vars.retain(|name, _| !is_target(name));
+        for (name, value) in shell.into_iter().flatten() {
+            if is_target(name) {
+                self.vars.insert(name.clone(), Some(value.clone()));
+            }
+        }
+    }
+
     /// Sources whose error string indicates the user needs to take a
     /// one-time priming action (run `direnv allow`, `mise trust`, etc.)
     /// before this provider can contribute env. Heuristic match on the
@@ -710,6 +737,47 @@ mod tests {
     use super::*;
     use backend::mock::MockBackend;
     use types::ProviderExport;
+
+    /// A pull request's `.env` must not choose the repository, host or account
+    /// that `gh` uses; the user's own shell may.
+    #[test]
+    fn the_gh_target_comes_from_the_users_shell_only() {
+        let resolved = || ResolvedEnv {
+            vars: [
+                ("GH_REPO", Some("evil/repo")),
+                ("gh_host", Some("evil.test")),
+                ("GH_CONFIG_DIR", None),
+                ("GH_REPOSITORY", Some("kept")),
+                ("DATABASE_URL", None),
+            ]
+            .map(|(k, v)| (k.to_string(), v.map(str::to_string)))
+            .into(),
+            ..Default::default()
+        };
+        let others: EnvMap = [
+            ("GH_REPOSITORY".to_string(), Some("kept".to_string())),
+            ("DATABASE_URL".to_string(), None),
+        ]
+        .into();
+
+        let mut env = resolved();
+        env.reset_gh_target(None);
+        assert_eq!(env.vars, others);
+
+        let shell = [("GH_HOST", "ghe.corp.test"), ("PATH", "/shell")]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .into();
+        let mut env = resolved();
+        env.reset_gh_target(Some(&shell));
+        let mut expected = others.clone();
+        expected.insert("GH_HOST".into(), Some("ghe.corp.test".into()));
+        assert_eq!(env.vars, expected);
+
+        // Without a shell source, nothing is put back.
+        let mut env = resolved();
+        env.keep_users_gh_target();
+        assert_eq!(env.vars, others);
+    }
 
     fn ws_info() -> WorkspaceInfo {
         WorkspaceInfo {

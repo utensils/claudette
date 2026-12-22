@@ -78,6 +78,7 @@ pub(crate) const METHODS: &[&str] = &[
     "rename_chat_session",
     "archive_chat_session",
     "create_workspace",
+    "create_review_workspace",
     "archive_workspace",
     "allow_workspace_code",
     "delete_workspaces_bulk",
@@ -555,6 +556,9 @@ async fn dispatch_method(
         "rename_chat_session" => handle_rename_chat_session(app, params).await,
         "archive_chat_session" => handle_archive_chat_session(app, params).await,
         "create_workspace" => handle_create_workspace(app, params).await,
+        "create_review_workspace" => {
+            crate::commands::review_workspace::ipc_create(app, params).await
+        }
         "archive_workspace" => handle_archive_workspace(app, params).await,
         "allow_workspace_code" => {
             let id = string_param(params, "workspace_id")?;
@@ -773,7 +777,8 @@ fn pending_controls_for_session(
                 PendingAgentControlKind::AskUserQuestion
             } else if pending.tool_name == "ExitPlanMode" {
                 PendingAgentControlKind::ExitPlanMode
-            } else if claudette::agent::is_codex_approval_tool_name(&pending.tool_name)
+            } else if pending.tool_name == "Bash"
+                || claudette::agent::is_codex_approval_tool_name(&pending.tool_name)
                 || claudette::agent::is_antigravity_acp_control_input(&pending.original_input)
             {
                 PendingAgentControlKind::Approval
@@ -1931,7 +1936,7 @@ fn build_workspace_info(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use claudette::model::{Repository, Workspace, WorkspaceStatus};
     use serde_json::json;
@@ -2018,7 +2023,7 @@ mod tests {
         }
     }
 
-    fn fresh_agent_state(
+    pub(crate) fn fresh_agent_state(
         session_id: &str,
         active_pid: Option<u32>,
     ) -> crate::state::AgentSessionState {
@@ -2294,6 +2299,24 @@ mod tests {
         assert_eq!(controls[0].kind, PendingAgentControlKind::AskUserQuestion);
         assert_eq!(controls[0].input["questions"][0]["question"], "Proceed?");
         assert_eq!(controls[1].kind, PendingAgentControlKind::ExitPlanMode);
+    }
+
+    /// A paired client must show a reviewer's post as an approval.
+    #[test]
+    fn pending_controls_classify_a_review_post_as_an_approval() {
+        let mut agent = fresh_agent_state("s-post", None);
+        agent.pending_permissions.insert(
+            "toolu_post".into(),
+            crate::state::PendingPermission {
+                child_owned: false,
+                request_id: "req-1".into(),
+                tool_name: "Bash".into(),
+                original_input: json!({"command": "gh pr review 7 --approve"}),
+            },
+        );
+        let controls = pending_controls_for_session(Some(&agent));
+        assert_eq!(controls[0].kind, PendingAgentControlKind::Approval);
+        assert!(METHODS.contains(&"create_review_workspace"));
     }
 
     #[test]

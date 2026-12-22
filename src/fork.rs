@@ -47,6 +47,9 @@ pub enum ForkError {
     Db(rusqlite::Error),
     Git(git::GitError),
     Snapshot(String),
+    /// The source was made to review a pull request. A fork would carry the
+    /// reviewer's conversation into a workspace without the read-only pin.
+    ReviewWorkspace,
     Io(std::io::Error),
 }
 
@@ -65,6 +68,11 @@ impl std::fmt::Display for ForkError {
             Self::Db(e) => write!(f, "Database error: {e}"),
             Self::Git(e) => write!(f, "Git error: {e:?}"),
             Self::Snapshot(msg) => write!(f, "Snapshot error: {msg}"),
+            Self::ReviewWorkspace => write!(
+                f,
+                "A pull request review can't be forked: its agent is read-only, and the fork's \
+                 would not be. Create a new workspace instead."
+            ),
             Self::Io(e) => write!(f, "I/O error: {e}"),
         }
     }
@@ -139,6 +147,9 @@ pub async fn fork_workspace_at_checkpoint(
         .into_iter()
         .find(|w| w.id == inputs.source_workspace_id)
         .ok_or(ForkError::SourceWorkspaceMissing)?;
+    if db.review_link_row(&source_ws.id)?.is_some() {
+        return Err(ForkError::ReviewWorkspace);
+    }
     let repo = db
         .list_repositories()?
         .into_iter()
@@ -1525,5 +1536,36 @@ mod tests {
             Some("wanted-value".into())
         );
         assert!(db.get_app_setting("model:dst-similar").unwrap().is_none());
+    }
+
+    /// A fork has no link to the pull request, so its agent, which resumes the
+    /// reviewer's session, would no longer be held to the review level.
+    #[tokio::test]
+    async fn a_review_workspace_is_not_forked() {
+        let mut db = Database::open_in_memory().unwrap();
+        db.insert_repository(&make_repo("r1")).unwrap();
+        let workspace = crate::db::test_support::make_workspace("w", "r1", "review-7");
+        let link = crate::db::NewReviewLink {
+            number: 7,
+            url: "https://github.com/o/r/pull/7",
+            title: "T",
+            head_sha: "a",
+        };
+        db.insert_review_workspace(&workspace, link).unwrap();
+        let worktrees = tempfile::tempdir().unwrap();
+        let result = fork_workspace_at_checkpoint(
+            &mut db,
+            ForkInputs {
+                source_workspace_id: "w",
+                checkpoint_id: "cp1",
+                worktree_base: worktrees.path(),
+                branch_prefix: "",
+                db_path: std::path::Path::new(":memory:"),
+                now_iso: String::new,
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(ForkError::ReviewWorkspace)));
+        assert_eq!(db.list_workspaces().unwrap().len(), 1);
     }
 }

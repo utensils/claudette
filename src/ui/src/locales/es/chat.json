@@ -300,5 +300,7 @@
   "untrusted_code_label": "Código de un fork",
   "untrusted_code_message": "Este espacio de trabajo contiene código de un fork, así que su script de configuración, su entorno y su configuración de agentes están desactivados. Lee los cambios antes de permitirlos.",
   "untrusted_code_allow": "Permitir en este espacio de trabajo",
-  "untrusted_code_allow_failed": "No se pudo permitir el código de este espacio de trabajo: {{error}}"
+  "untrusted_code_allow_failed": "No se pudo permitir el código de este espacio de trabajo: {{error}}",
+  "permission_level_review": "Revisión (solo lectura)",
+  "slash_permissions_review_pinned": "Modo de permisos: {{mode}}. Este espacio de trabajo revisa una pull request, así que el modo no se puede cambiar."
 }

@@ -758,5 +758,7 @@
   "untrusted_code_label": "Code from a fork",
   "untrusted_code_message": "This workspace holds code from a fork, so its setup script, environment and agent config are off. Read the changes before you allow them.",
   "untrusted_code_allow": "Allow for this workspace",
-  "untrusted_code_allow_failed": "Couldn't allow this workspace's code: {{error}}"
+  "untrusted_code_allow_failed": "Couldn't allow this workspace's code: {{error}}",
+  "permission_level_review": "Review (read-only)",
+  "slash_permissions_review_pinned": "Permission mode: {{mode}}. This workspace reviews a pull request, so the mode can't be changed."
 }

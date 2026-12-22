@@ -58,6 +58,9 @@ struct CodexTurnOutput {
 pub struct CodexAppServerOptions {
     pub model: Option<String>,
     pub permission_level: CodexPermissionLevel,
+    /// The pull request a project-page review session may ask the user to
+    /// post on. `None` everywhere else, factory reviewers included.
+    pub review_post_url: Option<String>,
     pub plan_mode: bool,
     pub fast_mode: bool,
     pub reasoning_effort: Option<String>,
@@ -83,6 +86,7 @@ impl Default for CodexAppServerOptions {
         Self {
             model: None,
             permission_level: CodexPermissionLevel::Readonly,
+            review_post_url: None,
             plan_mode: false,
             fast_mode: false,
             reasoning_effort: None,
@@ -124,6 +128,7 @@ pub struct CodexAppServerSession {
     working_dir: PathBuf,
     model: Option<String>,
     permission_level: CodexPermissionLevel,
+    review_post_url: Option<String>,
     plan_mode: bool,
     fast_mode: bool,
     reasoning_effort: Option<String>,
@@ -236,6 +241,7 @@ impl CodexAppServerSession {
             working_dir: working_dir.to_path_buf(),
             model: options.model,
             permission_level: options.permission_level,
+            review_post_url: options.review_post_url,
             plan_mode: options.plan_mode,
             fast_mode: options.fast_mode,
             reasoning_effort: normalize_codex_reasoning_effort(options.reasoning_effort.as_deref()),
@@ -320,6 +326,7 @@ impl CodexAppServerSession {
             working_dir: PathBuf::from("/tmp"),
             model: None,
             permission_level: CodexPermissionLevel::Readonly,
+            review_post_url: None,
             plan_mode: false,
             fast_mode: false,
             reasoning_effort: None,
@@ -822,6 +829,7 @@ impl CodexAppServerSession {
         let mut dispatch = stdout_dispatch::StdoutDispatch {
             pid,
             level: self.permission_level,
+            review_post_url: self.review_post_url.clone(),
             worktree: self.working_dir.clone(),
             event_tx: event_tx.clone(),
             rate_limits_tx,

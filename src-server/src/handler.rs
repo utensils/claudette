@@ -1586,9 +1586,24 @@ pub async fn handle_submit_approval(
     {
         return Err(refusal.to_string());
     }
+    // So does a pull request review. This server queues no post for approval,
+    // so there only a plan can be approved.
+    let project_review = approved
+        && claudette::factory::orchestration::session_info(&open_db(state)?, chat_session_id)
+            .map_err(|e| format!("Failed to check review ceiling: {e}"))?
+            .project_review
+            .is_some();
     let (pending, ps) = {
         let mut agents = state.agents.write().await;
         let session = agents.get_mut(chat_session_id).ok_or("Session not found")?;
+        if project_review
+            && session
+                .pending_permissions
+                .get(tool_use_id)
+                .is_some_and(|p| p.tool_name != "ExitPlanMode")
+        {
+            return Err(claudette::agent::review_gate::PROJECT_REVIEW_REFUSED.to_string());
+        }
         let ps = session
             .persistent_session
             .clone()
@@ -2602,12 +2617,36 @@ mod tests {
         )
         .unwrap();
         mark_running(&db, &rev_run.id, "rev-ws", rev_session).unwrap();
+        // A project-page review, which is not a factory session.
+        let mut pr_ws = db.list_workspaces().unwrap().remove(0);
+        pr_ws.id = "pr-ws".into();
+        pr_ws.name = "review-7".into();
+        pr_ws.branch_name = "review-7".into();
+        let link = claudette::db::NewReviewLink {
+            number: 7,
+            url: "u",
+            title: "t",
+            head_sha: "a",
+        };
+        db.insert_review_workspace(&pr_ws, link).unwrap();
+        let pr_session = db
+            .default_session_id_for_workspace("pr-ws")
+            .unwrap()
+            .unwrap();
         drop(db);
 
         let state = ServerState::new(db_path, dir.path().join("worktrees"));
         let plain_session = "plain-s";
-        for sid in [rev_session, plain_session] {
+        for sid in [rev_session, plain_session, &pr_session] {
             let mut pending_permissions = std::collections::HashMap::new();
+            pending_permissions.insert(
+                "command-1".to_string(),
+                crate::ws::PendingPermission {
+                    request_id: "req-2".to_string(),
+                    tool_name: "codex_request_command_approval".to_string(),
+                    original_input: json!({ "command": "git push" }),
+                },
+            );
             pending_permissions.insert(
                 "plan-1".to_string(),
                 crate::ws::PendingPermission {
@@ -2662,6 +2701,18 @@ mod tests {
                 err.contains(expected),
                 "{sid} approved={approved} {kind:?}: expected {expected}, got: {err}"
             );
+        }
+        // In a pull request review a plan can be approved, a command cannot.
+        for (id, approved, expected) in [
+            ("command-1", true, "review_permission_ceiling"),
+            ("command-1", false, not_active),
+            ("plan-1", true, not_active),
+        ] {
+            let kind = ApprovalKind::AnyApprovalTool;
+            let err = handle_submit_approval(&state, &pr_session, id, approved, None, kind)
+                .await
+                .unwrap_err();
+            assert!(err.contains(expected), "{id} approved={approved}: {err}");
         }
         assert_eq!(
             claudette::factory::orchestration::REVIEW_APPROVAL_REFUSED,

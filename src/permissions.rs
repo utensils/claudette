@@ -200,8 +200,13 @@ pub fn ask_rules_for_session(review_session: bool, allowed_tools: &[String]) -> 
     ask_rules_for(allowed_tools)
 }
 
+mod review_posts;
 mod review_reads;
 pub(crate) mod shell_words;
+pub use review_posts::{
+    is_pull_request_url, is_review_post_command, is_wrapped_review_post_command,
+    looks_like_review_post, post_form_hint,
+};
 pub use review_reads::is_review_read_command;
 
 #[cfg(test)]

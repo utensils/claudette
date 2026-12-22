@@ -447,7 +447,10 @@ For methods that don't have a typed subcommand yet:
 ```sh
 claudette rpc list_workspaces
 claudette rpc create_workspace '{"repo_id":"…","name":"my-task","preserve_name":true}'
+claudette rpc create_review_workspace '{"repo_id":"…","number":42}'
 ```
+
+`create_review_workspace` opens a read-only [review workspace](/claudette/features/project-view-issues-prs/#review-workspaces) for a pull request and starts the review. It also takes optional `prompt`, `model`, `backend_id` and `skip_setup`. The result's `setup_skipped` says whether the repository has a setup script that wasn't run. Calling it again for the same pull request reuses the workspace.
 
 Use `claudette capabilities` to see the full method list.
 

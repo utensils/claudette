@@ -738,5 +738,7 @@
   "untrusted_code_label": "Code issu d'un fork",
   "untrusted_code_message": "Cet espace de travail contient du code issu d'un fork : son script d'installation, son environnement et sa configuration d'agents sont désactivés. Lisez les modifications avant de les autoriser.",
   "untrusted_code_allow": "Autoriser pour cet espace de travail",
-  "untrusted_code_allow_failed": "Impossible d'autoriser le code de cet espace de travail : {{error}}"
+  "untrusted_code_allow_failed": "Impossible d'autoriser le code de cet espace de travail : {{error}}",
+  "permission_level_review": "Revue (lecture seule)",
+  "slash_permissions_review_pinned": "Mode d'autorisation : {{mode}}. Cet espace de travail sert à relire une pull request ; le mode ne peut pas être modifié."
 }

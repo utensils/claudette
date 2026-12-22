@@ -304,7 +304,7 @@ end
 function M.get_pull_request(args)
     local data = gh({
         "pr", "view", tostring(args.number),
-        "--json", "number,title,state,url,author,headRefName,baseRefName,isDraft,statusCheckRollup,mergedAt",
+        "--json", "number,title,state,url,author,headRefName,baseRefName,isDraft,statusCheckRollup,mergedAt,headRefOid,isCrossRepository,headRepositoryOwner",
     })
     local ci = nil
     if data.statusCheckRollup and #data.statusCheckRollup > 0 then
@@ -339,6 +339,20 @@ function M.get_pull_request(args)
     }
     if type(data.mergedAt) == "string" and #data.mergedAt > 0 then
         pr.merged_at = data.mergedAt
+    end
+    -- What a review workspace needs: the exact head commit, and whether it
+    -- comes from a fork. `is_fork` is only set from a real boolean; the host
+    -- treats a missing one as a fork.
+    if type(data.headRefOid) == "string" then
+        pr.head_sha = data.headRefOid
+    end
+    if type(data.isCrossRepository) == "boolean" then
+        pr.is_fork = data.isCrossRepository
+    end
+    if type(data.headRepositoryOwner) == "table"
+        and type(data.headRepositoryOwner.login) == "string"
+    then
+        pr.head_owner = data.headRepositoryOwner.login
     end
     return pr
 end
@@ -411,9 +425,11 @@ local function normalize_check_status(state)
     return "pending"
 end
 
+-- `args.number` names the PR directly (review workspaces, whose own branch
+-- is not the PR's); otherwise the PR is found by `args.branch`.
 function M.ci_status(args)
     local ok, data = pcall(gh, {
-        "pr", "checks", args.branch,
+        "pr", "checks", tostring(args.number or args.branch),
         "--json", "name,state,link,startedAt",
     })
     if not ok then
