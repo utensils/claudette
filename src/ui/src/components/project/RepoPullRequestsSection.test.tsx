@@ -316,6 +316,51 @@ describe("review state", () => {
     expect(listReviewChanges).toHaveBeenCalledTimes(2);
     expect(ui.textContent).toContain("Review 4 new commits");
   });
+
+  it("keeps the newer count when an older one answers late", async () => {
+    const reviewed = "a".repeat(40);
+    const head = "b".repeat(40);
+    const counted = (count: number) => ({
+      workspace_id: "w1",
+      number: 42,
+      reviewed_sha: reviewed,
+      head_sha: head,
+      status: "counted" as const,
+      count,
+    });
+    let answerFirst!: (changes: ReturnType<typeof counted>[]) => void;
+    vi.mocked(listReviewChanges)
+      .mockClear()
+      .mockImplementationOnce(() => new Promise((r) => (answerFirst = r)))
+      .mockResolvedValue([counted(4)]);
+    setOpen([makePr(42, { head_sha: head, is_fork: false })]);
+    useAppStore.setState({
+      workspaces: [{ id: "w1", name: "review-42", status: "Active" } as Workspace],
+      workspaceScmLinks: {
+        w1: {
+          workspace_id: "w1",
+          repo_id: "repo-1",
+          kind: "pr",
+          number: 42,
+          url: "",
+          title: "",
+          created_at: "2026-01-01 00:00:00",
+          purpose: "review",
+          reviewed_sha: reviewed,
+        },
+      },
+    });
+    const ui = await render();
+    setOpen([makePr(42, { head_sha: head, is_fork: false })], {
+      fetched_at: "2026-12-22T13:00:00Z",
+    });
+    await actUi(() =>
+      useAppStore.setState((st) => ({ workspaces: [...st.workspaces] })),
+    );
+    expect(ui.textContent).toContain("Review 4 new commits");
+    await actUi(() => answerFirst([counted(3)]));
+    expect(ui.textContent).toContain("Review 4 new commits");
+  });
 });
 
 describe("rows", () => {

@@ -418,6 +418,17 @@ describe("starting a review", () => {
 });
 
 describe("busy, own workspace and child requests", () => {
+  it("stays pending on a row that left the page and came back", async () => {
+    const calls = deferred();
+    await click(main(await render())!);
+    await cleanupUi();
+    const ui = await render();
+    expect(ui.textContent).toContain("Starting review…");
+    await actUi(() => calls[0].resolve(result(1)));
+    expect(useAppStore.getState().reviewLaunches).toEqual({});
+    expect(openLink(ui)).toBeDefined();
+  });
+
   it("shows a busy workspace's reason and retries with what was asked", async () => {
     seed({ reviewed_sha: OLD });
     backend.createReviewWorkspace.mockResolvedValue({
@@ -431,6 +442,12 @@ describe("busy, own workspace and child requests", () => {
       "This review's workspace is busy with another task. Try again when it finishes.",
     );
     expect(main(ui)!.textContent).toBe("Try again");
+    await click(main(ui)!);
+    expect(backend.createReviewWorkspace).toHaveBeenCalledTimes(2);
+    expect(backend.createReviewWorkspace).toHaveBeenLastCalledWith({
+      repoId: "repo-1",
+      number: 1,
+    });
   });
 
   it("lets a workspace of your own win over an old failure, and forgets it", async () => {
