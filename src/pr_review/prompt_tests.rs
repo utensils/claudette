@@ -153,7 +153,8 @@ fn a_value_can_not_start_a_slash_command() {
         "/{branch}",
     ] {
         let out = substitute(template, &pr);
-        assert!(out.starts_with("Pull request: "), "{template:?} -> {out:?}");
+        assert!(!out.contains('/'), "{template:?} -> {out:?}");
+        assert!(out.trim_start().starts_with('／'));
     }
     // The template's own command is the user's choice, whatever follows it.
     assert_eq!(
@@ -177,25 +178,18 @@ fn a_second_review_asks_only_about_the_new_commits() {
     assert!(out.contains(&format!("only the new commits, {OLD}..{NEW}.")));
 }
 
+/// Then the whole pull request is reviewed.
 #[test]
-fn after_a_force_push_it_names_no_range() {
-    for again in [
-        ReviewAgain::since(OLD, NEW, false),
-        ReviewAgain::since("HEAD; rm -rf /", NEW, true),
-        ReviewAgain::since(OLD, "2222222", true),
+fn a_review_is_narrowed_only_to_real_new_commits() {
+    for (reviewed, head, reviewed_in_head) in [
+        (OLD, NEW, false),
+        ("HEAD; rm -rf /", NEW, true),
+        (OLD, "2222222", true),
+        (OLD, OLD, true),
+        (&"ab".repeat(20), &*"AB".repeat(20), true),
     ] {
-        assert_eq!(again, Some(ReviewAgain::Changes));
-        let out = build_review_prompt("R", &PR, again.as_ref(), None);
-        assert!(out.contains("only the changes since the last review."));
-        assert!(!out.contains("..") && !out.contains("rm -rf"), "{out}");
+        assert_eq!(ReviewAgain::since(reviewed, head, reviewed_in_head), None);
     }
-}
-
-#[test]
-fn an_unchanged_head_is_not_narrowed() {
-    assert_eq!(ReviewAgain::since(OLD, OLD, true), None);
-    let hex = "abcdefabcdefabcdefabcdefabcdefabcdefabcd";
-    assert_eq!(ReviewAgain::since(hex, &hex.to_uppercase(), false), None);
 }
 
 #[test]
@@ -203,7 +197,7 @@ fn the_note_comes_last_as_typed() {
     let out = build_review_prompt(
         "R",
         &PR,
-        Some(&ReviewAgain::Changes),
+        ReviewAgain::since(OLD, NEW, true).as_ref(),
         Some("  Mind {title}\r\nand @src/lib.rs "),
     );
     assert!(

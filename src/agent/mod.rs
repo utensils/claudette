@@ -126,6 +126,27 @@ pub struct AgentSettings {
     /// pre-documents behavior.
     #[serde(default = "default_claude_artifact_opt_in")]
     pub claude_artifact_opt_in: bool,
+    /// Instructions the session must never run without, whatever started the
+    /// process: added after the custom instructions, and sent again on resume.
+    /// See [`AgentSettings::instructions`].
+    #[serde(default)]
+    pub session_rules: Option<String>,
+}
+
+impl AgentSettings {
+    /// What to pass as the session's instructions: `custom`, then the
+    /// session's rules. A resumed Claude Code session gets only the rules.
+    /// Claude Code 2.1.355 restores the instructions a session started with
+    /// and ignores new ones, but nothing says every version does. For Codex
+    /// pass `is_resume: false`: it is sent everything on resume as well.
+    pub fn instructions(&self, custom: Option<&str>, is_resume: bool) -> Option<String> {
+        let parts: Vec<&str> = [custom.filter(|_| !is_resume), self.session_rules.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.trim().is_empty())
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
+    }
 }
 
 fn default_claude_artifact_opt_in() -> bool {
@@ -150,6 +171,7 @@ impl Default for AgentSettings {
             review_session: false,
             additional_dirs: Vec::new(),
             claude_artifact_opt_in: true,
+            session_rules: None,
         }
     }
 }

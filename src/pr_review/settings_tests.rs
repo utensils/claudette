@@ -209,8 +209,29 @@ fn the_payload_keeps_its_shape() {
     assert_eq!(json["prompt"]["source"], "repo");
     assert_eq!(json["model"]["backend_id"], "codex");
     assert_eq!(json["permission_level"], "review");
+    let rules = json["session_rules"].as_str().unwrap();
+    assert!(
+        rules.contains("gh pr comment <pull request URL>"),
+        "{rules}"
+    );
     assert_eq!(json["without_user"]["prompt"]["text"], "File {number}");
     set_review_prompt(&db, "r1", Some("x")).unwrap();
     let json = serde_json::to_value(get(&db)).unwrap();
     assert_eq!(json["prompt"]["source"], "settings");
+}
+
+/// What a click names wins over every setting, and a blank names nothing.
+#[test]
+fn a_per_click_choice_beats_the_settings() {
+    let (db, _dir) = setup(Some(FILE));
+    let s = get(&db);
+    let own = |v: &str| Some(v.to_string());
+    assert_eq!(s.template(Some("Once {title}\r\n")), "Once {title}\n");
+    assert_eq!(s.template(Some(" \n")), "File {number}");
+    assert_eq!(s.template(None), "File {number}");
+
+    assert_eq!(s.agent(None, None), (own("codex"), own("gpt-x")));
+    assert_eq!(s.agent(Some(""), Some(" ")), (own("codex"), own("gpt-x")));
+    assert_eq!(s.agent(None, Some("opus")), (None, own("opus")));
+    assert_eq!(s.agent(Some("anthropic"), None), (own("anthropic"), None));
 }

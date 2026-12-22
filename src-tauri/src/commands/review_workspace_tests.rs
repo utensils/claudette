@@ -208,3 +208,50 @@ async fn a_review_workspace_finds_its_pull_request_by_number() {
     assert_eq!(branch, "review-7");
     assert_eq!(prs.unwrap()[0]["number"], 1);
 }
+
+fn settings_db(config: &str) -> (Database, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(".claudette.json"), config).unwrap();
+    let db = Database::open_in_memory().unwrap();
+    let repo = Repository {
+        id: "r".into(),
+        name: "r".into(),
+        path: dir.path().to_string_lossy().into_owned(),
+        path_slug: "r".into(),
+        icon: None,
+        setup_script: None,
+        custom_instructions: None,
+        sort_order: 0,
+        branch_rename_preferences: None,
+        setup_script_auto_run: false,
+        archive_script: None,
+        archive_script_auto_run: false,
+        base_branch: None,
+        default_remote: None,
+        required_inputs: None,
+        path_valid: true,
+        created_at: String::new(),
+    };
+    db.insert_repository(&repo).unwrap();
+    (db, dir)
+}
+
+/// The click runs on the repository's model unless it names its own, and an
+/// unusable one stops it with the reason instead of running on another.
+#[test]
+fn a_click_uses_the_setting_or_its_own_choice_or_fails() {
+    let (db, _dir) = settings_db(r#"{"review": {"model": "m", "backend_id": "gone"}}"#);
+    let settings = claudette::pr_review::settings::review_settings(&db, "r").unwrap();
+    let mut request = ReviewRequest::default();
+    let refused = choose_agent(&db, &settings, &request).unwrap_err();
+    assert!(refused.contains("gone"), "{refused}");
+
+    request.model = Some("opus".into());
+    request.backend_id = Some("anthropic".into());
+    assert_eq!(
+        choose_agent(&db, &settings, &request),
+        Ok((Some("anthropic".into()), Some("opus".into())))
+    );
+    request.backend_id = Some("antigravity".into());
+    assert!(choose_agent(&db, &settings, &request).is_err());
+}

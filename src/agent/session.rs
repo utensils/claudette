@@ -739,13 +739,11 @@ fn build_persistent_args(
         args.push(allowed_tools.join(","));
     }
 
-    // System prompt is session-level — only set on fresh sessions, not resumes.
-    if !is_resume
-        && let Some(instructions) = custom_instructions
-        && !instructions.trim().is_empty()
-    {
+    // System prompt is session-level — only set on fresh sessions, not resumes,
+    // except the session's own rules.
+    if let Some(instructions) = settings.instructions(custom_instructions, is_resume) {
         args.push("--append-system-prompt".to_string());
-        args.push(instructions.to_string());
+        args.push(instructions);
     }
 
     // Per-session additional directories (`/add-dir` / `@add-dir`). Skip any
@@ -1242,6 +1240,23 @@ mod tests {
         let settings = AgentSettings::default();
         let args = build_persistent_args("sess-1", false, &[], Some("   "), &settings);
         assert!(!args.iter().any(|a| a == "--append-system-prompt"));
+    }
+
+    /// See the same test in `args.rs`: this is the argv chats really use.
+    #[test]
+    fn session_rules_are_passed_on_every_persistent_spawn() {
+        let settings = AgentSettings {
+            session_rules: Some("RULES".into()),
+            ..Default::default()
+        };
+        for (is_resume, expected) in [(false, "CUSTOM\n\nRULES"), (true, "RULES")] {
+            let args = build_persistent_args("s", is_resume, &[], Some("CUSTOM"), &settings);
+            let at = args
+                .iter()
+                .position(|a| a == "--append-system-prompt")
+                .unwrap();
+            assert_eq!(args[at + 1], expected);
+        }
     }
 
     #[test]

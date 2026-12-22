@@ -24,6 +24,7 @@ use claudette::ops::workspace::{
 };
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::plugin_runtime::{PluginError, PluginRegistry};
+use claudette::pr_review::settings::ReviewSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -40,9 +41,14 @@ static REVIEWS: LazyLock<ReviewCoordinator> = LazyLock::new(ReviewCoordinator::d
 pub struct ReviewRequest {
     pub repo_id: String,
     pub number: u64,
-    /// The full review prompt; a built-in one when missing or blank.
+    /// The prompt for this review only, with the same variables as the
+    /// repository's setting, which applies when this is missing or blank.
     #[serde(default)]
     pub prompt: Option<String>,
+    /// Added after the prompt for this review only, as typed.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Naming a backend or a model replaces the repository's review model.
     #[serde(default)]
     pub backend_id: Option<String>,
     #[serde(default)]
@@ -106,7 +112,8 @@ async fn create_inner(
 ) -> Result<ReviewWorkspaceResult, String> {
     let (provider, repo) = super::scm::resolve_repo_provider(state, &request.repo_id).await?;
     let provider = provider.ok_or("No SCM provider configured for this repository")?;
-    let (backend_id, model) = resolve_agent(state, &request).await?;
+    let settings = super::review_settings::load(state, repo.id.clone()).await?;
+    let (backend_id, model) = resolve_agent(state, &settings, &request).await?;
 
     // Held until the turn is launched, so a second click finds it running.
     let _lock = REVIEWS.lock(&repo.id, request.number).await;
@@ -176,10 +183,12 @@ async fn create_inner(
         }
         drop(db);
         let _ = app.emit(LINK_UPDATED_EVENT, &out.link);
-        let prompt = request
-            .prompt
-            .filter(|p| !p.trim().is_empty())
-            .unwrap_or_else(|| op::default_review_prompt(request.number, &out.link.url));
+        let prompt = out
+            .prompt(
+                &settings.template(request.prompt.as_deref()),
+                request.note.as_deref(),
+            )
+            .ok_or("The pull request was not looked up")?;
         REVIEWS.begin(session, &out.workspace.id, head);
         let sent = super::scheduling::dispatch_prompt_with(
             app.clone(),
@@ -222,15 +231,12 @@ fn runs_setup(repo: &Repository, request: &ReviewRequest) -> bool {
 /// host a review, before anything is created. `None` keeps the app default.
 async fn resolve_agent(
     state: &AppState,
+    settings: &ReviewSettings,
     request: &ReviewRequest,
 ) -> Result<(Option<String>, Option<String>), String> {
     let (backend_id, model) = {
         let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-        super::agent_backends::resolve_backend_request_defaults(
-            &db,
-            request.backend_id.as_deref(),
-            request.model.as_deref(),
-        )?
+        choose_agent(&db, settings, request)?
     };
     let runtime = super::agent_backends::resolve_backend_runtime(
         state,
@@ -240,6 +246,22 @@ async fn resolve_agent(
     .await?;
     op::check_review_harness(runtime.harness).map_err(|e| e.to_string())?;
     Ok((backend_id, model))
+}
+
+/// The request's choice, else the setting, else the app's default. An unusable
+/// one is refused with its reason, never swapped for another.
+fn choose_agent(
+    db: &Database,
+    settings: &ReviewSettings,
+    request: &ReviewRequest,
+) -> Result<(Option<String>, Option<String>), String> {
+    let (backend_id, model) =
+        settings.agent(request.backend_id.as_deref(), request.model.as_deref());
+    let (backend_id, model) = (backend_id.as_deref(), model.as_deref());
+    if let Some(issue) = super::agent_backends::review_model_issue(db, backend_id, model) {
+        return Err(issue.message);
+    }
+    super::agent_backends::resolve_backend_request_defaults(db, backend_id, model)
 }
 
 struct AppReviewHost<'a> {

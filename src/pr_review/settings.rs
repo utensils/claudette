@@ -51,6 +51,8 @@ pub struct ReviewSettings {
     pub model: ReviewModelSetting,
     /// Always [`REVIEW_PERMISSION_LEVEL`]; shown, never edited.
     pub permission_level: &'static str,
+    /// The fixed rules every review session also gets; shown, never edited.
+    pub session_rules: String,
     /// What each value falls back to when the user's own is reset.
     pub without_user: ReviewFallback,
     /// Why some or all of `.claudette.json` was not used.
@@ -61,6 +63,28 @@ pub struct ReviewSettings {
 pub struct ReviewFallback {
     pub prompt: ReviewPromptSetting,
     pub model: ReviewModelSetting,
+}
+
+impl ReviewSettings {
+    /// The template of one review: the caller's own for this one, else the
+    /// setting. Both may use variables.
+    pub fn template(&self, this_time: Option<&str>) -> String {
+        set_text(this_time).unwrap_or_else(|| self.prompt.text.clone())
+    }
+
+    /// The backend and model of one review. A caller that names either has
+    /// chosen both; the setting never fills in the other half.
+    pub fn agent(
+        &self,
+        backend_id: Option<&str>,
+        model: Option<&str>,
+    ) -> (Option<String>, Option<String>) {
+        let given = |v: Option<&str>| set_text(v).map(|v| v.trim().to_string());
+        match (given(backend_id), given(model)) {
+            (None, None) => (self.model.backend_id.clone(), self.model.model.clone()),
+            chosen => chosen,
+        }
+    }
 }
 
 fn prompt_key(repo_id: &str) -> String {
@@ -140,6 +164,7 @@ pub fn review_settings(db: &Database, repo_id: &str) -> Result<ReviewSettings, O
         prompt,
         model,
         permission_level: REVIEW_PERMISSION_LEVEL,
+        session_rules: super::rules::example_rules(),
         without_user,
         config_problems,
     })

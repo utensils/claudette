@@ -18,6 +18,12 @@ pub struct ReviewSettingsInfo {
     model_issue: Option<ReviewModelIssue>,
 }
 
+/// The settings a review starts with.
+pub(crate) async fn load(state: &AppState, repo_id: String) -> Result<ReviewSettings, String> {
+    let info = change_and_read(state, repo_id, |_, _| Ok(())).await?;
+    Ok(info.settings)
+}
+
 /// Apply `change`, then answer with the settings as they are now. Off the
 /// async runtime, because resolving them reads `.claudette.json`.
 async fn change_and_read(

@@ -38,7 +38,6 @@ impl ReviewModelIssue {
 }
 
 /// Whether reviews may run on `harness`.
-// TODO(#1351): share this with the review workspace op's harness check.
 pub fn harness_allowed(harness: AgentBackendRuntimeHarness) -> bool {
     match harness {
         AgentBackendRuntimeHarness::ClaudeCode | AgentBackendRuntimeHarness::CodexAppServer => true,

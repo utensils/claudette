@@ -12,9 +12,12 @@
 //! - **not a command**: Claude Code runs a prompt that starts with `/name` as a
 //!   slash command, and attaches the file behind an `@path` mention without
 //!   asking (seen with an absolute path and every tool turned off). A value
-//!   can start neither.
+//!   can start neither: the one character that would becomes its full-width
+//!   twin (`＠`, `／`), which is what the chat then shows, too.
 //!
 //! The result goes to the agent as a message, never to a shell.
+
+use serde::Serialize;
 
 /// The prompt used when neither the user nor the repository set one.
 pub const DEFAULT_REVIEW_PROMPT: &str = "\
@@ -54,49 +57,36 @@ impl PullRequestVars<'_> {
     }
 }
 
-/// What to look at when the pull request was reviewed before.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReviewAgain {
-    /// Only the commits after `reviewed`, up to `head`.
-    Commits { reviewed: String, head: String },
-    /// The last reviewed commit is no longer part of the pull request.
-    Changes,
+/// The commits a review is narrowed to when an earlier one covered the rest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReviewAgain {
+    reviewed: String,
+    head: String,
 }
 
 impl ReviewAgain {
-    /// `reviewed_in_head`: whether `reviewed` is an ancestor of `head`, which
-    /// it stops being after a force-push. `None` when nothing is new, so there
-    /// is nothing to narrow the review to.
+    /// `None` when there is nothing to narrow to, and the whole pull request
+    /// is reviewed: nothing is new, or `reviewed` is no longer part of `head`
+    /// (`reviewed_in_head`), as after a force-push.
     pub fn since(reviewed: &str, head: &str, reviewed_in_head: bool) -> Option<Self> {
-        if reviewed.eq_ignore_ascii_case(head) {
-            return None;
-        }
         let full =
             |sha: &str| matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit());
-        Some(if reviewed_in_head && full(reviewed) && full(head) {
-            Self::Commits {
-                reviewed: reviewed.to_string(),
-                head: head.to_string(),
-            }
-        } else {
-            Self::Changes
+        let narrow = reviewed_in_head
+            && full(reviewed)
+            && full(head)
+            && !reviewed.eq_ignore_ascii_case(head);
+        narrow.then(|| Self {
+            reviewed: reviewed.to_string(),
+            head: head.to_string(),
         })
     }
 
     fn text(&self) -> String {
-        let (what, how) = match self {
-            Self::Commits { reviewed, head } => (
-                format!("the new commits, {reviewed}..{head}"),
-                "Read the code around them where you need to",
-            ),
-            Self::Changes => (
-                "the changes since the last review".to_string(),
-                "The commits you read then may have been rewritten, so go by what you reported",
-            ),
-        };
         format!(
-            "You have reviewed this pull request before. This time review only {what}. {how}. \
-             Don't repeat earlier findings, but say which of them are now fixed."
+            "You have reviewed this pull request before. This time review only the new commits, \
+             {}..{}. Read the code around them where you need to. Don't repeat earlier findings, \
+             but say which of them are now fixed.",
+            self.reviewed, self.head
         )
     }
 }
@@ -146,7 +136,7 @@ fn substitute(template: &str, pr: &PullRequestVars<'_>) -> String {
     // The template may start with a slash command; a value may not name one.
     let first_word = template.split_whitespace().next().unwrap_or_default();
     if out.trim_start().starts_with('/') && substituted_any(first_word, pr) {
-        out.insert_str(0, "Pull request: ");
+        out = out.replacen('/', "\u{FF0F}", 1);
     }
     out
 }

@@ -12,6 +12,7 @@ describe("createReviewWorkspace", () => {
     repo_id: "r1",
     number: 7,
     prompt: null,
+    note: null,
     backend_id: null,
     model: "opus",
     effort: null,

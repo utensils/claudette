@@ -1234,6 +1234,10 @@ pub async fn send_chat_message(
         &factory_session,
         &chat_session_id,
     );
+    // Read before the message is saved: a failure must stop the send, not
+    // start a review without its rules.
+    let session_rules = claudette::pr_review::rules::session_rules(&db, &chat_session_id)
+        .map_err(|e| e.to_string())?;
     if factory_session.project_review.is_some() {
         claudette::ops::review_workspace::check_review_harness(backend_runtime.harness)
             .map_err(|e| e.to_string())?;
@@ -1650,6 +1654,7 @@ pub async fn send_chat_message(
         review_session: level == "review",
         additional_dirs,
         claude_artifact_opt_in: claudette::documents::settings::claude_artifact_opt_in(&db),
+        session_rules,
     };
 
     // Tell the frontend toolbar what this turn is actually using so the input
@@ -2120,7 +2125,8 @@ pub async fn send_chat_message(
                             fast_mode: settings.fast_mode,
                             reasoning_effort: settings.effort.clone(),
                             resume_thread_id: is_resume.then(|| sid.clone()),
-                            custom_instructions: instructions.clone(),
+                            custom_instructions: settings
+                                .instructions(instructions.as_deref(), false),
                             additional_dirs: settings.additional_dirs.clone(),
                             mcp_config: settings.mcp_config.clone(),
                             workspace_env: Some(env.clone()),

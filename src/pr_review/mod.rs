@@ -8,6 +8,7 @@
 pub mod config;
 pub mod model;
 pub mod prompt;
+pub mod rules;
 pub mod settings;
 
 /// The permission level of every review session. Fixed: a review never edits

@@ -756,6 +756,8 @@ async fn handle_send_chat_message(
     let capped_level =
         claudette::factory::orchestration::send_level(&db, &chat_session_id, permission_level)
             .map_err(|e| e.to_string())?;
+    let session_rules = claudette::pr_review::rules::session_rules(&db, &chat_session_id)
+        .map_err(|e| e.to_string())?;
 
     // Save user message.
     let user_msg = ChatMessage {
@@ -979,6 +981,7 @@ async fn handle_send_chat_message(
         review_session: level == "review",
         additional_dirs,
         claude_artifact_opt_in: claudette::documents::settings::claude_artifact_opt_in(&db),
+        session_rules,
     };
     if backend_id.as_deref().is_some_and(|id| id != "anthropic") {
         tracing::warn!(
