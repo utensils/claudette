@@ -40,6 +40,8 @@
 //!   dependencies by position, and the source chat for the first brief.
 //! - [`proposal`]: factories an agent proposed (`propose_factory`) and the
 //!   owner's answer.
+//! - [`review_evidence`]: whether a review of a task's current work passed,
+//!   which is what auto-approval rests on.
 //! - [`estimate`]: the setup sheet's cost and time estimate.
 //! - [`insights`]: spend per run and per hour, the Tracks timeline, and the
 //!   app dashboard's factory overview.
@@ -73,6 +75,7 @@ pub mod prompt_escalation;
 pub mod prompts;
 pub mod proposal;
 pub mod recipe;
+pub mod review_evidence;
 pub mod review_loop;
 pub mod review_merge;
 pub mod review_rounds;

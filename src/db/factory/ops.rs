@@ -19,12 +19,12 @@ use super::{
 use crate::db::{Database, retry_on_busy};
 use crate::factory::approval::{ROUND_NOTE_KEYS, TaskApproval, approval_from_events};
 use crate::factory::outcome::{
-    AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, OwnerActionOutcome, PlanRunOutcome,
-    RunPlan, RunTransitionOutcome, SettingsOutcome, StageMoveOutcome, StartRunOutcome,
-    WorkspaceProblem,
+    AgentFinish, AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, OwnerActionOutcome,
+    PlanRunOutcome, RunPlan, RunTransitionOutcome, SettingsOutcome, StageMoveOutcome,
+    StartRunOutcome, WorkspaceProblem,
 };
-use crate::factory::parse_time;
 use crate::factory::state::FactorySettingsPatch;
+use crate::factory::{FactoryError, parse_time, review_evidence};
 use crate::model::{
     Factory, FactoryEvent, FactoryEventKind, FactoryMembership, FactoryRun, FactoryStatus,
     FactoryTask, LeaseConflict, LeaseKind, MembershipRole, RunStatus, SpawnBlock, SpawnDecision,
@@ -788,8 +788,10 @@ impl Database {
     /// dependency is not `done` (a missing one counts as unmet); or if
     /// `refuse_if_active_run` and a run on the task is unsettled.
     ///
-    /// With `require_approval` (an agent's move to `done`, D32) it is also
-    /// refused unless the owner approved the task's current round. The
+    /// With `finish` (an agent's move to `done`, D32) it is also refused
+    /// unless the owner approved the task's current round or, with
+    /// `auto_approve_tasks` and nobody asked, a review of the task's
+    /// current work passed (`factory::review_evidence`). The
     /// round is read inside this write transaction (`BEGIN IMMEDIATE`: the
     /// write lock is held from the first read), so an owner's change
     /// request either committed before and is seen here, or waits for this
@@ -804,7 +806,7 @@ impl Database {
         to: TaskStage,
         require_deps_done: bool,
         refuse_if_active_run: bool,
-        require_approval: bool,
+        finish: Option<AgentFinish<'_>>,
         reason: Option<&str>,
     ) -> rusqlite::Result<StageMoveOutcome> {
         retry_on_busy(|| {
@@ -824,17 +826,27 @@ impl Database {
             if refuse_if_active_run && let Some(run_id) = active_run_on_task(&tx, task_id)? {
                 return Ok(StageMoveOutcome::ActiveRun(run_id));
             }
-            if require_approval {
+            if let Some(finish) = finish {
                 // On `self.conn`, the transaction's own connection.
-                let auto_approve = get_factory_in(&tx, &current.factory_id)?
-                    .is_some_and(|f| f.permissions.auto_approve_tasks);
+                let auto = get_factory_in(&tx, &current.factory_id)?
+                    .filter(|f| f.permissions.auto_approve_tasks);
                 let events =
                     self.list_factory_timeline_events(&current.factory_id, ROUND_NOTE_KEYS)?;
                 let approval = approval_from_events(&events, task_id);
-                let ok = approval == TaskApproval::Approved
-                    || (auto_approve && approval == TaskApproval::NotRequested);
-                if !ok {
-                    return Ok(StageMoveOutcome::ApprovalRequired(approval));
+                match (&approval, auto) {
+                    (TaskApproval::Approved, _) => {}
+                    (TaskApproval::NotRequested, Some(factory)) => {
+                        let stands = review_evidence::for_task(self, &factory, &current)
+                            .map_err(|e| match e {
+                                FactoryError::Db(e) => e,
+                                e => rusqlite::Error::ToSqlConversionFailure(Box::new(e)),
+                            })?
+                            .and_then(|passed| passed.at_head(finish.head));
+                        if let Err(gap) = stands {
+                            return Ok(StageMoveOutcome::ReviewRequired(gap));
+                        }
+                    }
+                    _ => return Ok(StageMoveOutcome::ApprovalRequired(approval)),
                 }
             }
             let Some(moved) = move_stage_in(&tx, task_id, from, to, None, reason)? else {

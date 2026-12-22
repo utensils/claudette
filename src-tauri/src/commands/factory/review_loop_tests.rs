@@ -460,8 +460,8 @@ async fn an_implement_run_is_refused_while_the_loop_waits() {
     assert!(loop_state(&f, &task).waiting_round().is_some());
     // The lead may not send it back to work; the board (the owner) may,
     // and the implement run is still refused there.
-    let err =
-        fstate::move_task_for_agent(&f.db(), &task.id, TaskStage::InFlight, None).unwrap_err();
+    let err = fstate::move_task_for_agent(&f.db(), &task.id, TaskStage::InFlight, None, None)
+        .unwrap_err();
     assert_eq!(err.code(), "review_round_cap", "{err}");
     fstate::move_task(&f.db(), &task.id, TaskStage::InFlight, None).unwrap();
     let before = runs_of(&f, RoleKind::Implement).len();

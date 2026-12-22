@@ -160,6 +160,15 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
     ) -> Result<RestoredWorkspace, RestoreError>;
     /// Create a fresh chat session tab named `name`.
     async fn create_session(&self, workspace_id: &str, name: &str) -> Result<String, String>;
+    /// The head commit of `worktree` and its merge base with `base_branch`,
+    /// each `None` when git cannot tell.
+    async fn branch_shas(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+    ) -> (Option<String>, Option<String>) {
+        claudette::factory::review_rounds::resolve::branch_shas(worktree, base_branch).await
+    }
     /// Send `prompt` as a user turn. Returns once the turn has started.
     async fn send_prompt(
         &self,
