@@ -36,7 +36,7 @@ If a refresh fails, the earlier rows stay on screen under **Couldn't refresh**, 
 
 ## Review a pull request
 
-**Review** starts an agent on the pull request in the background. You stay on the page, so you can start several.
+**Review** starts an agent on the pull request in the background. You stay on the page, so you can start several. If the repository has required inputs, Claudette asks for them first; cancelling starts nothing. If the review workspace is busy with something else, such as a chat turn of yours, the row says why and nothing starts. Your model choice and note are kept for a retry.
 
 The arrow beside it changes this one review: the model, the effort (if the model has one), and a note added to the prompt. It also says whose prompt will run and links to the project's review settings.
 
@@ -47,14 +47,14 @@ The prompt and model come from [your project settings, then `.claudette.json`, t
 | **Review** | No review of yours is known. | Start one. |
 | **Starting review…** | You just clicked. | Wait. |
 | **Reviewing · 4m** | A review is running. | Open the workspace. |
-| **Has a question for you**, **Has a plan for you to approve**, **Waiting for your approval** | The review is waiting for you. | Open the workspace to answer. |
+| **Has a question for you**, **Has a plan for you to approve**, **Waiting for your approval**, **Waiting for you** | The review is waiting for you. | Open the workspace to answer. |
 | **Reviewed yesterday, nothing new** | Nothing was pushed since. Without a latest commit from the provider, only the date shows. | Open the workspace. |
 | **Review 3 new commits** | The pull request moved on since the review. | Review what's new. |
 | **Review new changes** | It moved on, but the commits can't be counted, for example after a force push. | Review again. |
 | **Review was stopped**, **Review didn't finish** | The last review ended early. | **Review again**, or open the workspace. |
 | **Review workspace** | There is a review workspace, but no record of how its review went. | **Review again**, or open it. |
 | **You reviewed this Dec 18** | You reviewed it on the provider, or in a workspace that is now archived. | **Review again**. |
-| **Your workspace** | You have a workspace on its branch, or one you sent it to. | Open it. |
+| **Your workspace** | You have a workspace on its branch, or one you sent it to. There is no **Review** button then. | Open it. |
 | **Couldn't start the review** | The reason is shown. | **Try again** with the same options. |
 
 Rows from a fork also say **Its code won't run until you allow it**. **Setup script not run** marks a review you started from this page whose setup script was skipped; the note goes away when you restart Claudette.
@@ -77,12 +77,12 @@ A review is **read-only**. The agent can read files and run a few read-only comm
 **It posts only when you approve.** Ask it to post, or say so in your prompt. Each `gh pr comment` or `gh pr review` shows an approval card with the exact command. It must name this pull request by its full URL; anything else is refused. Posting works for GitHub pull requests only, and not from a paired remote server.
 
 :::caution
-Your own Codex rules (`~/.codex/rules`) stay in force. If they allow `git push`, a Codex reviewer can push. If they allow `gh pr comment` or `gh pr review`, it can post without the approval card.
+Your own Codex rules (`~/.codex/rules`) stay in force. A rule that allows a command lets a Codex reviewer run it without asking. So rules that allow `git push` let it push, and rules that allow `gh pr comment` let it post without the approval card.
 :::
 
 **Pull requests from the same repository are trusted.** Their project agent settings (such as `.claude/`, with its hooks) and `.env` load for the reviewer, because their authors can already push to the repository. `GH_REPO`, `GH_HOST` and `GH_CONFIG_DIR` from environment files such as `.env` are ignored for the reviewer. That doesn't cover a `nix develop` shell or the `env` section of `.claude/settings.json`.
 
-Claude Code and Codex can run reviews. Agents that connect over ACP, such as Antigravity, can't, because Claudette can't hold them to read-only.
+Claude Code and Codex can run reviews. [ACP agents can't](/claudette/features/per-repo-settings/#pull-request-reviews).
 
 ## Right-click actions
 
@@ -105,7 +105,7 @@ Choose **Open**, **Mine** (issues you opened) or **Assigned** (issues assigned t
 
 - After you restart Claudette, a review that was waiting for you shows as **Review didn't finish**.
 - GitLab doesn't report approvals or whether a reviewer has reviewed, so rows only say who the reviewers are. A GitLab reviewer can't post; you read the review in chat.
-- Custom SCM plugins need to report [a few extra fields](/claudette/features/scm-providers/#optional-pull-request-data) for reviews to work.
+- A custom SCM plugin must report a pull request's [`head_sha`](/claudette/features/scm-providers/#optional-pull-request-data), or it can't be reviewed. Without `is_fork`, Claudette treats it as a fork.
 
 ## Troubleshooting
 

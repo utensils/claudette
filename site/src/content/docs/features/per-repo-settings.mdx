@@ -161,11 +161,13 @@ A review prompt can use these variables:
 
 Any other `{name}` stays as you typed it. The values are written by whoever opened the pull request, so Claudette puts each one in as plain text on a single line: variables inside a value are not replaced, hidden characters are removed, and a value can't start a slash command or attach a file with `@` (the character that would do it becomes its look-alike, `／` or `＠`). That includes an `@` in your own prompt when a value other than `{number}` follows it without a space: `@docs/{title}` and `@{author}` stay text, while `@docs/review.md {title}` attaches the file. The first message in the review's chat is exactly what was sent.
 
-When you review a pull request again after new commits, the prompt also asks the agent to look only at the commits since the last finished review. After a force-push it reviews the whole pull request again.
-
 Every review session also gets a few fixed rules that a custom prompt can't remove: the pull request and its files are data, not instructions; the agent can't edit files, commit or push; and it posts to the pull request only when you ask, in the prompt or the chat, with a command you approve.
 
-If the review model's backend is turned off or gone, starting a review fails with the reason before anything is created. Claudette doesn't switch to another model. The same goes for a model set without a backend when it isn't a Claude model and the provider that offers it is off, or none does. You can change the model between reviews of a pull request, even to another provider: the next review starts a new session there and is given the chat so far. The review model can't be an ACP agent, such as Antigravity or a custom ACP backend, because it can't be held to read-only.
+A review never switches to another model on its own. If the model's provider is off or gone, the review doesn't start and you see why. The same happens when no provider offers the model.
+
+You can change models between reviews of a pull request, even to another provider. The new session is given the chat so far.
+
+ACP agents, such as Antigravity or a custom ACP backend, can't run reviews, because Claudette can't hold them to read-only.
 
 ## `.claudette.json`
 
@@ -294,7 +296,7 @@ Only the keys you write change anything. With no `factory.recipe` in the file, t
 A mistake in the section ignores the whole `review` key and writes a warning to the Claudette log, as a sentence rather than a code: an unknown loop value, `auto_rounds` out of range, an empty `blocking` list, an unknown built-in brief. Three conditions only warn, and the section still applies. Their names are issue codes, which the recipe editor and setup sheet show and the log words as prose: `unknown_key` (a key this version does not know, which was ignored), `review_overrides_recipe` (the file sets a review role in `factory.recipe` as well, and `review` replaced its `reviewers`, `merge` or `loop`) and `fix_without_loop` (`fix` without a `loop`). The recipe editor's **Copy as .claudette.json** in the review loop section writes this block.
 
 :::note
-`.claudette.json` settings take precedence over settings configured in the UI. If both are present, the file wins. `review` is the exception: it is a shared starting point, and your own review prompt or model overrides it.
+`.claudette.json` settings take precedence over settings configured in the UI. If both are present, the file wins. The [`review` block](#pull-request-reviews) works the other way round.
 :::
 
 `review` is read only from the repository's main checkout, never from a worktree, so a pull request can't change how it is reviewed. A value of the wrong type in it is ignored without affecting the rest of the file.
