@@ -9,10 +9,13 @@
 //!   what it asks an executor to do.
 //! - [`engine`] is one pure function over those: no database, clock,
 //!   randomness or I/O.
+//! - [`combine`] joins the reports of a step's reviewers. The engine does not
+//!   call it.
 //!
 //! Not to be confused with Claude Code's own Workflow tool, whose runs the
 //! chat shows. Nothing in the app calls this module yet.
 
+pub mod combine;
 pub mod engine;
 pub mod error;
 pub mod event;
