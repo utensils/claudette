@@ -695,3 +695,84 @@ fn acp_harnesses_are_refused() {
         assert!(check_review_harness(harness).is_ok(), "{harness:?}");
     }
 }
+
+/// Every variable comes from the provider's answer to this call. The hostile
+/// text in it stays one inert value.
+#[tokio::test]
+async fn the_prompt_uses_the_values_looked_up_for_this_call() {
+    let f = Fixture::new();
+    let sha = f.push_pr(7, "one");
+    let host = Host::with([answer(7, &sha)]);
+    let out = f.create(&host, 7).await.unwrap();
+    assert_eq!(
+        out.prompt(
+            "{number}|{title}|{url}|{author}|{branch}|{base}|{x}",
+            Some("Mind {title}")
+        ),
+        Some(
+            "7|Add $(touch pwned)|https://h.test/pull/7|a|main; touch pwned|main|{x}\n\n\
+             Mind {title}"
+                .to_string()
+        )
+    );
+
+    // A renamed pull request is described by its new title, not the stored one.
+    let mut renamed = answer(7, &sha);
+    renamed["title"] = json!("New title");
+    renamed["author"] = json!(null);
+    renamed.as_object_mut().unwrap().remove("base");
+    let out = f.create(&Host::with([renamed]), 7).await.unwrap();
+    assert_eq!(
+        out.prompt("{title}|{author}|{base}", None).unwrap(),
+        "New title||"
+    );
+}
+
+#[tokio::test]
+async fn nothing_to_start_has_no_prompt() {
+    let f = Fixture::new();
+    let sha = f.push_pr(7, "one");
+    let host = Host::with([answer(7, &sha)]);
+    f.create(&host, 7).await.unwrap();
+    host.busy.store(true, Ordering::SeqCst);
+    let out = f.create(&host, 7).await.unwrap();
+    assert_eq!(out.outcome, ReviewOutcome::AlreadyRunning);
+    assert_eq!(out.prompt("R", None), None);
+}
+
+/// Only commits on top of a finished review narrow the next one.
+#[tokio::test]
+async fn a_re_review_asks_only_about_commits_on_top_of_the_reviewed_one() {
+    let f = Fixture::new();
+    let one = f.push_pr(7, "one");
+    let review = async |sha: &str| {
+        let out = f.create(&Host::with([answer(7, sha)]), 7).await.unwrap();
+        (out.prompt("R", None).unwrap(), out.workspace.id)
+    };
+    let (first, ws) = review(&one).await;
+    assert_eq!(first, "R");
+
+    // Pushed to, but the first review never finished.
+    let two = f.push_pr(7, "two");
+    assert_eq!(review(&two).await.0, "R");
+
+    f.db().mark_reviewed(&ws, &two).unwrap();
+    // Nothing new: the whole pull request again.
+    assert_eq!(review(&two).await.0, "R");
+
+    let three = f.push_pr(7, "three");
+    let (again, _) = review(&three).await;
+    assert!(again.starts_with("R\n\n"), "{again}");
+    assert!(again.contains(&format!("only the new commits, {two}..{three}.")));
+
+    // Force-pushed: `three` is reviewed and no longer in the pull request.
+    f.db().mark_reviewed(&ws, &three).unwrap();
+    git_out(&f.dir.path().join("author"), &["reset", "--hard", "HEAD~2"]);
+    let four = f.push_pr(7, "four");
+    assert_eq!(review(&four).await.0, "R");
+
+    // Reviewed at a commit this repository no longer has.
+    f.db().mark_reviewed(&ws, &"1".repeat(40)).unwrap();
+    let five = f.push_pr(7, "five");
+    assert_eq!(review(&five).await.0, "R");
+}
