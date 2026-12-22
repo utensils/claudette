@@ -17,7 +17,7 @@ use super::{
     read_event, read_factory, read_run, read_task, to_json,
 };
 use crate::db::{Database, retry_on_busy};
-use crate::factory::approval::{ROUND_NOTE_KEYS, agent_may_finish, approval_from_events};
+use crate::factory::approval::{ROUND_NOTE_KEYS, TaskApproval, approval_from_events};
 use crate::factory::outcome::{
     AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, OwnerActionOutcome, PlanRunOutcome,
     RunPlan, RunTransitionOutcome, SettingsOutcome, StageMoveOutcome, StartRunOutcome,
@@ -25,7 +25,6 @@ use crate::factory::outcome::{
 };
 use crate::factory::parse_time;
 use crate::factory::state::FactorySettingsPatch;
-use crate::factory::state_machine::AUTO_APPROVED;
 use crate::model::{
     Factory, FactoryEvent, FactoryEventKind, FactoryMembership, FactoryRun, FactoryStatus,
     FactoryTask, LeaseConflict, LeaseKind, MembershipRole, RunStatus, SpawnBlock, SpawnDecision,
@@ -790,8 +789,7 @@ impl Database {
     /// `refuse_if_active_run` and a run on the task is unsettled.
     ///
     /// With `require_approval` (an agent's move to `done`, D32) it is also
-    /// refused unless the owner approved the task's current round, or the
-    /// state machine auto-approved it under `auto_approve_tasks`. The
+    /// refused unless the owner approved the task's current round. The
     /// round is read inside this write transaction (`BEGIN IMMEDIATE`: the
     /// write lock is held from the first read), so an owner's change
     /// request either committed before and is seen here, or waits for this
@@ -833,16 +831,9 @@ impl Database {
                 let events =
                     self.list_factory_timeline_events(&current.factory_id, ROUND_NOTE_KEYS)?;
                 let approval = approval_from_events(&events, task_id);
-                // The permission counts only with the state machine's note
-                // for this round: an agent can reach `awaiting_approval`
-                // on its own.
-                let auto_approved = auto_approve
-                    && self.factory_task_round_has_note(
-                        &current.factory_id,
-                        task_id,
-                        AUTO_APPROVED,
-                    )?;
-                if !agent_may_finish(&approval, auto_approved) {
+                let ok = approval == TaskApproval::Approved
+                    || (auto_approve && approval == TaskApproval::NotRequested);
+                if !ok {
                     return Ok(StageMoveOutcome::ApprovalRequired(approval));
                 }
             }

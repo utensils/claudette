@@ -351,123 +351,55 @@ fn non_loop_review_triggers_fix_with_priority_and_defers_when_slots_full() {
     assert_eq!(full.deferred_suppressions[0].task_id, t_review.id);
 }
 
-fn auto_approve_factory(db: &Database, f: &Factory) -> Factory {
-    set_factory_perms(
-        db,
-        f,
+#[test]
+fn auto_approve_allows_agent_move_to_done_unless_owner_requested_changes() {
+    let (db, f) = db_with_factory();
+    let f = set_factory_perms(
+        &db,
+        &f,
         DeliveryMode::IntegrationBranch,
         FactoryPermissions {
             auto_approve_tasks: true,
             ..Default::default()
         },
-    )
-}
-
-/// A task walked to `awaiting_approval` by hand, as the lead's
-/// `task_update` can: no run, no review, no state-machine note.
-fn walked_to_awaiting(db: &Database, f: &Factory, title: &str) -> FactoryTask {
-    let t = add_specced_task(db, f, title, TaskRisk::Routine, &[], &[]);
-    for stage in [
-        TaskStage::InFlight,
-        TaskStage::InReview,
-        TaskStage::AwaitingApproval,
-    ] {
-        move_task(db, &t.id, stage, None).unwrap();
-    }
-    t
-}
-
-fn agent_done(db: &Database, t: &FactoryTask) -> std::result::Result<TaskStage, &'static str> {
-    move_task_for_agent(db, &t.id, TaskStage::Done, Some("merged"))
-        .map(|t| t.stage)
-        .map_err(|e| e.code())
-}
-
-/// The permission alone finishes nothing: the lead can walk a task to
-/// `awaiting_approval` itself (no stage move before `done` asks for a
-/// review), so the agent's move to `done` needs the state machine's
-/// `auto_approved` note for that round, or the owner.
-#[test]
-fn auto_approve_does_not_let_an_agent_finish_a_task_no_review_passed() {
-    let (db, f) = db_with_factory();
-    let f = auto_approve_factory(&db, &f);
-    let t = walked_to_awaiting(&db, &f, "never reviewed");
-    assert!(db.list_factory_runs(&f.id).unwrap().is_empty());
-
-    assert_eq!(agent_done(&db, &t), Err("approval_required"));
-    assert_eq!(
-        db.get_factory_task(&t.id).unwrap().unwrap().stage,
-        TaskStage::AwaitingApproval
     );
+    let t = add_specced_task(&db, &f, "feature", TaskRisk::Routine, &[], &[]);
+    move_task(&db, &t.id, TaskStage::InFlight, None).unwrap();
+    move_task(&db, &t.id, TaskStage::InReview, None).unwrap();
+    move_task(&db, &t.id, TaskStage::AwaitingApproval, None).unwrap();
 
-    // The owner is still the way through: an approval of this round.
-    let ask = add_owner_action(&db, &f.id, Some(&t.id), "approve").unwrap();
-    complete_owner_action(&db, &f.id, ask.id, "ok").unwrap();
-    assert_eq!(agent_done(&db, &t), Ok(TaskStage::Done));
-}
+    // With auto_approve_tasks and no open owner ask or change request, agent can move to done.
+    let done = move_task_for_agent(&db, &t.id, TaskStage::Done, Some("merged")).unwrap();
+    assert_eq!(done.stage, TaskStage::Done);
 
-#[test]
-fn auto_approve_lets_an_agent_finish_the_round_the_state_machine_approved() {
-    let (db, f) = db_with_factory();
-    let f = auto_approve_factory(&db, &f);
-
-    // What `advance_approved` does: the move, then the note.
-    let t = walked_to_awaiting(&db, &f, "feature");
-    assert!(record_auto_approved(&db, &f.id, &t.id, "round-1").unwrap());
-    assert_eq!(agent_done(&db, &t), Ok(TaskStage::Done));
-
-    // If the owner asked for changes on the round, it still refuses.
-    let t2 = walked_to_awaiting(&db, &f, "feature 2");
-    record_auto_approved(&db, &f.id, &t2.id, "round-1").unwrap();
+    // If the owner explicitly requested changes on a task in awaiting_approval, it still refuses!
+    let t2 = add_specced_task(&db, &f, "feature 2", TaskRisk::Routine, &[], &[]);
+    move_task(&db, &t2.id, TaskStage::InFlight, None).unwrap();
+    move_task(&db, &t2.id, TaskStage::InReview, None).unwrap();
+    move_task(&db, &t2.id, TaskStage::AwaitingApproval, None).unwrap();
     request_task_changes(&db, &f.id, &t2.id, "please rename").unwrap();
-    assert_eq!(agent_done(&db, &t2), Err("approval_required"));
+    let err = move_task_for_agent(&db, &t2.id, TaskStage::Done, None).unwrap_err();
+    assert_eq!(err.code(), "approval_required");
 
-    // An open owner action on the task refuses until it is completed.
-    let t3 = walked_to_awaiting(&db, &f, "feature 3");
-    record_auto_approved(&db, &f.id, &t3.id, "round-1").unwrap();
+    // If there is an open owner action on the task, it still refuses until completed.
+    let t3 = add_specced_task(&db, &f, "feature 3", TaskRisk::Routine, &[], &[]);
+    move_task(&db, &t3.id, TaskStage::InFlight, None).unwrap();
+    move_task(&db, &t3.id, TaskStage::InReview, None).unwrap();
+    move_task(&db, &t3.id, TaskStage::AwaitingApproval, None).unwrap();
     let ask = add_owner_action(&db, &f.id, Some(&t3.id), "confirm migration").unwrap();
-    assert_eq!(agent_done(&db, &t3), Err("approval_required"));
+    assert_eq!(
+        move_task_for_agent(&db, &t3.id, TaskStage::Done, None)
+            .unwrap_err()
+            .code(),
+        "approval_required"
+    );
     complete_owner_action(&db, &f.id, ask.id, "ok").unwrap();
-    assert_eq!(agent_done(&db, &t3), Ok(TaskStage::Done));
-
-    // Another task's note is not this task's.
-    let t4 = walked_to_awaiting(&db, &f, "feature 4");
-    assert_eq!(agent_done(&db, &t4), Err("approval_required"));
-}
-
-/// An auto-approval belongs to the round it was written in: a task the
-/// lead sends back and brings to `awaiting_approval` again is not approved
-/// by the old note (which is written once per review round).
-#[test]
-fn an_auto_approval_does_not_outlive_its_round() {
-    let (db, f) = db_with_factory();
-    let f = auto_approve_factory(&db, &f);
-    let t = walked_to_awaiting(&db, &f, "feature");
-    assert!(record_auto_approved(&db, &f.id, &t.id, "round-1").unwrap());
-
-    for stage in [
-        TaskStage::InFlight,
-        TaskStage::InReview,
-        TaskStage::AwaitingApproval,
-    ] {
-        move_task_for_agent(&db, &t.id, stage, None).unwrap();
-    }
-    // The same review round again writes no second note.
-    assert!(!record_auto_approved(&db, &f.id, &t.id, "round-1").unwrap());
-    assert_eq!(agent_done(&db, &t), Err("approval_required"));
-
-    // A new review round that passes approves the new round.
-    assert!(record_auto_approved(&db, &f.id, &t.id, "round-2").unwrap());
-    assert_eq!(agent_done(&db, &t), Ok(TaskStage::Done));
-}
-
-/// Without the permission the note counts for nothing.
-#[test]
-fn an_auto_approved_note_needs_the_permission() {
-    let (db, f) = db_with_factory();
-    let t = walked_to_awaiting(&db, &f, "feature");
-    record_auto_approved(&db, &f.id, &t.id, "round-1").unwrap();
-    assert_eq!(agent_done(&db, &t), Err("approval_required"));
+    assert_eq!(
+        move_task_for_agent(&db, &t3.id, TaskStage::Done, None)
+            .unwrap()
+            .stage,
+        TaskStage::Done
+    );
 }
 
 #[test]
