@@ -47,6 +47,7 @@ export function wireSplit(split: string): MetricSplit | undefined {
     case "repository":
     case "model":
     case "effort":
+    case "workspace":
       return split;
     case "backend":
       return "backend_kind";

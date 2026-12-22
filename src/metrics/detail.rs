@@ -39,9 +39,9 @@ use rusqlite::{Connection, params};
 
 use super::{MERGED_SESSIONS_CTE, MetricsRange, start_utc_sql};
 use crate::model::{
-    ChurnCounts, ChurnDetail, CommitRow, CommitsDetail, DailyPoint, FailedSessionRow, MetricDetail,
-    MetricKind, MetricSplit, RepoSplit, RowList, SessionRow, SessionsDetail, SuccessCounts,
-    SuccessDetail,
+    ChurnCounts, ChurnDetail, CommitRow, CommitSessionRow, CommitsDetail, DailyPoint,
+    FailedSessionRow, MetricDetail, MetricKind, MetricSplit, RepoSplit, RowList, SessionRow,
+    SessionsDetail, SuccessCounts, SuccessDetail, WorkspaceLabel,
 };
 
 /// Most rows any detail list returns.
@@ -96,18 +96,50 @@ pub fn metric_detail(
     metric_detail_with(&conn, metric, range, split)
 }
 
-/// `true` when the daily series should be split by repository.
+/// What a daily series is stacked by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SeriesSplit {
+    None,
+    Repository,
+    /// Commits and churn.
+    Workspace,
+    /// Sessions: each session's dominant model ([`session_turn_key`]).
+    Model,
+    /// Sessions: each session's dominant backend kind.
+    BackendKind,
+}
+
+impl SeriesSplit {
+    /// SQL for a row's split key, over the series table aliased `x`; `None`
+    /// when the series is not split. Never NULL: a row the split can't place
+    /// gets the blank key `''`.
+    fn key_sql(self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Repository => Some("x.repository_id".to_string()),
+            Self::Workspace => Some("COALESCE(x.workspace_id, '')".to_string()),
+            Self::Model => Some(session_turn_key("model")),
+            Self::BackendKind => Some(session_turn_key("backend_kind")),
+        }
+    }
+}
+
+/// Which splits each metric accepts.
 fn validate_split(
     metric: MetricKind,
     split_by: Option<MetricSplit>,
-) -> Result<bool, MetricDetailError> {
-    match metric {
-        MetricKind::Cost | MetricKind::Tokens => Err(MetricDetailError::NotAvailable(metric)),
-        _ => match split_by {
-            None | Some(MetricSplit::None) => Ok(false),
-            Some(MetricSplit::Repository) => Ok(true),
-            Some(split) => Err(MetricDetailError::UnsupportedSplit { metric, split }),
-        },
+) -> Result<SeriesSplit, MetricDetailError> {
+    use MetricKind as K;
+    if matches!(metric, K::Cost | K::Tokens) {
+        return Err(MetricDetailError::NotAvailable(metric));
+    }
+    match (metric, split_by) {
+        (_, None | Some(MetricSplit::None)) => Ok(SeriesSplit::None),
+        (_, Some(MetricSplit::Repository)) => Ok(SeriesSplit::Repository),
+        (K::Commits | K::Churn, Some(MetricSplit::Workspace)) => Ok(SeriesSplit::Workspace),
+        (K::Sessions, Some(MetricSplit::Model)) => Ok(SeriesSplit::Model),
+        (K::Sessions, Some(MetricSplit::BackendKind)) => Ok(SeriesSplit::BackendKind),
+        (_, Some(split)) => Err(MetricDetailError::UnsupportedSplit { metric, split }),
     }
 }
 
@@ -115,13 +147,13 @@ fn metric_detail_with(
     conn: &Connection,
     metric: MetricKind,
     range: Option<MetricsRange>,
-    by_repo: bool,
+    split: SeriesSplit,
 ) -> Result<MetricDetail, MetricDetailError> {
     Ok(match metric {
-        MetricKind::Sessions => MetricDetail::Sessions(sessions_detail(conn, range, by_repo)?),
-        MetricKind::Success => MetricDetail::Success(success_detail(conn, range, by_repo)?),
-        MetricKind::Commits => MetricDetail::Commits(commits_detail(conn, range, by_repo)?),
-        MetricKind::Churn => MetricDetail::Churn(churn_detail(conn, range, by_repo)?),
+        MetricKind::Sessions => MetricDetail::Sessions(sessions_detail(conn, range, split)?),
+        MetricKind::Success => MetricDetail::Success(success_detail(conn, range, split)?),
+        MetricKind::Commits => MetricDetail::Commits(commits_detail(conn, range, split)?),
+        MetricKind::Churn => MetricDetail::Churn(churn_detail(conn, range, split)?),
         MetricKind::Cost | MetricKind::Tokens => {
             return Err(MetricDetailError::NotAvailable(metric));
         }
@@ -260,9 +292,10 @@ fn bucket<T: Accum>(
     conn: &Connection,
     range: Option<MetricsRange>,
     src: &Source<'_>,
-    by_repo: bool,
+    split: SeriesSplit,
     read: impl Fn(&rusqlite::Row<'_>, usize) -> rusqlite::Result<T>,
 ) -> Result<Buckets<T>, rusqlite::Error> {
+    let split_key = split.key_sql();
     let per_repo = repo_totals(conn, src, &read)?;
     let mut total = T::default();
     per_repo.iter().for_each(|(_, v)| total.add(*v));
@@ -271,15 +304,17 @@ fn bucket<T: Accum>(
     let daily = match series_window(conn, range, src)? {
         Some((start, end)) => {
             let mut per_day: HashMap<String, DailyPoint<T>> = HashMap::new();
-            for (day, repo, value) in daily_rows(conn, src, &start, &end, &read)? {
+            for (day, key, value) in
+                daily_rows(conn, src, split_key.as_deref(), &start, &end, &read)?
+            {
                 let point = per_day.entry(day.clone()).or_insert_with(|| DailyPoint {
                     date: day,
                     value: T::default(),
                     splits: BTreeMap::new(),
                 });
                 point.value.add(value);
-                if by_repo {
-                    point.splits.entry(repo).or_default().add(value);
+                if let Some(key) = key {
+                    point.splits.entry(key).or_default().add(value);
                 }
             }
             series_days(conn, &start, &end)?
@@ -352,16 +387,18 @@ fn repo_totals<T>(
         .collect()
 }
 
-/// `(local date, repository id, value)` for the headline window's rows
-/// dated `start..=end`. The day window is applied in SQL, so rows outside
-/// it are never read.
+/// `(local date, split key, value)` for the headline window's rows dated
+/// `start..=end`, the key from `split_key` (SQL over the table aliased `x`),
+/// or one unkeyed value per day when `None`. The day window is applied in
+/// SQL, so rows outside it are never read.
 fn daily_rows<T>(
     conn: &Connection,
     src: &Source<'_>,
+    split_key: Option<&str>,
     start: &str,
     end: &str,
     read: &impl Fn(&rusqlite::Row<'_>, usize) -> rusqlite::Result<T>,
-) -> Result<Vec<(String, String, T)>, rusqlite::Error> {
+) -> Result<Vec<(String, Option<String>, T)>, rusqlite::Error> {
     let Source {
         cte,
         table,
@@ -369,12 +406,13 @@ fn daily_rows<T>(
         filter,
         values,
     } = src;
+    let key = split_key.unwrap_or("NULL");
     let mut stmt = conn.prepare(&format!(
         "{cte}
-         SELECT {day} AS d, repository_id, {values}
-         FROM {table}
+         SELECT {day} AS d, {key} AS k, {values}
+         FROM {table} x
          WHERE ({filter}) AND {day} BETWEEN ?1 AND ?2
-         GROUP BY d, repository_id"
+         GROUP BY d, k"
     ))?;
     stmt.query_map(params![start, end], |row| {
         Ok((row.get(0)?, row.get(1)?, read(row, 2)?))
@@ -464,6 +502,41 @@ fn count(conn: &Connection, sql: &str) -> Result<u64, rusqlite::Error> {
 /// Local day a session counts on.
 const SESSION_DAY: &str = "date(started_at, 'localtime')";
 
+/// How far a turn's `created_at` may fall outside its session's
+/// `started_at..ended_at` and still count as the session's, in days (five
+/// minutes): the two clocks are stamped at different points of a turn.
+const TURN_SLACK_DAYS: f64 = 5.0 / 1440.0;
+
+/// SQL for a `merged_sessions` row's (aliased `x`) most frequent non-blank
+/// `turn_usage.{column}`, ties broken by value, or `''` when none.
+///
+/// Sessions record no model or backend themselves. A session's turns are
+/// those of the chat whose current agent session it is (the only stored
+/// link, as for `chat_session_id` in lists), timed within the session. So a
+/// session gets the blank key when its chat has since moved to a new agent
+/// session, when it ran before per-turn usage was recorded, and for every
+/// deleted or summary row: the blank key's series is "unattributed", never
+/// a guess.
+fn session_turn_key(column: &str) -> String {
+    format!(
+        "COALESCE((
+            SELECT t.{column} FROM turn_usage t
+            WHERE x.source = 'live'
+              AND t.workspace_id = x.workspace_id
+              AND t.chat_session_id IN (
+                  SELECT cs.id FROM chat_sessions cs
+                  WHERE cs.workspace_id = x.workspace_id AND cs.session_id = x.id
+              )
+              AND julianday(t.created_at) >= julianday(x.started_at) - {TURN_SLACK_DAYS}
+              AND julianday(t.created_at) <= julianday(COALESCE(x.ended_at, 'now')) + {TURN_SLACK_DAYS}
+              AND COALESCE(t.{column}, '') != ''
+            GROUP BY t.{column}
+            ORDER BY COUNT(*) DESC, t.{column}
+            LIMIT 1
+        ), '')"
+    )
+}
+
 /// Columns of a [`SessionRow`], read from `x` (a filtered `merged_sessions`)
 /// joined with [`WORKSPACE_NAME_JOINS`].
 const SESSION_ROW_COLUMNS: &str = "
@@ -533,7 +606,7 @@ fn session_list<T>(
 fn sessions_detail(
     conn: &Connection,
     range: Option<MetricsRange>,
-    by_repo: bool,
+    split: SeriesSplit,
 ) -> Result<SessionsDetail, rusqlite::Error> {
     let window = session_window(range);
     let src = Source {
@@ -543,7 +616,7 @@ fn sessions_detail(
         filter: &window,
         values: "SUM(session_count)",
     };
-    let b = bucket(conn, range, &src, by_repo, read_u64)?;
+    let b = bucket(conn, range, &src, split, read_u64)?;
     Ok(SessionsDetail {
         total: b.total,
         daily: b.daily,
@@ -555,7 +628,7 @@ fn sessions_detail(
 fn success_detail(
     conn: &Connection,
     range: Option<MetricsRange>,
-    by_repo: bool,
+    split: SeriesSplit,
 ) -> Result<SuccessDetail, rusqlite::Error> {
     let window = success_window(range);
     // Running sessions (no `ended_at`) never reach the rate.
@@ -567,7 +640,7 @@ fn success_detail(
         filter: &ended,
         values: "SUM(success_count), SUM(session_count)",
     };
-    let b = bucket(conn, range, &src, by_repo, |row, i| {
+    let b = bucket(conn, range, &src, split, |row, i| {
         Ok(SuccessCounts {
             completed_ok: read_u64(row, i)?,
             ended: read_u64(row, i + 1)?,
@@ -668,33 +741,145 @@ fn commit_list(
     Ok(RowList { rows, total })
 }
 
+/// Commits in the range grouped by workspace, agent session and local day:
+/// the first [`LIST_LIMIT`] groups by `order` (over the grouped columns
+/// `commits`, `additions`, `deletions`, `last_at`), and how many groups
+/// there are.
+fn commit_session_list(
+    conn: &Connection,
+    range: Option<MetricsRange>,
+    order: &str,
+) -> Result<RowList<CommitSessionRow>, rusqlite::Error> {
+    // Rows of a deleted workspace stay apart from a live one's even when the
+    // ids match, like `commit_list`'s `deleted` flag.
+    let grouped = format!(
+        "SELECT workspace_id, session_id, deleted, repository_id,
+                date(committed_at, 'localtime') AS day,
+                COUNT(*) AS commits,
+                COALESCE(SUM(additions), 0) AS additions,
+                COALESCE(SUM(deletions), 0) AS deletions,
+                MAX(julianday(committed_at)) AS last_at
+         FROM merged_commits
+         WHERE {}
+         GROUP BY workspace_id, session_id, deleted, repository_id, day",
+        commit_window(range)
+    );
+    let total = count(
+        conn,
+        &format!("{MERGED_COMMITS_CTE} SELECT COUNT(*) FROM ({grouped})"),
+    )?;
+    let sql = format!(
+        "{MERGED_COMMITS_CTE}
+         SELECT x.session_id,
+                (SELECT cs.id FROM chat_sessions cs
+                 WHERE x.deleted = 0
+                   AND cs.workspace_id = x.workspace_id
+                   AND cs.session_id = x.session_id
+                 ORDER BY cs.status = 'active' DESC, cs.sort_order, cs.id
+                 LIMIT 1),
+                x.workspace_id,
+                COALESCE(w.name, dw.workspace_name), x.deleted,
+                x.repository_id, r.name, x.day,
+                x.commits, x.additions, x.deletions,
+                strftime('%Y-%m-%dT%H:%M:%SZ', x.last_at)
+         FROM ({grouped}) x
+         {WORKSPACE_NAME_JOINS}
+         ORDER BY {order}, x.workspace_id, x.session_id, x.day
+         LIMIT {LIST_LIMIT}"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(CommitSessionRow {
+                agent_session_id: row.get(0)?,
+                chat_session_id: row.get(1)?,
+                workspace_id: row.get(2)?,
+                workspace_name: row.get(3)?,
+                workspace_deleted: row.get::<_, i64>(4)? != 0,
+                repository_id: row.get(5)?,
+                repository_name: row.get(6)?,
+                day: row.get(7)?,
+                commits: read_u64(row, 8)?,
+                additions: read_u64(row, 9)?,
+                deletions: read_u64(row, 10)?,
+                last_committed_at: row.get(11)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(RowList { rows, total })
+}
+
+/// Names for the workspace keys in `daily`'s splits, when split by
+/// workspace: the live name, else the one frozen when it was deleted.
+fn workspace_labels<T>(
+    conn: &Connection,
+    split: SeriesSplit,
+    daily: &[DailyPoint<T>],
+) -> Result<Vec<WorkspaceLabel>, rusqlite::Error> {
+    if split != SeriesSplit::Workspace {
+        return Ok(Vec::new());
+    }
+    let ids: std::collections::BTreeSet<&String> = daily
+        .iter()
+        .flat_map(|p| p.splits.keys())
+        .filter(|k| !k.is_empty())
+        .collect();
+    let mut live = conn.prepare("SELECT name FROM workspaces WHERE id = ?1")?;
+    let mut frozen = conn.prepare(
+        "SELECT MAX(workspace_name) FROM deleted_workspace_summaries WHERE workspace_id = ?1",
+    )?;
+    ids.into_iter()
+        .map(|id| {
+            let name: Option<String> =
+                live.query_row([id], |row| row.get(0))
+                    .map(Some)
+                    .or_else(|e| match e {
+                        rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                        e => Err(e),
+                    })?;
+            let deleted = name.is_none();
+            let name = match name {
+                Some(n) => Some(n),
+                None => frozen.query_row([id], |row| row.get(0))?,
+            };
+            Ok(WorkspaceLabel {
+                workspace_id: id.clone(),
+                name,
+                deleted,
+            })
+        })
+        .collect()
+}
+
 fn commits_detail(
     conn: &Connection,
     range: Option<MetricsRange>,
-    by_repo: bool,
+    split: SeriesSplit,
 ) -> Result<CommitsDetail, rusqlite::Error> {
     let window = commit_window(range);
     let src = commit_source(&window, "COUNT(*)");
-    let b = bucket(conn, range, &src, by_repo, read_u64)?;
+    let b = bucket(conn, range, &src, split, read_u64)?;
     Ok(CommitsDetail {
         total: b.total,
+        workspaces: workspace_labels(conn, split, &b.daily)?,
         daily: b.daily,
         repositories: b.repositories,
         commits: commit_list(conn, range, "julianday(x.committed_at) DESC")?,
+        sessions: commit_session_list(conn, range, "x.last_at DESC")?,
     })
 }
 
 fn churn_detail(
     conn: &Connection,
     range: Option<MetricsRange>,
-    by_repo: bool,
+    split: SeriesSplit,
 ) -> Result<ChurnDetail, rusqlite::Error> {
     let window = commit_window(range);
     let src = commit_source(
         &window,
         "COALESCE(SUM(additions), 0), COALESCE(SUM(deletions), 0)",
     );
-    let b = bucket(conn, range, &src, by_repo, |row, i| {
+    let b = bucket(conn, range, &src, split, |row, i| {
         Ok(ChurnCounts {
             additions: read_u64(row, i)?,
             deletions: read_u64(row, i + 1)?,
@@ -702,12 +887,18 @@ fn churn_detail(
     })?;
     Ok(ChurnDetail {
         total: b.total,
+        workspaces: workspace_labels(conn, split, &b.daily)?,
         daily: b.daily,
         repositories: b.repositories,
         commits: commit_list(
             conn,
             range,
             "(x.additions + x.deletions) DESC, julianday(x.committed_at) DESC",
+        )?,
+        sessions: commit_session_list(
+            conn,
+            range,
+            "(x.additions + x.deletions) DESC, x.last_at DESC",
         )?,
     })
 }
