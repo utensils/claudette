@@ -455,6 +455,27 @@ mod git_gate {
     }
 
     #[tokio::test]
+    async fn the_overlay_covers_merge_drivers_hook_commands_and_nested_repos() {
+        let fx = Fixture::new(&[
+            ("merge.evil.driver", ".tools/merge %A"),
+            ("hook.evil.command", ".tools/hook"),
+        ]);
+        let wt = fx.worktree("review", CodeTrust::Untrusted).await;
+        let env = git_guard::env_overlay(Path::new(&wt), |_| None).await;
+        let value = |key: &str| {
+            let (name, _) = env
+                .iter()
+                .find(|(_, v)| v.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("{key} is not overridden"));
+            env[&name.replace("_KEY_", "_VALUE_")].clone().unwrap()
+        };
+        assert!(!value("merge.evil.driver").contains(".tools"));
+        assert_eq!(value("hook.evil.enabled"), "false");
+        assert_eq!(value("submodule.recurse"), "false");
+        assert_eq!(value("safe.bareRepository"), "explicit");
+    }
+
+    #[tokio::test]
     async fn a_restored_worktree_is_still_marked() {
         let fx = Fixture::new(&[("core.hooksPath", ".hooks")]);
         let wt = fx.worktree("review", CodeTrust::Untrusted).await;

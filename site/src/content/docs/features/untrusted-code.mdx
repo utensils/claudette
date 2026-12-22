@@ -37,7 +37,7 @@ From the command line:
 claudette workspace allow-code <workspace-id>
 ```
 
-This command refuses to run inside an agent session or a terminal of the untrusted workspace, so text in a pull request can't talk an agent into it. That is a guardrail, not a security boundary.
+This command refuses to run inside an agent session or a terminal of the untrusted workspace, so text in a pull request can't talk an agent into it. `claudette rpc allow_workspace_code` is refused the same way. That is a guardrail, not a security boundary.
 
 ## What it does not cover
 

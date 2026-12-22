@@ -121,9 +121,9 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             output::print_json(&value)?;
         }
         Action::AllowCode { id } => {
-            refuse_inside_agent(|key| std::env::var_os(key).is_some())?;
+            refuse_method_inside_agent(ALLOW_CODE_METHOD, |key| std::env::var_os(key).is_some())?;
             let params = serde_json::json!({ "workspace_id": id });
-            let value = ipc::call(&info, "allow_workspace_code", params).await?;
+            let value = ipc::call(&info, ALLOW_CODE_METHOD, params).await?;
             if json {
                 output::print_json(&value)?;
             } else {
@@ -199,6 +199,20 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+const ALLOW_CODE_METHOD: &str = "allow_workspace_code";
+
+/// [`refuse_inside_agent`] for the one method it protects. `claudette rpc`
+/// calls this too, so the raw call is refused like `workspace allow-code`.
+pub(super) fn refuse_method_inside_agent(
+    method: &str,
+    is_set: impl Fn(&str) -> bool,
+) -> Result<(), Box<dyn Error>> {
+    if method == ALLOW_CODE_METHOD {
+        refuse_inside_agent(is_set)?;
     }
     Ok(())
 }
@@ -409,7 +423,9 @@ fn render_workspace_table(value: &serde_json::Value) {
 
 #[cfg(test)]
 mod tests {
-    use super::{active_workspaces, parse_created_at, refuse_inside_agent};
+    use super::{
+        active_workspaces, parse_created_at, refuse_inside_agent, refuse_method_inside_agent,
+    };
 
     #[test]
     fn allow_code_is_refused_for_agents_and_untrusted_shells() {
@@ -421,6 +437,13 @@ mod tests {
         ] {
             assert!(refuse_inside_agent(|k| k == key).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn rpc_refuses_only_the_allow_method_for_agents() {
+        assert!(refuse_method_inside_agent("allow_workspace_code", |_| true).is_err());
+        assert!(refuse_method_inside_agent("allow_workspace_code", |_| false).is_ok());
+        assert!(refuse_method_inside_agent("list_workspaces", |_| true).is_ok());
     }
 
     #[test]

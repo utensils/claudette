@@ -994,6 +994,35 @@ mod tests {
         assert_eq!(result.get::<i32>("code").unwrap(), 0);
     }
 
+    /// `gh` and `glab` run git themselves, so a plugin's command in an
+    /// untrusted worktree must carry the git overrides.
+    #[tokio::test]
+    async fn exec_in_an_untrusted_worktree_carries_the_git_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let wt = dir.path().to_string_lossy().into_owned();
+        let init = crate::process::command("git")
+            .args(["init", "-q", &wt])
+            .status()
+            .await
+            .unwrap();
+        assert!(init.success());
+        let mut ctx = make_test_ctx();
+        ctx.allowed_clis = vec!["git".to_string()];
+        ctx.workspace_info.worktree_path = wt;
+        let lua = create_lua_vm(ctx).unwrap();
+        for call in ["exec", "exec_streaming"] {
+            let run = format!(
+                r#"return host.{call}("git", {{"config", "--get", "submodule.recurse"}}).stdout"#
+            );
+            std::fs::remove_file(dir.path().join(".git/claudette-untrusted")).ok();
+            let trusted: String = lua.load(&run).eval_async().await.unwrap();
+            assert_ne!(trusted.trim(), "false", "{call}");
+            crate::code_trust::write_marker(dir.path()).unwrap();
+            let untrusted: String = lua.load(&run).eval_async().await.unwrap();
+            assert_eq!(untrusted.trim(), "false", "{call}");
+        }
+    }
+
     #[tokio::test]
     async fn test_exec_disallowed_cli() {
         let ctx = make_test_ctx();
