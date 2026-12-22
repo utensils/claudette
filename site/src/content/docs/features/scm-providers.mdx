@@ -64,11 +64,13 @@ This matters most when [**Settings > Git and branches > Auto-delete branch on ar
 
 Custom SCM plugins should return `merged_at` (RFC 3339) on merged pull requests so the timestamp check applies. Plugins that omit it still work — they just fall back to the observed-transition check.
 
+Plugins should also return `head_sha` (the full commit ID of the pull request's head) and `is_fork` from `get_pull_request`. [Review workspaces](/claudette/features/project-view-issues-prs/#review-workspaces) need both: without `is_fork` Claudette treats the pull request as coming from a fork, and without `head_sha` it can't check what it fetched. GitHub also returns `head_owner`. `ci_status` receives a `number` argument when Claudette knows the pull request number; use it in preference to `branch`. Plugins that ignore these keep working everywhere else.
+
 ## Auto-Fix on CI Failure
 
 Enable [**Settings > Git and branches > Auto-fix CI failures**](/claudette/features/settings/#git-and-branches) to automatically create a new agent session when a workspace's CI changes from passing or running to failed. Claudette waits until checks have finished, applies the per-workspace cooldown, then opens a session with a prompt containing failed check names, links, branch and PR context, and failed log output when the provider supports it.
 
-Workspaces of an active or paused [factory](/claudette/features/factories/) are skipped; the factory's lead handles their failures.
+Workspaces of an active or paused [factory](/claudette/features/factories/) are skipped; the factory's lead handles their failures. [Review workspaces](/claudette/features/project-view-issues-prs/#review-workspaces) are skipped too, because they are read-only.
 
 The bundled GitHub provider uses `gh run view --log-failed`; the bundled GitLab provider uses `glab ci trace`. Custom SCM plugins can opt in by declaring and implementing the `ci_failure_logs` operation. If a provider does not support log fetching, the auto-fix session is still created with the check list and URLs.
 

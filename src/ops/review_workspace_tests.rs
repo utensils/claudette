@@ -1,0 +1,603 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::json;
+
+use super::*;
+use crate::ops::NoopHooks;
+
+/// A bare "GitHub" with a pull request ref, a clone of it registered as a
+/// repository, and a database on disk so several connections can share it.
+struct Fixture {
+    dir: tempfile::TempDir,
+    repo: Repository,
+}
+
+fn git_out(dir: &Path, args: &[&str]) -> String {
+    let out = crate::process::std_command("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn identity(dir: &Path) {
+    git_out(dir, &["config", "user.email", "test@test.com"]);
+    git_out(dir, &["config", "user.name", "Test"]);
+    git_out(dir, &["config", "commit.gpgsign", "false"]);
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git_out(root, &["init", "--bare", "-b", "main", "origin.git"]);
+        git_out(root, &["init", "-b", "main", "author"]);
+        let author = root.join("author");
+        identity(&author);
+        git_out(&author, &["remote", "add", "origin", "../origin.git"]);
+        std::fs::write(author.join("README.md"), "base").unwrap();
+        git_out(&author, &["add", "-A"]);
+        git_out(&author, &["commit", "-m", "base"]);
+        git_out(&author, &["push", "origin", "main"]);
+        git_out(root, &["clone", "origin.git", "clone"]);
+        identity(&root.join("clone"));
+
+        let mut repo =
+            crate::db::test_support::make_repo("r1", &root.join("clone").to_string_lossy(), "repo");
+        repo.path_slug = "repo".into();
+        let fixture = Self { dir, repo };
+        fixture.db().insert_repository(&fixture.repo).unwrap();
+        fixture
+    }
+
+    fn db(&self) -> Database {
+        Database::open(&self.dir.path().join("claudette.db")).unwrap()
+    }
+
+    fn clone_dir(&self) -> std::path::PathBuf {
+        self.dir.path().join("clone")
+    }
+
+    fn worktrees(&self) -> std::path::PathBuf {
+        self.dir.path().join("worktrees")
+    }
+
+    /// Commit on the author's branch and point `ref_name` at it, as the host
+    /// does when a pull request is pushed to. Returns the commit.
+    fn push_ref(&self, ref_name: &str, content: &str) -> String {
+        let author = self.dir.path().join("author");
+        std::fs::write(author.join("change.txt"), content).unwrap();
+        git_out(&author, &["add", "-A"]);
+        git_out(&author, &["commit", "-m", content]);
+        git_out(
+            &author,
+            &["push", "--force", "origin", &format!("HEAD:{ref_name}")],
+        );
+        git_out(&author, &["rev-parse", "HEAD"])
+    }
+
+    fn push_pr(&self, number: u64, content: &str) -> String {
+        self.push_ref(&format!("refs/pull/{number}/head"), content)
+    }
+
+    fn params(&self, number: u64) -> ReviewWorkspaceParams<'_> {
+        ReviewWorkspaceParams {
+            repo_id: &self.repo.id,
+            number,
+            provider: "github",
+            branch_prefix: "me/",
+            input_values: None,
+        }
+    }
+
+    async fn create(&self, host: &Host, number: u64) -> Result<ReviewWorkspaceOutput, OpsError> {
+        create_review_workspace(
+            &mut self.db(),
+            &NoopHooks,
+            host,
+            &self.worktrees(),
+            self.params(number),
+        )
+        .await
+    }
+
+    /// Nothing was fetched, checked out or recorded.
+    fn assert_untouched(&self) {
+        assert!(self.db().list_workspaces().unwrap().is_empty());
+        assert_eq!(
+            git_out(&self.clone_dir(), &["for-each-ref", "refs/claudette"]),
+            ""
+        );
+        assert_eq!(git_out(&self.clone_dir(), &["branch"]), "* main");
+    }
+}
+
+/// A provider that gives its answers in order, repeating the last one.
+#[derive(Default)]
+struct Host {
+    answers: Mutex<VecDeque<serde_json::Value>>,
+    lookups: AtomicUsize,
+    busy: AtomicBool,
+}
+
+fn answer(number: u64, sha: &str) -> serde_json::Value {
+    // The branch name is hostile on purpose: nothing may use it.
+    json!({
+        "number": number, "title": "Add $(touch pwned)", "url": "https://h.test/pull/7",
+        "state": "open", "author": "a", "branch": "main; touch pwned", "base": "main",
+        "draft": false, "head_sha": sha, "is_fork": false, "head_owner": "o",
+    })
+}
+
+impl Host {
+    fn with(answers: impl IntoIterator<Item = serde_json::Value>) -> Self {
+        Self {
+            answers: Mutex::new(answers.into_iter().collect()),
+            ..Default::default()
+        }
+    }
+}
+
+#[async_trait]
+impl ReviewHost for Host {
+    async fn get_pull_request(&self, _number: u64) -> Result<serde_json::Value, String> {
+        self.lookups.fetch_add(1, Ordering::SeqCst);
+        let mut answers = self.answers.lock().unwrap();
+        if answers.len() > 1 {
+            return Ok(answers.pop_front().unwrap());
+        }
+        answers.front().cloned().ok_or("lookup failed".to_string())
+    }
+
+    async fn is_busy(&self, _workspace_id: &str) -> bool {
+        self.busy.load(Ordering::SeqCst)
+    }
+}
+
+#[tokio::test]
+async fn creates_a_workspace_on_exactly_the_head_commit() {
+    let f = Fixture::new();
+    let sha = f.push_pr(7, "one");
+    let out = f.create(&Host::with([answer(7, &sha)]), 7).await.unwrap();
+
+    assert_eq!(out.outcome, ReviewOutcome::Created);
+    assert_eq!(
+        (out.is_fork, out.head_sha.as_deref()),
+        (Some(false), Some(&*sha))
+    );
+    assert_eq!(out.workspace.name, "review-7");
+    assert_eq!(out.workspace.branch_name, "me/review-7");
+    let worktree = Path::new(&out.worktree_path);
+    assert_eq!(git_out(worktree, &["rev-parse", "HEAD"]), sha);
+    assert_eq!(
+        git_out(worktree, &["branch", "--show-current"]),
+        "me/review-7"
+    );
+    // No upstream: a stray `git push` must not reach the pull request.
+    assert_eq!(
+        git_out(
+            worktree,
+            &[
+                "for-each-ref",
+                "--format=%(upstream)",
+                "refs/heads/me/review-7"
+            ]
+        ),
+        ""
+    );
+    assert_eq!(out.link.purpose, "review");
+    assert_eq!((out.link.kind.as_str(), out.link.number), ("pr", 7));
+    // Creating is not reviewing.
+    assert_eq!(out.link.reviewed_sha, None);
+    let info =
+        crate::factory::orchestration::session_info(&f.db(), &out.default_session_id).unwrap();
+    assert_eq!(info.effective_level(Some("full")), "review");
+}
+
+#[tokio::test]
+async fn gitlab_merge_requests_use_their_own_refs() {
+    let f = Fixture::new();
+    let sha = f.push_ref("refs/merge-requests/7/head", "one");
+    let params = ReviewWorkspaceParams {
+        provider: "gitlab",
+        ..f.params(7)
+    };
+    let host = Host::with([answer(7, &sha)]);
+    let out = create_review_workspace(&mut f.db(), &NoopHooks, &host, &f.worktrees(), params)
+        .await
+        .unwrap();
+    assert_eq!(out.head_sha, Some(sha.clone()));
+    assert_eq!(
+        git_out(&f.clone_dir(), &["rev-parse", "refs/claudette/mr/7"]),
+        sha
+    );
+}
+
+/// The race on the whole op, with no in-process lock: every caller has its own
+/// connection, and all of them get past the first "does one exist" check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_calls_create_one_workspace_and_leave_nothing_behind() {
+    const CALLERS: usize = 4;
+    struct Together {
+        sha: String,
+        barrier: tokio::sync::Barrier,
+    }
+    #[async_trait]
+    impl ReviewHost for Together {
+        async fn get_pull_request(&self, number: u64) -> Result<serde_json::Value, String> {
+            self.barrier.wait().await;
+            Ok(answer(number, &self.sha))
+        }
+        async fn is_busy(&self, _: &str) -> bool {
+            false
+        }
+    }
+    let f = Arc::new(Fixture::new());
+    let host = Arc::new(Together {
+        sha: f.push_pr(7, "one"),
+        barrier: tokio::sync::Barrier::new(CALLERS),
+    });
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..CALLERS {
+        let (f, host) = (f.clone(), host.clone());
+        tasks.spawn(async move {
+            create_review_workspace(
+                &mut f.db(),
+                &NoopHooks,
+                host.as_ref(),
+                &f.worktrees(),
+                f.params(7),
+            )
+            .await
+        });
+    }
+    let mut created = Vec::new();
+    while let Some(result) = tasks.join_next().await {
+        // A caller may also fail on git's own ref lock; it must not create.
+        if let Ok(out) = result.unwrap() {
+            match out.outcome {
+                ReviewOutcome::Created => created.push(out.workspace.id),
+                ReviewOutcome::AlreadyRunning => {}
+                ReviewOutcome::Refreshed => panic!("nothing to refresh yet"),
+            }
+        }
+    }
+    assert_eq!(created.len(), 1);
+    let workspaces = f.db().list_workspaces().unwrap();
+    assert_eq!(workspaces.len(), 1);
+    // The losers' worktrees and branches are gone.
+    let branches = git_out(&f.clone_dir(), &["branch", "--list", "me/*"]);
+    assert_eq!(branches.lines().count(), 1, "{branches}");
+    assert_eq!(
+        std::fs::read_dir(f.worktrees().join("repo"))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn different_pull_requests_get_their_own_workspaces() {
+    let f = Fixture::new();
+    let (seven, eight) = (f.push_pr(7, "one"), f.push_pr(8, "two"));
+    let a = f.create(&Host::with([answer(7, &seven)]), 7).await.unwrap();
+    let b = f.create(&Host::with([answer(8, &eight)]), 8).await.unwrap();
+    assert_ne!(a.workspace.id, b.workspace.id);
+    assert_eq!(b.workspace.name, "review-8");
+}
+
+/// Forks, and pull requests the provider can't place, are refused before
+/// anything is fetched.
+#[tokio::test]
+async fn fork_and_unknown_origin_are_refused_before_the_fetch() {
+    let f = Fixture::new();
+    let sha = f.push_pr(7, "one");
+    for is_fork in [json!(true), json!(null), json!("missing")] {
+        let mut pr = answer(7, &sha);
+        if is_fork == json!("missing") {
+            pr.as_object_mut().unwrap().remove("is_fork");
+        } else {
+            pr["is_fork"] = is_fork.clone();
+        }
+        let err = f.create(&Host::with([pr]), 7).await.unwrap_err();
+        assert!(err.to_string().contains("fork"), "{is_fork}: {err}");
+        f.assert_untouched();
+    }
+}
+
+/// The same holds when the workspace exists and the re-review's lookup says
+/// fork.
+#[tokio::test]
+async fn fork_is_refused_on_a_re_review_too() {
+    let f = Fixture::new();
+    let one = f.push_pr(7, "one");
+    let out = f.create(&Host::with([answer(7, &one)]), 7).await.unwrap();
+    let mut pr = answer(7, &f.push_pr(7, "two"));
+    pr["is_fork"] = json!(true);
+    assert!(f.create(&Host::with([pr]), 7).await.is_err());
+    assert_eq!(
+        git_out(Path::new(&out.worktree_path), &["rev-parse", "HEAD"]),
+        one
+    );
+}
+
+#[tokio::test]
+async fn unusable_lookups_are_refused() {
+    let f = Fixture::new();
+    let sha = f.push_pr(7, "one");
+    let mut no_sha = answer(7, &sha);
+    no_sha.as_object_mut().unwrap().remove("head_sha");
+    for pr in [
+        no_sha,
+        answer(7, "--upload-pack=x"),
+        answer(7, "abc123"),
+        answer(8, &sha),
+        json!(null),
+    ] {
+        assert!(
+            f.create(&Host::with([pr.clone()]), 7).await.is_err(),
+            "{pr}"
+        );
+        f.assert_untouched();
+    }
+    assert!(f.create(&Host::default(), 7).await.is_err());
+    assert!(f.create(&Host::with([answer(0, &sha)]), 0).await.is_err());
+}
+
+#[tokio::test]
+async fn a_push_between_lookup_and_fetch_is_retried_once() {
+    let f = Fixture::new();
+    let old = f.push_pr(7, "one");
+    let new = f.push_pr(7, "two");
+    let host = Host::with([answer(7, &old), answer(7, &new)]);
+    let out = f.create(&host, 7).await.unwrap();
+    assert_eq!(out.head_sha, Some(new));
+    assert_eq!(host.lookups.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_commit_that_never_matches_fails() {
+    let f = Fixture::new();
+    let old = f.push_pr(7, "one");
+    f.push_pr(7, "two");
+    let host = Host::with([answer(7, &old)]);
+    let err = f.create(&host, 7).await.unwrap_err();
+    assert!(err.to_string().contains("changed while"), "{err}");
+    assert_eq!(host.lookups.load(Ordering::SeqCst), 2);
+    assert!(f.db().list_workspaces().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_missing_ref_surfaces_gits_error() {
+    let f = Fixture::new();
+    let err = f
+        .create(&Host::with([answer(9, &"a".repeat(40))]), 9)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("git fetch from 'origin' failed"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn taken_names_get_a_suffix() {
+    let f = Fixture::new();
+    let sha = f.push_pr(7, "one");
+    git_out(&f.clone_dir(), &["branch", "me/review-7"]);
+    let out = f.create(&Host::with([answer(7, &sha)]), 7).await.unwrap();
+    assert_eq!(out.workspace.name, "review-7-2");
+    assert_eq!(out.workspace.branch_name, "me/review-7-2");
+}
+
+#[tokio::test]
+async fn re_review_moves_the_worktree_to_a_force_pushed_head() {
+    let f = Fixture::new();
+    let one = f.push_pr(7, "one");
+    let first = f.create(&Host::with([answer(7, &one)]), 7).await.unwrap();
+    let author = f.dir.path().join("author");
+    git_out(&author, &["reset", "--hard", "HEAD~1"]);
+    let two = f.push_pr(7, "two");
+    // Detached, as `gh pr checkout --detach` leaves it.
+    let worktree = Path::new(&first.worktree_path);
+    git_out(worktree, &["checkout", "--detach"]);
+
+    let again = f.create(&Host::with([answer(7, &two)]), 7).await.unwrap();
+    assert_eq!(again.outcome, ReviewOutcome::Refreshed);
+    assert_eq!(again.workspace.id, first.workspace.id);
+    assert_eq!(git_out(worktree, &["rev-parse", "HEAD"]), two);
+    assert_eq!(
+        git_out(worktree, &["branch", "--show-current"]),
+        "me/review-7"
+    );
+    // Moving is not reviewing.
+    assert_eq!(again.link.reviewed_sha, None);
+    assert_eq!(f.db().list_workspaces().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn re_review_refuses_to_drop_local_work() {
+    let f = Fixture::new();
+    let one = f.push_pr(7, "one");
+    let out = f.create(&Host::with([answer(7, &one)]), 7).await.unwrap();
+    let worktree = Path::new(&out.worktree_path);
+    let two = f.push_pr(7, "two");
+
+    // An uncommitted edit to a file the new head changes.
+    std::fs::write(worktree.join("change.txt"), "mine").unwrap();
+    assert!(f.create(&Host::with([answer(7, &two)]), 7).await.is_err());
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("change.txt")).unwrap(),
+        "mine"
+    );
+
+    // A commit that is not in the pull request.
+    git_out(worktree, &["commit", "-am", "mine"]);
+    let mine = git_out(worktree, &["rev-parse", "HEAD"]);
+    let err = f
+        .create(&Host::with([answer(7, &two)]), 7)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("not in the pull request"), "{err}");
+    assert_eq!(git_out(worktree, &["rev-parse", "HEAD"]), mine);
+
+    // Also when it is only on the branch, with HEAD somewhere else.
+    git_out(worktree, &["checkout", "--detach", &one]);
+    assert!(f.create(&Host::with([answer(7, &two)]), 7).await.is_err());
+    assert_eq!(git_out(worktree, &["rev-parse", "me/review-7"]), mine);
+}
+
+/// The workspace row follows a branch switch, so it can name a branch that is
+/// the user's.
+#[tokio::test]
+async fn re_review_never_moves_a_branch_it_did_not_make() {
+    let f = Fixture::new();
+    let one = f.push_pr(7, "one");
+    let out = f.create(&Host::with([answer(7, &one)]), 7).await.unwrap();
+    let worktree = Path::new(&out.worktree_path);
+    git_out(worktree, &["checkout", "-b", "feature"]);
+    f.db()
+        .update_workspace_branch_name(&out.workspace.id, "feature")
+        .unwrap();
+    let two = f.push_pr(7, "two");
+    f.create(&Host::with([answer(7, &two)]), 7).await.unwrap();
+    assert_eq!(git_out(worktree, &["rev-parse", "HEAD"]), two);
+    assert_eq!(git_out(worktree, &["rev-parse", "feature"]), one);
+}
+
+/// `git checkout` overwrites an ignored file that the new head tracks unless
+/// told not to. A `.env` the user made in the worktree must survive.
+#[tokio::test]
+async fn re_review_refuses_to_overwrite_an_ignored_file() {
+    let f = Fixture::new();
+    let author = f.dir.path().join("author");
+    std::fs::write(author.join(".gitignore"), ".env\n").unwrap();
+    let one = f.push_pr(7, "one");
+    let out = f.create(&Host::with([answer(7, &one)]), 7).await.unwrap();
+    let worktree = Path::new(&out.worktree_path);
+    std::fs::write(worktree.join(".env"), "SECRET=mine").unwrap();
+    assert_eq!(git_out(worktree, &["status", "--porcelain"]), "");
+
+    std::fs::write(author.join(".env"), "theirs").unwrap();
+    git_out(&author, &["add", "-f", ".env"]);
+    let two = f.push_pr(7, "two");
+    let err = f
+        .create(&Host::with([answer(7, &two)]), 7)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("overwrite") && err.contains(".env"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(worktree.join(".env")).unwrap(),
+        "SECRET=mine"
+    );
+    assert_eq!(git_out(worktree, &["rev-parse", "HEAD"]), one);
+
+    // Once it is out of the way the review goes on.
+    std::fs::remove_file(worktree.join(".env")).unwrap();
+    let again = f.create(&Host::with([answer(7, &two)]), 7).await.unwrap();
+    assert_eq!(again.outcome, ReviewOutcome::Refreshed);
+    assert_eq!(git_out(worktree, &["rev-parse", "HEAD"]), two);
+}
+
+/// Archive, review again, restore: the first workspace stays archived, whole.
+#[tokio::test]
+async fn a_second_review_of_the_same_pull_request_cannot_be_restored() {
+    let f = Fixture::new();
+    let sha = f.push_pr(7, "one");
+    let host = Host::with([answer(7, &sha)]);
+    let first = f.create(&host, 7).await.unwrap();
+    let archive = |id: String| {
+        let f = &f;
+        async move {
+            crate::ops::workspace::archive(
+                &mut f.db(),
+                &NoopHooks,
+                crate::ops::workspace::ArchiveParams {
+                    workspace_id: &id,
+                    delete_branch: false,
+                },
+            )
+            .await
+            .unwrap();
+        }
+    };
+    archive(first.workspace.id.clone()).await;
+    let second = f.create(&host, 7).await.unwrap();
+    assert_ne!(second.workspace.id, first.workspace.id);
+    let restore = || async {
+        let params = crate::ops::workspace::RestoreParams {
+            workspace_id: &first.workspace.id,
+        };
+        crate::ops::workspace::restore(&mut f.db(), &NoopHooks, &f.worktrees(), params).await
+    };
+    let err = restore().await.unwrap_err().to_string();
+    assert!(err.contains(&second.workspace.name), "{err}");
+    let db = f.db();
+    // The claim itself refuses too, for callers that skip the message.
+    assert!(
+        !db.try_claim_archived_for_restore(&first.workspace.id)
+            .unwrap()
+    );
+    let tips = git_out(
+        &f.clone_dir(),
+        &["branch", "--list", &first.workspace.branch_name],
+    );
+    assert!(!tips.is_empty(), "the branch is kept");
+
+    archive(second.workspace.id.clone()).await;
+    restore().await.unwrap();
+}
+
+#[test]
+fn review_branches_are_recognised() {
+    for branch in ["review-7", "me/review-7", "me/review-7-2"] {
+        assert!(is_review_branch(branch, 7), "{branch}");
+    }
+    for branch in [
+        "main",
+        "review-77",
+        "me/review-7-x",
+        "review-7-",
+        "review-8",
+        "7",
+    ] {
+        assert!(!is_review_branch(branch, 7), "{branch}");
+    }
+}
+
+#[tokio::test]
+async fn a_busy_workspace_is_returned_untouched() {
+    let f = Fixture::new();
+    let one = f.push_pr(7, "one");
+    let out = f.create(&Host::with([answer(7, &one)]), 7).await.unwrap();
+    let host = Host::with([answer(7, &f.push_pr(7, "two"))]);
+    host.busy.store(true, Ordering::SeqCst);
+    let again = f.create(&host, 7).await.unwrap();
+    assert_eq!(again.outcome, ReviewOutcome::AlreadyRunning);
+    assert_eq!(again.workspace.id, out.workspace.id);
+    assert_eq!(host.lookups.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        git_out(Path::new(&out.worktree_path), &["rev-parse", "HEAD"]),
+        one
+    );
+}
+
+#[test]
+fn acp_harnesses_are_refused() {
+    use AgentBackendRuntimeHarness as H;
+    for harness in [H::Acp, H::AntigravityAcp] {
+        assert!(check_review_harness(harness).is_err(), "{harness:?}");
+    }
+    for harness in [H::ClaudeCode, H::CodexAppServer] {
+        assert!(check_review_harness(harness).is_ok(), "{harness:?}");
+    }
+}

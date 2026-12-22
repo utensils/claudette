@@ -277,6 +277,15 @@ afterEach(async () => {
   for (const el of extraElements.splice(0)) el.remove();
 });
 
+describe("useChatPanelSessionLifecycle — permission level", () => {
+  it("restores a saved review level after a reload", async () => {
+    serviceMocks.getAppSetting.mockResolvedValueOnce("review");
+    await mountHarness(SESSION_A);
+    await flush();
+    expect(useAppStore.getState().permissionLevel[SESSION_A]).toBe("review");
+  });
+});
+
 describe("useChatPanelSessionLifecycle — history load", () => {
   it("loads the first page for the active session and populates the store", async () => {
     serviceMocks.loadChatHistoryPage.mockImplementation(() =>
