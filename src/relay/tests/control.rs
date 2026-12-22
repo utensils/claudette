@@ -411,12 +411,12 @@ async fn denied_enrolment_is_reported() {
 }
 
 /// The device id bytes of `status`.
-fn device_bytes(status: &RelayStatus) -> [u8; 32] {
+pub(super) fn device_bytes(status: &RelayStatus) -> [u8; 32] {
     b64_decode_fixed::<32>("device_id", status.device_id.as_deref().unwrap()).unwrap()
 }
 
 /// A signs in with an invite and becomes the account's root device.
-async fn root(phoenix: &FakePhoenix, instance: &str) -> Device {
+pub(super) async fn root(phoenix: &FakePhoenix, instance: &str) -> Device {
     phoenix.relay.lock().invites.insert("ABCD2345".into());
     let a = device(phoenix, instance, "Studio Mac");
     a.control.start().await.unwrap();
@@ -429,7 +429,7 @@ async fn root(phoenix: &FakePhoenix, instance: &str) -> Device {
 }
 
 /// `name` joins A's account with a fresh ticket.
-async fn join(phoenix: &FakePhoenix, a: &Device, instance: &str, name: &str) -> Device {
+pub(super) async fn join(phoenix: &FakePhoenix, a: &Device, instance: &str, name: &str) -> Device {
     let ticket = a.control.create_ticket(false).await.unwrap();
     let b = device(phoenix, instance, name);
     b.control.start().await.unwrap();
@@ -698,7 +698,7 @@ async fn a_refused_device_removes_the_relay_locally() {
 
 /// The same device's data, launched again: a new control over the same
 /// database and keychain, as at the next app start.
-fn relaunch(phoenix: &FakePhoenix, d: &Device, name: &str) -> Arc<RelayControl> {
+pub(super) fn relaunch(phoenix: &FakePhoenix, d: &Device, name: &str) -> Arc<RelayControl> {
     let relay = phoenix.relay.clone();
     let store = Arc::clone(&d.store);
     let account = d.identity_account.clone();

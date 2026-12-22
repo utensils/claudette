@@ -201,6 +201,49 @@ defmodule ClaudetteRelayWeb.RealtimeTest do
       assert Devices.active_device(ctx.dev.ed_pub) == nil
     end
 
+    # The Rust client waits for this reply to know its own entry was
+    # accepted (6.5); a reply queued behind the close never arrives.
+    test "a device that revokes itself gets the reply before its socket closes", ctx do
+      port = start_listener()
+      params = socket_params(ctx.dev, ctx.dev_tokens)
+      query = URI.encode_query(Map.put(params, "vsn", "2.0.0"))
+      encoded = Base.encode64(ctx.dev_tokens.access_token, padding: false)
+
+      {:ok, client, _} =
+        WsClient.connect(port, "/socket/v1/websocket?" <> query, [
+          {"sec-websocket-protocol", "phoenix, base64url.bearer.phx." <> encoded}
+        ])
+
+      topic = "device:" <> ctx.dev.device_id
+
+      client =
+        WsClient.send_frame(client, {:text, Jason.encode!(["1", "1", topic, "phx_join", %{}])})
+
+      {client, {:text, _joined}} = WsClient.recv_data(client)
+
+      # The last side effect of the append; the channel is done after it.
+      @endpoint.subscribe("user:" <> ctx.account_id)
+      entry = revoke_entry(ctx.account_id, ctx.dev, ctx.dev)
+      frame = ["1", "2", topic, "device_log_append", %{"entry" => entry}]
+      client = WsClient.send_frame(client, {:text, Jason.encode!(frame)})
+
+      {client, {:text, reply}} = WsClient.recv_data(client)
+
+      assert ["1", "2", ^topic, "phx_reply", %{"status" => "ok", "response" => response}] =
+               Jason.decode!(reply)
+
+      assert %{"head" => %{"seq" => 2, "hash" => hash}} = response
+      assert hash == Devices.head(ctx.account_id).hash
+
+      {client, {:text, pushed}} = WsClient.recv_data(client)
+      assert [nil, nil, ^topic, "device_revoked", _] = Jason.decode!(pushed)
+      assert {_client, {:close, 4010, "token_revoked"}} = WsClient.recv_data(client)
+      # The channel still deletes push and mailbox rows before it announces.
+      assert_receive %Broadcast{event: "device_log_updated"}, 5_000
+      assert {:error, :token_revoked} = Tokens.authenticate_access(ctx.dev_tokens.access_token)
+      assert Devices.active_device(ctx.dev.ed_pub) == nil
+    end
+
     test "only revocations: an add record is refused here", ctx do
       ch = join_device(ctx.root, ctx.tokens)
       entry = add_entry(ctx.account_id, ctx.root, TestDevice.new())

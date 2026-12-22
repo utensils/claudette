@@ -916,6 +916,12 @@ impl RelayControl {
     /// (§6.3 rule 7 never re-adds a revoked key). If the relay refuses this
     /// device (`not_connected`, `closed` or `device_revoked`), nothing is forgotten
     /// and the error is returned: the UI then offers [`Self::remove_here`].
+    /// The exception is a running client whose pin already shows this
+    /// device revoked (the entry was acknowledged but the wipe never
+    /// began): that finishes here without the relay. A wipe that began and
+    /// failed has already stopped the client, and after a restart the
+    /// client takes no account from such a pin; in both cases
+    /// [`Self::remove_here`] clears what is left.
     pub async fn sign_out(self: &Arc<Self>) -> Result<(), RelayUiError> {
         self.leave_account(RevokeReason::Retired).await
     }
@@ -995,14 +1001,22 @@ impl RelayControl {
         if account.is_some() {
             let me = b64_decode_fixed::<32>("device_id", &client.device_id())
                 .map_err(|e| self.fail(RelayError::from(e)))?;
-            // The client re-checks the log after appending; once this
-            // device is revoked that check says so, which is the goal. A
-            // `device_revoked` the verified pin does not show (the relay
-            // refusing this device's tokens) is an error, not success.
-            match client.revoke_device(me, reason).await {
-                Ok(_) => {}
-                Err(RelayError::DeviceRevoked) if revoked_in_pin(&client) => {}
-                Err(e) => return Err(self.fail(e)),
+            // Only the pin decides. It shows this device revoked once the
+            // relay acknowledged the entry this device signed (the client
+            // then extends the pin with it; the acknowledgement is the
+            // relay's claim, §6.5), or once a fetched log did. A pin that
+            // already shows it is a sign-out that stopped before the wipe
+            // began: no round trip, the relay refuses this device by now. A `device_revoked` the pin does not show
+            // (the relay refusing this device's tokens), a closed socket
+            // or any other error is an error, not success.
+            if !revoked_in_pin(&client) {
+                let sent = client.revoke_device(me, reason).await;
+                if !revoked_in_pin(&client) {
+                    let e = sent.err().unwrap_or_else(|| {
+                        RelayError::Protocol("the revocation is not in the device log".into())
+                    });
+                    return Err(self.fail(e));
+                }
             }
             return self.wipe_here(false).await;
         }
@@ -1014,6 +1028,11 @@ impl RelayControl {
     /// user left).
     async fn forget_here(&self, client: &RelayClient, account: Option<Uuid>) {
         let _guard = self.lifecycle.lock().await;
+        self.forget_locked(client, account).await;
+    }
+
+    /// [`Self::forget_here`] for a caller that holds the lifecycle lock.
+    async fn forget_locked(&self, client: &RelayClient, account: Option<Uuid>) {
         self.go_offline().await;
         match account {
             Some(a) => {
@@ -1033,7 +1052,7 @@ impl RelayControl {
     /// is not trusted: the pin is forgotten only if the verified own log
     /// shows this device revoked. Otherwise the device goes offline with
     /// the error shown and keeps its pin.
-    async fn on_revoked_push(&self, client: &RelayClient) {
+    async fn on_revoked_push(&self, client: &Arc<RelayClient>) {
         let account = client.own_account();
         // `DeviceRevoked` also comes from the relay refusing tokens, so
         // only the verified pin counts.
@@ -1041,19 +1060,27 @@ impl RelayControl {
             client.refresh_own_log().await,
             Err(RelayError::DeviceRevoked)
         ) && revoked_in_pin(client);
-        self.lock().error = Some(RelayError::DeviceRevoked.into());
-        if confirmed {
-            self.forget_here(client, account).await;
+        let _guard = self.lifecycle.lock().await;
+        // The relay sends this push for a sign-out too. If the sign-out
+        // finished first, `client` is gone and the state belongs to its
+        // successor: nothing here may take that offline or mark it.
+        if !matches!(&self.lock().client, Some(c) if Arc::ptr_eq(c, client)) {
             return;
         }
-        tracing::warn!(
-            target: "claudette::relay",
-            "the relay says this device was revoked but the verified device log does not; keeping the account"
-        );
-        {
-            let _guard = self.lifecycle.lock().await;
-            self.go_offline().await;
+        self.lock().error = Some(RelayError::DeviceRevoked.into());
+        if confirmed {
+            self.forget_locked(client, account).await;
+            return;
         }
+        // A pin that shows it without a fetched log to match is this
+        // device's own sign-out, still to finish ([`Self::leave_account`]).
+        if !revoked_in_pin(client) {
+            tracing::warn!(
+                target: "claudette::relay",
+                "the relay says this device was revoked but the verified device log does not; keeping the account"
+            );
+        }
+        self.go_offline().await;
         self.publish();
     }
 
