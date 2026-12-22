@@ -130,6 +130,29 @@ impl Database {
             stmt.query_map(params![factory_id, keys], read_event)?,
         )
     }
+
+    /// Whether a `note` with `data.event = note_key` was written on the
+    /// task since its latest move into `awaiting_approval`: the state
+    /// machine's auto-approval of the task's current round. `false` for a
+    /// task that never entered `awaiting_approval`.
+    pub(crate) fn factory_task_round_has_note(
+        &self,
+        factory_id: &str,
+        task_id: &str,
+        note_key: &str,
+    ) -> rusqlite::Result<bool> {
+        let start = round_start(&self.conn, factory_id, task_id)?;
+        if start == 0 {
+            return Ok(false);
+        }
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM factory_events
+               WHERE factory_id = ?1 AND task_id = ?2 AND kind = 'note' AND id > ?3
+                 AND json_extract(data_json, '$.event') = ?4)",
+            params![factory_id, task_id, start, note_key],
+            |r| r.get(0),
+        )
+    }
 }
 
 /// The id of the task's latest move into `awaiting_approval` (0 if none):

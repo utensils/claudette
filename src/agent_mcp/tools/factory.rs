@@ -805,14 +805,18 @@ pub fn authorize(
 }
 
 /// D32: an agent moves a task to `done` only with the owner's approval of
-/// its current round in `awaiting_approval`. The CLI and the UI are the
+/// its current round in `awaiting_approval`, or, under `auto_approve_tasks`,
+/// the state machine's auto-approval of that round. The CLI and the UI are the
 /// owner's own surfaces and do not come through here. This early check
 /// gives the refusal before anything runs; the move itself checks again
 /// inside its write transaction (`state::move_task_for_agent`), because
 /// the owner can withdraw an approval in between.
 fn require_approval(db: &Database, factory: &Factory, task_id: &str) -> ToolResult<()> {
     let status = approval::task_approval(db, &factory.id, task_id)?;
-    if factory.permissions.auto_approve_tasks && status == approval::TaskApproval::NotRequested {
+    if approval::agent_may_finish(
+        &status,
+        approval::round_auto_approved(db, factory, task_id)?,
+    ) {
         return Ok(());
     }
     match status.refusal(task_id) {

@@ -4,11 +4,15 @@
 //! linked to the task was completed, none is open, and the owner has not
 //! asked for changes since the last completion. The CLI and the UI are the
 //! owner's own surfaces and do not ask.
+//!
+//! With `auto_approve_tasks` the owner's standing approval stands in for
+//! the click, for a round the state machine saw pass review and marked
+//! with its `auto_approved` note ([`round_auto_approved`]).
 
 use std::collections::HashMap;
 
 use crate::db::Database;
-use crate::model::{FactoryEvent, FactoryEventKind, TaskStage};
+use crate::model::{Factory, FactoryEvent, FactoryEventKind, TaskStage};
 
 use super::Result;
 use super::owner_review::OWNER_CHANGES_REQUESTED;
@@ -194,6 +198,33 @@ pub fn task_approval(db: &Database, factory_id: &str, task_id: &str) -> Result<T
     Ok(round_states(db, factory_id)?
         .remove(task_id)
         .map_or(TaskApproval::NotRequested, |r| r.approval()))
+}
+
+/// Whether the state machine auto-approved `task_id`'s current round under
+/// `auto_approve_tasks`: the permission is on and its `auto_approved` note
+/// was written since the task last entered `awaiting_approval`. The
+/// permission alone approves nothing, because an agent can move a task to
+/// `awaiting_approval` itself, with no review.
+pub fn round_auto_approved(db: &Database, factory: &Factory, task_id: &str) -> Result<bool> {
+    Ok(factory.permissions.auto_approve_tasks
+        && db.factory_task_round_has_note(
+            &factory.id,
+            task_id,
+            super::state_machine::AUTO_APPROVED,
+        )?)
+}
+
+/// Whether an agent may move a task to `done`: the owner approved its
+/// current round, or the state machine auto-approved it
+/// ([`round_auto_approved`]) and the owner has neither an open action nor
+/// a change request on it. The one rule for the tool's early check and the
+/// move's own transaction.
+pub(crate) fn agent_may_finish(approval: &TaskApproval, round_auto_approved: bool) -> bool {
+    match approval {
+        TaskApproval::Approved => true,
+        TaskApproval::NotRequested => round_auto_approved,
+        TaskApproval::Pending(_) | TaskApproval::ChangesRequested { .. } => false,
+    }
 }
 
 #[cfg(test)]

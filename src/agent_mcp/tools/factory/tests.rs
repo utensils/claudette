@@ -586,6 +586,26 @@ fn an_approval_given_before_the_task_awaits_approval_does_not_count() {
     assert_eq!(err.code, codes::APPROVAL_REQUIRED);
 }
 
+/// `auto_approve_tasks` is the owner's standing approval of a round the
+/// state machine saw pass review (its `auto_approved` note), not of
+/// whatever the lead walks to `awaiting_approval` itself.
+#[test]
+fn auto_approve_finishes_only_a_round_the_state_machine_approved() {
+    use crate::factory::state_machine::record_auto_approved;
+    let fx = fx();
+    let mut a = fx.a.clone();
+    a.permissions.auto_approve_tasks = true;
+    fx.db.update_factory(&a).unwrap();
+    let t = awaiting(&fx, "walked by the lead");
+
+    let err = authorize(&fx.db, LEAD_A, TASK_UPDATE, done_args(&t)).unwrap_err();
+    assert_eq!(err.code, codes::APPROVAL_REQUIRED);
+    assert!(err.message.contains("owner_action_add"), "{err}");
+
+    record_auto_approved(&fx.db, &a.id, &t.id, "round-1").unwrap();
+    assert!(authorize(&fx.db, LEAD_A, TASK_UPDATE, done_args(&t)).is_ok());
+}
+
 #[test]
 fn unknown_tools_are_refused_before_anything_is_read() {
     let db = Database::open_in_memory().unwrap();
