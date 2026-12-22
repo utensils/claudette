@@ -182,6 +182,21 @@
   border: 0;
 }
 
+/* Every field of the form, spaced as the form spaces them. */
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+:is(.input, .monoInput, .numberInput, .emojiInput, .select):disabled {
+  opacity: 0.6;
+}
+
 .label {
   margin: 0;
   padding: 0;

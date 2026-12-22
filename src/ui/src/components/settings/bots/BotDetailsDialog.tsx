@@ -27,8 +27,8 @@ interface BotDetailsDialogProps {
     repositoryName: string;
     fingerprint: string;
     onApproved: () => void;
-    /** The bot is no longer the one shown: load it again. */
-    onChanged: () => Promise<void>;
+    /** The bot is no longer the one shown: load it again. Resolves to what went wrong, or `null`. */
+    onChanged: () => Promise<string | null>;
   };
   onClose: () => void;
 }
@@ -105,8 +105,12 @@ export function BotDetailsDialog({ listed, approve, onClose }: BotDetailsDialogP
       approve.onApproved();
     } catch (err) {
       if (factoryErrorCode(err) === "bot_changed") {
-        await approve.onChanged();
-        setChanged(true);
+        const failure = await approve.onChanged();
+        setChanged(failure === null);
+        if (failure !== null) {
+          setError(failure);
+          return;
+        }
         body.current?.focus();
         body.current?.scrollIntoView?.({ block: "start" });
       } else {
