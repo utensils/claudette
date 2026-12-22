@@ -62,26 +62,33 @@ Rows from a fork also say **Its code won't run until you allow it**. **Setup scr
 
 ## Review workspaces
 
-A review runs in its own workspace, named `review-<N>`, on a new local branch at the pull request's latest commit. The pull request's own branch is never checked out or moved. You can also start one with [`claudette rpc create_review_workspace`](/claudette/features/cli-client/#escape-hatch-raw-rpc).
+A review runs in its own workspace, named `review-<N>` (or `review-<N>-2` and so on if that is taken), on a new local branch at the pull request's latest commit. The pull request's own branch is never checked out or moved. You can also start one with [`claudette rpc create_review_workspace`](/claudette/features/cli-client/#escape-hatch-raw-rpc).
 
 - **One per pull request.** Reviewing again reuses the workspace and moves it to the latest commit. Nothing moves while an agent is still working there, or if it would lose changes or commits made there, including ignored files the pull request now adds.
 - **Only what's new.** After new commits, the agent is asked to review just those since the last finished review. After a force push it reviews the whole pull request. The count on the button follows the branch itself, so merging `main` into it counts as one commit.
 - **Finished means reviewed.** A commit counts as reviewed only when the review ends successfully, including work its subagents do afterwards. A stopped or failed review doesn't count.
 - **Setup script.** It runs only if you set it to run automatically, and never on code from a fork.
-- **Forks.** A fork's code is [untrusted](/claudette/features/untrusted-code/): its scripts, environment, git hooks, MCP servers and agent settings stay off until you choose **Allow for this workspace**. New commits turn them off again. If the provider can't say whether a pull request is from a fork, Claudette treats it as one.
+- **Forks.** A fork's code is [untrusted](/claudette/features/untrusted-code/): its scripts, environment, git hooks, MCP servers and agent settings stay off until you choose **Allow for this workspace**. Reviewing again after new commits turns them off again. If the provider can't say whether a pull request is from a fork, Claudette treats it as one.
 - **Limits.** You can't fork a review workspace. You can't restore an archived one while another workspace reviews the same pull request. [Archive on merge](/claudette/features/scm-providers/#auto-archive-on-merge) applies to them too.
 
 ## What a reviewer can and can't do
 
-A review is **read-only**. The agent can read files and run a few read-only commands, such as `gh pr view`, `gh pr diff` and `git log`. Claude reviewers can also search and read the web. It can't edit files, commit or push, and you can't raise its permission level. Your extra CLI flags are left out.
+A review is **read-only**, with [the exceptions below](#exceptions). The agent can read files and run a few read-only shell commands, such as `gh pr view`, `gh pr diff` and `git log`. Claude reviewers can also search and read the web. It isn't allowed to edit files, commit or push, and you can't raise its permission level. Your extra CLI flags are left out.
 
-**It posts only when you approve.** Ask it to post, or say so in your prompt. Each `gh pr comment` or `gh pr review` shows an approval card with the exact command. It must name this pull request by its full URL; anything else is refused. Posting works for GitHub pull requests only, and not from a paired remote server.
+**Posting with `gh` needs your approval.** Ask the agent to post, or say so in your prompt. Each `gh pr comment` or `gh pr review` shows an approval card with the exact command. It must name this pull request by its full URL. A shell command that posts any other way is refused. Posting works for GitHub pull requests only, and not from a paired remote server.
+
+### Exceptions
 
 :::caution
-Your own Codex rules (`~/.codex/rules`) stay in force. A rule that allows a command lets a Codex reviewer run it without asking. So rules that allow `git push` let it push, and rules that allow `gh pr comment` let it post without the approval card.
+Your own agent settings stay in force.
+
+- **Codex rules** (`~/.codex/rules`): a rule that allows a command lets a Codex reviewer run it without asking. A rule that allows `git push` lets it push. One that allows `gh pr comment` lets it post without the approval card.
+- **Claude allow rules for MCP tools**: the approval and the refusals above cover shell commands and Claude's own file tools. If your settings allow an MCP tool, such as a GitHub server's comment or merge tool, a Claude reviewer can use it with no approval card. This applies to forks too, where your settings and MCP servers reached by URL stay on.
 :::
 
-**Pull requests from the same repository are trusted.** Their project agent settings (such as `.claude/`, with its hooks) and `.env` load for the reviewer, because their authors can already push to the repository. `GH_REPO`, `GH_HOST` and `GH_CONFIG_DIR` from environment files such as `.env` are ignored for the reviewer. That doesn't cover a `nix develop` shell or the `env` section of `.claude/settings.json`.
+**Pull requests from the same repository are trusted**, because their authors can already push to the repository. Their project agent settings and `.env` load for the reviewer. So the pull request's own hooks run as ordinary commands, outside the review limits. Its `.claude/` settings can allow MCP tools, and Codex can load its `.codex/`, including its rules. Claudette can't guarantee read-only or approval before posting against what such a pull request contains.
+
+`GH_REPO`, `GH_HOST` and `GH_CONFIG_DIR` from environment files such as `.env` are ignored for the reviewer. That doesn't cover a `nix develop` shell or the `env` section of `.claude/settings.json`.
 
 Claude Code and Codex can run reviews. [ACP agents can't](/claudette/features/per-repo-settings/#pull-request-reviews).
 
@@ -94,7 +101,7 @@ Right-click a pull request or issue row for:
 - **Go to workspace**, if you already sent this item to one.
 - **Send to new workspace**: pick a model, and Claudette creates a workspace and sends a starter prompt asking the agent to work on the issue or pull request. This is a normal workspace, not a read-only review.
 
-A workspace you send an item to stays linked to it: its chat header shows the number and title, its sidebar row gets a dot, and the project page points back to it. The link survives archive and restore. Deleting the workspace removes it.
+A workspace you send an item to stays linked to it: its chat header shows the number and title, its sidebar row gets a link icon, and the project page points back to it. The link survives archive and restore. Deleting the workspace removes it.
 
 ## Issues
 
@@ -104,7 +111,7 @@ Choose **Open**, **Mine** (issues you opened) or **Assigned** (issues assigned t
 
 ## Known limits
 
-- After you restart Claudette, a review that was waiting for you shows as **Review didn't finish**.
+- After you restart Claudette, a review that was still running or waiting for you shows as **Review didn't finish**.
 - GitLab doesn't report approvals or whether a reviewer has reviewed, so rows only say who the reviewers are. A GitLab reviewer can't post; you read the review in chat.
 - A custom SCM plugin must report a pull request's [`head_sha`](/claudette/features/scm-providers/#optional-pull-request-data), or it can't be reviewed. Without `is_fork`, Claudette treats it as a fork.
 

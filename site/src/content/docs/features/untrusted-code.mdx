@@ -5,7 +5,7 @@ description: What Claudette keeps off in a workspace made from a fork pull reque
 
 A pull request from a fork is code from someone you may not know. Checking it out is safe, but many tools run files they find in a folder: a setup script, `.envrc`, `mise.toml`, an agent's hooks. So a workspace that holds code from a fork starts **untrusted**, and nothing from its files runs until you allow it. A pull request whose origin Claudette can't determine is treated the same way.
 
-Pull requests from a branch of the same repository are not held back: their project settings and `.env` load as in any workspace, because their authors can already push to the repository.
+Pull requests from a branch of the same repository are not held back: their project settings and `.env` load as in any workspace, because their authors can already push to the repository. In a review, that [limits what read-only can guarantee](/claudette/features/project-view-issues-prs/#exceptions).
 
 You can read the code, view diffs, chat with an agent about it, and open a terminal.
 
@@ -53,6 +53,7 @@ The gate stops code from running **by itself**. It does not sandbox commands:
 - A command you type, or one you let an agent run, can start anything in the folder (`npm install`, `make`, a test suite). Check permission prompts with that in mind.
 - **Open in terminal** and **Open in editor** start another app in the folder. Claudette's settings don't reach it, so git hooks run there, and an editor may load the project's tasks and extensions. Editors have their own trust prompts.
 - Your own Codex rules (`~/.codex/rules`) stay in force. A rule that allows `git push` lets Codex push without asking, also while it reviews a pull request.
+- Your Claude settings stay in force too. If they allow an MCP tool, Claude uses it without asking, including in a review.
 - Your own shell startup files and hooks load as usual. If your shell runs direnv or mise, their own trust prompts apply.
 - Hooks and MCP servers in your user-level agent settings are yours. If one calls a script by a relative path, it finds the fork's copy.
 
