@@ -181,7 +181,7 @@ export function PullRequestWorkspaceSlot({
       case "review_unknown":
         return (
           <>
-            {link(relation.workspace, "idle", null)}
+            {link(relation.workspace, "idle", t("pr_ws_review_workspace"))}
             {split(t("pr_ws_review_again"))}
           </>
         );

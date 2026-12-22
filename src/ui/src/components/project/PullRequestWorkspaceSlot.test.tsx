@@ -199,12 +199,29 @@ describe("the states", () => {
 
   it.each([
     ["stopped" as const, "Review was stopped"],
-    ["failed" as const, "Review failed"],
+    ["failed" as const, "Review didn't finish"],
   ])("says a review ended %s and offers another", async (state, text) => {
     seed({ review_run: run(state), reviewed_sha: OLD });
     const ui = await render();
     expect(ui.textContent).toContain(text);
     expect(openLink(ui)).toBeDefined();
+    expect(main(ui)!.textContent).toBe("Review again");
+  });
+
+  it("does not claim a review waiting over a restart went wrong", async () => {
+    // Restarted: no run, and a review started on a commit it never recorded.
+    seed({ review_head_sha: HEAD });
+    const ui = await render();
+    expect(ui.textContent).toContain("Review didn't finish");
+    expect(ui.textContent).not.toMatch(/fail/i);
+  });
+
+  it("names a review workspace whose progress nobody knows", async () => {
+    seed({});
+    const ui = await render();
+    expect(openLink(ui)!.getAttribute("aria-label")).toBe(
+      "Open workspace review-1: Review workspace",
+    );
     expect(main(ui)!.textContent).toBe("Review again");
   });
 
