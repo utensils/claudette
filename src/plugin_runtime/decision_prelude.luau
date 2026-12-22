@@ -76,16 +76,6 @@ function table.sort(list, compare)
   end)
 end
 
--- `pairs` hands out the C function `next`.
-local raw_pairs, raw_next = pairs, next
-local function next_entry(list, key)
-  return raw_next(list, key)
-end
-function pairs(list)
-  local _, state, start = raw_pairs(list)
-  return next_entry, state, start
-end
-
 -- Errors point at the caller of `error`, not at this file.
 local raw_error = error
 globals.error = function(message, level)
@@ -101,6 +91,24 @@ local function in_luau(raw)
     return raw(...)
   end
 end
+
+-- That includes the iterators these return.
+local function with_luau_iterator(raw, sample)
+  local advance = in_luau((raw(sample)))
+  return function(...)
+    local _, state, start = raw(...)
+    return advance, state, start
+  end
+end
+globals.pairs = with_luau_iterator(pairs, {})
+globals.ipairs = with_luau_iterator(ipairs, {})
+utf8.codes = with_luau_iterator(utf8.codes, "")
+
+local guarded_gmatch = string.gmatch
+function string.gmatch(...)
+  return in_luau(guarded_gmatch(...))
+end
+
 for name, value in globals do
   if type(value) == "table" then
     for key, item in value do
@@ -112,3 +120,6 @@ for name, value in globals do
     globals[name] = in_luau(value)
   end
 end
+
+-- Strings share one metatable. Methods still work through its `__index`.
+table.freeze(getmetatable(""))

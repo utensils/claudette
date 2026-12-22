@@ -1,6 +1,7 @@
 use super::*;
 use crate::plugin_runtime::host_api::{HostContext, create_lua_vm};
 use crate::plugin_runtime::{PluginError, seed};
+use mlua::MultiValue;
 use serde_json::json;
 
 const NAME: &str = "judge";
@@ -146,11 +147,84 @@ fn plugins_never_hold_a_c_function() {
             other => panic!("unexpected global {other:?}"),
         }
     }
-    functions.push(("pairs()".into(), lua.load("(pairs({}))").eval().unwrap()));
     assert!(functions.len() > 90, "{}", functions.len());
-    for (name, function) in functions {
-        assert_eq!(function.info().what, "Lua", "{name}");
+
+    // Nor may a library function return one. Every function is tried, so a
+    // new one that returns an iterator is checked without being named here.
+    let mut returning = BTreeSet::new();
+    let mut returned = Vec::new();
+    for (name, function) in &functions {
+        for arguments in ["{}", "'x'", "'x', 'x'"] {
+            let arguments: MultiValue = lua.load(arguments).eval().unwrap();
+            for value in function.call::<MultiValue>(arguments).unwrap_or_default() {
+                if let Value::Function(f) = value {
+                    returning.insert(name.clone());
+                    returned.push((format!("{name}()"), f));
+                }
+            }
+        }
     }
+    assert_eq!(
+        returning,
+        names(&["ipairs", "pairs", "string.gmatch", "utf8.codes"])
+    );
+    let native: BTreeSet<_> = functions
+        .into_iter()
+        .chain(returned)
+        .filter(|(_, function)| function.info().what != "Lua")
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(native, BTreeSet::new());
+}
+
+#[tokio::test]
+async fn the_string_metatable_cannot_be_changed() {
+    for body in [
+        "getmetatable('').__add = function() return 1 end",
+        "rawset(getmetatable(''), '__add', type)",
+        "getmetatable('').__index = {}",
+        "table.clear(getmetatable(''))",
+        "setmetatable(getmetatable(''), {})",
+    ] {
+        let result = ask(agents(&format!("{body}\n{VALID}"))).await;
+        assert!(
+            matches!(&result, Err(DecisionError::Script(m)) if m.contains("readonly")),
+            "{body}: {result:?}"
+        );
+    }
+    assert_eq!(eval("('a'):upper() .. #('b'):rep(3)").await, "A3");
+}
+
+#[tokio::test]
+async fn iterators_work_in_loops() {
+    let collect = |iterator: &str, stop: &str| {
+        format!(
+            "(function() local seen = {{}} for a, b in {iterator} do {stop} \
+             table.insert(seen, `{{a}}:{{b}}`) end return table.concat(seen, ' ') end)()"
+        )
+    };
+    for (iterator, all, first) in [
+        ("pairs({ 7, 8, 9 })", "1:7 2:8 3:9", "1:7"),
+        ("ipairs({ 7, 8, nil, 9 })", "1:7 2:8", "1:7"),
+        ("utf8.codes('aé!')", "1:97 2:233 4:33", "1:97"),
+        ("('k=v, x=y'):gmatch('(%w)=(%w)')", "k:v x:y", "k:v"),
+        ("('ab'):gmatch('%w')", "a:nil b:nil", "a:nil"),
+    ] {
+        assert_eq!(eval(&collect(iterator, "")).await, all, "{iterator}");
+        let stop = "if #seen == 1 then break end";
+        assert_eq!(eval(&collect(iterator, stop)).await, first, "{iterator}");
+    }
+    // An iterator is also an ordinary function that can be called by hand.
+    assert_eq!(
+        eval("(function() local n = ('a b'):gmatch('%a') n() return n() .. tostring((n())) end)()")
+            .await,
+        "bnil"
+    );
+    assert_eq!(eval("select('#', ('a'):gmatch('a'))").await, "1");
+    assert_eq!(
+        eval("tostring(pcall(function() for _ in utf8.codes('\\255') do end end))").await,
+        "false"
+    );
 }
 
 /// The lists themselves, so an addition to `GLOBALS` or `LIBRARIES` that
@@ -298,47 +372,67 @@ async fn loop_while_loading_times_out() {
     assert_eq!(result, Err(DecisionError::Timeout));
 }
 
+/// Run `body` on a detached thread, so that work which never ends fails the
+/// test instead of hanging it. Returns how long the worker ran past `SHORT`.
+fn run_past_deadline(
+    body: &str,
+    most: Duration,
+) -> (Result<AgentsAnswer, DecisionError>, Duration) {
+    let run = DecisionRun {
+        plugin_name: NAME.into(),
+        script: agents(&format!("{body}\n{VALID}")),
+        config: Arc::default(),
+        question: question(vec![]),
+    };
+    assert!(run.script.len() as u64 <= MAX_SCRIPT_BYTES);
+    let (done, finished) = std::sync::mpsc::channel();
+    let start = Instant::now();
+    std::thread::spawn(move || {
+        let result = run.ask_twice(SHORT);
+        done.send((result, start.elapsed().saturating_sub(SHORT)))
+    });
+    finished
+        .recv_timeout(SHORT + most)
+        .unwrap_or_else(|_| panic!("still running past the deadline: {body:.200}"))
+}
+
 /// Work inside one C call is not interrupted, so each of these must fail or
-/// stop by itself. Asserted on the worker, not on the caller's own timeout, and
-/// on a detached thread, so a call that never ends fails here instead of hanging.
+/// stop by itself. Asserted on the worker, not on the caller's own timeout.
 #[test]
 fn long_library_calls_cannot_outlive_the_deadline() {
     for body in [
-        "string.find(('a'):rep(8e6), ('a'):rep(4e6) .. 'b', 1, true)",
-        "('a'):rep(8e6):split(('a'):rep(4e6) .. 'b')",
-        "('a'):rep(8e6):match('[' .. ('b'):rep(4e6) .. 'a]*')",
-        "for _ in ('a'):rep(8e6):gmatch('[' .. ('b'):rep(4e6) .. 'a]*') do end",
-        "('a'):rep(8e6):gsub('[' .. ('b'):rep(4e6) .. 'a]*', '')",
+        "string.find(('a'):rep(2e6), ('a'):rep(1e6) .. 'b', 1, true)",
+        "('a'):rep(2e6):split(('a'):rep(1e6) .. 'b')",
+        "('a'):rep(2e6):match('[' .. ('b'):rep(1e6) .. 'a]*')",
+        "for _ in ('a'):rep(2e6):gmatch('[' .. ('b'):rep(1e6) .. 'a]*') do end",
+        "('a'):rep(2e6):gsub('[' .. ('b'):rep(1e6) .. 'a]*', '')",
         "string.match(('a'):rep(1e5), ('a*'):rep(30) .. 'b')",
-        "local a, b, t = ('a'):rep(8e6) .. 'x', ('a'):rep(8e6) .. 'y', {}\n\
+        "local a, b, t = ('a'):rep(2e6) .. 'x', ('a'):rep(2e6) .. 'y', {}\n\
          for i = 1, 1e5 do t[i] = if i % 2 == 0 then a else b end\n\
          table.sort(t)",
         "table.move({}, 1, 2^31 - 2, 2)",
         // C code calling a C function never reaches the interrupt either.
-        "local big = table.create(1e6, 1)\n\
-         table.sort(table.create(1e6, big), table.find)",
+        "local big = table.create(2e5, 1)\n\
+         table.sort(table.create(2e5, big), table.find)",
         "local meta = { __eq = table.find }\n\
-         local a = setmetatable(table.create(1e6, 1), meta)\n\
+         local a = setmetatable(table.create(2e5, 1), meta)\n\
          local b = setmetatable({}, meta)\n\
-         table.find(table.create(1e6, b), a)",
+         table.find(table.create(2e5, b), a)",
         &format!(
-            "local a = setmetatable(table.create(2e6, 1), {{ __add = table.maxn }})\n{}",
-            "_ = a + a\n".repeat(3000)
+            "local a, _ = setmetatable(table.create(3e5, 1), {{ __add = table.maxn }})\n{}",
+            "_=a+a\n".repeat(10_000)
         ),
-        "local slow = setmetatable(table.create(1e6, 1), { __index = table.find })\n\
+        "local slow = setmetatable(table.create(2e5, 1), { __index = table.find })\n\
          string.gsub(('a'):rep(1e6), '.', slow)",
+        // An iterator that scans the whole string on each call.
+        &format!(
+            "local scan = utf8.codes('x')\n\
+             getmetatable('').__add = scan\n\
+             local s, _ = ('\\x80'):rep(7e6)\n{}",
+            "_=s+1\n".repeat(10_000)
+        ),
     ] {
-        let run = DecisionRun {
-            plugin_name: NAME.into(),
-            script: agents(&format!("{body}\n{VALID}")),
-            config: Arc::default(),
-            question: question(vec![]),
-        };
-        let (done, finished) = std::sync::mpsc::channel();
-        std::thread::spawn(move || done.send(run.ask_twice(SHORT)));
-        let result = finished
-            .recv_timeout(SHORT + THREAD_GRACE)
-            .unwrap_or_else(|_| panic!("still running past the deadline: {body}"));
+        let (result, _) = run_past_deadline(body, THREAD_GRACE);
         assert!(
             // Out of memory would mean the long call was never reached.
             matches!(
@@ -348,6 +442,74 @@ fn long_library_calls_cannot_outlive_the_deadline() {
             "{body}: {result:?}"
         );
     }
+}
+
+/// How far the worker may run past the deadline: the longest steps found, over
+/// and over. The worst took 0.3 s in a debug build; the limit leaves room for a
+/// loaded machine. Without the check on every instruction, the first row of
+/// operators, which has no call, return or loop in it, runs for over ten minutes.
+#[test]
+fn the_worker_stops_soon_after_the_deadline() {
+    const MOST: Duration = Duration::from_secs(5);
+    let row = |setup: &str, statement: &str| {
+        let room = MAX_SCRIPT_BYTES as usize - 300;
+        format!("{setup}\n{}", statement.repeat(room / statement.len()))
+    };
+    for body in [
+        row("local a, _ = ('1'):rep(14e6)", "_=-a\n"),
+        row("local a, _ = '1' .. (' '):rep(7e6)", "_=-a\n"),
+        row(
+            "local a, b, _ = ('a'):rep(7e6), ('a'):rep(7e6 - 1)",
+            "_=a<b\n",
+        ),
+        row("local a, _ = ('a'):rep(3e5)", "_=a..1\n"),
+        "local a = '[' .. ('[[0]],'):rep(21000) .. '0]'\n\
+         while true do host.json_decode(a) end"
+            .into(),
+        "local text, class = ('a'):rep(4096), ('%d'):rep(2040)\n\
+         while true do text:match('^[' .. class .. 'a]*$') end"
+            .into(),
+        "local a = ('a'):rep(14e6)\nwhile true do a:split('b') end".into(),
+    ] {
+        let (result, overrun) = run_past_deadline(&body, MOST);
+        println!("{overrun:?} late: {body:.70}");
+        assert_eq!(result, Err(DecisionError::Timeout), "{body:.200}");
+    }
+}
+
+/// The largest JSON text, in the shape that takes the most memory, next to a
+/// huge diff, while the plugin works on both and leaves garbage behind.
+#[tokio::test]
+async fn the_largest_input_fits_in_memory() {
+    let script = agents(&format!(
+        "local unit = '[[0]],'\n\
+         local text = '[' .. unit:rep({MAX_JSON_BYTES} // #unit - 1) .. '0]'\n\
+         local list, parts = host.json_decode(text), 0\n\
+         assert(#text > {MAX_JSON_BYTES} - 12 and #list == {MAX_JSON_BYTES} // #unit)\n\
+         for _ = 1, 2 do for _, file in args.files do\n\
+         parts += #file.path:upper():split('/') end end\n\
+         return {{ use = {{ 'reviewer' }}, reason = `{{parts}}` }}"
+    ));
+    let files: Vec<_> = (0..10_000)
+        .map(|i| {
+            file(
+                &format!("src/some/deep/directory/of/the/repository/component_{i}/file_{i}.rs"),
+                1,
+            )
+        })
+        .collect();
+    let answer = fixture(script)
+        .registry
+        .decide_agents_within(NAME, question(files), &known(), None, PATIENT)
+        .await
+        .unwrap();
+    assert_eq!(answer.reason, "180000");
+    let too_long = format!("host.json_decode((' '):rep({MAX_JSON_BYTES} + 1))");
+    let result = ask(agents(&too_long)).await;
+    assert!(
+        matches!(&result, Err(DecisionError::Script(m)) if m.contains("too large")),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]
@@ -376,16 +538,22 @@ async fn deep_recursion_is_an_error_not_a_crash() {
             "{body}: {result:?}"
         );
     }
-    let nested = format!("return {}1{}", "(".repeat(50_000), ")".repeat(50_000));
+    let nested = format!("return {}1{}", "(".repeat(30_000), ")".repeat(30_000));
     let result = ask(nested).await;
     assert!(matches!(result, Err(DecisionError::Load(_))), "{result:?}");
 }
 
 #[tokio::test]
 async fn oversized_script_is_refused() {
-    let script = format!("{}\n--{}", agents(VALID), "x".repeat(300_000));
+    let mut script = format!("{}\n--", agents(VALID));
+    script += &"x".repeat(MAX_SCRIPT_BYTES as usize - script.len());
+    assert!(ask(&script).await.is_ok());
+    script.push('x');
     let result = ask(script).await;
-    assert!(matches!(result, Err(DecisionError::Load(_))), "{result:?}");
+    assert!(
+        matches!(&result, Err(DecisionError::Load(m)) if m.contains("larger than")),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]

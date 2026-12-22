@@ -1,7 +1,7 @@
 /**
- * Types for Claudette's own Lua plugins (SCM providers, env
- * providers, language grammars and decision plugins). Distinct from the Claude Code marketplace plugins in
- * `src/ui/src/types/plugins.ts`.
+ * Types for Claudette's own Lua plugins (SCM providers, env providers,
+ * language grammars and decision plugins). Distinct from the Claude Code
+ * marketplace plugins in `src/ui/src/types/plugins.ts`.
  */
 
 export type ClaudettePluginKind =

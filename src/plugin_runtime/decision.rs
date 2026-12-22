@@ -12,12 +12,18 @@
 //!   No `os`, `io`, `require`, `package`, `debug`, `loadstring`, and
 //!   `init.lua` must be source, not bytecode.
 //! - **Time:** the whole decision has [`DECISION_TIMEOUT`]. It runs on a
-//!   blocking thread, so a busy script never holds up the async runtime.
+//!   blocking thread, so a busy script never holds up the async runtime. The
+//!   VM checks the deadline before every instruction, but cannot stop inside
+//!   one instruction or library call. The size limits below bound those. The
+//!   caller always gets [`DecisionError::Timeout`] on time, at most
+//!   [`THREAD_GRACE`] late, while the worker may overrun by the length of one
+//!   such step: the worst found took 0.3 s, in a debug build.
 //! - **Memory:** [`MEMORY_LIMIT`] per VM.
 //! - **Repeatability:** no random numbers, clock or memory addresses. One
 //!   source of chance cannot be removed: the order of a table keyed by other
 //!   tables or functions. The question is therefore asked twice, in two VMs,
-//!   and answers that differ are refused.
+//!   and answers that differ are refused. That usually catches an answer that
+//!   depends on such an order, not always: both runs can agree by luck.
 //!
 //! Every failure is a [`DecisionError`]. There is no fallback answer: what to
 //! do without one is up to the caller.
@@ -29,7 +35,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use mlua::{ChunkMode, Function, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, VmState};
+use mlua::{ChunkMode, Function, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, VmState, ffi};
 use serde::Serialize;
 use tokio::io::AsyncReadExt;
 
@@ -44,9 +50,11 @@ pub const DECISION_TIMEOUT: Duration = Duration::from_secs(2);
 /// Extra wait for the worker thread before the caller gives up on it.
 const THREAD_GRACE: Duration = Duration::from_secs(1);
 /// Lua heap limit for one VM.
-const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
+/// The largest JSON text that `json_decode` accepts takes up to 4 MB as tables,
+/// and 10,000 changed files take 6 MB. The rest is room to work.
+const MEMORY_LIMIT: usize = 16 * 1024 * 1024;
 /// Largest `init.lua` that is read.
-const MAX_SCRIPT_BYTES: u64 = 256 * 1024;
+const MAX_SCRIPT_BYTES: u64 = 64 * 1024;
 
 /// Most bots one answer may name.
 pub const MAX_BOTS: usize = 32;
@@ -56,8 +64,8 @@ pub const MAX_HANDLE_BYTES: usize = 128;
 pub const MAX_REASON_BYTES: usize = 2_000;
 
 /// `#text * #pattern` allowed in one string search.
-const MAX_SEARCH: usize = 64 * 1024 * 1024;
-const MAX_JSON_BYTES: usize = 1024 * 1024;
+const MAX_SEARCH: usize = 16 * 1024 * 1024;
+const MAX_JSON_BYTES: usize = 128 * 1024;
 const MAX_JSON_VALUES: usize = 50_000;
 const MAX_JSON_DEPTH: usize = 64;
 const MAX_LOG_LINES: u32 = 100;
@@ -464,6 +472,9 @@ fn create_decision_vm(
     let libraries = StdLib::TABLE | StdLib::STRING | StdLib::UTF8 | StdLib::BIT | StdLib::MATH;
     let lua = Lua::new_with(libraries, LuaOptions::default())?;
     lua.set_memory_limit(MEMORY_LIMIT)?;
+    // Collect once the heap has grown by 20%. The default is 100%, and a heap
+    // that runs into the limit fails without collecting first.
+    lua.gc_inc(120, 800, 0);
     lua.set_interrupt(move |_| {
         if deadline.passed() {
             Err(mlua::Error::runtime("the decision took too long"))
@@ -484,7 +495,32 @@ fn create_decision_vm(
     lua.load(PRELUDE)
         .set_name("=decision_prelude")
         .call::<()>((&globals, describe, MAX_SEARCH))?;
+    interrupt_every_instruction(&lua)?;
     Ok(lua)
+}
+
+/// By itself, Luau runs the interrupt on calls, returns and loops only. A long
+/// row of plain operators on huge strings would then run for minutes: `-text`
+/// parses all of `text` as a number.
+fn interrupt_every_instruction(lua: &Lua) -> mlua::Result<()> {
+    unsafe extern "C-unwind" fn step(state: *mut ffi::lua_State, _: *mut ffi::lua_Debug) {
+        // SAFETY: Luau passes the running state. The interrupt is the one mlua
+        // installed, called as the VM calls it: -1 means "not from the
+        // garbage collector". Luau allows this hook to raise an error.
+        unsafe {
+            if let Some(interrupt) = (*ffi::lua_callbacks(state)).interrupt {
+                interrupt(state, -1);
+            }
+        }
+    }
+    // SAFETY: both calls only set fields of a live state, and leave its stack
+    // as it was. mlua does not use `debugstep`.
+    unsafe {
+        lua.exec_raw((), |state| {
+            (*ffi::lua_callbacks(state)).debugstep = Some(step);
+            ffi::lua_singlestep(state, 1);
+        })
+    }
 }
 
 fn keep_only(table: &Table, allowed: &[&str]) -> mlua::Result<()> {
