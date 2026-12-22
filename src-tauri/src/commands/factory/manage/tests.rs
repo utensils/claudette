@@ -162,6 +162,7 @@ impl FactoryHost for TestHost {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override,
+                code_trust: claudette::model::CodeTrust::Trusted,
             },
         )
         .await

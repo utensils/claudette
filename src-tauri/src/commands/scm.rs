@@ -1436,7 +1436,7 @@ fn make_workspace_info(
             .unwrap_or_else(|| repo.path.clone()),
         repo_path: repo.path.clone(),
         repo_id: Some(repo.id.clone()),
-        code_trust: Some(ws.code_trust),
+        code_trust: Some(workspace.code_trust),
     }
 }
 

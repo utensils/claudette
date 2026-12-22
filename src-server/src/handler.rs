@@ -317,6 +317,10 @@ pub async fn dispatch(
             let workspace_id = param_str(&params, "workspace_id");
             handle_restore_workspace(state, &workspace_id).await
         }
+        "allow_workspace_code" => {
+            let workspace_id = param_str(&params, "workspace_id");
+            handle_allow_workspace_code(state, &workspace_id)
+        }
         "load_diff_files" => {
             let workspace_id = param_str(&params, "workspace_id");
             handle_load_diff_files(state, &workspace_id).await
@@ -464,6 +468,17 @@ fn env_drift_requires_reset(
     current_env: &claudette::env_provider::types::EnvMap,
 ) -> bool {
     has_running_process && turn_count > 0 && spawned_env != current_env
+}
+
+/// Whether the untrusted-code gate opened or closed since the process started.
+fn code_trust_changed(
+    spawned_env: &claudette::env_provider::types::EnvMap,
+    current_env: &claudette::env_provider::types::EnvMap,
+) -> bool {
+    let untrusted = |env: &claudette::env_provider::types::EnvMap| {
+        env.contains_key(claudette::code_trust::ENV_UNTRUSTED)
+    };
+    untrusted(spawned_env) != untrusted(current_env)
 }
 
 /// Fingerprint of the spawn-time agent flags; a change forces a respawn.
@@ -868,6 +883,18 @@ async fn handle_send_chat_message(
             spawn_signature: String::new(),
         }
     });
+
+    // The user allowed this workspace's code (or it became untrusted) since
+    // the process started: restart it on the same conversation. Checked
+    // before the env drift below, which would start a new conversation.
+    if session.persistent_session.is_some()
+        && code_trust_changed(&session.session_resolved_env, &resolved_env.vars)
+    {
+        session.persistent_session = None;
+        session.active_pid = None;
+        session.session_resolved_env = Default::default();
+        session.pending_permissions.clear();
+    }
 
     // Env-provider drift teardown: the env baked into a running agent's
     // env is fixed at spawn time, so the subprocess won't see `.envrc` /
@@ -1908,6 +1935,37 @@ pub async fn handle_restore_workspace(
     }))
 }
 
+/// "Allow for this workspace" from a paired client. Emits
+/// `workspaces-changed` so every client's banner goes away.
+pub fn handle_allow_workspace_code(
+    state: &ServerState,
+    workspace_id: &str,
+) -> Result<serde_json::Value, String> {
+    use claudette::ops::{NoopHooks, code_trust};
+
+    let db = open_db(state)?;
+    let changed = code_trust::allow(&db, &NoopHooks, workspace_id).map_err(|e| e.to_string())?;
+    let workspace = db
+        .list_workspaces()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|w| w.id == workspace_id);
+    if let Some(worktree) = workspace.as_ref().and_then(|w| w.worktree_path.as_deref()) {
+        state
+            .env_cache
+            .invalidate(std::path::Path::new(worktree), None);
+    }
+    state.emit(json!({
+        "event": "workspaces-changed",
+        "payload": {
+            "kind": "code_trust_changed",
+            "workspace_id": workspace_id,
+            "workspace": workspace,
+        },
+    }));
+    Ok(json!({ "changed": changed }))
+}
+
 async fn handle_load_diff_files(
     state: &ServerState,
     workspace_id: &str,
@@ -2002,6 +2060,9 @@ async fn handle_spawn_pty(
     cmd.cwd(cwd);
 
     // Inject workspace context env vars (best-effort — DB lookup may fail).
+    let stored_trust = open_db(state).map_or(claudette::model::CodeTrust::Untrusted, |db| {
+        claudette::code_trust::for_workspace(&db, workspace_id)
+    });
     if let Ok(db) = open_db(state)
         && let Ok(wss) = db.list_workspaces()
         && let Some(ws) = wss.iter().find(|w| w.id == workspace_id)
@@ -2020,6 +2081,17 @@ async fn handle_spawn_pty(
         let ws_env = claudette::env::WorkspaceEnv::from_workspace(ws, repo_path, default_branch);
         for (k, v) in ws_env.vars() {
             cmd.env(k, v);
+        }
+    }
+
+    let dir = std::path::Path::new(cwd);
+    if claudette::code_trust::effective(stored_trust, dir).is_untrusted() {
+        let overlay =
+            claudette::code_trust::git_guard::env_overlay(dir, |key| std::env::var(key).ok()).await;
+        for (k, v) in overlay {
+            if let Some(v) = v {
+                cmd.env(k, v);
+            }
         }
     }
 

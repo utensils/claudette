@@ -759,7 +759,8 @@ pub(crate) fn build_trust_needed_payload(
 /// "unavailable" = required CLI not on PATH; bundled env-providers
 /// ship for everyone, so most users won't have all of nix/mise/
 /// direnv installed and that is not a user-actionable error
-/// (issue #718). Both are silent skips at the toast layer.
+/// (issue #718). Both are silent skips at the toast layer, as is a
+/// source the untrusted-code gate skipped: the workspace banner says so.
 fn prepare_workspace_error(resolved: &claudette::env_provider::ResolvedEnv) -> Option<String> {
     let summaries = resolved
         .sources
@@ -768,6 +769,7 @@ fn prepare_workspace_error(resolved: &claudette::env_provider::ResolvedEnv) -> O
             source.error.as_deref().is_some_and(|error| {
                 error != "disabled"
                     && error != "unavailable"
+                    && error != claudette::code_trust::SOURCE_BLOCKED
                     && !claudette::env_provider::is_trust_error_str(error)
             })
         })
@@ -1018,7 +1020,10 @@ pub async fn run_env_trust(
     // Collect every path we need to approve. For a Workspace target
     // it's just that workspace. For a Repo target it's repo.path +
     // every workspace.worktree_path that exists for that repo.
-    let scope = resolve_trust_scope(&state, &target).await?;
+    let scope = {
+        let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+        resolve_trust_scope(&db, &target)?
+    };
     if scope.paths.is_empty() {
         return Err("no worktrees to run trust against".to_string());
     }
@@ -1086,8 +1091,15 @@ struct TrustScope {
 /// Gather every on-disk path we should run the trust command against.
 /// `Workspace` → the workspace's worktree. `Repo` → repo.path plus
 /// every workspace.worktree_path that currently exists for the repo.
-async fn resolve_trust_scope(state: &AppState, target: &EnvTarget) -> Result<TrustScope, String> {
-    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+///
+/// Untrusted workspaces are left out: approving a config there would save a
+/// trust decision (the tool's own, or an `.envrc` hash that then
+/// auto-approves the same file elsewhere) for a stranger's code.
+fn resolve_trust_scope(db: &Database, target: &EnvTarget) -> Result<TrustScope, String> {
+    let is_untrusted = |ws_id: &str, worktree: &str| {
+        let stored = claudette::code_trust::for_workspace(db, ws_id);
+        claudette::code_trust::effective(stored, Path::new(worktree)).is_untrusted()
+    };
     match target {
         EnvTarget::Workspace { workspace_id } => {
             let ws = db
@@ -1100,6 +1112,9 @@ async fn resolve_trust_scope(state: &AppState, target: &EnvTarget) -> Result<Tru
                 .worktree_path
                 .clone()
                 .ok_or("Workspace has no worktree")?;
+            if is_untrusted(&ws.id, &worktree) {
+                return Err("Allow this workspace's code before trusting its config".into());
+            }
             Ok(TrustScope {
                 repo_id: ws.repository_id,
                 paths: vec![worktree],
@@ -1116,6 +1131,7 @@ async fn resolve_trust_scope(state: &AppState, target: &EnvTarget) -> Result<Tru
                 if ws.repository_id == *repo_id
                     && let Some(wt) = ws.worktree_path
                     && wt != repo.path
+                    && !is_untrusted(&ws.id, &wt)
                 {
                     paths.push(wt);
                 }

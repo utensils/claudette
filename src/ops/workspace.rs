@@ -221,7 +221,19 @@ async fn create_inner(
         validate_repository_inputs(repo, params.input_values).map_err(OpsError::Validation)?;
 
     let repo_path = repo.path.clone();
+    let existing_workspaces = db.list_workspaces()?;
     let effective_base = params.base_branch_override.or(repo.base_branch.as_deref());
+    // A branch cut from an untrusted workspace's branch holds the same files.
+    let code_trust = if effective_base.is_some_and(|base| {
+        let base = base.strip_prefix("refs/heads/").unwrap_or(base);
+        existing_workspaces.iter().any(|w| {
+            w.repository_id == repo.id && w.branch_name == base && w.code_trust.is_untrusted()
+        })
+    }) {
+        CodeTrust::Untrusted
+    } else {
+        params.code_trust
+    };
 
     if let Some(branch_override) = params.branch_name_override {
         let workspaces = db.list_workspaces()?;
@@ -283,7 +295,7 @@ async fn create_inner(
                 &worktree_path_str,
                 effective_base,
                 repo.default_remote.as_deref(),
-                params.code_trust,
+                code_trust,
             )
             .await
             {
@@ -333,7 +345,7 @@ async fn create_inner(
         // value comes from `validated_inputs`.
         input_values: None,
         sleeping: false,
-        code_trust: params.code_trust,
+        code_trust,
     };
 
     if let Err(e) = db.insert_workspace(&ws) {

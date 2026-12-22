@@ -1171,6 +1171,7 @@ fn main() {
             commands::workspace::fork_workspace_at_checkpoint,
             commands::workspace::run_workspace_setup,
             commands::workspace::archive_workspace,
+            commands::workspace_code_trust::allow_workspace_code,
             commands::workspace_sleep::sleep_workspace,
             commands::workspace_sleep::wake_workspace,
             commands::workspace::restore_workspace,

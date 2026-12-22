@@ -79,6 +79,7 @@ pub(crate) const METHODS: &[&str] = &[
     "archive_chat_session",
     "create_workspace",
     "archive_workspace",
+    "allow_workspace_code",
     "delete_workspaces_bulk",
     "send_chat_message",
     "steer_queued_chat_message",
@@ -555,6 +556,14 @@ async fn dispatch_method(
         "archive_chat_session" => handle_archive_chat_session(app, params).await,
         "create_workspace" => handle_create_workspace(app, params).await,
         "archive_workspace" => handle_archive_workspace(app, params).await,
+        "allow_workspace_code" => {
+            let id = string_param(params, "workspace_id")?;
+            let state = app_state(app)?;
+            let changed = crate::commands::workspace_code_trust::allow_workspace_code_inner(
+                &id, app, &state,
+            )?;
+            Ok(json!({ "changed": changed }))
+        }
         "delete_workspaces_bulk" => handle_delete_workspaces_bulk(app, params).await,
         "send_chat_message" => handle_send_chat_message(app, params).await,
         "steer_queued_chat_message" => handle_steer_queued_chat_message(app, params).await,
