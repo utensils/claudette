@@ -7,7 +7,8 @@ export type ContributionKindWire =
   | "theme"
   | "plugin:scm"
   | "plugin:env-provider"
-  | "plugin:language-grammar";
+  | "plugin:language-grammar"
+  | "plugin:decision";
 
 export type ColorScheme = "dark" | "light";
 
@@ -50,7 +51,7 @@ export interface PluginEntry {
   display_name: string;
   version: string;
   description: string;
-  kind: "scm" | "env-provider" | "language-grammar";
+  kind: "scm" | "env-provider" | "language-grammar" | "decision";
   required_clis?: string[];
   remote_patterns?: string[];
   operations?: string[];
@@ -70,6 +71,8 @@ export interface Registry {
     scm: PluginEntry[];
     "env-provider": PluginEntry[];
     "language-grammar": PluginEntry[];
+    /** Absent from registries generated before this kind existed. */
+    decision?: PluginEntry[];
   };
   slash_commands: unknown[];
   mcp_recipes: unknown[];
@@ -208,6 +211,19 @@ export function flattenRegistry(reg: Registry): BrowseEntry[] {
   for (const p of reg.plugins["language-grammar"]) {
     out.push({
       kind: "plugin:language-grammar",
+      ident: p.name,
+      display_name: p.display_name,
+      description: p.description,
+      version: p.version,
+      author: p.author,
+      license: p.license,
+      required_clis: p.required_clis,
+      tags: p.tags ?? [],
+    });
+  }
+  for (const p of reg.plugins.decision ?? []) {
+    out.push({
+      kind: "plugin:decision",
       ident: p.name,
       display_name: p.display_name,
       description: p.description,
