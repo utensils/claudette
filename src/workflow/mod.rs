@@ -1,0 +1,30 @@
+//! Workflows: named steps as data, and the engine that moves a run through
+//! them.
+//!
+//! - [`format`] is the definition as it is written and stored.
+//! - [`validate`] checks a definition and wraps it as a [`Workflow`], the
+//!   only form the engine accepts; [`error`] names each problem.
+//! - [`state`] and [`event`] are what a run stores, what happens to it, and
+//!   what it asks an executor to do.
+//! - [`engine`] is one pure function over those: no database, clock,
+//!   randomness or I/O.
+//!
+//! Not to be confused with Claude Code's own Workflow tool, whose runs the
+//! chat shows. Nothing in the app calls this module yet.
+
+pub mod engine;
+pub mod error;
+pub mod event;
+pub mod format;
+pub mod state;
+pub mod validate;
+
+pub use engine::{Transition, apply};
+pub use error::DefinitionError;
+pub use event::{Action, ActionKind, Event, Ignored};
+pub use format::{Definition, FORMAT_VERSION};
+pub use state::RunState;
+pub use validate::Workflow;
+
+#[cfg(test)]
+mod tests;

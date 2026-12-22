@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "id": "plan-to-pr",
+  "start": "plan",
+  "defaults": { "failed": { "retry": 1, "then": "ask_owner" } },
+  "steps": {
+    "plan": { "type": "agents", "use": ["planner"], "access": "read", "report": "plan", "stage": "in_flight",
+      "on": { "ready": "approve_plan" } },
+    "approve_plan": { "type": "gate", "stage": "in_flight",
+      "on": { "approve": "implement", "revise": "plan" } },
+    "implement": { "type": "agents", "use": ["implementer"], "access": "write", "report": "worker", "stage": "in_flight",
+      "on": { "completed": "checks" } },
+    "checks": { "type": "command", "run": ["make", "check"], "stage": "in_flight",
+      "on": { "passed": "review", "failed": "incorporate" } },
+    "review": { "type": "agents", "choose": "lua:review-router", "access": "read", "wait": "all", "combine": "findings",
+      "report": "findings", "stage": "in_review",
+      "on": { "clean": "approve", "blocking": "incorporate" } },
+    "incorporate": { "type": "agents", "use": ["implementer"], "session": "implement", "access": "write", "stage": "in_flight",
+      "max_rounds": 3, "exhausted": "ask_rounds",
+      "on": { "completed": "checks" } },
+    "ask_rounds": { "type": "gate", "stage": "in_review",
+      "on": { "one_more": "incorporate", "accept": "approve", "stop": "stopped" } },
+    "approve": { "type": "gate", "stage": "awaiting_approval",
+      "on": { "approve": "open_pr", "request_changes": "incorporate" } },
+    "open_pr": { "type": "scm", "action": "create_pull_request", "stage": "awaiting_approval",
+      "on": { "created": "done" } },
+    "done": { "type": "end", "stage": "done" },
+    "stopped": { "type": "end", "stage": "backlog" }
+  }
+}
