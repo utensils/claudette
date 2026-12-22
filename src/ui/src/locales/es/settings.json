@@ -435,6 +435,7 @@
   "repo_review_issue_backend_unavailable": "{{backend}} no está disponible, así que no se puede iniciar una revisión.",
   "repo_review_issue_backend_disabled": "{{backend}} está desactivado en Configuración, así que no se puede iniciar una revisión.",
   "repo_review_issue_backend_not_allowed": "{{backend}} es un agente ACP, que no se puede limitar a solo lectura, así que no se puede iniciar una revisión.",
+  "repo_review_issue_model_not_found": "No es un modelo de Claude y ningún proveedor de Configuración lo ofrece, así que no se puede iniciar una revisión.",
   "repo_review_permissions": "Permisos",
   "repo_review_permission_review": "Revisión (solo lectura)",
   "repo_review_rules_hint": "Estas reglas se aplican siempre, diga lo que diga el prompt.",

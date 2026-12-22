@@ -16,7 +16,11 @@ export interface ReviewModelSetting {
 }
 
 export interface ReviewModelIssue {
-  code: "backend_unavailable" | "backend_disabled" | "backend_not_allowed";
+  code:
+    | "backend_unavailable"
+    | "backend_disabled"
+    | "backend_not_allowed"
+    | "model_not_found";
   backend: string;
   message: string;
 }

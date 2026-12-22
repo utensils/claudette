@@ -642,6 +642,7 @@
   "repo_review_issue_backend_unavailable": "{{backend}} isn't available, so a review can't start.",
   "repo_review_issue_backend_disabled": "{{backend}} is turned off in Settings, so a review can't start.",
   "repo_review_issue_backend_not_allowed": "{{backend}} is an ACP agent, which can't be held to read-only, so a review can't start.",
+  "repo_review_issue_model_not_found": "This isn't a Claude model and no provider in Settings offers it, so a review can't start.",
   "repo_review_permissions": "Permissions",
   "repo_review_permission_review": "Review (read-only)",
   "repo_review_rules_hint": "These rules always apply, whatever the prompt says.",

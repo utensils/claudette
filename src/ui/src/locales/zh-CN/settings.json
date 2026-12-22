@@ -435,6 +435,7 @@
   "repo_review_issue_backend_unavailable": "{{backend}} 不可用，因此无法开始审查。",
   "repo_review_issue_backend_disabled": "{{backend}} 已在设置中关闭，因此无法开始审查。",
   "repo_review_issue_backend_not_allowed": "{{backend}} 是 ACP 智能体，无法限制为只读，因此无法开始审查。",
+  "repo_review_issue_model_not_found": "这不是 Claude 模型，设置中也没有任何提供商提供它，因此无法开始审查。",
   "repo_review_permissions": "权限",
   "repo_review_permission_review": "审查（只读）",
   "repo_review_rules_hint": "无论提示词写了什么，这些规则始终适用。",

@@ -41,6 +41,7 @@ const ISSUE_KEYS = {
   backend_unavailable: "repo_review_issue_backend_unavailable",
   backend_disabled: "repo_review_issue_backend_disabled",
   backend_not_allowed: "repo_review_issue_backend_not_allowed",
+  model_not_found: "repo_review_issue_model_not_found",
 } as const satisfies Record<ReviewModelIssue["code"], string>;
 
 /** A project's pull request review prompt and model. */
