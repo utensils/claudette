@@ -218,6 +218,19 @@
   min-width: clamp(160px, calc(100cqw - var(--pin-width) - 48px), 280px);
 }
 
+/* Narrow: let the title wrap sooner, so the next column still shows beside
+   the pinned one. */
+@container (max-width: 720px) {
+  .table .colTitle {
+    width: 1%;
+  }
+
+  .titleCell {
+    width: clamp(160px, calc(100cqw - var(--pin-width) - 150px), 280px);
+    min-width: 0;
+  }
+}
+
 .stateIcon {
   display: flex;
   flex-shrink: 0;
