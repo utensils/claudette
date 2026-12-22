@@ -1270,7 +1270,7 @@ pub fn read_branch_prefix_settings(db: &Database) -> (String, String) {
     (mode, custom)
 }
 
-fn now_iso() -> String {
+pub(super) fn now_iso() -> String {
     let dur = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();

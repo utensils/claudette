@@ -597,7 +597,7 @@ async fn codex_intercepted(level: CodexPermissionLevel) -> (bool, usize, usize) 
     let (tx, mut rx) = broadcast::channel(8);
     let stdin = tokio::sync::Mutex::new(Vec::<u8>::new());
     let message = JsonRpcMessage::Request(command_approval("rm x"));
-    let handled = intercept_codex(level, wt(), &message, 1, Some(&stdin), &tx).await;
+    let handled = intercept_codex(level, None, wt(), &message, 1, Some(&stdin), &tx).await;
     let mut events = 0;
     while rx.try_recv().is_ok() {
         events += 1;
@@ -940,4 +940,96 @@ fn cwd_symlink_to_the_worktree_is_the_worktree() {
     let sub = outside.path().join("sub");
     std::os::unix::fs::symlink(worktree.path().join("evil.git"), &sub).unwrap();
     assert!(!cwd_is_worktree(sub.to_str(), worktree.path()));
+}
+
+// ----- posts of a project-page review -----
+
+const POST: &str = r#"/bin/zsh -lc "gh pr comment 12 --body 'Looks good'""#;
+
+/// Whether the gate answered the request itself (`false`: the user is asked).
+async fn answered_by_gate(pr: Option<u64>, request: JsonRpcRequest) -> bool {
+    let (tx, _rx) = broadcast::channel(8);
+    let stdin = tokio::sync::Mutex::new(Vec::<u8>::new());
+    let message = JsonRpcMessage::Request(request);
+    let handled = intercept_codex(
+        CodexPermissionLevel::Review,
+        pr,
+        wt(),
+        &message,
+        1,
+        Some(&stdin),
+        &tx,
+    )
+    .await;
+    let written = String::from_utf8(stdin.into_inner()).unwrap();
+    // What the gate answers here is always a refusal.
+    assert_eq!(handled, written.contains("decline"), "{written}");
+    handled
+}
+
+#[tokio::test]
+async fn codex_asks_the_user_only_for_a_post_on_the_reviewed_pull_request() {
+    assert!(!answered_by_gate(Some(12), command_approval(POST)).await);
+    // A factory reviewer has no pull request to post on: refused as before.
+    assert!(answered_by_gate(None, command_approval(POST)).await);
+    // Another pull request, and commands that only start like a post.
+    assert!(answered_by_gate(Some(13), command_approval(POST)).await);
+    for command in [
+        "/bin/zsh -lc \"gh pr comment 12 --body 'x' && git push\"",
+        "/bin/zsh -lc \"gh pr comment 12 --body 'x' -R o/r\"",
+        "git push",
+        "rm x",
+    ] {
+        assert!(
+            answered_by_gate(Some(12), command_approval(command)).await,
+            "{command}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn codex_post_must_be_a_plain_request_in_the_worktree() {
+    for (key, value) in [
+        ("reason", json!("needs network")),
+        ("kind", json!("other")),
+        ("networkApprovalContext", json!({ "host": "evil.test" })),
+        ("cwd", json!("/")),
+    ] {
+        let mut request = command_approval(POST);
+        request.params.as_mut().unwrap()[key] = value;
+        assert!(answered_by_gate(Some(12), request).await, "{key}");
+    }
+}
+
+#[test]
+fn only_an_own_post_can_be_approved_in_a_project_review() {
+    let bash = |c: &str| json!({ "command": c });
+    let own = bash("gh pr review 12 --approve");
+    assert_eq!(project_review_refusal(Some(12), "Bash", &own), None);
+    assert_eq!(
+        project_review_refusal(Some(12), "CodexCommandApproval", &bash(POST)),
+        None
+    );
+    assert_eq!(
+        project_review_refusal(Some(12), "ExitPlanMode", &json!({})),
+        None
+    );
+    for (pr, tool, input) in [
+        (None, "Bash", own.clone()),
+        (Some(13), "Bash", own.clone()),
+        (Some(12), "Bash", bash("git push")),
+        (Some(12), "Bash", json!({})),
+        (Some(12), "Write", own.clone()),
+        (None, "CodexCommandApproval", bash(POST)),
+        (Some(12), "CodexCommandApproval", bash("rm x")),
+        (Some(12), "CodexFileChangeApproval", own.clone()),
+        (Some(12), "CodexPermissionsApproval", own.clone()),
+        (Some(12), "AntigravityApproval", own.clone()),
+    ] {
+        assert_eq!(
+            project_review_refusal(pr, tool, &input),
+            Some(PROJECT_REVIEW_REFUSED),
+            "{pr:?} {tool} {input}"
+        );
+    }
 }

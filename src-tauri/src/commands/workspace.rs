@@ -165,10 +165,48 @@ pub(crate) async fn create_workspace_inner(
     }
     .map_err(|e| e.to_string())?;
 
+    let repo = db
+        .get_repository(repo_id)
+        .map_err(|e| e.to_string())?
+        .ok_or("Repository not found")?;
+    let setup_result = provision_created_workspace(
+        &repo,
+        &out.workspace,
+        &out.worktree_path,
+        base_branch_override,
+        skip_setup,
+        suppress_session_start_sound,
+        app,
+        state,
+    )
+    .await;
+
+    Ok(CreateWorkspaceResult {
+        workspace: out.workspace,
+        default_session_id: out.default_session_id,
+        setup_result,
+    })
+}
+
+/// Everything after a new workspace's row and worktree exist: show it, run
+/// its setup script, warm its environment, and fire the `Created` hooks. The
+/// one path for every kind of create, so all entry points have the same side
+/// effects.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn provision_created_workspace(
+    repo: &claudette::model::Repository,
+    workspace: &Workspace,
+    worktree_path: &str,
+    base_branch_override: Option<&str>,
+    skip_setup: bool,
+    suppress_session_start_sound: bool,
+    app: &AppHandle,
+    state: &AppState,
+) -> Option<SetupResult> {
     // The op already persisted the coerced values and populated the
     // workspace struct. Re-borrow here so the setup-script env synth
     // below reads the canonical post-coercion form.
-    let validated_inputs = out.workspace.input_values.clone();
+    let validated_inputs = workspace.input_values.clone();
 
     // Run the setup script BEFORE resolving the env-provider stack.
     // Many `.claudette.json` setups exist precisely to prime that stack
@@ -188,11 +226,6 @@ pub(crate) async fn create_workspace_inner(
     // The WS server (`src-server/handler.rs`) has always run setup
     // with `resolved_env = None` (no plugin registry server-side), so
     // this swap also brings the GUI closer to that contract.
-    let repos = db.list_repositories().map_err(|e| e.to_string())?;
-    let repo = repos
-        .iter()
-        .find(|r| r.id == repo_id)
-        .ok_or("Repository not found")?;
 
     // Ensure the workspace's Claudette Terminal tab exists before any
     // env-provider or setup-script line is written — the tab points at
@@ -201,7 +234,7 @@ pub(crate) async fn create_workspace_inner(
     // starts so the user can open the panel and watch live.
     let _ = crate::commands::terminal::ensure_workspace_provisioning_terminal_tab(
         &state.db_path,
-        &out.workspace.id,
+        &workspace.id,
     );
 
     // Emit `workspaces-changed` *before* env-provider + setup-script
@@ -210,7 +243,7 @@ pub(crate) async fn create_workspace_inner(
     // provisioning emit at the end of this function re-stamps the row
     // — both emits are idempotent in the frontend's `addWorkspace`.
     let early_hooks = TauriHooks::new(app.clone());
-    early_hooks.workspace_changed(&out.workspace.id, WorkspaceChangeKind::Created);
+    early_hooks.workspace_changed(&workspace.id, WorkspaceChangeKind::Created);
 
     // Signal the start of the create-time warmup (setup script + env
     // resolve) via a synthetic `workspace_env_progress (started)`
@@ -225,7 +258,7 @@ pub(crate) async fn create_workspace_inner(
     let _ = app.emit(
         "workspace_env_progress",
         crate::commands::env::WorkspaceEnvProgressPayload {
-            workspace_id: out.workspace.id.clone(),
+            workspace_id: workspace.id.clone(),
             resolve_id: uuid::Uuid::new_v4().to_string(),
             plugin: "provisioning".to_string(),
             phase: crate::commands::env::EnvProgressPhase::Started,
@@ -241,7 +274,7 @@ pub(crate) async fn create_workspace_inner(
     // declared inputs — the streaming setup then runs with the inherited
     // PATH only, as before.
     let inputs_only_env = validated_inputs.as_ref().map(input_values_to_resolved_env);
-    let mut workspace_with_inputs = out.workspace.clone();
+    let mut workspace_with_inputs = workspace.clone();
     workspace_with_inputs.input_values = validated_inputs.clone();
 
     let setup_result = if skip_setup {
@@ -254,12 +287,12 @@ pub(crate) async fn create_workspace_inner(
         // SetupScriptBanner via the accumulated `SetupResult.output`
         // after the script returns.
         let sink: Option<std::sync::Arc<dyn ops_workspace::SetupOutputSink>> = Some(
-            crate::commands::env::make_workspace_terminal_sink(&out.workspace.id),
+            crate::commands::env::make_workspace_terminal_sink(&workspace.id),
         );
         ops_workspace::resolve_and_run_setup_streaming(
             &workspace_with_inputs,
             Path::new(&repo.path),
-            Path::new(&out.worktree_path),
+            Path::new(worktree_path),
             repo.setup_script.as_deref(),
             base_branch_override.or(repo.base_branch.as_deref()),
             repo.default_remote.as_deref(),
@@ -277,23 +310,19 @@ pub(crate) async fn create_workspace_inner(
     // env itself is intentionally discarded here: it lands in the
     // env-provider mtime cache during resolve, and every subsequent
     // spawn (terminal, agent, MCP) re-reads it from there.
-    let _ = resolve_env_for_workspace(state, &out.workspace, &repo.path, Some(app)).await;
+    let _ = resolve_env_for_workspace(state, workspace, &repo.path, Some(app)).await;
 
     // The shared op intentionally writes the DB row before env/setup can run,
     // but the GUI should not observe the row until the environment is ready.
     // Emit the lifecycle hook after the warmup/setup phase instead of using
     // TauriHooks inside the op.
     let hooks = TauriHooks::new(app.clone());
-    hooks.workspace_changed(&out.workspace.id, WorkspaceChangeKind::Created);
+    hooks.workspace_changed(&workspace.id, WorkspaceChangeKind::Created);
     if !suppress_session_start_sound {
         hooks.notification(NotificationEvent::SessionStart);
     }
 
-    Ok(CreateWorkspaceResult {
-        workspace: out.workspace,
-        default_session_id: out.default_session_id,
-        setup_result,
-    })
+    setup_result
 }
 
 /// Build a minimal [`ResolvedEnv`] from a workspace's input-value map so it

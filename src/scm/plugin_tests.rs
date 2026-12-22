@@ -130,6 +130,107 @@ fn github_get_pull_request_maps_merged_at() {
     assert_eq!(pr.merged_at.as_deref(), Some("2026-08-05T22:54:34Z"));
 }
 
+/// What `get_pull_request` returns for the CLI output `stdout`.
+fn call_get_pr(plugin: &str, src: &str, cli: &str, stdout: &str) -> serde_json::Value {
+    let lua = vm_with_stubbed_exec(plugin, cli, stdout);
+    let script =
+        format!("local M = (function() {src} end)() return M.get_pull_request({{ number = 7 }})");
+    let value: mlua::Value = lua.load(&script).eval().expect("get_pull_request call");
+    lua.from_value(value).expect("lua -> json")
+}
+
+/// The head commit and the fork status a review workspace is made from. An
+/// origin the CLI does not state must stay absent, which the host treats as a
+/// fork.
+#[test]
+fn get_pull_request_reports_head_and_fork_status() {
+    let sha = "a".repeat(40);
+    let gh = |extra: &str| {
+        let stdout = format!(
+            r#"{{"number":7,"title":"T","state":"OPEN","url":"u","author":{{"login":"a"}},
+                "headRefName":"b","baseRefName":"main","isDraft":false,
+                "statusCheckRollup":[],"mergedAt":null{extra}}}"#
+        );
+        call_get_pr("scm-github", GITHUB_SRC, "gh", &stdout)
+    };
+    for fork in [true, false] {
+        let pr = gh(&format!(
+            r#","headRefOid":"{sha}","isCrossRepository":{fork},"headRepositoryOwner":{{"login":"o"}}"#
+        ));
+        assert_eq!(pr["is_fork"], fork);
+        assert_eq!(pr["head_sha"], sha.as_str());
+        assert_eq!(pr["head_owner"], "o");
+    }
+    // An older gh, or a deleted head repository.
+    for extra in [
+        "",
+        r#","isCrossRepository":null,"headRepositoryOwner":null"#,
+    ] {
+        let pr = gh(extra);
+        assert!(
+            pr.get("is_fork").is_none() && pr.get("head_owner").is_none(),
+            "{pr}"
+        );
+    }
+
+    let glab = |extra: &str| {
+        let stdout = format!(
+            r#"{{"iid":7,"title":"T","state":"opened","web_url":"u",
+                "author":{{"username":"a"}},"source_branch":"b","target_branch":"main",
+                "draft":false,"sha":"{sha}"{extra}}}"#
+        );
+        call_get_pr("scm-gitlab", GITLAB_SRC, "glab", &stdout)
+    };
+    let own = glab(r#","source_project_id":1,"target_project_id":1"#);
+    assert_eq!(own["is_fork"], false);
+    assert_eq!(own["head_sha"], sha.as_str());
+    let fork = glab(r#","source_project_id":2,"target_project_id":1"#);
+    assert_eq!(fork["is_fork"], true);
+    for extra in ["", r#","source_project_id":null,"target_project_id":1"#] {
+        assert!(glab(extra).get("is_fork").is_none());
+    }
+}
+
+/// `glab mr view` has `--output`, not `--output-format`.
+#[test]
+fn gitlab_get_pull_request_asks_for_json_with_a_flag_glab_has() {
+    let lua = vm_with_stubbed_exec("scm-gitlab", "glab", "{}");
+    let script = format!(
+        r#"
+        local seen
+        host.exec = function(cli, args) seen = args; error("stop") end
+        local M = (function() {GITLAB_SRC} end)()
+        pcall(M.get_pull_request, {{ number = 7 }})
+        return table.concat(seen, " ")
+        "#
+    );
+    let args: String = lua.load(&script).eval().unwrap();
+    assert_eq!(args, "mr view 7 --output json");
+}
+
+/// A review workspace asks for checks by number: its own branch is not the
+/// pull request's.
+#[test]
+fn github_ci_status_prefers_the_number_over_the_branch() {
+    let lua = vm_with_stubbed_exec("scm-github", "gh", "[]");
+    let selector = |args: &str| -> String {
+        let script = format!(
+            r#"
+            local seen
+            local exec = host.exec
+            host.exec = function(cmd, argv) seen = argv[3]; return exec(cmd, argv) end
+            local M = (function() {GITHUB_SRC} end)()
+            M.ci_status({args})
+            host.exec = exec
+            return seen
+            "#
+        );
+        lua.load(&script).eval().expect("ci_status call")
+    };
+    assert_eq!(selector(r#"{ number = 7, branch = "feature" }"#), "7");
+    assert_eq!(selector(r#"{ branch = "feature" }"#), "feature");
+}
+
 /// End-to-end over the seam this change exists to close: a merged PR
 /// resolved for a branch the workspace only just adopted must not archive
 /// it, while the same PR merged after creation must.

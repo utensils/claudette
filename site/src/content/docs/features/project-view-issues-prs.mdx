@@ -60,6 +60,19 @@ Pull request links are always on. Issue links belong to the optional Issues list
 
 The lists poll every 60 seconds while they are on screen: not while the window is hidden or another view, Settings or the other tab is open, so Claudette doesn't burn your `gh` / `glab` rate-limit budget for a tab you walked away from. The Refresh button in each section header forces an immediate fresh fetch.
 
+## Review workspaces
+
+A review workspace is a workspace an agent uses to review one pull request. It's named `review-<N>` and has its own local branch at the pull request's head commit, so the pull request's own branch is never checked out or moved. For now you start one with [`claudette rpc create_review_workspace`](/claudette/features/cli-client/#escape-hatch-raw-rpc).
+
+- **One per pull request.** Starting a review again reuses the workspace: Claudette fetches the latest head, moves the workspace to it, and runs a new review. It won't move the workspace if that would lose changes or commits made there.
+- **Read-only.** Every session in the workspace runs at the `review` permission level. The agent can read files and run a fixed set of read-only commands. It can't edit files, commit or push, and you can't raise the level.
+- **Posting needs your approval.** `gh pr review` and `gh pr comment` for that pull request show an approval card with the full command. The same commands for another pull request or repository, or combined with other shell commands, are refused. With a paired remote server, posting isn't available and is refused.
+- **Agents.** Claude Code and Codex can run reviews. Agents that connect over ACP can't, because Claudette can't enforce read-only on them.
+- **Forks.** Reviews of pull requests from forks aren't available yet. If your provider can't say whether a pull request comes from a fork, it's treated as one.
+- **Reviewed commit.** Claudette records the commit a review covered only when the review finishes successfully. A failed or stopped review doesn't count, nor does one that ends with a plan or question waiting for you.
+
+[Archive on merge](/claudette/features/scm-providers/#auto-archive-on-merge) works for review workspaces too.
+
 ## How to enable issues
 
 The project page and its pull requests need no setting. For issues, open **Settings → Git → Project view** and flip **Show open issues in project view** on. It is off by default (persisted as `project_view_issues_prs_enabled` in `app_settings`), and with it off the backend returns no issues without invoking the SCM plugin.

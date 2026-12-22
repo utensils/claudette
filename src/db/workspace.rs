@@ -19,47 +19,57 @@ pub type AgentSessionEnd = (Option<String>, bool, Option<String>);
 
 pub const WORKSPACE_ORDER_MODE_PREFIX: &str = "workspace_order_mode:";
 
+/// The body of [`Database::insert_workspace`], for a caller that writes more
+/// rows in the same transaction.
+pub(super) fn insert_workspace_in(
+    tx: &rusqlite::Transaction<'_>,
+    ws: &Workspace,
+) -> Result<(), rusqlite::Error> {
+    // Assign the next per-repo sort_order so a freshly created workspace
+    // lands at the bottom of its repo group, matching how
+    // `insert_chat_session` handles per-workspace session ordering.
+    // Callers that hand the same `Workspace` back to the UI should
+    // call `lookup_workspace_sort_order(&ws.id)` after this returns
+    // and patch the value before optimistically updating the store —
+    // otherwise the new row appears at sort_order=0 in the UI until
+    // a full reload reads it back (Codex P2).
+    let next_sort_order: i32 = tx.query_row(
+        "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM workspaces WHERE repository_id = ?1",
+        params![ws.repository_id],
+        |row| row.get(0),
+    )?;
+    tx.execute(
+        "INSERT INTO workspaces (id, repository_id, name, branch_name, worktree_path, status, status_line, sort_order)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            ws.id,
+            ws.repository_id,
+            ws.name,
+            ws.branch_name,
+            ws.worktree_path,
+            ws.status.as_str(),
+            ws.status_line,
+            next_sort_order,
+        ],
+    )?;
+    // Every workspace starts with one active session so the multi-session
+    // invariant (≥1 active session per workspace) holds from creation.
+    tx.execute(
+        "INSERT INTO chat_sessions
+            (id, workspace_id, session_id, name, name_edited,
+             turn_count, sort_order, status)
+         VALUES (?1, ?2, NULL, 'New chat', 0, 0, 0, 'active')",
+        params![uuid::Uuid::new_v4().to_string(), ws.id],
+    )?;
+    Ok(())
+}
+
 impl Database {
     // --- Workspaces ---
 
     pub fn insert_workspace(&self, ws: &Workspace) -> Result<(), rusqlite::Error> {
         let tx = self.conn.unchecked_transaction()?;
-        // Assign the next per-repo sort_order so a freshly created workspace
-        // lands at the bottom of its repo group, matching how
-        // `insert_chat_session` handles per-workspace session ordering.
-        // Callers that hand the same `Workspace` back to the UI should
-        // call `lookup_workspace_sort_order(&ws.id)` after this returns
-        // and patch the value before optimistically updating the store —
-        // otherwise the new row appears at sort_order=0 in the UI until
-        // a full reload reads it back (Codex P2).
-        let next_sort_order: i32 = tx.query_row(
-            "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM workspaces WHERE repository_id = ?1",
-            params![ws.repository_id],
-            |row| row.get(0),
-        )?;
-        tx.execute(
-            "INSERT INTO workspaces (id, repository_id, name, branch_name, worktree_path, status, status_line, sort_order)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                ws.id,
-                ws.repository_id,
-                ws.name,
-                ws.branch_name,
-                ws.worktree_path,
-                ws.status.as_str(),
-                ws.status_line,
-                next_sort_order,
-            ],
-        )?;
-        // Every workspace starts with one active session so the multi-session
-        // invariant (≥1 active session per workspace) holds from creation.
-        tx.execute(
-            "INSERT INTO chat_sessions
-                (id, workspace_id, session_id, name, name_edited,
-                 turn_count, sort_order, status)
-             VALUES (?1, ?2, NULL, 'New chat', 0, 0, 0, 'active')",
-            params![uuid::Uuid::new_v4().to_string(), ws.id],
-        )?;
+        insert_workspace_in(&tx, ws)?;
         tx.commit()?;
         Ok(())
     }

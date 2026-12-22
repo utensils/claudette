@@ -1,3 +1,6 @@
+import type { SetupResult } from "./repository";
+import type { Workspace } from "./workspace";
+
 export interface PluginInfo {
   name: string;
   display_name: string;
@@ -76,6 +79,27 @@ export interface WorkspaceScmLink {
   url: string;
   title: string;
   created_at: string;
+  /** `review` for a workspace made to review the pull request. Missing (an
+   *  older backend) means `work`. */
+  purpose?: "work" | "review";
+  /** The head commit of the last review that finished, and when. */
+  reviewed_sha?: string | null;
+  reviewed_at?: string | null;
+}
+
+/** Mirrors `ReviewWorkspaceResult` in
+ *  `src-tauri/src/commands/review_workspace.rs`. */
+export interface ReviewWorkspaceResult {
+  /** `already_running`: a review was under way, so nothing was started. */
+  outcome: "created" | "refreshed" | "already_running";
+  workspace: Omit<Workspace, "remote_connection_id">;
+  default_session_id: string;
+  /** Whether the pull request comes from a fork; `null` when nothing was
+   *  looked up because a review was running. */
+  is_fork: boolean | null;
+  head_sha: string | null;
+  link: WorkspaceScmLink;
+  setup_result: SetupResult | null;
 }
 
 export interface IssueLabel {

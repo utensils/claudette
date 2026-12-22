@@ -71,18 +71,37 @@ pub struct SessionFactoryInfo {
     /// The session has (or had) a review or merge-review run. Every send
     /// into it, from anyone, is capped at the `review` level (D31).
     pub reviewer: bool,
+    /// The pull request the session's workspace was made to review from the
+    /// project page (`ops::review_workspace`). Capped like `reviewer`; kept
+    /// apart from it because such a reviewer may ask the user to post on that
+    /// pull request and may schedule, which a factory reviewer may not.
+    pub project_review: Option<u64>,
 }
 
 impl SessionFactoryInfo {
     /// The level a send into this session must use instead of the requested
     /// one, or `None` to leave the request alone.
     pub fn level_cap(&self, requested: Option<&str>) -> Option<&'static str> {
-        self.reviewer.then(|| reviewer_level(requested))
+        (self.reviewer || self.project_review.is_some()).then(|| reviewer_level(requested))
+    }
+
+    /// The pull request this session may ask the user to post on. `None` for
+    /// a factory reviewer, also one that runs in a review workspace.
+    pub fn post_pr(&self) -> Option<u64> {
+        self.project_review.filter(|_| !self.is_factory_review())
+    }
+
+    fn is_factory_review(&self) -> bool {
+        self.reviewer
+            || self.active_run.as_ref().is_some_and(|run| {
+                matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview)
+            })
     }
 
     /// The level a send into this session runs at: the requested one
     /// (`full` when none), or the reviewer level in a session that has had
-    /// a review run, whatever was requested (D31).
+    /// a review run or sits in a review workspace, whatever was requested
+    /// (D31).
     pub fn effective_level<'a>(&self, requested: Option<&'a str>) -> &'a str {
         match self.level_cap(requested) {
             Some(capped) => capped,
@@ -112,9 +131,14 @@ pub fn session_info(db: &Database, chat_session_id: &str) -> Result<SessionFacto
             RunStatus::Queued | RunStatus::Running | RunStatus::NeedsAttention
         )
     });
+    let project_review = db
+        .reviewed_pr_for_session(chat_session_id)?
+        // The pin must hold for a number that does not fit; 0 matches no post.
+        .map(|n| u64::try_from(n).unwrap_or(0));
     Ok(SessionFactoryInfo {
         active_run,
         reviewer,
+        project_review,
     })
 }
 
@@ -148,12 +172,7 @@ pub fn review_approval_refusal(
     chat_session_id: &str,
 ) -> Result<Option<&'static str>> {
     let info = session_info(db, chat_session_id)?;
-    let is_review = info.reviewer
-        || info
-            .active_run
-            .as_ref()
-            .is_some_and(|run| matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview));
-    Ok(is_review.then_some(REVIEW_APPROVAL_REFUSED))
+    Ok(info.is_factory_review().then_some(REVIEW_APPROVAL_REFUSED))
 }
 
 /// A reviewer's level: `readonly` if that was asked for, else `review`.

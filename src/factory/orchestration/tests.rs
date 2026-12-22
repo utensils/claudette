@@ -784,6 +784,60 @@ fn a_reviewer_session_is_capped_at_review_for_every_send() {
     );
 }
 
+/// Every session of a workspace made to review a pull request is held to
+/// `review` like a factory reviewer, but is not one: it may ask to post on its
+/// pull request and is not refused as a factory session.
+#[test]
+fn a_review_workspace_pins_every_session_in_it() {
+    let (db, f) = db_with_factory();
+    let ws = crate::db::test_support::make_workspace("rw", "r1", "review-7");
+    let link = crate::db::NewReviewLink {
+        number: 7,
+        url: "u",
+        title: "t",
+        head_sha: "a",
+    };
+    assert_eq!(db.insert_review_workspace(&ws, link).unwrap(), None);
+    let first = db.default_session_id_for_workspace("rw").unwrap().unwrap();
+    let second = db.create_chat_session("rw").unwrap().id;
+    for session in [&first, &second] {
+        for requested in [None, Some("full"), Some("standard"), Some("bogus")] {
+            assert_eq!(send_level(&db, session, requested).unwrap(), "review");
+        }
+        assert_eq!(
+            send_level(&db, session, Some("readonly")).unwrap(),
+            "readonly"
+        );
+        let info = session_info(&db, session).unwrap();
+        assert!(!info.reviewer);
+        assert_eq!(info.post_pr(), Some(7));
+        assert_eq!(review_approval_refusal(&db, session).unwrap(), None);
+        assert_eq!(scheduling_refusal(&db, session).unwrap(), None);
+    }
+
+    // A factory reviewer never gets the posting exception, not even in here.
+    let t = add_task(&db, &f, "t");
+    let worker = running(&db, &f, &t, RoleKind::Implement);
+    settle_run(&db, &worker.id, RunOutcome::TimedOut).unwrap();
+    let review = plan_run(&db, plan(&f, Some(&t), RoleKind::Review)).unwrap();
+    db.conn()
+        .execute("UPDATE factory_tasks SET workspace_id = 'rw'", [])
+        .unwrap();
+    mark_running(&db, &review.id, "rw", &second).unwrap();
+    let info = session_info(&db, &second).unwrap();
+    assert_eq!((info.reviewer, info.post_pr()), (true, None));
+    assert_eq!(
+        review_approval_refusal(&db, &second).unwrap(),
+        Some(REVIEW_APPROVAL_REFUSED)
+    );
+    // Nor does one in an ordinary workspace have a pull request.
+    let plain = session_info(&db, "plain").unwrap();
+    assert_eq!(
+        (plain.post_pr(), plain.level_cap(Some("full"))),
+        (None, None)
+    );
+}
+
 /// The one decision every send path uses, the standalone server included.
 #[test]
 fn every_send_path_gets_the_capped_level_from_one_read() {
