@@ -385,7 +385,7 @@ fn never_approved(def: &Definition) -> Vec<DefinitionError> {
                 errors.push(DefinitionError::RequirementAlwaysStale { step, requires });
             }
         }
-        for scm in def.scm_without_approval(gate) {
+        for scm in def.scm_without_approval(name) {
             errors.push(DefinitionError::ApprovalAlwaysStale {
                 step: scm.into(),
                 gate: name.clone(),

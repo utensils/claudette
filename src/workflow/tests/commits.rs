@@ -76,6 +76,7 @@ fn another_answer_replaces_an_earlier_approval() {
     // The stale approval of `c1` must not send this back to the gate.
     sim.answer("draft");
     sim.expect("open_draft");
+    assert!(sim.state.current_approval().is_none());
 }
 
 #[test]

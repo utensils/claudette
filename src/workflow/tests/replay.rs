@@ -78,7 +78,7 @@ fn stored_shapes_are_pinned() {
                 "status": { "status": "running" }
             }] },
             "commit": "c0", "visit": 1, "rounds": {}, "extra_rounds": {},
-            "rechecks": 0, "evidence": {}, "approvals": [], "problem": null,
+            "rechecks": 0, "evidence": {}, "decision": null, "problem": null,
             "issued": ["1/plan/planner/1"]
         })
     );

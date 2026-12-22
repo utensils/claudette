@@ -9,9 +9,9 @@
 //!   writes begins, every earlier result and approval is stale for good. A
 //!   step that only reads begins again, and so does whatever an open approval
 //!   rests on.
-//! - **An approval is for one commit.** `begin` starts every step, and there
-//!   a command or scm step that needs an approval which no longer stands goes
-//!   back to its gate. See `lost_approval`.
+//! - **An answer is about one commit.** `begin` starts every step, and there
+//!   a command or scm step that needs a person's answer about the commit, and
+//!   has none that stands, goes to the gate instead. See `undecided`.
 //! - **Nothing automatic runs forever.** `max_rounds` bounds loops in the
 //!   definition (the validator checks that), and [`MAX_RECHECKS`] bounds what
 //!   the engine repeats because of a commit. Only a person's answer goes past
@@ -22,7 +22,7 @@ use super::event::{Action, ActionKind, Event, Ignored};
 use super::format::{
     APPROVE, ASK_OWNER, AgentsStep, Definition, FailurePolicy, GateStep, RETRY, STOP, Step,
 };
-use super::state::{Approval, Evidence, Position, Problem, RunState, Stale, Why, Work, WorkStatus};
+use super::state::{Decision, Evidence, Position, Problem, RunState, Stale, Why, Work, WorkStatus};
 use super::validate::{Workflow, check_roster};
 
 /// How many steps the engine begins again because of the commit before a
@@ -141,7 +141,7 @@ impl<'a> Run<'a> {
     /// Begin `name` without spending a round: [`Self::enter`] did, or the same
     /// round starts over.
     fn begin(&mut self, name: &str) -> Handled {
-        if let Some(gate) = self.lost_approval(name)? {
+        if let Some(gate) = self.undecided(name)? {
             return self.open_gate(&gate);
         }
         let step = self.step(name)?;
@@ -179,28 +179,44 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// The gate that has to approve again before `name` may begin, if any.
+    /// The gate that has to be answered before `name` may begin, if any.
     ///
-    /// An scm step needs the latest approval. A command needs the latest one
-    /// it comes after; before that gate it is a check, and runs on any commit.
-    /// It is also a check after a step that writes, if it leads on to a new
-    /// approval of what was written.
-    fn lost_approval(&self, name: &str) -> Handled<Option<String>> {
-        let mut approvals = self.state.approvals.iter().rev();
-        let needed = match self.step(name)? {
-            Step::Scm(_) => approvals.next(),
-            Step::Command(_) => approvals.find(|a| !self.def.before(&a.gate).contains(&name)),
-            _ => None,
+    /// Commands and scm steps act on a commit, so after a commit gate they
+    /// need its say. One may begin when
+    /// - the definition runs it before any commit gate, as a check for one;
+    /// - the latest answer covers it and still stands; or
+    /// - it is a command that checks what was written since that answer, ahead
+    ///   of another gate.
+    fn undecided(&self, name: &str) -> Handled<Option<String>> {
+        if !matches!(self.step(name)?, Step::Command(_) | Step::Scm(_)) {
+            return Ok(None);
+        }
+        let def = self.def;
+        let latest = self.state.decision.as_ref();
+        let is_check =
+            def.runs_unasked(name) && (latest.is_none() || def.leads_to_commit_gate(name));
+        let may_begin = |d: &Decision| match d.stale {
+            Some(Stale::Rewritten) => def.checks_after(&d.gate, name),
+            _ => self.state.stands(d) && def.covered(&d.gate, Some(&d.answer)).contains(&name),
         };
-        Ok(needed
-            .filter(|a| !self.state.stands(a))
-            .filter(|a| {
-                let is_check = a.stale == Some(Stale::Rewritten)
-                    && matches!(self.step(name), Ok(Step::Command(_)))
-                    && self.def.leads_to_new_approval(name, &a.gate);
-                !is_check
-            })
-            .map(|a| a.gate.clone()))
+        if is_check || latest.is_some_and(may_begin) {
+            return Ok(None);
+        }
+        // Prefer a gate whose answer can start it, the latest answered first.
+        // One that is itself waiting for its result cannot approve.
+        let gates: Vec<&str> = latest
+            .map(|d| d.gate.as_str())
+            .into_iter()
+            .chain(def.commit_gates())
+            .collect();
+        let free = |gate: &str| !def.approval_needs(gate).iter().any(|n| n == name);
+        let covers = |gate: &str| def.covered(gate, None).contains(&name);
+        let leads = |gate: &str| def.after(gate).contains(&name);
+        let pick = |wanted: &dyn Fn(&str) -> bool| gates.iter().find(|g| wanted(g)).copied();
+        Ok(pick(&|g| covers(g) && free(g))
+            .or_else(|| pick(&|g| leads(g) && free(g)))
+            .or_else(|| gates.first().copied())
+            .map(str::to_string))
     }
 
     fn start_agents(&mut self, name: &str, step: &AgentsStep, agents: &[String]) {
@@ -376,12 +392,10 @@ impl<'a> Run<'a> {
                 // not about the commit it was asked about.
                 return self.commit_changed(commit.clone());
             }
-            self.outdate(Stale::Moved);
         }
-        if commit.is_none() && spec.writes() {
-            // Whatever it left is unknown, so nothing may claim to be about it.
-            self.state.commit = None;
-        } else if commit.is_some() {
+        if commit.is_none() || *commit != self.state.commit {
+            // Moved, or nobody knows: nothing before may claim to be about it.
+            self.outdate(Stale::Moved);
             self.state.commit.clone_from(commit);
         }
         self.settle(
@@ -517,19 +531,14 @@ impl<'a> Run<'a> {
                             _ => self.open_gate(&step),
                         };
                     }
-                    self.state.approvals.retain(|a| a.gate != step);
-                    self.state.approvals.push(Approval {
+                }
+                if gate.approves_commit() {
+                    self.state.decision = Some(Decision {
                         gate: step.clone(),
+                        answer: answer.into(),
                         commit: self.state.commit.clone(),
                         stale: None,
                     });
-                } else if gate.approves_commit() {
-                    // The person chose another way on for this commit, so
-                    // approvals of earlier ones have no more say.
-                    let state = self.state.clone();
-                    self.state
-                        .approvals
-                        .retain(|a| a.gate != step && state.stands(a));
                 }
                 self.leave(&step, answer, By::Person)
             }
@@ -610,8 +619,8 @@ impl<'a> Run<'a> {
         for evidence in self.state.evidence.values_mut() {
             evidence.stale = true;
         }
-        for approval in &mut self.state.approvals {
-            approval.stale.get_or_insert(why);
+        if let Some(decision) = &mut self.state.decision {
+            decision.stale.get_or_insert(why);
         }
     }
 

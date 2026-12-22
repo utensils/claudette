@@ -15,6 +15,11 @@ enum Moves {
     All,
 }
 
+/// Whether a person's answer here is about a commit.
+fn is_commit_gate(step: &Step) -> bool {
+    matches!(step, Step::Gate(gate) if gate.approves_commit())
+}
+
 impl GateStep {
     /// Whether [`APPROVE`] here approves a commit, rather than a plan, say.
     pub fn approves_commit(&self) -> bool {
@@ -65,39 +70,77 @@ impl Definition {
             .contains(&gate)
     }
 
-    /// Whether passing `command` leads to an approval gate other than `gate`,
-    /// without going through `gate` first.
-    pub(super) fn leads_to_new_approval(&self, command: &str, gate: &str) -> bool {
-        let passed = self.steps.get(command).and_then(|s| s.on().get(PASSED));
-        let from = passed.filter(|target| self.steps.contains_key(*target));
-        let from = from.map(String::as_str).into_iter().collect();
-        self.reach(from, Moves::Results, |name, _| name != gate)
-            .into_iter()
-            .filter(|name| *name != gate)
-            .any(|name| matches!(&self.steps[name], Step::Gate(g) if g.approves_commit()))
+    /// What an answer at gate `name` covers: the steps it leads to with nothing
+    /// written, and nobody asked about the commit again, on the way. With no
+    /// `answer`, what any of the gate's answers covers.
+    pub(super) fn covered(&self, name: &str, answer: Option<&str>) -> Vec<&str> {
+        let same_code = |_: &str, step: &Step| !is_commit_gate(step) && !step.writes();
+        self.reach(self.answers(name, answer), Moves::All, same_code)
     }
 
-    /// The scm steps that follow approval at `gate`, but never with that
+    /// The steps that can follow gate `name` before the next commit gate.
+    pub(super) fn after(&self, name: &str) -> Vec<&str> {
+        let same_answer = |_: &str, step: &Step| !is_commit_gate(step);
+        self.reach(self.answers(name, None), Moves::All, same_answer)
+    }
+
+    /// Whether `command` checks what was written after gate `name` was
+    /// answered: only a step that writes leads there, and passing leads on to
+    /// another commit gate.
+    pub(super) fn checks_after(&self, name: &str, command: &str) -> bool {
+        let passed = match self.steps.get(command) {
+            Some(Step::Command(step)) => step.on.get(PASSED),
+            _ => None,
+        };
+        let from = passed.filter(|target| self.steps.contains_key(*target));
+        let next = self.reach(
+            from.map(String::as_str).into_iter().collect(),
+            Moves::Results,
+            |step, _| step != name,
+        );
+        next.iter()
+            .any(|step| *step != name && is_commit_gate(&self.steps[*step]))
+            && self.after(name).contains(&command)
+            && !self.covered(name, None).contains(&command)
+    }
+
+    /// Whether `step` can run before anyone is asked about a commit.
+    pub(super) fn runs_unasked(&self, step: &str) -> bool {
+        let unasked = |_: &str, step: &Step| !is_commit_gate(step);
+        self.reach(vec![&self.start], Moves::All, unasked)
+            .contains(&step)
+    }
+
+    pub(super) fn leads_to_commit_gate(&self, step: &str) -> bool {
+        self.reach(self.targets(step, Moves::All), Moves::All, |_, _| true)
+            .into_iter()
+            .any(|name| is_commit_gate(&self.steps[name]))
+    }
+
+    pub(super) fn commit_gates(&self) -> impl Iterator<Item = &str> {
+        let gates = self.steps.iter().filter(|(_, step)| is_commit_gate(step));
+        gates.map(|(name, _)| name.as_str())
+    }
+
+    /// The scm steps that follow approval at gate `name`, but never with that
     /// approval still standing: a step that writes always comes between, and
     /// no other gate approves what it wrote.
-    pub(super) fn scm_without_approval<'a>(&'a self, gate: &'a GateStep) -> Vec<&'a str> {
-        let Some(target) = gate.on.get(APPROVE) else {
-            return Vec::new();
-        };
-        let same_approval =
-            |_: &str, step: &Step| !matches!(step, Step::Gate(gate) if gate.approves_commit());
-        let from = || match self.steps.contains_key(target) {
-            true => vec![target.as_str()],
-            false => Vec::new(),
-        };
-        let approved = self.reach(from(), Moves::All, |name, step| {
-            same_approval(name, step) && !step.writes()
-        });
-        let mut after = self.reach(from(), Moves::Results, same_approval);
-        after.retain(|name| {
-            matches!(self.steps.get(*name), Some(Step::Scm(_))) && !approved.contains(name)
-        });
+    pub(super) fn scm_without_approval(&self, name: &str) -> Vec<&str> {
+        let same_approval = |_: &str, step: &Step| !is_commit_gate(step);
+        let approved = self.covered(name, Some(APPROVE));
+        let from = self.answers(name, Some(APPROVE));
+        let mut after = self.reach(from, Moves::Results, same_approval);
+        after.retain(|name| matches!(self.steps[*name], Step::Scm(_)) && !approved.contains(name));
         after
+    }
+
+    /// Where gate `name`'s `answer` leads, or any of its answers.
+    fn answers(&self, name: &str, answer: Option<&str>) -> Vec<&str> {
+        let on = self.steps.get(name).into_iter().flat_map(Step::on);
+        on.filter(|(given, _)| answer.is_none_or(|a| a == *given))
+            .map(|(_, target)| target.as_str())
+            .filter(|target| self.steps.contains_key(*target))
+            .collect()
     }
 
     /// The steps `name` can lead to. Leaves out targets that are no step.

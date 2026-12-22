@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::format::Definition;
+use super::format::{APPROVE, Definition};
 use crate::model::TaskStage;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,9 +24,9 @@ pub struct RunState {
     pub rechecks: u32,
     /// Each step's latest result.
     pub evidence: BTreeMap<String, Evidence>,
-    /// Each gate's approval of a commit, latest last. One that is stale stays,
-    /// to send the run back to its gate.
-    pub approvals: Vec<Approval>,
+    /// The latest answer at a gate about a commit. A stale one stays, to send
+    /// the run back to a gate.
+    pub decision: Option<Decision>,
     /// What last went wrong, until a person answers.
     pub problem: Option<Problem>,
     /// Every action id issued, to tell a late result from an unknown one.
@@ -105,15 +105,18 @@ pub struct Evidence {
     pub stale: bool,
 }
 
+/// A person's answer at a gate about a commit. Only one whose `answer` is
+/// [`APPROVE`] is an approval; any other just lets that answer's steps run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Approval {
+pub struct Decision {
     pub gate: String,
+    pub answer: String,
     pub commit: Option<String>,
     /// What first made it stale, if anything did.
     pub stale: Option<Stale>,
 }
 
-/// Why an approval no longer stands.
+/// Why a decision no longer stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stale {
@@ -176,7 +179,7 @@ impl RunState {
             extra_rounds: BTreeMap::new(),
             rechecks: 0,
             evidence: BTreeMap::new(),
-            approvals: Vec::new(),
+            decision: None,
             problem: None,
             issued: BTreeSet::new(),
         }
@@ -213,12 +216,13 @@ impl RunState {
             .filter(|e| holds(e.stale, &e.commit, &self.commit))
     }
 
-    /// The latest approval, if it is for the current commit.
-    pub fn current_approval(&self) -> Option<&Approval> {
-        self.approvals.last().filter(|a| self.stands(a))
+    /// The latest answer about a commit, if it approved the current one.
+    pub fn current_approval(&self) -> Option<&Decision> {
+        let decision = self.decision.as_ref();
+        decision.filter(|d| d.answer == APPROVE && self.stands(d))
     }
 
-    pub(super) fn stands(&self, approval: &Approval) -> bool {
-        holds(approval.stale.is_some(), &approval.commit, &self.commit)
+    pub(super) fn stands(&self, decision: &Decision) -> bool {
+        holds(decision.stale.is_some(), &decision.commit, &self.commit)
     }
 }

@@ -9,14 +9,15 @@ use super::state::Problem;
 ///
 /// Results name the [`Action::id`] they answer, so one that is late or sent
 /// twice can never be taken for the answer to a newer action. Commits are
-/// `None` when the branch's head could not be read; an unknown commit never
-/// matches another.
+/// `None` when the branch's head could not be read. That does not mean it stayed
+/// where it was: an unknown commit never matches another, so every earlier
+/// result, approval and other answer about a commit stops counting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     Start,
-    /// The branch's head moved, for any reason other than a result that
-    /// already reported it.
+    /// The branch's head moved, or could be read again, and no result has
+    /// reported it.
     CommitChanged {
         commit: Option<String>,
     },
