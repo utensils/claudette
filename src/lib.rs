@@ -55,6 +55,7 @@ pub mod slash_commands;
 pub mod snapshot;
 pub mod transport;
 pub mod usage;
+pub mod workflow;
 pub mod workspace_alloc;
 pub mod workspace_sync;
 
