@@ -14,6 +14,8 @@ pub enum ReviewModelIssueCode {
     BackendDisabled,
     /// The backend runs an ACP agent, which can't be held to read-only.
     BackendNotAllowed,
+    /// No backend offers the model and it isn't one of Claude's.
+    ModelNotFound,
 }
 
 /// Why a review can't run on the chosen model. The choice itself is kept and
@@ -21,7 +23,8 @@ pub enum ReviewModelIssueCode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReviewModelIssue {
     pub code: ReviewModelIssueCode,
-    /// The backend's label, or its id when it no longer exists.
+    /// The backend's label, or its id when it no longer exists. For
+    /// `ModelNotFound`, the one that would have been handed the model.
     pub backend: String,
     /// English detail, for logs and command output. The UI translates `code`.
     pub message: String,
@@ -35,6 +38,29 @@ impl ReviewModelIssue {
             message,
         }
     }
+
+    pub fn model_not_found(model: &str) -> Self {
+        Self {
+            code: ReviewModelIssueCode::ModelNotFound,
+            backend: AgentBackendConfig::builtin_anthropic().label,
+            message: format!(
+                "The review model `{model}` is not a Claude model, and no agent provider in \
+                 Settings offers it"
+            ),
+        }
+    }
+}
+
+/// Whether Claude Code may know `model`. Generous on purpose: Claude models
+/// come out faster than any list here, and Bedrock ARNs don't name theirs.
+pub fn may_be_claude_model(model: &str) -> bool {
+    let model = model.trim().to_ascii_lowercase();
+    let name = model.strip_suffix("[1m]").unwrap_or(&model);
+    matches!(
+        name,
+        "sonnet" | "opus" | "haiku" | "fable" | "opusplan" | "best" | "default"
+    ) || name.contains("claude")
+        || name.starts_with("arn:")
 }
 
 /// Whether reviews may run on `harness`.
@@ -95,6 +121,24 @@ mod tests {
             assert_eq!(code(backend, true), None);
         }
         assert_eq!(code(AgentBackendConfig::builtin_anthropic(), false), None);
+    }
+
+    #[test]
+    fn a_newer_claude_model_is_still_claudes() {
+        for model in [
+            "opus",
+            "Sonnet[1m]",
+            "fable",
+            "claude-opus-9-1",
+            "claude-newfamily-7[1m]",
+            "us.anthropic.claude-opus-9-v1:0",
+            "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc",
+        ] {
+            assert!(may_be_claude_model(model), "{model}");
+        }
+        for model in ["gpt-6.2-sol", "gemini-4-neon", "opus-clone", "", "o9"] {
+            assert!(!may_be_claude_model(model), "{model}");
+        }
     }
 
     #[test]

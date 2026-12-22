@@ -69,6 +69,7 @@ fn workspace(id: &str) -> Workspace {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: claudette::model::CodeTrust::Trusted,
     }
 }
 
@@ -459,6 +460,66 @@ async fn a_run_stopped_during_setup_is_never_sent_its_prompt() {
         .unwrap()
         .remove(0);
     assert_eq!(run.status, RunStatus::Stopped, "the stop stands");
+}
+
+#[tokio::test]
+async fn a_worker_workspace_is_linked_to_its_task_while_setup_runs() {
+    let f = fx();
+    let task = f.task("t");
+    let task_id = task.id.clone();
+    let seen: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+    let slot = seen.clone();
+    let fake = f.fake.clone();
+    let factory_id = f.factory.id.clone();
+    *f.fake.on_workspace_setup.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let (task_id, slot) = (task_id.clone(), slot.clone());
+        assert!(
+            fake.updated.lock().unwrap().contains(&factory_id),
+            "the board hears of the link before setup"
+        );
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            *slot.lock().unwrap() = fstate::get_task(&db, &task_id).unwrap().workspace_id;
+        })
+    }));
+    let spawned = spawn_run_with(&f.host, f.spawn_input(&task)).await.unwrap();
+    assert_eq!(
+        seen.lock().unwrap().as_deref(),
+        Some(spawned.workspace_id.as_str())
+    );
+    assert_eq!(
+        f.task_now(&task.id).workspace_id.as_deref(),
+        Some(spawned.workspace_id.as_str())
+    );
+}
+
+/// A worktree whose setup was cut short is not the task's: the retry gets a
+/// fresh one.
+#[tokio::test]
+async fn a_run_stopped_during_setup_unlinks_its_workspace() {
+    let f = fx();
+    let task = f.task("t");
+    let task_id = task.id.clone();
+    *f.fake.on_workspace_setup.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let task_id = task_id.clone();
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            let run = runs::list_runs_for_task(&db, &task_id).unwrap().remove(0);
+            drop(db);
+            stop_run_with(&host, &run.id, None).await.unwrap();
+        })
+    }));
+    let err = spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "illegal_run_status");
+    assert_eq!(f.task_now(&task.id).workspace_id, None);
+    *f.fake.on_workspace_setup.lock().unwrap() = None;
+    spawn_run_with(&f.host, f.spawn_input(&task)).await.unwrap();
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateWorkspace { .. })),
+        2
+    );
 }
 
 /// A stop that lands while the first send is starting the agent waits for

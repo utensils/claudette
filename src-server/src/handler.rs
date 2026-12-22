@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use claudette::agent::{
-    self, AgentEvent, AgentSettings, ControlRequestInner, InnerStreamEvent, PersistentSession,
-    StreamEvent,
+    self, AgentEvent, AgentSettings, InnerStreamEvent, PersistentSession, StreamEvent,
 };
 use claudette::chat::{
     CheckpointArgs, PersistAssistantArgs, create_turn_checkpoint, persist_main_chat_assistant,
@@ -12,7 +11,7 @@ use claudette::model::{ChatMessage, ChatRole};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde_json::json;
 
-use crate::ws::{AgentSessionState, PendingPermission, PtyHandle, QueuedMessage, ServerState};
+use crate::ws::{AgentSessionState, PtyHandle, QueuedMessage, ServerState};
 
 use claudette::permissions::tools_for_level;
 
@@ -317,6 +316,17 @@ pub async fn dispatch(
             let workspace_id = param_str(&params, "workspace_id");
             handle_restore_workspace(state, &workspace_id).await
         }
+        "allow_workspace_code" => {
+            let workspace_id = param_str(&params, "workspace_id");
+            let head_sha = param_str(&params, "head_sha");
+            handle_allow_workspace_code(state, &workspace_id, &head_sha).await
+        }
+        "workspace_code_head" => {
+            let workspace_id = param_str(&params, "workspace_id");
+            let mut db = open_db(state)?;
+            let head = claudette::ops::code_trust::head(&mut db, &workspace_id).await;
+            Ok(json!({ "head_sha": head.map_err(|e| e.to_string())? }))
+        }
         "load_diff_files" => {
             let workspace_id = param_str(&params, "workspace_id");
             handle_load_diff_files(state, &workspace_id).await
@@ -564,10 +574,6 @@ pub async fn resolve_workspace_env(
     worktree_path: &str,
     disabled: std::collections::HashSet<String>,
 ) -> claudette::env_provider::ResolvedEnv {
-    let Some(plugins_lock) = state.plugins.as_ref() else {
-        return claudette::env_provider::ResolvedEnv::default();
-    };
-
     let ws_info = claudette::plugin_runtime::host_api::WorkspaceInfo {
         id: ws.id.clone(),
         name: ws.name.clone(),
@@ -575,6 +581,13 @@ pub async fn resolve_workspace_env(
         worktree_path: worktree_path.to_string(),
         repo_path: repo.map(|r| r.path.clone()).unwrap_or_default(),
         repo_id: Some(ws.repository_id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            &state.db_path,
+            &ws.id,
+        )),
+    };
+    let Some(plugins_lock) = state.plugins.as_ref() else {
+        return claudette::env_provider::resolve_without_plugins(&ws_info).await;
     };
     let registry = plugins_lock.read().await;
     claudette::env_provider::resolve_with_registry(
@@ -865,8 +878,23 @@ async fn handle_send_chat_message(
             pending_permissions: std::collections::HashMap::new(),
             pending_message_queue: std::collections::VecDeque::new(),
             spawn_signature: String::new(),
+            session_allowed_tools: Vec::new(),
+            session_plan_mode: false,
+            session_exited_plan: false,
         }
     });
+
+    // The user allowed this workspace's code (or it became untrusted) since
+    // the process started: restart it on the same conversation. Checked
+    // before the env drift below, which would start a new conversation.
+    if session.persistent_session.is_some()
+        && claudette::code_trust::gate_moved(&session.session_resolved_env, &resolved_env.vars)
+    {
+        session.persistent_session = None;
+        session.active_pid = None;
+        session.session_resolved_env = Default::default();
+        session.pending_permissions.clear();
+    }
 
     // Env-provider drift teardown: the env baked into a running agent's
     // env is fixed at spawn time, so the subprocess won't see `.envrc` /
@@ -1036,16 +1064,21 @@ async fn handle_send_chat_message(
             };
             crate::subagents::observe_process(
                 state.clone(),
+                workspace_id.clone(),
                 chat_session_id.clone(),
                 ps.pid(),
                 db.begin_subagent_generation(&chat_session_id)
                     .map_err(|e| e.to_string())?,
                 ps.subscribe(),
+                ps.child_control_replay(),
             );
             state.emit(json!({"event":"subagent-runs-invalidated","payload":{"session_id":chat_session_id}}));
             let arc = Arc::new(ps);
             session.persistent_session = Some(Arc::clone(&arc));
             session.spawn_signature = spawn_signature;
+            session.session_allowed_tools = allowed_tools.clone();
+            session.session_plan_mode = agent_settings.plan_mode;
+            session.session_exited_plan = false;
             arc
         }
     };
@@ -1144,6 +1177,14 @@ pub fn spawn_turn_event_bridge(
             server_turn_context(&ws_id, &chat_session_id_for_stream),
         );
         while let Some(event) = rx.recv().await {
+            if matches!(
+                event,
+                AgentEvent::SubagentRun(_)
+                    | AgentEvent::SubagentControl(_)
+                    | AgentEvent::SubagentControlResolved { .. }
+            ) {
+                continue;
+            }
             if let AgentEvent::Stream(StreamEvent::System { ref subtype, .. }) = event
                 && subtype == "init"
             {
@@ -1169,51 +1210,18 @@ pub fn spawn_turn_event_bridge(
                 tracing::warn!(target: "claudette::ws", error = %e, "persist cli_invocation failed");
             }
 
-            // Capture pending `can_use_tool` requests (AskUserQuestion,
-            // ExitPlanMode) into per-session state so `submit_agent_answer`
-            // / `submit_plan_approval` can look them up by `tool_use_id` and
-            // write the matching `control_response` back to the CLI's
-            // stdin. Mirrors the desktop's `queue_control_prompt` path in
-            // `src-tauri/src/commands/chat/send.rs`. The same event is also
-            // forwarded in the `agent-stream` payload below so the client
-            // sees the tool call in the transcript and renders the prompt
-            // UI off the snapshot it already maintains.
-            if let AgentEvent::Stream(StreamEvent::ControlRequest {
-                ref request_id,
-                ref request,
-            }) = event
-                && let ControlRequestInner::CanUseTool {
-                    tool_name,
-                    tool_use_id,
-                    input,
-                } = request
-            {
-                let mut agents = state.agents.write().await;
-                if let Some(session) = agents.get_mut(&chat_session_id_for_stream) {
-                    session.pending_permissions.insert(
-                        tool_use_id.clone(),
-                        PendingPermission {
-                            request_id: request_id.clone(),
-                            tool_name: tool_name.clone(),
-                            original_input: input.clone(),
-                        },
-                    );
-                }
-                drop(agents);
-
-                let prompt_msg = json!({
-                    "event": "agent-permission-prompt",
-                    "payload": {
-                        "workspace_id": ws_id,
-                        "chat_session_id": chat_session_id_for_stream,
-                        "tool_use_id": tool_use_id,
-                        "tool_name": tool_name,
-                        "request_id": request_id,
-                        "input": input,
-                    }
-                });
-                state.emit(prompt_msg);
-            }
+            // Route `can_use_tool` requests: interactive prompts queue into
+            // `pending_permissions` and emit `agent-permission-prompt`, while
+            // non-interactive permission checks (`Bash`, etc.) are answered
+            // immediately via `build_permission_response`.
+            crate::subagents::route_control_request(
+                &state,
+                &ws_id,
+                &chat_session_id_for_stream,
+                &event,
+                None,
+            )
+            .await;
 
             if let AgentEvent::ProcessExited(code) = &event {
                 // The CLI subprocess died — drop the session entry entirely
@@ -1479,6 +1487,9 @@ pub async fn handle_submit_agent_answer(
     if !updated_input.is_object() {
         updated_input = serde_json::Value::Object(serde_json::Map::new());
     }
+    if pending.child_owned {
+        claudette::agent::strip_subagent_run_id_in_place(&mut updated_input);
+    }
     if let Some(obj) = updated_input.as_object_mut() {
         let answers_value =
             serde_json::to_value(&answers).map_err(|e| format!("Failed to encode answers: {e}"))?;
@@ -1605,9 +1616,14 @@ pub async fn handle_submit_approval(
     };
 
     let response = if approved {
+        let updated_input = if pending.child_owned {
+            claudette::agent::strip_subagent_run_id(&pending.original_input)
+        } else {
+            pending.original_input.clone()
+        };
         json!({
             "behavior": "allow",
-            "updatedInput": pending.original_input,
+            "updatedInput": updated_input,
         })
     } else {
         let feedback = reason.unwrap_or_else(|| "Plan denied. Please revise the approach.".into());
@@ -1780,6 +1796,7 @@ async fn handle_create_workspace(
         input_values: input_values.as_ref(),
         base_branch_override: None,
         branch_name_override: None,
+        code_trust: claudette::model::CodeTrust::Trusted,
     };
     let out = if preserve_supplied_name {
         ops_workspace::create_preserving_supplied_name(
@@ -1922,6 +1939,40 @@ pub async fn handle_restore_workspace(
     }))
 }
 
+/// "Allow for this workspace" from a paired client. Emits
+/// `workspaces-changed` so every client's banner goes away.
+pub async fn handle_allow_workspace_code(
+    state: &ServerState,
+    workspace_id: &str,
+    head_sha: &str,
+) -> Result<serde_json::Value, String> {
+    use claudette::ops::{NoopHooks, code_trust};
+
+    let mut db = open_db(state)?;
+    let changed = code_trust::allow(&mut db, &NoopHooks, workspace_id, head_sha)
+        .await
+        .map_err(|e| e.to_string())?;
+    let workspace = db
+        .list_workspaces()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|w| w.id == workspace_id);
+    if let Some(worktree) = workspace.as_ref().and_then(|w| w.worktree_path.as_deref()) {
+        state
+            .env_cache
+            .invalidate(std::path::Path::new(worktree), None);
+    }
+    state.emit(json!({
+        "event": "workspaces-changed",
+        "payload": {
+            "kind": "code_trust_changed",
+            "workspace_id": workspace_id,
+            "workspace": workspace,
+        },
+    }));
+    Ok(json!({ "changed": changed }))
+}
+
 async fn handle_load_diff_files(
     state: &ServerState,
     workspace_id: &str,
@@ -2016,6 +2067,9 @@ async fn handle_spawn_pty(
     cmd.cwd(cwd);
 
     // Inject workspace context env vars (best-effort — DB lookup may fail).
+    let stored_trust = open_db(state).map_or(claudette::model::CodeTrust::Untrusted, |db| {
+        claudette::code_trust::for_workspace(&db, workspace_id)
+    });
     if let Ok(db) = open_db(state)
         && let Ok(wss) = db.list_workspaces()
         && let Some(ws) = wss.iter().find(|w| w.id == workspace_id)
@@ -2034,6 +2088,17 @@ async fn handle_spawn_pty(
         let ws_env = claudette::env::WorkspaceEnv::from_workspace(ws, repo_path, default_branch);
         for (k, v) in ws_env.vars() {
             cmd.env(k, v);
+        }
+    }
+
+    let dir = std::path::Path::new(cwd);
+    if claudette::code_trust::effective(stored_trust, dir).is_untrusted() {
+        let overlay =
+            claudette::code_trust::git_guard::env_overlay(dir, |key| std::env::var(key).ok()).await;
+        for (k, v) in overlay {
+            if let Some(v) = v {
+                cmd.env(k, v);
+            }
         }
     }
 
@@ -2470,6 +2535,7 @@ mod tests {
                 sort_order: 0,
                 input_values: None,
                 sleeping: false,
+                code_trust: claudette::model::CodeTrust::Trusted,
             })
             .unwrap();
         }
@@ -2552,6 +2618,7 @@ mod tests {
             pending_permissions.insert(
                 "command-1".to_string(),
                 crate::ws::PendingPermission {
+                    child_owned: false,
                     request_id: "req-2".to_string(),
                     tool_name: "codex_request_command_approval".to_string(),
                     original_input: json!({ "command": "git push" }),
@@ -2560,6 +2627,7 @@ mod tests {
             pending_permissions.insert(
                 "plan-1".to_string(),
                 crate::ws::PendingPermission {
+                    child_owned: false,
                     request_id: "req-1".to_string(),
                     tool_name: "ExitPlanMode".to_string(),
                     original_input: json!({ "plan": "edit files" }),
@@ -2578,6 +2646,9 @@ mod tests {
                     pending_permissions,
                     pending_message_queue: std::collections::VecDeque::new(),
                     spawn_signature: String::new(),
+                    session_allowed_tools: Vec::new(),
+                    session_plan_mode: false,
+                    session_exited_plan: false,
                 },
             );
         }

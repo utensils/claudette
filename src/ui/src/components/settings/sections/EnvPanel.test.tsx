@@ -571,4 +571,17 @@ describe("EnvPanel — toggle stays actionable mid-resolve", () => {
     expect(other?.current_plugin).toBe("env-direnv");
     expect(other?.started_at).toBe(otherStarted);
   });
+
+  it("shows a provider the untrusted-code gate skipped as off, not as an error", async () => {
+    claudettePluginServices.listClaudettePlugins.mockResolvedValue([envProvider()]);
+    envServices.getEnvSources.mockResolvedValue([
+      envSource({ detected: false, error: "code-blocked" }),
+    ]);
+
+    const container = await renderEnvPanel();
+
+    const dot = container.querySelector<HTMLElement>('[class*="mcpStatusDot"]');
+    expect(dot?.title).toMatch(/code_blocked|fork code/);
+    expect(container.textContent).not.toMatch(/Resolve|Details|env_panel_resolve|env_panel_details/);
+  });
 });

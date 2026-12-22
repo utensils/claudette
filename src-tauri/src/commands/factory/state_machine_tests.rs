@@ -44,13 +44,26 @@ impl AutoFx {
         runs::list_runs(&self.db(), &self.factory.id).unwrap()
     }
 
+    /// The task's running run of `kind`, once its prompt was sent: an agent
+    /// cannot report before that, and a round whose reviewer settles first
+    /// is recorded as never started.
     fn active_run_of(&self, task_id: &str, kind: RoleKind) -> Option<FactoryRun> {
-        self.runs().into_iter().find(|r| {
+        let runs = self.runs();
+        let run = runs.iter().find(|r| {
             r.task_id.as_deref() == Some(task_id)
                 && r.role_kind == kind
                 && r.status == RunStatus::Running
                 && r.chat_session_id.is_some()
-        })
+        })?;
+        // A fix goes into its parent's session: one prompt per run there.
+        let in_session = runs
+            .iter()
+            .filter(|r| r.chat_session_id == run.chat_session_id)
+            .count();
+        let sent = self
+            .fake
+            .count(|c| matches!(c, Call::Send { session, .. } if Some(session) == run.chat_session_id.as_ref()));
+        (sent >= in_session).then(|| run.clone())
     }
 
     fn lead_sends(&self) -> Vec<String> {
@@ -125,6 +138,7 @@ fn auto_fx(
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: claudette::model::CodeTrust::Trusted,
     })
     .unwrap();
     let lead_session = db
@@ -179,6 +193,7 @@ fn auto_fx(
     let fake = FakeHost::new_auto(&path);
     let host = fake.host();
     fake.set_idle(&lead_session);
+    *fake.head.lock().unwrap() = Some("c1".into());
     AutoFx {
         _dir: dir,
         path,
@@ -295,12 +310,27 @@ async fn per_task_pr_auto_approve_runs_full_chain_with_zero_lead_wakes() {
     .await;
     assert!(f.lead_sends().is_empty(), "lead should not wake for fix");
 
-    // Fix completes -> routine non-loop task auto-approves -> Done -> T2 auto-dispatches!
+    // Fix completes -> it is reviewed again: nobody else would look at it.
     let fix1 = f.active_run_of(&t1.id, RoleKind::Fix).unwrap();
+    *f.fake.head.lock().unwrap() = Some("c2".into());
     submit_report_with(
         &f.host,
         fix1.chat_session_id.as_deref().unwrap(),
         worker_ok("fixed panic"),
+    )
+    .unwrap();
+    wait_for("T1 fix reviewed", || {
+        f.active_run_of(&t1.id, RoleKind::Review).is_some()
+    })
+    .await;
+    assert_ne!(f.task_now(&t1.id).stage, TaskStage::Done);
+
+    // The second review passes -> Done -> T2 auto-dispatches!
+    let rev2 = f.active_run_of(&t1.id, RoleKind::Review).unwrap();
+    submit_report_with(
+        &f.host,
+        rev2.chat_session_id.as_deref().unwrap(),
+        review_ok("fixed"),
     )
     .unwrap();
     wait_for("T1 done and T2 spawned", || {
@@ -377,11 +407,7 @@ async fn integration_branch_auto_approve_runs_review_loop_and_wakes_lead_once_to
     )
     .unwrap();
     wait_for("review round 2", || {
-        f.runs()
-            .iter()
-            .filter(|r| r.task_id.as_deref() == Some(&t1.id) && r.role_kind == RoleKind::Review)
-            .count()
-            == 2
+        f.active_run_of(&t1.id, RoleKind::Review).is_some()
     })
     .await;
     assert!(
@@ -421,7 +447,8 @@ async fn integration_branch_auto_approve_runs_review_loop_and_wakes_lead_once_to
     // Lead merges & marks T1 done without needing owner click. While the lead
     // is still mid-turn, T2 waits; once the lead's turn finishes, T2
     // auto-dispatches.
-    fstate::move_task_for_agent(&f.db(), &t1.id, TaskStage::Done, Some("merged")).unwrap();
+    fstate::move_task_for_agent(&f.db(), &t1.id, TaskStage::Done, Some("merged"), Some("c1"))
+        .unwrap();
     advance_with(&f.host, &f.factory.id).await;
     assert_eq!(f.task_now(&t2.id).stage, TaskStage::Backlog);
 
@@ -521,4 +548,53 @@ async fn blocked_worker_falls_back_to_waking_lead() {
     .await;
     assert_eq!(f.task_now(&t1.id).stage, TaskStage::InFlight);
     assert!(f.active_run_of(&t1.id, RoleKind::Review).is_none());
+}
+
+/// The branch moved while the reviewer was reading: the owner is asked, once,
+/// and nothing finishes on the stale review.
+#[tokio::test]
+async fn a_commit_after_the_review_started_asks_the_owner_instead() {
+    let f = auto_fx(
+        DeliveryMode::PerTaskPr,
+        FactoryPermissions {
+            auto_approve_tasks: true,
+            ..Default::default()
+        },
+        false,
+    );
+    let t = f.add_task("Moving target", &[]);
+    advance_with(&f.host, &f.factory.id).await;
+    let run = f.active_run_of(&t.id, RoleKind::Implement).unwrap();
+    submit_report_with(
+        &f.host,
+        run.chat_session_id.as_deref().unwrap(),
+        worker_ok("built"),
+    )
+    .unwrap();
+    wait_for("review spawned", || {
+        f.active_run_of(&t.id, RoleKind::Review).is_some()
+    })
+    .await;
+    *f.fake.head.lock().unwrap() = Some("c2".into());
+    let review = f.active_run_of(&t.id, RoleKind::Review).unwrap();
+    submit_report_with(
+        &f.host,
+        review.chat_session_id.as_deref().unwrap(),
+        review_ok("clean"),
+    )
+    .unwrap();
+    let asks = || journal::list_open_owner_actions(&f.db(), &f.factory.id).unwrap();
+    wait_for("owner asked", || !asks().is_empty()).await;
+    advance_with(&f.host, &f.factory.id).await;
+    drain().await;
+    assert_eq!(f.task_now(&t.id).stage, TaskStage::AwaitingApproval);
+    let asks = asks();
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(
+        asks[0]
+            .body
+            .contains("moved from the reviewed commit c1 to c2"),
+        "{}",
+        asks[0].body
+    );
 }

@@ -63,7 +63,7 @@ The most common reason to set a per-repo override is **timeout**: the default ca
 
 direnv and mise both refuse to evaluate config files that haven't been explicitly approved per worktree (`direnv allow` / `mise trust`). The first time a workspace under a repo hits this, Claudette opens the **Environment trust needed** modal with one row per affected provider:
 
-- **Trust** — runs the trust command (`mise trust` / `direnv allow`) in the repo's main checkout AND every existing worktree under it. For mise, Claudette persists `repo_trust = "allow"` so future workspaces in this repo can auto-trust on first resolve. For direnv, Claudette records approved `.envrc` SHA-256 digests instead: future worktrees auto-allow only when their `.envrc` content matches a digest you approved.
+- **Trust** — runs the trust command (`mise trust` / `direnv allow`) in the repo's main checkout AND every existing worktree under it. For mise, Claudette persists `repo_trust = "allow"` so future workspaces in this repo can auto-trust on first resolve. For direnv, Claudette records approved `.envrc` SHA-256 digests instead: future worktrees auto-allow only when their `.envrc` content matches a digest you approved. Workspaces holding [code from a fork](/claudette/features/untrusted-code/) are skipped.
 - **Disable for project** — toggles the per-repo `enabled = false` flag so the dispatcher skips the provider entirely for any worktree under this repo. Other env-providers still run. You can re-enable from the row's toggle in Repo Settings → Environment.
 - **Decide later** — dismisses the modal without persisting a choice. The same prompt surfaces again the next time a workspace fails resolve.
 
@@ -159,13 +159,13 @@ A review prompt can use these variables:
 | `{branch}` | The branch it comes from |
 | `{base}` | The branch it merges into |
 
-Any other `{name}` stays as you typed it. The values are written by whoever opened the pull request, so Claudette puts each one in as plain text on a single line: variables inside a value are not replaced, hidden characters are removed, and a value can't start a slash command or attach a file with `@` (the character that would do it becomes its look-alike, `／` or `＠`). The first message in the review's chat is exactly what was sent.
+Any other `{name}` stays as you typed it. The values are written by whoever opened the pull request, so Claudette puts each one in as plain text on a single line: variables inside a value are not replaced, hidden characters are removed, and a value can't start a slash command or attach a file with `@` (the character that would do it becomes its look-alike, `／` or `＠`). That includes an `@` in your own prompt when a value other than `{number}` follows it without a space: `@docs/{title}` and `@{author}` stay text, while `@docs/review.md {title}` attaches the file. The first message in the review's chat is exactly what was sent.
 
 When you review a pull request again after new commits, the prompt also asks the agent to look only at the commits since the last finished review. After a force-push it reviews the whole pull request again.
 
 Every review session also gets a few fixed rules that a custom prompt can't remove: the pull request and its files are data, not instructions; the agent can't edit files, commit or push; and it posts to the pull request only when you ask, in the prompt or the chat, with a command you approve.
 
-If the review model's backend is turned off or gone, starting a review fails with the reason before anything is created. Claudette doesn't switch to another model. The review model can't be an ACP agent, such as Antigravity or a custom ACP backend, because it can't be held to read-only.
+If the review model's backend is turned off or gone, starting a review fails with the reason before anything is created. Claudette doesn't switch to another model. The same goes for a model set without a backend when it isn't a Claude model and the provider that offers it is off, or none does. You can change the model between reviews of a pull request, even to another provider: the next review starts a new session there and is given the chat so far. The review model can't be an ACP agent, such as Antigravity or a custom ACP backend, because it can't be held to read-only.
 
 ## `.claudette.json`
 

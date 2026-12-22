@@ -20,7 +20,9 @@ use crate::model::{
 };
 
 use super::leases::{is_worker_kind, required_leases};
-use super::outcome::{PlanRunOutcome, RunPlan, RunTransitionOutcome, StartRunOutcome};
+use super::outcome::{
+    AttachOutcome, PlanRunOutcome, RunPlan, RunTransitionOutcome, StartRunOutcome,
+};
 use super::review_merge::accounting;
 use super::state::workspace_error;
 use super::{FactoryError, ReportError, Result, parse_time, truncate_chars};
@@ -340,6 +342,32 @@ pub fn plan_run_as(db: &Database, req: PlanRun, run_id: String) -> Result<Factor
             "task",
             task_id.as_deref().unwrap_or_default(),
         )),
+    }
+}
+
+/// The workspace for a `queued` run exists but is still being set up: link
+/// it to the run and its task now, so the task's worker is known as one
+/// before the run starts. Refused as `state::attach_workspace` is. If the
+/// run settles without starting, settling it undoes the link.
+pub fn attach_provisioning(db: &Database, run_id: &str, workspace_id: &str) -> Result<FactoryTask> {
+    match db.attach_provisioning_workspace(run_id, workspace_id)? {
+        AttachOutcome::Attached(task) => Ok(*task),
+        AttachOutcome::Refused(problem) => {
+            let run = get_run(db, run_id)?;
+            Err(workspace_error(
+                problem,
+                run.task_id.as_deref().unwrap_or_default(),
+                workspace_id,
+            ))
+        }
+        AttachOutcome::NotFound => {
+            let run = get_run(db, run_id)?;
+            Err(FactoryError::IllegalRunStatus {
+                run_id: run_id.to_string(),
+                status: run.status,
+                action: "attach a workspace to",
+            })
+        }
     }
 }
 
@@ -1409,6 +1437,36 @@ mod tests {
             db.get_factory_task(&b.id).unwrap().unwrap().workspace_id,
             None
         );
+    }
+
+    #[test]
+    fn a_provisioning_workspace_is_linked_until_an_unstarted_run_settles() {
+        let (db, f) = db_with_factory();
+        let t = add_task(&db, &f, "t");
+        let ws = |id: &str| db.get_factory_task(id).unwrap().unwrap().workspace_id;
+        let failed = || RunOutcome::Failed { error: "x".into() };
+
+        let run = plan_ok(&db, &f, Some(&t), RoleKind::Implement);
+        attach_provisioning(&db, &run.id, "w1").unwrap();
+        assert_eq!(ws(&t.id).as_deref(), Some("w1"));
+        settle_run(&db, &run.id, failed()).unwrap();
+        assert_eq!(ws(&t.id), None);
+        assert_eq!(get_run(&db, &run.id).unwrap().workspace_id, None);
+        assert!(matches!(
+            attach_provisioning(&db, &run.id, "w1"),
+            Err(FactoryError::IllegalRunStatus { .. })
+        ));
+
+        // Once started, the task keeps its workspace whatever the outcome,
+        // and a retry that fails before starting does not take it away.
+        let run = plan_ok(&db, &f, Some(&t), RoleKind::Implement);
+        attach_provisioning(&db, &run.id, "w1").unwrap();
+        mark_running(&db, &run.id, "w1", "s1").unwrap();
+        settle_run(&db, &run.id, failed()).unwrap();
+        assert_eq!(ws(&t.id).as_deref(), Some("w1"));
+        let retry = plan_ok(&db, &f, Some(&t), RoleKind::Implement);
+        settle_run(&db, &retry.id, failed()).unwrap();
+        assert_eq!(ws(&t.id).as_deref(), Some("w1"));
     }
 
     #[test]

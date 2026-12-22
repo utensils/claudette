@@ -12,9 +12,30 @@ pub(super) struct ChildApprovals {
 }
 
 struct PendingChildRequest {
-    child: String,
+    /// Confirmed `subagent_runs.run_id` for `needs_approval` / `running`
+    /// status updates. `None` for unattributed idle requests or when only
+    /// `parent_tool_use_id` is known.
+    child: Option<String>,
+    /// Whether this request waits for interactive user attention (and should
+    /// flip `subagent_runs.status` between `needs_approval` and `running`).
+    needs_approval_status: bool,
     host_id: String,
     envelope: StreamEvent,
+}
+
+/// Remove the synthetic `subagent_run_id` metadata injected for UI card
+/// labeling before echoing a tool's `updatedInput` back to Claude Code.
+pub fn strip_subagent_run_id(input: &serde_json::Value) -> serde_json::Value {
+    let mut cleaned = input.clone();
+    strip_subagent_run_id_in_place(&mut cleaned);
+    cleaned
+}
+
+/// In-place variant of [`strip_subagent_run_id`].
+pub fn strip_subagent_run_id_in_place(input: &mut serde_json::Value) {
+    if let Some(obj) = input.as_object_mut() {
+        obj.remove("subagent_run_id");
+    }
 }
 
 /// One desktop observer's view of pending requests. Retain the provider's
@@ -47,12 +68,16 @@ impl ChildControlReplay {
         });
         let mut waiting = HashSet::new();
         for request in pending.values() {
-            if after_lag && waiting.insert(&request.child) {
+            if after_lag
+                && request.needs_approval_status
+                && let Some(child) = request.child.as_deref()
+                && waiting.insert(child)
+            {
                 // Restore the attention state after the host marks lossy run
                 // observations disconnected. Each pending envelope is proof.
                 events.push(AgentEvent::SubagentRun(SubagentRunUpdate {
                     harness: self.harness.into(),
-                    run_id: request.child.clone(),
+                    run_id: child.to_owned(),
                     status: Some("needs_approval".into()),
                     ..Default::default()
                 }));
@@ -86,7 +111,7 @@ impl ChildApprovals {
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .values()
-            .any(|request| request.child == child)
+            .any(|request| request.child.as_deref() == Some(child))
     }
 
     pub(super) fn forward(
@@ -96,20 +121,35 @@ impl ChildApprovals {
         child: &str,
         tx: &broadcast::Sender<AgentEvent>,
     ) -> bool {
+        self.forward_with_options(event, harness, Some(child), Some(child), true, tx)
+    }
+
+    pub(super) fn forward_with_options(
+        &self,
+        event: AgentEvent,
+        harness: &str,
+        label_child: Option<&str>,
+        status_child: Option<&str>,
+        needs_approval_status: bool,
+        tx: &broadcast::Sender<AgentEvent>,
+    ) -> bool {
         let AgentEvent::Stream(StreamEvent::ControlRequest {
             request_id,
             request:
                 ControlRequestInner::CanUseTool {
                     tool_name,
                     mut input,
+                    agent_id,
                     ..
                 },
         }) = event
         else {
             return false;
         };
-        if let Some(input) = input.as_object_mut() {
-            input.insert("subagent_run_id".into(), child.into());
+        if let Some(label) = label_child
+            && let Some(input) = input.as_object_mut()
+        {
+            input.insert("subagent_run_id".into(), label.into());
         }
         let mut pending = self.pending.lock().unwrap_or_else(|err| err.into_inner());
         if pending.contains_key(&request_id) {
@@ -123,20 +163,41 @@ impl ChildApprovals {
                 tool_name,
                 tool_use_id: host_id.clone(),
                 input,
+                agent_id,
             },
             request_id: request_id.clone(),
         };
         pending.insert(
             request_id,
             PendingChildRequest {
-                child: child.into(),
+                child: status_child.map(str::to_owned),
+                needs_approval_status,
                 host_id,
                 envelope: envelope.clone(),
             },
         );
-        Self::status(tx, harness, child, "needs_approval");
+        if needs_approval_status && let Some(child) = status_child {
+            Self::status(tx, harness, child, "needs_approval");
+        }
         let _ = tx.send(AgentEvent::SubagentControl(envelope));
         true
+    }
+
+    /// The host put `request` to the user, which its tool name alone didn't
+    /// tell when it was forwarded: its run waits until it is answered.
+    pub(super) fn put_to_user(
+        &self,
+        request: &str,
+        harness: &str,
+        tx: &broadcast::Sender<AgentEvent>,
+    ) {
+        let mut pending = self.pending.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(request) = pending.get_mut(request)
+            && !std::mem::replace(&mut request.needs_approval_status, true)
+            && let Some(child) = request.child.as_deref()
+        {
+            Self::status(tx, harness, child, "needs_approval");
+        }
     }
 
     pub(super) fn answered(
@@ -150,8 +211,13 @@ impl ChildApprovals {
             let _ = tx.send(AgentEvent::SubagentControlResolved {
                 tool_use_id: removed.host_id,
             });
-            if !pending.values().any(|other| other.child == removed.child) {
-                Self::status(tx, harness, &removed.child, "running");
+            if removed.needs_approval_status
+                && let Some(child) = removed.child
+                && !pending.values().any(|other| {
+                    other.needs_approval_status && other.child.as_deref() == Some(child.as_str())
+                })
+            {
+                Self::status(tx, harness, &child, "running");
             }
         }
     }
@@ -204,6 +270,7 @@ mod tests {
                 tool_name: "CodexCommandApproval".into(),
                 tool_use_id: "provider-item".into(),
                 input: json!({"command":"echo ok"}),
+                agent_id: None,
             },
         });
         let force_lag = |rx: &mut broadcast::Receiver<AgentEvent>| {
@@ -243,6 +310,34 @@ mod tests {
     }
 
     #[test]
+    fn a_request_put_to_the_user_marks_its_run_until_it_is_answered() {
+        let approvals = ChildApprovals::default();
+        let (tx, mut rx) = broadcast::channel(8);
+        let request = AgentEvent::Stream(StreamEvent::ControlRequest {
+            request_id: "7".into(),
+            request: ControlRequestInner::CanUseTool {
+                tool_name: "Bash".into(),
+                tool_use_id: "t".into(),
+                input: json!({}),
+                agent_id: None,
+            },
+        });
+        approvals.forward_with_options(request, "claude", Some("w"), Some("w"), false, &tx);
+        // Twice, and once for a request that isn't there: said once.
+        for id in ["7", "7", "8"] {
+            approvals.put_to_user(id, "claude", &tx);
+        }
+        approvals.answered("7", "claude", &tx);
+        let statuses: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|event| match event {
+                AgentEvent::SubagentRun(run) => run.status,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(statuses, ["needs_approval", "running"]);
+    }
+
+    #[test]
     fn respawned_provider_reusing_rpc_id_cannot_resolve_a_new_prompt_from_a_stale_card() {
         let first = ChildApprovals::default();
         let replacement = ChildApprovals::default();
@@ -253,6 +348,7 @@ mod tests {
                 tool_use_id: "t".into(),
                 tool_name: "CodexCommandApproval".into(),
                 input: json!({}),
+                agent_id: None,
             },
         });
         first.forward(envelope.clone(), "codex", "child", &tx);

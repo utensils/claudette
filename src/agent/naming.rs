@@ -565,6 +565,9 @@ fn build_claude_naming_args(
         // `.mcp.json` tool catalogs or `.claude/settings.json` overrides.
         "--setting-sources".to_string(),
         "user".to_string(),
+        // Naming uses no tools, and the user's own servers would start with
+        // the worktree as their cwd.
+        "--strict-mcp-config".to_string(),
         // Replace the default system prompt instead of appending so the CLI
         // skips CLAUDE.md auto-discovery — user project context can exceed
         // a small model's input window, and naming doesn't need it.
@@ -685,11 +688,12 @@ async fn run_claude_naming_prompt(
         .stdin(std::process::Stdio::null())
         .env("PATH", crate::env::enriched_path())
         .current_dir(worktree_path);
-    cmd.args(build_claude_naming_args(
-        target.model.as_deref(),
-        system_prompt,
-        user_message,
-    ));
+    let mut args = build_claude_naming_args(target.model.as_deref(), system_prompt, user_message);
+    if crate::code_trust::trust_at(Path::new(worktree_path)).is_untrusted() {
+        let plugins = crate::code_trust::agent::claude_plugins(&target.runtime, None)?;
+        args = crate::code_trust::agent::without_plugins(args, plugins)?;
+    }
+    cmd.args(args);
 
     sanitize_claude_subprocess_env(&mut cmd);
 
@@ -705,6 +709,7 @@ async fn run_claude_naming_prompt(
         cmd.env("ANTHROPIC_CUSTOM_MODEL_OPTION", model);
         cmd.env("ANTHROPIC_CUSTOM_MODEL_OPTION_NAME", model);
     }
+    super::model_aliases::apply_pinned_model_aliases(&mut cmd, !target.runtime.env.is_empty());
 
     let output = tokio::time::timeout(NAMING_TIMEOUT, cmd.output())
         .await
@@ -1235,6 +1240,7 @@ mod tests {
             .unwrap();
         assert!(tools_idx + 2 == sources_idx);
         assert_eq!(claude_args[tools_idx + 1], "");
+        assert!(claude_args.contains(&"--strict-mcp-config".to_string()));
         assert_eq!(claude_args.last().map(String::as_str), Some("user prompt"));
 
         let agy_args = build_antigravity_naming_args(Some("gemini-4-carbon"), "prompt text");

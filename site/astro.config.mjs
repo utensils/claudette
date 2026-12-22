@@ -80,6 +80,7 @@ export default defineConfig({
             { slug: 'features/factory-review-loops' },
             { slug: 'features/factory-oversight' },
             { slug: 'features/git-worktrees' },
+            { slug: 'features/untrusted-code' },
             { slug: 'features/checkpoints-and-forking' },
             { slug: 'features/diff-viewer' },
             { slug: 'features/file-editor' },

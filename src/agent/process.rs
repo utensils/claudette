@@ -83,6 +83,8 @@ pub async fn run_turn(
     agent_identity: Option<&crate::child_run::AgentIdentity>,
 ) -> Result<TurnHandle, String> {
     let has_attachments = !attachments.is_empty();
+    let trust = crate::code_trust::for_spawn(working_dir, resolved_env);
+    let settings = &*crate::code_trust::agent::claude_settings(settings, trust);
     let args = build_claude_args(
         session_id,
         prompt,
@@ -92,6 +94,9 @@ pub async fn run_turn(
         settings,
         has_attachments,
     );
+    let args = crate::code_trust::agent::claude_args(args, trust, || {
+        crate::code_trust::agent::claude_plugins(&settings.backend_runtime, resolved_env)
+    })?;
 
     // Pre-check the working directory exists so a deleted worktree does not
     // surface as a misleading MISSING_CLI sentinel — see
@@ -127,6 +132,12 @@ pub async fn run_turn(
     apply_hook_bridge_env(&mut cmd, settings.hook_bridge.as_ref());
 
     apply_artifact_opt_in(&mut cmd, settings.claude_artifact_opt_in);
+
+    // Last, so it sees every override the steps above set or removed.
+    super::model_aliases::apply_pinned_model_aliases(
+        &mut cmd,
+        !settings.backend_runtime.env.is_empty(),
+    );
 
     apply_teammate_command_override(&mut cmd, settings.team_agent_session_tabs_enabled);
 

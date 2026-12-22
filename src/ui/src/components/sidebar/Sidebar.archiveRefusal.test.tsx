@@ -18,7 +18,7 @@ vi.mock("react-i18next", () => ({
 }));
 vi.mock("../layout/UpdateBanner", () => ({ UpdateBanner: () => null }));
 vi.mock("./HelpMenu", () => ({ HelpMenu: () => null }));
-vi.mock("./SchedulerButton", () => ({ SchedulerButton: () => null }));
+vi.mock("./SidebarNav", () => ({ SidebarNav: () => null }));
 vi.mock("./RemoteSections", () => ({ RemoteSections: () => null }));
 vi.mock("../shared/RepoIcon", () => ({ RepoIcon: () => null }));
 vi.mock("../../services/tauri", async (importOriginal) => {
@@ -44,12 +44,34 @@ const repo = {
 let root: Root;
 let container: HTMLElement;
 
+async function archiveFromMenu() {
+  await act(async () => {
+    root.render(<Sidebar />);
+  });
+  const row = [...container.querySelectorAll<HTMLElement>('[class*="wsName"]')].find(
+    (el) => el.textContent === "ship-lead",
+  )!;
+  await act(async () => {
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+  });
+  const archive = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (el) => el.textContent === "archive_workspace",
+  )!;
+  await act(async () => {
+    archive.click();
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
 describe("Sidebar archive refusal", () => {
   beforeEach(() => {
     document.body.innerHTML = "";
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
+    mocks.archiveWorkspace.mockReset();
     mocks.getRepoConfig.mockRejectedValue(new Error("no config"));
     mocks.archiveWorkspace.mockRejectedValue(
       'this is the lead workspace of factory "Ship", which is active; complete or archive the factory first',
@@ -76,24 +98,7 @@ describe("Sidebar archive refusal", () => {
   });
 
   it("tells the owner why, and puts the row back", async () => {
-    await act(async () => {
-      root.render(<Sidebar />);
-    });
-    const row = [...container.querySelectorAll<HTMLElement>('[class*="wsName"]')].find(
-      (el) => el.textContent === "ship-lead",
-    )!;
-    await act(async () => {
-      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
-    });
-    const archive = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-      (el) => el.textContent === "archive_workspace",
-    )!;
-    await act(async () => {
-      archive.click();
-    });
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await archiveFromMenu();
 
     expect(mocks.archiveWorkspace).toHaveBeenCalledWith("lead");
     const messages = useAppStore.getState().toasts.map((t) => t.message);
@@ -101,5 +106,24 @@ describe("Sidebar archive refusal", () => {
     expect(messages[0]).toContain("archive_workspace_failed");
     expect(messages[0]).toContain('factory \\"Ship\\"');
     expect(useAppStore.getState().workspaces.find((w) => w.id === "lead")?.status).toBe("Active");
+  });
+
+  it("asks about the archive script, except for untrusted code, where it won't run", async () => {
+    mocks.archiveWorkspace.mockResolvedValue(true);
+    useAppStore.setState({
+      repositories: [{ ...repo, archive_script: "make clean" }],
+      activeModal: null,
+    });
+    await archiveFromMenu();
+    expect(useAppStore.getState().activeModal).toBe("confirmArchiveScript");
+    expect(mocks.archiveWorkspace).not.toHaveBeenCalled();
+
+    useAppStore.setState({
+      workspaces: [makeWorkspace("lead", { name: "ship-lead", code_trust: "untrusted" })],
+      activeModal: null,
+    });
+    await archiveFromMenu();
+    expect(useAppStore.getState().activeModal).toBeNull();
+    expect(mocks.archiveWorkspace).toHaveBeenCalledWith("lead");
   });
 });

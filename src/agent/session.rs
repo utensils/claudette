@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::io::AsyncBufReadExt;
@@ -17,73 +17,216 @@ use super::args::{
     is_review_session, native_scheduling_disallow, permission_mode,
 };
 use super::binary::resolve_claude_path;
-use super::detached_turn::{DetachedTurnSignal, TurnOwnership};
+use super::claude_subagents::{
+    ClaudeControlAttribution, ClaudeSubagentControls, is_interactive_control_tool,
+};
+use super::detached_turn::{ControlRequestDelivery, DetachedTurnSignal, TurnOwnership};
 use super::environment::{
     apply_artifact_opt_in, apply_hook_bridge_env, apply_teammate_command_override,
     build_agent_command,
 };
 use super::process::{AgentEvent, TurnHandle};
-use super::types::{ControlResponsePayload, FileAttachment, StreamEvent, parse_stream_line};
+use super::provider_subagents::{ChildApprovals, ChildControlReplay};
+use super::types::{
+    ControlRequestInner, ControlResponsePayload, FileAttachment, StreamEvent, parse_stream_line,
+};
 
 const CLAUDE_CODE_EXIT_AFTER_STOP_DELAY: &str = "CLAUDE_CODE_EXIT_AFTER_STOP_DELAY";
 const PERSISTENT_SESSION_IDLE_KEEPALIVE_MS: &str = "2147483647";
 const PERSISTENT_SESSION_STDIN_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(1);
 
-type PersistentStdin = Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>;
+type PersistentStdin = Arc<tokio::sync::Mutex<Box<dyn tokio::io::AsyncWrite + Unpin + Send>>>;
+
+/// RAII guard indicating that an external-turn monitor (e.g. Claude Remote
+/// Control) is actively consuming `Phase::External` events on a
+/// [`PersistentSession`]. Dropped when the monitor exits.
+pub struct ExternalTurnMonitorGuard {
+    counter: Arc<AtomicUsize>,
+}
+
+impl Drop for ExternalTurnMonitorGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::Release);
+    }
+}
+
+#[derive(Default)]
+struct RouterState {
+    ownership: TurnOwnership,
+    subagents: ClaudeSubagentControls,
+}
 
 /// Single entry point for every event the persistent process produces.
 ///
-/// It broadcasts each event and, in the same critical section, runs it
-/// through [`TurnOwnership`], which hands each turn to the sender whose
-/// prompt started it or, for turns the CLI starts by itself, to the
-/// detached-turn consumer (see [`super::detached_turn`]). Senders register
-/// under the same lock, so ownership never depends on how quickly any
-/// subscriber drains its receiver.
+/// It runs every event through [`ClaudeSubagentControls`] and
+/// [`TurnOwnership`] under one lock:
+/// - Subagent-attributed `control_request: can_use_tool` events go straight to
+///   [`ChildApprovals`] (exposed via [`PersistentSession::child_control_replay`])
+///   so the process-lifetime observer answers them once regardless of parent
+///   turn state.
+/// - Main-session `can_use_tool` events go to the active turn owner (`Hosted`,
+///   `Detached`, or a monitored `External` turn); when no turn owns them
+///   (`Idle`, `Pending`, or a closed/missing turn consumer), they fall back to
+///   [`ChildApprovals`] so they are never silently dropped.
+/// - Senders register under the same lock, so ownership never depends on how
+///   quickly any subscriber drains its receiver.
 struct EventRouter {
     event_tx: tokio::sync::broadcast::Sender<AgentEvent>,
-    ownership: std::sync::Mutex<TurnOwnership>,
+    state: std::sync::Mutex<RouterState>,
+    child_approvals: ChildApprovals,
     /// Present once [`PersistentSession::take_detached_turns`] was called.
     /// Without a consumer, detached-turn signals are dropped.
     detached_tx: std::sync::Mutex<Option<mpsc::UnboundedSender<DetachedTurnSignal>>>,
+    /// Number of active external-turn monitors (Claude Remote Control).
+    external_turn_monitors: Arc<AtomicUsize>,
 }
 
 impl EventRouter {
     fn new(event_tx: tokio::sync::broadcast::Sender<AgentEvent>) -> Self {
         Self {
             event_tx,
-            ownership: std::sync::Mutex::new(TurnOwnership::default()),
+            state: std::sync::Mutex::new(RouterState::default()),
+            child_approvals: ChildApprovals::default(),
             detached_tx: std::sync::Mutex::new(None),
+            external_turn_monitors: Arc::new(AtomicUsize::new(0)),
         }
     }
 
     fn route(&self, event: AgentEvent) {
-        let mut ownership = self.ownership.lock().unwrap_or_else(|e| e.into_inner());
-        let signals = ownership.observe(&event);
+        if matches!(event, AgentEvent::ProcessExited(_)) {
+            self.child_approvals.closed(&self.event_tx);
+        }
+
+        let (attribution, signals, control_delivery) = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(attribution) = state.subagents.observe_and_attribute(&event) {
+                (
+                    Some(attribution),
+                    Vec::new(),
+                    ControlRequestDelivery::NotApplicable,
+                )
+            } else {
+                let (signals, delivery) = state.ownership.observe_event(&event);
+                (None, signals, delivery)
+            }
+        };
+
+        if let Some(attribution) = attribution {
+            self.forward_to_child_approvals(event, Some(attribution));
+            return;
+        }
+
+        if let AgentEvent::Stream(StreamEvent::ControlRequest {
+            request_id,
+            request: ControlRequestInner::Unknown,
+        }) = &event
+        {
+            tracing::warn!(
+                target: "claudette::agent",
+                request_id = %request_id,
+                "ignoring unsupported control_request subtype"
+            );
+        }
+
+        let is_can_use_tool = matches!(
+            &event,
+            AgentEvent::Stream(StreamEvent::ControlRequest {
+                request: ControlRequestInner::CanUseTool { .. },
+                ..
+            })
+        );
+
+        if is_can_use_tool {
+            let claimed = match control_delivery {
+                ControlRequestDelivery::Hosted => true,
+                ControlRequestDelivery::Detached => self.deliver_detached(signals),
+                ControlRequestDelivery::External => {
+                    self.external_turn_monitors.load(Ordering::Acquire) > 0
+                }
+                ControlRequestDelivery::Unclaimed | ControlRequestDelivery::NotApplicable => false,
+            };
+            if !claimed {
+                self.forward_to_child_approvals(event, None);
+                return;
+            }
+            let _ = self.event_tx.send(event);
+            return;
+        }
+
         let _ = self.event_tx.send(event);
         self.deliver_detached(signals);
+    }
+
+    fn forward_to_child_approvals(
+        &self,
+        event: AgentEvent,
+        attribution: Option<ClaudeControlAttribution>,
+    ) {
+        let (request_id, tool_name, needs_approval_status) = match &event {
+            AgentEvent::Stream(StreamEvent::ControlRequest {
+                request_id,
+                request:
+                    ControlRequestInner::CanUseTool {
+                        tool_name, input, ..
+                    },
+            }) => (
+                request_id.clone(),
+                tool_name.clone(),
+                is_interactive_control_tool(tool_name, input),
+            ),
+            _ => return,
+        };
+        let label_child = attribution.as_ref().map(ClaudeControlAttribution::label_id);
+        let status_child = attribution
+            .as_ref()
+            .and_then(ClaudeControlAttribution::status_run_id);
+        if self.event_tx.receiver_count() == 0 {
+            tracing::warn!(
+                target: "claudette::agent",
+                request_id = %request_id,
+                tool_name = %tool_name,
+                subagent_run_id = label_child,
+                "control_request queued with no active process observer"
+            );
+        }
+        self.child_approvals.forward_with_options(
+            event,
+            "claude",
+            label_child,
+            status_child,
+            needs_approval_status,
+            &self.event_tx,
+        );
     }
 
     /// Register a prompt about to be written to stdin and return the
     /// receiver for its turn (see [`TurnOwnership::reserve`]).
     fn reserve(&self, user_message_uuid: &str) -> mpsc::UnboundedReceiver<AgentEvent> {
         let (tx, rx) = mpsc::unbounded_channel();
-        let mut ownership = self.ownership.lock().unwrap_or_else(|e| e.into_inner());
-        ownership.reserve(user_message_uuid, tx);
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.ownership.reserve(user_message_uuid, tx);
         rx
     }
 
     fn cancel(&self, user_message_uuid: &str) {
-        let mut ownership = self.ownership.lock().unwrap_or_else(|e| e.into_inner());
-        ownership.cancel(user_message_uuid);
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.ownership.cancel(user_message_uuid);
     }
 
-    fn deliver_detached(&self, signals: impl IntoIterator<Item = DetachedTurnSignal>) {
+    /// Deliver signals to the detached-turn consumer. Returns `true` when a
+    /// live consumer accepted every signal.
+    fn deliver_detached(&self, signals: impl IntoIterator<Item = DetachedTurnSignal>) -> bool {
         let detached_tx = self.detached_tx.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(tx) = detached_tx.as_ref() {
-            for signal in signals {
-                let _ = tx.send(signal);
+        let Some(tx) = detached_tx.as_ref() else {
+            return false;
+        };
+        let mut delivered = true;
+        for signal in signals {
+            if tx.send(signal).is_err() {
+                delivered = false;
             }
         }
+        delivered
     }
 }
 
@@ -140,6 +283,8 @@ impl PersistentSession {
         resolved_env: Option<&crate::env_provider::ResolvedEnv>,
         agent_identity: Option<&crate::child_run::AgentIdentity>,
     ) -> Result<Self, String> {
+        let trust = crate::code_trust::for_spawn(working_dir, resolved_env);
+        let settings = &*crate::code_trust::agent::claude_settings(settings, trust);
         let args = build_persistent_args(
             session_id,
             is_resume,
@@ -147,6 +292,9 @@ impl PersistentSession {
             custom_instructions,
             settings,
         );
+        let args = crate::code_trust::agent::claude_args(args, trust, || {
+            crate::code_trust::agent::claude_plugins(&settings.backend_runtime, resolved_env)
+        })?;
 
         // Pre-check the working directory exists so a deleted worktree does
         // not surface as a misleading MISSING_CLI sentinel — see
@@ -178,6 +326,12 @@ impl PersistentSession {
         apply_hook_bridge_env(&mut cmd, settings.hook_bridge.as_ref());
 
         apply_artifact_opt_in(&mut cmd, settings.claude_artifact_opt_in);
+
+        // Last, so it sees every override the steps above set or removed.
+        super::model_aliases::apply_pinned_model_aliases(
+            &mut cmd,
+            !settings.backend_runtime.env.is_empty(),
+        );
 
         apply_teammate_command_override(&mut cmd, settings.team_agent_session_tabs_enabled);
 
@@ -214,7 +368,7 @@ impl PersistentSession {
             .take()
             .ok_or_else(|| "Failed to capture stderr".to_string())?;
 
-        let stdin = Arc::new(tokio::sync::Mutex::new(stdin));
+        let stdin: PersistentStdin = Arc::new(tokio::sync::Mutex::new(Box::new(stdin)));
         let keep_alive_task = start_persistent_session_stdin_keep_alive(stdin.clone());
 
         let (event_tx, _) = tokio::sync::broadcast::channel::<AgentEvent>(2048);
@@ -419,6 +573,33 @@ impl PersistentSession {
         self.router.event_tx.subscribe()
     }
 
+    /// Retained subagent and idle control requests for this process,
+    /// independent of broadcast stream lag.
+    pub fn child_control_replay(&self) -> ChildControlReplay {
+        self.router.child_approvals.replay("claude")
+    }
+
+    /// The user was asked about this child agent's control request, so its run
+    /// needs approval until the request is answered.
+    pub fn child_request_put_to_user(&self, request_id: &str) {
+        self.router
+            .child_approvals
+            .put_to_user(request_id, "claude", &self.router.event_tx);
+    }
+
+    /// Mark an external-turn monitor (Claude Remote Control) active for the
+    /// lifetime of the returned guard so `Phase::External` main-session
+    /// control requests stay with that monitor rather than falling back to
+    /// [`Self::child_control_replay`].
+    pub fn attach_external_turn_monitor(&self) -> ExternalTurnMonitorGuard {
+        self.router
+            .external_turn_monitors
+            .fetch_add(1, Ordering::AcqRel);
+        ExternalTurnMonitorGuard {
+            counter: Arc::clone(&self.router.external_turn_monitors),
+        }
+    }
+
     /// Take the receiver for turns the CLI starts on its own (see
     /// [`super::detached_turn`]). Only the first call gets it: a process has
     /// one consumer, which persists and emits those turns.
@@ -439,10 +620,46 @@ impl PersistentSession {
     /// How many turns this process has started on its own so far.
     pub fn detached_turns_started(&self) -> u64 {
         self.router
-            .ownership
+            .state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .ownership
             .detached_turns_started()
+    }
+
+    /// Build an in-memory `PersistentSession` for integration tests in sibling
+    /// crates (`claudette-tauri`, `claudette-server`). Events sent on the
+    /// returned sender flow through the real [`EventRouter`], and every line
+    /// written to the session's stdin (`control_response`, user messages) can
+    /// be read from the returned duplex stream.
+    #[doc(hidden)]
+    pub fn new_in_memory_for_test(
+        pid: u32,
+    ) -> (
+        Self,
+        tokio::io::DuplexStream,
+        mpsc::UnboundedSender<AgentEvent>,
+    ) {
+        let (stdin_writer, stdin_reader) = tokio::io::duplex(64 * 1024);
+        let stdin: PersistentStdin = Arc::new(tokio::sync::Mutex::new(Box::new(stdin_writer)));
+        let (event_tx, _) = tokio::sync::broadcast::channel::<AgentEvent>(2048);
+        let router = Arc::new(EventRouter::new(event_tx));
+        let (in_tx, mut in_rx) = mpsc::unbounded_channel::<AgentEvent>();
+        let router_task = Arc::clone(&router);
+        let keep_alive_task = tokio::spawn(async move {
+            while let Some(event) = in_rx.recv().await {
+                router_task.route(event);
+            }
+        });
+        let session = Self {
+            pid,
+            stdin,
+            router,
+            invocation_line: String::new(),
+            invocation_emitted: AtomicBool::new(true),
+            keep_alive_task,
+        };
+        (session, stdin_reader, in_tx)
     }
 
     /// Write a `control_response` line to the CLI's stdin, answering a
@@ -478,6 +695,10 @@ impl PersistentSession {
             .flush()
             .await
             .map_err(|e| format!("Failed to flush control_response: {e}"))?;
+        drop(stdin);
+        self.router
+            .child_approvals
+            .answered(request_id, "claude", &self.router.event_tx);
         Ok(())
     }
 
@@ -1463,5 +1684,335 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["type"], "keep_alive");
         assert_eq!(parsed.as_object().unwrap().len(), 1);
+    }
+
+    fn bash_control_req(req_id: &str, tool_use_id: &str, agent_id: Option<&str>) -> AgentEvent {
+        let mut req = serde_json::json!({
+            "subtype": "can_use_tool",
+            "tool_name": "Bash",
+            "tool_use_id": tool_use_id,
+            "input": {"command": "echo hi"},
+        });
+        if let Some(id) = agent_id {
+            req["agent_id"] = serde_json::Value::String(id.to_string());
+        }
+        AgentEvent::Stream(
+            parse_stream_line(
+                &serde_json::json!({
+                    "type": "control_request",
+                    "request_id": req_id,
+                    "request": req,
+                })
+                .to_string(),
+            )
+            .expect("valid control_request"),
+        )
+    }
+
+    fn ask_control_req(req_id: &str, tool_use_id: &str, agent_id: Option<&str>) -> AgentEvent {
+        let mut req = serde_json::json!({
+            "subtype": "can_use_tool",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": tool_use_id,
+            "input": {
+                "questions": [{"question": "Continue?", "options": [{"label": "Yes"}]}]
+            },
+        });
+        if let Some(id) = agent_id {
+            req["agent_id"] = serde_json::Value::String(id.to_string());
+        }
+        AgentEvent::Stream(
+            parse_stream_line(
+                &serde_json::json!({
+                    "type": "control_request",
+                    "request_id": req_id,
+                    "request": req,
+                })
+                .to_string(),
+            )
+            .expect("valid control_request"),
+        )
+    }
+
+    fn drain_broadcast(rx: &mut tokio::sync::broadcast::Receiver<AgentEvent>) -> Vec<AgentEvent> {
+        let mut out = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            out.push(ev);
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn idle_control_requests_route_to_child_replay_without_raw_broadcast() {
+        let (event_tx, _) = tokio::sync::broadcast::channel::<AgentEvent>(64);
+        let router = EventRouter::new(event_tx);
+        let mut rx = router.event_tx.subscribe();
+        let mut replay = router.child_approvals.replay("claude");
+
+        // 1. Idle Bash with `agent_id`: queued in ChildApprovals, no `needs_approval` flash.
+        router.route(bash_control_req("req-bash", "toolu_b1", Some("sub-1")));
+        let broadcast = drain_broadcast(&mut rx);
+        assert!(
+            !broadcast
+                .iter()
+                .any(|e| matches!(e, AgentEvent::Stream(StreamEvent::ControlRequest { .. }))),
+            "raw ControlRequest must not leak to turn/remote subscribers: {broadcast:?}"
+        );
+        assert!(
+            !broadcast
+                .iter()
+                .any(|e| matches!(e, AgentEvent::SubagentRun(_))),
+            "auto-answered Bash must not churn subagent_runs status: {broadcast:?}"
+        );
+        let replayed = replay.reconcile(false);
+        assert_eq!(replayed.len(), 1);
+        assert!(matches!(
+            &replayed[0],
+            AgentEvent::SubagentControl(StreamEvent::ControlRequest {
+                request_id,
+                request: ControlRequestInner::CanUseTool { tool_name, input, .. }
+            }) if request_id == "req-bash" && tool_name == "Bash" && input["subagent_run_id"] == "sub-1"
+        ));
+
+        // Answering retires the control.
+        router
+            .child_approvals
+            .answered("req-bash", "claude", &router.event_tx);
+        let resolved = replay.reconcile(false);
+        assert!(matches!(
+            &resolved[..],
+            [AgentEvent::SubagentControlResolved { .. }]
+        ));
+
+        // 2. Idle AskUserQuestion with `agent_id`: emits `needs_approval` + SubagentControl,
+        //    and answering transitions back to `running`.
+        let _ = drain_broadcast(&mut rx);
+        router.route(ask_control_req("req-ask", "toolu_a1", Some("sub-2")));
+        let broadcast = drain_broadcast(&mut rx);
+        assert!(broadcast.iter().any(|e| matches!(
+            e,
+            AgentEvent::SubagentRun(run) if run.run_id == "sub-2" && run.status.as_deref() == Some("needs_approval")
+        )));
+        let replayed = replay.reconcile(false);
+        assert_eq!(replayed.len(), 1);
+        assert!(matches!(
+            &replayed[0],
+            AgentEvent::SubagentControl(StreamEvent::ControlRequest {
+                request_id,
+                request: ControlRequestInner::CanUseTool { tool_name, input, .. }
+            }) if request_id == "req-ask" && tool_name == "AskUserQuestion" && input["subagent_run_id"] == "sub-2"
+        ));
+        router
+            .child_approvals
+            .answered("req-ask", "claude", &router.event_tx);
+        let post_answer = drain_broadcast(&mut rx);
+        assert!(post_answer.iter().any(|e| matches!(
+            e,
+            AgentEvent::SubagentRun(run) if run.run_id == "sub-2" && run.status.as_deref() == Some("running")
+        )));
+
+        // 3. Unattributed idle Bash (no `agent_id`, no prior subagent messages): still delivered once.
+        router.route(bash_control_req("req-unattr", "toolu_u1", None));
+        let replayed = replay.reconcile(false);
+        assert!(replayed.iter().any(|e| matches!(
+            e,
+            AgentEvent::SubagentControl(StreamEvent::ControlRequest {
+                request_id,
+                request: ControlRequestInner::CanUseTool { input, .. }
+            }) if request_id == "req-unattr" && input.get("subagent_run_id").is_none()
+        )));
+    }
+
+    #[tokio::test]
+    async fn hosted_and_detached_turns_deliver_each_request_to_exactly_one_owner() {
+        let (event_tx, _) = tokio::sync::broadcast::channel::<AgentEvent>(64);
+        let router = EventRouter::new(event_tx);
+        let mut replay = router.child_approvals.replay("claude");
+        let (detached_tx, mut detached_rx) = mpsc::unbounded_channel();
+        *router.detached_tx.lock().unwrap() = Some(detached_tx);
+
+        // Start a hosted turn and launch a subagent.
+        let mut hosted_rx = router.reserve("u1");
+        router.route(stream(r#"{"type":"system","subtype":"init"}"#));
+        router.route(stream(
+            r#"{"type":"user","message":{"role":"user","content":"go"},"uuid":"u1"}"#,
+        ));
+        router.route(stream(
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_agent","name":"Agent"}]}}"#,
+        ));
+        router.route(stream(
+            r#"{"type":"system","subtype":"task_started","task_id":"worker-1","tool_use_id":"toolu_agent","description":"Audit"}"#,
+        ));
+        router.route(stream(
+            r#"{"type":"assistant","parent_tool_use_id":"toolu_agent","message":{"content":[{"type":"tool_use","id":"toolu_child_bash","name":"Bash"}]}}"#,
+        ));
+
+        // Main-session request during hosted turn -> ONLY hosted_rx.
+        router.route(bash_control_req("req-main-hosted", "toolu_main_1", None));
+        // Subagent request during hosted turn (correlated via parent_tool_use_id) -> ONLY ChildApprovals.
+        router.route(bash_control_req("req-sub-hosted", "toolu_child_bash", None));
+        router.route(stream(r#"{"type":"result","subtype":"success"}"#));
+
+        let mut hosted_controls = Vec::new();
+        while let Ok(ev) = hosted_rx.try_recv() {
+            if let AgentEvent::Stream(StreamEvent::ControlRequest { request_id, .. }) = ev {
+                hosted_controls.push(request_id);
+            }
+        }
+        assert_eq!(hosted_controls, vec!["req-main-hosted"]);
+
+        let child_controls: Vec<String> = replay
+            .reconcile(false)
+            .into_iter()
+            .filter_map(|e| match e {
+                AgentEvent::SubagentControl(StreamEvent::ControlRequest { request_id, .. }) => {
+                    Some(request_id)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(child_controls, vec!["req-sub-hosted"]);
+        router
+            .child_approvals
+            .answered("req-sub-hosted", "claude", &router.event_tx);
+        let _ = replay.reconcile(false);
+
+        // Request right after hosted turn ended (now Idle) -> ONLY ChildApprovals.
+        router.route(bash_control_req("req-after-end", "toolu_after", None));
+        let after_end: Vec<String> = replay
+            .reconcile(false)
+            .into_iter()
+            .filter_map(|e| match e {
+                AgentEvent::SubagentControl(StreamEvent::ControlRequest { request_id, .. }) => {
+                    Some(request_id)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(after_end, vec!["req-after-end"]);
+        router
+            .child_approvals
+            .answered("req-after-end", "claude", &router.event_tx);
+        let _ = replay.reconcile(false);
+
+        // Detached turn: main-session request -> ONLY detached_rx; subagent -> ONLY ChildApprovals.
+        router.route(stream(r#"{"type":"system","subtype":"init"}"#));
+        // Request arriving right as detached turn starts (`Phase::Pending`) -> ONLY ChildApprovals.
+        router.route(bash_control_req("req-on-start", "toolu_on_start", None));
+        router.route(stream(
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"detached"}]}}"#,
+        ));
+        router.route(bash_control_req("req-main-detached", "toolu_main_2", None));
+        router.route(ask_control_req(
+            "req-sub-detached",
+            "toolu_sub_ask",
+            Some("worker-1"),
+        ));
+        router.route(stream(r#"{"type":"result","subtype":"success"}"#));
+
+        let mut detached_controls = Vec::new();
+        while let Ok(sig) = detached_rx.try_recv() {
+            if let DetachedTurnSignal::Event(AgentEvent::Stream(StreamEvent::ControlRequest {
+                request_id,
+                ..
+            })) = sig
+            {
+                detached_controls.push(request_id);
+            }
+        }
+        assert_eq!(detached_controls, vec!["req-main-detached"]);
+
+        let mut child_controls: Vec<String> = replay
+            .reconcile(false)
+            .into_iter()
+            .filter_map(|e| match e {
+                AgentEvent::SubagentControl(StreamEvent::ControlRequest { request_id, .. }) => {
+                    Some(request_id)
+                }
+                _ => None,
+            })
+            .collect();
+        child_controls.sort();
+        assert_eq!(child_controls, vec!["req-on-start", "req-sub-detached"]);
+    }
+
+    #[tokio::test]
+    async fn external_turn_respects_monitor_attachment_and_detached_without_consumer_falls_back() {
+        let (event_tx, _) = tokio::sync::broadcast::channel::<AgentEvent>(64);
+        let router = EventRouter::new(event_tx);
+        let mut rx = router.event_tx.subscribe();
+        let mut replay = router.child_approvals.replay("claude");
+
+        // External turn WITH monitor attached: main request stays raw for monitor;
+        // subagent request goes ONLY to ChildApprovals.
+        let guard = ExternalTurnMonitorGuard {
+            counter: Arc::clone(&router.external_turn_monitors),
+        };
+        router.external_turn_monitors.fetch_add(1, Ordering::AcqRel);
+        router.route(stream(r#"{"type":"system","subtype":"init"}"#));
+        router.route(stream(
+            r#"{"type":"user","message":{"role":"user","content":"remote"},"uuid":"rc-1"}"#,
+        ));
+        let _ = drain_broadcast(&mut rx);
+
+        router.route(bash_control_req("req-rc-main", "toolu_rc1", None));
+        router.route(bash_control_req("req-rc-sub", "toolu_rc2", Some("sub-rc")));
+        let broadcast = drain_broadcast(&mut rx);
+        let raw_ids: Vec<String> = broadcast
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Stream(StreamEvent::ControlRequest { request_id, .. }) => {
+                    Some(request_id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(raw_ids, vec!["req-rc-main"]);
+        let child_ids: Vec<String> = replay
+            .reconcile(false)
+            .into_iter()
+            .filter_map(|e| match e {
+                AgentEvent::SubagentControl(StreamEvent::ControlRequest { request_id, .. }) => {
+                    Some(request_id)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(child_ids, vec!["req-rc-sub"]);
+        drop(guard);
+        router.route(stream(r#"{"type":"result","subtype":"success"}"#));
+
+        // External turn WITHOUT monitor attached: falls back to ChildApprovals instead of dropping.
+        router.route(stream(r#"{"type":"system","subtype":"init"}"#));
+        router.route(stream(
+            r#"{"type":"user","message":{"role":"user","content":"remote2"},"uuid":"rc-2"}"#,
+        ));
+        router.route(bash_control_req("req-rc-unmonitored", "toolu_rc3", None));
+        router.route(stream(r#"{"type":"result","subtype":"success"}"#));
+
+        // Detached turn WITHOUT a detached consumer (e.g. standalone WSS server):
+        // falls back to ChildApprovals instead of dropping.
+        router.route(stream(r#"{"type":"system","subtype":"init"}"#));
+        router.route(stream(
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"auto"}]}}"#,
+        ));
+        router.route(bash_control_req("req-detached-no-rx", "toolu_d1", None));
+        router.route(stream(r#"{"type":"result","subtype":"success"}"#));
+
+        let mut fallback_ids: Vec<String> = replay
+            .reconcile(false)
+            .into_iter()
+            .filter_map(|e| match e {
+                AgentEvent::SubagentControl(StreamEvent::ControlRequest { request_id, .. }) => {
+                    Some(request_id)
+                }
+                _ => None,
+            })
+            .collect();
+        fallback_ids.sort();
+        assert_eq!(
+            fallback_ids,
+            vec!["req-detached-no-rx", "req-rc-unmonitored"]
+        );
     }
 }

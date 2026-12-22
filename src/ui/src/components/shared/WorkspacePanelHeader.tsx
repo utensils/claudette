@@ -6,7 +6,10 @@ import {
   formatWorkspaceTotals,
   useWorkspaceUsageTotals,
 } from "../chat/workspaceUsageTotals";
-import { RightSidebarToggle } from "./PanelToggles";
+import {
+  RightSidebarToggle,
+  useOuterOwnsRightSidebarToggle,
+} from "./PanelToggles";
 import { PanelHeader } from "./PanelHeader";
 import { isScmLinkShown } from "../project/workspaceScmLink";
 import styles from "./WorkspacePanelHeader.module.css";
@@ -44,6 +47,7 @@ export function WorkspacePanelHeader() {
   );
   const totals = useWorkspaceUsageTotals(ws?.id ?? null);
   const totalsLine = formatWorkspaceTotals(totals, tChat);
+  const outerOwnsRightSidebarToggle = useOuterOwnsRightSidebarToggle();
 
   // "What is this workspace for" — the issue/PR it was spun up against.
   // Clicking opens the source in the browser.
@@ -107,7 +111,7 @@ export function WorkspacePanelHeader() {
             </span>
           )}
           <WorkspaceActions worktreePath={ws?.worktree_path ?? null} />
-          <RightSidebarToggle />
+          {!outerOwnsRightSidebarToggle && <RightSidebarToggle />}
         </>
       }
     />

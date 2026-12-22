@@ -54,8 +54,9 @@ impl From<std::io::Error> for SnapshotError {
 /// Enumerate all files in a worktree that git tracks or would track
 /// (respects .gitignore). Returns NUL-separated paths.
 async fn list_worktree_files(worktree_path: &str) -> Result<Vec<String>, SnapshotError> {
-    let output = crate::process::command(crate::git::resolve_git_path_blocking())
-        .args(["-C", worktree_path])
+    let output = crate::code_trust::git_guard::command_in(worktree_path)
+        .await
+        .map_err(|e| SnapshotError::Git(e.to_string()))?
         .args([
             "ls-files",
             "-z",

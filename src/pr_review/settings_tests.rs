@@ -226,9 +226,14 @@ fn a_per_click_choice_beats_the_settings() {
     let (db, _dir) = setup(Some(FILE));
     let s = get(&db);
     let own = |v: &str| Some(v.to_string());
-    assert_eq!(s.template(Some("Once {title}\r\n")), "Once {title}\n");
-    assert_eq!(s.template(Some(" \n")), "File {number}");
-    assert_eq!(s.template(None), "File {number}");
+    let once = s.template(Some("Once {title}\r\n"));
+    assert_eq!(once.text, "Once {title}\n");
+    assert_eq!(once.source, ReviewSettingSource::Request);
+    assert_eq!(serde_json::to_value(once.source).unwrap(), "request");
+    for unset in [Some(" \n"), None] {
+        assert_eq!(s.template(unset), s.prompt);
+        assert_eq!(s.template(unset).text, "File {number}");
+    }
 
     assert_eq!(s.agent(None, None), (own("codex"), own("gpt-x")));
     assert_eq!(s.agent(Some(""), Some(" ")), (own("codex"), own("gpt-x")));

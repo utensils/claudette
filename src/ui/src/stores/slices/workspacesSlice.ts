@@ -3,6 +3,7 @@ import { notifyWorkspaceSelected, wakeWorkspace } from "../../services/tauri";
 import type { Workspace } from "../../types";
 import { prewarmWorkspaceFiles } from "../../utils/workspaceFileCache";
 import type { AppState } from "../useAppStore";
+import { isOnGlobalDashboard } from "../navigation";
 
 // Fire-and-forget wrapper around the typed service call. Errors are
 // swallowed because selection is a pure UI action — a failed notification
@@ -761,15 +762,7 @@ export const createWorkspacesSlice: StateCreator<
     }),
   goToDashboard: () =>
     set((s) => {
-      if (
-        s.selectedWorkspaceId === null &&
-        s.selectedRepositoryId === null &&
-        !s.schedulerOpen &&
-        !s.documentsOpen &&
-        !s.factoryPortfolioRepoId
-      ) {
-        return s;
-      }
+      if (isOnGlobalDashboard(s)) return s;
       if (s.selectedWorkspaceId) notifyBackendSelection(null);
       return {
         selectedWorkspaceId: null,

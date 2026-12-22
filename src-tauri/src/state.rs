@@ -14,6 +14,7 @@ use claudette::env_provider::{EnvCache, EnvWatcher};
 use claudette::file_watcher::FileWatcher;
 use claudette::plugin_runtime::PluginRegistry;
 use claudette::scm::auto_archive::ObservedPr;
+use claudette::scm::repo_list::RepoScmListsCache;
 use claudette::scm::types::{CiCheck, CiOverallStatus, PullRequest};
 use serde::{Deserialize, Serialize};
 
@@ -341,6 +342,7 @@ impl AgentSessionState {
 /// The inner fields are `Send` but not `Sync`, so we wrap them in `Mutex`
 /// to satisfy Tauri's `State<AppState>: Send + Sync` requirement.
 pub struct PtyHandle {
+    pub workspace_id: String,
     /// Writer for sending input to the PTY.
     pub writer: Mutex<Box<dyn std::io::Write + Send>>,
     /// Master side — kept alive for resize operations.
@@ -415,47 +417,6 @@ pub struct ScmCache {
 }
 
 impl ScmCache {
-    pub fn new() -> Self {
-        Self {
-            entries: RwLock::new(HashMap::new()),
-        }
-    }
-}
-
-/// One cached repo-wide SCM list: open issues or open PRs (per scope).
-///
-/// Separate from [`ScmCacheEntry`] because the data shape is fundamentally
-/// different (a list of items vs. a single PR + its checks) and the key
-/// space is `(repo_id, list_kind)` rather than `(repo_id, branch_name)`.
-/// Co-locating both in `ScmCache` would force an enum payload and conflate
-/// two independent TTL / invalidation cycles.
-pub struct RepoListEntry {
-    /// Plugin operation result, deserialized as a JSON array of items.
-    /// The Tauri command extracts `Vec<Issue>` or `Vec<PullRequest>` from
-    /// this on read. Stored as `Value` so we don't need a typed enum in
-    /// state and so the eventual SQLite persist is a single JSON string.
-    pub payload: serde_json::Value,
-    pub last_fetched: Instant,
-    pub error: Option<String>,
-    /// `true` when the resolved plugin's manifest does not declare the
-    /// operation (e.g. a user-authored SCM plugin without `list_issues`).
-    /// Distinct from `error` so the UI can render a muted "not supported"
-    /// hint instead of treating it as a transient failure.
-    pub unsupported: bool,
-    pub provider: Option<String>,
-    /// The provider returned as many rows as were requested, so `payload`
-    /// may be only part of the list.
-    pub hit_limit: bool,
-}
-
-/// In-memory cache for repo-wide SCM lists (open issues, open PRs by scope).
-/// Persisted to `repo_scm_lists_cache` so the project view has data on
-/// boot without waiting for the first poll.
-pub struct RepoScmListsCache {
-    pub entries: RwLock<HashMap<(String, String), RepoListEntry>>,
-}
-
-impl RepoScmListsCache {
     pub fn new() -> Self {
         Self {
             entries: RwLock::new(HashMap::new()),

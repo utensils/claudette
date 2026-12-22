@@ -12,6 +12,8 @@ use claudette::db::Database;
 use claudette::model::{AgentStatus, Workspace, WorkspaceStatus};
 use claudette::slash_commands::SlashCommand;
 
+use crate::commands::workspace::OnRowCreated;
+
 use super::{
     BackendCheck, CreatedWorkspace, FactoryHost, FactoryRuntime, Host, RestoreError,
     RestoredWorkspace, SendSpec, SessionLiveness,
@@ -88,6 +90,8 @@ pub(crate) struct FakeHost {
     /// to widen the windows between the orchestrator's steps.
     pub db_open_delay: Mutex<Duration>,
     pub on_create_workspace: Mutex<Option<Hook>>,
+    /// Runs once the workspace row exists, while its setup would run.
+    pub on_workspace_setup: Mutex<Option<Hook>>,
     /// Runs at the start of every send, before the session goes live.
     pub on_send: Mutex<Option<Hook>>,
     /// Runs when the orchestrator stops an agent, after the call is logged:
@@ -111,6 +115,8 @@ pub(crate) struct FakeHost {
     pub no_slash_commands: Mutex<HashSet<String>>,
     /// Command files: name to text.
     pub command_files: Mutex<HashMap<String, String>>,
+    /// The head commit of every worktree; `None` asks real git.
+    pub head: Mutex<Option<String>>,
     /// Pending interactive prompts per chat session, for testing `run_pending_requests` / `run_respond`.
     pub pending_prompts:
         Mutex<HashMap<String, Vec<super::super::subagent_prompts::SessionPendingPrompt>>>,
@@ -144,6 +150,7 @@ impl FakeHost {
             send_delay: Mutex::new(Duration::ZERO),
             db_open_delay: Mutex::new(Duration::ZERO),
             on_create_workspace: Mutex::default(),
+            on_workspace_setup: Mutex::default(),
             on_send: Mutex::default(),
             on_stop: Mutex::default(),
             on_live_sessions: Mutex::default(),
@@ -155,6 +162,7 @@ impl FakeHost {
             no_slash_commands: Mutex::default(),
             command_files: Mutex::default(),
             fail_session_named: Mutex::default(),
+            head: Mutex::default(),
             pending_prompts: Mutex::default(),
         });
         let _ = host.me.set(Arc::downgrade(&host));
@@ -240,6 +248,7 @@ impl FactoryHost for FakeHost {
         repo_id: &str,
         name: &str,
         base_branch_override: Option<&str>,
+        on_row_created: &OnRowCreated<'_>,
     ) -> Result<CreatedWorkspace, String> {
         self.calls.lock().unwrap().push(Call::CreateWorkspace {
             repo_id: repo_id.into(),
@@ -288,18 +297,39 @@ impl FactoryHost for FakeHost {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         };
         db.insert_workspace(&ws).map_err(|e| e.to_string())?;
         let session = db
             .default_session_id_for_workspace(&id)
             .map_err(|e| e.to_string())?
             .ok_or("no default session")?;
+        drop(db);
+        on_row_created(&id);
+        let hook = self.on_workspace_setup.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(self.me()).await;
+        }
         Ok(CreatedWorkspace {
             workspace_id: id,
             default_session_id: session,
             worktree_path: ws.worktree_path.unwrap(),
             branch_name: ws.branch_name,
         })
+    }
+
+    async fn branch_shas(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+    ) -> (Option<String>, Option<String>) {
+        let head = self.head.lock().unwrap().clone();
+        match head {
+            Some(head) => (Some(head), None),
+            None => {
+                claudette::factory::review_rounds::resolve::branch_shas(worktree, base_branch).await
+            }
+        }
     }
 
     async fn restore_workspace(

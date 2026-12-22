@@ -1144,5 +1144,6 @@
   "repo_claude_accounts_system_login": "System login",
   "repo_claude_accounts_save_failed": "Couldn't save this repository's Claude accounts.",
   "claude_accounts_create_failed": "Couldn't add the account.",
-  "claude_accounts_remove_failed": "Couldn't remove the account."
+  "claude_accounts_remove_failed": "Couldn't remove the account.",
+  "env_panel_state_code_blocked": "off: fork code"
 }

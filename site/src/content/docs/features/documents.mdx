@@ -9,7 +9,7 @@ A document is one self-contained HTML page that an agent saves in Claudette. It 
 
 - **macOS**: available.
 - **Linux**: available. The protections that keep a document away from the app and the network are written from reading the platform's webview source and have not yet been verified on a Linux build.
-- **Windows**: not available in this release. The Settings toggle is disabled with a one-line reason, and the Documents button does not appear in the sidebar.
+- **Windows**: not available in this release. The Settings toggle is disabled with a one-line reason, and the **Documents** row does not appear in the sidebar.
 
 If Claudette cannot apply its webview protections when it starts, documents are unavailable for that run and **Settings → Agents → Documents** says so.
 
@@ -147,7 +147,7 @@ To refer to a whole document, type `@` and part of its title in the composer. Fi
 
 ## The library
 
-The **Documents** button in the sidebar header (a document icon with a count badge, shown as 99+ above 99) opens the library in place of the chat. Click it again to go back.
+**Documents** at the top of the sidebar opens the library in place of the chat, always on the library rather than the last document you had open. The row shows how many documents there are (99+ above 99, nothing when there are none) and stays highlighted while the library is open. Click it again to go back.
 
 - **Search** covers title, description, tags and the document's visible text, and highlights matches. Results are ordered by best match while you search, otherwise by most recently updated.
 - **Filters**: **Repository**, **Workspace**, **Made by** (the agent, including **CLI**), **Tag**, **Status** (**Any status**, **Draft**, **In review**, **Accepted**, **Superseded**), **Updated** (**Any time**, **Past 24 hours**, **Past 7 days**, **Past 30 days**), **Pinned** and **Archived**. The Repository, Workspace, Made by and Tag choices list only values that documents actually have; Status always offers all four. **Clear filters** resets them.

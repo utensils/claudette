@@ -1,0 +1,113 @@
+/* A labelled page row at the top of the sidebar. Selection matches a
+   workspace row: the selected-bg wash alone.
+   The row wraps and clips to one 32px line, so a status that doesn't fit
+   beside the whole label drops to the hidden second line instead of being
+   cut to a misleading fragment ("99+" read as "9"). */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  column-gap: 10px;
+  row-gap: 0;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 var(--space-3) 0 10px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background var(--transition-fast);
+}
+
+.row:hover {
+  background: var(--hover-bg);
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.current,
+.current:hover {
+  background: var(--selected-bg);
+}
+
+.icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.row:hover .icon,
+.current .icon {
+  color: var(--text-primary);
+}
+
+/* The label never shrinks for the status. It ellipsizes only when it
+   alone is wider than the row (the icon and its gap are 24px). */
+.label {
+  flex: 0 0 auto;
+  max-width: calc(100% - 24px);
+  line-height: 32px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The status gives way first: whole, or not at all. */
+.status {
+  flex: 0 0 auto;
+  margin-left: auto;
+  white-space: nowrap;
+  font-weight: var(--type-body-weight);
+}
+
+/* A count, so neutral: dim mono, never coral. */
+.count {
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  font-variant-numeric: tabular-nums;
+}
+
+.needsYou {
+  color: var(--badge-ask);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+/* Coral text is allowed here: a scheduled agent is running. */
+.running {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-text);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+/* Near the minimum sidebar width, give the label the padding so longer
+   translations ("Tableau de bord") still fit whole. */
+@container (max-width: 160px) {
+  .row {
+    padding: 0 4px 0 6px;
+    column-gap: 8px;
+  }
+
+  .label {
+    max-width: calc(100% - 22px);
+  }
+}

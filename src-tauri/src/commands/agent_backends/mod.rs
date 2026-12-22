@@ -43,6 +43,7 @@ mod review_check;
 mod runtime_dispatch;
 
 pub use gateway::BackendGateway;
+pub use harness::agent_harness;
 pub(crate) use harness::{agent_identity, lacks_slash_commands};
 pub use review_check::review_model_issue;
 pub use runtime_dispatch::{
@@ -598,6 +599,7 @@ async fn resolve_codex_login_workspace_env(
             .ok_or("Repository not found")?;
         let repo_id = workspace.repository_id.clone();
         let disabled = crate::commands::env::load_disabled_providers(&db, &repo_id);
+        let code_trust = claudette::code_trust::for_workspace(&db, &workspace.id);
         let ws_info = WorkspaceInfo {
             id: workspace.id,
             name: workspace.name,
@@ -605,6 +607,7 @@ async fn resolve_codex_login_workspace_env(
             worktree_path: worktree.to_string_lossy().into_owned(),
             repo_path: repo.path,
             repo_id: Some(repo_id.clone()),
+            code_trust: Some(code_trust),
         };
         (worktree, ws_info, disabled)
     };
@@ -795,6 +798,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         };
 
         assert_eq!(codex_login_worktree_path(&workspace), None);

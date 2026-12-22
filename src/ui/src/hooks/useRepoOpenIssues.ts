@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listRepoOpenIssues, refreshRepoScmLists } from "../services/tauri";
 import { useAppStore } from "../stores/useAppStore";
+import { startRequest } from "./latestResponse";
 import type { IssueScope, RepoIssuesPayload } from "../types/plugin";
 
 /// Polling cadence for the repo-wide lists. Deliberately slower than the
@@ -66,11 +67,13 @@ export function useRepoOpenIssues(
   const fetchOnce = useCallback(async () => {
     if (!enabled || !repoId) return;
     setLoading(true);
+    const isLatest = startRequest(`issues:${repoId}:${scope}`);
     try {
       const next = await listRepoOpenIssues(repoId, scope);
       if (
         activeRepoRef.current === repoId &&
-        activeScopeRef.current === scope
+        activeScopeRef.current === scope &&
+        isLatest()
       ) {
         setRepoIssues(repoId, scope, next);
       }

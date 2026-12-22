@@ -1144,5 +1144,6 @@
   "repo_claude_accounts_system_login": "Connexion système",
   "repo_claude_accounts_save_failed": "Impossible d'enregistrer les comptes Claude de ce dépôt.",
   "claude_accounts_create_failed": "Impossible d'ajouter le compte.",
-  "claude_accounts_remove_failed": "Impossible de retirer le compte."
+  "claude_accounts_remove_failed": "Impossible de retirer le compte.",
+  "env_panel_state_code_blocked": "désactivé : code issu d'un fork"
 }

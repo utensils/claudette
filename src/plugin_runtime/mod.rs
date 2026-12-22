@@ -167,6 +167,8 @@ pub enum PluginError {
     OperationNotSupported(String),
     PluginNotFound(String),
     PluginDisabled(String),
+    /// The workspace holds untrusted code the user has not allowed.
+    CodeUntrusted(String),
     /// The plugin's live manifest declares CLI capabilities that the
     /// user-approved `granted_capabilities` does not cover. Fail
     /// closed: the runtime must NOT load the script or invoke
@@ -195,6 +197,10 @@ impl fmt::Display for PluginError {
             Self::OperationNotSupported(op) => write!(f, "Operation '{op}' is not supported"),
             Self::PluginNotFound(name) => write!(f, "Plugin '{name}' not found"),
             Self::PluginDisabled(name) => write!(f, "Plugin '{name}' is disabled"),
+            Self::CodeUntrusted(name) => write!(
+                f,
+                "Plugin '{name}' did not run: this workspace's code comes from a fork and has not been allowed"
+            ),
             Self::NeedsReconsent { plugin, missing } => write!(
                 f,
                 "Plugin '{plugin}' needs re-consent: new capabilities {missing:?}. \
@@ -700,6 +706,15 @@ impl PluginRegistry {
             return Err(PluginError::PluginDisabled(plugin_name.to_string()));
         }
 
+        // An env provider evaluates files from the worktree. The dispatcher
+        // skips it for untrusted code; this holds for every other caller
+        // (`claudette plugin invoke`).
+        if plugin.manifest.kind == PluginKind::EnvProvider
+            && workspace_info.effective_code_trust().is_untrusted()
+        {
+            return Err(PluginError::CodeUntrusted(plugin_name.to_string()));
+        }
+
         // Capability gate (#580): for community-installed plugins,
         // the live manifest's required_clis must be a subset of the
         // user's approved grants. A plugin update that grew its
@@ -1200,6 +1215,36 @@ mod tests {
             repo_path: tmp,
             ..Default::default()
         }
+    }
+
+    /// `claudette plugin invoke env-…` reaches the registry without the
+    /// dispatcher.
+    #[tokio::test]
+    async fn env_provider_ops_are_refused_for_untrusted_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let lua = "local M = {}\nfunction M.detect() return true end\nreturn M";
+        write_plugin(dir.path(), "env-x", lua, &["detect"]);
+        let manifest = dir.path().join("env-x/plugin.json");
+        let mut json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+        json["kind"] = "env-provider".into();
+        std::fs::write(&manifest, json.to_string()).unwrap();
+        let registry = PluginRegistry::discover(dir.path());
+        let detect = async |trust| {
+            let mut ws = test_workspace();
+            ws.code_trust = Some(trust);
+            registry
+                .call_operation("env-x", "detect", serde_json::json!({}), ws)
+                .await
+        };
+        assert_eq!(
+            detect(crate::model::CodeTrust::Trusted).await.unwrap(),
+            true
+        );
+        assert!(matches!(
+            detect(crate::model::CodeTrust::Untrusted).await,
+            Err(PluginError::CodeUntrusted(_))
+        ));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

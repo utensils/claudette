@@ -870,5 +870,6 @@
   "repo_claude_accounts_system_login": "System-Anmeldung",
   "repo_claude_accounts_save_failed": "Die Claude-Konten dieses Repositorys konnten nicht gespeichert werden.",
   "claude_accounts_create_failed": "Das Konto konnte nicht hinzugefügt werden.",
-  "claude_accounts_remove_failed": "Das Konto konnte nicht entfernt werden."
+  "claude_accounts_remove_failed": "Das Konto konnte nicht entfernt werden.",
+  "env_panel_state_code_blocked": "aus: Code aus einem Fork"
 }

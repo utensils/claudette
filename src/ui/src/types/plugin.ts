@@ -33,7 +33,8 @@ export interface PullRequest {
   assignees?: string[];
   requested_reviewers?: RequestedReviewer[];
   /** One per person: their latest approval, change request or dismissal, or
-   *  their latest comment if they gave no verdict. Excludes the PR's author. */
+   *  their latest comment if they gave no verdict. Excludes the PR's author.
+   *  Absent when the provider doesn't report reviews, which is not `[]`. */
   latest_reviews?: PullRequestReview[];
   review_decision?: ReviewDecision | null;
   additions?: number | null;
@@ -154,6 +155,13 @@ export interface ReviewWorkspaceResult {
    *  workspace: it isn't set to run automatically, or `skipSetup` was given.
    *  `runWorkspaceSetup` runs it. */
   setup_skipped: boolean;
+  /** Where the prompt of the review just started came from: the user's
+   *  setting, `.claudette.json`, the built-in prompt, or this one click.
+   *  This and the two below are `null` when a review was already running. */
+  prompt_source: "settings" | "repo" | "default" | "request" | null;
+  /** The model it runs on; `null` for the app's or the backend's default. */
+  model: string | null;
+  backend_id: string | null;
 }
 
 export interface IssueLabel {

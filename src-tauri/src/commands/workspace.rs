@@ -105,11 +105,17 @@ pub async fn create_workspace(
         None,
         None,
         false,
+        None,
         &app,
         &state,
     )
     .await
 }
+
+/// Told a new workspace's id once its row exists, before the UI hears of it
+/// and before setup runs. (An alias because `async_trait` would otherwise
+/// name the `&str`'s lifetime.)
+pub(crate) type OnRowCreated<'a> = dyn Fn(&str) + Send + Sync + 'a;
 
 /// Shared implementation of the GUI's `create_workspace` command.
 ///
@@ -129,6 +135,7 @@ pub(crate) async fn create_workspace_inner(
     base_branch_override: Option<&str>,
     branch_name_override: Option<&str>,
     suppress_session_start_sound: bool,
+    on_row_created: Option<&OnRowCreated<'_>>,
     app: &AppHandle,
     state: &AppState,
 ) -> Result<CreateWorkspaceResult, String> {
@@ -151,6 +158,8 @@ pub(crate) async fn create_workspace_inner(
         input_values: input_values.as_ref(),
         base_branch_override,
         branch_name_override,
+        // Fork PRs come in through the review op, which passes `Untrusted`.
+        code_trust: claudette::model::CodeTrust::Trusted,
     };
     let out = if preserve_supplied_name {
         ops_workspace::create_preserving_supplied_name(
@@ -169,6 +178,12 @@ pub(crate) async fn create_workspace_inner(
         .get_repository(repo_id)
         .map_err(|e| e.to_string())?
         .ok_or("Repository not found")?;
+    // The caller links the row to whatever owns it (a factory task) before
+    // provisioning first shows it.
+    if let Some(on_row_created) = on_row_created {
+        on_row_created(&out.workspace.id);
+    }
+
     let setup_result = provision_created_workspace(
         &repo,
         &out.workspace,
@@ -658,6 +673,10 @@ async fn resolve_env_for_workspace(
         worktree_path: worktree.to_string(),
         repo_path: repo_path.to_string(),
         repo_id: Some(ws.repository_id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            &state.db_path,
+            &ws.id,
+        )),
     };
     let disabled = Database::open(&state.db_path)
         .map(|db| crate::commands::env::load_disabled_providers(&db, &ws.repository_id))
@@ -978,6 +997,7 @@ pub async fn restore_workspace(
     let branch_name = ws.branch_name.clone();
     let workspace_name = ws.name.clone();
     let repository_id = ws.repository_id.clone();
+    let code_trust = ws.code_trust;
 
     let repos = db.list_repositories().map_err(|e| e.to_string())?;
     let repo = repos
@@ -1023,7 +1043,8 @@ pub async fn restore_workspace(
     // and the failure path matches the pre-fix behavior the user
     // expects.
     let actual_path =
-        match git::restore_worktree(&repo_path, &branch_name, &worktree_path_str).await {
+        match git::restore_worktree(&repo_path, &branch_name, &worktree_path_str, code_trust).await
+        {
             Ok(p) => p,
             Err(e) => {
                 // Roll the status back so a partial restore doesn't
@@ -1964,6 +1985,9 @@ pub async fn import_worktrees(
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            // A review worktree whose workspace row was removed stays
+            // untrusted when it is imported again.
+            code_trust: claudette::code_trust::trust_at(&canon),
         };
 
         created.push(ws);

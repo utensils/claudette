@@ -742,5 +742,6 @@
   "repo_claude_accounts_system_login": "Login do sistema",
   "repo_claude_accounts_save_failed": "Não foi possível salvar as contas Claude deste repositório.",
   "claude_accounts_create_failed": "Não foi possível adicionar a conta.",
-  "claude_accounts_remove_failed": "Não foi possível remover a conta."
+  "claude_accounts_remove_failed": "Não foi possível remover a conta.",
+  "env_panel_state_code_blocked": "desativado: código de um fork"
 }

@@ -189,6 +189,9 @@ async fn submit_agent_answer_core(
     if !updated_input.is_object() {
         updated_input = serde_json::Value::Object(serde_json::Map::new());
     }
+    if pending.child_owned {
+        claudette::agent::strip_subagent_run_id_in_place(&mut updated_input);
+    }
     if let Some(obj) = updated_input.as_object_mut() {
         let answers_value =
             serde_json::to_value(&answers).map_err(|e| format!("Failed to encode answers: {e}"))?;
@@ -326,9 +329,14 @@ fn build_attention_response(
     }
 
     if approved {
+        let updated_input = if pending.child_owned {
+            claudette::agent::strip_subagent_run_id(&pending.original_input)
+        } else {
+            pending.original_input.clone()
+        };
         Ok(serde_json::json!({
             "behavior": "allow",
-            "updatedInput": pending.original_input,
+            "updatedInput": updated_input,
         }))
     } else if pending.tool_name == "Bash" {
         Ok(super::review_posts::denied_response(reason))
@@ -803,6 +811,7 @@ mod tests {
                 sort_order: 0,
                 input_values: None,
                 sleeping: false,
+                code_trust: claudette::model::CodeTrust::Trusted,
             })
             .unwrap();
         }
@@ -1064,13 +1073,10 @@ mod tests {
         }
     }
 
-    /// In a project-page review only a post on the reviewed pull request can be
-    /// approved, judged again when it is approved. Denying always works. No
-    /// session has a live agent, so an answer past every check stops at "Agent
-    /// session is not active".
-    #[tokio::test]
-    async fn submit_approval_response_allows_only_the_own_post_in_a_project_review() {
-        let (_dir, state) = review_session_state();
+    /// An app state with a workspace made to review pull request 7, and that
+    /// workspace's chat session.
+    fn project_review_state() -> (tempfile::TempDir, AppState, String) {
+        let (dir, state) = review_session_state();
         let session_id = {
             let db = claudette::db::Database::open(&state.db_path).unwrap();
             let mut ws = db.list_workspaces().unwrap().remove(0);
@@ -1088,6 +1094,16 @@ mod tests {
                 .unwrap()
                 .unwrap()
         };
+        (dir, state, session_id)
+    }
+
+    /// In a project-page review only a post on the reviewed pull request can be
+    /// approved, judged again when it is approved. Denying always works. No
+    /// session has a live agent, so an answer past every check stops at "Agent
+    /// session is not active".
+    #[tokio::test]
+    async fn submit_approval_response_allows_only_the_own_post_in_a_project_review() {
+        let (_dir, state, session_id) = project_review_state();
         let refused = "review_permission_ceiling";
         let not_active = "Agent session is not active";
         let cases = [
@@ -1158,6 +1174,66 @@ mod tests {
         }
         let agents = state.agents.read().await;
         assert_eq!(agents[&session_id].pending_permissions.len(), cases.len());
+    }
+
+    /// A post asked for by a child agent, or while no turn runs, is judged
+    /// again when it is approved, and only the exact post reaches the agent.
+    #[tokio::test]
+    async fn approving_a_child_owned_post_goes_through_the_same_check() {
+        use tokio::io::AsyncBufReadExt;
+
+        const URL: &str = "https://github.com/o/r/pull/7";
+        let (_dir, state, session_id) = project_review_state();
+        assert_eq!(
+            super::super::review_posts::post_url(&state.db_path, &session_id, "Bash").as_deref(),
+            Some(URL)
+        );
+        let (ps, stdin, _events) = claudette::agent::PersistentSession::new_in_memory_for_test(1);
+        let mut session = test_session(&session_id);
+        session.persistent_session = Some(Arc::new(AgentSession::from_claude_code(ps)));
+        let post = format!("gh pr comment {URL} --body 'ok'");
+        for (id, command) in [("push", "git push"), ("post", post.as_str())] {
+            session.pending_permissions.insert(
+                id.to_string(),
+                PendingPermission {
+                    child_owned: true,
+                    request_id: format!("req-{id}"),
+                    tool_name: "Bash".to_string(),
+                    original_input: serde_json::json!({
+                        "command": command,
+                        "subagent_run_id": "worker-1",
+                    }),
+                },
+            );
+        }
+        state
+            .agents
+            .write()
+            .await
+            .insert(session_id.clone(), session);
+
+        let approve = |id: &'static str| {
+            submit_approval_response_core(None, &state, &session_id, id, true, None, None, true)
+        };
+        let err = approve("push").await.unwrap_err();
+        assert!(err.contains("review_permission_ceiling"), "{err}");
+        approve("post").await.unwrap();
+
+        // The refused approval wrote nothing: the first line answers the post.
+        let mut line = String::new();
+        tokio::io::BufReader::new(stdin)
+            .read_line(&mut line)
+            .await
+            .unwrap();
+        let sent: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(sent["response"]["request_id"], "req-post");
+        assert_eq!(
+            sent["response"]["response"],
+            serde_json::json!({ "behavior": "allow", "updatedInput": { "command": post } })
+        );
+        let agents = state.agents.read().await;
+        let pending = &agents[&session_id].pending_permissions;
+        assert_eq!(pending.keys().collect::<Vec<_>>(), ["push"]);
     }
 
     /// Declining a post answers the tool call as a declined post, not as a plan
@@ -1250,5 +1326,74 @@ mod tests {
         for sid in [rev_session, plain_session] {
             assert_eq!(agents[sid].pending_permissions.len(), 2, "{sid}");
         }
+    }
+
+    #[tokio::test]
+    async fn submit_agent_answer_strips_subagent_run_id_from_claude_updated_input() {
+        use tokio::io::AsyncBufReadExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let registry = claudette::plugin_runtime::PluginRegistry::discover(dir.path());
+        let state = AppState::new(
+            dir.path().join("test.db"),
+            dir.path().join("worktrees"),
+            registry,
+        );
+        let (ps, stdin_reader, _in_tx) =
+            claudette::agent::PersistentSession::new_in_memory_for_test(9001);
+        let ps = Arc::new(AgentSession::from_claude_code(ps));
+
+        let mut session = test_session("sess-child");
+        session.persistent_session = Some(ps);
+        session.needs_attention = true;
+        session.attention_kind = Some(AttentionKind::Ask);
+        session.pending_permissions.insert(
+            "subagent-approval-1-req-9".to_string(),
+            PendingPermission {
+                child_owned: true,
+                request_id: "req-9".to_string(),
+                tool_name: "AskUserQuestion".to_string(),
+                original_input: serde_json::json!({
+                    "subagent_run_id": "worker-9",
+                    "questions": [{ "question": "Proceed?", "options": [{ "label": "Yes" }] }]
+                }),
+            },
+        );
+        state
+            .agents
+            .write()
+            .await
+            .insert("sess-child".to_string(), session);
+
+        let answers =
+            std::collections::HashMap::from([("Proceed?".to_string(), "Yes".to_string())]);
+        submit_agent_answer_core(
+            None,
+            &state,
+            "sess-child",
+            "subagent-approval-1-req-9",
+            answers,
+            None,
+            true,
+        )
+        .await
+        .expect("submit child answer");
+
+        let mut reader = tokio::io::BufReader::new(stdin_reader);
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(parsed["type"], "control_response");
+        assert_eq!(parsed["response"]["request_id"], "req-9");
+        assert_eq!(parsed["response"]["response"]["behavior"], "allow");
+        assert_eq!(
+            parsed["response"]["response"]["updatedInput"]["answers"]["Proceed?"],
+            "Yes"
+        );
+        assert!(
+            parsed["response"]["response"]["updatedInput"]
+                .get("subagent_run_id")
+                .is_none()
+        );
     }
 }

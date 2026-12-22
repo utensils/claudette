@@ -27,6 +27,8 @@ pub enum ReviewSettingSource {
     Repo,
     /// The built-in prompt, or the app's default model.
     Default,
+    /// Given for one review only; never a setting's own source.
+    Request,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -68,8 +70,14 @@ pub struct ReviewFallback {
 impl ReviewSettings {
     /// The template of one review: the caller's own for this one, else the
     /// setting. Both may use variables.
-    pub fn template(&self, this_time: Option<&str>) -> String {
-        set_text(this_time).unwrap_or_else(|| self.prompt.text.clone())
+    pub fn template(&self, this_time: Option<&str>) -> ReviewPromptSetting {
+        match set_text(this_time) {
+            Some(text) => ReviewPromptSetting {
+                text,
+                source: ReviewSettingSource::Request,
+            },
+            None => self.prompt.clone(),
+        }
     }
 
     /// The backend and model of one review. A caller that names either has

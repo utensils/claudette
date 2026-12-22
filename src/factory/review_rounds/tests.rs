@@ -914,6 +914,7 @@ async fn the_sweep_measures_growth_and_a_preexisting_p0_asks_the_owner() {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: crate::model::CodeTrust::Trusted,
         })
         .unwrap();
         let t = add_task(&db, &f, "t");
@@ -1500,6 +1501,7 @@ fn repo_task(db: &Database, f: &Factory, repo: &Path) -> FactoryTask {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: crate::model::CodeTrust::Trusted,
     })
     .unwrap();
     let t = add_task(db, f, "t");
@@ -2350,7 +2352,7 @@ fn the_lead_cannot_leave_review_while_the_loop_waits() {
     let factory = db.get_factory(&f.id).unwrap().unwrap();
     let err = ensure_no_owner_wait(&db, &factory.recipe, &t).unwrap_err();
     assert_eq!(err.code(), "review_round_cap", "{err}");
-    let err = move_task_for_agent(&db, &t.id, TaskStage::InFlight, None).unwrap_err();
+    let err = move_task_for_agent(&db, &t.id, TaskStage::InFlight, None, None).unwrap_err();
     assert_eq!(err.code(), "review_round_cap", "{err}");
     assert_eq!(
         db.get_factory_task(&t.id).unwrap().unwrap().stage,
