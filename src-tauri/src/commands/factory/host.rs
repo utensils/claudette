@@ -20,6 +20,7 @@ use claudette::db::Database;
 use claudette::slash_commands::SlashCommand;
 
 use crate::commands::scheduling::DispatchOptions;
+use crate::commands::workspace::OnRowCreated;
 use crate::state::AppState;
 
 /// A worker workspace the host created.
@@ -141,11 +142,14 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
     /// Create a workspace with a preserved name and run the repository's
     /// setup script, returning once it is ready. When `base_branch_override`
     /// is `Some`, cuts the branch from that ref (e.g. a factory's integration branch).
+    /// `on_row_created` gets the workspace id once its row exists, before
+    /// the UI hears of it and before setup runs.
     async fn create_workspace(
         &self,
         repo_id: &str,
         name: &str,
         base_branch_override: Option<&str>,
+        on_row_created: &OnRowCreated<'_>,
     ) -> Result<CreatedWorkspace, String>;
     /// Restore an archived workspace (`worker_restore::restore_archived`):
     /// the same row, a worktree on its own branch. The setup script is not
@@ -426,6 +430,7 @@ impl FactoryHost for TauriHost {
         repo_id: &str,
         name: &str,
         base_branch_override: Option<&str>,
+        on_row_created: &OnRowCreated<'_>,
     ) -> Result<CreatedWorkspace, String> {
         let state = self.app.state::<AppState>();
         let flags = WORKER_WORKSPACE;
@@ -438,6 +443,7 @@ impl FactoryHost for TauriHost {
             base_branch_override,
             None,
             super::notifications::should_suppress_worker_workspace_sound(&self.db_path),
+            Some(on_row_created),
             &self.app,
             &state,
         )

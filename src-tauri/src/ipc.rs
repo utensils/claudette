@@ -696,6 +696,7 @@ async fn handle_create_workspace(
         None,
         None,
         false,
+        None,
         app,
         &state,
     )

@@ -1041,6 +1041,41 @@ impl Database {
         })
     }
 
+    /// Link the workspace being set up for a `queued` run to the run and
+    /// its task, checked as attaching is, in one transaction. Returns
+    /// `NotFound`, writing nothing, when the run is not `queued` or has no
+    /// task. Settling the run before it starts undoes the link
+    /// ([`Database::settle_factory_run`]).
+    pub(crate) fn attach_provisioning_workspace(
+        &self,
+        run_id: &str,
+        workspace_id: &str,
+    ) -> rusqlite::Result<AttachOutcome> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            let Some(run) = get_run_in(&tx, run_id)?.filter(|r| r.status == RunStatus::Queued)
+            else {
+                return Ok(AttachOutcome::NotFound);
+            };
+            let Some(task) = (match &run.task_id {
+                Some(id) => get_task_in(&tx, id)?,
+                None => None,
+            }) else {
+                return Ok(AttachOutcome::NotFound);
+            };
+            if let Some(problem) = attach_problem(&tx, &task, workspace_id)? {
+                return Ok(AttachOutcome::Refused(problem));
+            }
+            let stored = set_task_workspace_in(&tx, &task.id, workspace_id)?;
+            tx.execute(
+                "UPDATE factory_runs SET workspace_id = ?2 WHERE id = ?1",
+                params![run_id, workspace_id],
+            )?;
+            tx.commit()?;
+            Ok(AttachOutcome::Attached(Box::new(stored)))
+        })
+    }
+
     /// Give `ordered` tasks `sort_order` 0, 1, 2, ... in one transaction.
     /// Returns `false`, writing nothing, if any id is not a `backlog` task
     /// of `factory_id`.
@@ -1309,6 +1344,20 @@ impl Database {
     ) -> rusqlite::Result<RunTransitionOutcome> {
         retry_on_busy(|| {
             let tx = self.conn.unchecked_transaction()?;
+            // A queued run has a workspace only while that workspace is
+            // being set up for it. It never started, so the task must not
+            // keep it: a retry would reuse a worktree whose setup may not
+            // have finished. Rolled back below if nothing settles.
+            tx.execute(
+                "UPDATE factory_tasks SET workspace_id = NULL, updated_at = ?2
+                 WHERE (id, workspace_id) IN (SELECT task_id, workspace_id FROM factory_runs
+                                              WHERE id = ?1 AND status = 'queued')",
+                params![run_id, now()],
+            )?;
+            tx.execute(
+                "UPDATE factory_runs SET workspace_id = NULL WHERE id = ?1 AND status = 'queued'",
+                [run_id],
+            )?;
             let settled = tx
                 .query_row(
                     &format!(
