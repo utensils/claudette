@@ -318,7 +318,7 @@ fn steps_with_no_end(def: &Definition) -> Vec<DefinitionError> {
                 .on()
                 .values()
                 .map(String::as_str)
-                .chain(step.limit().map(|(_, exhausted)| exhausted));
+                .chain(reachable_exhausted(def, name, step));
             if targets.any(|t| ends.contains(t)) {
                 ends.insert(name);
             }
@@ -332,6 +332,28 @@ fn steps_with_no_end(def: &Definition) -> Vec<DefinitionError> {
         .filter(|name| !ends.contains(name.as_str()))
         .map(|name| DefinitionError::NoWayToEnd { step: name.clone() })
         .collect()
+}
+
+/// `step`'s `exhausted`, if results alone can bring the run there: the step is
+/// on a loop, and the loop enters it from something other than a gate. A gate
+/// that leads straight to the step raises its limit instead of reaching it.
+fn reachable_exhausted<'a>(def: &'a Definition, name: &str, step: &'a Step) -> Option<&'a str> {
+    let (_, exhausted) = step.limit()?;
+    let mut seen = BTreeSet::from([name]);
+    let mut next = vec![name];
+    while let Some(from) = next.pop() {
+        let from = def.steps.get(from)?;
+        for target in from.on().values() {
+            if target == name && !matches!(from, Step::Gate(_)) {
+                return Some(exhausted);
+            }
+            // `ask_owner` is no step, and its retry is a person's choice too.
+            if def.steps.contains_key(target) && seen.insert(target) {
+                next.push(target);
+            }
+        }
+    }
+    None
 }
 
 /// A run that never stops must, after a while, pass only through steps whose

@@ -115,9 +115,8 @@ impl<'a> Run<'a> {
     fn enter(&mut self, target: &str, by: By) -> Handled {
         let mut target = target;
         while let Some((max, exhausted)) = self.step(target)?.limit() {
-            let used = self.state.rounds.get(target).copied().unwrap_or(0);
-            let extra = self.state.extra_rounds.get(target).copied().unwrap_or(0);
-            if used >= max.saturating_add(extra) {
+            let used = self.rounds(target);
+            if used >= self.allowed(target, max) {
                 if by == By::Engine {
                     let why = Why::RoundsExhausted { rounds: used };
                     self.set_problem(target, why);
@@ -128,7 +127,7 @@ impl<'a> Run<'a> {
                     target = exhausted;
                     continue;
                 }
-                self.state.extra_rounds.insert(target.into(), extra + 1);
+                *self.state.extra_rounds.entry(target.into()).or_default() += 1;
             }
             self.state.rounds.insert(target.into(), used + 1);
             break;
@@ -136,8 +135,8 @@ impl<'a> Run<'a> {
         self.begin(target)
     }
 
-    /// Begin `name` without spending a round: a new step, or the same one
-    /// again.
+    /// Begin `name` without spending a round: [`Self::enter`] did, or the same
+    /// round starts over.
     fn begin(&mut self, name: &str) -> Handled {
         let step = self.step(name)?;
         self.state.visit += 1;
@@ -211,14 +210,15 @@ impl<'a> Run<'a> {
     }
 
     /// Ask at a gate. If it approves a commit and lacks a result about the
-    /// current one, get that result first.
+    /// current one, get that result first. That spends a round like any other
+    /// way into the step, so a step past its limit is left missing instead.
     fn open_gate(&mut self, name: &str) -> Handled {
         let gate = self.gate(name)?;
         let missing = self.missing(gate);
-        if let Some(first) = missing.first()
+        if let Some(next) = missing.iter().find(|step| !self.used_up(step))
             && self.recheck_allowed()
         {
-            return self.begin(first);
+            return self.enter(next, By::Engine);
         }
         self.state.visit += 1;
         let kind = ActionKind::AskOwner {
@@ -494,9 +494,17 @@ impl<'a> Run<'a> {
                     self.state.approval = None;
                 }
                 if approves_commit && answer == APPROVE {
-                    if self.state.commit.is_none() || !self.missing(gate).is_empty() {
+                    let missing = self.missing(gate);
+                    if self.state.commit.is_none() || !missing.is_empty() {
                         // Does not count. Get what is missing, then ask again.
-                        return self.open_gate(&step);
+                        return match missing.first() {
+                            // Nothing left to run without a person's say,
+                            // and this is it: one round, for one step.
+                            Some(first) if missing.iter().all(|s| self.used_up(s)) => {
+                                self.enter(first, By::Person)
+                            }
+                            _ => self.open_gate(&step),
+                        };
                     }
                     self.state.approval = Some(Approval {
                         gate: step.clone(),
@@ -552,6 +560,22 @@ impl<'a> Run<'a> {
         let mut needs = self.def.approval_needs(gate).unwrap_or_default();
         needs.retain(|step| self.state.current_evidence(step).is_none());
         needs
+    }
+
+    /// Whether only a person can send the run to `step` again.
+    fn used_up(&self, step: &str) -> bool {
+        let limit = self.def.steps.get(step).and_then(Step::limit);
+        limit.is_some_and(|(max, _)| self.rounds(step) >= self.allowed(step, max))
+    }
+
+    fn rounds(&self, step: &str) -> u32 {
+        self.state.rounds.get(step).copied().unwrap_or(0)
+    }
+
+    /// `max_rounds` and what people granted beyond it.
+    fn allowed(&self, step: &str, max: u32) -> u32 {
+        let extra = self.state.extra_rounds.get(step).copied().unwrap_or(0);
+        max.saturating_add(extra)
     }
 
     /// Take one of the repeats allowed before a person answers.

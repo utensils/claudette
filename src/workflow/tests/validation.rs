@@ -164,6 +164,47 @@ fn every_step_must_reach_an_end() {
 }
 
 #[test]
+fn a_limit_is_a_way_to_end_only_when_the_run_can_reach_it() {
+    let stuck = |steps: &[&str]| -> Vec<E> {
+        let stuck = |step: &&str| E::NoWayToEnd {
+            step: step.to_string(),
+        };
+        steps.iter().map(stuck).collect()
+    };
+    let limited = |on: Value| {
+        one_step(json!({
+            "use": ["a"], "max_rounds": 1, "exhausted": "done", "on": on
+        }))
+    };
+    let gate = |to: &str| json!({ "type": "gate", "stage": "in_flight", "on": { "go": to } });
+
+    // Entered once.
+    assert_eq!(errors(limited(json!({}))), stuck(&["work"]));
+
+    // Entered again only by a person, who raises the limit each time.
+    let mut def = limited(json!({ "answered": "again" }));
+    def["steps"]["again"] = gate("work");
+    assert_eq!(errors(def.clone()), stuck(&["again", "work"]));
+
+    // The person's choice leads to a step that enters it: the limit holds.
+    def["steps"]["again"] = gate("before");
+    def["steps"]["before"] = json!({
+        "type": "agents", "use": ["b"], "stage": "in_flight", "on": { "answered": "work" }
+    });
+    assert_eq!(errors(def.clone()), []);
+    let mut sim = Sim::new(def);
+    sim.finish("answered", "c0");
+    sim.answer("go");
+    sim.finish("answered", "c0");
+    sim.expect("done");
+
+    // Entered again with nobody asked.
+    let mut sim = Sim::new(limited(json!({ "answered": "work" })));
+    sim.finish("answered", "c0");
+    sim.expect("done");
+}
+
+#[test]
 fn a_step_that_writes_has_one_agent() {
     let agents = vec!["one".to_string(), "two".to_string()];
     let step = "implement".into();
