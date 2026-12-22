@@ -39,10 +39,12 @@ mod endpoint_label;
 mod gateway;
 mod gateway_translate;
 mod harness;
+mod review_check;
 mod runtime_dispatch;
 
 pub use gateway::BackendGateway;
 pub(crate) use harness::{agent_identity, lacks_slash_commands};
+pub use review_check::review_model_issue;
 pub use runtime_dispatch::{
     backend_kind_for_id, resolve_backend_request_defaults, resolve_backend_runtime,
     resolve_naming_target,

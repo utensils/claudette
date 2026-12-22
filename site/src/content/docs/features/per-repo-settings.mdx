@@ -136,6 +136,25 @@ Each repository can inherit, enable, or disable the global **Auto-fix CI failure
 
 Leave the repo prompt override empty to use the global template. The same variables are available as in the global setting: `{{failed_checks}}`, `{{failure_logs}}`, `{{branch}}`, `{{pr_title}}`, `{{pr_url}}`, `{{pr_number}}`, and `{{all_checks}}`.
 
+## Pull Request Reviews
+
+Each repository has a review prompt and a review model, used when you start a [pull request](/claudette/features/project-view-issues-prs/) review from the project page. Your own setting wins, then the `review` block of `.claudette.json`, then the built-in prompt and the app's default model. A blank value counts as not set. Reviews always run at the **Review** permission level, which can't edit files; there is no setting for it.
+
+A review prompt can use these variables:
+
+| Variable | Value |
+|----------|-------|
+| `{number}` | The pull request's number |
+| `{title}` | Its title |
+| `{url}` | Its web address |
+| `{author}` | Its author's login |
+| `{branch}` | The branch it comes from |
+| `{base}` | The branch it merges into |
+
+Any other `{name}` stays as you typed it. The values are written by whoever opened the pull request, so Claudette puts each one in as plain text on a single line: variables inside a value are not replaced, hidden characters are removed, and a value can't start a slash command or attach a file with `@` (such an `@` becomes the look-alike `＠`).
+
+The review model can't be an ACP agent, such as Antigravity or a custom ACP backend, because it can't be held to read-only.
+
 ## `.claudette.json`
 
 You can also configure these settings via a `.claudette.json` file in your repository root. This is useful for sharing settings with your team via version control.
@@ -146,7 +165,11 @@ You can also configure these settings via a `.claudette.json` file in your repos
     "setup": "bun install",
     "archive": "git push --all && git push --tags"
   },
-  "instructions": "This is a Next.js 15 app using the App Router. Use TypeScript strict mode."
+  "instructions": "This is a Next.js 15 app using the App Router. Use TypeScript strict mode.",
+  "review": {
+    "prompt": "Review pull request {number}: {title}\n{url}\n\nCheck the database queries first.",
+    "model": "opus"
+  }
 }
 ```
 
@@ -157,6 +180,9 @@ You can also configure these settings via a `.claudette.json` file in your repos
 | `scripts.setup` | string | Shell command to run on workspace creation |
 | `scripts.archive` | string | Shell command to run before a workspace is archived |
 | `instructions` | string | Custom instructions for the agent |
+| `review.prompt` | string | [Pull request review](#pull-request-reviews) prompt |
+| `review.model` | string | Model for pull request reviews |
+| `review.backend_id` | string | Backend `review.model` runs on, such as `anthropic` or `codex`. Leave it out to let Claudette pick the backend that has the model |
 | `factory.recipe` | object | Default recipe for new [factories](/claudette/features/factories/) in this repository |
 | `factory.review` | object | Reviewers, merge step and [review loop](/claudette/features/factory-review-loops/) for the review role of new factories in this repository |
 | `factory.max_workers` | integer | Default worker limit for new factories (at least 1) |
@@ -256,8 +282,10 @@ Only the keys you write change anything. With no `factory.recipe` in the file, t
 A mistake in the section ignores the whole `review` key and writes a warning to the Claudette log, as a sentence rather than a code: an unknown loop value, `auto_rounds` out of range, an empty `blocking` list, an unknown built-in brief. Three conditions only warn, and the section still applies. Their names are issue codes, which the recipe editor and setup sheet show and the log words as prose: `unknown_key` (a key this version does not know, which was ignored), `review_overrides_recipe` (the file sets a review role in `factory.recipe` as well, and `review` replaced its `reviewers`, `merge` or `loop`) and `fix_without_loop` (`fix` without a `loop`). The recipe editor's **Copy as .claudette.json** in the review loop section writes this block.
 
 :::note
-`.claudette.json` settings take precedence over settings configured in the UI. If both are present, the file wins.
+`.claudette.json` settings take precedence over settings configured in the UI. If both are present, the file wins. `review` is the exception: it is a shared starting point, and your own review prompt or model overrides it.
 :::
+
+`review` is read only from the repository's main checkout, never from a worktree, so a pull request can't change how it is reviewed. A value of the wrong type in it is ignored without affecting the rest of the file.
 
 Unknown keys in `.claudette.json` are silently ignored, so the file is forward-compatible with future settings.
 
