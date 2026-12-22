@@ -47,6 +47,9 @@ pub struct TeamsFake {
     pub tamper_redeem: Option<Tamper>,
     /// Apply `team_invite_redeem` but never answer it (a dropped reply).
     pub drop_redeem_reply: bool,
+    /// Tell a member who leaves nothing: no `team_member_left` push and no
+    /// `phx_close` of its team topic (a relay that only answers).
+    pub silent_leave: bool,
 }
 
 fn frame(topic: &str, event: &str, payload: Value) -> Message {
@@ -188,7 +191,10 @@ fn drop_member(st: &mut FakeState, team: Uuid, account: Uuid, reason: &str) {
             .joined
             .get_mut(&team)
             .is_some_and(|j| j.remove(d));
-        if was_joined && let Some(tx) = st.sockets.get(d) {
+        if was_joined
+            && !st.teams_fake.silent_leave
+            && let Some(tx) = st.sockets.get(d)
+        {
             let _ = tx.send(frame(&topic, "phx_close", json!({})));
         }
     }
@@ -198,7 +204,9 @@ fn drop_member(st: &mut FakeState, team: Uuid, account: Uuid, reason: &str) {
     let payload = json!({"team_id": team.to_string(), "account_id": account.to_string(),
                          "reason": reason, "owner_account_id": owner.map(|o| o.to_string())});
     let mut to = remaining;
-    to.push(account);
+    if !st.teams_fake.silent_leave {
+        to.push(account);
+    }
     notify_accounts(st, &to, "team_member_left", &payload);
 }
 

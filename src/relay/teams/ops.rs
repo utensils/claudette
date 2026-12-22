@@ -103,8 +103,11 @@ impl RelayClient {
         self.teams_account().await?;
         self.team_push("team_leave", json!({"team_id": team_id.to_string()}))
             .await?;
-        // The user left: it is no longer one of this account's teams.
-        self.inner.pins.forget_known_team(team_id)
+        // The user left: it is no longer one of this account's teams. A
+        // sync still holding a list from before the leave is made stale.
+        let forgotten = self.inner.teams.forget_left_team(&self.inner.pins, team_id);
+        self.inner.teams.request_sync();
+        forgotten
     }
 
     /// `team_remove_member` (owner only, #1166). The relay ends the
@@ -413,6 +416,7 @@ impl RelayClient {
             if let Err(e) = self.inner.pins.quarantine(*t) {
                 tracing::warn!(target: "claudette::relay", error = %e, "could not persist a quarantined team");
             }
+            self.inner.teams.quarantined(*t);
         }
         for t in quarantine {
             if let Err(e) = self
