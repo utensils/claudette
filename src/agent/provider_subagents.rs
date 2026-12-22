@@ -183,6 +183,23 @@ impl ChildApprovals {
         true
     }
 
+    /// The host put `request` to the user, which its tool name alone didn't
+    /// tell when it was forwarded: its run waits until it is answered.
+    pub(super) fn put_to_user(
+        &self,
+        request: &str,
+        harness: &str,
+        tx: &broadcast::Sender<AgentEvent>,
+    ) {
+        let mut pending = self.pending.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(request) = pending.get_mut(request)
+            && !std::mem::replace(&mut request.needs_approval_status, true)
+            && let Some(child) = request.child.as_deref()
+        {
+            Self::status(tx, harness, child, "needs_approval");
+        }
+    }
+
     pub(super) fn answered(
         &self,
         request: &str,
@@ -290,6 +307,34 @@ mod tests {
             matches!(&replay.reconcile(true)[..], [AgentEvent::SubagentControlResolved {tool_use_id}] if tool_use_id==&second_card)
         );
         assert!(replay.finish().is_empty());
+    }
+
+    #[test]
+    fn a_request_put_to_the_user_marks_its_run_until_it_is_answered() {
+        let approvals = ChildApprovals::default();
+        let (tx, mut rx) = broadcast::channel(8);
+        let request = AgentEvent::Stream(StreamEvent::ControlRequest {
+            request_id: "7".into(),
+            request: ControlRequestInner::CanUseTool {
+                tool_name: "Bash".into(),
+                tool_use_id: "t".into(),
+                input: json!({}),
+                agent_id: None,
+            },
+        });
+        approvals.forward_with_options(request, "claude", Some("w"), Some("w"), false, &tx);
+        // Twice, and once for a request that isn't there: said once.
+        for id in ["7", "7", "8"] {
+            approvals.put_to_user(id, "claude", &tx);
+        }
+        approvals.answered("7", "claude", &tx);
+        let statuses: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|event| match event {
+                AgentEvent::SubagentRun(run) => run.status,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(statuses, ["needs_approval", "running"]);
     }
 
     #[test]

@@ -36,6 +36,7 @@ pub mod plugins_runtime;
 pub mod remote;
 pub mod repo_web;
 pub mod repository;
+pub mod review_settings;
 pub mod review_state;
 pub mod review_workspace;
 pub mod scheduling;

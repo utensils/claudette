@@ -26,6 +26,7 @@ use claudette::ops::workspace::{
 use claudette::ops::{OpsHooks, WorkspaceChangeKind};
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::plugin_runtime::{PluginError, PluginRegistry};
+use claudette::pr_review::settings::{ReviewSettingSource, ReviewSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, State};
@@ -43,9 +44,14 @@ pub(super) static REVIEWS: LazyLock<ReviewCoordinator> = LazyLock::new(ReviewCoo
 pub struct ReviewRequest {
     pub repo_id: String,
     pub number: u64,
-    /// The full review prompt; a built-in one when missing or blank.
+    /// The prompt for this review only, with the same variables as the
+    /// repository's setting, which applies when this is missing or blank.
     #[serde(default)]
     pub prompt: Option<String>,
+    /// Added after the prompt for this review only, as typed.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Naming a backend or a model replaces the repository's review model.
     #[serde(default)]
     pub backend_id: Option<String>,
     #[serde(default)]
@@ -75,6 +81,12 @@ pub struct ReviewWorkspaceResult {
     /// the code comes from a fork. `run_workspace_setup` runs it, for a fork
     /// only once the user allowed its code.
     pub setup_skipped: bool,
+    /// Where the prompt of the review just started came from. This and the
+    /// two below are `None` when a review was already running.
+    pub prompt_source: Option<ReviewSettingSource>,
+    /// The model it runs on; `None` for the app's or the backend's default.
+    pub model: Option<String>,
+    pub backend_id: Option<String>,
 }
 
 /// Start a review of a pull request, in a new workspace or its existing one.
@@ -110,7 +122,8 @@ async fn create_inner(
 ) -> Result<ReviewWorkspaceResult, String> {
     let (provider, repo) = super::scm::resolve_repo_provider(state, &request.repo_id).await?;
     let provider = provider.ok_or("No SCM provider configured for this repository")?;
-    let (backend_id, model) = resolve_agent(state, &request).await?;
+    let settings = super::review_settings::load(state, repo.id.clone()).await?;
+    let (backend_id, model) = resolve_agent(state, &settings, &request).await?;
 
     // Held until the turn is launched, so a second click finds it running.
     let _lock = REVIEWS.lock(&repo.id, request.number).await;
@@ -147,6 +160,8 @@ async fn create_inner(
         .as_deref()
         .filter(|_| out.outcome != ReviewOutcome::AlreadyRunning)
         .map(|head| REVIEWS.launch(session, &out.workspace.id, head));
+    let mut prompt_source = None;
+    let mut agent = (None, None);
     let mut setup_result = None;
     let mut setup_skipped = false;
     if out.outcome == ReviewOutcome::Created {
@@ -175,17 +190,21 @@ async fn create_inner(
         out.outcome != ReviewOutcome::AlreadyRunning,
         out.head_sha.as_deref(),
     ) {
-        for (key, value) in [("model", &model), ("model_provider", &backend_id)] {
-            if let Some(value) = value {
-                db.set_app_setting(&format!("{key}:{session}"), value)
-                    .map_err(|e| e.to_string())?;
-            }
-        }
         drop(db);
-        let prompt = request
-            .prompt
-            .filter(|p| !p.trim().is_empty())
-            .unwrap_or_else(|| op::default_review_prompt(request.number, &out.link.url));
+        put_on_agent(
+            state,
+            &out.workspace.id,
+            session,
+            backend_id.as_deref(),
+            model.as_deref(),
+        )
+        .await?;
+        let template = settings.template(request.prompt.as_deref());
+        prompt_source = Some(template.source);
+        agent = (backend_id.clone(), model.clone());
+        let prompt = out
+            .prompt(&template.text, request.note.as_deref())
+            .ok_or("The pull request was not looked up")?;
         REVIEWS.begin(session, &out.workspace.id, head);
         super::scheduling::dispatch_prompt_with(
             app.clone(),
@@ -205,6 +224,7 @@ async fn create_inner(
         launch.launched();
     }
 
+    let (backend_id, model) = agent;
     Ok(ReviewWorkspaceResult {
         outcome: out.outcome,
         workspace: out.workspace,
@@ -214,7 +234,79 @@ async fn create_inner(
         link: REVIEWS.view(out.link),
         setup_result,
         setup_skipped,
+        prompt_source,
+        model,
+        backend_id,
     })
+}
+
+/// Make this the session's agent. Harnesses can't resume each other's
+/// conversations, so when the harness changes the earlier review is carried
+/// over as text, as when the model picker changes it.
+async fn put_on_agent(
+    state: &AppState,
+    workspace_id: &str,
+    session: &str,
+    backend_id: Option<&str>,
+    model: Option<&str>,
+) -> Result<(), String> {
+    let changes = {
+        let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+        harness_changes(&db, session, backend_id, model)?
+    };
+    if changes {
+        // The migration forgets an idle process without stopping it.
+        super::workspace_code_trust::WorkspaceSessions(state)
+            .stop_agents(workspace_id)
+            .await;
+        super::chat::lifecycle::migrate_session_harness(state, session).await?;
+    }
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    for (key, value) in [("model", model), ("model_provider", backend_id)] {
+        let key = format!("{key}:{session}");
+        // Left behind, an earlier choice would come back as this session's.
+        match value {
+            Some(value) => db.set_app_setting(&key, value),
+            None => db.delete_app_setting(&key),
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Whether the session has a conversation that another harness than this
+/// agent's holds, or may hold: carrying one over needlessly loses nothing,
+/// resuming a foreign one fails the review.
+fn harness_changes(
+    db: &Database,
+    session: &str,
+    backend_id: Option<&str>,
+    model: Option<&str>,
+) -> Result<bool, String> {
+    let chat = db
+        .get_chat_session(session)
+        .map_err(|e| e.to_string())?
+        .ok_or("Chat session not found")?;
+    if chat.session_id.is_none() {
+        return Ok(false);
+    }
+    let next = super::agent_backends::agent_harness(db, backend_id, model)?;
+    // What the session is set to; the picker carries it over when that changes.
+    let stored = |key: &str| {
+        db.get_app_setting(&format!("{key}:{session}"))
+            .map_err(|e| e.to_string())
+    };
+    let (backend_id, model) = (stored("model_provider")?, stored("model")?);
+    let set_to =
+        super::agent_backends::agent_harness(db, backend_id.as_deref(), model.as_deref()).ok();
+    // What its last turn ran on: a session on the app's default has nothing
+    // stored, and the default may have changed since.
+    let last_turn = db
+        .list_turn_usage_for_sessions(&[session.to_string()])
+        .map_err(|e| e.to_string())?
+        .pop()
+        .and_then(|turn| turn.harness);
+    Ok(set_to != Some(next) || last_turn.is_some_and(|last| json!(next) != json!(last)))
 }
 
 /// Whether a new review workspace runs the setup script. Nobody is asked here,
@@ -240,15 +332,12 @@ impl OpsHooks for TrustHooks {
 /// host a review, before anything is created. `None` keeps the app default.
 async fn resolve_agent(
     state: &AppState,
+    settings: &ReviewSettings,
     request: &ReviewRequest,
 ) -> Result<(Option<String>, Option<String>), String> {
     let (backend_id, model) = {
         let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-        super::agent_backends::resolve_backend_request_defaults(
-            &db,
-            request.backend_id.as_deref(),
-            request.model.as_deref(),
-        )?
+        choose_agent(&db, settings, request)?
     };
     let runtime = super::agent_backends::resolve_backend_runtime(
         state,
@@ -258,6 +347,22 @@ async fn resolve_agent(
     .await?;
     op::check_review_harness(runtime.harness).map_err(|e| e.to_string())?;
     Ok((backend_id, model))
+}
+
+/// The request's choice, else the setting, else the app's default. An unusable
+/// one is refused with its reason, never swapped for another.
+fn choose_agent(
+    db: &Database,
+    settings: &ReviewSettings,
+    request: &ReviewRequest,
+) -> Result<(Option<String>, Option<String>), String> {
+    let (backend_id, model) =
+        settings.agent(request.backend_id.as_deref(), request.model.as_deref());
+    let (backend_id, model) = (backend_id.as_deref(), model.as_deref());
+    if let Some(issue) = super::agent_backends::review_model_issue(db, backend_id, model) {
+        return Err(issue.message);
+    }
+    super::agent_backends::resolve_backend_request_defaults(db, backend_id, model)
 }
 
 struct AppReviewHost<'a> {

@@ -41,6 +41,7 @@ pub mod path;
 pub mod permissions;
 pub mod plugin;
 pub mod plugin_runtime;
+pub mod pr_review;
 pub mod process;
 pub mod process_tree;
 pub mod process_watch;
