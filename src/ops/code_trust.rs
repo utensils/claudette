@@ -23,6 +23,8 @@ fn worktree_of(db: &Database, workspace_id: &str) -> Result<Option<String>, OpsE
 static CHANGING: Mutex<()> = Mutex::const_new(());
 
 /// Stops what runs in a workspace. The caller owns the processes.
+// `async_trait` puts a bare `#[must_use]` on the generated method.
+#[allow(clippy::double_must_use)]
 #[async_trait]
 pub trait StopSessions: Send + Sync {
     /// Stop every agent and terminal of the workspace. `Err` when one may
