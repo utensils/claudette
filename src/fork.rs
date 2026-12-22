@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use crate::db::Database;
 use crate::git;
 use crate::model::{
-    AgentStatus, ChatMessage, CheckpointFile, CodeTrust, ConversationCheckpoint, TurnToolActivity,
-    Workspace, WorkspaceStatus,
+    AgentStatus, ChatMessage, CheckpointFile, ConversationCheckpoint, TurnToolActivity, Workspace,
+    WorkspaceStatus,
 };
 use crate::snapshot;
 use crate::workspace_alloc::{
@@ -134,7 +134,7 @@ pub async fn fork_workspace_at_checkpoint(
     db: &mut Database,
     inputs: ForkInputs<'_>,
 ) -> Result<ForkOutcome, ForkError> {
-    let source_ws = db
+    let mut source_ws = db
         .list_workspaces()?
         .into_iter()
         .find(|w| w.id == inputs.source_workspace_id)
@@ -193,16 +193,15 @@ pub async fn fork_workspace_at_checkpoint(
     let worktree_path_str = worktree_path.to_string_lossy().to_string();
 
     // The fork holds the same code, so it needs the same permission.
-    let code_trust = match source_ws.worktree_path.as_deref() {
-        Some(path) => crate::code_trust::effective(source_ws.code_trust, Path::new(path)),
-        None => source_ws.code_trust,
-    };
+    if let Some(path) = source_ws.worktree_path.as_deref() {
+        source_ws.code_trust = crate::code_trust::effective(source_ws.code_trust, Path::new(path));
+    }
     let actual_path = git::create_worktree_from_ref(
         &repo.path,
         &new_branch_name,
         &worktree_path_str,
         &base_ref,
-        code_trust,
+        source_ws.code_trust,
     )
     .await?;
 
@@ -216,7 +215,6 @@ pub async fn fork_workspace_at_checkpoint(
         new_name,
         new_branch_name.clone(),
         actual_path.clone(),
-        code_trust,
     )
     .await;
 
@@ -238,7 +236,6 @@ async fn fork_after_worktree(
     new_name: String,
     new_branch_name: String,
     actual_path: String,
-    code_trust: CodeTrust,
 ) -> Result<ForkOutcome, ForkError> {
     // Restore the checkpoint's file snapshot (if present) onto the new
     // worktree so its files match the selected turn, not the base commit.
@@ -264,7 +261,7 @@ async fn fork_after_worktree(
         sort_order: 0,
         input_values: source_ws.input_values.clone(),
         sleeping: false,
-        code_trust,
+        code_trust: source_ws.code_trust,
     };
     db.insert_workspace(&new_ws)?;
     if let Some(o) = db.lookup_workspace_sort_order(&new_ws.id)? {
@@ -1190,7 +1187,11 @@ mod tests {
     }
 
     /// Workspace `w-src` in the repo root itself, with checkpoint `cp1`.
-    fn db_with_checkpoint(repo_path: &str, head: &str, code_trust: CodeTrust) -> Database {
+    fn db_with_checkpoint(
+        repo_path: &str,
+        head: &str,
+        code_trust: crate::model::CodeTrust,
+    ) -> Database {
         let db = Database::open_in_memory().unwrap();
         db.insert_repository(&Repository {
             id: "r1".into(),
@@ -1271,7 +1272,7 @@ mod tests {
     async fn a_fork_of_untrusted_code_is_untrusted() {
         let (repo_dir, head) = setup_real_repo();
         let repo_path = repo_dir.path().to_string_lossy().to_string();
-        let mut db = db_with_checkpoint(&repo_path, &head, CodeTrust::Untrusted);
+        let mut db = db_with_checkpoint(&repo_path, &head, crate::model::CodeTrust::Untrusted);
         let worktree_base = tempfile::tempdir().unwrap();
         let inputs = ForkInputs {
             source_workspace_id: "w-src",
@@ -1297,7 +1298,7 @@ mod tests {
         let (repo_dir, head) = setup_real_repo();
         let repo_path = repo_dir.path().to_string_lossy().to_string();
 
-        let db = db_with_checkpoint(&repo_path, &head, CodeTrust::Trusted);
+        let db = db_with_checkpoint(&repo_path, &head, crate::model::CodeTrust::Trusted);
 
         // Set up a worktree-base + an orphan dir at the would-be `src-fork`
         // path. This is the exact precondition the user hit in the bug
