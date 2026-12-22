@@ -19,11 +19,15 @@ vi.mock("@tauri-apps/api/event", () => ({
   },
 }));
 
+const listChatSessions = vi.hoisted(() => vi.fn());
+vi.mock("../services/tauri/chatSessions", () => ({ listChatSessions }));
+
 import {
   useWorkspaceScmLinkSync,
   WORKSPACE_SCM_LINK_UPDATED_EVENT,
 } from "./useWorkspaceScmLinkSync";
 import { useAppStore } from "../stores/useAppStore";
+import type { ChatSession } from "../types";
 import type { WorkspaceScmLink } from "../types/plugin";
 
 const mountedRoots: Root[] = [];
@@ -57,9 +61,33 @@ const link: WorkspaceScmLink = {
   reviewed_at: null,
 };
 
+const session = { id: "s", workspace_id: "w", status: "Active" } as ChatSession;
+
+const running: WorkspaceScmLink = {
+  ...link,
+  review_run: {
+    chat_session_id: "s",
+    state: "running",
+    head_sha: "abc",
+    started_at: "2026-12-22T10:00:00.000Z",
+    ended_at: null,
+  },
+};
+
+async function receive(payload: WorkspaceScmLink): Promise<void> {
+  const [handler] = registeredHandlers.get(WORKSPACE_SCM_LINK_UPDATED_EVENT) ?? [];
+  await act(async () => handler({ payload }));
+}
+
 beforeEach(() => {
   registeredHandlers.clear();
-  useAppStore.setState({ workspaceScmLinks: {}, selectedWorkspaceId: "other" });
+  listChatSessions.mockReset().mockResolvedValue([session]);
+  useAppStore.setState({
+    workspaceScmLinks: {},
+    selectedWorkspaceId: "other",
+    sessionsByWorkspace: {},
+    sessionsLoadedByWorkspace: {},
+  });
 });
 
 afterEach(async () => {
@@ -85,5 +113,29 @@ describe("useWorkspaceScmLinkSync", () => {
     act(() => handler({ payload: reviewed }));
     expect(useAppStore.getState().workspaceScmLinks.w).toEqual(reviewed);
     expect(useAppStore.getState().selectedWorkspaceId).toBe("other");
+  });
+
+  // The store drops "needs you" updates for a session it doesn't have.
+  it("loads the sessions of a review nobody has opened, so its question shows", async () => {
+    await mountHook();
+    await receive(running);
+    expect(listChatSessions).toHaveBeenCalledExactlyOnceWith("w");
+    useAppStore.getState().updateChatSession("s", { needs_attention: true });
+    expect(useAppStore.getState().sessionsByWorkspace.w[0].needs_attention).toBe(true);
+  });
+
+  it("finds a running review that was there before it was mounted", async () => {
+    useAppStore.setState({ workspaceScmLinks: { w: running } });
+    await mountHook();
+    expect(listChatSessions).toHaveBeenCalledExactlyOnceWith("w");
+  });
+
+  it("loads nothing for loaded, ended or paired-machine reviews", async () => {
+    await mountHook();
+    await receive({ ...running, remote_connection_id: "c1" });
+    await receive({ ...running, review_run: { ...running.review_run!, state: "finished" } });
+    useAppStore.setState({ sessionsLoadedByWorkspace: { w: true } });
+    await receive(running);
+    expect(listChatSessions).not.toHaveBeenCalled();
   });
 });

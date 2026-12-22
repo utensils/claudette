@@ -198,7 +198,7 @@ pub fn default_review_prompt(number: u64, url: &str) -> String {
 }
 
 /// The remote ref of a pull request and the local ref it is fetched to.
-fn pull_refs(provider: &str, number: u64) -> (String, String) {
+pub(super) fn pull_refs(provider: &str, number: u64) -> (String, String) {
     if provider.contains("gitlab") {
         (
             format!("refs/merge-requests/{number}/head"),

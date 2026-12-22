@@ -16,6 +16,8 @@ use crate::agent::live_tasks::{LiveTasks, TaskState, task_change};
 use crate::agent::{AgentEvent, StreamEvent};
 use crate::db::{Database, WorkspaceScmLinkRow};
 
+use super::review_runs::{ReviewLinkView, ReviewRunState, ReviewRuns};
+
 /// How long after a child's report the CLI's own turn may take to start. It
 /// follows within moments.
 const WAKE_GRACE: Duration = Duration::from_secs(15);
@@ -27,6 +29,8 @@ struct PendingReview {
     turn: Option<u64>,
     workspace_id: String,
     head_sha: String,
+    /// Its entry in [`ReviewRuns`].
+    run: u64,
     /// Set once a turn of it ended with these child tasks still running.
     carried: Option<HashSet<String>>,
 }
@@ -84,6 +88,30 @@ type PrLocks = HashMap<(String, u64), Arc<tokio::sync::Mutex<()>>>;
 pub struct ReviewCoordinator {
     locks: Mutex<PrLocks>,
     turns: Mutex<Turns>,
+    runs: ReviewRuns,
+}
+
+/// A review being launched, already shown as running. Dropped before
+/// [`Self::launched`], the review failed.
+pub struct ReviewLaunch<'a> {
+    reviews: &'a ReviewCoordinator,
+    session_id: String,
+    launched: bool,
+}
+
+impl ReviewLaunch<'_> {
+    pub fn launched(mut self) {
+        self.launched = true;
+    }
+}
+
+impl Drop for ReviewLaunch<'_> {
+    fn drop(&mut self) {
+        if !self.launched {
+            self.reviews
+                .drop_review(&self.session_id, ReviewRunState::Failed);
+        }
+    }
 }
 
 /// Held from before the create until the review turn is launched.
@@ -108,12 +136,36 @@ impl ReviewCoordinator {
         self.turns.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Call `listener` with the workspace id whenever a review starts or ends.
+    pub fn on_change(&self, listener: impl Fn(&str) + Send + Sync + 'static) {
+        self.runs.on_change(Box::new(listener));
+    }
+
+    /// The link with what became of the workspace's last review.
+    pub fn view(&self, link: WorkspaceScmLinkRow) -> ReviewLinkView {
+        self.runs.view(link)
+    }
+
+    /// Show a review as running from here on, before the setup and launch that
+    /// lead up to its turn. One left over in the session is over.
+    pub fn launch(&self, session_id: &str, workspace_id: &str, head_sha: &str) -> ReviewLaunch<'_> {
+        self.drop_review(session_id, ReviewRunState::Failed);
+        self.runs.start(session_id, workspace_id, head_sha);
+        ReviewLaunch {
+            reviews: self,
+            session_id: session_id.to_string(),
+            launched: false,
+        }
+    }
+
     /// Note that a review of `head_sha` is about to start in this session.
     pub fn begin(&self, session_id: &str, workspace_id: &str, head_sha: &str) {
+        let run = self.runs.start(session_id, workspace_id, head_sha);
         let review = PendingReview {
             turn: None,
             workspace_id: workspace_id.to_string(),
             head_sha: head_sha.to_string(),
+            run,
             carried: None,
         };
         self.turns()
@@ -121,9 +173,42 @@ impl ReviewCoordinator {
             .insert(session_id.to_string(), review);
     }
 
-    /// The review was stopped or never started: record nothing.
+    /// The user stopped the session: record nothing.
     pub fn cancel(&self, session_id: &str) {
+        self.drop_review(session_id, ReviewRunState::Stopped);
+    }
+
+    fn drop_review(&self, session_id: &str, state: ReviewRunState) {
         self.turns().by_session.remove(session_id);
+        self.runs.end_in_session(session_id, state);
+    }
+
+    /// Give up on the reviews that wait for a child agent which went silent,
+    /// as [`Self::claim`] does when a turn starts.
+    pub fn drop_lost(&self, now: Instant) {
+        let lost: Vec<u64> = {
+            let mut turns = self.turns();
+            let sessions: Vec<String> = turns
+                .by_session
+                .iter()
+                .filter(|(session, review)| {
+                    review
+                        .carried
+                        .iter()
+                        .flatten()
+                        .any(|task| turns.child_state(session, task, now) == TaskState::Lost)
+                })
+                .map(|(session, _)| session.clone())
+                .collect();
+            sessions
+                .iter()
+                .filter_map(|session| turns.by_session.remove(session))
+                .map(|review| review.run)
+                .collect()
+        };
+        for run in lost {
+            self.runs.end(run, ReviewRunState::Failed);
+        }
     }
 
     /// A turn starts in this session. Returns the review it carries out, if
@@ -146,7 +231,10 @@ impl ReviewCoordinator {
             .iter()
             .any(|id| turns.child_state(session_id, id, now) == TaskState::Lost)
         {
+            let run = review.run;
             turns.by_session.remove(session_id);
+            drop(turns);
+            self.runs.end(run, ReviewRunState::Failed);
             return None;
         }
         inherited.retain(|id| turns.child_state(session_id, id, now) != TaskState::Ended);
@@ -223,6 +311,12 @@ impl ReviewCoordinator {
         turn: ReviewTurn,
         waits_on_user: bool,
     ) -> rusqlite::Result<Option<WorkspaceScmLinkRow>> {
+        let end = match turn.succeeded {
+            Some(false) => ReviewRunState::Failed,
+            _ if waits_on_user => ReviewRunState::Waiting,
+            Some(true) => ReviewRunState::Finished,
+            None => ReviewRunState::Failed,
+        };
         let review = {
             let mut turns = self.turns();
             let Some(review) = turns
@@ -232,18 +326,29 @@ impl ReviewCoordinator {
             else {
                 return Ok(None);
             };
-            let succeeded = turn.succeeded == Some(true) && !waits_on_user;
             let open: HashSet<String> = turn.inherited.into_iter().chain(turn.started).collect();
-            if succeeded && !open.is_empty() {
+            if end == ReviewRunState::Finished && !open.is_empty() {
                 review.carried = Some(open);
                 return Ok(None);
             }
-            turns.by_session.remove(session_id).filter(|_| succeeded)
+            turns.by_session.remove(session_id)
         };
-        match review {
-            Some(review) => db.mark_reviewed(&review.workspace_id, &review.head_sha),
-            None => Ok(None),
+        let Some(review) = review else {
+            return Ok(None);
+        };
+        if end != ReviewRunState::Finished {
+            self.runs.end(review.run, end);
+            return Ok(None);
         }
+        // Recorded first: whoever hears that the run finished reads the link.
+        let link = db.mark_reviewed(&review.workspace_id, &review.head_sha);
+        let end = if link.is_ok() {
+            end
+        } else {
+            ReviewRunState::Failed
+        };
+        self.runs.end(review.run, end);
+        link
     }
 
     /// An event of an agent process, in or between turns.
@@ -266,8 +371,10 @@ impl ReviewCoordinator {
             .by_session
             .get(session_id)
             .is_some_and(|review| review.carried.is_some())
+            && let Some(review) = turns.by_session.remove(session_id)
         {
-            turns.by_session.remove(session_id);
+            drop(turns);
+            self.runs.end(review.run, ReviewRunState::Failed);
         }
     }
 
@@ -293,3 +400,7 @@ impl ReviewCoordinator {
 #[cfg(test)]
 #[path = "review_turns_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "review_turn_runs_tests.rs"]
+mod run_tests;

@@ -673,6 +673,15 @@ pub async fn is_ancestor(
     Ok(extra.is_empty())
 }
 
+/// How many commits are reachable from `to` and not from `from`.
+pub async fn count_commits(repo_path: &str, from: &str, to: &str) -> Result<u32, GitError> {
+    let range = format!("{from}..{to}");
+    let count = run_git(repo_path, &["rev-list", "--count", &range, "--"]).await?;
+    count
+        .parse()
+        .map_err(|_| GitError::CommandFailed(format!("unexpected commit count: {count}")))
+}
+
 /// Put a worktree on `commit`: on `branch`, which is moved there, or detached
 /// without one. Not forced: git refuses when that would overwrite an
 /// uncommitted change or an untracked file, ignored ones included (by default

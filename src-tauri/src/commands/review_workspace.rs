@@ -12,9 +12,10 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use claudette::agent::AgentEvent;
-use claudette::db::{Database, WorkspaceScmLinkRow};
+use claudette::db::Database;
 use claudette::model::{CodeTrust, Repository, Workspace};
 use claudette::ops::code_trust::StopSessions;
+use claudette::ops::review_runs::ReviewLinkView;
 use claudette::ops::review_turns::{self, ReviewCoordinator};
 use claudette::ops::review_workspace::{
     self as op, ReviewHost, ReviewOutcome, ReviewWorkspaceParams,
@@ -27,16 +28,16 @@ use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::plugin_runtime::{PluginError, PluginRegistry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::ops_hooks::TauriHooks;
 use crate::state::{AgentSessionState, AppState};
 
-/// Emitted with the [`WorkspaceScmLinkRow`] of a review workspace when it is
-/// created, moved to a new head, or its review finishes.
+/// Emitted with the [`ReviewLinkView`] of a review workspace when a review
+/// starts or ends in it, however it ends (`super::review_state`).
 pub(crate) const LINK_UPDATED_EVENT: &str = "workspace-scm-link-updated";
 
-static REVIEWS: LazyLock<ReviewCoordinator> = LazyLock::new(ReviewCoordinator::default);
+pub(super) static REVIEWS: LazyLock<ReviewCoordinator> = LazyLock::new(ReviewCoordinator::default);
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ReviewRequest {
@@ -67,7 +68,7 @@ pub struct ReviewWorkspaceResult {
     /// See `ops::review_workspace::ReviewWorkspaceOutput::is_fork`.
     pub is_fork: Option<bool>,
     pub head_sha: Option<String>,
-    pub link: WorkspaceScmLinkRow,
+    pub link: ReviewLinkView,
     pub setup_result: Option<SetupResult>,
     /// The repository has a setup script and it was not run in this new
     /// workspace: it isn't set to run automatically, `skip_setup` was given, or
@@ -140,13 +141,18 @@ async fn create_inner(
     .map_err(|e| e.to_string())?;
 
     let session = out.default_session_id.as_str();
+    super::review_state::watch(app);
+    let launch = out
+        .head_sha
+        .as_deref()
+        .filter(|_| out.outcome != ReviewOutcome::AlreadyRunning)
+        .map(|head| REVIEWS.launch(session, &out.workspace.id, head));
     let mut setup_result = None;
     let mut setup_skipped = false;
     if out.outcome == ReviewOutcome::Created {
         // The level is pinned by the link; this is what the picker shows.
         db.set_app_setting(&format!("permission_level:{session}"), "review")
             .map_err(|e| e.to_string())?;
-        let _ = app.emit(LINK_UPDATED_EVENT, &out.link);
         let run_setup = runs_setup(&repo, out.workspace.code_trust, &request);
         setup_skipped = !run_setup
             && has_setup_script(
@@ -176,13 +182,12 @@ async fn create_inner(
             }
         }
         drop(db);
-        let _ = app.emit(LINK_UPDATED_EVENT, &out.link);
         let prompt = request
             .prompt
             .filter(|p| !p.trim().is_empty())
             .unwrap_or_else(|| op::default_review_prompt(request.number, &out.link.url));
         REVIEWS.begin(session, &out.workspace.id, head);
-        let sent = super::scheduling::dispatch_prompt_with(
+        super::scheduling::dispatch_prompt_with(
             app.clone(),
             session.to_string(),
             prompt,
@@ -194,11 +199,10 @@ async fn create_inner(
                 ..Default::default()
             },
         )
-        .await;
-        if let Err(e) = sent {
-            REVIEWS.cancel(session);
-            return Err(e);
-        }
+        .await?;
+    }
+    if let Some(launch) = launch {
+        launch.launched();
     }
 
     Ok(ReviewWorkspaceResult {
@@ -207,7 +211,7 @@ async fn create_inner(
         default_session_id: out.default_session_id,
         is_fork: out.is_fork,
         head_sha: out.head_sha,
-        link: out.link,
+        link: REVIEWS.view(out.link),
         setup_result,
         setup_skipped,
     })
@@ -346,17 +350,13 @@ impl ReviewTurn {
             let waits = waits_on_user(state.agents.read().await.get(&self.session));
             let recorded = Database::open(&state.db_path)
                 .and_then(|db| REVIEWS.finish(&db, &self.session, self.turn, waits));
-            match recorded {
-                Ok(Some(link)) => {
-                    let _ = app.emit(LINK_UPDATED_EVENT, &link);
-                }
-                Ok(None) => {}
-                Err(e) => tracing::error!(
+            if let Err(e) = recorded {
+                tracing::error!(
                     target: "claudette::workspace",
                     chat_session_id = %self.session,
                     error = %e,
                     "could not record the reviewed commit"
-                ),
+                );
             }
         });
     }

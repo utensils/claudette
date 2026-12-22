@@ -110,6 +110,33 @@ fn a_stopped_review_is_no_longer_claimable() {
     assert!(ReviewTurn::claim(&session).is_none());
 }
 
+/// A reload of the window finds a running review again, and with it since when.
+#[test]
+fn the_initial_load_carries_the_running_review() {
+    use crate::ipc::tests::{make_repo, make_workspace};
+    use claudette::db::NewReviewLink;
+    let db = Database::open_in_memory().unwrap();
+    db.insert_repository(&make_repo("r1")).unwrap();
+    let workspace = uuid::Uuid::new_v4().to_string();
+    let link = NewReviewLink {
+        number: 7,
+        url: "u",
+        title: "t",
+        head_sha: "sha",
+    };
+    db.insert_review_workspace(&make_workspace(&workspace, "r1"), link)
+        .unwrap();
+    let run = || {
+        crate::commands::review_state::links(&db).unwrap()[0]
+            .review_run
+            .clone()
+    };
+    assert!(run().is_none());
+    let session = uuid::Uuid::new_v4().to_string();
+    REVIEWS.launch(&session, &workspace, "sha").launched();
+    assert_eq!(run().unwrap().chat_session_id, session);
+}
+
 /// The IPC and remote form, as the CLI and older or newer clients send it.
 #[test]
 fn a_request_needs_only_the_repository_and_number() {

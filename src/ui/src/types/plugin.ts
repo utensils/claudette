@@ -1,4 +1,5 @@
 import type { SetupResult } from "./repository";
+import type { ReviewRun } from "./reviewState";
 import type { Workspace } from "./workspace";
 
 export interface PluginInfo {
@@ -135,7 +136,16 @@ export interface WorkspaceScmLink {
   purpose?: "work" | "review";
   /** The head commit of the last review that finished, and when. */
   reviewed_sha?: string | null;
+  /** SQLite's `YYYY-MM-DD HH:MM:SS`, in UTC and without saying so: read it
+   *  with `reviewedAtMs`, since `Date.parse` takes it for local time. */
   reviewed_at?: string | null;
+  /** The head commit the last review was started on. Missing from an older
+   *  backend. Read it through `reviewProgress`. */
+  review_head_sha?: string | null;
+  /** The last review started since the app was, sent with every change. */
+  review_run?: ReviewRun | null;
+  /** Set when the link came from a paired machine. */
+  remote_connection_id?: string;
 }
 
 /** Mirrors `ReviewWorkspaceResult` in
