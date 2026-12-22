@@ -250,7 +250,7 @@
 
 .success { color: var(--badge-done); }
 .failure { color: var(--status-stopped); }
-.pending { color: var(--badge-ask); }
+.pending { color: var(--accent-warning); }
 .merged { color: var(--badge-plan); }
 .neutral { color: var(--text-muted); }
 
