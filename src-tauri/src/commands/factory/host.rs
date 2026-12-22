@@ -35,7 +35,7 @@ pub(crate) struct CreatedWorkspace {
 pub(crate) use claudette::factory::worker_restore::{RestoreError, RestoredWorkspace};
 
 pub(crate) use claudette::agent_host::{
-    BackendCheck, LivenessInput, SendSpec, SessionLiveness, SessionLocks,
+    AgentHost, BackendCheck, LivenessInput, SendSpec, SessionLiveness, SessionLocks,
 };
 
 /// The scheduler dispatch options for a factory prompt (D21): the level,
@@ -67,11 +67,13 @@ pub(crate) const WORKER_WORKSPACE: WorkspaceCreateFlags = WorkspaceCreateFlags {
     preserve_supplied_name: true,
 };
 
+/// What a factory needs besides the sessions themselves ([`AgentHost`]):
+/// worker workspaces, the board's updates, the owner's notifications and the
+/// orchestrator's in-memory state.
 // `async_trait` marks the boxed futures `#[must_use]` again.
 #[allow(clippy::double_must_use)]
 #[async_trait::async_trait]
-pub(crate) trait FactoryHost: Send + Sync + 'static {
-    fn db_path(&self) -> &Path;
+pub(crate) trait FactoryHost: AgentHost {
     fn runtime(&self) -> &FactoryRuntime;
     /// Create a workspace with a preserved name and run the repository's
     /// setup script, returning once it is ready. When `base_branch_override`
@@ -92,32 +94,6 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
         &self,
         workspace_id: &str,
     ) -> Result<RestoredWorkspace, RestoreError>;
-    /// Create a fresh chat session tab named `name`.
-    async fn create_session(&self, workspace_id: &str, name: &str) -> Result<String, String>;
-    /// The head commit of `worktree` and its merge base with `base_branch`,
-    /// each `None` when git cannot tell.
-    async fn branch_shas(
-        &self,
-        worktree: &str,
-        base_branch: &str,
-    ) -> (Option<String>, Option<String>) {
-        claudette::factory::review_rounds::resolve::branch_shas(worktree, base_branch).await
-    }
-    /// Send `prompt` as a user turn. Returns once the turn has started.
-    async fn send_prompt(
-        &self,
-        chat_session_id: &str,
-        prompt: &str,
-        spec: &SendSpec,
-    ) -> Result<(), String>;
-    /// Stop the session's agent through the ordinary Stop path.
-    async fn stop_agent(&self, chat_session_id: &str) -> Result<(), String>;
-    /// Archive a session tab (reversible), without opening a replacement.
-    async fn archive_session(&self, chat_session_id: &str) -> Result<(), String>;
-    /// Every session with a live agent entry.
-    async fn live_sessions(&self) -> HashMap<String, SessionLiveness>;
-    /// The skills and commands a prompt may name, for the repository.
-    fn skills(&self, repo_path: &Path) -> Vec<SlashCommand>;
     /// Emit `factory-updated { factory_id }`.
     fn emit_factory_updated(&self, factory_id: &str);
     /// Notify the owner about a high-signal factory owner action. No-op in tests.
@@ -127,18 +103,11 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
     /// prompt fires, whatever `factory_subagent_notifications` says.
     /// `kind` is the prompt's kind (`question`, `plan`, `approval`).
     fn notify_prompt_escalated(&self, _workspace_id: &str, _kind: &str) {}
-    /// Steer `prompt` into the session's running turn, as the composer's
-    /// steer does. Fails when the session has no steerable turn.
-    async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String>;
-    /// Whether `agent`'s backend can run a turn. Sign-in and quota are only
-    /// found out by sending.
+    /// [`AgentHost::check_agent`] for a recipe's agent.
     async fn check_backend(&self, agent: &claudette::model::RecipeAgent) -> BackendCheck;
     /// Whether `agent` (its backend and model, the app's default when
     /// unset) resolves to a harness that cannot run slash commands.
     fn lacks_slash_commands(&self, agent: &claudette::model::RecipeAgent) -> bool;
-    /// The text of slash command `name` when it is a command file of the
-    /// repository or the user (`command_prompts::read_command_text`).
-    fn command_text(&self, repo_path: &Path, name: &str) -> Option<String>;
     /// The backend and model a send with `backend_id` and `model` (either
     /// unset for the app's default) runs on, as the model picker names them.
     /// `None` when they do not resolve (the send then fails on its own).
@@ -147,31 +116,6 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
         backend_id: Option<&str>,
         model: Option<&str>,
     ) -> Option<claudette::factory::session_identity::AgentIdentity>;
-    /// Pending interactive prompts on `chat_session_id`.
-    async fn pending_requests(
-        &self,
-        chat_session_id: &str,
-    ) -> Vec<super::subagent_prompts::SessionPendingPrompt>;
-    /// Whether `request_id` is currently pending on `chat_session_id`.
-    async fn has_pending_request(&self, chat_session_id: &str, request_id: &str) -> bool {
-        self.pending_requests(chat_session_id)
-            .await
-            .iter()
-            .any(|p| p.request_id == request_id)
-    }
-    /// Deliver the lead's answer or approval decision to a pending prompt on
-    /// `chat_session_id`, returning how many pending prompts remain on it.
-    async fn respond_to_request(
-        &self,
-        chat_session_id: &str,
-        request_id: &str,
-        reply: super::subagent_prompts::PromptReply,
-    ) -> Result<usize, String>;
-
-    /// One session's live state, or `None` when it has no agent entry.
-    async fn session(&self, chat_session_id: &str) -> Option<SessionLiveness> {
-        self.live_sessions().await.get(chat_session_id).copied()
-    }
 }
 
 pub(crate) type Host = Arc<dyn FactoryHost>;
@@ -282,7 +226,7 @@ pub(crate) fn app_runtime() -> &'static FactoryRuntime {
     &RUNTIME
 }
 
-/// The app as a [`FactoryHost`].
+/// The app as an [`AgentHost`] and a [`FactoryHost`].
 pub(crate) struct TauriHost {
     app: AppHandle,
     db_path: PathBuf,
@@ -298,71 +242,13 @@ impl TauriHost {
 }
 
 #[async_trait::async_trait]
-impl FactoryHost for TauriHost {
+impl AgentHost for TauriHost {
     fn db_path(&self) -> &Path {
         &self.db_path
     }
 
-    fn runtime(&self) -> &FactoryRuntime {
-        app_runtime()
-    }
-
-    async fn create_workspace(
-        &self,
-        repo_id: &str,
-        name: &str,
-        base_branch_override: Option<&str>,
-        on_row_created: &OnRowCreated<'_>,
-    ) -> Result<CreatedWorkspace, String> {
-        let state = self.app.state::<AppState>();
-        let flags = WORKER_WORKSPACE;
-        let out = crate::commands::workspace::create_workspace_inner(
-            repo_id,
-            name,
-            flags.skip_setup,
-            flags.preserve_supplied_name,
-            None,
-            base_branch_override,
-            None,
-            super::notifications::should_suppress_worker_workspace_sound(&self.db_path),
-            Some(on_row_created),
-            &self.app,
-            &state,
-        )
-        .await?;
-        if let Some(setup) = out.setup_result.as_ref()
-            && !setup.success
-        {
-            tracing::warn!(
-                target: "claudette::factory",
-                workspace_id = %out.workspace.id,
-                "setup script failed for a factory worker workspace; continuing"
-            );
-        }
-        Ok(CreatedWorkspace {
-            workspace_id: out.workspace.id.clone(),
-            default_session_id: out.default_session_id,
-            worktree_path: out.workspace.worktree_path.clone().unwrap_or_default(),
-            branch_name: out.workspace.branch_name.clone(),
-        })
-    }
-
-    async fn restore_workspace(
-        &self,
-        workspace_id: &str,
-    ) -> Result<RestoredWorkspace, RestoreError> {
-        let state = self.app.state::<AppState>();
-        let worktree_base = state.worktree_base_dir.read().await.clone();
-        // The hooks rebuild the tray and tell the sidebar, as the owner's
-        // Restore does.
-        let hooks = crate::ops_hooks::TauriHooks::new(self.app.clone());
-        claudette::factory::worker_restore::restore_archived(
-            &self.db_path,
-            hooks.as_ref(),
-            &worktree_base,
-            workspace_id,
-        )
-        .await
+    fn session_locks(&self) -> &SessionLocks {
+        &app_runtime().sessions
     }
 
     async fn create_session(&self, workspace_id: &str, name: &str) -> Result<String, String> {
@@ -443,19 +329,6 @@ impl FactoryHost for TauriHost {
         claudette::slash_commands::discover_slash_commands(Some(repo_path))
     }
 
-    fn emit_factory_updated(&self, factory_id: &str) {
-        // The same emit path as T6a's management commands.
-        super::manage::emit_updated(&self.app, factory_id);
-    }
-
-    fn notify_owner_action(&self, factory_id: &str, action_title: &str, is_approval: bool) {
-        super::notifications::notify_owner_action(&self.app, factory_id, action_title, is_approval);
-    }
-
-    fn notify_prompt_escalated(&self, workspace_id: &str, kind: &str) {
-        super::notifications::notify_prompt_escalated(&self.app, workspace_id, kind);
-    }
-
     async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String> {
         // Not the owner's message: it must not release a hold on the
         // lead's wakes.
@@ -493,6 +366,127 @@ impl FactoryHost for TauriHost {
             let _ = self.app.emit("chat-message", &message);
         }
         Ok(())
+    }
+
+    fn command_text(&self, repo_path: &Path, name: &str) -> Option<String> {
+        claudette::factory::command_prompts::read_command_text(Some(repo_path), name)
+    }
+
+    async fn pending_requests(
+        &self,
+        chat_session_id: &str,
+    ) -> Vec<super::subagent_prompts::SessionPendingPrompt> {
+        super::subagent_prompts::tauri_pending_requests(&self.app, chat_session_id).await
+    }
+
+    async fn has_pending_request(&self, chat_session_id: &str, request_id: &str) -> bool {
+        let state = self.app.state::<AppState>();
+        let agents = state.agents.read().await;
+        agents
+            .get(chat_session_id)
+            .is_some_and(|s| s.pending_permissions.contains_key(request_id))
+    }
+
+    async fn respond_to_request(
+        &self,
+        chat_session_id: &str,
+        request_id: &str,
+        reply: super::subagent_prompts::PromptReply,
+    ) -> Result<usize, String> {
+        super::subagent_prompts::tauri_respond_to_request(
+            &self.app,
+            chat_session_id,
+            request_id,
+            reply,
+        )
+        .await
+    }
+
+    async fn check_agent(&self, backend_id: Option<&str>, model: Option<&str>) -> BackendCheck {
+        self.check_backend(&claudette::model::RecipeAgent {
+            backend_id: backend_id.map(str::to_string),
+            model: model.map(str::to_string),
+            ..Default::default()
+        })
+        .await
+    }
+}
+
+#[async_trait::async_trait]
+impl FactoryHost for TauriHost {
+    fn runtime(&self) -> &FactoryRuntime {
+        app_runtime()
+    }
+
+    async fn create_workspace(
+        &self,
+        repo_id: &str,
+        name: &str,
+        base_branch_override: Option<&str>,
+        on_row_created: &OnRowCreated<'_>,
+    ) -> Result<CreatedWorkspace, String> {
+        let state = self.app.state::<AppState>();
+        let flags = WORKER_WORKSPACE;
+        let out = crate::commands::workspace::create_workspace_inner(
+            repo_id,
+            name,
+            flags.skip_setup,
+            flags.preserve_supplied_name,
+            None,
+            base_branch_override,
+            None,
+            super::notifications::should_suppress_worker_workspace_sound(&self.db_path),
+            Some(on_row_created),
+            &self.app,
+            &state,
+        )
+        .await?;
+        if let Some(setup) = out.setup_result.as_ref()
+            && !setup.success
+        {
+            tracing::warn!(
+                target: "claudette::factory",
+                workspace_id = %out.workspace.id,
+                "setup script failed for a factory worker workspace; continuing"
+            );
+        }
+        Ok(CreatedWorkspace {
+            workspace_id: out.workspace.id.clone(),
+            default_session_id: out.default_session_id,
+            worktree_path: out.workspace.worktree_path.clone().unwrap_or_default(),
+            branch_name: out.workspace.branch_name.clone(),
+        })
+    }
+
+    async fn restore_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> Result<RestoredWorkspace, RestoreError> {
+        let state = self.app.state::<AppState>();
+        let worktree_base = state.worktree_base_dir.read().await.clone();
+        // The hooks rebuild the tray and tell the sidebar, as the owner's
+        // Restore does.
+        let hooks = crate::ops_hooks::TauriHooks::new(self.app.clone());
+        claudette::factory::worker_restore::restore_archived(
+            &self.db_path,
+            hooks.as_ref(),
+            &worktree_base,
+            workspace_id,
+        )
+        .await
+    }
+
+    fn emit_factory_updated(&self, factory_id: &str) {
+        // The same emit path as T6a's management commands.
+        super::manage::emit_updated(&self.app, factory_id);
+    }
+
+    fn notify_owner_action(&self, factory_id: &str, action_title: &str, is_approval: bool) {
+        super::notifications::notify_owner_action(&self.app, factory_id, action_title, is_approval);
+    }
+
+    fn notify_prompt_escalated(&self, workspace_id: &str, kind: &str) {
+        super::notifications::notify_prompt_escalated(&self.app, workspace_id, kind);
     }
 
     async fn check_backend(&self, agent: &claudette::model::RecipeAgent) -> BackendCheck {
@@ -540,10 +534,6 @@ impl FactoryHost for TauriHost {
         })
     }
 
-    fn command_text(&self, repo_path: &Path, name: &str) -> Option<String> {
-        claudette::factory::command_prompts::read_command_text(Some(repo_path), name)
-    }
-
     fn agent_identity(
         &self,
         backend_id: Option<&str>,
@@ -551,36 +541,6 @@ impl FactoryHost for TauriHost {
     ) -> Option<claudette::factory::session_identity::AgentIdentity> {
         let db = Database::open(&self.db_path).ok()?;
         crate::commands::agent_backends::agent_identity(&db, backend_id, model).ok()
-    }
-
-    async fn pending_requests(
-        &self,
-        chat_session_id: &str,
-    ) -> Vec<super::subagent_prompts::SessionPendingPrompt> {
-        super::subagent_prompts::tauri_pending_requests(&self.app, chat_session_id).await
-    }
-
-    async fn has_pending_request(&self, chat_session_id: &str, request_id: &str) -> bool {
-        let state = self.app.state::<AppState>();
-        let agents = state.agents.read().await;
-        agents
-            .get(chat_session_id)
-            .is_some_and(|s| s.pending_permissions.contains_key(request_id))
-    }
-
-    async fn respond_to_request(
-        &self,
-        chat_session_id: &str,
-        request_id: &str,
-        reply: super::subagent_prompts::PromptReply,
-    ) -> Result<usize, String> {
-        super::subagent_prompts::tauri_respond_to_request(
-            &self.app,
-            chat_session_id,
-            request_id,
-            reply,
-        )
-        .await
     }
 }
 

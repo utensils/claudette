@@ -4,9 +4,9 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-/// How a prompt is sent into a factory session. `permission` is not
-/// optional: `send_chat_message` treats a missing level as `full`, so every
-/// factory send names its level, a reviewer's above all.
+/// How a prompt is sent into a session. `permission` is not optional:
+/// `send_chat_message` treats a missing level as `full`, so every send here
+/// names its level, a reviewer's above all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendSpec {
     pub permission: String,
@@ -14,7 +14,8 @@ pub struct SendSpec {
     pub model: Option<String>,
     pub effort: Option<String>,
     /// Suppress clean `Finished` completion notifications (still alerts on
-    /// `Error`). True only for autonomous factory lead wake turns.
+    /// `Error`). For autonomous turns nobody is waiting on, such as waking a
+    /// factory's lead.
     pub quiet_completion: bool,
     /// Plan-mode override for this turn (`Some(true)` keeps/enters plan mode,
     /// `Some(false)` / `None` runs normally).
@@ -44,8 +45,8 @@ impl SessionLiveness {
         !self.busy && !self.needs_attention && !self.background
     }
 
-    /// Whether the lead may be woken now. Background tasks do not hold the
-    /// wake back: a lead's watcher may never end.
+    /// Whether the session may be woken with a message now. Background
+    /// tasks do not hold a wake back: a watcher may never end.
     pub fn accepts_wake(self) -> bool {
         !self.busy && !self.needs_attention
     }
@@ -74,15 +75,15 @@ pub struct LivenessInput {
     pub steer_capable: bool,
 }
 
-/// What [`FactoryHost::check_backend`] found.
+/// What [`AgentHost::check_agent`](super::AgentHost::check_agent) found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackendCheck {
     Usable,
     /// A definite cause (D36): not configured, disabled, unknown model, no
     /// API key. A fallback may stand in.
     Unavailable(String),
-    /// Anything else (model discovery, the database): the member fails with
-    /// this error and the reviewing model is never switched silently.
+    /// Anything else (model discovery, the database): the run fails with
+    /// this error and its model is never switched silently.
     Error(String),
 }
 
@@ -94,7 +95,7 @@ pub struct SessionPendingPrompt {
     pub input: Value,
 }
 
-/// The lead's reply to a pending subagent prompt.
+/// The reply to a [`SessionPendingPrompt`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptReply {
     Answer {
