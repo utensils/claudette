@@ -28,7 +28,8 @@ export function SubagentControlCards({ sessionId, connectionId, setError }: Prop
   };
   return controls?.map(({ tool_use_id: id, tool_name: name, input }) => {
     const worker = input.subagent_run_id;
-    const label = runs?.find((run) => run.run_id === worker)?.assignment ?? worker;
+    const label =
+      runs?.find((run) => run.run_id === worker || run.tool_use_id === worker)?.assignment ?? worker;
     let card;
     if (name === "AskUserQuestion") {
       const questions = parseAskUserQuestion(input);

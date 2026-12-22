@@ -153,6 +153,7 @@ fn route_control_request_session_state(
     tool_name: &str,
     tool_use_id: &str,
     input: &serde_json::Value,
+    child_owned: bool,
 ) -> ControlRequestSessionRoute {
     if matches!(tool_name, "AskUserQuestion" | "ExitPlanMode")
         || is_codex_approval_tool_name(tool_name)
@@ -166,13 +167,19 @@ fn route_control_request_session_state(
         );
         ControlRequestSessionRoute::Interactive { kind }
     } else {
+        let cleaned_input = if child_owned {
+            Some(claudette::agent::strip_subagent_run_id(input))
+        } else {
+            None
+        };
+        let tool_input = cleaned_input.as_ref().unwrap_or(input);
         ControlRequestSessionRoute::PermissionResponse {
             response: build_permission_response(
                 &session.session_allowed_tools,
                 session.session_plan_mode,
                 session.session_exited_plan,
                 tool_name,
-                input,
+                tool_input,
             ),
         }
     }
@@ -196,14 +203,24 @@ pub(super) async fn route_process_control_request(
 ) -> bool {
     let AgentEvent::Stream(StreamEvent::ControlRequest {
         request_id,
-        request:
-            ControlRequestInner::CanUseTool {
-                tool_name,
-                tool_use_id,
-                input,
-            },
+        request,
     }) = event
     else {
+        return false;
+    };
+    let ControlRequestInner::CanUseTool {
+        tool_name,
+        tool_use_id,
+        input,
+        ..
+    } = request
+    else {
+        tracing::warn!(
+            target: "claudette::chat",
+            chat_session_id = %chat_session_id,
+            request_id = %request_id,
+            "ignoring unhandled control_request subtype"
+        );
         return false;
     };
 
@@ -215,6 +232,14 @@ pub(super) async fn route_process_control_request(
             .and_then(|s| s.persistent_session.as_ref())
             .is_none_or(|ps| ps.pid() != owner)
     {
+        tracing::warn!(
+            target: "claudette::chat",
+            chat_session_id = %chat_session_id,
+            request_id = %request_id,
+            tool_name = %tool_name,
+            owner_pid = owner,
+            "dropping control_request from inactive or replaced process"
+        );
         return false;
     }
     let mut permission_response = None;
@@ -225,6 +250,7 @@ pub(super) async fn route_process_control_request(
             tool_name,
             tool_use_id,
             input,
+            owner_pid.is_some(),
         ) {
             ControlRequestSessionRoute::Interactive { kind } => {
                 // Only the process-owned subagent listener supplies owner_pid.
@@ -235,6 +261,15 @@ pub(super) async fn route_process_control_request(
             }
             ControlRequestSessionRoute::PermissionResponse { response } => {
                 permission_response = session.persistent_session.clone().map(|ps| (ps, response));
+                if permission_response.is_none() {
+                    tracing::warn!(
+                        target: "claudette::chat",
+                        chat_session_id = %chat_session_id,
+                        request_id = %request_id,
+                        tool_name = %tool_name,
+                        "cannot respond to control_request: no active persistent session"
+                    );
+                }
                 None
             }
         }
@@ -243,11 +278,19 @@ pub(super) async fn route_process_control_request(
     {
         Some(control_prompt_attention_kind(tool_name))
     } else {
+        tracing::warn!(
+            target: "claudette::chat",
+            chat_session_id = %chat_session_id,
+            request_id = %request_id,
+            tool_name = %tool_name,
+            "cannot respond to control_request: chat session state not found"
+        );
         None
     };
     drop(agents);
 
     if let Some(kind) = kind {
+        crate::tray::rebuild_tray(app);
         let attention_prompt =
             claudette::factory::prompts::build_attention_prompt(tool_use_id, tool_name, input);
         crate::commands::factory::orchestrator::on_attention_prompt(
@@ -3850,6 +3893,7 @@ mod tests {
             "AskUserQuestion",
             "tool-3",
             &serde_json::json!({"question": "Ship it?"}),
+            false,
         );
 
         assert_eq!(
@@ -3891,6 +3935,7 @@ mod tests {
                 tool,
                 "tool-r",
                 &input,
+                false,
             );
 
             let ControlRequestSessionRoute::PermissionResponse { response } = route else {
@@ -3917,6 +3962,7 @@ mod tests {
             "Write",
             "tool-4",
             &serde_json::json!({"file_path": "README.md"}),
+            false,
         );
 
         let ControlRequestSessionRoute::PermissionResponse { response } = route else {
@@ -3924,6 +3970,32 @@ mod tests {
         };
         assert_eq!(response["behavior"], "allow");
         assert_eq!(response["updatedInput"]["file_path"], "README.md");
+        assert!(session.pending_permissions.is_empty());
+        assert!(!session.needs_attention);
+    }
+
+    #[test]
+    fn child_owned_non_interactive_tool_strips_subagent_run_id_from_updated_input() {
+        let mut session = test_agent_session_state();
+        session.session_allowed_tools = vec!["*".to_string()];
+
+        let route = route_control_request_session_state(
+            &mut session,
+            "request-child-bash",
+            "Bash",
+            "subagent-approval-1-request-child-bash",
+            &serde_json::json!({"command": "git status", "subagent_run_id": "sub-1"}),
+            true,
+        );
+
+        let ControlRequestSessionRoute::PermissionResponse { response } = route else {
+            panic!("expected permission response");
+        };
+        assert_eq!(response["behavior"], "allow");
+        assert_eq!(
+            response["updatedInput"],
+            serde_json::json!({"command": "git status"})
+        );
         assert!(session.pending_permissions.is_empty());
         assert!(!session.needs_attention);
     }
@@ -3940,6 +4012,7 @@ mod tests {
             "Write",
             "tool-5",
             &serde_json::json!({"file_path": "README.md"}),
+            false,
         );
 
         let ControlRequestSessionRoute::PermissionResponse { response } = route else {

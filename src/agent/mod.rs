@@ -3,6 +3,7 @@ pub mod antigravity_acp;
 mod args;
 pub mod background;
 mod binary;
+mod claude_subagents;
 pub mod codex_app_server;
 pub mod detached_turn;
 mod environment;
@@ -42,6 +43,7 @@ pub use binary::{
     resolve_agy_path, resolve_agy_path_blocking, resolve_claude_path, resolve_claude_path_blocking,
     resolve_codex_path, resolve_codex_path_blocking,
 };
+pub use claude_subagents::is_interactive_control_tool;
 pub use codex_app_server::{
     CodexAppServerOptions, CodexAppServerSession, CodexCreditsSnapshot, CodexPermissionLevel,
     CodexRateLimitSnapshot, CodexRateLimitWindow, build_codex_approval_response_payload,
@@ -59,8 +61,10 @@ pub use naming::{
     resolve_naming_model, sanitize_branch_name, workspace_naming_model_setting_key,
 };
 pub use process::{AgentEvent, TurnHandle, run_turn, stop_agent, stop_agent_graceful};
-pub use provider_subagents::ChildControlReplay;
-pub use session::PersistentSession;
+pub use provider_subagents::{
+    ChildControlReplay, strip_subagent_run_id, strip_subagent_run_id_in_place,
+};
+pub use session::{ExternalTurnMonitorGuard, PersistentSession};
 pub use types::{
     AdvisorResultContent, AssistantMessage, CompactMetadata, ContentBlock, ControlRequestInner,
     ControlResponsePayload, Delta, FileAttachment, InnerStreamEvent, StartContentBlock,

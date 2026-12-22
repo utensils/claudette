@@ -144,6 +144,7 @@ pub(crate) fn elicitation_request_to_control_event(
             tool_name: "AskUserQuestion".to_string(),
             tool_use_id,
             input,
+            agent_id: None,
         },
     })))
 }
