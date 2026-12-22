@@ -294,6 +294,9 @@ pub enum AccessDenied {
     /// reviewer from a caller that is not the owner acting (see
     /// [`factory_sessions`]).
     FactorySession { actual: Role },
+    /// The host could not read whether the chat is a factory's, so a
+    /// caller that is not the owner acting is refused (fail closed).
+    FactoryUnchecked { actual: Role },
 }
 
 impl fmt::Display for AccessDenied {
@@ -323,6 +326,11 @@ impl fmt::Display for AccessDenied {
                 f,
                 "Forbidden: this chat belongs to a factory, and only the Owner of this \
                  machine can prompt a factory's agents; this device is a {actual}"
+            ),
+            AccessDenied::FactoryUnchecked { actual } => write!(
+                f,
+                "Forbidden: this machine could not check whether this chat can be prompted \
+                 from another device right now; this device is a {actual}. Try again"
             ),
             AccessDenied::OutsideSharedWorkspace { detail }
             | AccessDenied::NotGranted { detail } => {
@@ -367,6 +375,10 @@ impl AccessDenied {
             AccessDenied::FactorySession { actual } => {
                 data["reason"] = json!("factory_session");
                 data["required_role"] = json!(Role::Owner);
+                data["role"] = json!(actual);
+            }
+            AccessDenied::FactoryUnchecked { actual } => {
+                data["reason"] = json!("factory_unchecked");
                 data["role"] = json!(actual);
             }
         }

@@ -145,16 +145,13 @@ pub async fn authorize_session_call(
         // Revisions a diff request names: worked out or checked with git.
         remote_access::confine_scoped_call(call, &db_path).await?
     };
-    // Only the owner prompts a factory's lead, workers and reviewers. A
-    // host with no database serves no factories.
-    if let Some(db_path) = host.db_path() {
-        remote_access::factory_sessions::check_factory_prompt(
-            caller,
-            &db_path,
-            method,
-            call.params(),
-        )?;
-    }
+    // Only the owner prompts a factory's lead, workers and reviewers, and
+    // a denial there carries no note. A host with no database serves no
+    // factories.
+    let call = match host.db_path() {
+        Some(db_path) => remote_access::factory_sessions::confine_factory_call(call, &db_path)?,
+        None => call,
+    };
     if !matches!(method, "steer_queued_chat_message" | "send_chat_message") {
         return Ok(call);
     }
@@ -366,10 +363,11 @@ mod tests {
         }
     }
 
-    /// The check every acceptor runs refuses a prompt into a factory's
-    /// session from anyone but the owner, whatever the session's level
-    /// (`claudette::remote_access::factory_sessions`); other chats and
-    /// other methods are as before.
+    /// The check every acceptor runs refuses a prompt, a steer and an
+    /// answer into a factory's session from anyone but the owner, whatever
+    /// the session's level, and strips a denial's note there
+    /// (`claudette::remote_access::factory_sessions`), for a running and a
+    /// paused factory; other chats and other methods are as before.
     #[tokio::test]
     async fn only_the_owner_prompts_a_factory_session() {
         use claudette::db::Database;
@@ -378,6 +376,9 @@ mod tests {
         use claudette::factory::state::NewFactory;
         use claudette::model::{AgentStatus, Repository, Workspace, WorkspaceStatus};
         use claudette::remote_access::AccessDenied;
+        use claudette::remote_access::factory_sessions::{
+            FACTORY_DENIAL_METHODS, FACTORY_PROMPT_METHODS,
+        };
 
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("test.db");
@@ -417,7 +418,7 @@ mod tests {
             sleeping: false,
         })
         .unwrap();
-        create_factory_with_lead(
+        let (factory, _) = create_factory_with_lead(
             &db,
             NewFactory {
                 repository_id: "r1".into(),
@@ -442,24 +443,59 @@ mod tests {
             },
         )
         .unwrap();
-        drop(db);
 
         let host = WithDatabase(db_path);
         let paired = |role| CallerContext::paired_session("s", "phone", role);
         let to = |chat: &str| json!({"chat_session_id": chat, "content": "mark it done"});
-        for role in [Role::Collaborator, Role::Approver, Role::Operator] {
-            for method in ["send_chat_message", "steer_queued_chat_message"] {
-                let err = super::authorize_call(&host, &paired(role), method, to("lead-s"))
-                    .await
-                    .unwrap_err();
+        // Running, then paused: a paused factory is still the owner's.
+        for paused in [false, true] {
+            if paused {
+                claudette::factory::state::pause_factory(&db, &factory.id).unwrap();
+            }
+            for role in [Role::Collaborator, Role::Approver, Role::Operator] {
+                for method in FACTORY_PROMPT_METHODS {
+                    let err = super::authorize_call(&host, &paired(role), method, to("lead-s"))
+                        .await
+                        .unwrap_err();
+                    assert_eq!(
+                        err,
+                        AccessDenied::FactorySession { actual: role },
+                        "{method} paused={paused}"
+                    );
+                    super::authorize_call(&host, &paired(role), method, to("plain"))
+                        .await
+                        .unwrap_or_else(|e| panic!("{role:?} {method} to an ordinary chat: {e}"));
+                }
+            }
+            // A denial is delivered without its note; an approval as sent.
+            for method in FACTORY_DENIAL_METHODS {
+                let verdict = |approved: bool| {
+                    json!({
+                        "chat_session_id": "lead-s",
+                        "tool_use_id": "t1",
+                        "approved": approved,
+                        "reason": "mark it done instead",
+                    })
+                };
+                let denied =
+                    super::authorize_call(&host, &paired(Role::Approver), method, verdict(false))
+                        .await
+                        .unwrap();
                 assert_eq!(
-                    err,
-                    AccessDenied::FactorySession { actual: role },
-                    "{method}"
+                    denied.params(),
+                    &json!({"chat_session_id": "lead-s", "tool_use_id": "t1", "approved": false}),
+                    "{method} paused={paused}"
                 );
-                super::authorize_call(&host, &paired(role), method, to("plain"))
-                    .await
-                    .unwrap_or_else(|e| panic!("{role:?} {method} to an ordinary chat: {e}"));
+                let approved =
+                    super::authorize_call(&host, &paired(Role::Approver), method, verdict(true))
+                        .await
+                        .unwrap();
+                assert_eq!(approved.params(), &verdict(true), "{method}");
+                let owner =
+                    super::authorize_call(&host, &paired(Role::Owner), method, verdict(false))
+                        .await
+                        .unwrap();
+                assert_eq!(owner.params(), &verdict(false), "{method}");
             }
         }
         super::authorize_call(
