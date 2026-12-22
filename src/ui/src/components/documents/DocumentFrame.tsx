@@ -6,6 +6,7 @@ import {
   LINK_WINDOW_MS,
   LINKS_PER_WINDOW,
   MESSAGES_PER_SECOND,
+  RECEIVED_FRAME_ACCEPTS,
   createRateLimiter,
   documentFrameSrc,
   type DocumentNamespace,
@@ -79,8 +80,10 @@ export interface DocumentFrameProps {
   /**
    * `"received"` loads a document received through the relay (D82) from its
    * own namespace; `documentId` is then the received id. Same sandbox and
-   * message checks, except that selection messages are ignored: a received
-   * document never becomes agent context, so `onSelection` is never called.
+   * message checks, and then only the kinds in `RECEIVED_FRAME_ACCEPTS` are
+   * acted on (D97): the frame reports its height, while selections, Choose
+   * picks and links are dropped, so `onSelection`, `onChoice` and
+   * `onOpenLink` are never called and no link confirmation is shown.
    */
   namespace?: DocumentNamespace;
 }
@@ -139,15 +142,15 @@ export function DocumentFrame({
       const linkAllowed = isOpenLinkAttempt(event.data) ? links.allow() : false;
       const message = parseDocumentFrameMessage(event, frameWindow, mounted);
       if (message === null) return;
+      // A received document is someone else's content: its frame is heard
+      // only for the kinds on the allowlist (D97), whatever the caller passed.
+      if (namespace === "received" && !RECEIVED_FRAME_ACCEPTS[message.kind]) return;
       switch (message.kind) {
         case "height":
           setHeight(message.height);
           break;
         case "selection":
-          // A received document's selection never leaves the frame: it
-          // would be a path from someone else's content into an agent
-          // prompt ("Ask about this"). Whatever the caller passed.
-          if (!interactive || namespace === "received") return;
+          if (!interactive) return;
           onSelectionRef.current?.({
             quote: message.quote,
             documentId: message.documentId,
@@ -167,9 +170,7 @@ export function DocumentFrame({
           break;
         }
         case "choice": {
-          // A received document's pick never leaves the frame either: it
-          // would put someone else's text into the composer.
-          if (!interactive || namespace === "received") return;
+          if (!interactive) return;
           // Like a link, for a gesture in this frame just now, except that a
           // webview without the activation API accepts it (see
           // choiceActivation).
