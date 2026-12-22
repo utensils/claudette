@@ -32,6 +32,16 @@ impl WorkspaceHold {
     }
 }
 
+/// Drop every hold a previous run left behind. Call once when the process
+/// starts, before anything can create a factory workspace: a hold lives no
+/// longer than the process that began it, and one a crash left would keep
+/// its repository's new workspaces closed to other devices for a day.
+/// Returns how many were dropped. One short write on a connection the
+/// caller need not keep.
+pub fn clear_at_startup(db_path: &Path) -> Result<usize> {
+    Ok(Database::open(db_path)?.clear_factory_workspace_holds()?)
+}
+
 impl Drop for WorkspaceHold {
     fn drop(&mut self) {
         let ended =

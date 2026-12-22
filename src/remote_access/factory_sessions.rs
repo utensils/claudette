@@ -18,10 +18,13 @@
 //!
 //! A factory chat is one a factory that has not ended uses: a chat a run
 //! names, any chat in a workspace of the factory (its lead's, its tasks',
-//! its runs'), a chat in a workspace the factory is still creating
-//! ([`crate::factory::workspace_hold`]), and a chat that ever reviewed.
-//! Once the factory is completed or archived, its lead and workers are
-//! ordinary chats again.
+//! its runs'), and a chat that ever reviewed. Once the factory is completed
+//! or archived, its lead and workers are ordinary chats again.
+//!
+//! While a factory creates a workspace no row names it yet, so every chat
+//! in a workspace created in that repository meanwhile is closed the same
+//! way ([`crate::factory::workspace_hold`]), with a refusal that says a
+//! factory is being set up rather than that the chat is a factory's.
 
 use std::path::Path;
 
@@ -68,15 +71,13 @@ pub fn confine_factory_call(
     db_path: &Path,
 ) -> Result<AuthorizedCall, AccessDenied> {
     check_factory_prompt(&call.caller, db_path, &call.method, &call.params)?;
-    if !FACTORY_VERDICT_METHODS.contains(&call.method.as_str())
-        || call.caller.is_owner_acting()
-        || !names_factory_chat(&call.caller, db_path, &call.params)?
-    {
+    if !FACTORY_VERDICT_METHODS.contains(&call.method.as_str()) || call.caller.is_owner_acting() {
         return Ok(call);
     }
-    let refused = AccessDenied::FactorySession {
-        actual: call.caller.role,
+    let Some(closed) = closed_chat(&call.caller, db_path, &call.params)? else {
+        return Ok(call);
     };
+    let refused = closed.refusal(&call.caller);
     let Some(fields) = call.params.as_object_mut() else {
         return Err(refused);
     };
@@ -104,45 +105,71 @@ pub fn check_factory_prompt(
     if caller.is_owner_acting() || !FACTORY_PROMPT_METHODS.contains(&method) {
         return Ok(());
     }
-    if names_factory_chat(caller, db_path, params)? {
-        return Err(AccessDenied::FactorySession {
-            actual: caller.role,
-        });
+    match closed_chat(caller, db_path, params)? {
+        Some(closed) => Err(closed.refusal(caller)),
+        None => Ok(()),
     }
-    Ok(())
 }
 
-/// Whether any chat `params` names is a factory chat. `Err` when that
-/// could not be read.
-fn names_factory_chat(
+/// Why a chat is closed to everyone but the owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closed {
+    /// A factory that has not ended uses the chat or its workspace, or the
+    /// chat ever reviewed.
+    Factory,
+    /// No factory names the chat, but its workspace was created while a
+    /// factory was setting one up in the repository.
+    Setup,
+}
+
+impl Closed {
+    fn refusal(self, caller: &CallerContext) -> AccessDenied {
+        let actual = caller.role;
+        match self {
+            Closed::Factory => AccessDenied::FactorySession { actual },
+            Closed::Setup => AccessDenied::FactorySetup { actual },
+        }
+    }
+}
+
+/// How a chat `params` names is closed, a factory's own before one only
+/// held. `Err` when that could not be read.
+fn closed_chat(
     caller: &CallerContext,
     db_path: &Path,
     params: &Value,
-) -> Result<bool, AccessDenied> {
+) -> Result<Option<Closed>, AccessDenied> {
     let chats: Vec<&str> = CHAT_KEYS
         .iter()
         .filter_map(|key| params.get(key).and_then(Value::as_str))
         .collect();
     if chats.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     let unchecked = |_| AccessDenied::FactoryUnchecked {
         actual: caller.role,
     };
     let db = Database::open(db_path).map_err(unchecked)?;
+    let mut held = None;
     for chat in chats {
-        if is_factory_session(&db, chat).map_err(unchecked)? {
-            return Ok(true);
+        match factory_closure(&db, chat).map_err(unchecked)? {
+            Some(Closed::Factory) => return Ok(Some(Closed::Factory)),
+            Some(Closed::Setup) => held = Some(Closed::Setup),
+            None => {}
         }
     }
-    Ok(false)
+    Ok(held)
 }
 
-/// Whether `chat_session_id` is a factory chat (see the module docs). Two
-/// raw reads, so a row this build cannot fully parse still counts.
-pub fn is_factory_session(db: &Database, chat_session_id: &str) -> rusqlite::Result<bool> {
-    Ok(db.is_factory_chat(chat_session_id)?
-        || db.factory_session_had_review_run(chat_session_id)?)
+/// How `chat_session_id` is closed, if it is (see the module docs). Raw
+/// reads, so a row this build cannot fully parse still counts.
+pub fn factory_closure(db: &Database, chat_session_id: &str) -> rusqlite::Result<Option<Closed>> {
+    if db.is_factory_chat(chat_session_id)? || db.factory_session_had_review_run(chat_session_id)? {
+        return Ok(Some(Closed::Factory));
+    }
+    Ok(db
+        .is_chat_in_held_workspace(chat_session_id)?
+        .then_some(Closed::Setup))
 }
 
 #[cfg(test)]
@@ -451,6 +478,37 @@ mod tests {
         let during = new_workspace_chat(&db, "during", "r1");
         let elsewhere = new_workspace_chat(&db, "elsewhere", "r2");
         assert!(!send(&during), "refused during setup");
+        // No factory names it, so the refusal does not say one does.
+        let refusal = |chat: &str| {
+            check_factory_prompt(
+                &caller,
+                &path,
+                "send_chat_message",
+                &json!({ "chat_session_id": chat }),
+            )
+            .unwrap_err()
+        };
+        let setup = refusal(&during);
+        assert_eq!(
+            setup,
+            AccessDenied::FactorySetup {
+                actual: caller.role
+            }
+        );
+        assert!(
+            setup
+                .to_string()
+                .contains("being set up in this repository")
+        );
+        assert!(!setup.to_string().contains("belongs to a factory"));
+        assert_eq!(setup.rpc_error()["data"]["reason"], "factory_setup");
+        // A chat a factory names says so, hold or no hold.
+        assert_eq!(
+            refusal(LEAD),
+            AccessDenied::FactorySession {
+                actual: caller.role
+            }
+        );
         for method in FACTORY_PROMPT_METHODS {
             assert!(!check(&caller, &path, method, &during), "{method}");
         }
@@ -503,6 +561,29 @@ mod tests {
             })
             .unwrap();
         assert_eq!(holds, 0);
+    }
+
+    /// What a crash mid-setup leaves: a hold nothing will end. The next
+    /// launch drops it, so the repository's new workspaces open again at
+    /// once and not a day later.
+    #[test]
+    fn a_hold_left_by_a_crash_is_dropped_at_the_next_start() {
+        use crate::factory::workspace_hold::{WorkspaceHold, clear_at_startup};
+        let (_dir, path, _) = fx();
+        let db = Database::open(&path).unwrap();
+        let caller = paired(Role::Collaborator);
+        std::mem::forget(WorkspaceHold::begin(&path, "r1").unwrap());
+        std::mem::forget(WorkspaceHold::begin(&path, "r2").unwrap());
+        let chat = new_workspace_chat(&db, "orphan", "r1");
+        assert!(!check(&caller, &path, "send_chat_message", &chat));
+
+        assert_eq!(clear_at_startup(&path).unwrap(), 2);
+        assert!(check(&caller, &path, "send_chat_message", &chat));
+        assert!(!db.factory_is_creating_workspace_in("r1").unwrap());
+        assert!(!db.factory_is_creating_workspace_in("r2").unwrap());
+        // A factory's own chats stay closed, and nothing to drop is fine.
+        assert!(!check(&caller, &path, "send_chat_message", LEAD));
+        assert_eq!(clear_at_startup(&path).unwrap(), 0);
     }
 
     fn confined(

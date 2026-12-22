@@ -251,7 +251,9 @@ pub(crate) async fn accept_loop(
 /// registry, and shell-env capture.
 pub fn standalone_host() -> Arc<StandaloneHost> {
     let db_path = db_path();
-    let _ = claudette::db::Database::open(&db_path);
+    // Opening applies migrations. No factory is setting up a workspace at
+    // launch, so a hold found now was left by a crash.
+    let _ = claudette::factory::workspace_hold::clear_at_startup(&db_path);
 
     // Capture the user's interactive shell env so agents and terminals see
     // the same PATH/toolchains they'd get from a terminal. The desktop app
