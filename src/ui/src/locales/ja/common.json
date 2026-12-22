@@ -67,7 +67,7 @@
   "pr_updated_ago": "{{age}}前に更新",
   "pr_filter_group": "表示するプルリクエスト",
   "pr_filter_all": "すべてのオープン",
-  "pr_filter_review": "レビュー待ち",
+  "pr_filter_review": "自分のレビュー待ち",
   "pr_filter_label": "ラベル",
   "pr_filter_person": "ユーザー",
   "pr_person_option_you": "{{name}}（自分）",
@@ -110,7 +110,7 @@
   "pr_review_waiting": "レビュー待ち",
   "pr_review_from": "{{names}} の対応待ち",
   "pr_review_required": "レビューが必要",
-  "pr_review_nobody": "担当者なし",
+  "pr_review_nobody": "レビュアー未指定",
   "pr_review_none": "レビューはまだありません",
   "pr_hit_limit_one": "新しく開かれた {{count}} 件を表示中",
   "pr_hit_limit_other": "新しく開かれた {{count}} 件を表示中",
@@ -130,5 +130,11 @@
   "pr_signin_title": "{{provider}} にサインインしていません",
   "pr_signin_title_generic": "プロバイダーにサインインしていません",
   "pr_signin_body": "Claudette は {{provider}} CLI でプルリクエストを読み込みます。{{command}} を実行してから再試行してください。",
-  "pr_signin_body_generic": "プロバイダーのコマンドラインツールでサインインしてから再試行してください。"
+  "pr_signin_body_generic": "プロバイダーのコマンドラインツールでサインインしてから再試行してください。",
+  "pr_person_reviewer": "{{name}}、レビュアー",
+  "pr_review_commented": "コメントあり",
+  "pr_review_commented_by": "{{names}} がコメント",
+  "pr_review_you_reviewer": "あなたはレビュアーです",
+  "pr_review_has_reviewers": "レビュアーあり",
+  "pr_stale_body_unknown": "以前の更新で取得したプルリクエストを表示しています。以前の行は残ります。"
 }

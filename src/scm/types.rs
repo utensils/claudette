@@ -101,6 +101,23 @@ where
         .collect())
 }
 
+/// [`lenient_list`] that keeps "absent" apart from "empty".
+fn lenient_optional_list<'de, D, T>(deserializer: D) -> Result<Option<Vec<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(entries) => Some(
+            entries
+                .into_iter()
+                .filter_map(|entry| serde_json::from_value(entry).ok())
+                .collect(),
+        ),
+        _ => None,
+    })
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PullRequest {
     pub number: u64,
@@ -131,8 +148,15 @@ pub struct PullRequest {
     pub assignees: Vec<String>,
     #[serde(default, deserialize_with = "lenient_list")]
     pub requested_reviewers: Vec<RequestedReviewer>,
-    #[serde(default, deserialize_with = "lenient_list")]
-    pub latest_reviews: Vec<PullRequestReview>,
+    /// `None` when the provider doesn't report reviews at all (GitLab), which
+    /// is not the same as `Some` of an empty list: nobody has reviewed. The
+    /// absence survives re-serialization so the UI can tell them apart.
+    #[serde(
+        default,
+        deserialize_with = "lenient_optional_list",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub latest_reviews: Option<Vec<PullRequestReview>>,
     #[serde(default, deserialize_with = "lenient")]
     pub review_decision: Option<ReviewDecision>,
     #[serde(default, deserialize_with = "lenient")]
@@ -349,7 +373,7 @@ mod tests {
         assert!(pr.labels.is_empty());
         assert!(pr.assignees.is_empty());
         assert!(pr.requested_reviewers.is_empty());
-        assert!(pr.latest_reviews.is_empty());
+        assert_eq!(pr.latest_reviews, None);
         assert_eq!(pr.review_decision, None);
         assert_eq!(pr.additions, None);
         assert_eq!(pr.updated_at, None);
@@ -387,7 +411,10 @@ mod tests {
             .extend(extra.as_object().unwrap().clone());
         let pr: PullRequest = serde_json::from_value(row.clone()).unwrap();
         assert_eq!(pr.requested_reviewers[1].kind, ReviewerKind::Team);
-        assert_eq!(pr.latest_reviews[0].state, ReviewState::ChangesRequested);
+        assert_eq!(
+            pr.latest_reviews.as_ref().unwrap()[0].state,
+            ReviewState::ChangesRequested
+        );
         assert_eq!(serde_json::to_value(&pr).unwrap(), row);
     }
 
@@ -412,7 +439,10 @@ mod tests {
         assert_eq!(pr.labels[0].name, "ui");
         assert!(pr.assignees.is_empty());
         assert!(pr.requested_reviewers.is_empty());
-        assert_eq!(pr.latest_reviews[0].state, ReviewState::Unknown);
+        assert_eq!(
+            pr.latest_reviews.as_ref().unwrap()[0].state,
+            ReviewState::Unknown
+        );
         assert_eq!(pr.review_decision, Some(ReviewDecision::Unknown));
         assert_eq!(pr.additions, None);
         assert_eq!(pr.is_fork, None);

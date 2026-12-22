@@ -180,21 +180,19 @@ pub async fn seed_repo_lists_from_db(
         let payload = serde_json::from_str::<serde_json::Value>(&row.payload)
             .unwrap_or_else(|_| serde_json::json!([]));
         let hit_limit = list_hit_limit(&payload, default_limit);
-        // Older releases also wrote failures; one with no rows never
-        // succeeded, so it has no fetch time to report.
-        let never_fetched =
-            row.error.is_some() && payload.as_array().is_none_or(|rows| rows.is_empty());
+        // Only older releases wrote failures, stamped with the failure's
+        // time over whatever rows they had kept: that dates nothing.
+        let fetched_at = match row.error {
+            Some(_) => None,
+            None => sqlite_utc_to_rfc3339(&row.fetched_at),
+        };
         entries.insert(
             (row.repo_id, row.list_kind),
             RepoListEntry {
                 payload,
                 last_fetched: Instant::now(),
                 needs_fetch: true,
-                fetched_at: if never_fetched {
-                    None
-                } else {
-                    sqlite_utc_to_rfc3339(&row.fetched_at)
-                },
+                fetched_at,
                 error: row.error,
                 unsupported: false,
                 provider: row.provider,
@@ -312,14 +310,14 @@ mod tests {
         fetch(&cache, &path, &key, offline()).await;
         assert_eq!(cache.entries.read().await[&key].fetched_at, None);
 
-        // A failure row written by an older release.
+        // A failure row written by an older release, over rows it had kept.
         Database::open(&path)
             .unwrap()
             .upsert_repo_scm_list_cache(&RepoScmListCacheRow {
                 repo_id: "r1".into(),
                 list_kind: "issues:open".into(),
                 provider: None,
-                payload: "[]".into(),
+                payload: r#"[{"number":1}]"#.into(),
                 error: Some("offline".into()),
                 fetched_at: String::new(),
             })

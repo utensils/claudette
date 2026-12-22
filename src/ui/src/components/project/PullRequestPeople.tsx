@@ -10,6 +10,7 @@ const SHOWN = 4;
 const NAME_KEY = {
   author: "pr_person_author",
   assigned: "pr_person_assigned",
+  reviewer: "pr_person_reviewer",
   requested: "pr_person_requested",
   approved: "pr_person_approved",
   changes_requested: "pr_person_changes_requested",

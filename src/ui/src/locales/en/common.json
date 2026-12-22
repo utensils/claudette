@@ -441,7 +441,7 @@
   "pr_review_waiting": "Waiting on review",
   "pr_review_from": "from {{names}}",
   "pr_review_required": "Review required",
-  "pr_review_nobody": "Nobody assigned",
+  "pr_review_nobody": "No reviewer requested",
   "pr_review_none": "No review yet",
   "pr_hit_limit_one": "Showing the {{count}} most recently opened",
   "pr_hit_limit_other": "Showing the {{count}} most recently opened",
@@ -461,5 +461,11 @@
   "pr_signin_title": "{{provider}} isn't signed in",
   "pr_signin_title_generic": "The provider isn't signed in",
   "pr_signin_body": "Claudette reads pull requests through the {{provider}} CLI. Run {{command}}, then retry.",
-  "pr_signin_body_generic": "Sign in to the provider's command-line tool, then retry."
+  "pr_signin_body_generic": "Sign in to the provider's command-line tool, then retry.",
+  "pr_person_reviewer": "{{name}}, reviewer",
+  "pr_review_commented": "Commented",
+  "pr_review_commented_by": "commented by {{names}}",
+  "pr_review_you_reviewer": "You're a reviewer",
+  "pr_review_has_reviewers": "Has reviewers",
+  "pr_stale_body_unknown": "Showing pull requests from an earlier refresh. The old rows stay on screen."
 }

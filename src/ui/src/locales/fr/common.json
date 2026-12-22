@@ -441,7 +441,7 @@
   "pr_review_waiting": "En attente de relecture",
   "pr_review_from": "de {{names}}",
   "pr_review_required": "Relecture requise",
-  "pr_review_nobody": "Personne d'assigné",
+  "pr_review_nobody": "Aucune relecture demandée",
   "pr_review_none": "Pas encore de relecture",
   "pr_hit_limit_one": "Affichage des {{count}} ouvertes le plus récemment",
   "pr_hit_limit_other": "Affichage des {{count}} ouvertes le plus récemment",
@@ -461,5 +461,11 @@
   "pr_signin_title": "{{provider}} n'est pas connecté",
   "pr_signin_title_generic": "Le fournisseur n'est pas connecté",
   "pr_signin_body": "Claudette lit les pull requests avec la CLI {{provider}}. Lancez {{command}}, puis réessayez.",
-  "pr_signin_body_generic": "Connectez-vous avec l'outil en ligne de commande du fournisseur, puis réessayez."
+  "pr_signin_body_generic": "Connectez-vous avec l'outil en ligne de commande du fournisseur, puis réessayez.",
+  "pr_person_reviewer": "{{name}}, relecteur",
+  "pr_review_commented": "Commentée",
+  "pr_review_commented_by": "commentée par {{names}}",
+  "pr_review_you_reviewer": "Vous êtes relecteur",
+  "pr_review_has_reviewers": "A des relecteurs",
+  "pr_stale_body_unknown": "Pull requests d'une actualisation précédente. Les anciennes lignes restent affichées."
 }

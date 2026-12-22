@@ -6,6 +6,7 @@ import {
   checksSummary,
   filterPullRequests,
   isSignInError,
+  isWebUrl,
   labelColor,
   labelOptions,
   personOptions,
@@ -158,8 +159,53 @@ describe("reviewSummary", () => {
     expect(reviewSummary(pr({ review_decision: "REVIEW_REQUIRED" }), null, false)).toEqual({
       kind: "review_required",
       approvals: 0,
+      commenters: [],
     });
     expect(reviewSummary(pr({}), null, false)).toEqual({ kind: "none" });
+  });
+});
+
+describe("reviews that aren't reported (GitLab) or are empty (GitHub)", () => {
+  // The GitLab list names reviewers, reviewed or not, and nothing about reviews.
+  const gitlab = pr({
+    latest_reviews: undefined,
+    requested_reviewers: [{ login: "jonas", name: null, kind: "user" }],
+  });
+
+  it("claims no approvals, waiting or request without review data", () => {
+    expect(reviewSummary(gitlab, "me", false)).toEqual({
+      kind: "reviewers",
+      from: [{ name: "jonas", isYou: false }],
+    });
+    expect(reviewSummary(gitlab, "jonas", false)).toEqual({ kind: "you_reviewer" });
+    expect(reviewSummary(gitlab, "me", true)).toEqual({ kind: "you_reviewer" });
+    expect(reviewSummary({ ...gitlab, requested_reviewers: [] }, "me", false)).toBeNull();
+    expect(pullRequestPeople(gitlab, "me").others[0].state).toBe("reviewer");
+  });
+
+  it("does claim them for an empty list", () => {
+    const github = { ...gitlab, latest_reviews: [] };
+    expect(reviewSummary(github, "me", false)).toMatchObject({ kind: "waiting" });
+    expect(reviewSummary(github, "jonas", false)).toEqual({ kind: "your_review", approvals: 0 });
+    expect(pullRequestPeople(github, "me").others[0].state).toBe("requested");
+  });
+
+  it("says who commented when nobody gave a verdict", () => {
+    const commented = pr({ latest_reviews: [review("ines", "COMMENTED")] });
+    expect(reviewSummary(commented, "me", false)).toEqual({
+      kind: "commented",
+      commenters: [{ name: "ines", isYou: false }],
+    });
+  });
+});
+
+describe("isWebUrl", () => {
+  it("passes only http and https", () => {
+    expect(isWebUrl("https://example.com/1")).toBe(true);
+    expect(isWebUrl("HTTP://example.com/1")).toBe(true);
+    for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "claudette://x", ""]) {
+      expect(isWebUrl(bad)).toBe(false);
+    }
   });
 });
 

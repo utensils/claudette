@@ -112,7 +112,7 @@
   "pr_review_waiting": "Aguardando revisão",
   "pr_review_from": "de {{names}}",
   "pr_review_required": "Revisão obrigatória",
-  "pr_review_nobody": "Ninguém atribuído",
+  "pr_review_nobody": "Nenhum revisor solicitado",
   "pr_review_none": "Ainda sem revisão",
   "pr_hit_limit_one": "Mostrando os {{count}} abertos mais recentemente",
   "pr_hit_limit_other": "Mostrando os {{count}} abertos mais recentemente",
@@ -132,5 +132,11 @@
   "pr_signin_title": "{{provider}} não está conectado",
   "pr_signin_title_generic": "O provedor não está conectado",
   "pr_signin_body": "O Claudette lê pull requests pela CLI do {{provider}}. Execute {{command}} e tente novamente.",
-  "pr_signin_body_generic": "Entre na ferramenta de linha de comando do provedor e tente novamente."
+  "pr_signin_body_generic": "Entre na ferramenta de linha de comando do provedor e tente novamente.",
+  "pr_person_reviewer": "{{name}}, revisor",
+  "pr_review_commented": "Comentado",
+  "pr_review_commented_by": "comentado por {{names}}",
+  "pr_review_you_reviewer": "Você é revisor",
+  "pr_review_has_reviewers": "Tem revisores",
+  "pr_stale_body_unknown": "Mostrando os pull requests de uma atualização anterior. As linhas antigas continuam na tela."
 }

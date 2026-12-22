@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Button } from "../ui";
 import { isSignInError, providerCli } from "./pullRequestModel";
-import { formatAge } from "./PullRequestToolbar";
+import { formatAge } from "./relativeAge";
 import styles from "./PullRequests.module.css";
 
 export function Notice({
@@ -35,7 +35,7 @@ export function Notice({
 }
 
 /** A failed fetch: not signed in, or anything else. `staleSince` is set when
- *  earlier rows are still on screen. */
+ *  earlier rows are still on screen, and empty when their age is unknown. */
 export function FetchErrorNotice({
   error,
   provider,
@@ -58,10 +58,11 @@ export function FetchErrorNotice({
         ? t("pr_signin_body", { provider: cli.name, command: cli.login })
         : t("pr_signin_body_generic"),
     );
-  } else if (!staleSince) {
+  } else if (staleSince === null) {
     lines.push(t("repo_prs_load_failed"));
   }
   if (age) lines.push(t("pr_stale_body", { age }));
+  else if (staleSince !== null) lines.push(t("pr_stale_body_unknown"));
   const title = !signIn
     ? t("pr_refresh_failed_title")
     : cli

@@ -110,7 +110,7 @@
   "pr_review_waiting": "等待审查",
   "pr_review_from": "等待 {{names}}",
   "pr_review_required": "需要审查",
-  "pr_review_nobody": "未指定审查者",
+  "pr_review_nobody": "未请求审查者",
   "pr_review_none": "尚无审查",
   "pr_hit_limit_one": "显示最近打开的 {{count}} 个",
   "pr_hit_limit_other": "显示最近打开的 {{count}} 个",
@@ -130,5 +130,11 @@
   "pr_signin_title": "{{provider}} 未登录",
   "pr_signin_title_generic": "提供方未登录",
   "pr_signin_body": "Claudette 通过 {{provider}} CLI 读取拉取请求。运行 {{command}} 后重试。",
-  "pr_signin_body_generic": "请在提供方的命令行工具中登录后重试。"
+  "pr_signin_body_generic": "请在提供方的命令行工具中登录后重试。",
+  "pr_person_reviewer": "{{name}}，审查者",
+  "pr_review_commented": "有评论",
+  "pr_review_commented_by": "{{names}} 评论过",
+  "pr_review_you_reviewer": "你是审查者",
+  "pr_review_has_reviewers": "已有审查者",
+  "pr_stale_body_unknown": "当前显示较早一次刷新的拉取请求。旧数据保留在屏幕上。"
 }

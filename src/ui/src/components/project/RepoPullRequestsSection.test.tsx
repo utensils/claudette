@@ -211,6 +211,25 @@ describe("stale and error states", () => {
     expect(refresh).toHaveBeenCalled();
   });
 
+  it("claims no age for old rows whose fetch time is unknown", async () => {
+    setOpen([makePr(10)], { error: "rate limited", fetched_at: "" });
+    const ui = await render();
+    expect(ui.textContent).toContain("from an earlier refresh");
+    expect(ui.textContent).not.toContain("ago");
+    expect(ui.textContent).not.toContain("Could not load");
+  });
+
+  it("stops the age timer while Settings covers the page", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date", "setInterval", "clearInterval"] });
+    setOpen([makePr(1)]);
+    await render();
+    expect(vi.getTimerCount()).toBe(1);
+    await actUi(() => useAppStore.setState({ settingsOpen: true }));
+    expect(vi.getTimerCount()).toBe(0);
+    await actUi(() => useAppStore.setState({ settingsOpen: false }));
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
   it("shows only the error when nothing is cached", async () => {
     setOpen([], failed);
     const ui = await render();
@@ -293,6 +312,46 @@ describe("rows", () => {
     const styled = [...ui.querySelectorAll("tbody [style]")].map((el) => el.getAttribute("style"));
     expect(styled.join()).toContain(`#${"00ff00"}`);
     expect(styled.join()).not.toContain("url(");
+  });
+
+  it("shows a GitLab row without claiming who is waiting", async () => {
+    setOpen([
+      makePr(1, {
+        updated_at: "2026-12-22T11:00:00Z",
+        requested_reviewers: [{ login: "jonas", name: null, kind: "user" }],
+      }),
+    ]);
+    const ui = await render();
+    expect(ui.textContent).toContain("Has reviewers");
+    expect(ui.textContent).not.toContain("Waiting on review");
+    expect(ui.querySelector('[aria-label="jonas, reviewer"]')).toBeTruthy();
+  });
+
+  it("counts seconds for a review under a minute old", async () => {
+    setOpen([
+      makePr(1, {
+        review_decision: "CHANGES_REQUESTED",
+        latest_reviews: [
+          {
+            login: "tess",
+            state: "CHANGES_REQUESTED",
+            submitted_at: new Date(NOW.getTime() - 30_000).toISOString(),
+          },
+        ],
+      }),
+    ]);
+    const ui = await render();
+    expect(ui.textContent).toContain("by tess, 30s ago");
+  });
+
+  it("links only a web URL and lets the title pick its direction", async () => {
+    setOpen([makePr(1, { url: "javascript:alert(1)" }), makePr(2)]);
+    const ui = await render();
+    const titles = [...ui.querySelectorAll("tbody th [dir]")];
+    expect(titles.map((el) => [el.getAttribute("dir"), el.getAttribute("role")])).toEqual([
+      ["auto", null],
+      ["auto", "link"],
+    ]);
   });
 
   it("opens the PR from its title link", async () => {

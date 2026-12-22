@@ -13,11 +13,13 @@ import { PullRequestPeople } from "./PullRequestPeople";
 import { PullRequestWorkspaceSlot } from "./PullRequestWorkspaceSlot";
 import {
   checksSummary,
+  isWebUrl,
   labelColor,
   reviewSummary,
   type ReviewSummary,
 } from "./pullRequestModel";
 import { buildModelSubmenuItems, sendToNewWorkspace } from "./sendToNewWorkspace";
+import { formatAge } from "./relativeAge";
 import { formatTimeAgo } from "./timeAgo";
 import styles from "./PullRequests.module.css";
 
@@ -48,6 +50,8 @@ export function PullRequestRow({ repoId, pr, currentUser, inReviewQueue }: PullR
   const state = STATE_ICON[pr.state] ?? STATE_ICON.open;
   const checks = checksSummary(pr);
   const review = reviewSummary(pr, currentUser, inReviewQueue);
+  const linkable = isWebUrl(pr.url);
+  const branches = `${pr.base} ← ${pr.branch}`;
 
   const copyUrl = async () => {
     try {
@@ -70,7 +74,11 @@ export function PullRequestRow({ repoId, pr, currentUser, inReviewQueue }: PullR
   };
 
   const menuItems = (): ContextMenuItem[] => [
-    { label: t("repo_open_in_browser"), onSelect: () => void openUrl(pr.url) },
+    {
+      label: t("repo_open_in_browser"),
+      onSelect: () => void openUrl(pr.url),
+      disabled: !linkable,
+    },
     { label: t("repo_copy_url"), onSelect: () => void copyUrl() },
     { label: t("repo_pr_new_workspace_in_repo"), onSelect: () => void newWorkspaceInRepo() },
     { type: "separator" },
@@ -118,15 +126,22 @@ export function PullRequestRow({ repoId, pr, currentUser, inReviewQueue }: PullR
             <Icon name={state.icon} size={14} label={t(state.labelKey)} />
           </span>
           <div className={styles.titleBody}>
-            <button
-              type="button"
-              role="link"
-              className={styles.titleLink}
-              title={`${pr.base} ← ${pr.branch}`}
-              onClick={() => void openUrl(pr.url)}
-            >
-              {pr.title}
-            </button>
+            {linkable ? (
+              <button
+                type="button"
+                role="link"
+                dir="auto"
+                className={styles.titleLink}
+                title={branches}
+                onClick={() => void openUrl(pr.url)}
+              >
+                {pr.title}
+              </button>
+            ) : (
+              <span dir="auto" className={styles.titleText} title={branches}>
+                {pr.title}
+              </span>
+            )}
             <div className={styles.meta}>
               <span className={styles.mono}>#{pr.number}</span>
               {(pr.additions != null || pr.deletions != null) && (
@@ -207,6 +222,8 @@ function ReviewCell({ review }: { review: ReviewSummary }) {
   const { t } = useTranslation();
   const approvals = (count: number) =>
     count === 0 ? t("pr_review_no_approvals") : t("pr_review_approvals", { count });
+  const names = (people: { name: string; isYou: boolean }[]) =>
+    people.map((r) => (r.isYou ? t("pr_you") : r.name)).join(", ");
   let title: string;
   let sub: string | null;
   switch (review.kind) {
@@ -221,7 +238,9 @@ function ReviewCell({ review }: { review: ReviewSummary }) {
     case "changes_requested": {
       title = t("pr_review_changes");
       const name = review.byYou ? t("pr_you") : review.by;
-      const age = formatTimeAgo(review.at);
+      const age = review.at
+        ? formatAge(review.at, (n) => t("time_ago_seconds", { n }))
+        : "";
       sub = !name
         ? null
         : age
@@ -235,17 +254,32 @@ function ReviewCell({ review }: { review: ReviewSummary }) {
       break;
     case "waiting":
       title = t("pr_review_waiting");
-      sub = t("pr_review_from", {
-        names: review.from.map((r) => (r.isYou ? t("pr_you") : r.name)).join(", "),
-      });
+      sub = t("pr_review_from", { names: names(review.from) });
       break;
     case "review_required":
       title = t("pr_review_required");
-      sub = review.approvals > 0 ? approvals(review.approvals) : t("pr_review_nobody");
+      sub =
+        review.approvals > 0
+          ? approvals(review.approvals)
+          : review.commenters.length > 0
+            ? t("pr_review_commented_by", { names: names(review.commenters) })
+            : t("pr_review_nobody");
+      break;
+    case "commented":
+      title = t("pr_review_commented");
+      sub = t("pr_review_by", { name: names(review.commenters) });
       break;
     case "none":
       title = t("pr_review_none");
       sub = t("pr_review_nobody");
+      break;
+    case "you_reviewer":
+      title = t("pr_review_you_reviewer");
+      sub = null;
+      break;
+    case "reviewers":
+      title = t("pr_review_has_reviewers");
+      sub = names(review.from);
       break;
   }
   return (

@@ -114,7 +114,7 @@
   "pr_review_waiting": "Wartet auf Review",
   "pr_review_from": "von {{names}}",
   "pr_review_required": "Review erforderlich",
-  "pr_review_nobody": "Niemand zugewiesen",
+  "pr_review_nobody": "Kein Review angefragt",
   "pr_review_none": "Noch kein Review",
   "pr_hit_limit_one": "Die {{count}} zuletzt geöffneten werden angezeigt",
   "pr_hit_limit_other": "Die {{count}} zuletzt geöffneten werden angezeigt",
@@ -134,5 +134,11 @@
   "pr_signin_title": "{{provider}} ist nicht angemeldet",
   "pr_signin_title_generic": "Der Anbieter ist nicht angemeldet",
   "pr_signin_body": "Claudette liest Pull Requests über die {{provider}}-CLI. Führe {{command}} aus und versuche es erneut.",
-  "pr_signin_body_generic": "Melde dich im Kommandozeilenwerkzeug des Anbieters an und versuche es erneut."
+  "pr_signin_body_generic": "Melde dich im Kommandozeilenwerkzeug des Anbieters an und versuche es erneut.",
+  "pr_person_reviewer": "{{name}}, Reviewer",
+  "pr_review_commented": "Kommentiert",
+  "pr_review_commented_by": "kommentiert von {{names}}",
+  "pr_review_you_reviewer": "Du bist Reviewer",
+  "pr_review_has_reviewers": "Hat Reviewer",
+  "pr_stale_body_unknown": "Angezeigt werden die Pull Requests einer früheren Aktualisierung. Die alten Zeilen bleiben sichtbar."
 }

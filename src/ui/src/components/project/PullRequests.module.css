@@ -132,8 +132,14 @@
   color: var(--text-muted);
 }
 
+/* The last column stays pinned at the right edge, so the workspace (and its
+   actions) is visible however narrow the table gets. */
 .scroll {
+  --pin-width: 184px;
+  container-type: inline-size;
   overflow-x: auto;
+  /* Scrolls a focused element clear of the pinned column. */
+  scroll-padding-inline-end: var(--pin-width);
 }
 
 .table {
@@ -187,10 +193,29 @@
   width: 46%;
 }
 
+.table tr > :last-child {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  width: var(--pin-width);
+  min-width: var(--pin-width);
+  background: var(--surface-raised);
+  border-left: 1px solid var(--border-subtle);
+}
+
+/* The hover wash is translucent: lay it over the opaque fill. */
+.table tbody tr:hover > :last-child {
+  background:
+    linear-gradient(var(--hover-bg-subtle), var(--hover-bg-subtle)),
+    var(--surface-raised);
+}
+
 .titleCell {
   display: flex;
   gap: 12px;
-  min-width: 280px;
+  /* Gives way in a narrow box, to stay clear of the pinned column. */
+  min-width: clamp(160px, calc(100cqw - var(--pin-width) - 48px), 280px);
 }
 
 .stateIcon {
@@ -205,6 +230,11 @@
   align-items: flex-start;
   gap: 4px;
   min-width: 0;
+}
+
+.titleText {
+  font-weight: var(--type-body-strong-weight);
+  overflow-wrap: anywhere;
 }
 
 .titleLink {

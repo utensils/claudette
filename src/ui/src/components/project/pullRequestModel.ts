@@ -115,6 +115,8 @@ export function hitFetchLimit(payload: RepoPullRequestsPayload): boolean {
 export type PersonState =
   | "author"
   | "assigned"
+  /** Listed as a reviewer by a provider that doesn't say who has reviewed. */
+  | "reviewer"
   | "requested"
   | "approved"
   | "changes_requested"
@@ -137,6 +139,12 @@ const REVIEW_PERSON_STATE: Record<ReviewState, PersonState> = {
   UNKNOWN: "reviewed",
 };
 
+/** Whether the provider says who has reviewed. GitLab doesn't, and keeps a
+ *  reviewer listed after they do, so a listed reviewer is not a pending one. */
+function reportsReviews(pr: PullRequest): boolean {
+  return pr.latest_reviews != null;
+}
+
 /**
  * The PR's author and, separately, everyone else on it, one entry each.
  * Reviewers come before people who are only assigned. An outstanding request
@@ -155,8 +163,9 @@ export function pullRequestPeople(
     others.set(key, { key, name, state, isYou: !team && isYou(login) });
   };
   for (const r of pr.latest_reviews ?? []) put(r.login, r.login, REVIEW_PERSON_STATE[r.state]);
+  const listed: PersonState = reportsReviews(pr) ? "requested" : "reviewer";
   for (const r of pr.requested_reviewers ?? []) {
-    put(r.login, r.name || r.login, "requested", r.kind === "team");
+    put(r.login, r.name || r.login, listed, r.kind === "team");
   }
   for (const login of pr.assignees ?? []) {
     if (!others.has(fold(login))) put(login, login, "assigned");
@@ -180,14 +189,20 @@ function hasReviewDetails(pr: PullRequest): boolean {
   );
 }
 
+type Reviewer = { name: string; isYou: boolean };
+
 export type ReviewSummary =
   | { kind: "draft" }
   | { kind: "your_review"; approvals: number }
   | { kind: "changes_requested"; by: string | null; byYou: boolean; at: string | null }
   | { kind: "approved"; approvals: number }
-  | { kind: "waiting"; from: { name: string; isYou: boolean }[] }
-  | { kind: "review_required"; approvals: number }
-  | { kind: "none" };
+  | { kind: "waiting"; from: Reviewer[] }
+  | { kind: "review_required"; approvals: number; commenters: Reviewer[] }
+  | { kind: "commented"; commenters: Reviewer[] }
+  | { kind: "none" }
+  // The two below are all that can be said when reviews aren't reported.
+  | { kind: "you_reviewer" }
+  | { kind: "reviewers"; from: Reviewer[] };
 
 export function reviewSummary(
   pr: PullRequest,
@@ -197,14 +212,17 @@ export function reviewSummary(
   inReviewQueue: boolean,
 ): ReviewSummary | null {
   if (pr.draft || pr.state === "draft") return { kind: "draft" };
+  const reported = reportsReviews(pr);
   const requested = pr.requested_reviewers ?? [];
   const reviews = pr.latest_reviews ?? [];
   const approvals = reviews.filter((r) => r.state === "APPROVED").length;
-  const askedOfYou =
-    inReviewQueue ||
-    requested.some((r) => r.kind !== "team" && isSameLogin(r.login, currentUser));
-  if (askedOfYou) return { kind: "your_review", approvals };
-  if (!hasReviewDetails(pr)) return null;
+  const listed = (): Reviewer[] =>
+    requested.map((r) => ({
+      name: r.name || r.login,
+      isYou: r.kind !== "team" && isSameLogin(r.login, currentUser),
+    }));
+  const askedOfYou = inReviewQueue || listed().some((r) => r.isYou);
+  if (askedOfYou && reported) return { kind: "your_review", approvals };
 
   const decision = pr.review_decision;
   const objections = reviews
@@ -219,20 +237,28 @@ export function reviewSummary(
       at: latest?.submitted_at ?? null,
     };
   }
+  if (!reported) {
+    if (decision === "APPROVED") return { kind: "approved", approvals: 0 };
+    if (askedOfYou) return { kind: "you_reviewer" };
+    return requested.length > 0 ? { kind: "reviewers", from: listed() } : null;
+  }
+  if (!hasReviewDetails(pr)) return null;
   if (decision === "APPROVED" || (!decision && approvals > 0 && requested.length === 0)) {
     return { kind: "approved", approvals };
   }
-  if (requested.length > 0) {
-    return {
-      kind: "waiting",
-      from: requested.map((r) => ({
-        name: r.name || r.login,
-        isYou: r.kind !== "team" && isSameLogin(r.login, currentUser),
-      })),
-    };
+  if (requested.length > 0) return { kind: "waiting", from: listed() };
+  const commenters = reviews
+    .filter((r) => r.state === "COMMENTED")
+    .map((r) => ({ name: r.login, isYou: isSameLogin(r.login, currentUser) }));
+  if (decision === "REVIEW_REQUIRED") {
+    return { kind: "review_required", approvals, commenters };
   }
-  if (decision === "REVIEW_REQUIRED") return { kind: "review_required", approvals };
-  return { kind: "none" };
+  return commenters.length > 0 ? { kind: "commented", commenters } : { kind: "none" };
+}
+
+/** A provider's URL is stranger-supplied: only web links are opened. */
+export function isWebUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
 }
 
 export type ChecksSummary =

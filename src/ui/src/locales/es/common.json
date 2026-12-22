@@ -112,7 +112,7 @@
   "pr_review_waiting": "Esperando revisión",
   "pr_review_from": "de {{names}}",
   "pr_review_required": "Requiere revisión",
-  "pr_review_nobody": "Nadie asignado",
+  "pr_review_nobody": "No se ha pedido revisor",
   "pr_review_none": "Sin revisión todavía",
   "pr_hit_limit_one": "Se muestran las {{count}} abiertas más recientemente",
   "pr_hit_limit_other": "Se muestran las {{count}} abiertas más recientemente",
@@ -132,5 +132,11 @@
   "pr_signin_title": "No has iniciado sesión en {{provider}}",
   "pr_signin_title_generic": "No has iniciado sesión en el proveedor",
   "pr_signin_body": "Claudette lee las pull requests con la CLI de {{provider}}. Ejecuta {{command}} y vuelve a intentarlo.",
-  "pr_signin_body_generic": "Inicia sesión en la herramienta de línea de comandos del proveedor y vuelve a intentarlo."
+  "pr_signin_body_generic": "Inicia sesión en la herramienta de línea de comandos del proveedor y vuelve a intentarlo.",
+  "pr_person_reviewer": "{{name}}, revisor",
+  "pr_review_commented": "Comentada",
+  "pr_review_commented_by": "comentada por {{names}}",
+  "pr_review_you_reviewer": "Eres revisor",
+  "pr_review_has_reviewers": "Tiene revisores",
+  "pr_stale_body_unknown": "Se muestran las pull requests de una actualización anterior. Las filas anteriores siguen en pantalla."
 }

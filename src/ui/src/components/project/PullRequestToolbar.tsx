@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useAppStore } from "../../stores/useAppStore";
 import { Icon, SegmentedControl } from "../ui";
 import type { PersonOption, PullRequestFilter, PullRequestQuery } from "./pullRequestModel";
-import { formatTimeAgo } from "./timeAgo";
+import { formatAge } from "./relativeAge";
 import styles from "./PullRequests.module.css";
 
 const FILTERS = [
@@ -115,17 +116,25 @@ export function PullRequestToolbar(props: PullRequestToolbarProps) {
 function UpdatedAgo({ fetchedAt }: { fetchedAt: string }) {
   const { t } = useTranslation();
   const [, setTick] = useState(0);
+  // Settings hides the page without unmounting it.
+  const covered = useAppStore((s) => s.settingsOpen);
   useEffect(() => {
-    const id = setInterval(() => setTick((n) => n + 1), TICK_MS);
-    return () => clearInterval(id);
-  }, []);
+    if (covered) return;
+    let id: ReturnType<typeof setInterval> | undefined;
+    const tick = () => setTick((n) => n + 1);
+    const onVisibility = () => {
+      clearInterval(id);
+      if (document.visibilityState !== "visible") return;
+      tick();
+      id = setInterval(tick, TICK_MS);
+    };
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [covered]);
   const age = formatAge(fetchedAt, (n) => t("time_ago_seconds", { n }));
   return age ? <span className={styles.sub}>{t("pr_updated_ago", { age })}</span> : null;
-}
-
-/** `formatTimeAgo`, but counting seconds under a minute. */
-export function formatAge(iso: string, seconds: (n: number) => string): string {
-  const elapsed = (Date.now() - Date.parse(iso)) / 1000;
-  if (Number.isNaN(elapsed)) return "";
-  return elapsed < 60 ? seconds(Math.max(0, Math.floor(elapsed))) : formatTimeAgo(iso);
 }

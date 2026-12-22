@@ -713,7 +713,10 @@ pub async fn list_repo_open_pull_requests(
         if let Some(entry) = entries.get(&cache_key)
             && entry.is_fresh()
         {
-            let current_user = state.scm_current_user.get(&provider_name, &repo_id).await;
+            let current_user = state
+                .scm_current_user
+                .known(&state.db_path, &provider_name, &repo_id)
+                .await;
             return Ok(pull_requests_payload_from_entry(
                 entry,
                 scope,
@@ -743,25 +746,26 @@ pub async fn list_repo_open_pull_requests(
                 .await,
         )
     };
-    let fetch_user = state
-        .scm_current_user
-        .get_or_lookup(&provider_name, &repo_id, || async {
-            let _permit = state
-                .scm_semaphore
-                .acquire()
-                .await
-                .map_err(|e| e.to_string())?;
-            let registry = state.plugins.read().await;
-            registry
-                .call_operation(
-                    &provider_name,
-                    CURRENT_USER_OPERATION,
-                    serde_json::json!({}),
-                    ws_info.clone(),
-                )
-                .await
-                .map_err(|e| e.to_string())
-        });
+    let fetch_user =
+        state
+            .scm_current_user
+            .resolve(&state.db_path, &provider_name, &repo_id, || async {
+                let _permit = state
+                    .scm_semaphore
+                    .acquire()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let registry = state.plugins.read().await;
+                registry
+                    .call_operation(
+                        &provider_name,
+                        CURRENT_USER_OPERATION,
+                        serde_json::json!({}),
+                        ws_info.clone(),
+                    )
+                    .await
+                    .map_err(|e| e.to_string())
+            });
     let (result, current_user) = tokio::join!(fetch_list, fetch_user);
     let result = result?;
 
@@ -896,7 +900,8 @@ fn issues_payload_from_entry(
     RepoIssuesPayload {
         issues,
         scope,
-        fetched_at: entry.fetched_at.clone().unwrap_or_else(now_iso),
+        // Empty when unknown: "now" would date rows that may be old.
+        fetched_at: entry.fetched_at.clone().unwrap_or_default(),
         error: entry.error.clone(),
         unsupported: entry.unsupported,
         provider: entry.provider.clone().or(provider),
@@ -913,7 +918,8 @@ fn pull_requests_payload_from_entry(
     RepoPullRequestsPayload {
         pull_requests,
         scope,
-        fetched_at: entry.fetched_at.clone().unwrap_or_else(now_iso),
+        // Empty when unknown: "now" would date rows that may be old.
+        fetched_at: entry.fetched_at.clone().unwrap_or_default(),
         error: entry.error.clone(),
         unsupported: entry.unsupported,
         provider: entry.provider.clone().or(provider),
