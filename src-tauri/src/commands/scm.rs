@@ -70,6 +70,9 @@ struct WorkspaceContext {
     workspace: claudette::model::Workspace,
     repo: claudette::model::Repository,
     manual_override: Option<String>,
+    /// The pull request a review workspace reviews. Its own branch is not the
+    /// pull request's, so its status is looked up by number.
+    review_pr: Option<u64>,
 }
 
 /// Look up workspace, repository, and SCM provider override from the database,
@@ -96,10 +99,12 @@ async fn lookup_workspace_context(
             .ok_or("Repository not found")?;
         let key = format!("repo:{}:scm_provider", repo.id);
         let manual_override = db.get_app_setting(&key).ok().flatten();
+        let review_pr = super::review_workspace::reviewed_pr(&db, workspace_id);
         WorkspaceContext {
             workspace,
             repo,
             manual_override,
+            review_pr,
         }
     };
 
@@ -256,13 +261,13 @@ pub async fn load_scm_detail(
         }
     }
 
-    let branch = ctx.workspace.branch_name.clone();
     let registry = state.inner().plugins_snapshot().await;
-    let (prs_result, ci_result) = fetch_branch_scm_results(
+    let (branch, prs_result, ci_result) = super::review_workspace::fetch_scm_results(
         &registry,
         &state.scm_semaphore,
         &provider_name,
-        &branch,
+        ctx.review_pr,
+        &ctx.workspace.branch_name,
         ws_info,
     )
     .await?;
@@ -522,8 +527,8 @@ fn read_project_view_flag(db: &Database) -> bool {
 ///   project-view section is hidden when this happens.
 /// - `Err(e)` — transient git failure (e.g. unreadable remote). Callers
 ///   surface the error and preserve any cached data.
-async fn resolve_repo_provider(
-    state: &State<'_, AppState>,
+pub(crate) async fn resolve_repo_provider(
+    state: &AppState,
     repo_id: &str,
 ) -> Result<(Option<String>, claudette::model::Repository), String> {
     let (manual_override, repo) = {
@@ -557,7 +562,7 @@ async fn resolve_repo_provider(
     Ok((provider_name, repo))
 }
 
-fn make_workspace_info_for_repo(repo: &claudette::model::Repository) -> WorkspaceInfo {
+pub(crate) fn make_workspace_info_for_repo(repo: &claudette::model::Repository) -> WorkspaceInfo {
     // Project-view aggregation has no associated workspace — synthesize a
     // WorkspaceInfo that points the plugin's host.exec at the repo's main
     // checkout. The Lua plugins only read worktree_path / repo_path /
@@ -939,6 +944,9 @@ pub async fn create_workspace_scm_link(
         url,
         title,
         created_at: String::new(),
+        purpose: claudette::db::work_purpose(),
+        reviewed_sha: None,
+        reviewed_at: None,
     };
     db.upsert_workspace_scm_link(&row)
         .map_err(|e| e.to_string())?;
@@ -1381,7 +1389,7 @@ async fn persist_scm_cache(
     }
 }
 
-async fn fetch_branch_scm_results(
+pub(super) async fn fetch_branch_scm_results(
     registry: &claudette::plugin_runtime::PluginRegistry,
     scm_semaphore: &tokio::sync::Semaphore,
     provider_name: &str,
@@ -1537,13 +1545,13 @@ async fn poll_workspace_scm(app_state: &AppState, workspace_id: &str) -> Option<
         }
     }
 
-    let branch = ctx.workspace.branch_name.clone();
     let registry = app_state.plugins_snapshot().await;
-    let (prs_result, ci_result) = fetch_branch_scm_results(
+    let (branch, prs_result, ci_result) = super::review_workspace::fetch_scm_results(
         &registry,
         &app_state.scm_semaphore,
         &provider_name,
-        &branch,
+        ctx.review_pr,
+        &ctx.workspace.branch_name,
         ws_info,
     )
     .await
@@ -2207,7 +2215,8 @@ fn format_ci_auto_fix_prompt(
 
 /// Whether a CI failure on `workspace_id` starts an auto-fix session.
 /// Workspaces of an active or paused factory never do: the lead decides
-/// how to fix a worker.
+/// how to fix a worker. Nor do review workspaces: the failure is the pull
+/// request author's, and nothing in there may edit files.
 fn should_start_ci_auto_fix(
     failure_to_fix: bool,
     db_path: &std::path::Path,
@@ -2224,7 +2233,8 @@ fn should_start_ci_auto_fix(
         );
         return false;
     }
-    true
+    !Database::open(db_path)
+        .is_ok_and(|db| super::review_workspace::reviewed_pr(&db, workspace_id).is_some())
 }
 
 async fn auto_create_ci_fix_session(
@@ -2969,6 +2979,17 @@ mod tests {
         assert!(!should_start_ci_auto_fix(true, &db_path, "lead"));
         assert!(should_start_ci_auto_fix(true, &db_path, "plain"));
         assert!(!should_start_ci_auto_fix(false, &db_path, "plain"));
+
+        // A review workspace's failing checks are the author's to fix.
+        let link = claudette::db::NewReviewLink {
+            number: 7,
+            url: "u",
+            title: "t",
+            head_sha: "a",
+        };
+        db.insert_review_workspace(&fixture_workspace("review", "r1", "review-7"), link)
+            .unwrap();
+        assert!(!should_start_ci_auto_fix(true, &db_path, "review"));
     }
 
     #[test]

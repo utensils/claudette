@@ -200,9 +200,9 @@ end
 function M.get_pull_request(args)
     local data = glab({
         "mr", "view", tostring(args.number),
-        "--output-format", "json",
+        "--output", "json",
     })
-    return with_merged_at({
+    local mr = with_merged_at({
         number = data.iid,
         title = data.title,
         state = data.state == "opened" and "open" or data.state,
@@ -212,6 +212,17 @@ function M.get_pull_request(args)
         base = data.target_branch,
         draft = data.draft or false,
     }, data)
+    -- What a review workspace needs. `is_fork` is only set when GitLab names
+    -- both projects; the host treats a missing one as a fork.
+    if type(data.sha) == "string" then
+        mr.head_sha = data.sha
+    end
+    if type(data.source_project_id) == "number"
+        and type(data.target_project_id) == "number"
+    then
+        mr.is_fork = data.source_project_id ~= data.target_project_id
+    end
+    return mr
 end
 
 -- Normalize glab's MR JSON shape to our canonical PullRequest fields.

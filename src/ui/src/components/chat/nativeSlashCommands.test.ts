@@ -1034,6 +1034,27 @@ describe("/permissions handler", () => {
     );
   });
 
+  it.each(["", "full", "readonly", "bogus"])(
+    "shows the review level and never changes it (%j)",
+    async (arg) => {
+      const ctx = makeCtx({ permissionLevel: "review" });
+      await resolveNativeHandler("permissions")!.execute(ctx, arg);
+      expect(ctx.setPermissionLevel).not.toHaveBeenCalled();
+      expect(ctx.addLocalMessage).toHaveBeenCalledWith(
+        expect.stringContaining("Review (read-only)"),
+      );
+    },
+  );
+
+  it("doesn't offer review as a mode to pick", async () => {
+    const ctx = makeCtx({ permissionLevel: "full" });
+    await resolveNativeHandler("permissions")!.execute(ctx, "review");
+    expect(ctx.setPermissionLevel).not.toHaveBeenCalled();
+    expect(ctx.addLocalMessage).toHaveBeenCalledWith(
+      expect.stringContaining("unknown mode"),
+    );
+  });
+
   it("updates level when given a valid mode", async () => {
     const ctx = makeCtx({ permissionLevel: "full" });
     const handler = resolveNativeHandler("permissions")!;

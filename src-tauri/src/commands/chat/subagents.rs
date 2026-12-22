@@ -117,6 +117,7 @@ pub(super) fn observe_process(
                     restore_controls = true;
                 }
                 Ok(event) => {
+                    crate::commands::review_workspace::observe_process(&session, pid, &event);
                     if let Some(update) = tracker.observe(&event) {
                         let state = app.state::<AppState>();
                         let agents = state.agents.read().await;
@@ -134,6 +135,7 @@ pub(super) fn observe_process(
                 }
             }
         }
+        crate::commands::review_workspace::process_gone(&session, pid);
         if let Some(replay) = &mut controls {
             sync_controls(&app, &workspace, &session, pid, generation, replay.finish()).await;
         }

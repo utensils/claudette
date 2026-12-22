@@ -37,6 +37,7 @@ pub mod remote;
 pub mod repo_web;
 pub mod repository;
 pub mod review_settings;
+pub mod review_workspace;
 pub mod scheduling;
 pub mod scm;
 pub mod session_dirs;
