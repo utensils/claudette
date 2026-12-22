@@ -6,19 +6,22 @@ use futures::stream::{self, StreamExt};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use claudette::db::{Database, RepoScmListCacheRow, WorkspaceScmLinkRow};
+use claudette::db::{Database, WorkspaceScmLinkRow};
 use claudette::mcp_supervisor::McpSupervisor;
 use claudette::plugin_runtime::PluginError;
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::scm::auto_archive::{self, AutoArchiveVerdict, ObservedPr};
 use claudette::scm::current_user::CURRENT_USER_OPERATION;
 use claudette::scm::detect;
+use claudette::scm::repo_list::{
+    RepoListEntry, build_repo_list_entry, persist_repo_list_entry, seed_repo_lists_from_db,
+};
 use claudette::scm::types::{
     CiCheck, CiCheckStatus, CiFailureLog, CiOverallStatus, Issue, IssueScope, PullRequest,
-    PullRequestScope, list_hit_limit, pull_request_list_limit,
+    PullRequestScope, pull_request_list_limit,
 };
 
-use crate::state::{AppState, AsyncGateEntry, RepoListEntry, ScmCacheEntry};
+use crate::state::{AppState, AsyncGateEntry, ScmCacheEntry};
 
 #[derive(Serialize)]
 pub struct PluginInfo {
@@ -451,12 +454,6 @@ pub async fn scm_refresh(
 /// mistakenly invokes the command.
 const PROJECT_VIEW_ISSUES_PRS_ENABLED_KEY: &str = "project_view_issues_prs_enabled";
 
-/// TTL for the repo-wide SCM list cache. Project-view sections poll on a
-/// 60s cadence; the cache TTL is shorter so a manual refresh that lands
-/// inside the poll window still gets fresh data instead of replaying the
-/// last poll result. Mirrors `load_scm_detail`'s 10s cache TTL.
-const REPO_LIST_CACHE_TTL_SECS: u64 = 10;
-
 /// Default number of items requested from the plugin per list operation.
 /// Sized to cover the "Show all" expander (`ALL_VISIBLE_LIMIT = 50` on the
 /// frontend) so the user never sees fewer rows than what would fit. Beyond
@@ -578,103 +575,6 @@ pub(crate) fn make_workspace_info_for_repo(repo: &claudette::model::Repository) 
     }
 }
 
-fn cache_fresh(entry: &RepoListEntry) -> bool {
-    entry.last_fetched.elapsed().as_secs() < REPO_LIST_CACHE_TTL_SECS
-}
-
-/// Persist a repo-wide list cache row to SQLite. Best-effort — failures
-/// are logged and swallowed so an unwritable cache row never blocks the
-/// in-memory return path.
-async fn persist_repo_list_cache(
-    db_path: &std::path::Path,
-    repo_id: &str,
-    list_kind: &str,
-    provider: Option<&str>,
-    payload_json: &str,
-    error: Option<&str>,
-) {
-    match Database::open(db_path) {
-        Ok(db) => {
-            if let Err(e) = db.upsert_repo_scm_list_cache(&RepoScmListCacheRow {
-                repo_id: repo_id.to_string(),
-                list_kind: list_kind.to_string(),
-                provider: provider.map(str::to_string),
-                payload: payload_json.to_string(),
-                error: error.map(str::to_string),
-                fetched_at: String::new(),
-            }) {
-                tracing::warn!(
-                    target: "claudette::scm",
-                    repo_id = %repo_id,
-                    list_kind = %list_kind,
-                    error = %e,
-                    "failed to persist repo SCM list cache"
-                );
-            }
-        }
-        Err(e) => {
-            tracing::warn!(
-                target: "claudette::scm",
-                error = %e,
-                "failed to open DB for repo SCM list cache persistence"
-            );
-        }
-    }
-}
-
-/// Hydrate `repo_scm_lists_cache` from SQLite at boot. Mirrors
-/// [`seed_scm_cache_from_db`] — anchors `last_fetched` 60s in the past so
-/// the first poll cycle treats every entry as stale and refreshes it.
-async fn seed_repo_scm_lists_cache_from_db(
-    db_path: &std::path::Path,
-    cache: &crate::state::RepoScmListsCache,
-) {
-    let rows = match Database::open(db_path) {
-        Ok(db) => match db.load_all_repo_scm_list_cache() {
-            Ok(rows) => rows,
-            Err(e) => {
-                tracing::warn!(
-                    target: "claudette::scm",
-                    error = %e,
-                    "failed to load repo SCM list cache from DB on seed"
-                );
-                return;
-            }
-        },
-        Err(e) => {
-            tracing::warn!(
-                target: "claudette::scm",
-                error = %e,
-                "failed to open DB for repo SCM list cache seed"
-            );
-            return;
-        }
-    };
-
-    let stale_anchor = Instant::now()
-        .checked_sub(Duration::from_secs(60))
-        .unwrap_or_else(Instant::now);
-
-    let mut entries = cache.entries.write().await;
-    for row in rows {
-        let payload = serde_json::from_str::<serde_json::Value>(&row.payload)
-            .unwrap_or_else(|_| serde_json::json!([]));
-        // The row doesn't record its limit; both lists default to this one.
-        let hit_limit = list_hit_limit(&payload, REPO_LIST_DEFAULT_LIMIT);
-        entries.insert(
-            (row.repo_id, row.list_kind),
-            RepoListEntry {
-                payload,
-                last_fetched: stale_anchor,
-                error: row.error,
-                unsupported: false,
-                provider: row.provider,
-                hit_limit,
-            },
-        );
-    }
-}
-
 /// List the open issues for a repository from its resolved SCM provider.
 ///
 /// Returns an empty payload (and skips all plugin work) when:
@@ -732,7 +632,7 @@ pub async fn list_repo_open_issues(
     {
         let entries = state.repo_scm_lists_cache.entries.read().await;
         if let Some(entry) = entries.get(&cache_key)
-            && cache_fresh(entry)
+            && entry.is_fresh()
         {
             return Ok(issues_payload_from_entry(entry, scope, Some(provider_name)));
         }
@@ -767,16 +667,7 @@ pub async fn list_repo_open_issues(
     )
     .await;
 
-    let payload_json = serde_json::to_string(&entry.payload).unwrap_or_else(|_| "[]".to_string());
-    persist_repo_list_cache(
-        &state.db_path,
-        &repo_id,
-        &cache_key.1,
-        entry.provider.as_deref(),
-        &payload_json,
-        entry.error.as_deref(),
-    )
-    .await;
+    persist_repo_list_entry(&state.db_path, &cache_key, &entry);
 
     let resp = issues_payload_from_entry(&entry, scope, Some(provider_name));
     state
@@ -820,7 +711,7 @@ pub async fn list_repo_open_pull_requests(
     {
         let entries = state.repo_scm_lists_cache.entries.read().await;
         if let Some(entry) = entries.get(&cache_key)
-            && cache_fresh(entry)
+            && entry.is_fresh()
         {
             let current_user = state.scm_current_user.get(&provider_name, &repo_id).await;
             return Ok(pull_requests_payload_from_entry(
@@ -883,16 +774,7 @@ pub async fn list_repo_open_pull_requests(
     )
     .await;
 
-    let payload_json = serde_json::to_string(&entry.payload).unwrap_or_else(|_| "[]".to_string());
-    persist_repo_list_cache(
-        &state.db_path,
-        &repo_id,
-        &cache_key.1,
-        entry.provider.as_deref(),
-        &payload_json,
-        entry.error.as_deref(),
-    )
-    .await;
+    persist_repo_list_entry(&state.db_path, &cache_key, &entry);
 
     let resp = pull_requests_payload_from_entry(&entry, scope, Some(provider_name), current_user);
     state
@@ -962,74 +844,17 @@ pub async fn create_workspace_scm_link(
     Ok(saved)
 }
 
-/// Drop the in-memory + on-disk cache for a repo's project-view lists so the
-/// next `list_repo_open_*` call hits the plugin fresh. Used by the Refresh
-/// button in the project-view sections.
+/// Make the next `list_repo_open_*` call for this repo hit the plugin. Used by
+/// the Refresh button in the project-view sections. The cached rows stay, so a
+/// failed fetch still has them.
 #[tauri::command]
 pub async fn refresh_repo_scm_lists(
     repo_id: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    {
-        let mut entries = state.repo_scm_lists_cache.entries.write().await;
-        entries.retain(|(rid, _), _| rid != &repo_id);
-    }
+    state.repo_scm_lists_cache.expire_repo(&repo_id).await;
     state.scm_current_user.forget_repo(&repo_id).await;
-    if let Ok(db) = Database::open(&state.db_path) {
-        let _ = db.delete_repo_scm_list_cache_for_repo(&repo_id);
-    }
     Ok(())
-}
-
-/// Build a `RepoListEntry` from the plugin result, falling back to the prior
-/// cached payload on transient errors (so a brief network blip doesn't blank
-/// the UI). `OperationNotSupported` translates into `unsupported: true` with
-/// an empty payload — distinct from a transient error.
-async fn build_repo_list_entry(
-    result: Result<serde_json::Value, PluginError>,
-    provider: Option<String>,
-    limit: u32,
-    cache_key: &(String, String),
-    cache: &crate::state::RepoScmListsCache,
-) -> RepoListEntry {
-    match result {
-        Ok(value) => RepoListEntry {
-            hit_limit: list_hit_limit(&value, limit),
-            payload: value,
-            last_fetched: Instant::now(),
-            error: None,
-            unsupported: false,
-            provider,
-        },
-        Err(PluginError::OperationNotSupported(_)) => RepoListEntry {
-            payload: serde_json::json!([]),
-            last_fetched: Instant::now(),
-            error: None,
-            unsupported: true,
-            provider,
-            hit_limit: false,
-        },
-        Err(e) => {
-            // Preserve prior payload on transient error (network blip,
-            // rate limit, CLI auth expiry). Mirrors the merge_scm_results
-            // "fall back to previous" contract.
-            let previous = {
-                let entries = cache.entries.read().await;
-                entries
-                    .get(cache_key)
-                    .map(|prev| (prev.payload.clone(), prev.hit_limit))
-            };
-            let (payload, hit_limit) = previous.unwrap_or_else(|| (serde_json::json!([]), false));
-            RepoListEntry {
-                payload,
-                last_fetched: Instant::now(),
-                error: Some(e.to_string()),
-                unsupported: false,
-                provider,
-                hit_limit,
-            }
-        }
-    }
 }
 
 /// Deserialize a JSON array into `Vec<T>`, tolerating per-row failures.
@@ -1071,7 +896,7 @@ fn issues_payload_from_entry(
     RepoIssuesPayload {
         issues,
         scope,
-        fetched_at: now_iso(),
+        fetched_at: entry.fetched_at.clone().unwrap_or_else(now_iso),
         error: entry.error.clone(),
         unsupported: entry.unsupported,
         provider: entry.provider.clone().or(provider),
@@ -1088,7 +913,7 @@ fn pull_requests_payload_from_entry(
     RepoPullRequestsPayload {
         pull_requests,
         scope,
-        fetched_at: now_iso(),
+        fetched_at: entry.fetched_at.clone().unwrap_or_else(now_iso),
         error: entry.error.clone(),
         unsupported: entry.unsupported,
         provider: entry.provider.clone().or(provider),
@@ -1848,8 +1673,12 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
         {
             let app_state = handle.state::<AppState>();
             seed_scm_cache_from_db(&app_state.db_path, &app_state.scm_cache).await;
-            seed_repo_scm_lists_cache_from_db(&app_state.db_path, &app_state.repo_scm_lists_cache)
-                .await;
+            seed_repo_lists_from_db(
+                &app_state.db_path,
+                &app_state.repo_scm_lists_cache,
+                REPO_LIST_DEFAULT_LIMIT,
+            )
+            .await;
             seed_workspace_activity_from_db(&app_state.db_path, &app_state.workspace_activity)
                 .await;
         }
@@ -3135,7 +2964,7 @@ mod tests {
 
     #[tokio::test]
     async fn repo_list_entry_tracks_hit_limit_through_a_failed_refresh() {
-        let cache = crate::state::RepoScmListsCache::new();
+        let cache = claudette::scm::repo_list::RepoScmListsCache::new();
         let key = ("r1".to_string(), "pull_requests:open".to_string());
         let rows = serde_json::json!([{"number": 1}, {"number": 2}]);
 
