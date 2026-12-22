@@ -45,6 +45,22 @@ export type DocumentFrameMessage =
       version: number;
     };
 
+/**
+ * Which message kinds a received document's frame may act on (D97). An
+ * allowlist: a received document is someone else's content, so only its
+ * height report is accepted. A selection or a Choose pick would carry the
+ * sender's text into an agent prompt or the composer, and a link would open
+ * a sender-chosen URL behind a dialog that does not name the sender.
+ * Keyed by every kind, so a new one does not compile until it is decided
+ * here.
+ */
+export const RECEIVED_FRAME_ACCEPTS: Record<DocumentFrameMessage["kind"], boolean> = {
+  height: true,
+  selection: false,
+  "open-link": false,
+  choice: false,
+};
+
 export type DocumentFramePlatform = "mac" | "linux" | "windows";
 
 /** Which documents a frame loads from: the user's own, or those received
