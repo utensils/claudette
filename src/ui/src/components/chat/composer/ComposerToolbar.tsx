@@ -6,7 +6,7 @@ import { getAppSetting } from "../../../services/tauri";
 import { tooltipAttributes } from "../../../hotkeys/display";
 import { isMacHotkeyPlatform } from "../../../hotkeys/platform";
 import { ModelSelector, is1mContextModel, get1mFallback } from "../ModelSelector";
-import { findModelInRegistry } from "../modelRegistry";
+import { findModelInRegistry, type Model } from "../modelRegistry";
 import { useModelRegistry } from "../useModelRegistry";
 import { isFastSupported, isEffortSupported } from "../modelCapabilities";
 import {
@@ -21,7 +21,46 @@ import { resolveNewChatDefaultModel } from "../newChatMenuModel";
 import { ReasoningPill } from "./ReasoningPill";
 import { OverflowMenu } from "./OverflowMenu";
 import { ClaudeFlagsTooltip } from "./ClaudeFlagsTooltip";
+import { ClaudeAccountPill } from "./ClaudeAccountPill";
 import styles from "./ComposerToolbar.module.css";
+
+const UNPREFIXED_COMPOSER_PROVIDER_KINDS: ReadonlySet<string> = new Set([
+  "anthropic",
+  "codex_native",
+  "antigravity",
+]);
+
+const UNPREFIXED_COMPOSER_PROVIDER_IDS: ReadonlySet<string> = new Set([
+  "anthropic",
+  "codex",
+  "codex-native",
+  "experimental-codex",
+  "antigravity",
+]);
+
+/**
+ * Label shown on the composer toolbar's model pill. First-party providers
+ * (Claude Code, Codex, Antigravity) render their model name alone; third-party
+ * and custom backends keep their `<provider> / <model>` prefix so endpoints
+ * exposing overlapping model names stay distinguishable.
+ */
+export function formatComposerModelLabel(
+  model:
+    | Pick<Model, "label" | "providerId" | "providerKind" | "providerLabel">
+    | undefined,
+  fallbackModelId: string,
+): string {
+  if (!model) return fallbackModelId;
+  const omitProviderPrefix =
+    !model.providerLabel ||
+    (model.providerKind !== undefined &&
+      UNPREFIXED_COMPOSER_PROVIDER_KINDS.has(model.providerKind)) ||
+    (model.providerId !== undefined &&
+      UNPREFIXED_COMPOSER_PROVIDER_IDS.has(model.providerId));
+  return omitProviderPrefix
+    ? model.label
+    : `${model.providerLabel} / ${model.label}`;
+}
 
 interface ComposerToolbarProps {
   sessionId: string;
@@ -175,9 +214,7 @@ export function ComposerToolbar({
   const currentModel = registry.find(
     (m) => m.id === selectedModel && (m.providerId ?? "anthropic") === selectedProvider,
   );
-  const modelLabel = currentModel?.providerLabel
-    ? `${currentModel.providerLabel} / ${currentModel.label}`
-    : currentModel?.label ?? selectedModel;
+  const modelLabel = formatComposerModelLabel(currentModel, selectedModel);
   const isExtraUsage = currentModel?.extraUsage ?? false;
   const isMac = isMacHotkeyPlatform();
 
@@ -206,6 +243,13 @@ export function ComposerToolbar({
           />
         )}
       </div>
+
+      <ClaudeAccountPill
+        sessionId={sessionId}
+        workspaceId={workspaceId}
+        repoId={repoId}
+        disabled={mutationDisabled}
+      />
 
       <ToolbarPill
         icon={<Icon name="docs" size={14} />}

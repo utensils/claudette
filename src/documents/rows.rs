@@ -3,15 +3,21 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::model::{
-    ConflictVersion, Document, DocumentAuthor, DocumentProvenance, DocumentSource, DocumentVersion,
-    DocumentWarning,
+    ConflictVersion, Document, DocumentAuthor, DocumentLink, DocumentLinkKind, DocumentProvenance,
+    DocumentSource, DocumentStatus, DocumentVersion, DocumentWarning,
 };
 
 use super::error::DocumentError;
 
 pub(crate) const DOC_COLUMNS: &str = "d.id, d.title, d.description, d.current_version, d.pinned, \
      d.archived, d.harness, d.repository_id, d.repository_name, d.workspace_id, d.workspace_name, \
-     d.chat_session_id, d.chat_message_id, d.created_at, d.updated_at";
+     d.chat_session_id, d.chat_message_id, d.created_at, d.updated_at, d.status, \
+     d.proposed_status, d.author, d.audience, d.reviewers, d.links, d.supersedes, \
+     d.superseded_by, d.accepted_at, d.accepted_version";
+
+/// How many columns [`DOC_COLUMNS`] selects, so a query can put its own
+/// columns after them.
+pub(crate) const DOC_COLUMN_COUNT: usize = 25;
 
 pub(crate) const VERSION_COLUMNS: &str = "v.id, v.document_id, v.number, v.source, \
      v.restored_from, v.change_summary, v.harness, v.repository_id, v.repository_name, \
@@ -31,7 +37,58 @@ pub(crate) fn read_document(row: &Row<'_>) -> rusqlite::Result<Document> {
         provenance: read_provenance(row, 6)?,
         created_at: row.get(13)?,
         updated_at: row.get(14)?,
+        status: read_status(row, 15)?.unwrap_or_default(),
+        proposed_status: read_status(row, 16)?,
+        author: row.get(17)?,
+        audience: row.get(18)?,
+        reviewers: read_json_list(row, 19)?,
+        links: read_links(row, 20)?,
+        supersedes: row.get(21)?,
+        superseded_by: row.get(22)?,
+        accepted_at: row.get(23)?,
+        accepted_version: row.get(24)?,
     })
+}
+
+/// Unknown text can only come from a newer build sharing the database; it
+/// reads as no status (so `draft` for the main one).
+fn read_status(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<DocumentStatus>> {
+    Ok(row
+        .get::<_, Option<String>>(at)?
+        .and_then(|s| DocumentStatus::parse(&s)))
+}
+
+/// Stored links, read leniently: a newer build may add fields (ignored) or
+/// kinds (that link is skipped) without losing the rest. Input from agents
+/// stays strict (`DocumentLink` denies unknown fields).
+fn read_links(row: &Row<'_>, at: usize) -> rusqlite::Result<Vec<DocumentLink>> {
+    #[derive(serde::Deserialize)]
+    struct StoredLink {
+        kind: DocumentLinkKind,
+        target: String,
+        #[serde(default)]
+        label: Option<String>,
+    }
+    let items: Vec<serde_json::Value> = read_json_list(row, at)?;
+    Ok(items
+        .into_iter()
+        .filter_map(|v| serde_json::from_value::<StoredLink>(v).ok())
+        .map(|l| DocumentLink {
+            kind: l.kind,
+            target: l.target,
+            label: l.label,
+        })
+        .collect())
+}
+
+fn read_json_list<T: serde::de::DeserializeOwned>(
+    row: &Row<'_>,
+    at: usize,
+) -> rusqlite::Result<Vec<T>> {
+    let raw: Option<String> = row.get(at)?;
+    Ok(raw
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default())
 }
 
 fn read_provenance(row: &Row<'_>, at: usize) -> rusqlite::Result<DocumentProvenance> {

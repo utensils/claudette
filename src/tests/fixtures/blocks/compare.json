@@ -1,0 +1,133 @@
+{
+  "valid": [
+    {
+      "before": "shots/before.png",
+      "after": "shots/after.PNG"
+    },
+    {
+      "before": "src/old.rs",
+      "after": "src/new.rs"
+    },
+    {
+      "before": "shots/before.png",
+      "after": "shots/after.PNG",
+      "labels": [
+        "Before",
+        "After"
+      ],
+      "alt": [
+        "Old header",
+        "New header"
+      ],
+      "mode": "slider"
+    },
+    {
+      "before": "shots/before.png",
+      "after": "shots/after.PNG",
+      "mode": "side"
+    },
+    {
+      "before": "a.jpg",
+      "after": "b.webp"
+    },
+    {
+      "before": "a.gif",
+      "after": "b.jpeg"
+    },
+    {
+      "before": "a.JPG",
+      "after": "b.WebP"
+    }
+  ],
+  "invalid": [
+    {
+      "json": {
+        "after": "shots/after.PNG"
+      },
+      "field": "before"
+    },
+    {
+      "json": {
+        "before": "shots/before.png",
+        "after": "https://example.com/a.png"
+      },
+      "field": "after"
+    },
+    {
+      "json": {
+        "before": "/etc/a.png",
+        "after": "shots/after.PNG"
+      },
+      "field": "before"
+    },
+    {
+      "json": {
+        "before": "../a.png",
+        "after": "shots/after.PNG"
+      },
+      "field": "before"
+    },
+    {
+      "json": {
+        "before": "C:\\a.png",
+        "after": "shots/after.PNG"
+      },
+      "field": "before"
+    },
+    {
+      "json": {
+        "before": "shots/before.png",
+        "after": "notes.txt"
+      },
+      "field": "after"
+    },
+    {
+      "json": {
+        "before": "shots/before.png",
+        "after": "shots/after.PNG",
+        "labels": [
+          "Only one"
+        ]
+      },
+      "field": "labels"
+    },
+    {
+      "json": {
+        "before": "shots/before.png",
+        "after": "shots/after.PNG",
+        "alt": [
+          "a",
+          "b",
+          "c"
+        ]
+      },
+      "field": "alt"
+    },
+    {
+      "json": {
+        "before": "shots/before.png",
+        "after": "shots/after.PNG",
+        "alt": [
+          "a",
+          ""
+        ]
+      },
+      "field": "alt[1]"
+    },
+    {
+      "json": {
+        "before": "shots/before.png",
+        "after": "shots/after.PNG",
+        "mode": "overlay"
+      },
+      "field": "mode"
+    },
+    {
+      "json": {
+        "before": "a.TXT",
+        "after": "b.Png"
+      },
+      "field": "after"
+    }
+  ]
+}

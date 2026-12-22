@@ -73,3 +73,68 @@ describe("composerDocRefsSlice", () => {
     expect(useAppStore.getState().composerDocRefs[A]).toBeUndefined();
   });
 });
+
+describe("composer choices", () => {
+  const pick = (id: string, over: Record<string, unknown> = {}) => ({
+    optionId: id,
+    optionName: `Option ${id}`,
+    caption: "Missed runs",
+    ...over,
+  });
+
+  beforeEach(() => {
+    useAppStore.setState({ composerDocRefs: {} });
+  });
+
+  it("adds a choice pill without sending anything", () => {
+    expect(useAppStore.getState().addComposerChoice(A, pick("B"))).toBe("added");
+    expect(useAppStore.getState().composerDocRefs[A]).toMatchObject([
+      { optionId: "B", optionName: "Option B", caption: "Missed runs", documentId: null },
+    ]);
+  });
+
+  it("keeps one pick per block and a pick from another block beside it", () => {
+    const s = useAppStore.getState();
+    s.addComposerChoice(A, pick("A"));
+    s.addComposerChoice(A, pick("B"));
+    s.addComposerChoice(A, pick("C", { caption: "Another block" }));
+    expect(useAppStore.getState().composerDocRefs[A]?.map((r) => "optionId" in r && r.optionId)).toEqual([
+      "B",
+      "C",
+    ]);
+  });
+
+  it("treats the same pick twice as a duplicate", () => {
+    const s = useAppStore.getState();
+    s.addComposerChoice(A, pick("B"));
+    expect(s.addComposerChoice(A, pick("B"))).toBe("duplicate");
+    expect(useAppStore.getState().composerDocRefs[A]).toHaveLength(1);
+  });
+
+  it("records the document and version a choice came from", () => {
+    useAppStore.getState().addComposerChoice(A, pick("B", { documentId: DOC, version: 3 }));
+    expect(useAppStore.getState().composerDocRefs[A]).toMatchObject([{ documentId: DOC, version: 3 }]);
+  });
+
+  it("refuses an invalid choice", () => {
+    const s = useAppStore.getState();
+    expect(s.addComposerChoice(A, pick(""))).toBe("invalid");
+    expect(s.addComposerChoice(A, pick("B", { documentId: "nope", version: 1 }))).toBe("invalid");
+    expect(useAppStore.getState().composerDocRefs[A]).toBeUndefined();
+  });
+
+  it("shares the document pills' cap, hands over once on send and clears on close", () => {
+    const s = useAppStore.getState();
+    for (let i = 0; i < 10; i++) s.addComposerChoice(A, pick(`o${i}`, { caption: `block ${i}` }));
+    expect(useAppStore.getState().addComposerChoice(A, pick("x", { caption: "one more" }))).toBe("full");
+    const taken = useAppStore.getState().takeComposerDocRefs(A);
+    expect(taken).toHaveLength(10);
+    expect(taken[0]).not.toHaveProperty("key");
+    expect(useAppStore.getState().composerDocRefs[A]).toBeUndefined();
+
+    useAppStore.setState({ sessionsByWorkspace: { ws: [makeSession(A, "ws")] } });
+    useAppStore.getState().addComposerChoice(A, pick("B"));
+    useAppStore.getState().removeChatSession(A);
+    expect(useAppStore.getState().composerDocRefs[A]).toBeUndefined();
+  });
+});

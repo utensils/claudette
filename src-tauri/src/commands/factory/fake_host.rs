@@ -118,12 +118,20 @@ pub(crate) struct FakeHost {
 
 impl FakeHost {
     pub fn new(db_path: &Path) -> Arc<Self> {
+        Self::build(db_path, false)
+    }
+
+    pub fn new_auto(db_path: &Path) -> Arc<Self> {
+        Self::build(db_path, true)
+    }
+
+    fn build(db_path: &Path, auto_advance: bool) -> Arc<Self> {
         let host = Arc::new(Self {
             db_path: db_path.to_path_buf(),
             bad_db_path: db_path.join("no-such-dir").join("claudette.db"),
             db_opens: Default::default(),
             fail_db_open_at: Mutex::default(),
-            runtime: FactoryRuntime::new(Duration::from_millis(20)),
+            runtime: FactoryRuntime::new(Duration::from_millis(20)).with_auto_advance(auto_advance),
             me: OnceLock::new(),
             calls: Mutex::default(),
             updated: Mutex::default(),

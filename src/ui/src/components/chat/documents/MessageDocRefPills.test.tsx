@@ -9,6 +9,7 @@ import "../../../i18n";
 import type { ChatMessage } from "../../../types/chat";
 import { cleanupUi, renderUi } from "../../ui/test-render";
 import { ChatMessageBubble } from "../ChatMessageBubble";
+import { composeMessageWithRefs, makeChoiceRef } from "./composerRefs";
 import { DOC_REF_CLOSE, DOC_REF_OPEN, composeMessageWithDocRefs } from "./docRefBlock";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve(null)) }));
@@ -118,5 +119,25 @@ describe("document pills in the transcript", () => {
     const { container } = await render(message("User", content));
     expect(container.querySelector('[data-testid="doc-ref-pill"]')).toBeNull();
     expect(container.textContent).toContain(DOC_REF_OPEN);
+  });
+
+  it("shows a sent Choose as a pill with the note, not the raw block", async () => {
+    const pick = makeChoiceRef({
+      optionId: "B",
+      optionName: "Catch up once",
+      caption: "Missed runs · three options",
+    })!;
+    const { container } = await render(message("User", composeMessageWithRefs("do it", [pick])));
+    expect(container.querySelector('[data-testid="choice-ref-pill"]')?.textContent).toContain(
+      "Catch up once",
+    );
+    expect(container.textContent).toContain("do it");
+    expect(container.textContent).not.toContain("claudette-choice");
+  });
+
+  it("shows a choice block inside an assistant message as the text it is", async () => {
+    const pick = makeChoiceRef({ optionId: "B", optionName: "n", caption: "c" })!;
+    const { container } = await render(message("Assistant", composeMessageWithRefs("hi", [pick])));
+    expect(container.querySelector('[data-testid="choice-ref-pill"]')).toBeNull();
   });
 });

@@ -14,6 +14,7 @@ import { IconButton } from "../shared/IconButton";
 import { CopyButton } from "../shared/CopyButton";
 import { SessionTabs } from "../chat/SessionTabs";
 import { MessageMarkdown } from "../chat/MessageMarkdown";
+import { ChooseAvailableContext } from "../chat/richBlocks/ChooseAvailableContext";
 import { getCachedHighlight, highlightCode } from "../../utils/highlight";
 import { languageForFile } from "../../utils/languageForFile";
 import { bootstrapGrammarRegistry } from "../../utils/grammarRegistry";
@@ -387,7 +388,9 @@ export function DiffViewer() {
                   {t("diff_preview_truncated", { size: formatBytes(diffPreviewContent.size_bytes) })}
                 </div>
               )}
-              <MessageMarkdown content={diffPreviewContent.content} />
+              <ChooseAvailableContext.Provider value={false}>
+                <MessageMarkdown content={diffPreviewContent.content} />
+              </ChooseAvailableContext.Provider>
             </div>
           )
         ) : diffLoading ? (

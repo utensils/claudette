@@ -1159,3 +1159,52 @@ fn large_document_prepare_phase_does_not_hold_the_write_lock() {
         Some("written")
     );
 }
+
+#[test]
+fn search_filters_by_status() {
+    use crate::model::DocumentStatus;
+    let db = setup_db_with_workspace();
+    let dir = tempfile::tempdir().unwrap();
+    let store = DocumentStore::new(&db, dir.path().to_path_buf());
+    let make = |title: &str| {
+        store
+            .create(&new_doc(title, "<p>status word</p>"), &agent())
+            .unwrap()
+            .document
+            .id
+    };
+    let draft = make("Draft one");
+    let accepted = make("Accepted one");
+    store.accept(&accepted, 1).unwrap();
+
+    let ids = |status: Option<DocumentStatus>, query: Option<&str>| -> Vec<String> {
+        store
+            .search(&DocumentSearch {
+                status,
+                query: query.map(str::to_string),
+                ..Default::default()
+            })
+            .unwrap()
+            .into_iter()
+            .map(|h| h.document.id)
+            .collect()
+    };
+    assert_eq!(ids(Some(DocumentStatus::Draft), None), vec![draft.clone()]);
+    assert_eq!(
+        ids(Some(DocumentStatus::Accepted), None),
+        vec![accepted.clone()]
+    );
+    assert_eq!(
+        ids(Some(DocumentStatus::Accepted), Some("status")),
+        vec![accepted]
+    );
+    assert!(ids(Some(DocumentStatus::InReview), None).is_empty());
+    assert_eq!(ids(None, None).len(), 2);
+    let count = store
+        .count(&DocumentSearch {
+            status: Some(DocumentStatus::Draft),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+}

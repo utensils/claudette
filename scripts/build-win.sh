@@ -18,7 +18,7 @@ case "${1:-}" in
   *) echo "usage: $0 {arm64|x64}" >&2; exit 2 ;;
 esac
 
-(cd src/ui && bun install --frozen-lockfile && bun run build)
+(cd src/ui && bun install --frozen-lockfile && bun run build && bun run build:kit)
 
 # Regenerate platform icons from the PNG master. `icon.ico` / `icon.icns` are
 # listed in `tauri.conf.json` but gitignored — tauri-build requires the .ico

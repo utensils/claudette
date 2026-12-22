@@ -190,6 +190,7 @@
     "empty": "Rien n'est encore terminé.",
     "awaiting": "Attend votre action",
     "changes_in_progress": "Vos modifications en cours",
+    "with_lead": "Chez le lead",
     "open_pr_aria": "Ouvrir la PR {{pr}}",
     "fixes_one": "{{count}} correction",
     "fixes_other": "{{count}} corrections",

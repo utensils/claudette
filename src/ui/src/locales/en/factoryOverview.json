@@ -190,6 +190,7 @@
     "empty": "Nothing has finished yet.",
     "awaiting": "Waiting for you",
     "changes_in_progress": "Your changes in progress",
+    "with_lead": "With the lead",
     "open_pr_aria": "Open PR {{pr}}",
     "fixes_one": "{{count}} fix",
     "fixes_other": "{{count}} fixes",

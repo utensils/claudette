@@ -8,6 +8,10 @@ import {
   createComposerDocRefsSlice,
   type ComposerDocRefsSlice,
 } from "./slices/composerDocRefsSlice";
+import {
+  createComposerPastedTextSlice,
+  type ComposerPastedTextSlice,
+} from "./slices/composerPastedTextSlice";
 import { create } from "zustand";
 import { setRemoteRoutingResolver } from "../services/tauri/remoteRouting";
 import {
@@ -78,6 +82,10 @@ import {
   type SchedulingSlice,
 } from "./slices/schedulingSlice";
 import {
+  createClaudeAccountsSlice,
+  type ClaudeAccountsSlice,
+} from "./slices/claudeAccountsSlice";
+import {
   createSessionDirsSlice,
   type SessionDirsSlice,
 } from "./slices/sessionDirsSlice";
@@ -132,6 +140,7 @@ export type AppState = RepositoriesSlice &
   ChildRunsSlice &
   DocumentsSlice &
   ComposerDocRefsSlice &
+  ComposerPastedTextSlice &
   AgentInteractionSlice &
   CheckpointsSlice &
   NotificationsSlice &
@@ -147,6 +156,7 @@ export type AppState = RepositoriesSlice &
   SchedulingSlice &
   FactorySlice &
   SessionDirsSlice &
+  ClaudeAccountsSlice &
   SettingsSlice &
   RemoteSlice &
   RelaySlice &
@@ -168,6 +178,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createChildRunsSlice(...a),
   ...createDocumentsSlice(...a),
   ...createComposerDocRefsSlice(...a),
+  ...createComposerPastedTextSlice(...a),
   ...createAgentInteractionSlice(...a),
   ...createCheckpointsSlice(...a),
   ...createNotificationsSlice(...a),
@@ -183,6 +194,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createSchedulingSlice(...a),
   ...createFactorySlice(...a),
   ...createSessionDirsSlice(...a),
+  ...createClaudeAccountsSlice(...a),
   ...createSettingsSlice(...a),
   ...createRemoteSlice(...a),
   ...createRelaySlice(...a),

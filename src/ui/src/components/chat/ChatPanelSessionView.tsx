@@ -33,7 +33,7 @@ import { PendingControlCards } from "./PendingControlCards";
 import { ProcessingIndicator } from "./ProcessingIndicator";
 import { extractMentionPaths } from "./queuedMessageEditing";
 import { DocRefCountChip } from "./documents/DocRefPill";
-import { splitQueuedContent } from "./documents/queuedDocRefs";
+import { countQueuedChoices, splitQueuedContent } from "./documents/queuedDocRefs";
 import { usePendingChatPrompt } from "./usePendingChatPrompt";
 import styles from "./ChatPanel.module.css";
 import type { useChatPanelStore } from "./useChatPanelStore";
@@ -364,7 +364,10 @@ export function ChatPanelSessionView({
                       {steerShown
                         ? steerShown.text
                         : t("steer_pending_attachment")}
-                      <DocRefCountChip count={steerShown?.refCount ?? 0} />
+                      <DocRefCountChip
+                        count={steerShown?.refCount ?? 0}
+                        choices={pendingSteerContent ? countQueuedChoices(pendingSteerContent) : 0}
+                      />
                     </span>
                   </div>
                 )}

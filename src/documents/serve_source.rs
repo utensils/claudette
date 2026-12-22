@@ -45,6 +45,25 @@ impl DocumentHtmlSource for StoreDocuments {
             .ok()
     }
 
+    fn resources(&self, document_id: &str, version: u32) -> Option<String> {
+        let db = Database::open(&self.db_path).ok()?;
+        match DocumentStore::new(&db, self.root.clone()).version_resources(document_id, version) {
+            Ok(found) => found,
+            Err(e) => {
+                // The page still serves; its file-backed blocks draw "not
+                // available". The error names no file contents.
+                tracing::warn!(
+                    target: "claudette::documents",
+                    document_id,
+                    version,
+                    error = %e,
+                    "could not read a version's block resources"
+                );
+                None
+            }
+        }
+    }
+
     fn cdn_allowlist(&self) -> Vec<String> {
         match Database::open(&self.db_path) {
             Ok(db) => settings::cdn_allowlist(&db),

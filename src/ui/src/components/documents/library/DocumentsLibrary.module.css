@@ -90,3 +90,9 @@
   font-size: var(--type-body-size);
   line-height: var(--type-body-lh);
 }
+
+/* The Documents / Decisions switch hugs its content instead of stretching
+   across the header. */
+.tabs {
+  align-self: flex-start;
+}

@@ -25,9 +25,11 @@ import {
   type DocumentPaneState,
 } from "../../../stores/slices/uiSlice";
 import { ResizeHandle } from "../../layout/ResizeHandle";
-import { DocumentFrame, type DocumentSelection } from "../DocumentFrame";
+import { DocumentFrame, type DocumentChoice, type DocumentSelection } from "../DocumentFrame";
 import { LoadingLabel } from "../../ui";
+import { DocumentMetaRow } from "./DocumentMetaRow";
 import { DocumentPaneHeader } from "./DocumentPaneHeader";
+import { useAcceptDocument } from "./useAcceptDocument";
 import { DocumentSourceView } from "./DocumentSourceView";
 import { computePaneLayout, DOCUMENT_PANE_MIN_WIDTH } from "./paneLayout";
 import { useDocumentPaneData } from "./useDocumentPaneData";
@@ -54,6 +56,9 @@ export interface DocumentPaneProps {
    *  active. The frame reports no position for a selection, so this is not
    *  anchored to the selected text. */
   renderSelectionActions?: (props: DocumentSelectionSlotProps) => ReactNode;
+  /** Choose clicked in one of the document's choice blocks (untrusted
+   *  fields; see `DocumentChoice`). Without it Choose does nothing here. */
+  onChoice?: (choice: DocumentChoice) => void;
 }
 
 /**
@@ -64,7 +69,15 @@ export function DocumentPane(props: DocumentPaneProps) {
   const visible = useAppStore(selectVisibleDocumentPane);
   const workspaceId = useAppStore((s) => s.documentPaneWorkspaceId);
   if (visible === null) return null;
-  return <DocumentPaneView {...props} pane={visible} workspaceId={workspaceId} />;
+  // Keyed: another document is a new view, so a record never pairs with the wrong id.
+  return (
+    <DocumentPaneView
+      key={visible.documentId}
+      {...props}
+      pane={visible}
+      workspaceId={workspaceId}
+    />
+  );
 }
 
 interface Measured {
@@ -116,6 +129,7 @@ function DocumentPaneView({
   workspaceId,
   onSelection,
   renderSelectionActions,
+  onChoice,
 }: DocumentPaneProps & { workspaceId: string | null }) {
   const { t } = useTranslation("documents");
   const { documentId, compareTo } = pane;
@@ -129,6 +143,7 @@ function DocumentPaneView({
   const sidebarVisible = useAppStore((s) => s.sidebarVisible);
 
   const { record, latest, shown, error, reload } = useDocumentPaneData(pane, workspaceId);
+  const { accept, accepting } = useAcceptDocument(documentId, shown, reload);
   const [sourceOpen, setSourceOpen] = useState(false);
   const [selection, setSelection] = useState<DocumentSelection | null>(null);
   const titleId = useId();
@@ -286,6 +301,7 @@ function DocumentPaneView({
         title={record?.title ?? t("pane_title")}
         className={styles.frame}
         onSelection={handleSelection}
+        onChoice={onChoice}
       />
     );
   }
@@ -349,7 +365,10 @@ function DocumentPaneView({
             );
           }}
           onClose={close}
+          onAccept={accept}
+          accepting={accepting}
         />
+        {record && <DocumentMetaRow record={record} />}
         <div className={styles.body}>
           {body}
           {selection !== null && renderSelectionActions && (

@@ -1189,6 +1189,10 @@ const OWNER_ONLY_ARGV: &[&[&str]] = &[
     &["settings", "f1", "--clear-budget"],
     &["settings", "f1", "--max-workers", "9"],
     &["settings", "f1", "--recipe-file", "r.json"],
+    &["settings", "f1", "--permission", "open_prs"],
+    &["settings", "f1", "--clear-permissions"],
+    &["proposal", "dismiss", "p1"],
+    &["proposal", "clear-refusal", "chat-1"],
 ];
 
 #[test]
@@ -1220,6 +1224,12 @@ fn owner_only_commands_are_refused_in_an_agent_session_and_allowed_outside() {
         &["decision", "add", "f1", "D"],
         &["owner-action", "add", "f1", "Approve"],
         &["settings", "f1", "--goal", "G"],
+        &["proposal", "list", "chat-1"],
+        &["proposal", "get", "p1"],
+        &["task", "story", "t1"],
+        &["portfolio"],
+        &["estimate", "--repo", "r", "--tasks", "4"],
+        &["describe-review-loop", "two reviewers then merge"],
     ] {
         assert!(
             owner_guard(&parse(argv), Some("agent-session")).is_ok(),
@@ -1405,7 +1415,10 @@ async fn create_delivery_flags_require_capability_and_link_command_parses() {
     ]);
     assert_eq!(r.params["delivery_mode"], "integration_branch");
     assert_eq!(r.params["integration_branch"], "feat/release");
-    assert_eq!(r.requires, Some("factory_link_pr"));
+    assert_eq!(
+        r.requires,
+        vec![("factory_link_pr", "--delivery / --integration-branch")]
+    );
 
     // `--integration-branch` alone implies `integration_branch`
     let r2 = req(&[
@@ -1421,7 +1434,10 @@ async fn create_delivery_flags_require_capability_and_link_command_parses() {
     ]);
     assert_eq!(r2.params["delivery_mode"], "integration_branch");
     assert_eq!(r2.params["integration_branch"], "feat/release");
-    assert_eq!(r2.requires, Some("factory_link_pr"));
+    assert_eq!(
+        r2.requires,
+        vec![("factory_link_pr", "--delivery / --integration-branch")]
+    );
 
     // `--delivery per-task-pr` + `--integration-branch` is refused locally
     let bad = request(parse(&[
@@ -1519,4 +1535,254 @@ fn show_and_list_render_integration_branch_and_pr_when_present() {
         "{listed}"
     );
     assert!(listed.contains("per-task PR"), "{listed}");
+}
+
+#[test]
+fn proposal_commands_and_renderer_work() {
+    assert_eq!(
+        shape(&["proposal", "list", "chat-1"]),
+        (
+            "factory_proposal_list",
+            json!({ "chat_session_id": "chat-1" }),
+            None,
+            Render::Proposals
+        )
+    );
+    assert_eq!(
+        shape(&["proposal", "get", "p-1"]),
+        (
+            "factory_proposal_get",
+            json!({ "id": "p-1" }),
+            None,
+            Render::Json
+        )
+    );
+    assert_eq!(
+        shape(&["proposal", "dismiss", "p-1"]),
+        (
+            "factory_proposal_dismiss",
+            json!({ "id": "p-1" }),
+            None,
+            Render::Json
+        )
+    );
+    assert_eq!(
+        shape(&["proposal", "clear-refusal", "chat-1"]),
+        (
+            "factory_proposal_clear_refusal",
+            json!({ "chat_session_id": "chat-1" }),
+            None,
+            Render::Json
+        )
+    );
+
+    assert_eq!(
+        render(Render::Proposals, &json!([]), false),
+        "no proposals\n"
+    );
+    let table = render(
+        Render::Proposals,
+        &json!([
+            {
+                "id": "p-1",
+                "status": "open",
+                "factory_id": null,
+                "payload": {
+                    "name": "Checkout",
+                    "goal": "Revamp checkout",
+                    "tasks": [{ "title": "A" }, { "title": "B" }]
+                }
+            },
+            {
+                "id": "p-2",
+                "status": "accepted",
+                "factory_id": "f-9",
+                "payload": {
+                    "name": null,
+                    "goal": "First line\nSecond line",
+                    "tasks": [{ "title": "Only" }]
+                }
+            }
+        ]),
+        false,
+    );
+    assert!(table.contains("SUMMARY\n"), "{table}");
+    assert!(table.contains("p-1"), "{table}");
+    assert!(table.contains("Checkout"), "{table}");
+    assert!(table.contains("f-9"), "{table}");
+    assert!(table.contains("First line"), "{table}");
+    assert!(!table.contains("Second line"), "{table}");
+}
+
+#[tokio::test]
+async fn create_supports_tasks_file_proposal_source_chat_and_validate() {
+    let dir = tempfile_dir();
+    let tasks_path = dir.join("tasks.json");
+    std::fs::write(
+        &tasks_path,
+        r#"[{"title":"First","risk":"risky"},{"title":"Second","depends_on_index":[0]}]"#,
+    )
+    .unwrap();
+    let r = req(&[
+        "create",
+        "--repo",
+        "repo",
+        "--name",
+        "From proposal",
+        "--goal",
+        "Ship it",
+        "--tasks-file",
+        tasks_path.to_str().unwrap(),
+        "--proposal",
+        "prop-1",
+        "--source-chat",
+        "chat-7",
+        "--draft",
+        "--delivery",
+        "integration-branch",
+    ]);
+    assert_eq!(r.method, "factory_create");
+    assert_eq!(r.params["proposal_id"], "prop-1");
+    assert_eq!(r.params["source_chat_session_id"], "chat-7");
+    assert_eq!(r.params["start"], false);
+    assert_eq!(r.params["tasks"].as_array().unwrap().len(), 2);
+    assert_eq!(r.params["tasks"][1]["depends_on_index"], json!([0]));
+    // Combining flags keeps every required capability check.
+    assert!(
+        r.requires
+            .iter()
+            .any(|(m, _)| *m == "factory_validate_setup")
+    );
+    assert!(r.requires.iter().any(|(m, _)| *m == "factory_proposal_get"));
+    assert!(r.requires.iter().any(|(m, _)| *m == "factory_link_pr"));
+
+    // `--validate` calls `factory_validate_setup` instead of `factory_create`.
+    let val = req(&[
+        "create",
+        "--repo",
+        "repo",
+        "--name",
+        "Check",
+        "--goal",
+        "Dry run",
+        "--validate",
+    ]);
+    assert_eq!(val.method, "factory_validate_setup");
+    assert_eq!(val.repo.as_deref(), Some("repo"));
+    assert_eq!(val.requires, vec![("factory_validate_setup", "--validate")]);
+
+    // Non-array `--tasks-file` fails locally.
+    let bad_tasks = dir.join("bad.json");
+    std::fs::write(&bad_tasks, r#"{"title":"not an array"}"#).unwrap();
+    let err = request(parse(&[
+        "create",
+        "--repo",
+        "repo",
+        "--name",
+        "Bad",
+        "--goal",
+        "G",
+        "--tasks-file",
+        bad_tasks.to_str().unwrap(),
+    ]))
+    .unwrap_err();
+    assert!(err.to_string().contains("JSON array"), "{err}");
+
+    // `--task` and `--tasks-file` are mutually exclusive.
+    assert!(
+        Cli::try_parse_from([
+            "factory",
+            "create",
+            "--repo",
+            "repo",
+            "--name",
+            "X",
+            "--goal",
+            "G",
+            "--task",
+            "One",
+            "--tasks-file",
+            tasks_path.to_str().unwrap(),
+        ])
+        .is_err()
+    );
+
+    // An app missing `factory_proposal_get` refuses `--proposal`.
+    let old = FakeApp::new(&["factory_validate_setup", "factory_link_pr"]);
+    let err = send(&old, r, None).await.unwrap_err();
+    assert!(err.to_string().contains("too old for --proposal"), "{err}");
+    assert_eq!(old.methods_called(), ["capabilities"]);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn settings_permissions_and_remaining_factory_commands_parse() {
+    let grant = req(&[
+        "settings",
+        "f1",
+        "--permission",
+        "push_branches",
+        "--permission",
+        "open_prs",
+    ]);
+    assert_eq!(grant.method, "factory_update_settings");
+    assert_eq!(
+        grant.params,
+        json!({ "patch": { "permissions": { "push_branches": true, "open_prs": true } } })
+    );
+
+    let clear = req(&["settings", "f1", "--clear-permissions"]);
+    assert_eq!(clear.params, json!({ "patch": { "permissions": {} } }));
+
+    let est = req(&[
+        "estimate",
+        "--repo",
+        "my-repo",
+        "--tasks",
+        "8",
+        "--risky",
+        "2",
+        "--max-workers",
+        "4",
+    ]);
+    assert_eq!(est.method, "factory_setup_estimate");
+    assert_eq!(est.repo.as_deref(), Some("my-repo"));
+    assert_eq!(
+        est.params,
+        json!({ "task_count": 8, "risky_count": 2, "max_workers": 4 })
+    );
+
+    assert_eq!(
+        shape(&["portfolio", "--since", "2026-12-14T00:00:00Z"]),
+        (
+            "factory_portfolio",
+            json!({ "since": "2026-12-14T00:00:00Z" }),
+            None,
+            Render::Json
+        )
+    );
+
+    assert_eq!(
+        shape(&["task", "story", "t-42"]),
+        (
+            "factory_task_story",
+            json!({ "task_id": "t-42" }),
+            None,
+            Render::Json
+        )
+    );
+
+    let desc = req(&[
+        "describe-review-loop",
+        "2 reviewers, up to 3 rounds",
+        "--repo",
+        "my-repo",
+    ]);
+    assert_eq!(desc.method, "factory_describe_review_loop");
+    assert_eq!(desc.repo.as_deref(), Some("my-repo"));
+    assert_eq!(
+        desc.params,
+        json!({ "text": "2 reviewers, up to 3 rounds" })
+    );
 }

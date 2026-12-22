@@ -282,6 +282,12 @@ pub(crate) struct FactoryRuntime {
     /// session, the runs last seen silent, and the live sessions as of the
     /// last supervisor tick.
     pub stall: super::stall::StallMemory,
+    /// Whether the deterministic state machine automatically advances tasks
+    /// between runs without waking the lead. `true` in production; tests of
+    /// manual low-level primitives may disable it.
+    pub auto_advance: bool,
+    /// One lock per factory held while `state_machine::advance_with` runs.
+    advancing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl FactoryRuntime {
@@ -297,7 +303,25 @@ impl FactoryRuntime {
             membership: Default::default(),
             ticks: Default::default(),
             stall: Default::default(),
+            auto_advance: true,
+            advancing: Mutex::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub fn with_auto_advance(mut self, enabled: bool) -> Self {
+        self.auto_advance = enabled;
+        self
+    }
+
+    /// Per-factory lock serializing `state_machine::advance_with`.
+    pub fn advance_lock(&self, factory_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.advancing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(factory_id.to_string())
+            .or_default()
+            .clone()
     }
 
     /// The send lock of a session, made on first use.

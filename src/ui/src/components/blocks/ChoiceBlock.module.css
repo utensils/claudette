@@ -1,0 +1,177 @@
+.scroll {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--type-caption-size);
+  line-height: 18px;
+}
+
+/* The transcript's markdown table rules reach in here (they are written for
+   prose tables): undo the uppercase accent header, the coral wash, the row
+   zebra and the bottom borders, so only what this block sets is drawn. */
+.table th,
+.table td {
+  padding: 9px var(--space-3);
+  background: transparent;
+  border-top: 1px solid var(--data-track);
+  border-bottom: 0;
+  text-transform: none;
+  letter-spacing: normal;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table thead th {
+  border-top: 0;
+  color: var(--text-primary);
+  font-weight: var(--type-caption-weight);
+}
+
+.table tbody th {
+  color: var(--text-dim);
+  font-weight: 400;
+}
+
+.table td {
+  color: var(--text-muted);
+}
+
+/* The recommended column is a wash, never coral. */
+.table .rec {
+  background: var(--hover-bg-subtle);
+}
+
+/* The markdown list marker (a coral arrow) is not part of the card. */
+.cards > li::before {
+  content: none;
+}
+
+.badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--text-separator);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  font-size: var(--type-micro-size);
+  line-height: 16px;
+  font-weight: var(--type-caption-weight);
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+
+.cards {
+  display: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  gap: var(--space-2);
+}
+
+.card {
+  padding: 10px var(--space-3);
+  border: 1px solid var(--data-track);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+
+.card[data-recommended] {
+  background: var(--hover-bg-subtle);
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+
+.cardName {
+  color: var(--text-primary);
+  font-weight: var(--type-caption-weight);
+  overflow-wrap: anywhere;
+}
+
+.cardList {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.cardRow {
+  display: grid;
+  gap: 0;
+  font-size: var(--type-caption-size);
+  line-height: 18px;
+}
+
+.cardRow dt {
+  color: var(--text-dim);
+}
+
+.cardRow dd {
+  margin: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+@container rich-block (max-width: 480px) {
+  .scroll {
+    display: none;
+  }
+
+  .cards {
+    display: grid;
+  }
+}
+
+.note {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.choose {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--text-separator);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: var(--type-caption-weight);
+  cursor: pointer;
+}
+
+.choose:hover {
+  background: var(--hover-bg);
+}
+
+.choose[data-primary] {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: var(--on-accent);
+}
+
+.choose[data-primary]:hover {
+  background: var(--accent-dim);
+}
+
+.choose:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

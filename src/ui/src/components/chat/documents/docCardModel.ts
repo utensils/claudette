@@ -35,6 +35,8 @@ export type DocCardModel =
       byteSize: number | null;
       libraries: string[];
       warnings: DocWarning[];
+      /** Publish-check notes: shown quietly, never the blocked state. */
+      notes: DocWarning[];
     }
   | {
       kind: "revision";
@@ -46,6 +48,7 @@ export type DocCardModel =
       removed: number | null;
       changeSummary: string | null;
       warnings: DocWarning[];
+      notes: DocWarning[];
     }
   | {
       kind: "conflict";
@@ -61,6 +64,20 @@ export type DocCardModel =
       /** The tool's documented error message. */
       message: string;
     };
+
+/** Only a `blocked_*_host` warning puts the card in its blocked state
+ *  (D28). Every other warning, the publish checks' codes and any code added
+ *  later, is advice and shows as a quiet count. */
+const BLOCKED_HOST_CODE = /^blocked_.+_host$/;
+
+/** Split a result's warnings into the ones that block (shown as a warning
+ *  with "Open anyway") and the notes (a quiet count). */
+export function splitWarnings(all: DocWarning[]): { warnings: DocWarning[]; notes: DocWarning[] } {
+  return {
+    warnings: all.filter((w) => BLOCKED_HOST_CODE.test(w.code)),
+    notes: all.filter((w) => !BLOCKED_HOST_CODE.test(w.code)),
+  };
+}
 
 type ActivityShape = Pick<ToolActivity, "toolName" | "inputJson" | "resultText">;
 
@@ -109,7 +126,7 @@ export function docCardModel(activity: ActivityShape, live: boolean): DocCardMod
   const documentId = idOrNull(stringField(body, "id")) ?? inputId;
   const version = versionOrNull(intField(body, "version"));
   const title = stringField(body, "title") ?? inputTitle;
-  const warnings = warningsField(body);
+  const { warnings, notes } = splitWarnings(warningsField(body));
 
   if (tool === "doc_create") {
     const html = stringField(input, "html");
@@ -122,6 +139,7 @@ export function docCardModel(activity: ActivityShape, live: boolean): DocCardMod
       byteSize: html === null ? null : utf8Length(html),
       libraries: html === null ? [] : librariesFromHtml(html),
       warnings,
+      notes,
     };
   }
 
@@ -137,6 +155,7 @@ export function docCardModel(activity: ActivityShape, live: boolean): DocCardMod
     removed: intField(diff, "removed"),
     changeSummary: stringField(input, "change_summary"),
     warnings,
+    notes,
   };
 }
 

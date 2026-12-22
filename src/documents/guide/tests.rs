@@ -308,7 +308,7 @@ fn guide_names_every_tool_and_the_limits() {
 #[test]
 fn guide_stays_short_and_off_topic_features_are_absent() {
     let g = bundle(&default_cdn_allowlist()).guide_markdown;
-    assert!(g.split_whitespace().count() < 1500);
+    assert!(g.split_whitespace().count() < 1700);
     let lower = g.to_lowercase();
     for word in ["comment", "folder", "sharing", "account", "theme editor"] {
         assert!(!lower.contains(word), "guide mentions {word}");
@@ -365,4 +365,10 @@ fn bundle_stays_under_one_harness_result_cap() {
     let b = bundle(&default_cdn_allowlist());
     let bytes = serde_json::to_string(&b).unwrap().len();
     assert!(bytes < 30_000, "doc_guide bundle is {bytes} bytes");
+}
+
+#[test]
+fn guide_says_secrets_are_refused() {
+    let g = bundle(&default_cdn_allowlist()).guide_markdown;
+    assert!(g.contains("`secret_detected`"));
 }

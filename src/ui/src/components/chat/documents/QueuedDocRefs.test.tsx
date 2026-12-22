@@ -3,6 +3,7 @@
 // Queued messages and the steering row hold the composed text; they show the
 // typed text plus a count of document references, never the raw blocks.
 
+import { composeMessageWithRefs, makeChoiceRef } from "./composerRefs";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import i18n from "../../../i18n";
@@ -78,6 +79,13 @@ describe("queued messages with document references", () => {
       i18n.t("documents:ask.refs_count", { count: 1 }),
     ]);
     expect(container.textContent).toContain("why?");
+  });
+
+  it("counts a queued mix of documents and choices as references", async () => {
+    const pick = makeChoiceRef({ optionId: "B", optionName: "n", caption: "c" })!;
+    const messages = [{ id: "q1", content: composeMessageWithRefs("why?", [...REFS, pick]) }];
+    const { container } = await renderUi(<Popover messages={messages} onUpdate={vi.fn()} />);
+    expect(container.querySelector('[data-testid="doc-ref-count"]')?.textContent).toBe("3 references");
   });
 
   it("edits only the typed text and keeps the references on save", async () => {

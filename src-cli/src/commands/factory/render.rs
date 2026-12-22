@@ -29,6 +29,7 @@ pub(super) fn render(kind: Render, value: &Value, json: bool) -> String {
         Render::Events => events(value),
         Render::OwnerActions => owner_actions(value),
         Render::Overview => overview(value),
+        Render::Proposals => proposals(value),
     }
 }
 
@@ -555,6 +556,38 @@ fn events(value: &Value) -> String {
             s(e, "created_at"),
             s(e, "kind"),
             first_line(e.get("body").and_then(Value::as_str).unwrap_or("")),
+        );
+    }
+    out
+}
+
+fn proposals(value: &Value) -> String {
+    let list = items(value);
+    if list.is_empty() {
+        return "no proposals\n".into();
+    }
+    let mut out = format!(
+        "{:<36}  {:<10}  {:<5}  {:<36}  SUMMARY\n",
+        "ID", "STATUS", "TASKS", "FACTORY"
+    );
+    for p in list {
+        let payload = p.get("payload").unwrap_or(&Value::Null);
+        let task_count = items(payload.get("tasks").unwrap_or(&Value::Null)).len();
+        let summary = payload
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| payload.get("goal").and_then(Value::as_str))
+            .map(first_line)
+            .unwrap_or("-");
+        let _ = writeln!(
+            out,
+            "{:<36}  {:<10}  {:<5}  {:<36}  {}",
+            s(p, "id"),
+            s(p, "status"),
+            task_count,
+            s(p, "factory_id"),
+            summary,
         );
     }
     out

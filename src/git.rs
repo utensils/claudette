@@ -204,6 +204,16 @@ impl fmt::Display for GitError {
 
 impl std::error::Error for GitError {}
 
+mod worktree_delete;
+pub use worktree_delete::{
+    WORKTREE_TRASH_DIR_NAME, remove_worktree_and_branch_fast, sweep_worktree_trash,
+};
+
+mod worktree_reclaim;
+pub use worktree_reclaim::{
+    Survivor, WorktreeRemoval, kept_worktree, remove_or_reclaim_worktree, surviving_worktree,
+};
+
 async fn run_git(repo_path: &str, args: &[&str]) -> Result<String, GitError> {
     let output = crate::process::command(crate::git::resolve_git_path_blocking())
         .args(["-C", repo_path])
@@ -696,6 +706,11 @@ pub async fn restore_worktree(
     worktree_path: &str,
 ) -> Result<String, GitError> {
     let _ = run_git(repo_path, &["worktree", "prune"]).await;
+    // Archive keeps a worktree that held uncommitted work; pick it back up.
+    if let Some(kept) = worktree_reclaim::kept_worktree(repo_path, branch_name, worktree_path).await
+    {
+        return Ok(kept);
+    }
     run_git(
         repo_path,
         &["worktree", "add", worktree_path, "--", branch_name],

@@ -11,6 +11,7 @@ export * from "./scheduling";
 export * from "./plugins";
 export * from "./agentBackends";
 export * from "./auth";
+export * from "./claudeAccounts";
 export * from "./chat";
 export * from "./chatSessions";
 export * from "./checkpoints";

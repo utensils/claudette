@@ -77,6 +77,9 @@ pub(crate) fn move_task_with<H: FactoryHost>(
     scoped_task(&db, factory_id, task_id)?;
     let task = state::move_task(&db, task_id, to, reason)?;
     host.factory_updated(factory_id);
+    if to == TaskStage::Done {
+        host.wake_lead(factory_id);
+    }
     Ok(task)
 }
 

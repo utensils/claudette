@@ -15,6 +15,21 @@ export interface DocumentProvenance {
   chat_message_id: string | null;
 }
 
+/** Lifecycle status (D5). Agents and the CLI set `draft` or `in-review` and
+ *  may propose `accepted`; only the user accepts (`acceptDocument`), and
+ *  only an accept marks another document `superseded`. */
+export type DocumentStatus = "draft" | "in-review" | "accepted" | "superseded";
+
+export type DocumentLinkKind = "document" | "workspace" | "url";
+
+/** A related document (by id), workspace file (relative path) or
+ *  `https://` page. */
+export interface DocumentLink {
+  kind: DocumentLinkKind;
+  target: string;
+  label?: string;
+}
+
 export interface DocumentRecord {
   id: string;
   title: string;
@@ -27,13 +42,45 @@ export interface DocumentRecord {
   provenance: DocumentProvenance;
   created_at: string;
   updated_at: string;
+  /** `draft` for documents from before statuses existed. */
+  status: DocumentStatus;
+  /** `accepted` when an agent or the CLI asked for acceptance. */
+  proposed_status: DocumentStatus | null;
+  /** Author override; fall back to `provenance.harness`. */
+  author: string | null;
+  /** Who the document is for. */
+  for: string | null;
+  reviewers: string[];
+  links: DocumentLink[];
+  /** Id of the document this one replaces once accepted. */
+  supersedes: string | null;
+  /** Id of the accepted document that replaced this one. */
+  superseded_by: string | null;
+  accepted_at: string | null;
+  /** The version that was current when the user accepted. */
+  accepted_version: number | null;
 }
 
 export type WarningCode =
   | "blocked_script_host"
   | "blocked_stylesheet_host"
   | "blocked_font_host"
-  | "blocked_image_host";
+  | "blocked_image_host"
+  /** The publish checks (D28): advice, not a blocked state. */
+  | "block_schema"
+  | "raw_colour"
+  | "stray_style"
+  | "missing_source"
+  | "code_unpinned"
+  | "missing_alt"
+  /** A `cd-decision` block's `supersedes` differs from the document's
+   *  `supersedes` metadata. */
+  | "supersedes_mismatch"
+  /** The page's CSS reads a `var(--cd-…)` token, with no fallback, that it never defines. */
+  | "missing_theme"
+  /** A file-backed block whose file could not be stored with the version
+   *  at publish; the block draws "not available in this document". */
+  | "resource_unavailable";
 
 export interface DocumentWarning {
   code: WarningCode;
@@ -76,10 +123,21 @@ export interface DocumentWriteResult {
   url: string;
   warnings: DocumentWarning[];
   diff_from_previous: DiffStats | null;
+  /** The document was accepted and this write moved it back to `in-review`. */
+  returned_to_review: boolean;
 }
 
 export interface DocumentMetaResult {
   document: DocumentRecord;
+  warnings: DocumentWarning[];
+  /** Set when a request for `accepted` was recorded as a proposal. */
+  notice?: string;
+}
+
+export interface DocumentAcceptResult {
+  document: DocumentRecord;
+  /** The older document this one superseded, when it still exists. */
+  superseded: DocumentRecord | null;
   warnings: DocumentWarning[];
 }
 
@@ -129,9 +187,60 @@ export interface DocumentSearch {
   pinned?: boolean | null;
   /** Unset or false excludes archived documents; true returns only them. */
   archived?: boolean | null;
+  /** Only documents in this lifecycle status. */
+  status?: DocumentStatus | null;
   /** Default 20, at most 200. */
   limit?: number | null;
   offset?: number | null;
+}
+
+/** Which decisions `listDocumentDecisions` returns. Every field is
+ *  optional; results are newest first. */
+export interface DocumentDecisionFilter {
+  /** Words that must each appear in `decided`, `because`, `rejected` or
+   *  `revisit_if` (ASCII case-insensitive). */
+  query?: string | null;
+  /** Only decisions in documents with this status. */
+  status?: DocumentStatus | null;
+  /** Only documents with a version written in this repository. */
+  repository_id?: string | null;
+  scope?: SearchScope;
+  /** The document must carry every one of these. */
+  tags?: string[];
+  /** Unset or false excludes archived documents; true returns only them. */
+  archived?: boolean | null;
+  /** Default 50, at most 500. */
+  limit?: number | null;
+  offset?: number | null;
+}
+
+/** A document by id and title. */
+export interface DocumentRef {
+  id: string;
+  title: string;
+}
+
+/** One `cd-decision` block of a document's current version. */
+export interface DocumentDecision {
+  document: DocumentRef;
+  /** The document's status; decisions have none of their own. */
+  status: DocumentStatus;
+  /** The document's current version, which holds the block. */
+  version: number;
+  /** 0-based position among the document's decision blocks. */
+  position: number;
+  decided: string;
+  because: string;
+  rejected: string[];
+  revisit_if: string | null;
+  /** The block's own `supersedes`, display only. */
+  supersedes: string | null;
+  /** The author override, else the harness that wrote version 1. */
+  written_by: string | null;
+  /** When `version` was written (RFC 3339). */
+  written_at: string;
+  /** The accepted document that replaced this one. */
+  superseded_by: DocumentRef | null;
 }
 
 export interface MatchRange {
@@ -172,11 +281,19 @@ export interface DocumentFacets {
   pinned_count: number;
 }
 
-/** A field left out stays as it is; `tags` replaces the whole list. */
+/** A field left out stays as it is; `tags`, `reviewers` and `links` replace
+ *  the whole list; an empty `author`, `for` or `supersedes` clears it.
+ *  `status: "accepted"` only proposes acceptance; use `acceptDocument`. */
 export interface DocumentMetaUpdate {
   title?: string;
   description?: string;
   tags?: string[];
+  status?: Exclude<DocumentStatus, "superseded">;
+  author?: string;
+  for?: string;
+  reviewers?: string[];
+  links?: DocumentLink[];
+  supersedes?: string;
 }
 
 export type DocumentsUnavailableReason =

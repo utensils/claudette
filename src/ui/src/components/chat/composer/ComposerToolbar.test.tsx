@@ -68,6 +68,33 @@ vi.mock("../useModelRegistry", () => ({
       supportsFastMode: false,
       supportsEffort: true,
     },
+    {
+      id: "gemini-4-neon",
+      providerId: "antigravity",
+      providerKind: "antigravity",
+      providerLabel: "Antigravity",
+      label: "Gemini 4 Neon",
+      supportsFastMode: false,
+      supportsEffort: true,
+    },
+    {
+      id: "gpt-6.2-sol",
+      providerId: "codex",
+      providerKind: "codex_native",
+      providerLabel: "Codex",
+      label: "GPT-6.2 Sol",
+      supportsFastMode: true,
+      supportsEffort: true,
+    },
+    {
+      id: "llama3.3",
+      providerId: "ollama",
+      providerKind: "ollama",
+      providerLabel: "Ollama",
+      label: "llama3.3",
+      supportsFastMode: false,
+      supportsEffort: false,
+    },
   ],
 }));
 
@@ -97,6 +124,10 @@ vi.mock("./ReasoningPill", () => ({
   ),
 }));
 
+vi.mock("./ClaudeAccountPill", () => ({
+  ClaudeAccountPill: () => null,
+}));
+
 vi.mock("./OverflowMenu", () => ({
   OverflowMenu: ({
     configDisabled,
@@ -116,7 +147,7 @@ vi.mock("./OverflowMenu", () => ({
   ),
 }));
 
-import { ComposerToolbar } from "./ComposerToolbar";
+import { ComposerToolbar, formatComposerModelLabel } from "./ComposerToolbar";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -164,7 +195,8 @@ function buttonByText(container: HTMLElement, text: string): HTMLButtonElement {
 }
 
 beforeEach(() => {
-  serviceMocks.getAppSetting.mockClear();
+  serviceMocks.getAppSetting.mockReset();
+  serviceMocks.getAppSetting.mockImplementation(() => Promise.resolve(null));
   appStore.setSelectedModel.mockClear();
   appStore.setPlanMode.mockClear();
   appStore.selectedModel = { s1: "opus" };
@@ -211,5 +243,112 @@ describe("ComposerToolbar disable semantics", () => {
     expect(buttonByText(container, "Opus").disabled).toBe(true);
     expect(buttonByText(container, "Plan").disabled).toBe(true);
     expect(buttonByText(container, "Thinking").disabled).toBe(true);
+  });
+});
+
+describe("formatComposerModelLabel", () => {
+  it("omits provider prefixes for Claude, Codex, and Antigravity models", () => {
+    expect(
+      formatComposerModelLabel({ label: "Opus 5.5" }, "opus"),
+    ).toBe("Opus 5.5");
+    expect(
+      formatComposerModelLabel(
+        {
+          label: "Gemini 4 Neon",
+          providerId: "antigravity",
+          providerKind: "antigravity",
+          providerLabel: "Antigravity",
+        },
+        "gemini-4-neon",
+      ),
+    ).toBe("Gemini 4 Neon");
+    expect(
+      formatComposerModelLabel(
+        {
+          label: "GPT-6.2 Sol",
+          providerId: "codex",
+          providerKind: "codex_native",
+          providerLabel: "Codex",
+        },
+        "gpt-6.2-sol",
+      ),
+    ).toBe("GPT-6.2 Sol");
+  });
+
+  it("keeps provider prefixes for third-party and custom backends", () => {
+    expect(
+      formatComposerModelLabel(
+        {
+          label: "llama3.3",
+          providerId: "ollama",
+          providerKind: "ollama",
+          providerLabel: "Ollama",
+        },
+        "llama3.3",
+      ),
+    ).toBe("Ollama / llama3.3");
+    expect(
+      formatComposerModelLabel(
+        {
+          label: "GPT-5",
+          providerId: "openai-1",
+          providerKind: "openai_api",
+          providerLabel: "OpenAI API",
+        },
+        "gpt-5",
+      ),
+    ).toBe("OpenAI API / GPT-5");
+  });
+
+  it("falls back to the raw model id when not in the registry", () => {
+    expect(formatComposerModelLabel(undefined, "custom-model")).toBe(
+      "custom-model",
+    );
+  });
+});
+
+describe("ComposerToolbar model pill label", () => {
+  it("renders Antigravity model labels without the provider prefix", async () => {
+    appStore.selectedModel = { s1: "gemini-4-neon" };
+    appStore.selectedModelProvider = { s1: "antigravity" };
+    serviceMocks.getAppSetting.mockImplementation((key: string) => {
+      if (key === "model:s1") return Promise.resolve("gemini-4-neon");
+      if (key === "model_provider:s1") return Promise.resolve("antigravity");
+      return Promise.resolve(null);
+    });
+
+    const { container } = await renderToolbar({});
+    const button = buttonByText(container, "Gemini 4 Neon");
+    expect(button.textContent).toBe("Gemini 4 Neon");
+    expect(button.textContent).not.toContain("Antigravity /");
+  });
+
+  it("renders Codex model labels without the provider prefix", async () => {
+    appStore.selectedModel = { s1: "gpt-6.2-sol" };
+    appStore.selectedModelProvider = { s1: "codex" };
+    serviceMocks.getAppSetting.mockImplementation((key: string) => {
+      if (key === "model:s1") return Promise.resolve("gpt-6.2-sol");
+      if (key === "model_provider:s1") return Promise.resolve("codex");
+      return Promise.resolve(null);
+    });
+
+    const { container } = await renderToolbar({});
+    const button = buttonByText(container, "GPT-6.2 Sol");
+    expect(button.textContent).toBe("GPT-6.2 Sol");
+    expect(button.textContent).not.toContain("Codex /");
+  });
+
+  it("keeps the provider prefix for alternative backends such as Ollama", async () => {
+    appStore.selectedModel = { s1: "llama3.3" };
+    appStore.selectedModelProvider = { s1: "ollama" };
+    serviceMocks.getAppSetting.mockImplementation((key: string) => {
+      if (key === "model:s1") return Promise.resolve("llama3.3");
+      if (key === "model_provider:s1") return Promise.resolve("ollama");
+      return Promise.resolve(null);
+    });
+
+    const { container } = await renderToolbar({});
+    const button = buttonByText(container, "Ollama / llama3.3");
+    expect(button.textContent).toBe("Ollama / llama3.3");
   });
 });

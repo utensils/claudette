@@ -1,5 +1,5 @@
-//! Model pricing used by the OpenAI / OpenRouter cost path, backed by the
-//! `llm-prices` crate.
+//! Model pricing used by the OpenAI / OpenRouter cost path, primarily backed
+//! by the `llm-prices` crate.
 //!
 //! Used by [`local_aggregate`](super::local_aggregate) when the
 //! `chat_messages.cost_usd` column wasn't populated by the harness
@@ -53,16 +53,39 @@ pub fn lookup(model_id: &str) -> Option<ModelPricing> {
         Some(i) if id.ends_with(']') => &id[..i],
         _ => id,
     };
-    let bare = id.rsplit_once('/').map_or(id, |(_, tail)| tail);
-    let price = billed_row(id).or_else(|| {
-        let mut candidate = bare;
-        loop {
-            if let Some(price) = billed_row(candidate) {
-                return Some(price);
-            }
-            candidate = candidate.rsplit_once('-')?.0;
+    let mut candidate = id;
+    let price = loop {
+        if let Some(price) = billed_row(candidate) {
+            break price;
         }
-    })?;
+        // Use Anthropic's list prices until llm-prices adds these models.
+        // https://platform.claude.com/docs/en/models/overview
+        if candidate.eq_ignore_ascii_case("claude-opus-5-6") {
+            return Some(ModelPricing {
+                prompt_per_mtok_usd: 4.00,
+                completion_per_mtok_usd: 20.00,
+            });
+        }
+        if candidate.eq_ignore_ascii_case("claude-sonnet-5-6") {
+            return Some(ModelPricing {
+                prompt_per_mtok_usd: 2.00,
+                completion_per_mtok_usd: 10.00,
+            });
+        }
+        // Use OpenAI's standard short-context rates until llm-prices adds this model.
+        // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+        if candidate.eq_ignore_ascii_case("gpt-6.3-astra") {
+            return Some(ModelPricing {
+                prompt_per_mtok_usd: 8.00,
+                completion_per_mtok_usd: 40.00,
+            });
+        }
+        candidate = if let Some((_, bare)) = candidate.rsplit_once('/') {
+            bare
+        } else {
+            candidate.rsplit_once('-')?.0
+        };
+    };
     Some(ModelPricing {
         prompt_per_mtok_usd: price.input?,
         completion_per_mtok_usd: price.output?,
@@ -112,6 +135,7 @@ mod tests {
         assert_rates("gpt-6-luna", 0.10, 0.50);
         assert_rates("gpt-6.2-sol", 2.00, 10.00);
         assert_rates("gpt-6.2-astra", 8.00, 40.00);
+        assert_rates("gpt-6.3-astra", 8.00, 40.00);
         assert_rates("gpt-6.1-sol", 2.00, 10.00);
         assert_rates("gpt-6.1-terra", 1.00, 5.00);
         assert_rates("gpt-6-astra", 10.00, 50.00);
@@ -133,10 +157,12 @@ mod tests {
         assert_rates("claude-fable-5-2", 8.00, 40.00);
         assert_rates("claude-fable-5-1", 10.00, 50.00);
         assert_rates("claude-fable-5", 10.00, 50.00);
+        assert_rates("claude-opus-5-6", 4.00, 20.00);
         assert_rates("claude-opus-5-5", 4.00, 20.00);
         assert_rates("claude-opus-5", 5.00, 25.00);
         assert_rates("claude-opus-4-8", 5.00, 25.00);
         assert_rates("claude-opus-4-5", 5.00, 25.00);
+        assert_rates("claude-sonnet-5-6", 2.00, 10.00);
         assert_rates("claude-sonnet-4-6", 3.00, 15.00);
         assert_rates("claude-haiku-4-5", 1.00, 5.00);
     }
@@ -154,9 +180,11 @@ mod tests {
         // Dated snapshots and provider-qualified ids (Pi qualifies ids as
         // `<provider>/<id>`) share the bare model's price.
         assert_rates("openai/gpt-6-sol-2026-09-22", 2.00, 10.00);
+        assert_rates("codex-subscription/GPT-6.3-ASTRA", 8.00, 40.00);
         assert_rates("gpt-5.4-2026-04-01", 2.50, 15.00);
         assert_rates("openai/gpt-5.4-mini", 0.75, 4.50);
         assert_rates("anthropic/claude-sonnet-5", 2.00, 10.00);
+        assert_rates("anthropic/claude-opus-5-6[1m]", 4.00, 20.00);
         assert_rates("GPT-5.4", 2.50, 15.00);
         // The `[1m]` gateway form bills at the bare model's rates.
         assert_rates("claude-fable-5-2[1m]", 8.00, 40.00);

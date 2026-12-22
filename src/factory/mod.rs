@@ -55,6 +55,7 @@ pub mod command_prompts;
 /// Debug builds only: never compiled into a release build.
 #[cfg(debug_assertions)]
 pub mod dev_seed;
+pub mod done_workers;
 mod error;
 pub mod estimate;
 pub mod insights;
@@ -81,6 +82,7 @@ pub mod session_identity;
 pub mod setup;
 pub mod stall;
 pub mod state;
+pub mod state_machine;
 pub mod status;
 pub mod task_restart;
 pub mod templates;

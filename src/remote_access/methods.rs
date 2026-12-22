@@ -237,6 +237,18 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_received_docs",
     "relay_received_doc_get",
     "relay_received_doc_delete",
+    // Claude accounts (#1314): sign-ins and which account a repository or
+    // workspace runs as are managed only at the machine.
+    "list_claude_accounts",
+    "create_claude_account",
+    "rename_claude_account",
+    "delete_claude_account",
+    "get_repository_claude_accounts",
+    "set_repository_claude_accounts",
+    "get_workspace_claude_account",
+    "set_workspace_claude_account",
+    // Accepting a document (#1215): only the user, in the app.
+    "documents_accept",
 ];
 
 /// Local-socket IPC methods only the `claudette` CLI on this machine may
@@ -247,7 +259,13 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
 /// `ipc_local_cli::check_caller`). The coverage tests skip exactly these
 /// when they require every IPC method to have a row, and fail if one gains
 /// a row.
-pub const LOCAL_CLI_ONLY_METHODS: &[&str] = &["doc.publish", "doc.search", "relay.stats"];
+pub const LOCAL_CLI_ONLY_METHODS: &[&str] = &[
+    "doc.publish",
+    "doc.search",
+    "doc.meta",
+    "doc.decisions",
+    "relay.stats",
+];
 
 /// The lowest role that may call `method` remotely, or `None` when no
 /// remote caller may.

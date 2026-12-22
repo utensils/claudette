@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Missed scheduled runs</title>
+<style>
+/* Claudette document theme. Values mirror the app's default light and default
+   dark palettes, except that the app's coral accent is reserved for app chrome
+   and is deliberately absent here. */
+:root {
+  color-scheme: light dark;
+
+  --cd-bg: #fff8f0;
+  --cd-surface: #ffffff;
+  --cd-text: #2a2520;
+  --cd-muted: #686058;
+  --cd-border: #ddd5cc;
+  --cd-primary: #1d5f96;
+  --cd-primary-contrast: #ffffff;
+  --cd-success: #1a7f37;
+  --cd-warning: #8f5200;
+  --cd-danger: #c42020;
+
+  --cd-chart-1: #bf284e;
+  --cd-chart-2: #0b8676;
+  --cd-chart-3: #b98100;
+  --cd-chart-4: #19548c;
+  --cd-chart-5: #4d2d86;
+
+  --cd-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --cd-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --cd-radius: 12px;
+  --cd-radius-sm: 6px;
+  --cd-space-1: 4px;
+  --cd-space-2: 8px;
+  --cd-space-3: 12px;
+  --cd-space-4: 16px;
+  --cd-space-6: 24px;
+  --cd-space-8: 32px;
+  --cd-space-12: 48px;
+  --cd-measure: 68ch;
+  --cd-page-width: 1080px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --cd-bg: #1c1815;
+    --cd-surface: #2f2924;
+    --cd-text: #f0ebe5;
+    --cd-muted: #b8afa5;
+    --cd-border: #3d3832;
+    --cd-primary: #8cb8e0;
+    --cd-primary-contrast: #1c1815;
+    --cd-success: #6ccc80;
+    --cd-warning: #f0a050;
+    --cd-danger: #f07070;
+
+    --cd-chart-1: #f185a0;
+    --cd-chart-2: #6dcec1;
+    --cd-chart-3: #f5d485;
+    --cd-chart-4: #5295d4;
+    --cd-chart-5: #9063de;
+  }
+}
+body { margin: 0; background: var(--cd-bg); color: var(--cd-text); font: 16px/1.6 var(--cd-font-sans); }
+main { max-width: var(--cd-page-width); margin: 0 auto; padding: var(--cd-space-8) var(--cd-space-4); display: flex; flex-direction: column; gap: var(--cd-space-4); }
+.eyebrow { color: var(--cd-muted); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+h1 { margin: 0; font-size: 24px; line-height: 32px; }
+.tiles { display: grid; gap: var(--cd-space-3); grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+</style>
+</head>
+<body>
+<main>
+<div class="eyebrow">Decision · Scheduler</div>
+<h1>Catch up once on wake; don't add a background helper yet.</h1>
+<cd-callout kind="ask" by="Friday">Accept option B before the 0.25 cut.</cd-callout>
+<div class="tiles">
+<cd-metrics src="#runs-sourced"></cd-metrics>
+<cd-metrics src="#runs-unsourced"></cd-metrics>
+</div>
+<script type="application/json" id="runs-sourced">{
+  "tiles": [
+    { "label": "Missed runs · 30 days", "value": "41" },
+    { "label": "Runs within 1 min of wake", "value": "0" }
+  ],
+  "source": "scheduler_runs"
+}</script>
+<script type="application/json" id="runs-unsourced">{
+  "tiles": [
+    { "label": "Workspaces with schedules", "value": "12" }
+  ]
+}</script>
+<cd-decision src="#missed-decision"></cd-decision>
+<script type="application/json" id="missed-decision">{
+  "decided": "Catch up once per schedule on wake, keyed by run id.",
+  "because": "Fixes the common case with a scheduler-only change; nothing new to sign or install.",
+  "rejected": ["A launchd helper (C)", "Skipping missed runs (A)"],
+  "revisit_if": "Someone needs runs to fire while the app is quit.",
+  "supersedes": "{{SCHEDULER_TIMING_ID}}"
+}</script>
+<script src="claudette-doc://kit/blocks.js"></script>
+</main>
+</body>
+</html>

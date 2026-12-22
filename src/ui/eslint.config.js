@@ -6,7 +6,7 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  globalIgnores(['dist', 'dist-kit']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
@@ -50,6 +50,31 @@ export default defineConfig([
               allowImportNames: ['icons'],
               message: 'Use <Icon name="..."> from components/ui; only `icons` (IconPicker, RepoIcon) may come from lucide-react.',
             },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // The block kit is bundled for a sandboxed document frame with no Tauri,
+    // no store and no i18n instance: everything it needs comes through its
+    // BlockHost (components/blocks/host.tsx).
+    files: ['src/components/blocks/**/*.{ts,tsx}'],
+    ignores: ['src/components/blocks/**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'lucide-react', message: 'Use <Icon name="..."> from components/ui/Icon.' },
+            { name: 'react-i18next', message: 'Translate through useBlockHost().t.' },
+            { name: '../ui', message: 'Import the leaf (../ui/Icon, ../ui/AgentStatusGlyph, ../ui/LoadingLabelView): the barrel pulls in i18n.' },
+          ],
+          patterns: [
+            { group: ['**/services/tauri*', '@tauri-apps/*'], message: 'The block kit has no Tauri: use the BlockHost.' },
+            { group: ['**/stores/*'], message: 'The block kit has no store: use the BlockHost.' },
+            { group: ['**/i18n', '**/i18n/*'], message: 'The block kit has no i18n instance: use BlockHost.t.' },
+            { group: ['**/StreamingContext', '**/components/chat/*', '../chat/*', '../shared/*'], message: 'The block kit stays free of chat code: use the BlockHost.' },
           ],
         },
       ],

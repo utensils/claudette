@@ -7,6 +7,7 @@ mod app_info;
 mod boot_probation;
 mod claude_teammate_bridge;
 mod commands;
+mod doc_kit;
 mod doc_protocol;
 mod document_events;
 mod ipc;
@@ -659,6 +660,7 @@ fn main() {
         }
     }
 
+    let sweep_trash_base = peer_instances.is_empty().then(|| worktree_base_dir.clone());
     let app_state = state::AppState::new(db_path.clone(), worktree_base_dir, plugins);
 
     let remote_manager = remote::RemoteConnectionManager::new();
@@ -790,6 +792,9 @@ fn main() {
             boot_probation::start_monitor(app.handle().clone(), boot_state, data_dir.clone());
             commands::chat::child_runs::reconcile_on_start(app.handle());
             doc_protocol::init_availability(app.handle());
+            if let Some(trash_base) = sweep_trash_base {
+                tauri::async_runtime::spawn(claudette::git::sweep_worktree_trash(trash_base));
+            }
 
             // Start mDNS browser to discover nearby claudette-server instances.
             if let Err(e) = mdns::start_mdns_browser(app.handle()) {
@@ -1228,6 +1233,7 @@ fn main() {
             commands::files::workspace_ops::read_workspace_file_for_viewer,
             commands::files::workspace_ops::read_workspace_file_bytes,
             commands::files::workspace_ops::read_workspace_file_at_revision,
+            commands::files::code_excerpt::read_workspace_code_excerpt,
             commands::files::workspace_ops::write_workspace_file,
             commands::files::workspace_ops::resolve_workspace_path,
             commands::files::workspace_ops::open_workspace_path,
@@ -1545,6 +1551,14 @@ fn main() {
             commands::usage::open_release_notes,
             // Auth
             commands::auth::get_claude_auth_status,
+            commands::claude_accounts::list_claude_accounts,
+            commands::claude_accounts::create_claude_account,
+            commands::claude_accounts::rename_claude_account,
+            commands::claude_accounts::delete_claude_account,
+            commands::claude_accounts::get_repository_claude_accounts,
+            commands::claude_accounts::set_repository_claude_accounts,
+            commands::claude_accounts::get_workspace_claude_account,
+            commands::claude_accounts::set_workspace_claude_account,
             commands::auth::claude_auth_login,
             commands::auth::submit_claude_auth_code,
             commands::auth::cancel_claude_auth_login,
@@ -1616,6 +1630,7 @@ fn main() {
             commands::documents::documents_search,
             commands::documents::documents_count,
             commands::documents::documents_facets,
+            commands::documents::documents_decisions,
             commands::documents::documents_get,
             commands::documents::documents_get_version,
             commands::documents::documents_versions,
@@ -1624,6 +1639,7 @@ fn main() {
             commands::documents::documents_set_pinned,
             commands::documents::documents_set_archived,
             commands::documents::documents_update_meta,
+            commands::documents::documents_accept,
             commands::documents::documents_export_file_name,
             commands::documents::documents_export_html,
             commands::documents::documents_open_in_browser,

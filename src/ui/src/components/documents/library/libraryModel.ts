@@ -93,6 +93,7 @@ export function hasActiveFilters(filters: DocumentsFilters): boolean {
     filters.workspaceId !== d.workspaceId ||
     filters.harness !== d.harness ||
     filters.tag !== d.tag ||
+    filters.status !== d.status ||
     filters.updated !== d.updated ||
     filters.archived !== d.archived ||
     filters.pinned !== d.pinned

@@ -141,8 +141,11 @@ impl DocumentStore<'_> {
                     continue;
                 }
                 let name = file.file_name().to_string_lossy().into_owned();
+                // A version's HTML and its resources sidecar stay while the
+                // version's row exists; anything else goes.
                 let keep = name
                     .strip_suffix(".html")
+                    .or_else(|| name.strip_suffix(super::blob::RESOURCES_SUFFIX))
                     .and_then(|n| n.parse::<u32>().ok())
                     .map(|n| version_exists(&tx, &doc_id, n))
                     .transpose()?

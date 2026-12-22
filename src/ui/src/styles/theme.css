@@ -61,6 +61,11 @@
    Coral accent on warm charcoal.
    ============================================================ */
 :root {
+  /* Document status marks (StatusChip): four lightness steps, at least 0.1 OKLab L apart in every theme. */
+  --doc-status-draft:       #6f6760;
+  --doc-status-in-review:   #faa95a;
+  --doc-status-accepted:    #49aa60;
+  --doc-status-superseded:  #48413a;
   /* ---- Brand accent (coral) ----
      accent-bg/-bg-strong/-glow derive from --accent-primary via
      color-mix(), so a theme (or Base16 import) that only sets
@@ -511,10 +516,24 @@
   --data-track:      color-mix(in srgb, var(--surface-raised) 92%, var(--text-primary));
 }
 
+/* Document status marks for user themes, derived from their palette. The
+   built-in themes set literals (four lightness steps, checked by
+   components/documents/status/statusDots.test.ts). */
+:root[data-user-theme] {
+  --doc-status-draft:      var(--text-dim);
+  --doc-status-in-review:  var(--accent-warning);
+  --doc-status-accepted:   color-mix(in srgb, var(--accent-success) 65%, var(--app-bg));
+  --doc-status-superseded: var(--text-faint);
+}
+
 /* ============================================================
    DEFAULT-LIGHT — cream background, deep-coral accents.
    ============================================================ */
 [data-theme="default-light"] {
+  --doc-status-draft:       #5e574f;
+  --doc-status-in-review:   #ed9c5a;
+  --doc-status-accepted:    #38964d;
+  --doc-status-superseded:  #38312a;
   --color-scheme: light;
   /* #b4502d (was #c45a35) passes AA on cream (4.83:1 on app-bg). The
      accent-derived literals below track it. */
@@ -603,6 +622,10 @@
    JELLYBEANS — dark Vim-style, cool slate accent.
    ============================================================ */
 [data-theme="jellybeans"] {
+  --doc-status-draft:       #696969;
+  --doc-status-in-review:   #e1b761;
+  --doc-status-accepted:    #889c59;
+  --doc-status-superseded:  #424242;
   --accent-primary: #8197bf;
   --accent-primary-rgb: 129, 151, 191;
   --accent-dim: #668799;
@@ -645,6 +668,10 @@
    HIGH-CONTRAST — maximum legibility, cyan accent.
    ============================================================ */
 [data-theme="high-contrast"] {
+  --doc-status-draft:       #676778;
+  --doc-status-in-review:   #fdaa13;
+  --doc-status-accepted:    #13a993;
+  --doc-status-superseded:  #414150;
   --accent-primary: #00ffdd;
   --accent-primary-rgb: 0, 255, 221;
   --accent-dim: #00ccb0;
@@ -688,6 +715,10 @@
    ROSÉ PINE — soho-vibes dark, muted mauve base, iris accent.
    ============================================================ */
 [data-theme="rose-pine"] {
+  --doc-status-draft:       #696581;
+  --doc-status-in-review:   #e8b369;
+  --doc-status-accepted:    #5a9cb8;
+  --doc-status-superseded:  #423e58;
   --accent-primary: #c4a7e7;
   --accent-primary-rgb: 196, 167, 231;
   --accent-dim: #a98ecf;
@@ -775,6 +806,10 @@
    ROSÉ PINE MOON — warmer navy base.
    ============================================================ */
 [data-theme="rose-pine-moon"] {
+  --doc-status-draft:       #696581;
+  --doc-status-in-review:   #e8b369;
+  --doc-status-accepted:    #4d9dbf;
+  --doc-status-superseded:  #423e58;
   --accent-primary: #c4a7e7;
   --accent-primary-rgb: 196, 167, 231;
   --accent-dim: #a98ecf;
@@ -857,6 +892,10 @@
    ROSÉ PINE DAWN — light variant, cream paper, iris accent.
    ============================================================ */
 [data-theme="rose-pine-dawn"] {
+  --doc-status-draft:       #5a5565;
+  --doc-status-in-review:   #ec9e36;
+  --doc-status-accepted:    #4a89a4;
+  --doc-status-superseded:  #34303f;
   /* Coral-text role on cream: iris darkened to pass 4.5:1. */
   --accent-text: #6e5a8a;
   --color-scheme: light;
@@ -950,6 +989,10 @@
    SOLARIZED DARK — blue accent on base03.
    ============================================================ */
 [data-theme="solarized-dark"] {
+  --doc-status-draft:       #576d75;
+  --doc-status-in-review:   #e4b74b;
+  --doc-status-accepted:    #8a9e0f;
+  --doc-status-superseded:  #32464d;
   /* Blue text on base03/base02: lightened to pass 4.5:1. */
   --accent-text: #6cb6eb;
   --accent-primary: #268bd2;
@@ -1047,6 +1090,10 @@
    SOLARIZED LIGHT — identical accents on base3 ground.
    ============================================================ */
 [data-theme="solarized-light"] {
+  --doc-status-draft:       #4c5b5d;
+  --doc-status-in-review:   #d7aa3c;
+  --doc-status-accepted:    #798b06;
+  --doc-status-superseded:  #273638;
   /* Blue text on base3/base2: darkened to pass 4.5:1. */
   --accent-text: #1a6496;
   --color-scheme: light;
@@ -1146,6 +1193,10 @@
    BRINK — mid-tone warm chrome, dark chat; Ristretto-style gold.
    ============================================================ */
 [data-theme="brink"] {
+  --doc-status-draft:       #716668;
+  --doc-status-in-review:   #e3b756;
+  --doc-status-accepted:    #4ea397;
+  --doc-status-superseded:  #493f41;
   --accent-primary: #f9cc6c;
   --accent-primary-rgb: 249, 204, 108;
   --accent-dim: #d4a84a;
@@ -1197,6 +1248,10 @@
    JELLYBEANS MUTED — softer, desaturated take on Jellybeans.
    ============================================================ */
 [data-theme="jellybeans-muted"] {
+  --doc-status-draft:       #696969;
+  --doc-status-in-review:   #d6ba82;
+  --doc-status-accepted:    #859b6b;
+  --doc-status-superseded:  #424242;
   --accent-primary: #7088a8;
   --accent-primary-rgb: 112, 136, 168;
   --accent-dim: #5a7080;
@@ -1247,6 +1302,10 @@
    MIDNIGHT BLUE — cool blue-tinted dark theme.
    ============================================================ */
 [data-theme="midnight-blue"] {
+  --doc-status-draft:       #5d6884;
+  --doc-status-in-review:   #faa95a;
+  --doc-status-accepted:    #0faf50;
+  --doc-status-superseded:  #37425c;
   --accent-primary: #4a9eff;
   --accent-primary-rgb: 74, 158, 255;
   --accent-dim: #3a7ecc;
@@ -1301,6 +1360,10 @@
    WARM EMBER — warm amber-toned dark theme.
    ============================================================ */
 [data-theme="warm-ember"] {
+  --doc-status-draft:       #736759;
+  --doc-status-in-review:   #faa95a;
+  --doc-status-accepted:    #10ac78;
+  --doc-status-superseded:  #4c4034;
   --accent-primary: #f0a050;
   --accent-primary-rgb: 240, 160, 80;
   --accent-dim: #cc8840;
@@ -1353,6 +1416,10 @@
    plans and pink for questions.
    ============================================================ */
 [data-theme="sidekick"] {
+  --doc-status-draft:       #636974;
+  --doc-status-in-review:   #f2ae69;
+  --doc-status-accepted:    #3baa74;
+  --doc-status-superseded:  #3d434d;
   /* --accent-primary is also read as text in ~120 places, so it takes
      the light purple (6.8:1 on --app-bg). The deeper violet (#6d28d9)
      is only 2.7:1 there and sits on --accent-dim. */

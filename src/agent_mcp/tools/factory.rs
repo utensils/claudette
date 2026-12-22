@@ -32,6 +32,10 @@ use crate::model::{
     BlockingFinding, Factory, FactoryRun, FactoryStatus, FactoryTask, RoleKind, TaskRisk, TaskStage,
 };
 
+use super::serde_helpers::{
+    has_null_array_element, null_array_element_hint, null_as_default, null_or_vec_or_json_string,
+};
+
 // ----- names -----
 
 pub const FACTORY_STATUS: &str = "factory_status";
@@ -248,18 +252,22 @@ struct NoArgs {}
 #[serde(deny_unknown_fields)]
 struct TaskCreateArgs {
     title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     spec: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     acceptance: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     out_of_scope: String,
     #[serde(default)]
     risk: Option<TaskRisk>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     depends_on: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     hot_files: Vec<String>,
+    #[serde(default)]
+    implement_role: Option<String>,
+    #[serde(default)]
+    review_role: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -280,6 +288,8 @@ struct TaskUpdateArgs {
     risk: Option<TaskRisk>,
     depends_on: Option<Vec<String>>,
     hot_files: Option<Vec<String>>,
+    implement_role: Option<String>,
+    review_role: Option<String>,
     issue_number: Option<i64>,
     issue_url: Option<String>,
     pr_number: Option<i64>,
@@ -296,9 +306,9 @@ struct RunSpawnArgs {
     task_id: String,
     role_id: String,
     choice_reason: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     risks: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     decided: Vec<String>,
 }
 
@@ -306,7 +316,7 @@ struct RunSpawnArgs {
 #[serde(deny_unknown_fields)]
 struct RunResumeArgs {
     run_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_or_vec_or_json_string")]
     blocking_findings: Vec<BlockingFinding>,
     note: Option<String>,
 }
@@ -339,9 +349,9 @@ struct RunRespondArgs {
 struct ReviewSpawnArgs {
     task_id: String,
     role_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     risks: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     decided: Vec<String>,
 }
 
@@ -388,8 +398,15 @@ struct ReportArgs {
 fn parse<T: DeserializeOwned>(tool: &str, args: Value) -> ToolResult<T> {
     // A call with no arguments arrives as null.
     let args = if args.is_null() { json!({}) } else { args };
-    serde_json::from_value(args)
-        .map_err(|e| ToolError::invalid(format!("{tool}: invalid arguments: {e}")))
+    let null_findings = tool == RUN_RESUME && has_null_array_element(&args, "blocking_findings");
+    serde_json::from_value(args).map_err(|e| {
+        let hint = if null_findings {
+            null_array_element_hint("blocking_findings")
+        } else {
+            String::new()
+        };
+        ToolError::invalid(format!("{tool}: invalid arguments: {e}{hint}"))
+    })
 }
 
 // ----- authorized calls -----
@@ -595,6 +612,8 @@ pub fn authorize(
                     depends_on: a.depends_on,
                     hot_files: a.hot_files,
                     depends_on_index: Vec::new(),
+                    implement_role: a.implement_role,
+                    review_role: a.review_role,
                 },
             }
         }
@@ -792,7 +811,11 @@ pub fn authorize(
 /// inside its write transaction (`state::move_task_for_agent`), because
 /// the owner can withdraw an approval in between.
 fn require_approval(db: &Database, factory: &Factory, task_id: &str) -> ToolResult<()> {
-    match approval::task_approval(db, &factory.id, task_id)?.refusal(task_id) {
+    let status = approval::task_approval(db, &factory.id, task_id)?;
+    if factory.permissions.auto_approve_tasks && status == approval::TaskApproval::NotRequested {
+        return Ok(());
+    }
+    match status.refusal(task_id) {
         None => Ok(()),
         Some(message) => Err(ToolError::new(codes::APPROVAL_REQUIRED, message)),
     }
@@ -826,6 +849,14 @@ fn task_update(db: &Database, factory: &Factory, a: TaskUpdateArgs) -> ToolResul
         risk: a.risk,
         depends_on: a.depends_on,
         hot_files: a.hot_files,
+        implement_role: a.implement_role.map(|r| {
+            let trimmed = r.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }),
+        review_role: a.review_role.map(|r| {
+            let trimmed = r.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }),
     };
     let link = TaskLink {
         issue_number: a.issue_number,

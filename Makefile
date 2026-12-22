@@ -25,7 +25,7 @@ ARGS ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup dev run build docs-dev sidecar \
+.PHONY: help setup dev run build kit docs-dev sidecar \
 	fmt fmt-check lint lint-rust lint-ui lint-tauri lint-mobile typecheck \
 	test test-rust test-ui test-tauri test-mobile check check-tauri coverage \
 	relay-setup relay-check relay-dev relay-e2e
@@ -51,6 +51,9 @@ run: dev ## Alias for `make dev`
 
 build: ## Release build of the app bundle
 	$(RUN) cargo tauri build $(ARGS)
+
+kit: $(UI)/node_modules ## Build and check the documents block kit (src/ui/dist-kit/blocks.js)
+	cd $(UI) && $(RUN) bun run build:kit
 
 docs-dev: ## Run the docs site (site/) with hot reload
 	cd site && $(RUN) bun install --frozen-lockfile && $(RUN) bun run dev

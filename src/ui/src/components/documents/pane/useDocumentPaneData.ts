@@ -14,7 +14,7 @@ export interface DocumentPaneData {
   shown: number | null;
   error: string | null;
   /** Reload the record (title, pin, archive, current version). */
-  reload: () => void;
+  reload: () => Promise<void>;
 }
 
 /** Set the open pane's version without touching its workspace. */
@@ -76,9 +76,9 @@ export function useDocumentPaneData(
     return { paneVersion: current.version, latest: latestRef.current, held: heldRef.current };
   }, [documentId]);
 
-  const reload = useCallback(() => {
+  const reload = useCallback((): Promise<void> => {
     const mine = ++seq.current;
-    getDocument(documentId).then(
+    return getDocument(documentId).then(
       (doc) => {
         if (mine !== seq.current) return;
         setRecord(doc);

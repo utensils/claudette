@@ -66,6 +66,7 @@ fn facts<'a>(task: &'a FactoryTask, runs: &'a [&'a FactoryRun]) -> TaskFacts<'a>
         open_actions: &[],
         approval_action_id: None,
         lease_wait: None,
+        lead_busy: false,
     }
 }
 
@@ -795,4 +796,83 @@ fn a_silent_run_wakes_the_lead_once_per_episode() {
     touch_activity(&db, &r.id, Utc::now() + Duration::seconds(5)).unwrap();
     let r = db.get_factory_run(&r.id).unwrap().unwrap();
     assert!(note_run_silent(&db, &r, 600).unwrap().is_some());
+}
+
+#[test]
+fn no_run_waits_on_the_lead_while_it_is_mid_turn() {
+    // A worker's run settled; the wake it sent has the lead mid-turn. The
+    // task waits on the lead's next move, so it is not stalled.
+    let i = inputs();
+    let t = task(TaskStage::InReview);
+    let r = settled("r1", RoleKind::Review, RunStatus::Completed, 100);
+    let runs = [&r];
+    let busy = TaskFacts {
+        lead_busy: true,
+        ..facts(&t, &runs)
+    };
+    assert_eq!(task_stall(&busy, &ctx(&i, 300)), None);
+    // The lead ended its turn without moving the task: now it is stuck.
+    assert_eq!(
+        task_stall(&facts(&t, &runs), &ctx(&i, 300)).unwrap().cause,
+        StallCause::NoRun
+    );
+}
+
+#[test]
+fn lead_mid_turn_needs_an_unsettled_lead_run_with_a_busy_session() {
+    let mut i = inputs();
+    let lead = FactoryRun {
+        task_id: None,
+        ..run("lead", RoleKind::Lead, RunStatus::Running)
+    };
+    let worker = run("w", RoleKind::Implement, RunStatus::Running);
+    i.busy_sessions.insert("s-w".into());
+    assert!(
+        !lead_mid_turn(&[lead.clone(), worker.clone()], &i),
+        "idle lead"
+    );
+    i.busy_sessions.insert("s-lead".into());
+    assert!(lead_mid_turn(&[lead.clone(), worker], &i));
+    let stopped = FactoryRun {
+        status: RunStatus::Stopped,
+        ..lead
+    };
+    assert!(!lead_mid_turn(&[stopped], &i), "settled lead run");
+}
+
+#[test]
+fn in_memory_session_activity_supersedes_older_persisted_activity_and_never_moves_back() {
+    let (db, f) = db_with_factory();
+    db.set_app_setting(SILENCE_THRESHOLD_SETTING, "120")
+        .unwrap();
+    let a = add_task(&db, &f, "a");
+    let r = plan_ok(&db, &f, Some(&a), RoleKind::Implement);
+    let r = mark_running(&db, &r.id, "w1", "s1").unwrap();
+    let started = parse_time(r.last_activity_at.as_deref().unwrap()).unwrap();
+
+    // Newer in-memory activity prevents a false RunSilent even before DB flush.
+    let recent = started + Duration::seconds(110);
+    let mut inputs = StallInputs::from_settings(&db).unwrap();
+    inputs.session_activity.insert("s1".into(), recent);
+    let snap = factory_status_with(&db, &f.id, started + Duration::seconds(150), &inputs).unwrap();
+    let task = summary(&snap, &a.id);
+    assert_eq!(task.stall, None);
+    assert!(!task.stalled);
+    assert!(!snap.active_runs[0].silent);
+    assert_eq!(snap.active_runs[0].silent_seconds, Some(40));
+    assert_eq!(snap.active_runs[0].last_activity_at, Some(stamp(recent)));
+
+    // Older in-memory activity (e.g. from an earlier run on the same session)
+    // never moves the effective timestamp backwards past the run's persisted one.
+    let mut stale = StallInputs::from_settings(&db).unwrap();
+    stale
+        .session_activity
+        .insert("s1".into(), started - Duration::seconds(600));
+    let snap = factory_status_with(&db, &f.id, started + Duration::seconds(30), &stale).unwrap();
+    assert_eq!(summary(&snap, &a.id).stall, None);
+    assert_eq!(snap.active_runs[0].silent_seconds, Some(30));
+    assert_eq!(
+        snap.active_runs[0].last_activity_at.as_deref(),
+        r.last_activity_at.as_deref()
+    );
 }

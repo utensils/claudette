@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentStatus, Button, Icon, type IconName } from "../../ui";
 import { useAppStore } from "../../../stores/useAppStore";
@@ -215,6 +215,7 @@ function PublishedCard({
           ))}
         </div>
         <Warnings warnings={model.warnings} />
+        <CheckNotes notes={model.notes} />
         <div className={styles.actions}>
           <Button size="sm" onClick={() => openDocumentBesideChat(documentId, model.version)}>
             {warned ? t("chat.open_anyway") : t("chat.open")}
@@ -269,6 +270,7 @@ function RevisionCard({
           </div>
         )}
         <Warnings warnings={model.warnings} />
+        <CheckNotes notes={model.notes} />
         <div className={styles.actions}>
           <Button size="sm" onClick={() => openDocumentBesideChat(documentId, model.version)}>
             {warned
@@ -365,6 +367,41 @@ function Warnings({ warnings }: { warnings: DocWarning[] }) {
       ))}
       {more > 0 && <li className={styles.warning}>{t("chat.more_warnings", { count: more })}</li>}
     </ul>
+  );
+}
+
+/** The publish checks' notes (D28): a quiet count that expands to the
+ *  messages. Never the blocked state, so the card keeps its plain Open. */
+function CheckNotes({ notes }: { notes: DocWarning[] }) {
+  const { t } = useTranslation("documents");
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  if (notes.length === 0) return null;
+  const shown = notes.slice(0, MAX_SHOWN_WARNINGS);
+  const more = notes.length - shown.length;
+  return (
+    <div className={styles.notes}>
+      <button
+        type="button"
+        className={styles.notesToggle}
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen((v) => !v)}
+        data-testid="document-card-notes"
+      >
+        {t("lifecycle.notes", { count: notes.length })}
+      </button>
+      {open && (
+        <ul id={id} className={styles.warnings}>
+          {shown.map((note, index) => (
+            <li key={`${note.code}:${index}`} className={styles.warning}>
+              {note.message}
+            </li>
+          ))}
+          {more > 0 && <li className={styles.warning}>{t("chat.more_warnings", { count: more })}</li>}
+        </ul>
+      )}
+    </div>
   );
 }
 

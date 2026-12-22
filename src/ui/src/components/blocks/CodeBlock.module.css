@@ -1,0 +1,84 @@
+.path {
+  font-family: var(--font-mono);
+  color: var(--text-primary);
+}
+
+.meta {
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+}
+
+/* Long lines scroll sideways at every width; they never wrap or clip. */
+.scroll {
+  overflow-x: auto;
+}
+
+.scroll:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.code {
+  margin: 0;
+  min-width: max-content;
+  font-family: var(--font-mono);
+  font-size: var(--type-code-size);
+  line-height: var(--type-code-lh);
+  color: var(--text-muted);
+  white-space: pre;
+}
+
+.line {
+  display: block;
+  padding-right: var(--space-3);
+}
+
+.num {
+  display: inline-block;
+  width: 34px;
+  margin-right: 14px;
+  color: var(--diff-line-number);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+/* Highlighted lines carry a wash and a left rule, not coral. */
+.line[data-highlight] {
+  background: var(--hover-bg);
+  box-shadow: inset 2px 0 0 var(--text-muted);
+  color: var(--text-primary);
+}
+
+.line[data-kind="add"] {
+  background: var(--diff-added-bg);
+  color: var(--diff-added-text);
+}
+
+.line[data-kind="del"] {
+  background: var(--diff-removed-bg);
+  color: var(--diff-removed-text);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.link:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.open {
+  margin-left: auto;
+}

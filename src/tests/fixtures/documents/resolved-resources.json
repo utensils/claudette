@@ -1,0 +1,44 @@
+{
+  "excerpts": [
+    {
+      "excerpt": {
+        "commit": "e6a0814ed98dc12039faa625a76f05bb2d8ef0cb",
+        "exists_at_commit": true,
+        "lines": [
+          {
+            "n": 1,
+            "text": "fn a() {}"
+          },
+          {
+            "n": 2,
+            "text": "fn b() {}"
+          }
+        ],
+        "total_lines": 3
+      },
+      "from": 1,
+      "path": "src/lib.rs",
+      "to": 2
+    }
+  ],
+  "files": {
+    "data/latency.csv": {
+      "content": "day,p50\nMon,120\n",
+      "is_binary": false,
+      "truncated": false
+    },
+    "notes/after.txt": {
+      "content": "new\n",
+      "is_binary": false,
+      "truncated": false
+    },
+    "notes/before.txt": {
+      "content": "old\n",
+      "is_binary": false,
+      "truncated": false
+    }
+  },
+  "images": {
+    "shots/before.png": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
+  }
+}

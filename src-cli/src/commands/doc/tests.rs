@@ -175,3 +175,187 @@ fn publish_flags_parse_and_misuse_is_refused() {
     assert!(parse(&["publish", "r.html", "--base-version", "1"]).is_err());
     assert!(parse(&["publish"]).is_err());
 }
+
+#[test]
+fn link_flags_split_kind_target_and_label() {
+    assert_eq!(
+        parse_link("url:https://example.com/spec:Spec").unwrap(),
+        json!({"kind": "url", "target": "https://example.com/spec", "label": "Spec"})
+    );
+    // The :// of a URL and a port stay in the target.
+    assert_eq!(
+        parse_link("url:https://example.com").unwrap(),
+        json!({"kind": "url", "target": "https://example.com"})
+    );
+    assert_eq!(
+        parse_link("url:https://example.com:8080/x").unwrap(),
+        json!({"kind": "url", "target": "https://example.com:8080/x"})
+    );
+    assert_eq!(
+        parse_link("workspace:docs/adr.md:The ADR").unwrap(),
+        json!({"kind": "workspace", "target": "docs/adr.md", "label": "The ADR"})
+    );
+    assert!(parse_link("ftp:x").is_err());
+    assert!(parse_link("nocolon").is_err());
+    assert!(parse_link("document:").is_err());
+}
+
+#[test]
+fn meta_sends_only_the_flags_given() {
+    let Action::Meta(args) = parse(&[
+        "meta",
+        "d1",
+        "--status",
+        "accepted",
+        "--for",
+        "Ops",
+        "--reviewer",
+        "Sam",
+        "--reviewer",
+        "Ana",
+        "--link",
+        "url:https://x.io",
+    ])
+    .unwrap() else {
+        panic!("not meta");
+    };
+    let p = meta_params(&args);
+    assert_eq!(
+        p,
+        json!({
+            "id": "d1",
+            "status": "accepted",
+            "for": "Ops",
+            "reviewers": ["Sam", "Ana"],
+            "links": [{"kind": "url", "target": "https://x.io"}],
+        })
+    );
+    assert!(parse(&["meta", "d1", "--status", "done"]).is_err());
+}
+
+#[test]
+fn clear_flags_send_empty_lists_and_conflict_with_values() {
+    let Action::Meta(args) = parse(&["meta", "d1", "--clear-reviewers", "--clear-links"]).unwrap()
+    else {
+        panic!("not meta");
+    };
+    assert_eq!(
+        meta_params(&args),
+        json!({ "id": "d1", "reviewers": [], "links": [] })
+    );
+    assert!(parse(&["meta", "d1", "--clear-reviewers", "--reviewer", "Sam"]).is_err());
+    assert!(parse(&["meta", "d1", "--clear-links", "--link", "url:https://x.io"]).is_err());
+}
+
+#[test]
+fn a_secret_refusal_prints_kind_line_and_hint() {
+    let body = json!({
+        "error": "secret_detected",
+        "message": "Line 4 holds what looks like a GitHub token. Documents never store secrets, so nothing was saved.",
+        "secret_kind": "github_token",
+        "line": 4,
+        "hint": "Take the secret out of the HTML (refer to it by name instead), then retry.",
+    });
+    let err = ipc::CallError::Server(RpcError {
+        code: -1,
+        message: body.to_string(),
+        data: None,
+    });
+    assert_eq!(
+        render_error(err, false).to_string(),
+        "Line 4 holds what looks like a GitHub token. Documents never store secrets, so nothing \
+         was saved.\n  Take the secret out of the HTML (refer to it by name instead), then retry."
+    );
+}
+
+#[test]
+fn the_cores_refusal_renders_without_the_secret() {
+    use claudette::documents::error::DocumentError;
+    use claudette::secrets::{EnvValues, find};
+
+    // Fake, assembled from pieces.
+    let token = ["gh", "p_", &"Fake0".repeat(8)].concat();
+    let found = find(&format!("<p>a</p>\n<p>{token}</p>"), &EnvValues::empty()).unwrap();
+    let body = serde_json::to_string(&DocumentError::SecretDetected(found).body()).unwrap();
+    let call = || {
+        ipc::CallError::Server(RpcError {
+            code: -1,
+            message: body.clone(),
+            data: None,
+        })
+    };
+    for json in [false, true] {
+        let text = render_error(call(), json).to_string();
+        assert!(text.contains("Line 2"), "{text}");
+        let chars: Vec<char> = token.chars().collect();
+        for w in chars.windows(6) {
+            let slice: String = w.iter().collect();
+            assert!(!text.contains(&slice), "holds {slice:?}: {text}");
+        }
+    }
+}
+
+#[test]
+fn decisions_output_is_one_line_per_decision() {
+    let value = json!({ "count": 2, "kind": "decisions", "results": [
+        { "decided": "Use Postgres", "status": "accepted", "written_at": "2026-12-09T10:00:00.000000Z",
+          "document": { "id": "b", "title": "New plan" }, "superseded_by": null },
+        { "decided": "Use MySQL", "status": "superseded", "written_at": "2026-12-01T10:00:00.000000Z",
+          "document": { "id": "a", "title": "Old plan" },
+          "superseded_by": { "id": "b", "title": "New plan" } },
+    ]});
+    assert_eq!(
+        render_decisions(&value),
+        "2026-12-09  accepted  Use Postgres  \u{b7} New plan (b)\n\
+         2026-12-01  superseded  Use MySQL  \u{b7} Old plan (a)  \u{b7} superseded by New plan (b)\n"
+    );
+    assert_eq!(
+        render_decisions(&json!({ "count": 0, "results": [] })),
+        "no decisions\n"
+    );
+}
+
+/// `--decisions` switches the search; `--status` needs it and takes only
+/// the four statuses; plain `doc search` parses as before.
+#[test]
+fn decision_search_flags_parse_and_misuse_is_refused() {
+    let Ok(Action::Search {
+        query,
+        decisions,
+        status,
+        ..
+    }) = parse(&["search", "sqlite", "--decisions", "--status", "accepted"])
+    else {
+        panic!("did not parse");
+    };
+    assert_eq!(
+        (query.as_deref(), decisions, status.as_deref()),
+        (Some("sqlite"), true, Some("accepted"))
+    );
+    assert!(matches!(
+        parse(&["search", "flake"]),
+        Ok(Action::Search {
+            decisions: false,
+            status: None,
+            ..
+        })
+    ));
+    assert!(parse(&["search", "--status", "accepted"]).is_err());
+    assert!(parse(&["search", "--decisions", "--status", "done"]).is_err());
+}
+
+/// An app from before `doc.decisions` answers "Unknown method"; the CLI
+/// says to update the app. Other errors render as before.
+#[test]
+fn decisions_against_an_older_app_says_to_update_it() {
+    let old_app = ipc::CallError::Server(RpcError {
+        code: -1,
+        message: "Unknown method: doc.decisions".into(),
+        data: None,
+    });
+    let msg = render_decisions_error(old_app, false).to_string();
+    assert!(msg.starts_with("Unknown method: doc.decisions"), "{msg}");
+    assert!(msg.contains("update the Claudette app"), "{msg}");
+    let other = render_decisions_error(conflict_error(), false).to_string();
+    assert!(!other.contains("update the Claudette app"), "{other}");
+}

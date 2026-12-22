@@ -375,6 +375,26 @@ pub const MIGRATIONS: &[Migration] = &[
         legacy_version: None,
     },
     Migration {
+        id: "20261209231521_document_lifecycle",
+        sql: include_str!("20261209231521_document_lifecycle.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210011606_document_decisions",
+        sql: include_str!("20261210011606_document_decisions.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261217020516_claude_accounts",
+        sql: include_str!("20261217020516_claude_accounts.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261218194012_factory_task_roles",
+        sql: include_str!("20261218194012_factory_task_roles.sql"),
+        legacy_version: None,
+    },
+    Migration {
         id: "20261209101027_relay_pins",
         sql: include_str!("20261209101027_relay_pins.sql"),
         legacy_version: None,

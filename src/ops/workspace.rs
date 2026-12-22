@@ -948,7 +948,24 @@ pub async fn archive(
     let repo_path = repo.path.clone();
 
     if let Some(ref wt_path) = worktree_path {
-        let _ = git::remove_worktree(&repo_path, wt_path, false).await;
+        // A worktree with uncommitted work is kept on disk, minus its
+        // git-ignored build output; `restore` picks it up again.
+        match git::remove_or_reclaim_worktree(&repo_path, wt_path).await {
+            Ok(git::WorktreeRemoval::Removed) => {}
+            Ok(git::WorktreeRemoval::KeptUncommittedWork) => tracing::info!(
+                target: "claudette::workspace",
+                workspace_id = %workspace_id,
+                worktree_path = %wt_path,
+                "archived worktree has uncommitted work; kept it and removed ignored files",
+            ),
+            Err(e) => tracing::warn!(
+                target: "claudette::workspace",
+                workspace_id = %workspace_id,
+                worktree_path = %wt_path,
+                error = %e,
+                "failed to remove worktree on archive",
+            ),
+        }
     }
 
     let branch_deleted = if params.delete_branch {
@@ -1179,11 +1196,13 @@ pub struct RestoreOutput {
 /// live; the `path_slug` + name convention is the same one [`create`]
 /// uses, which keeps restore predictable.
 ///
-/// No state guard is performed: calling `restore` on a workspace that is
-/// already `Active` falls through to `git::restore_worktree`, which
-/// errors because the worktree directory already exists. Matches the
-/// inline behavior of the pre-extraction `restore_workspace` Tauri
-/// command — adding a friendlier state-check is a follow-up.
+/// When archive kept the worktree because it held uncommitted work,
+/// `git::restore_worktree` reuses that directory instead of adding one.
+///
+/// A workspace that already has a worktree is refused. A row a caller
+/// claimed out of `Archived` first
+/// (`Database::try_claim_archived_for_restore`) is `Active` with no
+/// worktree path, and passes.
 pub async fn restore(
     db: &mut Database,
     hooks: &dyn OpsHooks,
@@ -1201,6 +1220,14 @@ pub async fn restore(
         .iter()
         .find(|r| r.id == ws.repository_id)
         .ok_or_else(|| OpsError::NotFound("Repository not found".to_string()))?;
+
+    // `git::restore_worktree` reuses an existing worktree on this branch,
+    // so a workspace that still has one must be turned away here.
+    if ws.worktree_path.is_some() {
+        return Err(OpsError::Validation(
+            "Workspace is not archived".to_string(),
+        ));
+    }
 
     let workspace_id = ws.id.clone();
     let branch_name = ws.branch_name.clone();
@@ -1765,6 +1792,124 @@ mod tests {
             vec![WorkspaceChangeKind::Created, WorkspaceChangeKind::Archived,],
             "delete_branch=false must keep emitting Archived"
         );
+    }
+
+    /// Archiving must not strand build output on disk: a clean worktree
+    /// goes away entirely.
+    #[tokio::test]
+    async fn archive_removes_a_clean_worktree_and_its_ignored_files() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let worktree_base = tempfile::tempdir().unwrap();
+        let hooks = RecordingHooks::default();
+        let created = create_feature_workspace(&mut db, &hooks, worktree_base.path(), &repo).await;
+        let path = std::path::PathBuf::from(created.workspace.worktree_path.clone().unwrap());
+
+        archive_keeping_branch(&mut db, &hooks, &created.workspace.id).await;
+
+        assert!(!path.exists());
+    }
+
+    /// A worktree with uncommitted work used to be left on disk whole,
+    /// build output included, with the row no longer pointing at it, and
+    /// restore then failed on the existing directory. Archive now keeps
+    /// the work, deletes what git ignores, and restore reuses the directory.
+    #[tokio::test]
+    async fn archive_keeps_uncommitted_work_drops_ignored_files_and_restores() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let worktree_base = tempfile::tempdir().unwrap();
+        let hooks = RecordingHooks::default();
+        let created = create_feature_workspace(&mut db, &hooks, worktree_base.path(), &repo).await;
+        let ws_id = created.workspace.id.clone();
+        let path = std::path::PathBuf::from(created.workspace.worktree_path.clone().unwrap());
+        std::fs::write(path.join(".gitignore"), "target/\n").unwrap();
+        std::fs::write(path.join("notes.txt"), "scratch").unwrap();
+        std::fs::create_dir_all(path.join("target/debug")).unwrap();
+        std::fs::write(path.join("target/debug/big.o"), "object code").unwrap();
+
+        archive_keeping_branch(&mut db, &hooks, &ws_id).await;
+
+        assert!(!path.join("target").exists(), "ignored build output left");
+        assert_eq!(
+            std::fs::read_to_string(path.join("notes.txt")).unwrap(),
+            "scratch"
+        );
+
+        let restored = restore(
+            &mut db,
+            &hooks,
+            worktree_base.path(),
+            RestoreParams {
+                workspace_id: &ws_id,
+            },
+        )
+        .await
+        .expect("restore reuses the kept worktree");
+        assert_eq!(std::path::Path::new(&restored.worktree_path), path);
+        assert!(path.join("notes.txt").exists());
+    }
+
+    /// Restore reuses an existing worktree, so it must still refuse a
+    /// workspace that was never archived.
+    #[tokio::test]
+    async fn restore_refuses_a_workspace_that_still_has_its_worktree() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let worktree_base = tempfile::tempdir().unwrap();
+        let hooks = RecordingHooks::default();
+        let created = create_feature_workspace(&mut db, &hooks, worktree_base.path(), &repo).await;
+
+        let result = restore(
+            &mut db,
+            &hooks,
+            worktree_base.path(),
+            RestoreParams {
+                workspace_id: &created.workspace.id,
+            },
+        )
+        .await;
+
+        assert!(matches!(result, Err(OpsError::Validation(_))));
+        assert!(
+            !hooks
+                .changes()
+                .iter()
+                .any(|(_, kind)| *kind == WorkspaceChangeKind::Restored)
+        );
+    }
+
+    async fn create_feature_workspace(
+        db: &mut Database,
+        hooks: &RecordingHooks,
+        worktree_base: &std::path::Path,
+        repo: &crate::model::Repository,
+    ) -> CreateOutput {
+        create(
+            db,
+            hooks,
+            worktree_base,
+            CreateParams {
+                repo_id: &repo.id,
+                name: "feature",
+                branch_prefix: "test/",
+                input_values: None,
+                base_branch_override: None,
+                branch_name_override: None,
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn archive_keeping_branch(db: &mut Database, hooks: &RecordingHooks, ws_id: &str) {
+        archive(
+            db,
+            hooks,
+            ArchiveParams {
+                workspace_id: ws_id,
+                delete_branch: false,
+            },
+        )
+        .await
+        .unwrap();
     }
 
     /// Regression for #1002: archiving (branch kept) must reclaim the

@@ -55,6 +55,7 @@ export interface FactoryPermissions {
   open_prs: boolean;
   mark_ready: boolean;
   merge_after_approval: boolean;
+  auto_approve_tasks?: boolean;
 }
 
 export interface RecipeAgent {
@@ -136,6 +137,8 @@ export interface FactoryTask {
   issue_url: string | null;
   pr_number: number | null;
   pr_url: string | null;
+  implement_role?: string | null;
+  review_role?: string | null;
   sort_order: number;
   created_at: string;
   updated_at: string;

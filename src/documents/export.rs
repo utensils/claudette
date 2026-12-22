@@ -2,13 +2,20 @@
 //! `<meta http-equiv="Content-Security-Policy">` carrying the D5 policy
 //! minus the header-only directives, so a copy opened outside the app still
 //! only reaches the allowlist. The stored version is never changed.
+//!
+//! Outside the app `claudette-doc://` does not resolve, so the block kit's
+//! `<script src>` is replaced by the kit itself ([`inline_kit`]); inline
+//! scripts are already allowed, so the meta policy needs no kit source.
+//! The version's block resources sidecar (#1220), if any, is inlined as the
+//! same JSON element the doc scheme injects.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::csp;
 use super::error::DocumentError;
-use super::html::head_insert_offset;
+use super::html::{Tag, Token, head_insert_offset, tokenize_at};
+use super::scan::{KIT_BLOCKS_URL, KIT_BLOCKS_URL_WINDOWS};
 use super::settings;
 use super::store::DocumentStore;
 
@@ -42,6 +49,80 @@ pub fn with_meta_csp<S: AsRef<str>>(html: &str, cdn_hosts: &[S]) -> String {
     out
 }
 
+/// Whether a `<script>` start tag loads the block kit the way the app does:
+/// a classic script (no `type="module"`) whose `src` is exactly one of the
+/// two kit URLs. Exact, like the app's CSP source and `is_kit_url`, so a
+/// tag that does not load in the app is not quietly fixed on export either
+/// (the save-time scan warns about the module form).
+fn is_kit_script(tag: &Tag) -> bool {
+    let module = tag
+        .attr("type")
+        .is_some_and(|t| t.trim().eq_ignore_ascii_case("module"));
+    let src = tag
+        .attr("src")
+        .map(|s| s.trim_matches(|c: char| c.is_ascii_whitespace()));
+    !module && matches!(src, Some(s) if s == KIT_BLOCKS_URL || s == KIT_BLOCKS_URL_WINDOWS)
+}
+
+/// `kit` made safe inside a `<script>` element: a `</script` would end it
+/// early and a `<!--` can change how the rest is tokenized. In JavaScript,
+/// `<\/` and `<\!` read the same as `</` and `<!` in strings and regular
+/// expressions, the only places either can appear. The kit build refuses
+/// both anyway (`scripts/check-kit.mjs`).
+fn script_safe(kit: &str) -> String {
+    let mut out = String::with_capacity(kit.len());
+    let lower = kit.to_ascii_lowercase();
+    let mut last = 0;
+    for (i, _) in lower.match_indices('<') {
+        let rest = &lower[i..];
+        if rest.starts_with("</script") || rest.starts_with("<!--") {
+            out.push_str(&kit[last..=i]);
+            out.push('\\');
+            last = i + 1;
+        }
+    }
+    out.push_str(&kit[last..]);
+    out
+}
+
+/// `html` with every `<script src>` element that loads the block kit
+/// replaced: the first by `<script data-claudette-kit>` holding `kit`, the
+/// rest removed (the kit defines its elements once). Unchanged when the
+/// document does not load the kit.
+pub fn inline_kit(html: &str, kit: &str) -> String {
+    // (start of the start tag, end of the end tag) of each kit script.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut open: Option<usize> = None;
+    tokenize_at(html, |token, at| match token {
+        Token::Start(tag) if tag.name == "script" => {
+            open = is_kit_script(&tag).then_some(at);
+        }
+        Token::End(name) if name == "script" => {
+            if let Some(start) = open.take() {
+                let end = html[at..].find('>').map_or(html.len(), |p| at + p + 1);
+                spans.push((start, end));
+            }
+        }
+        _ => {}
+    });
+    if spans.is_empty() {
+        return html.to_string();
+    }
+    let mut out = String::with_capacity(html.len() + kit.len());
+    let mut last = 0;
+    for (i, (start, end)) in spans.iter().enumerate() {
+        out.push_str(&html[last..*start]);
+        if i == 0 {
+            out.push_str("<script data-claudette-kit>");
+            out.push_str(&script_safe(kit));
+            out.push_str("</script>");
+        }
+        last = *end;
+    }
+    out.push_str(&html[last..]);
+    out
+}
+
 /// `title` as a file-name stem: lowercase ASCII letters and digits joined by
 /// single hyphens, at most 60 characters, `document` when nothing is left.
 fn file_stem(title: &str) -> String {
@@ -64,15 +145,50 @@ fn file_stem(title: &str) -> String {
 
 impl DocumentStore<'_> {
     /// Version `number` (default: current) as a standalone file. Uses the
-    /// CDN allowlist in Settings.
+    /// CDN allowlist in Settings. The block kit is not inlined; see
+    /// [`Self::export_html_with_kit`].
     pub fn export_html(
         &self,
         id: &str,
         number: Option<u32>,
     ) -> Result<ExportedDocument, DocumentError> {
+        self.export_html_with_kit(id, number, None)
+    }
+
+    /// [`Self::export_html`], with the block kit inlined ([`inline_kit`])
+    /// when `kit` is given, so blocks draw without the app.
+    pub fn export_html_with_kit(
+        &self,
+        id: &str,
+        number: Option<u32>,
+        kit: Option<&str>,
+    ) -> Result<ExportedDocument, DocumentError> {
         let doc = self.get(id)?;
         let number = number.unwrap_or(doc.current_version);
-        let html = self.version_html(id, number)?;
+        let mut html = self.version_html(id, number)?;
+        if let Some(kit) = kit {
+            html = inline_kit(&html, kit);
+        }
+        // The version's block resources (#1220) go in as the app serves
+        // them, so file-backed blocks draw offline too. A sidecar that cannot
+        // be read degrades as serving does: the export goes out without it
+        // and those blocks show "not available in this document".
+        let sidecar = self.blobs.read_resources(id, number).unwrap_or_else(|e| {
+            tracing::warn!(
+                target: "claudette::documents",
+                document_id = id,
+                version = number,
+                error = %e,
+                "exporting without the version's block resources, which could not be read"
+            );
+            None
+        });
+        if let Some(element) = sidecar
+            .as_deref()
+            .and_then(super::resources::resources_element)
+        {
+            html = super::protocol::insert_before_body_close(&html, &element);
+        }
         let hosts = settings::cdn_allowlist(self.db);
         Ok(ExportedDocument {
             file_name: format!("{}-v{number}.html", file_stem(&doc.title)),
@@ -90,7 +206,18 @@ impl DocumentStore<'_> {
         number: Option<u32>,
         dir: &Path,
     ) -> Result<PathBuf, DocumentError> {
-        let exported = self.export_html(id, number)?;
+        self.write_temp_export_with_kit(id, number, dir, None)
+    }
+
+    /// [`Self::write_temp_export`] of [`Self::export_html_with_kit`].
+    pub fn write_temp_export_with_kit(
+        &self,
+        id: &str,
+        number: Option<u32>,
+        dir: &Path,
+        kit: Option<&str>,
+    ) -> Result<PathBuf, DocumentError> {
+        let exported = self.export_html_with_kit(id, number, kit)?;
         prepare_dir(dir)?;
         let mut file = tempfile::Builder::new()
             .prefix("document-")
@@ -349,6 +476,98 @@ mod tests {
         assert_eq!(clear_temp_dir(&tmp).unwrap(), 1);
         assert!(!path.exists());
         assert_eq!(clear_temp_dir(&dir.path().join("missing")).unwrap(), 0);
+    }
+
+    #[test]
+    fn inline_kit_replaces_the_first_kit_script_and_drops_the_rest() {
+        let html = r#"<head><script src="claudette-doc://kit/blocks.js"></script></head><body><cd-callout kind="ask">x</cd-callout><SCRIPT src=" http://claudette-doc.localhost/kit/blocks.js "></SCRIPT><script src="https://unpkg.com/a.js"></script></body>"#;
+        let out = inline_kit(html, "KIT();");
+        assert_eq!(
+            out,
+            r#"<head><script data-claudette-kit>KIT();</script></head><body><cd-callout kind="ask">x</cd-callout><script src="https://unpkg.com/a.js"></script></body>"#
+        );
+    }
+
+    #[test]
+    fn inline_kit_matches_only_what_loads_in_the_app() {
+        // The app's CSP source and handler match the URL exactly and the
+        // module form never loads there, so export leaves these alone too.
+        for html in [
+            r#"<script type="module" src="claudette-doc://kit/blocks.js"></script>"#,
+            r#"<script type=" Module " src="http://claudette-doc.localhost/kit/blocks.js"></script>"#,
+            r#"<script src="CLAUDETTE-DOC://kit/blocks.js"></script>"#,
+            r#"<script src="claudette-doc://KIT/blocks.js"></script>"#,
+            r#"<script src="HTTP://claudette-doc.localhost/kit/blocks.js"></script>"#,
+            r#"<script src="claudette-doc://kit/blocks.js?v=1"></script>"#,
+        ] {
+            assert_eq!(inline_kit(html, "KIT();"), html, "{html}");
+        }
+    }
+
+    #[test]
+    fn inline_kit_leaves_documents_without_the_kit_alone() {
+        for html in [
+            "<p>no kit</p>",
+            r#"<script src="claudette-doc://kit/other.js"></script>"#,
+            r#"<script>var u = "claudette-doc://kit/blocks.js";</script>"#,
+            r#"<!-- <script src="claudette-doc://kit/blocks.js"></script> -->"#,
+        ] {
+            assert_eq!(inline_kit(html, "KIT();"), html);
+        }
+    }
+
+    #[test]
+    fn an_inlined_kit_cannot_close_its_script_early() {
+        let out = inline_kit(
+            r#"<script src="claudette-doc://kit/blocks.js"></script><p>after</p>"#,
+            r#"a("</script><b>"); b("</SCRIPT>"); c("<!--");"#,
+        );
+        assert_eq!(
+            out,
+            r#"<script data-claudette-kit>a("<\/script><b>"); b("<\/SCRIPT>"); c("<\!--");</script><p>after</p>"#
+        );
+        let lower = out.to_ascii_lowercase();
+        assert_eq!(lower.matches("</script").count(), 1);
+        assert!(!lower.contains("<!--"));
+    }
+
+    #[test]
+    fn exports_inline_the_kit_and_keep_a_valid_meta_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::test_support::setup_db_with_workspace();
+        let store = DocumentStore::new(&db, dir.path().join("docs"));
+        let id = store
+            .create(
+                &NewDocument {
+                    title: Some("Blocks".into()),
+                    html: r#"<!doctype html><html><head><script src="claudette-doc://kit/blocks.js"></script></head><body><cd-callout kind="ask">x</cd-callout></body></html>"#.into(),
+                    ..Default::default()
+                },
+                &WriteOrigin {
+                    source: WriteSource::Mcp,
+                    author: DocumentAuthor::default(),
+                },
+            )
+            .unwrap()
+            .document
+            .id;
+        let out = store
+            .export_html_with_kit(&id, None, Some("KIT();"))
+            .unwrap()
+            .html;
+        assert!(out.contains("<script data-claudette-kit>KIT();</script>"));
+        assert!(!out.contains("claudette-doc://"));
+        // The meta policy is the one every export carries: inline scripts
+        // run, and no kit source is needed or present.
+        assert!(out.contains(&meta()));
+        assert!(meta().contains("script-src 'unsafe-inline'"));
+        let path = store
+            .write_temp_export_with_kit(&id, None, &dir.path().join("open"), Some("KIT();"))
+            .unwrap();
+        assert!(std::fs::read_to_string(path).unwrap().contains("KIT();"));
+        // Without a kit the tag is left as written.
+        let plain = store.export_html(&id, None).unwrap().html;
+        assert!(plain.contains(r#"<script src="claudette-doc://kit/blocks.js"></script>"#));
     }
 
     #[test]

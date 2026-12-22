@@ -2,8 +2,10 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listDocumentVersions } from "../../../services/tauri/documents";
 import type { DocumentRecord, DocumentVersion } from "../../../types/documents";
-import { Icon, MenuItem, MenuSection, type IconName } from "../../ui";
+import { Button, Icon, MenuItem, MenuSection, type IconName } from "../../ui";
 import { useDocumentSharing } from "../sharing/useDocumentSharing";
+import { StatusChip } from "../status/StatusChip";
+import { canAccept } from "../status/statusModel";
 import { PaneMenuButton } from "./PaneMenuButton";
 import styles from "./DocumentPane.module.css";
 
@@ -27,6 +29,10 @@ export interface DocumentPaneHeaderProps {
   onTogglePinned: () => void;
   onToggleArchived: () => void;
   onClose: () => void;
+  /** Mark the shown version accepted (offered only for the current version
+   *  of a Draft or In review document). */
+  onAccept: () => void;
+  accepting: boolean;
 }
 
 function HeaderButton({
@@ -75,6 +81,8 @@ export function DocumentPaneHeader({
   onTogglePinned,
   onToggleArchived,
   onClose,
+  onAccept,
+  accepting,
 }: DocumentPaneHeaderProps) {
   const { t } = useTranslation("documents");
   const [versions, setVersions] = useState<DocumentVersion[] | null>(null);
@@ -140,7 +148,21 @@ export function DocumentPaneHeader({
             )}
           </PaneMenuButton>
         )}
+        {record && ready && (
+          <StatusChip status={record.status} className={styles.statusChip} />
+        )}
         <div className={styles.actions}>
+          {canAccept(record, shown, documentId) && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={accepting}
+              onClick={onAccept}
+              data-testid="document-accept"
+            >
+              {accepting ? t("lifecycle.accepting") : t("lifecycle.accept")}
+            </Button>
+          )}
           <HeaderButton icon="history" label={t("pane.history")} onClick={onHistory} />
           <HeaderButton
             icon="code"

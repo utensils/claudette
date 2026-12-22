@@ -8,6 +8,7 @@ import { actUi, cleanupUi, renderUi } from "../../ui/test-render";
 import "../../../i18n";
 import type { DocumentRecord, DocumentVersion } from "../../../types/documents";
 import type { Workspace } from "../../../types/workspace";
+import { DRAFT_LIFECYCLE } from "../../documents/lifecycleFixture";
 
 const docs = vi.hoisted(() => ({
   getDocument: vi.fn(),
@@ -67,6 +68,7 @@ function record(): DocumentRecord {
     },
     created_at: "2026-12-09T00:00:00Z",
     updated_at: "2026-12-09T00:00:00Z",
+    ...DRAFT_LIFECYCLE,
   };
 }
 

@@ -3,6 +3,7 @@
   "delete_workspace_warning": "ワークスペース「<strong>{{name}}</strong>」を削除してもよろしいですか？ブランチと未マージのコミットは完全に削除されます。",
   "delete_workspace_deleting": "削除中...",
   "delete_workspace_confirm": "削除",
+  "delete_workspace_failed": "ワークスペースを削除できませんでした: {{error}}",
   "delete_workspace_checking": "失われる内容を確認中",
   "delete_workspace_loss_commits_singular": "ベースブランチにないコミット",
   "delete_workspace_loss_commits_plural": "ベースブランチにないコミット",

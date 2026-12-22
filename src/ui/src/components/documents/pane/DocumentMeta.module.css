@@ -1,0 +1,51 @@
+.row {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--divider);
+  color: var(--text-dim);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  min-width: 0;
+}
+
+.part {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.sep {
+  white-space: pre;
+}
+
+.links {
+  overflow-wrap: anywhere;
+}
+
+/* Secondary text colour, not coral (D22): links are quiet. */
+.link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link:hover {
+  color: var(--text-primary);
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.inert {
+  color: var(--text-dim);
+}

@@ -1,0 +1,86 @@
+.side {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+/* Stacked under 480px: before above after. */
+@container rich-block (max-width: 480px) {
+  .side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.pane {
+  margin: 0;
+  min-width: 0;
+}
+
+.label {
+  margin-bottom: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  font-weight: var(--type-caption-weight);
+}
+
+.image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--data-track);
+  border-radius: var(--radius-sm);
+}
+
+.text {
+  margin: 0;
+  padding: var(--space-2);
+  max-height: 320px;
+  overflow: auto;
+  background: var(--hover-bg-subtle);
+  border: 1px solid var(--data-track);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  color: var(--text-muted);
+}
+
+.alt {
+  margin: var(--space-1) 0 0;
+  color: var(--text-dim);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  overflow-wrap: anywhere;
+}
+
+.slider {
+  display: grid;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.layer {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+/* The after side is revealed from the slider's position to the right. */
+.top {
+  clip-path: inset(0 0 0 var(--compare-split));
+}
+
+.range {
+  width: 100%;
+  margin: var(--space-2) 0 0;
+  accent-color: var(--text-muted);
+}
+
+.sliderLabels {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}

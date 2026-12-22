@@ -10,6 +10,7 @@
 //! - `build_codex_app_server_runtime` and the `build_claude_code_*`
 //!   family produce the actual runtimes per harness.
 
+use claudette::agent::{NamingTarget, resolve_naming_model, workspace_naming_model_setting_key};
 use claudette::agent_backend::{
     AgentBackendConfig, AgentBackendKind, AgentBackendRuntime, AgentBackendRuntimeHarness,
 };
@@ -155,6 +156,7 @@ pub(super) fn build_acp_runtime(
         acp_command: Some(command.to_string()),
         acp_args: backend.args.clone(),
         acp_label: Some(backend.label.clone()),
+        claude_config_dir: None,
     })
 }
 
@@ -301,6 +303,47 @@ pub fn backend_kind_for_id(db: &Database, backend_id: &str) -> Option<AgentBacke
         .into_iter()
         .find(|backend| backend.id == backend_id)
         .map(|backend| backend.kind)
+}
+
+/// Resolve the [`NamingTarget`] (runtime harness + model) used for background
+/// workspace/branch and chat-session naming for a turn running on
+/// `backend_runtime`.
+///
+/// Reads the per-model-group `workspace_naming_model:<backend_id>` override
+/// from `app_settings` when present; otherwise picks an automatic small model
+/// belonging to that backend so Codex, Antigravity, and other backends never
+/// depend on Claude Haiku.
+pub fn resolve_naming_target(
+    db: &Database,
+    backend_runtime: &AgentBackendRuntime,
+    session_model: Option<&str>,
+) -> NamingTarget {
+    let backend_id = backend_runtime.backend_id.as_deref().unwrap_or("anthropic");
+    let configured = db
+        .get_app_setting(&workspace_naming_model_setting_key(backend_id))
+        .ok()
+        .flatten();
+    let backend = load_backend_configs(db)
+        .ok()
+        .and_then(|backends| backends.into_iter().find(|b| b.id == backend_id))
+        .unwrap_or_else(|| {
+            if backend_id == "anthropic" {
+                AgentBackendConfig::builtin_anthropic()
+            } else {
+                // Unknown/deleted backend id while runtime is still in hand:
+                // honor the explicit override or session model without falling
+                // back to Claude Haiku.
+                AgentBackendConfig {
+                    id: backend_id.to_string(),
+                    ..AgentBackendConfig::builtin_ollama()
+                }
+            }
+        });
+    let model = resolve_naming_model(&backend, configured.as_deref(), session_model);
+    NamingTarget {
+        runtime: backend_runtime.clone(),
+        model,
+    }
 }
 
 pub fn resolve_backend_request_defaults(
@@ -456,4 +499,120 @@ async fn hydrate_gateway_models_for_runtime(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use claudette::agent_backend::AgentBackendModel;
+
+    #[test]
+    fn resolve_naming_target_uses_group_defaults_without_requiring_haiku() {
+        let db = Database::open_in_memory().expect("in-memory db");
+
+        // Claude Code defaults to haiku.
+        let claude_rt = AgentBackendRuntime {
+            backend_id: Some("anthropic".to_string()),
+            harness: AgentBackendRuntimeHarness::ClaudeCode,
+            ..Default::default()
+        };
+        let claude_target = resolve_naming_target(&db, &claude_rt, Some("opus"));
+        assert_eq!(
+            claude_target.runtime.harness,
+            AgentBackendRuntimeHarness::ClaudeCode
+        );
+        assert_eq!(claude_target.model.as_deref(), Some("haiku"));
+
+        // Codex defaults to its own small model (gpt-6-luna), keeping Codex harness.
+        let codex_rt = AgentBackendRuntime {
+            backend_id: Some("codex".to_string()),
+            harness: AgentBackendRuntimeHarness::CodexAppServer,
+            ..Default::default()
+        };
+        let codex_target = resolve_naming_target(&db, &codex_rt, Some("gpt-6.2-sol"));
+        assert_eq!(
+            codex_target.runtime.harness,
+            AgentBackendRuntimeHarness::CodexAppServer
+        );
+        assert_eq!(codex_target.model.as_deref(), Some("gpt-6-luna"));
+
+        // Antigravity defaults to its own small model (gemini-3.8-flash on seeded,
+        // or gemini-4-carbon once live models are discovered), keeping Antigravity harness.
+        let mut agy = AgentBackendConfig::builtin_antigravity();
+        agy.enabled = true;
+        agy.discovered_models = vec![
+            AgentBackendModel {
+                id: "gemini-4-neon".to_string(),
+                label: "Gemini 4 Neon".to_string(),
+                context_window_tokens: 1_048_576,
+                discovered: true,
+            },
+            AgentBackendModel {
+                id: "gemini-4-carbon".to_string(),
+                label: "Gemini 4 Carbon".to_string(),
+                context_window_tokens: 1_048_576,
+                discovered: true,
+            },
+        ];
+        save_backend_configs(&db, &[agy]).expect("save antigravity");
+
+        let agy_rt = AgentBackendRuntime {
+            backend_id: Some("antigravity".to_string()),
+            harness: AgentBackendRuntimeHarness::AntigravityAcp,
+            ..Default::default()
+        };
+        let agy_target = resolve_naming_target(&db, &agy_rt, Some("gemini-4-neon"));
+        assert_eq!(
+            agy_target.runtime.harness,
+            AgentBackendRuntimeHarness::AntigravityAcp
+        );
+        assert_eq!(agy_target.model.as_deref(), Some("gemini-4-carbon"));
+    }
+
+    #[test]
+    fn resolve_naming_target_honors_per_group_app_setting_override() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        db.set_app_setting("workspace_naming_model:anthropic", "sonnet")
+            .unwrap();
+        db.set_app_setting("workspace_naming_model:codex", "gpt-6.2-sol")
+            .unwrap();
+        db.set_app_setting("workspace_naming_model:antigravity", "gemini-4-hydrogen")
+            .unwrap();
+
+        let claude_rt = AgentBackendRuntime {
+            backend_id: Some("anthropic".to_string()),
+            harness: AgentBackendRuntimeHarness::ClaudeCode,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_naming_target(&db, &claude_rt, Some("opus"))
+                .model
+                .as_deref(),
+            Some("sonnet")
+        );
+
+        let codex_rt = AgentBackendRuntime {
+            backend_id: Some("codex".to_string()),
+            harness: AgentBackendRuntimeHarness::CodexAppServer,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_naming_target(&db, &codex_rt, Some("gpt-6.3-astra"))
+                .model
+                .as_deref(),
+            Some("gpt-6.2-sol")
+        );
+
+        let agy_rt = AgentBackendRuntime {
+            backend_id: Some("antigravity".to_string()),
+            harness: AgentBackendRuntimeHarness::AntigravityAcp,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_naming_target(&db, &agy_rt, Some("gemini-4-neon"))
+                .model
+                .as_deref(),
+            Some("gemini-4-hydrogen")
+        );
+    }
 }

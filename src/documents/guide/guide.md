@@ -15,7 +15,13 @@ All tools are on the `claudette` server (`mcp__claudette__<name>`):
 | `doc_replace` | Replace the whole `html`. Only for a genuine rewrite. |
 | `doc_get` | Read a document's HTML and metadata, current or a specific `version`, in pages. |
 | `doc_versions` | List a document's versions (`number`, `change_summary`). |
-| `doc_update_meta` | Change `title`, `description` or `tags` without touching the HTML. |
+| `doc_update_meta` | Change title, description, tags, status or metadata without touching the HTML. |
+
+## Do and don't
+
+Do: open with the answer or the ask; give every number a source; cite code at a commit; write `[PLACEHOLDER]` for what you don't know; use a block before writing markup.
+
+Don't: write raw colours or `<style>` rules that colour with anything but theme tokens; load scripts from other hosts; paste tokens, keys or customer rows; hide the conclusion in a tab or a toggle; invent a component inside the page.
 
 ## Format
 
@@ -25,6 +31,8 @@ All tools are on the `claudette` server (`mcp__claudette__<name>`):
 {{ALLOWLIST}}
 
   Google Fonts is also allowed (`fonts.googleapis.com` for CSS, `fonts.gstatic.com` for font files). Images may also be `data:` URIs or inline SVG.
+- Rich blocks: load the kit with a classic `<script src="claudette-doc://kit/blocks.js"></script>`, never `type="module"` (a module kit does not load), then write `<cd-callout>`, `<cd-chart>` and the other block tags.
+- `cd-code`, `cd-compare`, `cd-annotate` and a `cd-table` with a path `source` read workspace files when you save; the content is stored with that version. A file that cannot be stored (no workspace, missing, a `.env` file, over 256 KB, or 2 MB for an image) is a `resource_unavailable` warning. A secret in it refuses the save. Choose in a document puts the pick in the user's chat composer.
 - No network calls. `fetch`, XHR, WebSockets and form posts are blocked, so put data in the page, as a JSON literal in a script if it is large.
 - The page runs in a sandboxed frame with no cookies or storage. Do not rely on `localStorage`, `alert()` or top-level navigation. Links open in a new tab.
 - Keep it lean: under 1 MB is ideal.
@@ -35,6 +43,7 @@ All tools are on the `claudette` server (`mcp__claudette__<name>`):
 - Title: at most 200 characters (trimmed). Description: at most 2000. Change summary: at most 255.
 - Tags: at most 40 characters each, trimmed and deduplicated case-insensitively. Passing `tags` replaces the whole list.
 - A single `doc_edit` call takes at most 200 edits.
+- A document that contains an API key, token, private key or a value from the workspace's `.env` files is refused with `secret_detected` and nothing is saved; refer to secrets by name instead.
 
 ## Warnings
 
@@ -44,7 +53,8 @@ Every save returns a `warnings` list (possibly empty). A warning means something
 - a resource the document loads (script, stylesheet, font, image) from an `http://` URL (only `https://` loads);
 - a resource loaded from a relative URL (documents are self-contained);
 - a `data:` or `blob:` URL used for a script or stylesheet;
-- an absolute-URL `import` inside an inline module script.
+- an absolute-URL `import` inside an inline module script;
+- the block kit loaded as a module (`type="module"` or `import`).
 
 The document is saved anyway; the warning tells you what the reader will miss. Ordinary `<a href>` links are not loaded resources, so they raise no warning. Give them `target="_blank"`. The app asks the reader to confirm the destination before opening any link, so make link text honest about where it goes.
 
@@ -96,7 +106,11 @@ Skip the chart if a sentence or a three-row table says it better. Give each char
 4. A successful save returns the new `version`; use it as `base_version` for your next change.
 5. Leave parts you were not asked to change alone, so the version history stays useful.
 6. Use `doc_replace` only for a real rewrite.
-7. Change title, description or tags with `doc_update_meta`, not by editing HTML. It creates no new version.
+7. Change title, description, tags and metadata with `doc_update_meta`, not by editing HTML. It creates no new version.
+
+### Status and metadata
+
+You may set `status` to `draft` or `in-review`. Asking for `accepted` only proposes it; the user accepts. Editing an accepted document returns it to `in-review`. Metadata: `author`, `for`, `reviewers`, `links` and `supersedes`.
 
 ### Conflicts
 

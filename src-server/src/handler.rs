@@ -943,10 +943,16 @@ async fn handle_send_chat_message(
     let additional_dirs =
         claudette::session_dirs::list_session_dirs(&db, &chat_session_id).unwrap_or_default();
 
+    // Run as the workspace's Claude account (none = the system login).
+    let mut backend_runtime = claudette::agent_backend::AgentBackendRuntime::default();
+    claudette::claude_accounts::apply_workspace_account(&db, &ws.id, &mut backend_runtime)?;
+
     // The CLI's model, permission and mode flags are fixed at spawn. When
     // the client changes any of them (e.g. plan mode turning off after a
     // plan is approved), restart the process on the same conversation so
     // the new flags apply. Mirrors the desktop's flag-change respawn.
+    // The account is part of the signature too, so switching it restarts
+    // the process the same way.
     let spawn_signature = spawn_signature(
         level,
         model.as_deref(),
@@ -957,7 +963,8 @@ async fn handle_send_chat_message(
         chrome_enabled,
         disable_1m_context,
         &additional_dirs,
-    );
+    ) + "|"
+        + &backend_runtime.hash;
     if session.persistent_session.is_some() && session.spawn_signature != spawn_signature {
         tracing::info!(
             target: "claudette::ws",
@@ -1006,7 +1013,7 @@ async fn handle_send_chat_message(
         // bridge child-mode args, so do not ask Claude Code to launch it as the
         // teammate command from headless remote sessions.
         team_agent_session_tabs_enabled: false,
-        backend_runtime: Default::default(),
+        backend_runtime,
         hook_bridge: None,
         extra_claude_flags,
         review_session: level == "review",

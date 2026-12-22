@@ -81,6 +81,14 @@ impl ChildApprovals {
         }
     }
 
+    pub(super) fn has_pending_for(&self, child: &str) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .values()
+            .any(|request| request.child == child)
+    }
+
     pub(super) fn forward(
         &self,
         event: AgentEvent,

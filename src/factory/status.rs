@@ -210,6 +210,7 @@ pub fn factory_status_with(
             );
         }
     }
+    let lead_busy = super::stall::lead_mid_turn(&runs, inputs);
     let none = RunFacts::default();
     let stage_of: HashMap<&str, TaskStage> =
         tasks.iter().map(|t| (t.id.as_str(), t.stage)).collect();
@@ -231,9 +232,11 @@ pub fn factory_status_with(
                     let f = facts.get(t.id.as_str()).unwrap_or(&none);
                     let stall = stalls.remove(&t.id);
                     // The old rule, kept for older readers, or a stall
-                    // that means nobody is making progress.
+                    // that means nobody is making progress. A mid-turn lead
+                    // is handling the task (the `no_run` exception).
                     let stalled = (matches!(t.stage, TaskStage::InFlight | TaskStage::InReview)
-                        && !f.active)
+                        && !f.active
+                        && !lead_busy)
                         || stall.as_ref().is_some_and(|s| {
                             matches!(s.cause, StallCause::NoRun | StallCause::RunSilent)
                         });
@@ -289,8 +292,8 @@ pub fn factory_status_with(
                 .unwrap_or(0);
             RunSummary {
                 overdue: is_overdue(&r, now),
-                last_activity_at: Some(r.activity_at().to_string()),
-                silent_seconds: super::stall::silent_seconds(&r, now),
+                last_activity_at: Some(super::stall::effective_activity_stamp(&r, inputs)),
+                silent_seconds: super::stall::silent_seconds_with(&r, now, inputs),
                 silent: super::stall::silence(&r, &ctx).is_some(),
                 id: r.id,
                 task_id: r.task_id,

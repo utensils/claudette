@@ -234,7 +234,7 @@
   "palette_effort_high": "Élevé",
   "palette_effort_high_desc": "Raisonnement approfondi",
   "palette_effort_xhigh": "Très élevé",
-  "palette_effort_xhigh_desc": "Raisonnement étendu (Opus 4.7+, Fable 5+, Sonnet 5)",
+  "palette_effort_xhigh_desc": "Raisonnement étendu (Opus 4.7+, Fable 5+, Sonnet 5+)",
   "palette_effort_max": "Maximum",
   "palette_effort_max_desc": "Budget complet",
   "palette_cmd_toggle_sidebar": "Afficher/masquer la barre latérale",
