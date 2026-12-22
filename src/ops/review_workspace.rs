@@ -232,7 +232,7 @@ pub fn check_review_harness(harness: AgentBackendRuntimeHarness) -> Result<(), O
 }
 
 /// The remote ref of a pull request and the local ref it is fetched to.
-fn pull_refs(provider: &str, number: u64) -> (String, String) {
+pub(super) fn pull_refs(provider: &str, number: u64) -> (String, String) {
     if provider.contains("gitlab") {
         (
             format!("refs/merge-requests/{number}/head"),

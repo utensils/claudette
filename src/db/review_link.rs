@@ -183,7 +183,7 @@ impl Database {
         self.conn
             .query_row(
                 "SELECT workspace_id, repo_id, kind, number, url, title, created_at,
-                        purpose, reviewed_sha, reviewed_at
+                        purpose, reviewed_sha, reviewed_at, review_head_sha
                  FROM workspace_scm_links
                  WHERE workspace_id = ?1 AND purpose = 'review'",
                 params![workspace_id],

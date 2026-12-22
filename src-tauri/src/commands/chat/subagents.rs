@@ -118,6 +118,7 @@ pub(super) fn observe_process(
                 }
                 Ok(event) => {
                     crate::commands::review_workspace::observe_process(&session, pid, &event);
+                    crate::commands::review_state::on_child_event(&app, &event);
                     if let Some(update) = tracker.observe(&event) {
                         let state = app.state::<AppState>();
                         let agents = state.agents.read().await;
@@ -152,6 +153,7 @@ async fn sync_controls(
     changes: Vec<AgentEvent>,
 ) {
     for change in changes {
+        crate::commands::review_workspace::observe_process(session, pid, &change);
         match change {
             AgentEvent::SubagentControlResolved { tool_use_id } => {
                 // Normal submissions remove the permission when claiming
