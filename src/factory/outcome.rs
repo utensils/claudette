@@ -37,6 +37,13 @@ pub(crate) enum SettingsOutcome {
     NotFound,
 }
 
+/// An agent's move to `done`: what the move cannot read for itself.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AgentFinish<'a> {
+    /// The task branch's head commit now, if it could be read.
+    pub head: Option<&'a str>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum StageMoveOutcome {
     Moved(FactoryTask),
@@ -48,6 +55,9 @@ pub(crate) enum StageMoveOutcome {
     /// Refused: the owner's approval was required and, read inside the
     /// move's transaction, the round stands like this; nothing written.
     ApprovalRequired(super::approval::TaskApproval),
+    /// Refused: the factory auto-approves and nobody was asked, but no
+    /// review of the task's current work stands; nothing written.
+    ReviewRequired(super::review_evidence::ReviewGap),
     NotFound,
 }
 

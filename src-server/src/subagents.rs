@@ -1,5 +1,9 @@
-use crate::ws::ServerState;
-use claudette::agent::{AgentEvent, subagent_model, subagent_tracking::SubagentTracker};
+use crate::ws::{PendingPermission, ServerState};
+use claudette::agent::{
+    AgentEvent, ChildControlReplay, ControlRequestInner, StreamEvent, is_codex_approval_tool_name,
+    strip_subagent_run_id, subagent_model, subagent_tracking::SubagentTracker,
+};
+use claudette::chat::build_permission_response;
 use claudette::db::Database;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -75,41 +79,279 @@ pub(crate) async fn stop_agent_background_task(
     Ok(Value::Null)
 }
 
-pub(crate) fn observe_process(
+/// Route a `ControlRequest` from either an active turn (`owner_pid = None`) or
+/// the process-lifetime subagent observer (`owner_pid = Some(pid)`).
+/// Interactive prompts (`AskUserQuestion`, `ExitPlanMode`, Codex approvals) are
+/// queued in `pending_permissions` and emitted via `agent-permission-prompt`;
+/// non-interactive permission checks (`Bash`, etc.) are answered immediately
+/// via `build_permission_response`.
+pub async fn route_control_request(
+    state: &ServerState,
+    workspace_id: &str,
+    chat_session_id: &str,
+    event: &AgentEvent,
+    owner_pid: Option<u32>,
+) -> bool {
+    let AgentEvent::Stream(StreamEvent::ControlRequest {
+        request_id,
+        request,
+    }) = event
+    else {
+        return false;
+    };
+    let ControlRequestInner::CanUseTool {
+        tool_name,
+        tool_use_id,
+        input,
+        ..
+    } = request
+    else {
+        tracing::warn!(
+            target: "claudette::ws",
+            chat_session_id = %chat_session_id,
+            request_id = %request_id,
+            "ignoring unhandled control_request subtype"
+        );
+        return false;
+    };
+
+    let child_owned = owner_pid.is_some();
+    let is_interactive = matches!(tool_name.as_str(), "AskUserQuestion" | "ExitPlanMode")
+        || is_codex_approval_tool_name(tool_name);
+
+    let mut permission_response = None;
+    let mut emit_prompt = false;
+    {
+        let mut agents = state.agents.write().await;
+        if let Some(owner) = owner_pid
+            && agents
+                .get(chat_session_id)
+                .and_then(|s| s.persistent_session.as_ref())
+                .is_none_or(|ps| ps.pid() != owner)
+        {
+            tracing::warn!(
+                target: "claudette::ws",
+                chat_session_id = %chat_session_id,
+                request_id = %request_id,
+                tool_name = %tool_name,
+                owner_pid = owner,
+                "dropping control_request from inactive or replaced process"
+            );
+            return false;
+        }
+        if let Some(session) = agents.get_mut(chat_session_id) {
+            if is_interactive {
+                if tool_name == "ExitPlanMode" {
+                    session.session_exited_plan = true;
+                }
+                session.pending_permissions.insert(
+                    tool_use_id.clone(),
+                    PendingPermission {
+                        child_owned,
+                        request_id: request_id.clone(),
+                        tool_name: tool_name.clone(),
+                        original_input: input.clone(),
+                    },
+                );
+                emit_prompt = true;
+            } else {
+                let cleaned_input = if child_owned {
+                    Some(strip_subagent_run_id(input))
+                } else {
+                    None
+                };
+                let tool_input = cleaned_input.as_ref().unwrap_or(input);
+                let response = build_permission_response(
+                    &session.session_allowed_tools,
+                    session.session_plan_mode,
+                    session.session_exited_plan,
+                    tool_name,
+                    tool_input,
+                );
+                permission_response = session.persistent_session.clone().map(|ps| (ps, response));
+                if permission_response.is_none() {
+                    tracing::warn!(
+                        target: "claudette::ws",
+                        chat_session_id = %chat_session_id,
+                        request_id = %request_id,
+                        tool_name = %tool_name,
+                        "cannot respond to control_request: no active persistent session"
+                    );
+                }
+            }
+        } else if is_interactive {
+            emit_prompt = true;
+        } else {
+            tracing::warn!(
+                target: "claudette::ws",
+                chat_session_id = %chat_session_id,
+                request_id = %request_id,
+                tool_name = %tool_name,
+                "cannot respond to control_request: chat session state not found"
+            );
+        }
+    }
+
+    if emit_prompt {
+        state.emit(json!({
+            "event": "agent-permission-prompt",
+            "payload": {
+                "workspace_id": workspace_id,
+                "chat_session_id": chat_session_id,
+                "tool_use_id": tool_use_id,
+                "child_owned": child_owned,
+                "tool_name": tool_name,
+                "request_id": request_id,
+                "input": input,
+            }
+        }));
+    } else if let Some((ps, response)) = permission_response
+        && let Err(e) = ps.send_control_response(request_id, response).await
+    {
+        tracing::warn!(
+            target: "claudette::ws",
+            chat_session_id = %chat_session_id,
+            tool_name = %tool_name,
+            error = %e,
+            "failed to respond to control_request"
+        );
+    }
+
+    true
+}
+
+pub fn observe_process(
     state: Arc<ServerState>,
+    workspace_id: String,
     session: String,
     pid: u32,
     generation: i64,
     mut rx: Receiver<AgentEvent>,
+    mut controls: ChildControlReplay,
 ) {
     tokio::spawn(async move {
         let mut tracker = SubagentTracker::default();
-        let persist =
-            |update: &claudette::agent::SubagentRunUpdate| match Database::open(&state.db_path)
-                .and_then(|db| db.observe_subagent(&session, generation, update))
-            {
-                Ok(Some(row)) => {
-                    state.emit(serde_json::json!({"event":"subagent-run-updated","payload":row}))
-                }
-                Ok(None) => {}
-                Err(error) => tracing::warn!(%error,"failed to save subagent update"),
-            };
+        let mut restore_controls = true;
         loop {
+            if restore_controls {
+                sync_controls(
+                    &state,
+                    &workspace_id,
+                    &session,
+                    pid,
+                    generation,
+                    controls.reconcile(true),
+                )
+                .await;
+                restore_controls = false;
+            }
             match rx.recv().await {
+                Ok(AgentEvent::SubagentControl(_) | AgentEvent::SubagentControlResolved { .. }) => {
+                    sync_controls(
+                        &state,
+                        &workspace_id,
+                        &session,
+                        pid,
+                        generation,
+                        controls.reconcile(false),
+                    )
+                    .await;
+                }
                 Ok(AgentEvent::ProcessExited(_)) | Err(RecvError::Closed) => break,
                 Err(RecvError::Lagged(count)) => {
                     tracing::warn!(count, "subagent observer missed process events");
                     disconnect(&state, &session, pid, generation).await;
+                    restore_controls = true;
                 }
                 Ok(event) => {
                     if let Some(update) = tracker.observe(&event) {
-                        persist(&update);
+                        let agents = state.agents.read().await;
+                        if agents
+                            .get(&session)
+                            .and_then(|s| s.persistent_session.as_ref())
+                            .is_none_or(|ps| ps.pid() != pid)
+                        {
+                            continue;
+                        }
+                        drop(agents);
+                        persist(&state, &session, generation, &update);
                     }
                 }
             }
         }
+        sync_controls(
+            &state,
+            &workspace_id,
+            &session,
+            pid,
+            generation,
+            controls.finish(),
+        )
+        .await;
         disconnect(&state, &session, pid, generation).await;
     });
+}
+
+fn persist(
+    state: &ServerState,
+    session: &str,
+    generation: i64,
+    update: &claudette::agent::SubagentRunUpdate,
+) {
+    match Database::open(&state.db_path)
+        .and_then(|db| db.observe_subagent(session, generation, update))
+    {
+        Ok(Some(row)) => {
+            state.emit(serde_json::json!({"event":"subagent-run-updated","payload":row}))
+        }
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error,"failed to save subagent update"),
+    }
+}
+
+async fn sync_controls(
+    state: &ServerState,
+    workspace_id: &str,
+    session: &str,
+    pid: u32,
+    generation: i64,
+    changes: Vec<AgentEvent>,
+) {
+    for change in changes {
+        match change {
+            AgentEvent::SubagentControlResolved { tool_use_id } => {
+                {
+                    let mut agents = state.agents.write().await;
+                    if let Some(agent) = agents.get_mut(session) {
+                        agent.pending_permissions.remove(&tool_use_id);
+                    }
+                }
+                state.emit(json!({
+                    "event": "subagent-control-resolved",
+                    "payload": {
+                        "chat_session_id": session,
+                        "tool_use_id": tool_use_id,
+                    }
+                }));
+            }
+            AgentEvent::SubagentControl(request) => {
+                route_control_request(
+                    state,
+                    workspace_id,
+                    session,
+                    &AgentEvent::Stream(request),
+                    Some(pid),
+                )
+                .await;
+            }
+            AgentEvent::SubagentRun(update) => {
+                persist(state, session, generation, &update);
+            }
+            _ => unreachable!(
+                "reconciliation only returns worker controls and attention observations"
+            ),
+        }
+    }
 }
 
 async fn disconnect(state: &ServerState, session: &str, pid: u32, generation: i64) {

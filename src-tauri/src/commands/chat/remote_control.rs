@@ -950,6 +950,7 @@ async fn ensure_remote_control_monitor(
     }
 
     tokio::spawn(async move {
+        let _external_turn_monitor = ps.attach_external_turn_monitor();
         let mut rx = ps.subscribe();
         let mut remote_turn_active = false;
         let mut remote_user_msg_id: Option<String> = None;

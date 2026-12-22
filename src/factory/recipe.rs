@@ -423,7 +423,9 @@ pub fn describe_standing_permissions(permissions: &FactoryPermissions) -> String
     });
     if permissions.auto_approve_tasks {
         lines.push(
-            "Tasks auto-approve once review passes (no per-task owner approval click needed).",
+            "Tasks auto-approve once a review of their current commit passes (no per-task owner \
+             approval click needed); a fix or commit after that review needs another review, or \
+             the owner's approval.",
         );
     }
     lines.join(" ")
@@ -483,9 +485,10 @@ pub fn describe_standing_permissions_for(
             });
             if permissions.auto_approve_tasks {
                 lines.push(
-                    "Tasks auto-approve once review passes: merge verified task branches onto the \
-                     integration branch and move them to done without waiting for a per-task owner \
-                     approval click."
+                    "Tasks auto-approve once a review of their current commit passes: merge verified \
+                     task branches onto the integration branch and move them to done without waiting \
+                     for a per-task owner approval click. A fix or commit on a task branch after \
+                     its review needs another review, or the owner's approval."
                         .to_string(),
                 );
             }

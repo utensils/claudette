@@ -812,6 +812,7 @@ pub fn acp_server_request_to_control_event_with_label(
                         tool_name: "AskUserQuestion".to_string(),
                         tool_use_id: tool_call_id,
                         input,
+                        agent_id: None,
                     },
                 })));
             }
@@ -886,6 +887,7 @@ pub fn acp_server_request_to_control_event_with_label(
                     tool_name: tool_name.to_string(),
                     tool_use_id: tool_call_id,
                     input: Value::Object(input),
+                    agent_id: None,
                 },
             })))
         }

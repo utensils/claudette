@@ -12,6 +12,7 @@ import { leadAgentGlyph, leadLine, overviewLeadState } from "./overview/overview
 import { useFactoryOverview } from "./overview/useFactoryOverview";
 import { BudgetHeldNote } from "./BudgetHeldNote";
 import { RecipeDrawerButton } from "./recipe/RecipeDrawerButton";
+import { RightSidebarToggle } from "../shared/PanelToggles";
 import styles from "./FactoryView.module.css";
 
 export const OVERVIEW_PANEL_ID = "factory-overview-panel";
@@ -169,6 +170,7 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
             </button>
           )}
           <RecipeDrawerButton key={factory.id} factory={factory} />
+          <RightSidebarToggle />
         </div>
       </div>
       {snapshot && spend && (
