@@ -4,6 +4,7 @@ import {
   refreshRepoScmLists,
 } from "../services/tauri";
 import { useAppStore } from "../stores/useAppStore";
+import { startRequest } from "./latestResponse";
 import type {
   PullRequestScope,
   RepoPullRequestsPayload,
@@ -52,11 +53,13 @@ export function useRepoOpenPullRequests(
   const fetchOnce = useCallback(async () => {
     if (!repoId) return;
     setLoading(true);
+    const isLatest = startRequest(`prs:${repoId}:${scope}`);
     try {
       const next = await listRepoOpenPullRequests(repoId, scope);
       if (
         activeRepoRef.current === repoId &&
-        activeScopeRef.current === scope
+        activeScopeRef.current === scope &&
+        isLatest()
       ) {
         setRepoPullRequests(repoId, scope, next);
       }

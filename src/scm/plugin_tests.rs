@@ -355,6 +355,7 @@ fn github_project_view_maps_review_fields_from_one_request() {
     let reviews: Vec<_> = full
         .latest_reviews
         .iter()
+        .flatten()
         .map(|r| (r.login.as_str(), r.state, r.submitted_at.as_deref()))
         .collect();
     assert_eq!(
@@ -376,7 +377,12 @@ fn github_project_view_maps_review_fields_from_one_request() {
 
     let bare = &prs[1];
     assert!(bare.labels.is_empty() && bare.assignees.is_empty());
-    assert!(bare.requested_reviewers.is_empty() && bare.latest_reviews.is_empty());
+    assert!(bare.requested_reviewers.is_empty());
+    assert_eq!(
+        bare.latest_reviews,
+        Some(vec![]),
+        "nobody, not \"not reported\""
+    );
     assert_eq!(bare.review_decision, None);
     assert_eq!(bare.additions, Some(0));
     assert_eq!(bare.head_sha, None);
@@ -442,6 +448,14 @@ fn gitlab_project_view_maps_what_the_list_returns() {
     assert_eq!(prs[0].labels[1].color, "00ff00");
     assert_eq!(prs[0].assignees, ["tess"]);
     assert_eq!(prs[0].requested_reviewers[0].login, "jonas");
+    // GitLab's list doesn't say who has reviewed, and that stays visible
+    // after the row is re-serialized for the webview.
+    assert_eq!(prs[0].latest_reviews, None);
+    assert!(
+        !serde_json::to_string(&prs[0])
+            .unwrap()
+            .contains("latest_reviews")
+    );
     assert_eq!(prs[0].updated_at.as_deref(), Some("2026-12-22T09:00:00Z"));
     assert_eq!(prs[0].head_sha.as_deref(), Some("abc123"));
     assert_eq!(prs[0].is_fork, Some(true));
