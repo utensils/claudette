@@ -33,6 +33,15 @@ fn child_ended() -> AgentEvent {
     ev(r#"{"type":"system","subtype":"task_notification","task_id":"c","status":"completed"}"#)
 }
 
+fn child_request() -> (AgentEvent, AgentEvent) {
+    let line = r#"{"type":"control_request","request_id":"1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"card","input":{}}}"#;
+    let resolved = AgentEvent::SubagentControlResolved {
+        tool_use_id: "card".into(),
+    };
+    let request = AgentEvent::SubagentControl(parse_stream_line(line).unwrap());
+    (request, resolved)
+}
+
 impl Fixture {
     fn new() -> Self {
         let db = Database::open_in_memory().unwrap();
@@ -249,19 +258,12 @@ fn only_the_newest_turn_can_be_abandoned() {
 /// takes. The review goes on afterwards, and counts.
 #[test]
 fn a_child_waiting_for_an_approval_is_not_given_up_on() {
-    let request = AgentEvent::SubagentControl(
-        parse_stream_line(
-            r#"{"type":"control_request","request_id":"1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"card","input":{}}}"#,
-        )
-        .unwrap(),
-    );
-    let resolved = AgentEvent::SubagentControlResolved {
-        tool_use_id: "card".into(),
-    };
+    let (request, resolved) = child_request();
     let mut f = Fixture::new();
     f.turn(&[child_started(), request, success()], ChildRequest);
     f.settle_after(TASK_SILENCE_LIMIT * 3);
     assert_eq!(f.state(), Running);
+    assert!(f.reviews.has_live_children("s", f.now), "still busy");
     // The page asks again before the child has done anything.
     f.sees(&resolved);
     f.settle_after(JUST_OVER);
@@ -270,6 +272,19 @@ fn a_child_waiting_for_an_approval_is_not_given_up_on() {
     f.turn(&[success()], Nothing);
     assert_eq!(f.state(), Finished);
     assert!(f.reviewed());
+}
+
+/// Claude Code doesn't always say which child asks.
+#[test]
+fn a_request_of_an_unnamed_child_holds_the_review_open() {
+    let (request, resolved) = child_request();
+    let mut f = Fixture::new();
+    f.turn(&[request, success()], ChildRequest);
+    f.settle_after(TASK_SILENCE_LIMIT * 3);
+    assert_eq!(f.state(), Running);
+    f.sees(&resolved);
+    f.settle_after(JUST_OVER);
+    assert_eq!(f.state(), Finished);
 }
 
 /// A question or a plan at the end of a turn is part of the review. What

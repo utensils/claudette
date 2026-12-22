@@ -111,13 +111,23 @@ fn setup_runs_only_when_it_may_run_unasked() {
 /// "running" for good.
 #[test]
 fn a_turn_dropped_before_its_end_gives_the_review_up() {
+    use claudette::ops::review_runs::ReviewRunState;
     let (session, workspace) = (
         uuid::Uuid::new_v4().to_string(),
         uuid::Uuid::new_v4().to_string(),
     );
     REVIEWS.begin(&session, &workspace, "sha");
-    drop(ReviewTurn::claim(&session).unwrap());
-    assert!(ReviewTurn::claim(&session).is_none());
+    let state = || {
+        let link = serde_json::from_value(json!({
+            "workspace_id": workspace, "repo_id": "r1", "kind": "pr", "number": 7,
+            "url": "u", "title": "t", "created_at": "",
+        }));
+        REVIEWS.view(link.unwrap()).review_run.unwrap().state
+    };
+    let turn = ReviewTurn::claim(&session).unwrap();
+    assert_eq!(state(), ReviewRunState::Running);
+    drop(turn);
+    assert_eq!(state(), ReviewRunState::Failed);
 }
 
 /// The parts of a launch that need a running app, checked in the source: the
@@ -137,6 +147,18 @@ fn a_launch_is_watched_and_comes_after_every_refusal() {
     assert!(at("put_on_agent(") > launch && at(".prompt(") > launch);
     assert!(at("launch.launched();") > at("dispatch_prompt_with("));
     assert!(!body.contains("emit("), "a bare link has no `review_run`");
+}
+
+/// The process watcher needs a running app, so its calls are checked in the
+/// source: requests reach the review, or a child that waits for an approval
+/// is taken for a silent one, and a child's end is followed up without a page.
+#[test]
+fn the_process_watcher_reports_to_the_review() {
+    let src = include_str!("chat/subagents.rs");
+    let (watcher, controls) = src.split_once("async fn sync_controls(").unwrap();
+    let observe = "crate::commands::review_workspace::observe_process(";
+    assert!(watcher.contains(observe) && controls.contains(observe));
+    assert!(watcher.contains("crate::commands::review_state::on_child_event("));
 }
 
 #[test]
