@@ -115,7 +115,7 @@ describe("workspace row refresh rules", () => {
     for (const file of [
       "Sidebar.module.css",
       "HelpMenu.module.css",
-      "SchedulerButton.module.css",
+      "SidebarNavRow.module.css",
       "WorkspaceRow.module.css",
     ]) {
       expect(readCss(file)).not.toMatch(/@keyframes/);
@@ -126,7 +126,7 @@ describe("workspace row refresh rules", () => {
     for (const file of [
       "Sidebar.module.css",
       "HelpMenu.module.css",
-      "SchedulerButton.module.css",
+      "SidebarNavRow.module.css",
       "WorkspaceRow.module.css",
     ]) {
       const css = readCss(file);
@@ -149,5 +149,35 @@ describe("workspace row refresh rules", () => {
     expect(number).toMatch(/font-family:\s*var\(--font-mono\)/);
     expect(number).toMatch(/font-variant-numeric:\s*tabular-nums/);
     expect(number).toMatch(/font-size:\s*var\(--type-meta-size\)/);
+  });
+});
+
+describe("sidebar nav rows", () => {
+  it("selects with the same wash as a workspace row", () => {
+    const css = readCss("SidebarNavRow.module.css");
+    expect(ruleBody(css, ".current,\n.current:hover")).toMatch(/background:\s*var\(--selected-bg\)/);
+  });
+
+  it("keeps labels whole and drops the status whole when it doesn't fit", () => {
+    const css = readCss("SidebarNavRow.module.css");
+    const row = ruleBody(css, ".row");
+    expect(row).toMatch(/flex-wrap:\s*wrap\s*;/);
+    expect(row).toMatch(/height:\s*32px\s*;/);
+    expect(row).toMatch(/overflow:\s*hidden\s*;/);
+    const label = ruleBody(css, ".label");
+    expect(label).toMatch(/flex:\s*0 0 auto\s*;/);
+    expect(label).toMatch(/white-space:\s*nowrap\s*;/);
+    expect(label).toMatch(/text-overflow:\s*ellipsis\s*;/);
+    expect(ruleBody(css, ".status")).toMatch(/flex:\s*0 0 auto\s*;/);
+  });
+
+  it("keeps counts dim and mono, and coral only for a running schedule", () => {
+    const css = readCss("SidebarNavRow.module.css");
+    const count = ruleBody(css, ".count");
+    expect(count).toMatch(/font-family:\s*var\(--font-mono\)/);
+    expect(count).toMatch(/color:\s*var\(--text-dim\)/);
+    expect(ruleBody(css, ".needsYou")).toMatch(/color:\s*var\(--badge-ask\)/);
+    expect(ruleBody(css, ".running")).toMatch(/color:\s*var\(--accent-text\)/);
+    expect(css).not.toMatch(/--accent-primary\b/);
   });
 });

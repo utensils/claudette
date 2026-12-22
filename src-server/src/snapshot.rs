@@ -64,6 +64,7 @@ pub struct WssAttachment {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PendingAgentControl {
+    pub child_owned: bool,
     pub tool_use_id: String,
     pub tool_name: String,
     pub input: serde_json::Value,
@@ -96,6 +97,7 @@ pub fn pending_controls_for_session(agent: Option<&AgentSessionState>) -> Vec<Pe
         .pending_permissions
         .iter()
         .map(|(tool_use_id, pending)| PendingAgentControl {
+            child_owned: pending.child_owned,
             tool_use_id: tool_use_id.clone(),
             tool_name: pending.tool_name.clone(),
             input: pending.original_input.clone(),

@@ -401,6 +401,10 @@ pub enum ControlRequestInner {
         tool_use_id: String,
         #[serde(default)]
         input: serde_json::Value,
+        /// Present when Claude Code emits `can_use_tool` from inside a
+        /// subagent context rather than the main session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
     },
 
     #[serde(other)]
@@ -1233,15 +1237,42 @@ mod tests {
                         tool_name,
                         tool_use_id,
                         input,
+                        agent_id,
                     } => {
                         assert_eq!(tool_name, "AskUserQuestion");
                         assert_eq!(tool_use_id, "toolu_xyz");
                         assert!(input.is_object());
+                        assert_eq!(agent_id, None);
                     }
                     _ => panic!("expected CanUseTool"),
                 }
             }
             other => panic!("expected ControlRequest, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_control_request_can_use_tool_with_agent_id() {
+        let line = r#"{"type":"control_request","request_id":"req-sub","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"toolu_sub","input":{"command":"ls"},"agent_id":"a7f3"}}"#;
+        let ev = parse_stream_line(line).expect("parse");
+        match ev {
+            StreamEvent::ControlRequest {
+                request_id,
+                request:
+                    ControlRequestInner::CanUseTool {
+                        tool_name,
+                        tool_use_id,
+                        input,
+                        agent_id,
+                    },
+            } => {
+                assert_eq!(request_id, "req-sub");
+                assert_eq!(tool_name, "Bash");
+                assert_eq!(tool_use_id, "toolu_sub");
+                assert_eq!(input["command"], "ls");
+                assert_eq!(agent_id.as_deref(), Some("a7f3"));
+            }
+            other => panic!("expected CanUseTool, got {other:?}"),
         }
     }
 

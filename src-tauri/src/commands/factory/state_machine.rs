@@ -5,9 +5,10 @@
 //! and on every `supervisor::tick`. Serialized per factory with an async lock
 //! so concurrent run settles never race.
 
+use claudette::factory::review_evidence::{self, ReviewGap};
 use claudette::factory::state as fstate;
 use claudette::factory::state_machine::{self as sm, ConvergenceOutcome, NextAction};
-use claudette::factory::{approval, journal};
+use claudette::factory::{FactoryError, approval, journal};
 use claudette::model::{FactoryStatus, TaskStage};
 
 use super::host::Host;
@@ -224,15 +225,18 @@ async fn execute_action(host: &Host, factory_id: &str, action: NextAction) -> Or
             round_key,
             summary,
             suppress_event_ids,
-        } => advance_approved(
-            host,
-            factory_id,
-            &task_id,
-            outcome,
-            &round_key,
-            &summary,
-            &suppress_event_ids,
-        ),
+        } => {
+            advance_approved(
+                host,
+                factory_id,
+                &task_id,
+                outcome,
+                &round_key,
+                &summary,
+                &suppress_event_ids,
+            )
+            .await
+        }
         NextAction::FinishOwnerApproved {
             task_id,
             suppress_event_ids,
@@ -274,7 +278,22 @@ async fn execute_action(host: &Host, factory_id: &str, action: NextAction) -> Or
     }
 }
 
-fn advance_approved(
+/// The commit `task_id`'s branch is at now, read in its worktree. `None`
+/// when it has none or git cannot tell, which never passes for reviewed.
+pub(super) async fn task_head(host: &Host, task_id: &str) -> Option<String> {
+    let worktree = {
+        let db = open(host).ok()?;
+        let ws_id = fstate::get_task(&db, task_id).ok()?.workspace_id?;
+        db.list_workspaces()
+            .ok()?
+            .into_iter()
+            .find(|w| w.id == ws_id)?
+            .worktree_path?
+    };
+    host.branch_shas(&worktree, "").await.0
+}
+
+async fn advance_approved(
     host: &Host,
     factory_id: &str,
     task_id: &str,
@@ -283,6 +302,10 @@ fn advance_approved(
     summary: &str,
     suppress_event_ids: &[i64],
 ) -> OrchResult<bool> {
+    let head = match outcome {
+        ConvergenceOutcome::AskOwnerApproval => None,
+        _ => task_head(host, task_id).await,
+    };
     let db = open(host)?;
     let factory = fstate::get_factory(&db, factory_id)?;
     let mut task = fstate::get_task(&db, task_id)?;
@@ -306,12 +329,28 @@ fn advance_approved(
         return Ok(false);
     }
 
+    // Auto-approval needs a review of the work as it is now; without one the
+    // owner is asked.
+    let gap: Option<ReviewGap> = match outcome {
+        ConvergenceOutcome::AskOwnerApproval => None,
+        _ => review_evidence::for_task(&db, &factory, &task)?
+            .and_then(|passed| passed.at_head(head.as_deref()))
+            .err(),
+    };
+    let outcome = match gap {
+        Some(_) => ConvergenceOutcome::AskOwnerApproval,
+        None => outcome,
+    };
+
     let mut notify_title: Option<String> = None;
     match outcome {
         ConvergenceOutcome::AskOwnerApproval => {
             let approval_state = approval::task_approval(&db, factory_id, task_id)?;
             if approval_state == approval::TaskApproval::NotRequested {
-                let body = approval_ask_body(&task.title, summary);
+                let body = match &gap {
+                    Some(gap) => unreviewed_ask_body(&task.title, gap),
+                    None => approval_ask_body(&task.title, summary),
+                };
                 journal::add_owner_action(&db, factory_id, Some(task_id), &body)?;
                 notify_title = Some(body);
             }
@@ -324,13 +363,23 @@ fn advance_approved(
             )?;
         }
         ConvergenceOutcome::AutoApproveAndDone => {
-            sm::record_auto_approved(&db, factory_id, task_id, round_key)?;
-            fstate::move_task(
+            // Checked again inside the move's transaction, as an agent's
+            // is: an owner who steps in meanwhile wins.
+            match fstate::move_task_for_agent(
                 &db,
                 task_id,
                 TaskStage::Done,
                 Some("Auto-approved after review passed"),
-            )?;
+                head.as_deref(),
+            ) {
+                Err(
+                    FactoryError::ApprovalRequired { .. } | FactoryError::ReviewRequired { .. },
+                ) => {
+                    return Ok(false);
+                }
+                moved => moved?,
+            };
+            sm::record_auto_approved(&db, factory_id, task_id, round_key)?;
             sm::suppress_events(
                 &db,
                 factory_id,
@@ -357,6 +406,14 @@ fn advance_approved(
         host.notify_owner_action(factory_id, &title, true);
     }
     Ok(true)
+}
+
+fn unreviewed_ask_body(title: &str, gap: &ReviewGap) -> String {
+    let title = title.lines().next().unwrap_or(title).trim();
+    format!(
+        "Approve \u{201c}{title}\u{201d}: it was not auto-approved because {}.",
+        gap.reason()
+    )
 }
 
 fn approval_ask_body(title: &str, summary: &str) -> String {

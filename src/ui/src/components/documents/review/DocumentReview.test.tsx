@@ -62,7 +62,7 @@ vi.mock("../DocumentFrame", () => ({
 
 const { useAppStore } = await import("../../../stores/useAppStore");
 const { DocumentReview } = await import("./DocumentReview");
-const { DocumentsButton } = await import("../../sidebar/DocumentsButton");
+const { DocumentsNavRow } = await import("../../sidebar/SidebarNav");
 const { openDocumentHistory } = await import("../../chat/documents/docCardActions");
 const { MAX_LINE_CHARS, MAX_RENDER_ROWS } = await import("./reviewModel");
 const { rememberLibraryScroll, takeLibraryReturn } = await import("../library/libraryReturn");
@@ -359,13 +359,13 @@ describe("DocumentReview: history and selection", () => {
     expect(useAppStore.getState().openDocument).toEqual({ documentId: DOC, version: 3, compareTo: 1 });
   });
 
-  it("the sidebar button always lands on the library, not on the last review", async () => {
+  it("the sidebar row always lands on the library, not on the last review", async () => {
     show(2);
     useAppStore.setState({
       documentsOpen: false,
       documentsAvailability: { available: true, reason: null },
     });
-    await renderUi(<DocumentsButton />);
+    await renderUi(<DocumentsNavRow />);
     await actUi(() => document.querySelector<HTMLButtonElement>("button")!.click());
     expect(useAppStore.getState().openDocument).toBeNull();
     expect(useAppStore.getState().documentsOpen).toBe(true);

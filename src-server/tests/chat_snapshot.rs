@@ -126,6 +126,9 @@ fn empty_session(workspace_id: &str) -> AgentSessionState {
         pending_permissions: HashMap::new(),
         pending_message_queue: VecDeque::new(),
         spawn_signature: String::new(),
+        session_allowed_tools: Vec::new(),
+        session_plan_mode: false,
+        session_exited_plan: false,
     }
 }
 
@@ -175,6 +178,7 @@ async fn snapshot_round_trips_pending_controls_sorted_by_tool_use_id() {
     pending.insert(
         "tool-b".into(),
         PendingPermission {
+            child_owned: false,
             request_id: "req-b".into(),
             tool_name: "ExitPlanMode".into(),
             original_input: serde_json::json!({"plan": "do the thing"}),
@@ -183,6 +187,7 @@ async fn snapshot_round_trips_pending_controls_sorted_by_tool_use_id() {
     pending.insert(
         "tool-a".into(),
         PendingPermission {
+            child_owned: false,
             request_id: "req-a".into(),
             tool_name: "AskUserQuestion".into(),
             original_input: serde_json::json!({"questions": [{"question": "ok?"}]}),
@@ -191,6 +196,7 @@ async fn snapshot_round_trips_pending_controls_sorted_by_tool_use_id() {
     pending.insert(
         "tool-c".into(),
         PendingPermission {
+            child_owned: false,
             request_id: "req-c".into(),
             tool_name: "SomeFutureTool".into(),
             original_input: serde_json::json!({}),
@@ -401,6 +407,7 @@ async fn snapshot_hydrates_runtime_fields_from_live_agent() {
     pending.insert(
         "tool-ask".into(),
         PendingPermission {
+            child_owned: false,
             request_id: "r1".into(),
             tool_name: "AskUserQuestion".into(),
             original_input: serde_json::json!({}),
@@ -428,6 +435,7 @@ async fn snapshot_hydrates_runtime_fields_from_live_agent() {
         s.pending_permissions.insert(
             "tool-plan".into(),
             PendingPermission {
+                child_owned: false,
                 request_id: "r2".into(),
                 tool_name: "ExitPlanMode".into(),
                 original_input: serde_json::json!({"plan": "x"}),

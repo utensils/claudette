@@ -105,11 +105,17 @@ pub async fn create_workspace(
         None,
         None,
         false,
+        None,
         &app,
         &state,
     )
     .await
 }
+
+/// Told a new workspace's id once its row exists, before the UI hears of it
+/// and before setup runs. (An alias because `async_trait` would otherwise
+/// name the `&str`'s lifetime.)
+pub(crate) type OnRowCreated<'a> = dyn Fn(&str) + Send + Sync + 'a;
 
 /// Shared implementation of the GUI's `create_workspace` command.
 ///
@@ -129,6 +135,7 @@ pub(crate) async fn create_workspace_inner(
     base_branch_override: Option<&str>,
     branch_name_override: Option<&str>,
     suppress_session_start_sound: bool,
+    on_row_created: Option<&OnRowCreated<'_>>,
     app: &AppHandle,
     state: &AppState,
 ) -> Result<CreateWorkspaceResult, String> {
@@ -203,6 +210,12 @@ pub(crate) async fn create_workspace_inner(
         &state.db_path,
         &out.workspace.id,
     );
+
+    // The caller links the row to whatever owns it (a factory task) before
+    // the emit below first shows it.
+    if let Some(on_row_created) = on_row_created {
+        on_row_created(&out.workspace.id);
+    }
 
     // Emit `workspaces-changed` *before* env-provider + setup-script
     // run so the frontend can hydrate the workspace row (and its

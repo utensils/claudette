@@ -774,6 +774,7 @@ impl AcpSession {
                                             "codexPlanContent": last_assistant_text,
                                             "allowedPrompts": [],
                                         }),
+                                        agent_id: None,
                                     },
                                 }));
                         }

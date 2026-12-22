@@ -1011,6 +1011,7 @@ impl FactoryHost for TauriHost<'_> {
             None,
             branch_name_override,
             false,
+            None,
             self.app,
             self.state,
         )

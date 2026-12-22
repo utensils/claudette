@@ -324,5 +324,16 @@
   "people_verified_compared_hint": "You compared their fingerprint with them.",
   "people_verified_first_use_hint": "Trusted the first time this device saw them. Compare fingerprints with them to be sure.",
   "people_invite_close_uncopied": "You haven't copied the link, and it's shown only once. Close anyway?",
-  "people_invite_close_anyway": "Close anyway"
+  "people_invite_close_anyway": "Close anyway",
+  "nav_aria": "Pages",
+  "nav_dashboard": "Dashboard",
+  "nav_documents": "Documents",
+  "nav_scheduled": "Scheduled",
+  "nav_documents_count_one": "{{count}} document",
+  "nav_documents_count_other": "{{count}} documents",
+  "nav_scheduled_needs_you_one": "{{count}} needs you",
+  "nav_scheduled_needs_you_other": "{{count}} need you",
+  "nav_scheduled_armed_one": "{{count}} armed",
+  "nav_scheduled_armed_other": "{{count}} armed",
+  "nav_row_name": "{{label}}, {{status}}"
 }

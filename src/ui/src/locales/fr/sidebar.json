@@ -324,5 +324,16 @@
   "people_verified_compared_hint": "Vous avez comparé son empreinte avec elle.",
   "people_verified_first_use_hint": "Approuvé la première fois que cet appareil l'a vu. Comparez vos empreintes pour en être sûr.",
   "people_invite_close_uncopied": "Vous n'avez pas copié le lien, et il ne s'affiche qu'une fois. Fermer quand même ?",
-  "people_invite_close_anyway": "Fermer quand même"
+  "people_invite_close_anyway": "Fermer quand même",
+  "nav_aria": "Pages",
+  "nav_dashboard": "Tableau de bord",
+  "nav_documents": "Documents",
+  "nav_scheduled": "Planifiées",
+  "nav_documents_count_one": "{{count}} document",
+  "nav_documents_count_other": "{{count}} documents",
+  "nav_scheduled_needs_you_one": "{{count}} vous attend",
+  "nav_scheduled_needs_you_other": "{{count}} vous attendent",
+  "nav_scheduled_armed_one": "{{count}} programmée",
+  "nav_scheduled_armed_other": "{{count}} programmées",
+  "nav_row_name": "{{label}}, {{status}}"
 }
