@@ -140,6 +140,14 @@ Leave the repo prompt override empty to use the global template. The same variab
 
 Each repository has a review prompt and a review model, used when you start a [pull request](/claudette/features/project-view-issues-prs/) review from the project page. Your own setting wins, then the `review` block of `.claudette.json`, then the built-in prompt and the app's default model. A blank value counts as not set. Reviews always run at the **Review** permission level, which can't edit files; there is no setting for it.
 
+Change both under **Pull request reviews** in the repository's settings. The section says whose prompt will run: yours, the repository's (`.claudette.json`, written by its contributors) or the default.
+
+- **Review prompt** is saved when you leave the box. The variable buttons insert at the cursor. Clear the box to go back to the repository's prompt or the default; the reset button does the same.
+- **Model** lists every model that can run a review. **Default** forgets your choice of model and provider. If the chosen model's provider can't run a review, the reason is shown beside the picker.
+- **Permissions** and the fixed review rules are shown but can't be changed.
+
+The section is not shown for a repository on a remote machine.
+
 A review prompt can use these variables:
 
 | Variable | Value |
