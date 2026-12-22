@@ -29,6 +29,10 @@ interface PromptSourceEditorProps {
   defaultLabel?: string;
   /** Show the "append" box. A reviewer's own prompt leaves it out. */
   showAppend?: boolean;
+  /** The sources to offer. A bot leaves out "default": it has no role to take one from. */
+  modes?: readonly PromptMode[];
+  /** Replaces the hint under the inline text, which speaks of factory tasks. */
+  inlineHint?: string;
 }
 
 /**
@@ -50,6 +54,8 @@ export function PromptSourceEditor({
   previewLabel,
   defaultLabel,
   showAppend = true,
+  modes = PROMPT_MODES,
+  inlineHint,
 }: PromptSourceEditorProps) {
   const { t } = useTranslation("factoryRecipe");
   const id = useId();
@@ -71,7 +77,7 @@ export function PromptSourceEditor({
             value={mode}
             onChange={(e) => onChange(setPromptMode(prompt, e.target.value as PromptMode))}
           >
-            {PROMPT_MODES.map((m) => (
+            {modes.map((m) => (
               <option key={m} value={m}>
                 {m === "default" && defaultLabel ? defaultLabel : t(`prompt.mode_${m}`)}
               </option>
@@ -136,7 +142,7 @@ export function PromptSourceEditor({
             value={value}
             onChange={(e) => onChange(setPromptValue(prompt, "inline", e.target.value))}
           />
-          <p className={styles.hint}>{t("prompt.inline_hint", { vars: "{{task_title}}, {{branch}}" })}</p>
+          <p className={styles.hint}>{inlineHint ?? t("prompt.inline_hint", { vars: "{{task_title}}, {{branch}}" })}</p>
         </div>
       )}
       {showAppend && (
