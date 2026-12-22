@@ -115,6 +115,8 @@ pub(crate) struct FakeHost {
     pub no_slash_commands: Mutex<HashSet<String>>,
     /// Command files: name to text.
     pub command_files: Mutex<HashMap<String, String>>,
+    /// The head commit of every worktree; `None` asks real git.
+    pub head: Mutex<Option<String>>,
     /// Pending interactive prompts per chat session, for testing `run_pending_requests` / `run_respond`.
     pub pending_prompts:
         Mutex<HashMap<String, Vec<super::super::subagent_prompts::SessionPendingPrompt>>>,
@@ -160,6 +162,7 @@ impl FakeHost {
             no_slash_commands: Mutex::default(),
             command_files: Mutex::default(),
             fail_session_named: Mutex::default(),
+            head: Mutex::default(),
             pending_prompts: Mutex::default(),
         });
         let _ = host.me.set(Arc::downgrade(&host));
@@ -312,6 +315,20 @@ impl FactoryHost for FakeHost {
             worktree_path: ws.worktree_path.unwrap(),
             branch_name: ws.branch_name,
         })
+    }
+
+    async fn branch_shas(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+    ) -> (Option<String>, Option<String>) {
+        let head = self.head.lock().unwrap().clone();
+        match head {
+            Some(head) => (Some(head), None),
+            None => {
+                claudette::factory::review_rounds::resolve::branch_shas(worktree, base_branch).await
+            }
+        }
     }
 
     async fn restore_workspace(
