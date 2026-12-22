@@ -63,18 +63,49 @@ export function wakeWorkspace(id: string): Promise<boolean> {
   return invoke("wake_workspace", { id });
 }
 
+/** The commit a workspace is on, to show before `allowWorkspaceCode`. */
+export async function workspaceCodeHead(id: string): Promise<string> {
+  const connectionId = remoteConnectionForWorkspace(id);
+  if (connectionId) {
+    const result = (await sendRemoteCommand(connectionId, "workspace_code_head", {
+      workspace_id: id,
+    })) as { head_sha: string };
+    return result.head_sha;
+  }
+  return invoke("workspace_code_head", { id });
+}
+
 /** Let an untrusted workspace's own code run: scripts, env providers, agent
- *  config. Only for an explicit user action. Resolves to whether it was
- *  untrusted. */
-export async function allowWorkspaceCode(id: string): Promise<boolean> {
+ *  config. Only for an explicit user action. Refused when the workspace is no
+ *  longer on `headSha`, the commit the user was shown. Resolves to whether it
+ *  was untrusted. */
+export async function allowWorkspaceCode(id: string, headSha: string): Promise<boolean> {
   const connectionId = remoteConnectionForWorkspace(id);
   if (connectionId) {
     const result = (await sendRemoteCommand(connectionId, "allow_workspace_code", {
       workspace_id: id,
+      head_sha: headSha,
     })) as { changed: boolean };
     return result.changed;
   }
-  return invoke("allow_workspace_code", { id });
+  return invoke("allow_workspace_code", { id, headSha });
+}
+
+/** Someone on the local socket (the CLI) asks to allow a workspace's code. */
+export interface AllowCodeRequest {
+  request_id: string;
+  workspace_id: string;
+  workspace_name: string;
+  head_sha: string;
+}
+
+export const ALLOW_CODE_REQUESTED = "allow-code-requested";
+/** Carries `{ request_id }`: answered, or nobody waits any more. */
+export const ALLOW_CODE_REQUEST_CLOSED = "allow-code-request-closed";
+
+/** Answer an `AllowCodeRequest`. Resolves to whether the code was untrusted. */
+export function answerAllowCodeRequest(requestId: string, allowed: boolean): Promise<boolean> {
+  return invoke("answer_allow_code_request", { requestId, allowed });
 }
 
 /** Restore an archived workspace; resolves to its recreated worktree path. */

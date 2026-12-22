@@ -1,10 +1,14 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const allowWorkspaceCode = vi.hoisted(() => vi.fn());
+const { allowWorkspaceCode, workspaceCodeHead } = vi.hoisted(() => ({
+  allowWorkspaceCode: vi.fn(),
+  workspaceCodeHead: vi.fn(),
+}));
 vi.mock("../../services/tauri", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../services/tauri")>()),
   allowWorkspaceCode,
+  workspaceCodeHead,
 }));
 
 import "../../i18n";
@@ -39,6 +43,7 @@ const envRetries = () => useAppStore.getState().workspaceEnvironmentRetryNonce["
 describe("UntrustedCodeBanner", () => {
   beforeEach(() => {
     allowWorkspaceCode.mockReset().mockResolvedValue(true);
+    workspaceCodeHead.mockReset().mockResolvedValue("aaaaaaa111");
   });
   afterEach(cleanupUi);
 
@@ -65,7 +70,7 @@ describe("UntrustedCodeBanner", () => {
   it("allows the code, resolves the environment again and goes away", async () => {
     const { container, button } = await render({ code_trust: "untrusted" });
     await actUi(() => button()?.click());
-    expect(allowWorkspaceCode).toHaveBeenCalledWith("w1");
+    expect(allowWorkspaceCode).toHaveBeenCalledWith("w1", "aaaaaaa111");
     expect(stored()).toBe("trusted");
     expect(envRetries()).toBe(1);
     expect(container.innerHTML).toBe("");
@@ -87,8 +92,28 @@ describe("UntrustedCodeBanner", () => {
     expect(button()?.disabled).toBe(false);
   });
 
+  it("shows the commit it allows, and the new one when that changed", async () => {
+    allowWorkspaceCode.mockRejectedValue("The code changed");
+    const { container, button } = await render({ code_trust: "untrusted" });
+    expect(container.textContent).toContain("aaaaaaa");
+    workspaceCodeHead.mockResolvedValue("bbbbbbb222");
+    await actUi(() => button()?.click());
+    expect(stored()).toBe("untrusted");
+    expect(container.textContent).toContain("bbbbbbb");
+    allowWorkspaceCode.mockResolvedValue(true);
+    await actUi(() => button()?.click());
+    expect(allowWorkspaceCode).toHaveBeenLastCalledWith("w1", "bbbbbbb222");
+  });
+
+  it("can't allow a commit it could not show", async () => {
+    workspaceCodeHead.mockRejectedValue("no worktree");
+    const { container, button } = await render({ code_trust: "untrusted" });
+    expect(button()?.disabled).toBe(true);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("no worktree");
+  });
+
   it("has its strings in every locale", () => {
-    const keys = ["label", "message", "allow", "allow_failed"].map((k) => `untrusted_code_${k}`);
+    const keys = ["label", "message", "commit", "allow", "allow_failed", "request_title", "request_message"].map((k) => `untrusted_code_${k}`);
     expect(Object.keys(CHAT_LOCALES)).toHaveLength(7);
     for (const [path, strings] of Object.entries(CHAT_LOCALES)) {
       for (const key of keys) expect(strings[key], `${path} ${key}`).toBeTruthy();

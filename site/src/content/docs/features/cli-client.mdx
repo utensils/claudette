@@ -104,7 +104,7 @@ claudette workspace purge --repo <repo-id> --older-than-days 90 --dry-run
 
 `workspace purge` only ever removes **archived** workspaces — the server rejects Active IDs. Add `--older-than-days N` to restrict by age, and `--dry-run` to preview the IDs without deleting.
 
-`workspace allow-code` is the **Allow for this workspace** button for [code from forks](/claudette/features/untrusted-code/). It exits with an error inside an agent session.
+`workspace allow-code` is the **Allow for this workspace** button for [code from forks](/claudette/features/untrusted-code/). The app asks you to confirm, and the command waits for your answer. It exits with an error when you decline or don't answer within five minutes, and inside an agent session.
 
 `workspace create` returns the new workspace's ID **and** a `default_session_id` that you can immediately target with `chat send`.
 

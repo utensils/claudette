@@ -60,13 +60,14 @@ describe("remote routing", () => {
   it("allows a workspace's code where the workspace lives", async () => {
     sendRemoteCommand.mockResolvedValue({ changed: true });
     invoke.mockResolvedValue(true);
-    expect(await allowWorkspaceCode("remote-ws")).toBe(true);
+    expect(await allowWorkspaceCode("remote-ws", "abc")).toBe(true);
     expect(invoke).not.toHaveBeenCalled();
     expect(sendRemoteCommand).toHaveBeenCalledWith("conn-1", "allow_workspace_code", {
       workspace_id: "remote-ws",
+      head_sha: "abc",
     });
-    await allowWorkspaceCode("local-ws");
-    expect(invoke).toHaveBeenCalledWith("allow_workspace_code", { id: "local-ws" });
+    await allowWorkspaceCode("local-ws", "abc");
+    expect(invoke).toHaveBeenCalledWith("allow_workspace_code", { id: "local-ws", headSha: "abc" });
   });
 
   it("keeps local sessions on the local command", async () => {

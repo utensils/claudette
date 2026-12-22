@@ -5,6 +5,7 @@ import {
 } from "../../stores/useAppStore";
 import { selectTerminalViewActive } from "../../stores/slices/terminalSlice";
 import { Sidebar } from "../sidebar/Sidebar";
+import { AllowCodeRequestDialog } from "./AllowCodeRequestDialog";
 import { UntrustedCodeBanner } from "./UntrustedCodeBanner";
 import { ChatPanel } from "../chat/ChatPanel";
 import { FactoryWorkspaceFrame } from "../factory/FactoryWorkspaceFrame";
@@ -252,6 +253,7 @@ export function AppLayout() {
         </div>
       </div>
       <ModalRouter />
+      <AllowCodeRequestDialog />
       {fuzzyFinderOpen && <FuzzyFinder />}
       {commandPaletteOpen && <CommandPalette />}
       <ToastContainer />

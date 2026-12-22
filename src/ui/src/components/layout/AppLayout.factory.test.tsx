@@ -52,6 +52,7 @@ vi.mock("../factory/portfolio/PortfolioPage", () => ({
   ),
 }));
 vi.mock("../modals/ModalRouter", () => ({ ModalRouter: () => <div /> }));
+vi.mock("./AllowCodeRequestDialog", () => ({ AllowCodeRequestDialog: () => <div /> }));
 vi.mock("../settings/SettingsPage", () => ({ SettingsPage: () => <div /> }));
 vi.mock("../scheduler/SchedulerPage", () => ({ SchedulerPage: () => <div /> }));
 vi.mock("./ResizeHandle", () => ({ ResizeHandle: () => <div /> }));

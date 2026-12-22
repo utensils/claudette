@@ -56,6 +56,7 @@ vi.mock("../fuzzy-finder/FuzzyFinder", () => ({ FuzzyFinder: () => <div /> }));
 vi.mock("../command-palette/CommandPalette", () => ({ CommandPalette: () => <div /> }));
 vi.mock("./Dashboard", () => ({ Dashboard: () => <div /> }));
 vi.mock("../modals/ModalRouter", () => ({ ModalRouter: () => <div /> }));
+vi.mock("./AllowCodeRequestDialog", () => ({ AllowCodeRequestDialog: () => <div /> }));
 vi.mock("../settings/SettingsPage", () => ({ SettingsPage: () => <div /> }));
 vi.mock("./ResizeHandle", () => ({ ResizeHandle: () => <div /> }));
 vi.mock("./UntrustedCodeBanner", () => ({
