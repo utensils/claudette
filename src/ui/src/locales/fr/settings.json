@@ -640,7 +640,7 @@
   "repo_review_model_source_repo": "Défini par le fichier .claudette.json de ce dépôt.",
   "repo_review_model_source_default": "Le modèle par défaut de l'application.",
   "repo_review_issue_backend_unavailable": "{{backend}} n'est pas disponible, la revue ne peut donc pas démarrer.",
-  "repo_review_issue_backend_disabled": "{{backend}} est désactivé dans les paramètres, la revue ne peut donc pas démarrer.",
+  "repo_review_issue_backend_disabled": "{{backend}} est désactivé dans les Réglages, la revue ne peut donc pas démarrer.",
   "repo_review_issue_backend_not_allowed": "{{backend}} est un agent ACP, qui ne peut pas être limité à la lecture seule, la revue ne peut donc pas démarrer.",
   "repo_review_permissions": "Autorisations",
   "repo_review_permission_review": "Revue (lecture seule)",

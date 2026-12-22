@@ -433,7 +433,7 @@
   "repo_review_model_source_repo": "Definido por el .claudette.json de este repositorio.",
   "repo_review_model_source_default": "El modelo predeterminado de la aplicación.",
   "repo_review_issue_backend_unavailable": "{{backend}} no está disponible, así que no se puede iniciar una revisión.",
-  "repo_review_issue_backend_disabled": "{{backend}} está desactivado en Ajustes, así que no se puede iniciar una revisión.",
+  "repo_review_issue_backend_disabled": "{{backend}} está desactivado en Configuración, así que no se puede iniciar una revisión.",
   "repo_review_issue_backend_not_allowed": "{{backend}} es un agente ACP, que no se puede limitar a solo lectura, así que no se puede iniciar una revisión.",
   "repo_review_permissions": "Permisos",
   "repo_review_permission_review": "Revisión (solo lectura)",
