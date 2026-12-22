@@ -316,6 +316,7 @@
   "plugins_kind_scm": "源代码控制",
   "plugins_kind_env_provider": "环境提供方",
   "plugins_kind_language_grammar": "语言文法",
+  "plugins_kind_decision": "决策",
   "plugins_grammar_extensions": "文件扩展名",
   "plugins_details": "详情",
   "plugins_hide_details": "隐藏详情",
