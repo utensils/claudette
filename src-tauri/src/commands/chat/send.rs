@@ -169,6 +169,9 @@ fn route_control_request_session_state(
             tool_use_id.to_string(),
             input.clone(),
         );
+        if child_owned && let Some(ps) = &session.persistent_session {
+            ps.child_request_put_to_user(request_id);
+        }
         ControlRequestSessionRoute::Interactive { kind }
     } else if tool_name == "Bash" && post == super::review_posts::Post::Malformed {
         ControlRequestSessionRoute::PermissionResponse {
@@ -3988,6 +3991,56 @@ mod tests {
     fn control_request_route_asks_only_for_a_post_on_the_reviewed_pr() {
         for child_owned in [false, true] {
             assert_asks_only_for_a_post_on_the_reviewed_pr(child_owned);
+        }
+    }
+
+    /// The run of a child agent whose post waits for the user says so.
+    #[tokio::test]
+    async fn a_child_agents_post_shows_its_run_as_needing_approval() {
+        use claudette::agent::{AgentEvent, AgentSession};
+        use std::sync::Arc;
+        const URL: &str = "https://github.com/o/r/pull/7";
+        let (ps, _stdin, events) = claudette::agent::PersistentSession::new_in_memory_for_test(1);
+        let mut rx = ps.subscribe();
+        let mut session = test_agent_session_state();
+        session.session_allowed_tools = claudette::permissions::tools_for_level("review");
+        session.persistent_session = Some(Arc::new(AgentSession::from_claude_code(ps)));
+
+        for (id, command, waits) in [
+            ("status", "git status", false),
+            (
+                "post",
+                "gh pr comment https://github.com/o/r/pull/7 --body 'x'",
+                true,
+            ),
+        ] {
+            let request = serde_json::json!({
+                "type": "control_request",
+                "request_id": id,
+                "request": {
+                    "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": id,
+                    "agent_id": "worker-1", "input": { "command": command },
+                },
+            });
+            events
+                .send(AgentEvent::Stream(serde_json::from_value(request).unwrap()))
+                .unwrap();
+            while !matches!(rx.recv().await.unwrap(), AgentEvent::SubagentControl(_)) {}
+            route_control_request_session_state(
+                &mut session,
+                id,
+                "Bash",
+                id,
+                &serde_json::json!({ "command": command }),
+                Some(URL),
+                true,
+            );
+            let shown = match rx.try_recv() {
+                Ok(AgentEvent::SubagentRun(run)) => run.status,
+                Err(_) => None,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(shown.as_deref(), waits.then_some("needs_approval"), "{id}");
         }
     }
 

@@ -574,6 +574,14 @@ impl PersistentSession {
         self.router.child_approvals.replay("claude")
     }
 
+    /// The user was asked about this child agent's control request, so its run
+    /// needs approval until the request is answered.
+    pub fn child_request_put_to_user(&self, request_id: &str) {
+        self.router
+            .child_approvals
+            .put_to_user(request_id, "claude", &self.router.event_tx);
+    }
+
     /// Mark an external-turn monitor (Claude Remote Control) active for the
     /// lifetime of the returned guard so `Phase::External` main-session
     /// control requests stay with that monitor rather than falling back to

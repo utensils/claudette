@@ -105,4 +105,48 @@ mod tests {
         assert_eq!(session_rules(&db, &session).unwrap(), None);
         assert_eq!(session_rules(&db, "nope").unwrap(), None);
     }
+
+    /// The sends can't run in a unit test, so pin that each way to start an
+    /// agent process reads the session's rules and hands them over. What a
+    /// process then gets is tested in `agent::args` and `agent`.
+    #[test]
+    fn every_spawn_hands_over_the_rules() {
+        let code = |source: &str| source.split_whitespace().collect::<String>();
+        let send = code(include_str!("../../src-tauri/src/commands/chat/send.rs"));
+        let remote = code(include_str!(
+            "../../src-tauri/src/commands/chat/remote_control.rs"
+        ));
+        let server = code(include_str!("../../src-server/src/handler.rs"));
+        let read = "claudette::pr_review::rules::session_rules(&db,&chat_session_id)\
+                    .map_err(|e|e.to_string())?;";
+        for (name, source, read) in [
+            ("send.rs", &send, format!("letsession_rules={read}")),
+            (
+                "remote_control.rs",
+                &remote,
+                format!("letrules={read}(extra,dirs,rules)}};"),
+            ),
+            ("handler.rs", &server, format!("letsession_rules={read}")),
+        ] {
+            let at = source.find(&read).expect(name);
+            let start = source.find("agent_settings=AgentSettings{").expect(name);
+            let settings = &source[start..start + source[start..].find("};").unwrap()];
+            assert!(
+                at < start && settings.ends_with(",session_rules,"),
+                "{name}"
+            );
+            // Nothing in between replaces them.
+            let between = &source[at + read.len()..start];
+            assert!(!between.contains("session_rules="), "{name}");
+        }
+        assert!(remote.contains("let(extra_claude_flags,additional_dirs,session_rules)="));
+
+        let codex = &send[send.find("CodexAppServerOptions{").unwrap()..];
+        let codex = &codex[..codex.find("probe_mode:").unwrap()];
+        assert!(
+            codex.contains(
+                "custom_instructions:settings.instructions(instructions.as_deref(),false),"
+            )
+        );
+    }
 }

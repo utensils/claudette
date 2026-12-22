@@ -447,7 +447,7 @@ claudette rpc create_workspace '{"repo_id":"…","name":"my-task","preserve_name
 claudette rpc create_review_workspace '{"repo_id":"…","number":42}'
 ```
 
-`create_review_workspace` opens a read-only [review workspace](/claudette/features/project-view-issues-prs/#review-workspaces) for a pull request and starts the review. It uses the repository's [review prompt and model](/claudette/features/per-repo-settings/#pull-request-reviews). Optional `prompt`, `model` and `backend_id` replace them for this review (`prompt` takes the same variables), `note` adds text after the prompt, and `skip_setup` leaves the setup script out. The result's `setup_skipped` says whether the repository has a setup script that wasn't run. Calling it again for the same pull request reuses the workspace.
+`create_review_workspace` opens a read-only [review workspace](/claudette/features/project-view-issues-prs/#review-workspaces) for a pull request and starts the review. It uses the repository's [review prompt and model](/claudette/features/per-repo-settings/#pull-request-reviews). Optional `prompt`, `model` and `backend_id` replace them for this review (`prompt` takes the same variables), `note` adds text after the prompt, and `skip_setup` leaves the setup script out. The result's `setup_skipped` says whether the repository has a setup script that wasn't run; `prompt_source` says where the prompt came from (`settings` for your own, `repo` for `.claudette.json`, `default`, or `request` for the one you passed), and `model` and `backend_id` what the review runs on (`null` for the default). These three are `null` when a review was already running. Calling it again for the same pull request reuses the workspace.
 
 Use `claudette capabilities` to see the full method list.
 

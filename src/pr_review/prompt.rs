@@ -12,8 +12,9 @@
 //! - **not a command**: Claude Code runs a prompt that starts with `/name` as a
 //!   slash command, and attaches the file behind an `@path` mention without
 //!   asking (seen with an absolute path and every tool turned off). A value
-//!   can start neither: the one character that would becomes its full-width
-//!   twin (`＠`, `／`), which is what the chat then shows, too.
+//!   can start neither, nor become part of a mention the template opened: the
+//!   one character that would becomes its full-width twin (`＠`, `／`), which is
+//!   what the chat then shows, too.
 //!
 //! The result goes to the agent as a message, never to a shell.
 
@@ -122,6 +123,10 @@ fn substitute(template: &str, pr: &PullRequestVars<'_>) -> String {
             .and_then(|close| Some((pr.value(&rest[1..close])?, close)));
         match var {
             Some((value, close)) => {
+                // Digits can't lead a mention anywhere the template didn't.
+                if &rest[1..close] != "number" {
+                    end_open_mentions(&mut out);
+                }
                 push_value(&mut out, &value);
                 rest = &rest[close + 1..];
             }
@@ -135,8 +140,15 @@ fn substitute(template: &str, pr: &PullRequestVars<'_>) -> String {
 
     // The template may start with a slash command; a value may not name one.
     let first_word = template.split_whitespace().next().unwrap_or_default();
-    if out.trim_start().starts_with('/') && substituted_any(first_word, pr) {
-        out = out.replacen('/', "\u{FF0F}", 1);
+    let start = out.len() - out.trim_start().len();
+    if out[start..].starts_with('/') && substituted_any(first_word, pr) {
+        // An `@` right behind the slash was no mention; behind `／` it may be.
+        let rest = out.split_off(start + 1);
+        out.truncate(start);
+        out.push('\u{FF0F}');
+        let path = rest.trim_start_matches('@');
+        out.extend(std::iter::repeat_n('\u{FF20}', rest.len() - path.len()));
+        out.push_str(path);
     }
     out
 }
@@ -149,18 +161,37 @@ fn substituted_any(text: &str, pr: &PullRequestVars<'_>) -> bool {
     })
 }
 
-/// Append a value so that no `@` in it, or before it, is read as a file
-/// mention. Claude Code reads one after white space, at the start, and after
-/// punctuation outside ASCII, so `@` stays only right after a visible ASCII
-/// character (`a@b.c`, `npm/@types/node`).
-fn push_value(out: &mut String, value: &str) {
-    // The template's own `@{author}` is fine for a login, not for a path.
-    let login = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '[' | ']');
-    if out.ends_with('@') && !value.chars().all(login) {
-        out.push(' ');
+/// Whether an `@` right after `before` is read as a file mention. Claude Code
+/// reads one at the start, after white space, and after punctuation outside
+/// ASCII, but not after a visible ASCII character (`a@b.c`, `npm/@types/node`).
+fn can_mention(before: &str) -> bool {
+    !before.ends_with(|c: char| c.is_ascii_graphic())
+}
+
+/// Disarm each mention at the end of `out` that the next value would extend,
+/// or with an empty value leave to the text after it: `@docs/{title}` and
+/// `@"{title}"` would let a title pick the file.
+fn end_open_mentions(out: &mut String) {
+    // White space ends a mention. U+0085 is not white space to Claude Code.
+    let has_space = |s: &str| s.contains(|c: char| c.is_whitespace() && c != '\u{85}');
+    let is_open = |path: &str| match path.strip_prefix('"') {
+        Some(quoted) => quoted
+            .split_once('"')
+            .is_none_or(|(_, after)| !has_space(after)),
+        None => !has_space(path),
+    };
+    let mut safe = String::with_capacity(out.len());
+    for (at, c) in out.char_indices() {
+        let mention = c == '@' && can_mention(&safe) && is_open(&out[at + 1..]);
+        safe.push(if mention { '\u{FF20}' } else { c });
     }
+    *out = safe;
+}
+
+/// Append a value so that no `@` in it is read as a file mention.
+fn push_value(out: &mut String, value: &str) {
     for c in value.chars() {
-        let mention = c == '@' && !out.ends_with(|p: char| p.is_ascii_graphic());
+        let mention = c == '@' && can_mention(out);
         out.push(if mention { '\u{FF20}' } else { c });
     }
 }

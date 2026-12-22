@@ -43,6 +43,7 @@ mod review_check;
 mod runtime_dispatch;
 
 pub use gateway::BackendGateway;
+pub use harness::agent_harness;
 pub(crate) use harness::{agent_identity, lacks_slash_commands};
 pub use review_check::review_model_issue;
 pub use runtime_dispatch::{

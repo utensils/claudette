@@ -24,7 +24,7 @@ use claudette::ops::workspace::{
 };
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::plugin_runtime::{PluginError, PluginRegistry};
-use claudette::pr_review::settings::ReviewSettings;
+use claudette::pr_review::settings::{ReviewSettingSource, ReviewSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -77,6 +77,12 @@ pub struct ReviewWorkspaceResult {
     /// workspace: it isn't set to run automatically, or `skip_setup` was
     /// given. `run_workspace_setup` runs it.
     pub setup_skipped: bool,
+    /// Where the prompt of the review just started came from. This and the
+    /// two below are `None` when a review was already running.
+    pub prompt_source: Option<ReviewSettingSource>,
+    /// The model it runs on; `None` for the app's or the backend's default.
+    pub model: Option<String>,
+    pub backend_id: Option<String>,
 }
 
 /// Start a review of a pull request, in a new workspace or its existing one.
@@ -146,6 +152,8 @@ async fn create_inner(
     .map_err(|e| e.to_string())?;
 
     let session = out.default_session_id.as_str();
+    let mut prompt_source = None;
+    let mut agent = (None, None);
     let mut setup_result = None;
     let mut setup_skipped = false;
     if out.outcome == ReviewOutcome::Created {
@@ -175,19 +183,14 @@ async fn create_inner(
         out.outcome != ReviewOutcome::AlreadyRunning,
         out.head_sha.as_deref(),
     ) {
-        for (key, value) in [("model", &model), ("model_provider", &backend_id)] {
-            if let Some(value) = value {
-                db.set_app_setting(&format!("{key}:{session}"), value)
-                    .map_err(|e| e.to_string())?;
-            }
-        }
         drop(db);
+        put_on_agent(state, session, backend_id.as_deref(), model.as_deref()).await?;
         let _ = app.emit(LINK_UPDATED_EVENT, &out.link);
+        let template = settings.template(request.prompt.as_deref());
+        prompt_source = Some(template.source);
+        agent = (backend_id.clone(), model.clone());
         let prompt = out
-            .prompt(
-                &settings.template(request.prompt.as_deref()),
-                request.note.as_deref(),
-            )
+            .prompt(&template.text, request.note.as_deref())
             .ok_or("The pull request was not looked up")?;
         REVIEWS.begin(session, &out.workspace.id, head);
         let sent = super::scheduling::dispatch_prompt_with(
@@ -209,6 +212,7 @@ async fn create_inner(
         }
     }
 
+    let (backend_id, model) = agent;
     Ok(ReviewWorkspaceResult {
         outcome: out.outcome,
         workspace: out.workspace,
@@ -218,7 +222,74 @@ async fn create_inner(
         link: out.link,
         setup_result,
         setup_skipped,
+        prompt_source,
+        model,
+        backend_id,
     })
+}
+
+/// Make this the session's agent. Harnesses can't resume each other's
+/// conversations, so when the harness changes the earlier review is carried
+/// over as text, as when the model picker changes it.
+async fn put_on_agent(
+    state: &AppState,
+    session: &str,
+    backend_id: Option<&str>,
+    model: Option<&str>,
+) -> Result<(), String> {
+    let changes = {
+        let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+        harness_changes(&db, session, backend_id, model)?
+    };
+    if changes {
+        super::chat::lifecycle::migrate_session_harness(state, session).await?;
+    }
+    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+    for (key, value) in [("model", model), ("model_provider", backend_id)] {
+        let key = format!("{key}:{session}");
+        // Left behind, an earlier choice would come back as this session's.
+        match value {
+            Some(value) => db.set_app_setting(&key, value),
+            None => db.delete_app_setting(&key),
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Whether the session has a conversation that another harness than this
+/// agent's holds, or may hold: carrying one over needlessly loses nothing,
+/// resuming a foreign one fails the review.
+fn harness_changes(
+    db: &Database,
+    session: &str,
+    backend_id: Option<&str>,
+    model: Option<&str>,
+) -> Result<bool, String> {
+    let chat = db
+        .get_chat_session(session)
+        .map_err(|e| e.to_string())?
+        .ok_or("Chat session not found")?;
+    if chat.session_id.is_none() {
+        return Ok(false);
+    }
+    let next = super::agent_backends::agent_harness(db, backend_id, model)?;
+    // What the session is set to; the picker carries it over when that changes.
+    let stored = |key: &str| {
+        db.get_app_setting(&format!("{key}:{session}"))
+            .map_err(|e| e.to_string())
+    };
+    let (backend_id, model) = (stored("model_provider")?, stored("model")?);
+    let set_to =
+        super::agent_backends::agent_harness(db, backend_id.as_deref(), model.as_deref()).ok();
+    // What its last turn ran on: a session on the app's default has nothing
+    // stored, and the default may have changed since.
+    let last_turn = db
+        .list_turn_usage_for_sessions(&[session.to_string()])
+        .map_err(|e| e.to_string())?
+        .pop()
+        .and_then(|turn| turn.harness);
+    Ok(set_to != Some(next) || last_turn.is_some_and(|last| json!(next) != json!(last)))
 }
 
 /// Whether a new review workspace runs the setup script. Nobody is asked here,

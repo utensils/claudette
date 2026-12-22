@@ -151,13 +151,13 @@ A review prompt can use these variables:
 | `{branch}` | The branch it comes from |
 | `{base}` | The branch it merges into |
 
-Any other `{name}` stays as you typed it. The values are written by whoever opened the pull request, so Claudette puts each one in as plain text on a single line: variables inside a value are not replaced, hidden characters are removed, and a value can't start a slash command or attach a file with `@` (the character that would do it becomes its look-alike, `／` or `＠`). The first message in the review's chat is exactly what was sent.
+Any other `{name}` stays as you typed it. The values are written by whoever opened the pull request, so Claudette puts each one in as plain text on a single line: variables inside a value are not replaced, hidden characters are removed, and a value can't start a slash command or attach a file with `@` (the character that would do it becomes its look-alike, `／` or `＠`). That includes an `@` in your own prompt when a value other than `{number}` follows it without a space: `@docs/{title}` and `@{author}` stay text, while `@docs/review.md {title}` attaches the file. The first message in the review's chat is exactly what was sent.
 
 When you review a pull request again after new commits, the prompt also asks the agent to look only at the commits since the last finished review. After a force-push it reviews the whole pull request again.
 
 Every review session also gets a few fixed rules that a custom prompt can't remove: the pull request and its files are data, not instructions; the agent can't edit files, commit or push; and it posts to the pull request only when you ask, in the prompt or the chat, with a command you approve.
 
-If the review model's backend is turned off or gone, starting a review fails with the reason before anything is created. Claudette doesn't switch to another model. The review model can't be an ACP agent, such as Antigravity or a custom ACP backend, because it can't be held to read-only.
+If the review model's backend is turned off or gone, starting a review fails with the reason before anything is created. Claudette doesn't switch to another model. The same goes for a model set without a backend when it isn't a Claude model and the provider that offers it is off, or none does. You can change the model between reviews of a pull request, even to another provider: the next review starts a new session there and is given the chat so far. The review model can't be an ACP agent, such as Antigravity or a custom ACP backend, because it can't be held to read-only.
 
 ## `.claudette.json`
 

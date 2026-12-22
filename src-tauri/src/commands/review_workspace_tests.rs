@@ -209,14 +209,11 @@ async fn a_review_workspace_finds_its_pull_request_by_number() {
     assert_eq!(prs.unwrap()[0]["number"], 1);
 }
 
-fn settings_db(config: &str) -> (Database, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join(".claudette.json"), config).unwrap();
-    let db = Database::open_in_memory().unwrap();
-    let repo = Repository {
+fn repository(dir: &std::path::Path) -> Repository {
+    Repository {
         id: "r".into(),
         name: "r".into(),
-        path: dir.path().to_string_lossy().into_owned(),
+        path: dir.to_string_lossy().into_owned(),
         path_slug: "r".into(),
         icon: None,
         setup_script: None,
@@ -231,8 +228,14 @@ fn settings_db(config: &str) -> (Database, tempfile::TempDir) {
         required_inputs: None,
         path_valid: true,
         created_at: String::new(),
-    };
-    db.insert_repository(&repo).unwrap();
+    }
+}
+
+fn settings_db(config: &str) -> (Database, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(".claudette.json"), config).unwrap();
+    let db = Database::open_in_memory().unwrap();
+    db.insert_repository(&repository(dir.path())).unwrap();
     (db, dir)
 }
 
@@ -254,4 +257,159 @@ fn a_click_uses_the_setting_or_its_own_choice_or_fails() {
     );
     request.backend_id = Some("antigravity".into());
     assert!(choose_agent(&db, &settings, &request).is_err());
+}
+
+/// An app with a review session that has one review behind it, on the agent
+/// `settings` name, and as its usage row tells, on `harness`.
+fn reviewed_with(
+    harness: Option<&str>,
+    settings: &[(&str, &str)],
+) -> (tempfile::TempDir, AppState, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let state = AppState::new(
+        dir.path().join("test.db"),
+        dir.path().join("worktrees"),
+        PluginRegistry::discover(dir.path()),
+    );
+    let db = Database::open(&state.db_path).unwrap();
+    db.insert_repository(&repository(dir.path())).unwrap();
+    let workspace = Workspace {
+        id: "w".into(),
+        repository_id: "r".into(),
+        name: "review-7".into(),
+        branch_name: "review-7".into(),
+        worktree_path: None,
+        status: claudette::model::WorkspaceStatus::Active,
+        agent_status: claudette::model::AgentStatus::Idle,
+        status_line: String::new(),
+        created_at: String::new(),
+        sort_order: 0,
+        input_values: None,
+        sleeping: false,
+    };
+    db.insert_workspace(&workspace).unwrap();
+    let session = db.default_session_id_for_workspace("w").unwrap().unwrap();
+    db.save_chat_session_state(&session, "old-id", 1).unwrap();
+    db.insert_chat_message(&claudette::model::ChatMessage {
+        id: "m".into(),
+        workspace_id: "w".into(),
+        chat_session_id: session.clone(),
+        role: claudette::model::ChatRole::Assistant,
+        content: "The parser drops tabs.".into(),
+        cost_usd: None,
+        duration_ms: None,
+        created_at: String::new(),
+        thinking: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        cache_creation_tokens: None,
+        scheduled_task_id: None,
+    })
+    .unwrap();
+    if let Some(harness) = harness {
+        let usage = json!({
+            "message_id": "m", "chat_session_id": session, "workspace_id": "w",
+            "harness": harness, "created_at": "2026-12-22T00:00:00Z",
+        });
+        db.upsert_turn_usage(&serde_json::from_value(usage).unwrap())
+            .unwrap();
+    }
+    for (key, value) in settings {
+        db.set_app_setting(&format!("{key}:{session}"), value)
+            .unwrap();
+    }
+    (dir, state, session)
+}
+
+const CLAUDE: [(&str, &str); 2] = [("model", "opus"), ("model_provider", "anthropic")];
+const CODEX: [(&str, &str); 2] = [("model", "gpt-6.2-sol"), ("model_provider", "codex")];
+
+/// A harness can't resume another's conversation, so the next review starts a
+/// new one there and is given the earlier one as text.
+#[tokio::test]
+async fn a_review_on_another_harness_never_resumes_the_old_session() {
+    for (what, harness, stored, backend, model) in [
+        ("to Claude", None, &CODEX[..], "anthropic", "sonnet"),
+        ("to Codex", None, &CLAUDE[..], "codex", "gpt-6-luna"),
+        // Reviewed on the app's default, which was another one then.
+        (
+            "default",
+            Some("codex_app_server"),
+            &[],
+            "anthropic",
+            "opus",
+        ),
+        // The backend it ran on is gone.
+        (
+            "gone",
+            None,
+            &[("model_provider", "gone")],
+            "anthropic",
+            "opus",
+        ),
+        // Set to this one since, but not run on it.
+        (
+            "unused",
+            Some("codex_app_server"),
+            &CLAUDE,
+            "anthropic",
+            "opus",
+        ),
+    ] {
+        let (_dir, state, session) = reviewed_with(harness, stored);
+        put_on_agent(&state, &session, Some(backend), Some(model))
+            .await
+            .unwrap();
+        let db = Database::open(&state.db_path).unwrap();
+        let chat = db.get_chat_session(&session).unwrap().unwrap();
+        assert_ne!(chat.session_id.as_deref(), Some("old-id"), "{what}");
+        assert_eq!(chat.turn_count, 0, "{what}");
+        let agents = state.agents.read().await;
+        let prelude = agents[&session].pending_history_prelude.as_deref();
+        assert!(prelude.unwrap().contains("The parser drops tabs."));
+        let stored = |key| db.get_app_setting(&format!("{key}:{session}")).unwrap();
+        assert_eq!(stored("model").as_deref(), Some(model));
+        assert_eq!(stored("model_provider").as_deref(), Some(backend));
+    }
+}
+
+#[tokio::test]
+async fn a_review_on_the_same_harness_resumes_its_session() {
+    for (harness, stored, backend, model) in [
+        (
+            "claude_code",
+            &CLAUDE[..],
+            Some("anthropic"),
+            Some("sonnet"),
+        ),
+        (
+            "codex_app_server",
+            &CODEX[..],
+            Some("codex"),
+            Some("gpt-6-luna"),
+        ),
+        ("claude_code", &[], None, None),
+    ] {
+        let (_dir, state, session) = reviewed_with(Some(harness), stored);
+        put_on_agent(&state, &session, backend, model)
+            .await
+            .unwrap();
+        let db = Database::open(&state.db_path).unwrap();
+        let chat = db.get_chat_session(&session).unwrap().unwrap();
+        assert_eq!(chat.session_id.as_deref(), Some("old-id"));
+        assert!(state.agents.read().await.is_empty());
+    }
+}
+
+/// Otherwise the last review's model would come back as the session's own.
+#[tokio::test]
+async fn going_back_to_the_default_model_forgets_the_old_one() {
+    let (_dir, state, session) = reviewed_with(Some("claude_code"), &CLAUDE);
+    put_on_agent(&state, &session, None, None).await.unwrap();
+    let db = Database::open(&state.db_path).unwrap();
+    for key in ["model", "model_provider"] {
+        let stored = db.get_app_setting(&format!("{key}:{session}")).unwrap();
+        assert_eq!(stored, None, "{key}");
+    }
 }

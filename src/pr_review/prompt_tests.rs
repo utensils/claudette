@@ -124,17 +124,45 @@ fn a_value_can_not_mention_a_file() {
     }
 }
 
+/// Wherever the value lands in the mention, and whatever it says.
 #[test]
-fn the_templates_own_mentions_only_take_a_login() {
-    let by = |author| substitute("by @{author}", &PullRequestVars { author, ..PR });
-    assert_eq!(by("octocat"), "by @octocat");
-    assert_eq!(by("app[bot]"), "by @app[bot]");
-    assert_eq!(by("/etc/passwd"), "by @ /etc/passwd");
-    assert_eq!(by("a/../../b"), "by @ a/../../b");
-    assert_eq!(
-        substitute("read @docs/review.md", &PR),
-        "read @docs/review.md"
-    );
+fn a_value_can_not_steer_the_templates_mention() {
+    for title in ["etc/passwd", "../../.ssh/id_rsa", "a b", "x\" y", ""] {
+        for (template, expected) in [
+            ("@{title}", "＠{}"),
+            ("@/{title}", "＠/{}"),
+            ("@docs/{title}", "＠docs/{}"),
+            ("see @docs/{title}.md", "see ＠docs/{}.md"),
+            ("@{number}{title}", "＠1342{}"),
+            ("@\"{title}\"", "＠\"{}\""),
+            ("@\"my docs/{title}\"", "＠\"my docs/{}\""),
+            ("@\"docs\"{title}", "＠\"docs\"{}"),
+            ("@@/{title}", "＠＠/{}"),
+            ("。@/{title}", "。＠/{}"),
+            ("@docs\u{85}{title}", "＠docs\u{85}{}"),
+        ] {
+            assert_eq!(
+                substitute(template, &with_title(title)),
+                expected.replace("{}", title),
+                "{template:?} with {title:?}"
+            );
+        }
+    }
+    // An empty value would hand the mention to the text after it.
+    assert_eq!(substitute("@{title}/etc", &with_title("")), "＠/etc");
+}
+
+#[test]
+fn a_mention_the_template_finished_still_works() {
+    for (template, expected) in [
+        ("read @docs/review.md", "read @docs/review.md"),
+        ("read @docs/a.md {title}", "read @docs/a.md T"),
+        ("read @\"my docs/a.md\" {title}", "read @\"my docs/a.md\" T"),
+        ("@notes/{number}.md\n{title}", "@notes/1342.md\nT"),
+        ("mail a@{title}", "mail a@T"),
+    ] {
+        assert_eq!(substitute(template, &with_title("T")), expected);
+    }
 }
 
 #[test]
@@ -156,6 +184,11 @@ fn a_value_can_not_start_a_slash_command() {
         assert!(!out.contains('/'), "{template:?} -> {out:?}");
         assert!(out.trim_start().starts_with('／'));
     }
+    // Nor does disarming the slash arm the `@` behind it.
+    assert_eq!(
+        substitute(" {title}", &with_title("/@@/etc/passwd")),
+        " ／＠＠/etc/passwd"
+    );
     // The template's own command is the user's choice, whatever follows it.
     assert_eq!(
         substitute("/local-review {number} {title}", &pr),
