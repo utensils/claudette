@@ -67,6 +67,8 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
   const [promptError, setPromptError] = useState<string | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  /** Until the box has had focus, its cursor is wherever the browser left it. */
+  const hasCursor = useRef(false);
   /** The draft last sent, so a second blur doesn't send it again. */
   const sent = useRef<string | null>(null);
   /** Writes run one at a time, so the last answer is the newest state. */
@@ -160,7 +162,12 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
   };
 
   const insert = (variable: string) => {
-    if (textarea.current) insertAtCursor(textarea.current, variable, setDraft);
+    const field = textarea.current;
+    if (!field) return;
+    if (!hasCursor.current) {
+      field.setSelectionRange(field.value.length, field.value.length);
+    }
+    insertAtCursor(field, variable, setDraft);
   };
 
   const models = reviewModelOptions(registry, disable1mContext);
@@ -237,6 +244,7 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
         className={shared.textarea}
         value={text}
         onChange={(e) => setDraft(e.target.value)}
+        onFocus={() => (hasCursor.current = true)}
         onBlur={savePrompt}
         rows={9}
         {...PLAIN_TEXT_INPUT_PROPS}

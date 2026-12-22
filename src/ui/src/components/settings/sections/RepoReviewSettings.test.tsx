@@ -208,6 +208,7 @@ describe("RepoReviewSettings", () => {
   it("inserts a variable at the cursor and keeps focus", async () => {
     await render();
     await type("ab");
+    await act(async () => textarea().focus());
     textarea().setSelectionRange(1, 1);
     await click("{number}");
     expect(textarea().value).toBe("a{number}b");
@@ -216,9 +217,17 @@ describe("RepoReviewSettings", () => {
     expect(backend.setReviewPrompt).not.toHaveBeenCalled();
   });
 
+  it("appends a variable when the box never had a cursor", async () => {
+    await render();
+    textarea().setSelectionRange(0, 0);
+    await click("{base}");
+    expect(textarea().value).toBe(`${DEFAULT.text}{base}`);
+  });
+
   it("replaces the selection with a variable", async () => {
     await render();
     await type("see HERE now");
+    await act(async () => textarea().focus());
     textarea().setSelectionRange(4, 8);
     await click("{url}");
     expect(textarea().value).toBe("see {url} now");
