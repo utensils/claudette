@@ -20,6 +20,7 @@
 
 pub mod confine;
 pub mod events;
+pub mod factory_sessions;
 pub mod methods;
 pub mod scope;
 mod scope_diff;
@@ -289,6 +290,10 @@ pub enum AccessDenied {
     OutsideSharedWorkspace { detail: String },
     /// Outside what the caller's person grant covers (see [`scope`]).
     NotGranted { detail: String },
+    /// Prompting, steering or answering a factory's lead, worker or
+    /// reviewer from a caller that is not the owner acting (see
+    /// [`factory_sessions`]).
+    FactorySession { actual: Role },
 }
 
 impl fmt::Display for AccessDenied {
@@ -313,6 +318,11 @@ impl fmt::Display for AccessDenied {
                 f,
                 "Forbidden: this chat's agent is running without tool approval; \
                  prompting it needs the Approver role, and this device is a {actual}"
+            ),
+            AccessDenied::FactorySession { actual } => write!(
+                f,
+                "Forbidden: this chat belongs to a factory, and only the Owner of this \
+                 machine can prompt a factory's agents; this device is a {actual}"
             ),
             AccessDenied::OutsideSharedWorkspace { detail }
             | AccessDenied::NotGranted { detail } => {
@@ -352,6 +362,11 @@ impl AccessDenied {
             AccessDenied::RunningWithoutApproval { actual } => {
                 data["reason"] = json!("running_without_approval");
                 data["required_role"] = json!(Role::Approver);
+                data["role"] = json!(actual);
+            }
+            AccessDenied::FactorySession { actual } => {
+                data["reason"] = json!("factory_session");
+                data["required_role"] = json!(Role::Owner);
                 data["role"] = json!(actual);
             }
         }
