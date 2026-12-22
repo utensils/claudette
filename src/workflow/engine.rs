@@ -386,12 +386,11 @@ impl<'a> Run<'a> {
                 outcome: outcome.into(),
             });
         }
-        if commit.is_some() && *commit != self.state.commit {
-            if !spec.writes() && !matches!(spec, Step::Scm(_)) {
-                // The commit moved and nobody said so yet: this result is
-                // not about the commit it was asked about.
-                return self.commit_changed(commit.clone());
-            }
+        let only_reads = !spec.writes() && !matches!(spec, Step::Scm(_));
+        if only_reads && commit.is_some() && *commit != self.state.commit {
+            // The commit moved and nobody said so yet: this result is not
+            // about the commit it was asked about.
+            return self.commit_changed(commit.clone());
         }
         if commit.is_none() || *commit != self.state.commit {
             // Moved, or nobody knows: nothing before may claim to be about it.
