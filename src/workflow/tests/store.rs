@@ -896,7 +896,10 @@ fn deleting_the_chat_a_run_came_from_stops_and_detaches_it() {
     assert_eq!(ending(&db, &run), stopped);
     let row = db.get_workflow_run(&run).unwrap().unwrap();
     assert_eq!(row.origin_session_id, None);
-    assert!(chrono::DateTime::parse_from_rfc3339(&row.ended_at.unwrap()).is_ok());
+    // Written by SQL, in the form Rust writes, so that times sort as text.
+    let ended = row.ended_at.unwrap();
+    assert!(chrono::DateTime::parse_from_rfc3339(&ended).is_ok());
+    assert_eq!(ended.len(), row.created_at.len());
 
     // What had begun still has to be stopped, as when a person stops a run.
     let cancel = pending_actions(&db, &run).unwrap();

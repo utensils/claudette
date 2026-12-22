@@ -32,9 +32,9 @@
 //! not make them `pending`, because the work may already have begun. Before
 //! doing a recovered action, look for what the crash left: an agent whose row
 //! has a chat session may have been sent its task, and a command or source
-//! control action may have run. If another program has taken over the dead
-//! owner's process id, the claim waits until that program is gone; stopping the
-//! run always works meanwhile.
+//! control action may have run. "Gone" means that no running Claudette has the
+//! process id: after a restart of the machine another program may have it, and
+//! must not keep the claim.
 //!
 //! **Deletions.** A deleted workspace takes its runs along. A deleted chat
 //! leaves its runs without a chat, and stops those that still needed it: the
@@ -54,8 +54,11 @@ use super::{DefinitionError, Workflow, apply};
 use crate::db::{AgentEnd, Database, NewAgentRow, NewRunRow, StoredRun, StoredText, WorkflowTx};
 use crate::model::workflow::{WorkflowAgentStatus, WorkflowOriginKind, WorkflowRunStatus};
 
-/// The shape of a stored [`RunState`]. Raise it when that shape changes, and
-/// say in [`read_state`] how to read the older ones.
+/// The shape of what a run stores besides its definition: the [`RunState`], and
+/// with it its actions and events. [`decode`] refuses any other shape, so a
+/// field added to one of those types ends every active run unless this is raised
+/// and the older shape is still read. The migration's `cancel` action has the
+/// shape of version 1 for good.
 const STATE_VERSION: i64 = 1;
 
 /// The bots a run may use, by the name the definition calls them.
@@ -512,6 +515,9 @@ pub struct Recovered {
 /// Take over the claims of every owner whose process is gone. Each claim goes
 /// to one caller only, however many start at once. The work may already have
 /// begun: see the module's documentation.
+///
+/// `is_alive` says whether a process id is a running Claudette, not just any
+/// process.
 pub fn recover_claims(
     db: &Database,
     me: &ClaimOwner,

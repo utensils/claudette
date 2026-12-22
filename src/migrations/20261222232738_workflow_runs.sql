@@ -127,6 +127,8 @@ BEGIN
         WHERE id = NEW.id AND waiting_for IS NOT NULL;
 END;
 
+-- The three zeros give these times the width Rust writes, so they sort together.
+--
 -- The chat a run answers to was deleted: nobody is left to see it or to answer
 -- its questions, so it stops. It keeps its history, detached.
 CREATE TRIGGER IF NOT EXISTS workflow_run_origin_session_deleted
@@ -136,8 +138,8 @@ WHEN OLD.origin_session_id IS NOT NULL AND NEW.origin_session_id IS NULL
 BEGIN
     UPDATE workflow_runs
         SET status = 'stopped', end_reason = 'session_deleted',
-            ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            ended_at = strftime('%Y-%m-%dT%H:%M:%f000Z', 'now'),
+            updated_at = strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')
         WHERE id = NEW.id;
 END;
 
@@ -150,7 +152,7 @@ WHEN OLD.chat_session_id IS NOT NULL AND NEW.chat_session_id IS NULL
 BEGIN
     UPDATE workflow_runs
         SET status = 'stopped', end_reason = 'agent_session_deleted',
-            ended_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            ended_at = strftime('%Y-%m-%dT%H:%M:%f000Z', 'now'),
+            updated_at = strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')
         WHERE id = NEW.run_id AND ended_at IS NULL;
 END;
