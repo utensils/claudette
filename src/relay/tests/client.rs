@@ -282,6 +282,9 @@ async fn sign_in_enrol_presence_and_connect_signalling() {
             .any(|d| d.is_self && d.online.is_some())
     })
     .await;
+    // Presence comes from the `user:` topic alone; pushes need the
+    // `device:` join too, which `connect` does not wait for.
+    a.client.wait_ready(Duration::from_secs(10)).await.unwrap();
 
     // A creates a ticket; B redeems it by QR.
     let ticket = a.client.create_enrol_ticket(false).await.unwrap();
@@ -332,6 +335,9 @@ async fn sign_in_enrol_presence_and_connect_signalling() {
             .any(|d| d.name == "Pixel" && d.online.is_some() && d.device_id == b.client.device_id())
     })
     .await;
+    // A seeing B online says the relay handled B's `user:` join, not that
+    // B's client has its joins: B's pushes fail with NotConnected until then.
+    b.client.wait_ready(Duration::from_secs(10)).await.unwrap();
 
     // B asks A for a session; A verifies and accepts; B verifies.
     a.client.set_connectable(true).await.unwrap();
@@ -392,6 +398,9 @@ async fn malicious_relay_substituted_key_is_refused_by_the_client() {
     // The user topic is joined (and the own log refreshed) once A shows
     // itself online.
     wait_self_online(&a.client).await;
+    // `refresh_own_log` pushes on the `device:` topic, which showing
+    // online (the `user:` topic) says nothing about.
+    a.client.wait_ready(Duration::from_secs(10)).await.unwrap();
 
     let m = device_mallory();
     let pm = m.public_identity();
@@ -524,6 +533,7 @@ async fn e2e_against_real_relay() {
         .await
         .unwrap();
     client.connect().await.unwrap();
+    client.wait_ready(Duration::from_secs(10)).await.unwrap();
     client.refresh_own_log().await.unwrap();
     client.shutdown().await;
 }
