@@ -32,6 +32,7 @@
 //! and lists it again.
 
 mod invite;
+mod known;
 mod ops;
 mod wire;
 
@@ -53,6 +54,7 @@ pub use wire::{
     team_of_topic, team_topic,
 };
 
+use self::known::KnownTeams;
 use super::channels::{ChannelEvent, ChannelsClient};
 use super::client::{Inner, fetch_log_with};
 use super::device_log::VerifiedLog;
@@ -261,6 +263,17 @@ struct St {
     /// The teams listed before a link redeem whose outcome could not be
     /// read. The next sync quarantines every team not in it (D71).
     quarantine_baseline: Option<HashSet<Uuid>>,
+    /// A copy of the known teams, so that a sync writes them only when it
+    /// listed a new one.
+    known: KnownTeams,
+}
+
+impl St {
+    /// Whether no redeem has run since `token` was taken
+    /// ([`TeamsState::first_use_token`]).
+    fn no_redeem_since(&self, token: Option<u64>) -> bool {
+        token.is_some_and(|t| self.redeeming == 0 && self.redeems_begun == t)
+    }
 }
 
 /// Holds off first-use pinning while a redeem runs ([`St::redeeming`]).
@@ -283,6 +296,9 @@ pub struct TeamsState {
     covered: watch::Sender<u64>,
     wake: Notify,
     worker: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// How often a sync wrote the known teams.
+    #[cfg(test)]
+    pub(crate) known_writes: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for TeamsState {
@@ -299,6 +315,8 @@ impl TeamsState {
             covered: watch::channel(0).0,
             wake: Notify::new(),
             worker: Mutex::new(None),
+            #[cfg(test)]
+            known_writes: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -369,6 +387,8 @@ impl TeamsState {
         st.joined.clear();
         st.live.clear();
         st.presence.clear();
+        // The device may be leaving the relay, which empties the table.
+        st.known.invalidate();
         self.publish(&st);
     }
 
@@ -420,7 +440,12 @@ impl TeamsState {
                     st.joined.remove(&team);
                     st.live.remove(&team);
                     st.presence.remove(&team);
-                    st.closed.insert(team);
+                    // A close of a team no longer listed (the user just
+                    // left it) is expected: were it kept, a rejoin before
+                    // the next committed sync would never join the topic.
+                    if st.list.teams.iter().any(|t| t.team_id == team) {
+                        st.closed.insert(team);
+                    }
                     st.epoch += 1;
                     self.publish(&st);
                     drop(st);
@@ -593,22 +618,37 @@ impl TeamsState {
 
     /// The user left `team_id` (the relay confirmed it): it is no longer
     /// one of this account's teams, cached or known (#1268). The epoch is
-    /// bumped and the known team forgotten under one lock, the lock a sync
-    /// commits and remembers under. So a sync that read `team_list` before
-    /// the leave commits nothing, whether or not the relay pushes
-    /// `team_member_left`, and cannot remember the team again.
+    /// bumped under the lock a sync commits and remembers under, so a sync
+    /// that read `team_list` before the leave commits nothing, whether or
+    /// not the relay pushes `team_member_left`, and cannot remember the
+    /// team again. The relay's close of the team topic is forgotten too, so
+    /// that a rejoin joins the topic again. The row is deleted outside the
+    /// lock.
     pub(super) fn forget_left_team(
         &self,
         pins: &super::pins::PinStore,
         team_id: Uuid,
     ) -> Result<(), RelayError> {
-        let mut st = self.lock();
-        st.epoch += 1;
-        st.list.teams.retain(|t| t.team_id != team_id);
-        st.presence.remove(&team_id);
-        st.live.remove(&team_id);
-        self.publish(&st);
-        pins.forget_known_team(team_id)
+        {
+            let mut st = self.lock();
+            st.epoch += 1;
+            st.list.teams.retain(|t| t.team_id != team_id);
+            st.presence.remove(&team_id);
+            st.live.remove(&team_id);
+            st.closed.remove(&team_id);
+            st.known.forget(team_id);
+            self.publish(&st);
+        }
+        let forgotten = pins.forget_known_team(team_id);
+        // Again, for a sync that listed the team anew meanwhile: the copy
+        // never holds a team the table does not.
+        self.lock().known.forget(team_id);
+        forgotten
+    }
+
+    /// `team_id` was quarantined, which removed it from the known teams.
+    pub(super) fn quarantined(&self, team_id: Uuid) {
+        self.lock().known.forget(team_id);
     }
 
     /// A redeem joined `team_id`: a pending baseline must not quarantine it.
@@ -627,8 +667,7 @@ impl TeamsState {
 
     /// Whether no redeem has run since `token` was taken.
     fn may_pin_since(&self, token: Option<u64>) -> bool {
-        let st = self.lock();
-        token.is_some_and(|t| st.redeeming == 0 && st.redeems_begun == t)
+        self.lock().no_redeem_since(token)
     }
 
     fn set_contact(&self, account_id: Uuid, contact: Contact) {
@@ -897,6 +936,19 @@ enum Synced {
     Stale,
 }
 
+/// Read the known teams once, outside the lock, for [`KnownTeams`].
+fn load_known(inner: &Inner) {
+    let Some(ticket) = inner.teams.lock().known.wants_load() else {
+        return;
+    };
+    match inner.pins.known_teams() {
+        Ok(known) => inner.teams.lock().known.loaded(ticket, known),
+        Err(e) => {
+            tracing::warn!(target: "claudette::relay", error = %e, "could not read the account's known teams");
+        }
+    }
+}
+
 async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
     let teams = &inner.teams;
     let Some(own) = *inner.own_account.read().expect("own account lock") else {
@@ -916,6 +968,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         return Synced::Done;
     }
     let epoch = teams.lock().epoch;
+    load_known(inner);
     let reply = ch
         .push(&inner.device_topic(), "team_list", json!({}))
         .await
@@ -952,6 +1005,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
                 teams.publish(&st);
                 return Synced::Done;
             }
+            teams.quarantined(t.team_id);
         }
         let mut st = teams.lock();
         if st.quarantine_baseline.as_ref() == Some(before) {
@@ -1026,13 +1080,30 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         if st.epoch != epoch {
             return Synced::Stale;
         }
+        // A redeem began after this sync read the quarantine table: it
+        // may have quarantined a team listed here, which must be neither
+        // shown nor remembered. Its guard asks for the next sync.
+        if settled && !st.no_redeem_since(first_use) {
+            return Synced::Stale;
+        }
         // Teams seen while no redeem was being decided are known from now
         // on: a relay hiding one later cannot make it look new to a failing
-        // redeem (#1268). Quarantined teams were filtered out above. Under
-        // the lock and after the epoch check, as `forget_left_team` is, so
-        // a list read before the user left a team never remembers it.
-        if settled && let Err(e) = inner.pins.remember_teams(&listed) {
-            tracing::warn!(target: "claudette::relay", error = %e, "could not remember the account's teams");
+        // redeem (#1268). None of them is quarantined: those in the table
+        // were filtered out above, and no redeem ran since. Under the lock
+        // and after the epoch check, so a list read before the user left a
+        // team never remembers it; written only when a team is new, so the
+        // lock rarely covers a write.
+        if settled && !st.known.covers(&listed) {
+            #[cfg(test)]
+            teams
+                .known_writes
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            match inner.pins.remember_teams(&listed) {
+                Ok(()) => st.known.remembered(&listed),
+                Err(e) => {
+                    tracing::warn!(target: "claudette::relay", error = %e, "could not remember the account's teams");
+                }
+            }
         }
         st.own = Some(own);
         st.own_device = Some(inner.identity.public_identity().ed25519_public);

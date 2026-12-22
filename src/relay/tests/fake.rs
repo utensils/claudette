@@ -52,6 +52,10 @@ pub enum TokenTamper {
 
 #[derive(Default)]
 pub struct FakeState {
+    /// Hold the next successful reply to this push event (computed at
+    /// once) until released. Later frames on the socket are still answered
+    /// meanwhile.
+    pub reply_gate: Option<(&'static str, std::sync::Arc<super::fake_pages::ListGate>)>,
     pub discovery: Value,
     pub discovery_fetches: usize,
     pub accounts: HashMap<Uuid, (String, Vec<LogEntry>)>,
@@ -836,10 +840,12 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                 let response = handle_push(&relay, &me, ev, &payload);
                 let dropped =
                     ev == "team_invite_redeem" && relay.lock().teams_fake.drop_redeem_reply;
-                let gate = (ev == "team_list")
-                    .then(|| relay.lock().teams_fake.list_gate.take())
-                    .flatten();
-                if let (Some(gate), Ok(v)) = (gate, &response) {
+                // Only a reply that succeeded uses the gate up.
+                let gate = match &response {
+                    Ok(_) => relay.lock().reply_gate.take_if(|(e, _)| *e == ev),
+                    Err(_) => None,
+                };
+                if let (Some((_, gate)), Ok(v)) = (gate, &response) {
                     // Answered, but the answer is held: the read loop goes
                     // on, so pushes sent meanwhile are answered first.
                     let tx = tx.clone();

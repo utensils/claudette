@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use super::client::add_record;
 use super::fake::FakePhoenix;
@@ -18,8 +19,22 @@ use crate::relay::device_log::{TrustError, fingerprint_digits, format_fingerprin
 use crate::relay::encoding::b64;
 use crate::relay::error::{ErrorCode, RelayError};
 use crate::relay::pins::VerifiedBy;
-use crate::relay::teams::{ContactStatus, ForgetBinding, InviteLink};
+use crate::relay::teams::{ContactStatus, ForgetBinding, InviteLink, TeamPresence};
 use serde_json::json;
+
+/// Hold the relay's next successful reply to `event` until released.
+fn hold_reply(p: &FakePhoenix, event: &'static str) -> Arc<ListGate> {
+    let gate = Arc::new(ListGate::default());
+    p.relay.lock().reply_gate = Some((event, Arc::clone(&gate)));
+    gate
+}
+
+/// Wait until the relay has computed the reply `gate` holds.
+async fn arrived(gate: &ListGate) {
+    tokio::time::timeout(Duration::from_secs(10), gate.arrived.notified())
+        .await
+        .expect("the relay never got the request whose reply is held");
+}
 
 fn redeems(p: &FakePhoenix) -> usize {
     p.relay
@@ -599,16 +614,12 @@ async fn a_sync_that_listed_a_team_before_the_leave_does_not_remember_it() {
     b.client.inner.teams.synced().await;
     assert!(b.client.inner.pins.known_teams().unwrap().contains(&home));
 
-    let gate = Arc::new(ListGate::default());
-    {
-        let mut st = phoenix.relay.lock();
-        st.teams_fake.silent_leave = true;
-        st.teams_fake.list_gate = Some(Arc::clone(&gate));
-    }
+    phoenix.relay.lock().teams_fake.silent_leave = true;
+    let gate = hold_reply(&phoenix, "team_list");
     b.client.refresh_teams();
     // The relay has answered the list, with Home in it, but the answer is
     // not back yet.
-    gate.arrived.notified().await;
+    arrived(&gate).await;
     b.client.leave_team(home).await.unwrap();
     assert!(!b.client.inner.pins.known_teams().unwrap().contains(&home));
     // Nor is it cached any more (the cached list feeds a redeem's baseline
@@ -624,6 +635,150 @@ async fn a_sync_that_listed_a_team_before_the_leave_does_not_remember_it() {
     );
     let s = b.client.inner.teams.snapshot();
     assert!(!s.teams.iter().any(|t| t.team_id == home), "{s:?}");
+    b.client.shutdown().await;
+}
+
+/// A sync remembers the teams it listed under the teams lock, so it
+/// writes them only when one is new: a sync that found nothing new opens
+/// no database connection there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sync_that_lists_nothing_new_writes_no_known_teams() {
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    let (b, _kim_id) = kim(&phoenix).await;
+    let teams = &b.client.inner.teams;
+    let writes = || teams.known_writes.load(Ordering::Relaxed);
+    b.client.refresh_teams();
+    teams.synced().await;
+    assert_eq!(writes(), 0, "no team yet");
+
+    let home = b.client.create_team("Home").await.unwrap();
+    teams.synced().await;
+    assert!(b.client.inner.pins.known_teams().unwrap().contains(&home));
+    let after_home = writes();
+    assert!(after_home >= 1);
+    for _ in 0..3 {
+        b.client.refresh_teams();
+        teams.synced().await;
+    }
+    assert_eq!(writes(), after_home, "nothing new was listed");
+
+    let work = b.client.create_team("Work").await.unwrap();
+    teams.synced().await;
+    assert!(b.client.inner.pins.known_teams().unwrap().contains(&work));
+    assert!(writes() > after_home);
+    b.client.shutdown().await;
+}
+
+/// A redeem that fails and quarantines a team while a sync is checking
+/// that team's members: the sync read the list and the quarantine table
+/// before, so it must commit nothing. Otherwise it would show the team it
+/// just quarantined and remember it as one of Kim's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sync_overtaken_by_a_failed_redeem_does_not_remember_its_team() {
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    let (a, sean_id) = sean(&phoenix).await;
+    let (b, kim_id) = kim(&phoenix).await;
+    let team = a.client.create_team("Platform").await.unwrap();
+    let invite = a.client.create_link_invite(team, None).await.unwrap();
+    let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
+    // Both idle, so the reply held next is one of Kim's sync.
+    a.client.inner.teams.synced().await;
+    b.client.inner.teams.synced().await;
+
+    // The relay puts Kim in Platform on its own, and holds Sean's log while
+    // her sync checks him: the sync has read the list and found nothing
+    // quarantined.
+    let gate = hold_reply(&phoenix, "device_log_get");
+    phoenix
+        .relay
+        .lock()
+        .teams_fake
+        .teams
+        .get_mut(&team)
+        .unwrap()
+        .members
+        .push(kim_id);
+    b.client.refresh_teams();
+    arrived(&gate).await;
+    assert!(b.client.inner.pins.load(sean_id).unwrap().is_none());
+
+    // It hides Platform from the redeem's own lists, refuses the redeem
+    // (`already_member`) and pushes nothing about the leave that follows,
+    // so no push makes the sync stale.
+    {
+        let mut st = phoenix.relay.lock();
+        let hidden = team.to_string();
+        st.teams_fake.tamper_list = Some(Box::new(move |r| {
+            r["teams"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|t| t["team_id"] != json!(hidden));
+        }));
+        st.teams_fake.silent_leave = true;
+    }
+    b.client.redeem_invite_link(&link).await.unwrap_err();
+    phoenix.relay.lock().teams_fake.tamper_list = None;
+    assert!(b.client.inner.pins.quarantined().unwrap().contains(&team));
+
+    gate.release.notify_one();
+    b.client.inner.teams.synced().await;
+    let known = b.client.inner.pins.known_teams().unwrap();
+    assert!(
+        !known.contains(&team),
+        "the overtaken sync remembered the quarantined team: {known:?}"
+    );
+    let s = b.client.inner.teams.snapshot();
+    assert!(!s.teams.iter().any(|t| t.team_id == team), "{s:?}");
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// Kim leaves a team and is invited straight back, before any sync saw
+/// her out of it. The relay closed her team topic when she left; that
+/// close must not keep her from joining the topic again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejoining_a_team_straight_after_leaving_joins_its_topic_again() {
+    rejoin_after_leaving(true).await;
+}
+
+/// The same with syncs free to run between the leave and the rejoin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejoining_a_team_after_leaving_joins_its_topic_again() {
+    rejoin_after_leaving(false).await;
+}
+
+/// With `no_sync_between`, a sync is held at its `team_list` from before
+/// the leave until after the rejoin, so none finishes in between.
+async fn rejoin_after_leaving(no_sync_between: bool) {
+    let phoenix = FakePhoenix::start().await;
+    let (a, _sean_id, b, _kim_id, team) = platform(&phoenix).await;
+    let joined = |s: &crate::relay::teams::TeamsSnapshot| {
+        s.teams
+            .iter()
+            .any(|t| t.team_id == team && t.presence == TeamPresence::Joined)
+    };
+    wait_teams(&b, "Kim in the team topic", joined).await;
+    // Both idle, so the reply held next is one of Kim's sync.
+    a.client.inner.teams.synced().await;
+    b.client.inner.teams.synced().await;
+
+    let gate = no_sync_between.then(|| hold_reply(&phoenix, "team_list"));
+    if let Some(gate) = &gate {
+        b.client.refresh_teams();
+        arrived(gate).await;
+    }
+    b.client.leave_team(team).await.unwrap();
+    let invite = a.client.create_link_invite(team, None).await.unwrap();
+    let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
+    b.client.redeem_invite_link(&link).await.unwrap();
+    if let Some(gate) = &gate {
+        gate.release.notify_one();
+    }
+
+    wait_teams(&b, "Kim back in the team topic", joined).await;
+    a.client.shutdown().await;
     b.client.shutdown().await;
 }
 

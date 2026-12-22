@@ -47,9 +47,6 @@ pub struct TeamsFake {
     pub tamper_redeem: Option<Tamper>,
     /// Apply `team_invite_redeem` but never answer it (a dropped reply).
     pub drop_redeem_reply: bool,
-    /// Hold the next `team_list` reply (computed at once) until released.
-    /// Later frames on the socket are still answered meanwhile.
-    pub list_gate: Option<std::sync::Arc<super::fake_pages::ListGate>>,
     /// Tell a member who leaves nothing: no `team_member_left` push and no
     /// `phx_close` of its team topic (a relay that only answers).
     pub silent_leave: bool,

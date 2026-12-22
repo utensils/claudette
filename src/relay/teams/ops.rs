@@ -416,6 +416,7 @@ impl RelayClient {
             if let Err(e) = self.inner.pins.quarantine(*t) {
                 tracing::warn!(target: "claudette::relay", error = %e, "could not persist a quarantined team");
             }
+            self.inner.teams.quarantined(*t);
         }
         for t in quarantine {
             if let Err(e) = self
