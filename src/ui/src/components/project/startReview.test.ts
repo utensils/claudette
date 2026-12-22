@@ -22,6 +22,7 @@ function result(number: number, over: Partial<ReviewWorkspaceResult> = {}): Revi
       status_line: "",
       created_at: "2026-12-22 12:00:00",
       sort_order: 0,
+      input_values: null,
     },
     default_session_id: `s-${number}`,
     is_fork: false,
@@ -119,7 +120,7 @@ describe("startReview", () => {
     backend.createReviewWorkspace.mockRejectedValueOnce(new Error("unusable model"));
     const args = { repoId: "repo-1", number: 1, note: "n", model: "m", backendId: "b" };
     await startReview(args);
-    expect(launches()["repo-1#1"]).toEqual({ status: "failed", error: "unusable model", args });
+    expect(launches()["repo-1#1"]).toEqual({ status: "failed", error: "unusable model", args, failedAt: expect.any(Number) });
     backend.createReviewWorkspace.mockResolvedValue(result(1));
     await startReview(args);
     expect(backend.createReviewWorkspace).toHaveBeenLastCalledWith(args);

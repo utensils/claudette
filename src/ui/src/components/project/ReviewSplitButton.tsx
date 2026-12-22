@@ -11,12 +11,20 @@ export interface ReviewSplitButtonProps {
   pr: Pick<PullRequest, "number" | "title">;
   /** "Review", "Review again", "Review 3 new commits"… */
   label: string;
+  /** What the main button asks for; the project's settings when omitted. */
+  primaryArgs?: ReviewLaunchArgs;
   /** Called for a one-click review and for one started from the panel. */
   onStart: (args: ReviewLaunchArgs) => void;
 }
 
 /** "Review" with the project's settings, and an arrow for a one-off change. */
-export function ReviewSplitButton({ repoId, pr, label, onStart }: ReviewSplitButtonProps) {
+export function ReviewSplitButton({
+  repoId,
+  pr,
+  label,
+  primaryArgs,
+  onStart,
+}: ReviewSplitButtonProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const arrow = useRef<HTMLButtonElement>(null);
@@ -39,7 +47,7 @@ export function ReviewSplitButton({ repoId, pr, label, onStart }: ReviewSplitBut
         className={styles.splitMain}
         icon={<Icon name="show" size={14} />}
         aria-label={t("pr_ws_button_aria", { label, number: pr.number })}
-        onClick={() => onStart({ repoId, number: pr.number })}
+        onClick={() => onStart(primaryArgs ?? { repoId, number: pr.number })}
       >
         {label}
       </Button>

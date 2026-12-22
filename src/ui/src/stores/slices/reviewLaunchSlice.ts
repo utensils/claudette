@@ -15,7 +15,7 @@ export interface ReviewLaunchArgs {
 /** The UI's own state of a click, between it and the backend's answer. */
 export type ReviewLaunch =
   | { status: "pending" }
-  | { status: "failed"; error: string; args: ReviewLaunchArgs };
+  | { status: "failed"; error: string; args: ReviewLaunchArgs; failedAt: number };
 
 export interface ReviewLaunchSlice {
   /** Keyed by `reviewLaunchKey`. Held here, not in a row, so that rows
@@ -54,7 +54,7 @@ export const createReviewLaunchSlice: StateCreator<
     set((s) => ({
       reviewLaunches: {
         ...s.reviewLaunches,
-        [key]: { status: "failed", error, args },
+        [key]: { status: "failed", error, args, failedAt: Date.now() },
       },
     })),
   endReviewLaunch: (key) =>

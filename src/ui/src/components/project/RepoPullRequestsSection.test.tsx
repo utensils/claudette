@@ -10,6 +10,9 @@ vi.mock("../../services/tauri", () => tauri);
 vi.mock("../../hooks/useRepoOpenPullRequests", () => ({
   useRepoOpenPullRequests: vi.fn(),
 }));
+vi.mock("../../services/tauri/reviewState", () => ({
+  listReviewChanges: vi.fn().mockResolvedValue([]),
+}));
 vi.mock("../../hooks/useCreateWorkspace", () => ({
   createWorkspaceOrchestrated: vi.fn().mockResolvedValue(null),
 }));
@@ -192,7 +195,7 @@ describe("limits", () => {
     });
     const ui = await render();
     expect(rowTitles(ui)).toHaveLength(11);
-    expect(ui.querySelector('[aria-label="Go to workspace review-40"]')).toBeTruthy();
+    expect(ui.querySelector('[aria-label="Open workspace review-40: Your workspace"]')).toBeTruthy();
     await actUi(() => button(ui, "Show all (50)")!.click());
     expect(rowTitles(ui)).toHaveLength(50);
   });
@@ -272,7 +275,12 @@ describe("rows", () => {
     ]);
     const ui = await render();
     const cells = [...ui.querySelectorAll("tbody td")].map((td) => td.textContent);
-    expect(cells.slice(1)).toEqual(["", "", ""]);
+    // The last cell offers a review. A head of unknown origin counts as a fork.
+    expect(cells.slice(1)).toEqual([
+      "",
+      "",
+      "ReviewIts code won't run until you allow it",
+    ]);
     expect(ui.textContent).not.toContain("From a fork");
     expect(ui.textContent).not.toContain("Nobody assigned");
   });

@@ -6,6 +6,7 @@ import { createWorkspaceOrchestrated } from "../../hooks/useCreateWorkspace";
 import { useWorkspaceScmLink } from "../../hooks/useWorkspaceScmLink";
 import { formatChurn } from "../../utils/format";
 import type { PullRequest } from "../../types/plugin";
+import type { ReviewChange } from "../../types/reviewState";
 import { useModelRegistry } from "../chat/useModelRegistry";
 import { ContextMenu, type ContextMenuItem } from "../shared/ContextMenu";
 import { Icon, type IconName } from "../ui";
@@ -38,9 +39,16 @@ export interface PullRequestRowProps {
   pr: PullRequest;
   currentUser: string | null | undefined;
   inReviewQueue: boolean;
+  changes: readonly ReviewChange[];
 }
 
-export function PullRequestRow({ repoId, pr, currentUser, inReviewQueue }: PullRequestRowProps) {
+export function PullRequestRow({
+  repoId,
+  pr,
+  currentUser,
+  inReviewQueue,
+  changes,
+}: PullRequestRowProps) {
   const { t } = useTranslation();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const registry = useModelRegistry();
@@ -209,7 +217,12 @@ export function PullRequestRow({ repoId, pr, currentUser, inReviewQueue }: PullR
       <td>{review && <ReviewCell review={review} />}</td>
       <td className={styles.updated}>{formatTimeAgo(pr.updated_at)}</td>
       <td>
-        <PullRequestWorkspaceSlot repoId={repoId} pr={pr} link={linked} />
+        <PullRequestWorkspaceSlot
+          repoId={repoId}
+          pr={pr}
+          currentUser={currentUser}
+          changes={changes}
+        />
         {menu && (
           <ContextMenu x={menu.x} y={menu.y} items={menuItems()} onClose={() => setMenu(null)} />
         )}
