@@ -893,6 +893,8 @@
   "bots_picture_none": "Keins",
   "bots_picture_icon": "Symbol",
   "bots_picture_emoji": "Emoji",
+  "bots_picture_choose": "Symbol wählen",
+  "bots_picture_change": "Symbol ändern: {{name}}",
   "bots_purpose": "Zweck",
   "bots_purpose_hint": "Ein Satz dazu, wofür der Bot da ist.",
   "bots_instructions": "Anweisungen",

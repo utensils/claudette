@@ -765,6 +765,8 @@
   "bots_picture_none": "无",
   "bots_picture_icon": "图标",
   "bots_picture_emoji": "表情符号",
+  "bots_picture_choose": "选择图标",
+  "bots_picture_change": "更改图标：{{name}}",
   "bots_purpose": "用途",
   "bots_purpose_hint": "用一句话说明机器人的用途。",
   "bots_instructions": "指令",

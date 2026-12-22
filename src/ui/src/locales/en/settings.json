@@ -1167,6 +1167,8 @@
   "bots_picture_none": "None",
   "bots_picture_icon": "Icon",
   "bots_picture_emoji": "Emoji",
+  "bots_picture_choose": "Choose an icon",
+  "bots_picture_change": "Change icon: {{name}}",
   "bots_purpose": "Purpose",
   "bots_purpose_hint": "One sentence on what the bot is for.",
   "bots_instructions": "Instructions",

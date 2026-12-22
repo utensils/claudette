@@ -765,6 +765,8 @@
   "bots_picture_none": "なし",
   "bots_picture_icon": "アイコン",
   "bots_picture_emoji": "絵文字",
+  "bots_picture_choose": "アイコンを選択",
+  "bots_picture_change": "アイコンを変更: {{name}}",
   "bots_purpose": "目的",
   "bots_purpose_hint": "ボットの用途を一文で書きます。",
   "bots_instructions": "指示",

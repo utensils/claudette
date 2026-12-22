@@ -184,7 +184,35 @@ describe("the list", () => {
   });
 });
 
+it("opens the row that was clicked when two bots share a handle", async () => {
+  stored = [
+    repoBot(makeBot("twin", { purpose: "First." })),
+    repoBot(makeBot("twin", { purpose: "Second." }), {
+      fingerprint: null,
+      issues: [{ issue: "duplicate_handle", handle: "twin" }],
+    }),
+  ];
+  await mount();
+  await click(mustField("details", document.querySelectorAll<HTMLElement>('[data-bot="repository:twin"]')[1]));
+  expect(document.querySelector('[data-testid="bot-details"]')!.textContent).toContain("Second.");
+  expect(field("approve")).toBeNull();
+});
+
 describe("the form", () => {
+  it("shows the icons only while one is being picked", async () => {
+    await mount();
+    await click(mustField("new"));
+    await click([...mustField("picture").querySelectorAll<HTMLElement>('[role="radio"]')][1]);
+    const choose = mustField("picture.choose");
+    expect(choose.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector('[aria-label="shield"]')).toBeNull();
+    await click(choose);
+    await click(document.querySelector<HTMLElement>('[aria-label="shield"]')!);
+    expect(document.querySelector('[aria-label="shield"]')).toBeNull();
+    expect(document.activeElement).toBe(choose);
+    expect(choose.textContent).toContain("shield");
+  });
+
   it("creates a bot from every field", async () => {
     await mount();
     await click(mustField("new"));

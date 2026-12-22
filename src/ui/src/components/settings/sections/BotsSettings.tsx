@@ -20,6 +20,12 @@ interface Loaded {
 
 const rowKey = (b: ListedBot) => `${b.source}:${b.handle}`;
 
+/** The row whose details are open. Rows can share a key when one is an unusable duplicate, so `nth` tells those apart. */
+interface OpenDetails {
+  key: string;
+  nth: number;
+}
+
 /**
  * Settings, "Bots": the owner's own bots, which can be changed here, and the
  * built-in and repository ones, which can only be read, copied and (for a
@@ -43,7 +49,7 @@ export function BotsSettings() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [editing, setEditing] = useState<BotEditing | null>(null);
-  const [details, setDetails] = useState<string | null>(null);
+  const [details, setDetails] = useState<OpenDetails | null>(null);
   const page = useRef<HTMLDivElement>(null);
   /** Selector to focus once the list is on screen again. */
   const focusNext = useRef<string | null>(null);
@@ -118,14 +124,16 @@ export function BotsSettings() {
 
   // WebKit does not focus a clicked button, so the dialog cannot tell what opened it.
   const closeDetails = () => {
-    if (details) focusNext.current = `[data-bot="${CSS.escape(details)}"] [data-field="details"]`;
+    if (details) focusNext.current = `[data-bot="${CSS.escape(details.key)}"] [data-field="details"]`;
     setDetails(null);
   };
 
   const nameOf = (b: ListedBot) => b.bot?.name || b.handle;
-  const row = (b: ListedBot, index: number) => (
+  const sharing = (key: string) => bots.filter((b) => rowKey(b) === key);
+  const nthOf = (b: ListedBot) => sharing(rowKey(b)).indexOf(b);
+  const row = (b: ListedBot) => (
     <BotRow
-      key={`${rowKey(b)}:${index}`}
+      key={`${rowKey(b)}:${nthOf(b)}`}
       listed={b}
       onEdit={() => {
         if (!hasBot(b)) return;
@@ -146,7 +154,7 @@ export function BotsSettings() {
           accessLowered: b.source === "repository" && isRaised(b.bot.permission),
         });
       }}
-      onDetails={() => setDetails(rowKey(b))}
+      onDetails={() => setDetails({ key: rowKey(b), nth: nthOf(b) })}
       onDelete={() => {
         focusNext.current = null;
         void act(() => deleteBot(b.handle), t("bots_deleted", { name: nameOf(b) })).then(() =>
@@ -173,7 +181,7 @@ export function BotsSettings() {
     );
   };
 
-  const open = bots.find((b) => rowKey(b) === details);
+  const open = details ? sharing(details.key)[details.nth] : undefined;
 
   return (
     <div ref={page} className={styles.page}>

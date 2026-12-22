@@ -765,6 +765,8 @@
   "bots_picture_none": "Ninguna",
   "bots_picture_icon": "Icono",
   "bots_picture_emoji": "Emoji",
+  "bots_picture_choose": "Elegir un icono",
+  "bots_picture_change": "Cambiar icono: {{name}}",
   "bots_purpose": "Propósito",
   "bots_purpose_hint": "Una frase sobre para qué sirve el bot.",
   "bots_instructions": "Instrucciones",
