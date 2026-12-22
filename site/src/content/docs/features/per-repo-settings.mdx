@@ -161,6 +161,7 @@ You can also configure these settings via a `.claudette.json` file in your repos
 | `factory.review` | object | Reviewers, merge step and [review loop](/claudette/features/factory-review-loops/) for the review role of new factories in this repository |
 | `factory.max_workers` | integer | Default worker limit for new factories (at least 1) |
 | `factory.delivery_mode` | string | Default delivery mode for new factories: `per_task_pr` (default) or `integration_branch` |
+| `bots` | array | The repository's [bots](#bots) |
 
 ### `factory`
 
@@ -254,6 +255,45 @@ A mistake in `factory` never stops the rest of the file from loading. If the val
 Only the keys you write change anything. With no `factory.recipe` in the file, the section is applied to the first review role of the recipe a new factory starts from (your first recipe template, or the built-in default), and every other role stays as it is. With a `factory.recipe`, it is folded into that recipe's review role and replaces the parts it sets. Spellings such as `ask_each_round` and `claude-code` are the same as `ask` and `anthropic`.
 
 A mistake in the section ignores the whole `review` key and writes a warning to the Claudette log, as a sentence rather than a code: an unknown loop value, `auto_rounds` out of range, an empty `blocking` list, an unknown built-in brief. Three conditions only warn, and the section still applies. Their names are issue codes, which the recipe editor and setup sheet show and the log words as prose: `unknown_key` (a key this version does not know, which was ignored), `review_overrides_recipe` (the file sets a review role in `factory.recipe` as well, and `review` replaced its `reviewers`, `merge` or `loop`) and `fix_without_loop` (`fix` without a `loop`). The recipe editor's **Copy as .claudette.json** in the review loop section writes this block.
+
+### `bots`
+
+A bot is one configured agent with a handle. The `bots` key defines bots for everyone who uses the repository. Running bots is still being built, so for now the key is read and checked, and nothing starts one.
+
+```json
+{
+  "bots": [
+    {
+      "handle": "migration-reviewer",
+      "name": "Migration reviewer",
+      "picture": { "emoji": "🗄️" },
+      "purpose": "Checks database migrations.",
+      "instructions": { "builtin": "reviewer", "append": "Look at the migrations only." },
+      "agent": { "backend_id": "anthropic", "model": "opus" },
+      "permission": "review",
+      "answer_format": "findings",
+      "timeout_minutes": 15
+    }
+  ]
+}
+```
+
+| Field | Description |
+|-------|-------------|
+| `handle` | Required. Letters, digits and hyphens, starting with a letter or digit, up to 64 characters. Upper and lower case are the same handle. |
+| `instructions` | Required. `inline` text, a `skill`, a slash `command`, or a `builtin` brief, with an optional `append`, as for a recipe role's `prompt`. |
+| `name`, `purpose` | What the bot is called and what it is for |
+| `picture` | `{ "icon": "name" }` or `{ "emoji": "🔒" }` |
+| `agent` | `backend_id`, `model` and `effort`. Leave a field out for the app default. |
+| `fallback` | Agents to use, in order, if `agent` is unavailable |
+| `permission` | The access the bot asks for: `review` (default, read-only), `readonly`, `standard`, or `full` |
+| `answer_format` | `findings`, `worker`, `plan`, or `text` (default) |
+| `timeout_minutes` | Time limit (default 20). Must be at least 1. |
+| `format_version` | `1`, the default |
+
+A repository's bot needs your approval before it can run, and any edit to its entry needs approval again. `permission` is only a request: the bot gets the access you grant, which is read-only review unless you choose more. A repository's bots are off in a workspace that is not known to be trusted. Approval covers the entry in this file, not the contents of a skill or command it names.
+
+Your own bots and the built-in ones (`reviewer`, `security-reviewer`, `planner`) come first when handles clash: your bot wins, then the built-in, then the repository's. A mistake in one bot ignores only that bot and writes a warning to the Claudette log.
 
 :::note
 `.claudette.json` settings take precedence over settings configured in the UI. If both are present, the file wins.
