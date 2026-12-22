@@ -1,10 +1,11 @@
 //! A document version as a public page or a private link (§22, D79 to
 //! D85), and the local `relay_pages` rows that remember them.
 //!
-//! - **Payload (D81).** The page is the document's HTML as exported (D10:
-//!   a byte order mark, the meta policy, then the stored HTML) and nothing
-//!   else: no repository, workspace, chat or harness name, and not the
-//!   local document id.
+//! - **Payload (D81, D96).** The page is the document's HTML as exported
+//!   (D10: a byte order mark, the meta policy, then the stored HTML) and
+//!   nothing else: no repository, workspace, chat or harness name, not the
+//!   local document id, and not the version's block resources (#1220), so
+//!   no workspace file excerpt or image leaves the machine.
 //! - **Nothing follows (D80).** A newer version reaches a page only through
 //!   [`republish`], which the person starts.
 //! - **Public pages need a confirmation** ([`RelayReadable`]) that the
@@ -305,8 +306,9 @@ fn title_of(db: &Database, root: &Path, document_id: &str) -> Option<String> {
         .map(|d| d.title)
 }
 
-/// The exported HTML of a version (`None`: the current one), its number
-/// and the document's title.
+/// The exported HTML of a version (`None`: the current one) without its
+/// block resources (D96), its number and the document's title. Every
+/// publish and republish takes its bytes from here.
 fn export(
     ctx: &PagesContext<'_>,
     document_id: &str,
@@ -320,7 +322,7 @@ fn export(
     })?;
     let number = version.unwrap_or(doc.current_version);
     let exported = store
-        .export_html(document_id, Some(number))
+        .export_html_without_resources(document_id, Some(number))
         .map_err(|e| match e.code() {
             "not_found" => PagesError::UnknownDocument,
             code => PagesError::Document(code),

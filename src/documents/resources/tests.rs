@@ -916,6 +916,36 @@ fn export_inlines_the_resources() {
     assert!(out.html.contains("Mon,120"));
 }
 
+/// The form pages publish (D96): the same export, minus the resources.
+#[test]
+fn export_without_resources_leaves_them_out_and_keeps_the_policy() {
+    let e = env();
+    let id = e
+        .store()
+        .create(
+            &new_doc(&page(&table("data/latency.csv"))),
+            &origin(Some("w1")),
+        )
+        .unwrap()
+        .document
+        .id;
+    let with = e.store().export_html(&id, None).unwrap();
+    let without = e.store().export_html_without_resources(&id, None).unwrap();
+    assert!(with.html.contains("data-claudette-block-resources"));
+    assert!(with.html.contains("Mon,120"));
+    assert!(!without.html.contains("data-claudette-block-resources"));
+    assert!(!without.html.contains("Mon,120"));
+    assert!(without.html.contains("<cd-table"));
+    assert_eq!(without.file_name, with.file_name);
+    // Apart from the resources, the two are the same bytes: one byte order
+    // mark, then the meta policy for the allowlist in Settings.
+    let stored = e.store().get_version(&id, None).unwrap().html;
+    assert_eq!(
+        without.html,
+        crate::documents::export::with_meta_csp(&stored, &settings::cdn_allowlist(&e.db))
+    );
+}
+
 #[test]
 fn export_with_a_corrupt_sidecar_goes_out_without_resources() {
     let e = env();

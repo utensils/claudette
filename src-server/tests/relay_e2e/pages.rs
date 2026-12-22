@@ -98,7 +98,7 @@ async fn pages_publish_republish_unpublish_and_expire_against_the_real_relay() {
     let exported = |n: u32| {
         let db = Database::open(&device.db_path()).unwrap();
         DocumentStore::new(&db, root.clone())
-            .export_html(&doc, Some(n))
+            .export_html_without_resources(&doc, Some(n))
             .unwrap()
             .html
             .into_bytes()
@@ -447,7 +447,7 @@ async fn a_public_page_is_served_with_its_headers_and_publisher_frame() {
     let exported = {
         let db = Database::open(&device.db_path()).unwrap();
         DocumentStore::new(&db, root.clone())
-            .export_html(&doc, Some(1))
+            .export_html_without_resources(&doc, Some(1))
             .unwrap()
             .html
             .into_bytes()

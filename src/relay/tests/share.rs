@@ -279,6 +279,81 @@ async fn a_share_through_a_team_reaches_the_other_member() {
     assert_eq!(received(&a).len(), 1);
 }
 
+/// A share is the version's HTML only (D81, D96): the block resources a
+/// local export inlines (workspace file excerpts and images, #1220) stay
+/// on the sender's machine.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_share_carries_no_block_resources() {
+    const EXCERPT: &str = "EXCERPT-ROW-9241";
+    const RESOURCES_ELEMENT: &str = "data-claudette-block-resources";
+    let phoenix = FakePhoenix::start().await;
+    enable_mailbox(&phoenix);
+    let (a, _sean_id, b, kim_id, team) = platform(&phoenix).await;
+    let mut rx = a.client.received_documents();
+
+    // Kim's workspace has a file that the document's table block reads, so
+    // the version is stored with a resources sidecar.
+    let files = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(files.path().join("data")).unwrap();
+    std::fs::write(
+        files.path().join("data/latency.csv"),
+        format!("day,p50\n{EXCERPT},120\n"),
+    )
+    .unwrap();
+    let db_b = Database::open(&db_path(&b)).unwrap();
+    db_b.insert_repository(&make_repo("r1", "/tmp/repo1", "repo1"))
+        .unwrap();
+    db_b.insert_workspace(&make_workspace("w1", "r1", "fix-bug"))
+        .unwrap();
+    db_b.update_workspace_status(
+        "w1",
+        &crate::model::WorkspaceStatus::Active,
+        files.path().to_str(),
+    )
+    .unwrap();
+    let html = r#"<html><body><cd-table data='{"columns":[{"key":"day"},{"key":"p50"}],"source":"data/latency.csv"}'></cd-table></body></html>"#;
+    let doc = write_doc(&b, "Latency", html);
+    let local = DocumentStore::new(&db_b, documents_root(&b))
+        .export_html(&doc, None)
+        .unwrap()
+        .html;
+    assert!(
+        local.contains(RESOURCES_ELEMENT) && local.contains(EXCERPT),
+        "the local export keeps the version's resources"
+    );
+
+    share(&b, &doc, ShareTarget::Team { team_id: team }).await;
+    let notice = next_received(&mut rx).await;
+
+    let upload = phoenix.relay.lock().mailbox_fake.posted[0].clone();
+    let delivery =
+        ItemDelivery::parse(&upload.delivery_bytes(&id_of(&device_a())).unwrap()).unwrap();
+    let kim_device = SenderDevice::new_for_testing(
+        kim_id,
+        id_of(&device_b()),
+        device_b().public_identity().x25519_public,
+    );
+    let opened = delivery
+        .open(
+            &device_a(),
+            &phoenix.relay.origin,
+            &upload.header.item_id,
+            &kim_device,
+            now_ms(),
+        )
+        .unwrap();
+    assert_eq!(opened.body.html, html);
+    let plain = String::from_utf8_lossy(&opened.body.to_bytes().unwrap()).into_owned();
+    assert!(!plain.contains(RESOURCES_ELEMENT), "the resources element");
+    assert!(!plain.contains(EXCERPT), "a workspace file excerpt");
+
+    // What Sean stores is that HTML and nothing beside it.
+    let path = db_path(&a);
+    let db = Database::open(&path).unwrap();
+    let store = ReceivedStore::new(&db, root_beside(&path));
+    assert_eq!(store.html(&notice.id, 1).unwrap(), html);
+}
+
 /// D78: a person pinned on first use is not a recipient until the
 /// fingerprint was compared.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
