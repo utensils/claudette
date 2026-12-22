@@ -81,7 +81,7 @@ impl Fx {
     fn exported(&self, version: u32) -> Vec<u8> {
         let db = Database::open(&self.db_path).unwrap();
         DocumentStore::new(&db, self.root.clone())
-            .export_html(&self.doc, Some(version))
+            .export_html_without_resources(&self.doc, Some(version))
             .unwrap()
             .html
             .into_bytes()
@@ -259,6 +259,160 @@ async fn a_public_page_carries_only_the_exported_html() {
     // The expiry defaults to 7 days.
     let days = (parsed.op.expires_at - parsed.op.issued_at) / 86_400_000;
     assert_eq!(days, 7);
+    fx.client().close().await;
+}
+
+/// The element a local export inlines a version's block resources in.
+const RESOURCES_ELEMENT: &str = "data-claudette-block-resources";
+/// A line of the workspace file the table blocks below read.
+const EXCERPT: &str = "EXCERPT-ROW-9241";
+
+impl Fx {
+    /// Point the fixture's workspace at a folder holding a file with
+    /// [`EXCERPT`]. Keep the folder while versions are written.
+    fn workspace_files(&self) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("data")).unwrap();
+        std::fs::write(
+            dir.path().join("data/latency.csv"),
+            format!("day,p50\n{EXCERPT},120\n"),
+        )
+        .unwrap();
+        Database::open(&self.db_path)
+            .unwrap()
+            .update_workspace_status(
+                "w-secret",
+                &crate::model::WorkspaceStatus::Active,
+                dir.path().to_str(),
+            )
+            .unwrap();
+        dir
+    }
+
+    /// A new version whose table block reads that file, so the version has
+    /// a resources sidecar. Checks that the local export inlines it.
+    fn new_version_with_resources(&self, note: &str) -> u32 {
+        let version = self.new_version(&format!(
+            r#"<html><head></head><body><p>{note}</p><cd-table data='{{"columns":[{{"key":"day"}},{{"key":"p50"}}],"source":"data/latency.csv"}}'></cd-table></body></html>"#
+        ));
+        let db = Database::open(&self.db_path).unwrap();
+        let local = DocumentStore::new(&db, self.root.clone())
+            .export_html(&self.doc, Some(version))
+            .unwrap()
+            .html;
+        assert!(
+            local.contains(RESOURCES_ELEMENT) && local.contains(EXCERPT),
+            "the local export keeps the version's resources"
+        );
+        version
+    }
+}
+
+fn assert_html_only(fx: &Fx, content: &[u8], version: u32) {
+    assert!(
+        !contains(content, RESOURCES_ELEMENT.as_bytes()),
+        "the resources element left the machine"
+    );
+    assert!(
+        !contains(content, EXCERPT.as_bytes()),
+        "a workspace file excerpt left the machine"
+    );
+    assert!(contains(content, b"<cd-table"), "the block itself stays");
+    assert_eq!(content, fx.exported(version).as_slice());
+}
+
+/// D96: a public page is the version's HTML only. The block resources a
+/// local export inlines (workspace file excerpts and images, #1220) stay
+/// on the machine, on publish and on republish.
+#[tokio::test]
+async fn a_public_page_carries_no_block_resources() {
+    let fx = fixture("pages-resources-public").await;
+    let _files = fx.workspace_files();
+    let v2 = fx.new_version_with_resources("two");
+    let published = outgoing::publish(fx.client(), &fx.ctx(), &fx.doc, None, public(), None)
+        .await
+        .unwrap();
+    let v3 = fx.new_version_with_resources("three");
+    outgoing::republish(
+        fx.client(),
+        &fx.ctx(),
+        &published.page.id,
+        None,
+        None,
+        Some(RelayReadable::confirmed_by_user()),
+        None,
+    )
+    .await
+    .unwrap();
+
+    let uploads = fx.uploads();
+    assert_eq!(uploads.len(), 2);
+    for (upload, version) in uploads.iter().zip([v2, v3]) {
+        assert!(!contains(upload, EXCERPT.as_bytes()));
+        let parsed = PageUpload::parse(upload).unwrap();
+        assert_eq!(parsed.op.mode, PageMode::Public);
+        assert_html_only(&fx, &parsed.content, version);
+    }
+    fx.client().close().await;
+}
+
+/// D96 for a private link: the plaintext sealed under the link key holds
+/// no block resources either, on publish, on a republish in place and on
+/// a republish that makes a new link.
+#[tokio::test]
+async fn a_private_link_seals_no_block_resources() {
+    let fx = fixture("pages-resources-private").await;
+    let _files = fx.workspace_files();
+    let v2 = fx.new_version_with_resources("two");
+    let published = outgoing::publish(
+        fx.client(),
+        &fx.ctx(),
+        &fx.doc,
+        None,
+        PublishMode::PrivateLink,
+        None,
+    )
+    .await
+    .unwrap();
+    let link = published.link.expose().to_string();
+    let v3 = fx.new_version_with_resources("three");
+    outgoing::republish(
+        fx.client(),
+        &fx.ctx(),
+        &published.page.id,
+        None,
+        Some(&link),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let v4 = fx.new_version_with_resources("four");
+    let replaced = outgoing::republish(
+        fx.client(),
+        &fx.ctx(),
+        &published.page.id,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let new_link = replaced.link.expect("a new link").expose().to_string();
+
+    let uploads = fx.uploads();
+    assert_eq!(uploads.len(), 3);
+    for (upload, (link, version)) in uploads
+        .iter()
+        .zip([(&link, v2), (&link, v3), (&new_link, v4)])
+    {
+        let (page_id, key) = parse_private_link(&fx.content_origin(), link).unwrap();
+        let parsed = PageUpload::parse(upload).unwrap();
+        assert_eq!(parsed.op.mode, PageMode::PrivateLink);
+        let plain = open_link(&key, &page_id, &parsed.content).unwrap();
+        assert_html_only(&fx, &plain, version);
+    }
     fx.client().close().await;
 }
 
