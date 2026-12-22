@@ -276,13 +276,13 @@ async fn loop_while_loading_times_out() {
 #[test]
 fn long_library_calls_cannot_outlive_the_deadline() {
     for body in [
-        "string.find(('a'):rep(2e7), ('a'):rep(1e7) .. 'b', 1, true)",
-        "('a'):rep(2e7):split(('a'):rep(1e7) .. 'b')",
-        "('a'):rep(2e7):match('[' .. ('b'):rep(1e7) .. 'a]*')",
-        "for _ in ('a'):rep(2e7):gmatch('[' .. ('b'):rep(1e7) .. 'a]*') do end",
-        "('a'):rep(2e7):gsub('[' .. ('b'):rep(1e7) .. 'a]*', '')",
+        "string.find(('a'):rep(8e6), ('a'):rep(4e6) .. 'b', 1, true)",
+        "('a'):rep(8e6):split(('a'):rep(4e6) .. 'b')",
+        "('a'):rep(8e6):match('[' .. ('b'):rep(4e6) .. 'a]*')",
+        "for _ in ('a'):rep(8e6):gmatch('[' .. ('b'):rep(4e6) .. 'a]*') do end",
+        "('a'):rep(8e6):gsub('[' .. ('b'):rep(4e6) .. 'a]*', '')",
         "string.match(('a'):rep(1e5), ('a*'):rep(30) .. 'b')",
-        "local a, b, t = ('a'):rep(2e7) .. 'x', ('a'):rep(2e7) .. 'y', {}\n\
+        "local a, b, t = ('a'):rep(8e6) .. 'x', ('a'):rep(8e6) .. 'y', {}\n\
          for i = 1, 1e5 do t[i] = if i % 2 == 0 then a else b end\n\
          table.sort(t)",
         "table.move({}, 1, 2^31 - 2, 2)",
@@ -295,7 +295,14 @@ fn long_library_calls_cannot_outlive_the_deadline() {
         };
         let start = Instant::now();
         let result = run.ask_twice(SHORT);
-        assert!(result.is_err(), "{body}: {result:?}");
+        assert!(
+            // Out of memory would mean the long call was never reached.
+            matches!(
+                result,
+                Err(DecisionError::Script(_) | DecisionError::Timeout)
+            ),
+            "{body}: {result:?}"
+        );
         assert!(
             start.elapsed() < SHORT + THREAD_GRACE,
             "{body}: {:?}",
