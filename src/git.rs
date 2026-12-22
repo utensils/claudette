@@ -573,6 +573,107 @@ pub async fn fetch_remote(repo_path: &str, remote_override: Option<&str>) -> Res
     }
 }
 
+/// How long [`fetch_refspec`] waits for the remote.
+const FETCH_REFSPEC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Fetch one explicit refspec (e.g. `+refs/pull/7/head:refs/claudette/pr/7`)
+/// from `remote_override`, or from the first configured remote.
+///
+/// Unlike [`fetch_remote`] every failure is returned, including a timeout:
+/// the caller needs this ref and cannot continue on a stale one. Fetches
+/// nothing else (no tags, no submodules), leaves `FETCH_HEAD` alone so two
+/// fetches can run at once, and never waits on a credential prompt.
+#[tracing::instrument(
+    level = "debug",
+    target = "claudette::git",
+    skip_all,
+    fields(repo_path = %repo_path, refspec = %refspec, remote = remote_override),
+)]
+pub async fn fetch_refspec(
+    repo_path: &str,
+    remote_override: Option<&str>,
+    refspec: &str,
+) -> Result<(), GitError> {
+    let remote = match remote_override {
+        Some(r) => r.to_string(),
+        None => list_remotes(repo_path)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| GitError::CommandFailed("No remote configured".into()))?,
+    };
+    let fetch = crate::process::command(crate::git::resolve_git_path_blocking())
+        .args([
+            "-C",
+            repo_path,
+            "fetch",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--",
+            &remote,
+            refspec,
+        ])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(FETCH_REFSPEC_TIMEOUT, fetch)
+        .await
+        .map_err(|_| {
+            GitError::CommandFailed(format!(
+                "git fetch from '{remote}' timed out after {} seconds",
+                FETCH_REFSPEC_TIMEOUT.as_secs()
+            ))
+        })?
+        .map_err(GitError::from_spawn_io)?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(GitError::CommandFailed(format!(
+        "git fetch from '{remote}' failed: {stderr}"
+    )))
+}
+
+/// The commit a ref (or any revision) points at.
+pub async fn resolve_commit(repo_path: &str, rev: &str) -> Result<String, GitError> {
+    let spec = format!("{rev}^{{commit}}");
+    run_git(repo_path, &["rev-parse", "--verify", "--quiet", &spec]).await
+}
+
+/// Whether `ancestor` is reachable from `descendant`. A failure to answer
+/// (either commit is missing) is an error, not `false`.
+pub async fn is_ancestor(
+    repo_path: &str,
+    ancestor: &str,
+    descendant: &str,
+) -> Result<bool, GitError> {
+    let range = format!("{descendant}..{ancestor}");
+    let extra = run_git(repo_path, &["rev-list", "--max-count=1", &range, "--"]).await?;
+    Ok(extra.is_empty())
+}
+
+/// Put a worktree on `commit`: on `branch`, which is moved there, or detached
+/// without one. Not forced: git refuses when that would overwrite an
+/// uncommitted change or an untracked file, ignored ones included (by default
+/// `checkout` replaces an ignored file that the new commit tracks). A moved
+/// branch's old commits are dropped, so the caller checks them.
+pub async fn move_worktree(
+    worktree_path: &str,
+    branch: Option<&str>,
+    commit: &str,
+) -> Result<(), GitError> {
+    let mut args = vec!["checkout", "--no-overwrite-ignore"];
+    match branch {
+        Some(branch) => args.extend(["--no-track", "-B", branch]),
+        None => args.push("--detach"),
+    }
+    args.extend([commit, "--"]);
+    run_git(worktree_path, &args).await?;
+    Ok(())
+}
+
 #[tracing::instrument(
     level = "debug",
     target = "claudette::git",

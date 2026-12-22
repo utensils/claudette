@@ -296,5 +296,7 @@
   "claude_account_repo_default": "Predeterminada del repositorio",
   "claude_account_switch_hint": "Se aplica desde el siguiente mensaje. El chat continúa con la nueva cuenta.",
   "claude_account_switch_failed": "No se pudo cambiar la cuenta de Claude.",
-  "claude_account_lookup_failed": "No se pudo saber qué cuenta de Claude usa este espacio de trabajo, así que no se inició sesión. Inténtalo de nuevo."
+  "claude_account_lookup_failed": "No se pudo saber qué cuenta de Claude usa este espacio de trabajo, así que no se inició sesión. Inténtalo de nuevo.",
+  "permission_level_review": "Revisión (solo lectura)",
+  "slash_permissions_review_pinned": "Modo de permisos: {{mode}}. Este espacio de trabajo revisa una pull request, así que el modo no se puede cambiar."
 }

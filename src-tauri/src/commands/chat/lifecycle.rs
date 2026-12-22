@@ -119,6 +119,8 @@ pub async fn stop_agent(
         }
     };
 
+    // A stopped review reviewed nothing; before the interrupt ends its turn.
+    crate::commands::review_workspace::on_user_stop(&chat_session_id);
     // Settle a factory run `stopped` before the interrupt ends its turn.
     crate::commands::factory::orchestrator::on_user_stop(&app, &chat_session_id).await;
     if let Some(drained) = to_deny_stop {
