@@ -7,6 +7,7 @@ pub mod agent_files;
 pub mod apps;
 pub mod auth;
 pub mod boot;
+pub mod bots;
 pub mod cesp;
 pub mod chat;
 pub mod claude_accounts;
