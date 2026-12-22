@@ -190,7 +190,7 @@ impl Database {
     ) -> Result<Vec<WorkspaceScmLinkRow>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
             "SELECT workspace_id, repo_id, kind, number, url, title, created_at,
-                    purpose, reviewed_sha, reviewed_at
+                    purpose, reviewed_sha, reviewed_at, review_head_sha
              FROM workspace_scm_links",
         )?;
         let rows = stmt.query_map([], read_scm_link)?;
@@ -211,6 +211,7 @@ pub(super) fn read_scm_link(row: &rusqlite::Row<'_>) -> rusqlite::Result<Workspa
         purpose: row.get(7)?,
         reviewed_sha: row.get(8)?,
         reviewed_at: row.get(9)?,
+        review_head_sha: row.get(10)?,
     })
 }
 
@@ -250,6 +251,10 @@ pub struct WorkspaceScmLinkRow {
     pub reviewed_sha: Option<String>,
     #[serde(default)]
     pub reviewed_at: Option<String>,
+    /// The pull request head the last review was started on. Differs from
+    /// `reviewed_sha` until that review finishes.
+    #[serde(default)]
+    pub review_head_sha: Option<String>,
 }
 
 /// The purpose of a link written before purposes existed.
@@ -453,6 +458,7 @@ mod tests {
             purpose: work_purpose(),
             reviewed_sha: None,
             reviewed_at: None,
+            review_head_sha: None,
         }
     }
 

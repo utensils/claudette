@@ -1947,7 +1947,7 @@ pub(crate) mod tests {
     use serde_json::json;
     use std::collections::HashMap;
 
-    fn make_repo(id: &str) -> Repository {
+    pub(crate) fn make_repo(id: &str) -> Repository {
         Repository {
             id: id.into(),
             path: format!("/tmp/{id}"),
@@ -1969,7 +1969,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn make_workspace(id: &str, repo_id: &str) -> Workspace {
+    pub(crate) fn make_workspace(id: &str, repo_id: &str) -> Workspace {
         Workspace {
             id: id.into(),
             repository_id: repo_id.into(),

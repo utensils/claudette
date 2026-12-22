@@ -12,10 +12,11 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use claudette::agent::AgentEvent;
-use claudette::db::{Database, WorkspaceScmLinkRow};
+use claudette::db::Database;
 use claudette::model::{CodeTrust, Repository, Workspace};
 use claudette::ops::code_trust::StopSessions;
-use claudette::ops::review_turns::{self, ReviewCoordinator};
+use claudette::ops::review_runs::ReviewLinkView;
+use claudette::ops::review_turns::{self, ReviewCoordinator, WaitsOn};
 use claudette::ops::review_workspace::{
     self as op, ReviewHost, ReviewOutcome, ReviewWorkspaceParams,
 };
@@ -28,16 +29,16 @@ use claudette::plugin_runtime::{PluginError, PluginRegistry};
 use claudette::pr_review::settings::{ReviewSettingSource, ReviewSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::ops_hooks::TauriHooks;
 use crate::state::{AgentSessionState, AppState};
 
-/// Emitted with the [`WorkspaceScmLinkRow`] of a review workspace when it is
-/// created, moved to a new head, or its review finishes.
+/// Emitted with the [`ReviewLinkView`] of a review workspace when a review
+/// starts or ends in it, however it ends (`super::review_state`).
 pub(crate) const LINK_UPDATED_EVENT: &str = "workspace-scm-link-updated";
 
-static REVIEWS: LazyLock<ReviewCoordinator> = LazyLock::new(ReviewCoordinator::default);
+pub(super) static REVIEWS: LazyLock<ReviewCoordinator> = LazyLock::new(ReviewCoordinator::default);
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ReviewRequest {
@@ -73,7 +74,7 @@ pub struct ReviewWorkspaceResult {
     /// See `ops::review_workspace::ReviewWorkspaceOutput::is_fork`.
     pub is_fork: Option<bool>,
     pub head_sha: Option<String>,
-    pub link: WorkspaceScmLinkRow,
+    pub link: ReviewLinkView,
     pub setup_result: Option<SetupResult>,
     /// The repository has a setup script and it was not run in this new
     /// workspace: it isn't set to run automatically, `skip_setup` was given, or
@@ -153,6 +154,12 @@ async fn create_inner(
     .map_err(|e| e.to_string())?;
 
     let session = out.default_session_id.as_str();
+    super::review_state::watch(app);
+    let launch = out
+        .head_sha
+        .as_deref()
+        .filter(|_| out.outcome != ReviewOutcome::AlreadyRunning)
+        .map(|head| REVIEWS.launch(session, &out.workspace.id, head));
     let mut prompt_source = None;
     let mut agent = (None, None);
     let mut setup_result = None;
@@ -161,7 +168,6 @@ async fn create_inner(
         // The level is pinned by the link; this is what the picker shows.
         db.set_app_setting(&format!("permission_level:{session}"), "review")
             .map_err(|e| e.to_string())?;
-        let _ = app.emit(LINK_UPDATED_EVENT, &out.link);
         let run_setup = runs_setup(&repo, out.workspace.code_trust, &request);
         setup_skipped = !run_setup
             && has_setup_script(
@@ -193,7 +199,6 @@ async fn create_inner(
             model.as_deref(),
         )
         .await?;
-        let _ = app.emit(LINK_UPDATED_EVENT, &out.link);
         let template = settings.template(request.prompt.as_deref());
         prompt_source = Some(template.source);
         agent = (backend_id.clone(), model.clone());
@@ -201,7 +206,7 @@ async fn create_inner(
             .prompt(&template.text, request.note.as_deref())
             .ok_or("The pull request was not looked up")?;
         REVIEWS.begin(session, &out.workspace.id, head);
-        let sent = super::scheduling::dispatch_prompt_with(
+        super::scheduling::dispatch_prompt_with(
             app.clone(),
             session.to_string(),
             prompt,
@@ -213,11 +218,10 @@ async fn create_inner(
                 ..Default::default()
             },
         )
-        .await;
-        if let Err(e) = sent {
-            REVIEWS.cancel(session);
-            return Err(e);
-        }
+        .await?;
+    }
+    if let Some(launch) = launch {
+        launch.launched();
     }
 
     let (backend_id, model) = agent;
@@ -227,7 +231,7 @@ async fn create_inner(
         default_session_id: out.default_session_id,
         is_fork: out.is_fork,
         head_sha: out.head_sha,
-        link: out.link,
+        link: REVIEWS.view(out.link),
         setup_result,
         setup_skipped,
         prompt_source,
@@ -425,7 +429,18 @@ fn session_is_busy(chat_session_id: &str, session: &AgentSessionState) -> bool {
 #[derive(Debug)]
 pub(crate) struct ReviewTurn {
     session: String,
-    turn: review_turns::ReviewTurn,
+    /// Taken when the turn ends.
+    turn: Option<review_turns::ReviewTurn>,
+}
+
+/// Dropped without an end: a turn that got stuck, or that another loop took
+/// over.
+impl Drop for ReviewTurn {
+    fn drop(&mut self) {
+        if let Some(turn) = self.turn.take() {
+            REVIEWS.abandon(&self.session, turn);
+        }
+    }
 }
 
 impl ReviewTurn {
@@ -434,43 +449,57 @@ impl ReviewTurn {
             .claim(chat_session_id, Instant::now())
             .map(|turn| Self {
                 session: chat_session_id.to_string(),
-                turn,
+                turn: Some(turn),
             })
     }
 
     pub(crate) fn observe(&mut self, event: &AgentEvent) {
-        REVIEWS.observe(&self.session, &mut self.turn, event, Instant::now());
+        if let Some(turn) = self.turn.as_mut() {
+            REVIEWS.observe(&self.session, turn, event, Instant::now());
+        }
     }
 
     /// The turn's event stream closed. Settles the review in the background;
     /// never blocks the stream.
-    pub(crate) fn finish(self, app: &AppHandle) {
+    pub(crate) fn finish(mut self, app: &AppHandle) {
+        let Some(turn) = self.turn.take() else {
+            return;
+        };
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let state = app.state::<AppState>();
-            let waits = waits_on_user(state.agents.read().await.get(&self.session));
+            let waits = waits_on(state.agents.read().await.get(&self.session));
             let recorded = Database::open(&state.db_path)
-                .and_then(|db| REVIEWS.finish(&db, &self.session, self.turn, waits));
-            match recorded {
-                Ok(Some(link)) => {
-                    let _ = app.emit(LINK_UPDATED_EVENT, &link);
-                }
-                Ok(None) => {}
-                Err(e) => tracing::error!(
+                .and_then(|db| REVIEWS.finish(&db, &self.session, turn, waits, Instant::now()));
+            if let Err(e) = recorded {
+                tracing::error!(
                     target: "claudette::workspace",
                     chat_session_id = %self.session,
                     error = %e,
                     "could not record the reviewed commit"
-                ),
+                );
             }
         });
     }
 }
 
 /// Whether the session stopped on a plan to approve or a question to answer:
-/// its turn has only paused, however its `Result` reads.
-fn waits_on_user(session: Option<&AgentSessionState>) -> bool {
-    session.is_some_and(|s| s.needs_attention || !s.pending_permissions.is_empty())
+/// its turn has only paused, however its `Result` reads. A child agent's open
+/// request also raises the session's attention.
+fn waits_on(session: Option<&AgentSessionState>) -> WaitsOn {
+    let Some(session) = session else {
+        return WaitsOn::Nothing;
+    };
+    let pending = &session.pending_permissions;
+    if pending.values().any(|p| !p.child_owned) {
+        WaitsOn::User
+    } else if !pending.is_empty() {
+        WaitsOn::ChildRequest
+    } else if session.needs_attention {
+        WaitsOn::User
+    } else {
+        WaitsOn::Nothing
+    }
 }
 
 /// An event of a chat's agent process, in or between turns.

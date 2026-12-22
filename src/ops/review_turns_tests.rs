@@ -73,7 +73,7 @@ impl Fixture {
 
     fn finish(&self, turn: ReviewTurn) -> Option<String> {
         self.reviews
-            .finish(&self.db, "s", turn, false)
+            .finish(&self.db, "s", turn, WaitsOn::Nothing, self.now)
             .unwrap()
             .and_then(|link| link.reviewed_sha)
     }
@@ -140,12 +140,6 @@ fn only_a_finished_review_is_recorded() {
     f.reviews.cancel("s");
     f.see(&mut turn, &result());
     assert_eq!(f.finish(turn), None);
-    // Ended on a plan to approve or a question to answer.
-    f.reviews.begin("s", "w", SHA);
-    let mut turn = f.claim().unwrap();
-    f.see(&mut turn, &result());
-    assert!(f.reviews.finish(&f.db, "s", turn, true).unwrap().is_none());
-    assert_eq!(f.reviewed(), None);
     // A turn nobody started as a review (a follow-up question).
     assert!(f.claim().is_none());
     // Finished.

@@ -49,6 +49,12 @@ impl Fixture {
         git_out(&author, &["push", "origin", "main"]);
         git_out(root, &["clone", "origin.git", "clone"]);
         identity(&root.join("clone"));
+        // A common setup: every pull request as a remote-tracking branch.
+        let every_pr = "+refs/pull/*/head:refs/remotes/origin/pr/*";
+        git_out(
+            &root.join("clone"),
+            &["config", "--add", "remote.origin.fetch", every_pr],
+        );
 
         let mut repo =
             crate::db::test_support::make_repo("r1", &root.join("clone").to_string_lossy(), "repo");
@@ -649,6 +655,22 @@ async fn a_second_review_of_the_same_pull_request_cannot_be_restored() {
 
     archive(second.workspace.id.clone()).await;
     restore().await.unwrap();
+}
+
+/// Two fetches that write the same ref fail on its lock, so this one writes
+/// only its own, also when the user's remote maps pull requests to branches.
+#[tokio::test]
+async fn a_review_writes_no_remote_tracking_branch() {
+    let f = Fixture::new();
+    let sha = f.push_pr(7, "one");
+    let refs = f.clone_dir().join(".git/refs/remotes/origin/pr");
+    std::fs::create_dir_all(&refs).unwrap();
+    std::fs::write(refs.join("7.lock"), "").unwrap();
+    f.create(&Host::with([answer(7, &sha)]), 7).await.unwrap();
+    assert_eq!(
+        git_out(&f.clone_dir(), &["for-each-ref", "refs/remotes/origin/pr"]),
+        ""
+    );
 }
 
 #[test]
