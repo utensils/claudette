@@ -199,6 +199,36 @@ it("opens the row that was clicked when two bots share a handle", async () => {
   expect(field("approve")).toBeNull();
 });
 
+describe("when the bots cannot be read after an action", () => {
+  it.each<[string, () => Promise<void>, string]>([
+    [
+      "a delete",
+      async () => {
+        await click(mustField("delete", rowOf("app:mine")));
+        await click(mustField("delete.confirm"));
+      },
+      "Deleted",
+    ],
+    ["a withdrawn approval", () => click(mustField("revoke")), "Withdrew"],
+    [
+      "an approval",
+      async () => {
+        await click(mustField("details", rowOf("repository:repo-bot")));
+        await click(mustField("approve"));
+      },
+      "Approved REPO-BOT",
+    ],
+  ])("shows only the error after %s", async (_action, run, done) => {
+    stored = [app(makeBot("mine")), repoBot(makeBot("repo-bot"), { approval: "approved", access: "review" })];
+    await mount();
+    mocks.listBots.mockRejectedValue({ code: "x", message: "disk gone" });
+    await run();
+    await flush();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("disk gone");
+    expect(text()).not.toContain(done);
+  });
+});
+
 describe("the form", () => {
   it("shows the icons only while one is being picked", async () => {
     await mount();
@@ -334,6 +364,82 @@ describe("the form", () => {
   });
 });
 
+/** A promise the test settles by hand. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("a save that takes a while", () => {
+  const fields = () => mustField<HTMLFieldSetElement>("fields");
+  const openMine = async () => {
+    await click(mustField("edit", rowOf("app:mine")));
+    await setText(mustField<HTMLInputElement>("name"), "Renamed");
+  };
+
+  it("locks the fields until the list is read again, but not Cancel", async () => {
+    const saving = deferred<{ bot: Bot; warnings: [] }>();
+    mocks.updateBot.mockReturnValue(saving.promise);
+    await mount();
+    await openMine();
+    expect(fields().disabled).toBe(false);
+    const reading = deferred<{ bots: ListedBot[]; repository_problem: null }>();
+    mocks.listBots.mockReturnValue(reading.promise);
+    await click(mustField("save"));
+    expect(fields().disabled).toBe(true);
+    for (const el of document.querySelectorAll('[data-testid="bot-editor"] :is(input, select, textarea)')) {
+      expect(fields().contains(el)).toBe(true);
+    }
+    expect(fields().contains(mustField("close"))).toBe(false);
+
+    saving.resolve({ bot: makeBot("mine"), warnings: [] });
+    await flush();
+    expect(fields().disabled).toBe(true);
+    reading.resolve({ bots: stored, repository_problem: null });
+    await flush();
+    expect(field("save")).toBeNull();
+  });
+
+  it("gives the fields back when the save fails, with focus on a taken handle", async () => {
+    const saving = deferred<never>();
+    mocks.updateBot.mockReturnValue(saving.promise);
+    await mount();
+    await openMine();
+    const handle = mustField("handle");
+    let lockedAtFocus: boolean | null = null;
+    handle.addEventListener("focus", () => {
+      lockedAtFocus = fields().disabled;
+    });
+    await click(mustField("save"));
+    saving.reject({ code: "bot_handle_taken", message: "raw" });
+    await flush();
+    expect(fields().disabled).toBe(false);
+    expect(document.activeElement).toBe(handle);
+    expect(lockedAtFocus).toBe(false);
+  });
+
+  it.each(["app:mine", "app:other"])("closes only the form that was saved, not a later one of %s", async (later) => {
+    stored = [app(makeBot("mine")), app(makeBot("other"))];
+    const saving = deferred<{ bot: Bot; warnings: [] }>();
+    mocks.updateBot.mockReturnValue(saving.promise);
+    await mount();
+    await openMine();
+    await click(mustField("save"));
+    await click(mustField("close"));
+    await click(mustField("edit", rowOf(later)));
+    await setText(mustField<HTMLInputElement>("purpose"), "Typed since.");
+    saving.resolve({ bot: makeBot("mine"), warnings: [] });
+    await flush();
+    await flush();
+    expect(mustField<HTMLInputElement>("purpose").value).toBe("Typed since.");
+  });
+});
+
 describe("Escape in the form", () => {
   /** With the app's own Escape handler, which closes Settings when nothing inside claims the key. */
   function WithShortcuts() {
@@ -404,6 +510,20 @@ describe("Escape in the form", () => {
     expect(settingsOpen()).toBe(true);
     await escape();
     expect(settingsOpen()).toBe(false);
+  });
+
+  it("does nothing while Settings is not on screen", async () => {
+    await click(mustField("new"));
+    await setText(mustField<HTMLInputElement>("name"), "Sec");
+    (document.activeElement as HTMLElement | null)?.blur();
+    await act(async () => useAppStore.setState({ settingsOpen: false }));
+    const seen = vi.fn();
+    window.addEventListener("keydown", seen);
+    await escape();
+    window.removeEventListener("keydown", seen);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(field("discard")).toBeNull();
+    expect(mustField<HTMLInputElement>("name").value).toBe("Sec");
   });
 
   it("closes the icons first", async () => {
@@ -519,6 +639,23 @@ describe("approving a repository bot", () => {
     await click(mustField("approve"));
     await flush();
     expect(mocks.approveRepositoryBot).toHaveBeenLastCalledWith("r1", "repo-bot", "f2", "review");
+  });
+
+  it("says so in the dialog when the new content cannot be read, and claims nothing new", async () => {
+    await mount();
+    await click(mustField("details", rowOf("repository:repo-bot")));
+    mocks.approveRepositoryBot.mockRejectedValue({ code: "bot_changed", message: "raw" });
+    mocks.listBots.mockRejectedValueOnce({ code: "x", message: "disk gone" });
+    await click(mustField("approve"));
+    await flush();
+    const dialog = document.querySelector<HTMLElement>('[data-testid="bot-details"]')!;
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("disk gone");
+    expect(dialog.textContent).not.toContain("This is the new version");
+
+    await click(mustField("approve"));
+    await flush();
+    expect(dialog.textContent).toContain("This is the new version");
+    expect(dialog.textContent).not.toContain("disk gone");
   });
 
   it("withdraws an approval", async () => {
