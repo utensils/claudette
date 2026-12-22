@@ -26,7 +26,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use mlua::{ChunkMode, Function, Lua, LuaOptions, LuaSerdeExt, StdLib, Table, Value, VmState};
@@ -373,21 +373,21 @@ impl DecisionRun {
     /// refuse answers that disagree.
     fn ask_twice(&self, limit: Duration) -> Result<AgentsAnswer, DecisionError> {
         let deadline = Deadline::after(limit);
-        let first_vm = self.vm(true, &deadline)?;
-        let first = self.ask(&first_vm, &deadline)?;
-        let second_vm = self.vm(false, &deadline)?;
-        if self.ask(&second_vm, &deadline)? != first {
+        let first_vm = self.vm(true, deadline)?;
+        let first = self.ask(&first_vm, deadline)?;
+        let second_vm = self.vm(false, deadline)?;
+        if self.ask(&second_vm, deadline)? != first {
             return Err(DecisionError::UnstableAnswer);
         }
         Ok(first)
     }
 
-    fn vm(&self, log: bool, deadline: &Deadline) -> Result<Lua, DecisionError> {
+    fn vm(&self, log: bool, deadline: Deadline) -> Result<Lua, DecisionError> {
         create_decision_vm(&self.plugin_name, self.config.clone(), log, deadline)
             .map_err(|e| failure(&e, deadline, DecisionError::Load))
     }
 
-    fn ask(&self, lua: &Lua, deadline: &Deadline) -> Result<AgentsAnswer, DecisionError> {
+    fn ask(&self, lua: &Lua, deadline: Deadline) -> Result<AgentsAnswer, DecisionError> {
         let module: Value = lua
             .load(&self.script)
             .set_name(format!("=plugins/{}/init.lua", self.plugin_name))
@@ -407,40 +407,29 @@ impl DecisionRun {
         let answer: Value = agents
             .call(args)
             .map_err(|e| failure(&e, deadline, DecisionError::Script))?;
-        // A script can catch the deadline error with `pcall` and still return.
-        if deadline.passed() {
-            return Err(DecisionError::Timeout);
-        }
+        // A script can catch the deadline error with `pcall`, but not return
+        // past it: the VM runs the interrupt on every return too.
         parse_answer(&answer)
     }
 }
 
-/// Shared by both runs. Once passed it stays passed.
-#[derive(Clone)]
-struct Deadline {
-    at: Instant,
-    hit: Arc<AtomicBool>,
-}
+/// Shared by both runs.
+#[derive(Clone, Copy)]
+struct Deadline(Instant);
 
 impl Deadline {
     fn after(limit: Duration) -> Self {
-        Self {
-            at: Instant::now() + limit,
-            hit: Arc::default(),
-        }
+        Self(Instant::now() + limit)
     }
 
-    fn passed(&self) -> bool {
-        if Instant::now() >= self.at {
-            self.hit.store(true, Ordering::Relaxed);
-        }
-        self.hit.load(Ordering::Relaxed)
+    fn passed(self) -> bool {
+        Instant::now() >= self.0
     }
 }
 
 fn failure(
     error: &mlua::Error,
-    deadline: &Deadline,
+    deadline: Deadline,
     otherwise: fn(String) -> DecisionError,
 ) -> DecisionError {
     if deadline.passed() {
@@ -470,14 +459,13 @@ fn create_decision_vm(
     plugin_name: &str,
     config: Arc<HashMap<String, serde_json::Value>>,
     log: bool,
-    deadline: &Deadline,
+    deadline: Deadline,
 ) -> mlua::Result<Lua> {
     let libraries = StdLib::TABLE | StdLib::STRING | StdLib::UTF8 | StdLib::BIT | StdLib::MATH;
     let lua = Lua::new_with(libraries, LuaOptions::default())?;
     lua.set_memory_limit(MEMORY_LIMIT)?;
-    let interrupt = deadline.clone();
     lua.set_interrupt(move |_| {
-        if interrupt.passed() {
+        if deadline.passed() {
             Err(mlua::Error::runtime("the decision took too long"))
         } else {
             Ok(VmState::Continue)

@@ -97,7 +97,7 @@ async fn eval(expression: &str) -> String {
 
 fn vm() -> Lua {
     let deadline = Deadline::after(PATIENT);
-    create_decision_vm(NAME, Arc::default(), true, &deadline).unwrap()
+    create_decision_vm(NAME, Arc::default(), true, deadline).unwrap()
 }
 
 fn keys(table: &Table) -> BTreeSet<String> {
