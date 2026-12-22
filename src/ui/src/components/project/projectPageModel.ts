@@ -1,3 +1,4 @@
+import { PROJECT_PULL_REQUEST_LIMIT } from "../../services/tauri/scm";
 import type { DashboardEntry } from "../dashboard/dashboardModel";
 
 /** Cards the strip shows before "Show all", unless more than this need
@@ -34,13 +35,22 @@ export function stripEntries(
   return ordered.slice(0, Math.max(urgent, cap));
 }
 
-/** The tab badge for open pull requests. The backend fetches at most 50, so
- *  a full page is a floor, not a total. */
+/** The tab badge for open pull requests. When the list hit the fetch limit
+ *  the count is a floor, not a total. Payloads without `hit_limit` fall back
+ *  to comparing the count with the limit. */
 export function pullRequestCountLabel(
-  payload: { pull_requests: readonly unknown[]; unsupported: boolean; error: string | null } | undefined,
+  payload:
+    | {
+        pull_requests: readonly unknown[];
+        unsupported: boolean;
+        error: string | null;
+        hit_limit?: boolean;
+      }
+    | undefined,
 ): string | undefined {
   if (!payload || payload.unsupported) return undefined;
   const n = payload.pull_requests.length;
   if (payload.error && n === 0) return undefined;
-  return n >= 50 ? "50+" : String(n);
+  const more = payload.hit_limit ?? n >= PROJECT_PULL_REQUEST_LIMIT;
+  return more ? `${n}+` : String(n);
 }

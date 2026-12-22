@@ -1,8 +1,9 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum PrState {
+    #[default]
     Open,
     Draft,
     Merged,
@@ -17,7 +18,90 @@ pub enum CiOverallStatus {
     Failure,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A reviewer's most recent review verdict, or the PR's overall one.
+/// Serialized in GitHub's spelling (`CHANGES_REQUESTED`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ReviewState {
+    Approved,
+    ChangesRequested,
+    Commented,
+    Dismissed,
+    /// A state this version doesn't know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The provider's overall review verdict for a PR.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ReviewDecision {
+    Approved,
+    ChangesRequested,
+    ReviewRequired,
+    /// A decision this version doesn't know.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewerKind {
+    #[default]
+    User,
+    Team,
+}
+
+/// Someone (or a team) whose review is still outstanding.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RequestedReviewer {
+    /// User login, or the team's slug (`org/team`).
+    pub login: String,
+    /// Display name. Set for teams, whose slug is less readable.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub kind: ReviewerKind,
+}
+
+/// Where one person's review stands: their latest approval, change request or
+/// dismissal, or their latest comment if they gave no verdict.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PullRequestReview {
+    pub login: String,
+    pub state: ReviewState,
+    /// RFC 3339.
+    #[serde(default)]
+    pub submitted_at: Option<String>,
+}
+
+/// Decode a supplementary field, treating null or an unexpected shape as
+/// absent. Rows that fail to decode are dropped from the list, so without
+/// this a user-authored plugin that already returned, say, `labels` as plain
+/// strings (ignored until now) would lose its PRs on upgrade.
+fn lenient<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// [`lenient`] for lists: a malformed entry drops only itself.
+fn lenient_list<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let entries: Vec<serde_json::Value> = lenient(deserializer)?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect())
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PullRequest {
     pub number: u64,
     pub title: String,
@@ -36,6 +120,62 @@ pub struct PullRequest {
     /// branch-name collision.
     #[serde(default)]
     pub merged_at: Option<String>,
+
+    // The fields below are filled by the project-view list only. They are
+    // absent from the per-workspace branch lookup, from cache rows written
+    // before they existed, and from plugins that don't report them.
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub labels: Vec<IssueLabel>,
+    /// Logins.
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub assignees: Vec<String>,
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub requested_reviewers: Vec<RequestedReviewer>,
+    #[serde(default, deserialize_with = "lenient_list")]
+    pub latest_reviews: Vec<PullRequestReview>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub review_decision: Option<ReviewDecision>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub additions: Option<u64>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub deletions: Option<u64>,
+    /// RFC 3339.
+    #[serde(default, deserialize_with = "lenient")]
+    pub updated_at: Option<String>,
+    /// Full commit id of the PR's head.
+    #[serde(default, deserialize_with = "lenient")]
+    pub head_sha: Option<String>,
+    /// Whether the head lives in another repository. `None` means unknown,
+    /// which callers deciding on trust must treat as a fork.
+    #[serde(default, deserialize_with = "lenient")]
+    pub is_fork: Option<bool>,
+    /// Owner of the head repository.
+    #[serde(default, deserialize_with = "lenient")]
+    pub head_owner: Option<String>,
+    /// Number of failing checks; `None` when the provider didn't say.
+    #[serde(default, deserialize_with = "lenient")]
+    pub failing_checks: Option<u32>,
+}
+
+/// Upper bound on one repo-wide PR request. The review and check fields make
+/// each row expensive for the provider: at 100 rows GitHub timed out (502/504)
+/// on half the attempts against a busy repository.
+pub const PULL_REQUEST_LIST_MAX: u32 = 50;
+
+/// The row limit to request for a repo-wide PR list.
+pub fn pull_request_list_limit(requested: Option<u32>) -> u32 {
+    requested
+        .unwrap_or(PULL_REQUEST_LIST_MAX)
+        .clamp(1, PULL_REQUEST_LIST_MAX)
+}
+
+/// Whether a list operation returned as many rows as were asked for, meaning
+/// there may be more. Counts the raw rows, so one that later fails to decode
+/// doesn't hide the truncation.
+pub fn list_hit_limit(payload: &serde_json::Value, limit: u32) -> bool {
+    payload
+        .as_array()
+        .is_some_and(|rows| rows.len() >= limit as usize)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -195,6 +335,104 @@ mod tests {
             let round: CiCheckStatus = serde_json::from_str(&serialized).unwrap();
             assert_eq!(&round, status, "round-trip {status:?}");
         }
+    }
+
+    /// A row exactly as the release before the review fields persisted it.
+    const OLD_PR_ROW: &str = r#"{"number":42,"title":"Fix","state":"open",
+        "url":"https://e/pull/42","author":"octocat","branch":"fix","base":"main",
+        "draft":false,"ci_status":"success"}"#;
+
+    #[test]
+    fn pull_request_without_review_fields_deserializes() {
+        let pr: PullRequest = serde_json::from_str(OLD_PR_ROW).unwrap();
+        assert_eq!(pr.number, 42);
+        assert!(pr.labels.is_empty());
+        assert!(pr.assignees.is_empty());
+        assert!(pr.requested_reviewers.is_empty());
+        assert!(pr.latest_reviews.is_empty());
+        assert_eq!(pr.review_decision, None);
+        assert_eq!(pr.additions, None);
+        assert_eq!(pr.updated_at, None);
+        assert_eq!(pr.head_sha, None);
+        assert_eq!(pr.is_fork, None, "absent must stay unknown, not false");
+        assert_eq!(pr.failing_checks, None);
+    }
+
+    #[test]
+    fn pull_request_review_fields_round_trip() {
+        let mut row: serde_json::Value = serde_json::from_str(OLD_PR_ROW).unwrap();
+        let extra = serde_json::json!({
+            "merged_at": null,
+            "labels": [{"name": "bug", "color": "ee0701"}],
+            "assignees": ["tess"],
+            "requested_reviewers": [
+                {"login": "jonas", "name": null, "kind": "user"},
+                {"login": "org/core", "name": "Core", "kind": "team"},
+            ],
+            "latest_reviews": [{
+                "login": "maya", "state": "CHANGES_REQUESTED",
+                "submitted_at": "2026-12-21T10:00:00Z",
+            }],
+            "review_decision": "REVIEW_REQUIRED",
+            "additions": 12,
+            "deletions": 3,
+            "updated_at": "2026-12-22T10:00:00Z",
+            "head_sha": "abc123",
+            "is_fork": true,
+            "head_owner": "maya",
+            "failing_checks": 2,
+        });
+        row.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let pr: PullRequest = serde_json::from_value(row.clone()).unwrap();
+        assert_eq!(pr.requested_reviewers[1].kind, ReviewerKind::Team);
+        assert_eq!(pr.latest_reviews[0].state, ReviewState::ChangesRequested);
+        assert_eq!(serde_json::to_value(&pr).unwrap(), row);
+    }
+
+    /// Supplementary fields must never cost the user the row itself.
+    #[test]
+    fn pull_request_survives_unexpected_review_field_shapes() {
+        let mut row: serde_json::Value = serde_json::from_str(OLD_PR_ROW).unwrap();
+        let odd = serde_json::json!({
+            "labels": ["bug", {"color": "ee0701"}, {"name": "ui", "color": ""}],
+            "assignees": {},
+            "requested_reviewers": null,
+            "latest_reviews": [{"login": "maya", "state": "PENDING"}],
+            "review_decision": "SOMETHING_NEW",
+            "additions": "12",
+            "is_fork": "no",
+        });
+        row.as_object_mut()
+            .unwrap()
+            .extend(odd.as_object().unwrap().clone());
+        let pr: PullRequest = serde_json::from_value(row).unwrap();
+        assert_eq!(pr.labels.len(), 1, "only the valid label is kept");
+        assert_eq!(pr.labels[0].name, "ui");
+        assert!(pr.assignees.is_empty());
+        assert!(pr.requested_reviewers.is_empty());
+        assert_eq!(pr.latest_reviews[0].state, ReviewState::Unknown);
+        assert_eq!(pr.review_decision, Some(ReviewDecision::Unknown));
+        assert_eq!(pr.additions, None);
+        assert_eq!(pr.is_fork, None);
+    }
+
+    #[test]
+    fn pull_request_list_limit_never_exceeds_the_cap() {
+        assert_eq!(pull_request_list_limit(None), 50);
+        assert_eq!(pull_request_list_limit(Some(100)), 50);
+        assert_eq!(pull_request_list_limit(Some(10)), 10);
+        assert_eq!(pull_request_list_limit(Some(0)), 1);
+    }
+
+    #[test]
+    fn hit_limit_only_when_the_page_is_full() {
+        let rows = serde_json::json!([{}, {}]);
+        assert!(list_hit_limit(&rows, 2));
+        assert!(!list_hit_limit(&rows, 3));
+        // An empty Lua table reaches Rust as `{}`.
+        assert!(!list_hit_limit(&serde_json::json!({}), 1));
     }
 
     #[test]

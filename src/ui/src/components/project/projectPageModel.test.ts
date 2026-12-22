@@ -41,10 +41,11 @@ describe("stripEntries", () => {
 });
 
 describe("pullRequestCountLabel", () => {
-  const payload = (n: number, extra: { unsupported?: boolean; error?: string } = {}) => ({
+  const payload = (n: number, extra: { unsupported?: boolean; error?: string; hit_limit?: boolean } = {}) => ({
     pull_requests: Array.from({ length: n }),
     unsupported: extra.unsupported ?? false,
     error: extra.error ?? null,
+    hit_limit: extra.hit_limit,
   });
 
   it("is unknown until a usable payload arrives", () => {
@@ -53,7 +54,14 @@ describe("pullRequestCountLabel", () => {
     expect(pullRequestCountLabel(payload(0, { error: "boom" }))).toBeUndefined();
   });
 
-  it("marks the fetch limit as a floor", () => {
+  it("marks the count as a floor when the backend hit its limit", () => {
+    expect(pullRequestCountLabel(payload(50, { hit_limit: true }))).toBe("50+");
+    // A row the backend couldn't read is missing from the list.
+    expect(pullRequestCountLabel(payload(49, { hit_limit: true }))).toBe("49+");
+    expect(pullRequestCountLabel(payload(50, { hit_limit: false }))).toBe("50");
+  });
+
+  it("falls back to the count for payloads without hit_limit", () => {
     expect(pullRequestCountLabel(payload(0))).toBe("0");
     expect(pullRequestCountLabel(payload(14))).toBe("14");
     expect(pullRequestCountLabel(payload(3, { error: "stale" }))).toBe("3");

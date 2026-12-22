@@ -11,10 +11,11 @@ use claudette::mcp_supervisor::McpSupervisor;
 use claudette::plugin_runtime::PluginError;
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::scm::auto_archive::{self, AutoArchiveVerdict, ObservedPr};
+use claudette::scm::current_user::CURRENT_USER_OPERATION;
 use claudette::scm::detect;
 use claudette::scm::types::{
     CiCheck, CiCheckStatus, CiFailureLog, CiOverallStatus, Issue, IssueScope, PullRequest,
-    PullRequestScope,
+    PullRequestScope, list_hit_limit, pull_request_list_limit,
 };
 
 use crate::state::{AppState, AsyncGateEntry, RepoListEntry, ScmCacheEntry};
@@ -481,6 +482,10 @@ pub struct RepoPullRequestsPayload {
     pub error: Option<String>,
     pub unsupported: bool,
     pub provider: Option<String>,
+    /// The list is as long as the fetch limit, so there may be more PRs.
+    pub hit_limit: bool,
+    /// The user's login on the provider, when it can be determined.
+    pub current_user: Option<String>,
 }
 
 fn now_iso() -> String {
@@ -654,6 +659,8 @@ async fn seed_repo_scm_lists_cache_from_db(
     for row in rows {
         let payload = serde_json::from_str::<serde_json::Value>(&row.payload)
             .unwrap_or_else(|_| serde_json::json!([]));
+        // The row doesn't record its limit; both lists default to this one.
+        let hit_limit = list_hit_limit(&payload, REPO_LIST_DEFAULT_LIMIT);
         entries.insert(
             (row.repo_id, row.list_kind),
             RepoListEntry {
@@ -662,6 +669,7 @@ async fn seed_repo_scm_lists_cache_from_db(
                 error: row.error,
                 unsupported: false,
                 provider: row.provider,
+                hit_limit,
             },
         );
     }
@@ -753,6 +761,7 @@ pub async fn list_repo_open_issues(
     let entry = build_repo_list_entry(
         result,
         Some(provider_name.clone()),
+        limit_val,
         &cache_key,
         &state.repo_scm_lists_cache,
     )
@@ -800,6 +809,8 @@ pub async fn list_repo_open_pull_requests(
             error: None,
             unsupported: false,
             provider: None,
+            hit_limit: false,
+            current_user: None,
         });
     };
 
@@ -811,36 +822,62 @@ pub async fn list_repo_open_pull_requests(
         if let Some(entry) = entries.get(&cache_key)
             && cache_fresh(entry)
         {
+            let current_user = state.scm_current_user.get(&provider_name, &repo_id).await;
             return Ok(pull_requests_payload_from_entry(
                 entry,
                 scope,
                 Some(provider_name),
+                current_user,
             ));
         }
     }
 
     let ws_info = make_workspace_info_for_repo(&repo);
-    let limit_val = limit.unwrap_or(REPO_LIST_DEFAULT_LIMIT);
+    let limit_val = pull_request_list_limit(limit);
     let args = serde_json::json!({
         "scope": scope.as_cache_segment(),
         "limit": limit_val,
     });
 
-    let result = {
+    let fetch_list = async {
         let _permit = state
             .scm_semaphore
             .acquire()
             .await
             .map_err(|e| e.to_string())?;
         let registry = state.plugins.read().await;
-        registry
-            .call_operation(&provider_name, "list_pull_requests", args, ws_info)
-            .await
+        Ok::<_, String>(
+            registry
+                .call_operation(&provider_name, "list_pull_requests", args, ws_info.clone())
+                .await,
+        )
     };
+    let fetch_user = state
+        .scm_current_user
+        .get_or_lookup(&provider_name, &repo_id, || async {
+            let _permit = state
+                .scm_semaphore
+                .acquire()
+                .await
+                .map_err(|e| e.to_string())?;
+            let registry = state.plugins.read().await;
+            registry
+                .call_operation(
+                    &provider_name,
+                    CURRENT_USER_OPERATION,
+                    serde_json::json!({}),
+                    ws_info.clone(),
+                )
+                .await
+                .map_err(|e| e.to_string())
+        });
+    let (result, current_user) = tokio::join!(fetch_list, fetch_user);
+    let result = result?;
 
     let entry = build_repo_list_entry(
         result,
         Some(provider_name.clone()),
+        limit_val,
         &cache_key,
         &state.repo_scm_lists_cache,
     )
@@ -857,7 +894,7 @@ pub async fn list_repo_open_pull_requests(
     )
     .await;
 
-    let resp = pull_requests_payload_from_entry(&entry, scope, Some(provider_name));
+    let resp = pull_requests_payload_from_entry(&entry, scope, Some(provider_name), current_user);
     state
         .repo_scm_lists_cache
         .entries
@@ -937,6 +974,7 @@ pub async fn refresh_repo_scm_lists(
         let mut entries = state.repo_scm_lists_cache.entries.write().await;
         entries.retain(|(rid, _), _| rid != &repo_id);
     }
+    state.scm_current_user.forget_repo(&repo_id).await;
     if let Ok(db) = Database::open(&state.db_path) {
         let _ = db.delete_repo_scm_list_cache_for_repo(&repo_id);
     }
@@ -950,11 +988,13 @@ pub async fn refresh_repo_scm_lists(
 async fn build_repo_list_entry(
     result: Result<serde_json::Value, PluginError>,
     provider: Option<String>,
+    limit: u32,
     cache_key: &(String, String),
     cache: &crate::state::RepoScmListsCache,
 ) -> RepoListEntry {
     match result {
         Ok(value) => RepoListEntry {
+            hit_limit: list_hit_limit(&value, limit),
             payload: value,
             last_fetched: Instant::now(),
             error: None,
@@ -967,6 +1007,7 @@ async fn build_repo_list_entry(
             error: None,
             unsupported: true,
             provider,
+            hit_limit: false,
         },
         Err(e) => {
             // Preserve prior payload on transient error (network blip,
@@ -974,14 +1015,18 @@ async fn build_repo_list_entry(
             // "fall back to previous" contract.
             let previous = {
                 let entries = cache.entries.read().await;
-                entries.get(cache_key).map(|prev| prev.payload.clone())
+                entries
+                    .get(cache_key)
+                    .map(|prev| (prev.payload.clone(), prev.hit_limit))
             };
+            let (payload, hit_limit) = previous.unwrap_or_else(|| (serde_json::json!([]), false));
             RepoListEntry {
-                payload: previous.unwrap_or_else(|| serde_json::json!([])),
+                payload,
                 last_fetched: Instant::now(),
                 error: Some(e.to_string()),
                 unsupported: false,
                 provider,
+                hit_limit,
             }
         }
     }
@@ -1037,6 +1082,7 @@ fn pull_requests_payload_from_entry(
     entry: &RepoListEntry,
     scope: PullRequestScope,
     provider: Option<String>,
+    current_user: Option<String>,
 ) -> RepoPullRequestsPayload {
     let pull_requests = deserialize_list_tolerant::<PullRequest>(&entry.payload, "pull_request");
     RepoPullRequestsPayload {
@@ -1046,6 +1092,8 @@ fn pull_requests_payload_from_entry(
         error: entry.error.clone(),
         unsupported: entry.unsupported,
         provider: entry.provider.clone().or(provider),
+        hit_limit: entry.hit_limit,
+        current_user,
     }
 }
 
@@ -2605,6 +2653,7 @@ mod tests {
             draft: false,
             ci_status: None,
             merged_at: None,
+            ..Default::default()
         }
     }
 
@@ -3085,6 +3134,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn repo_list_entry_tracks_hit_limit_through_a_failed_refresh() {
+        let cache = crate::state::RepoScmListsCache::new();
+        let key = ("r1".to_string(), "pull_requests:open".to_string());
+        let rows = serde_json::json!([{"number": 1}, {"number": 2}]);
+
+        let entry = build_repo_list_entry(Ok(rows.clone()), None, 3, &key, &cache).await;
+        assert!(!entry.hit_limit);
+        let entry = build_repo_list_entry(Ok(rows.clone()), None, 2, &key, &cache).await;
+        // The rows are too sparse to decode; the notice must still show.
+        let payload = pull_requests_payload_from_entry(
+            &entry,
+            PullRequestScope::Open,
+            None,
+            Some("tess".into()),
+        );
+        assert!(payload.pull_requests.is_empty());
+        assert!(payload.hit_limit);
+        assert_eq!(payload.current_user.as_deref(), Some("tess"));
+
+        cache.entries.write().await.insert(key.clone(), entry);
+        let failed = Err(PluginError::ScriptError("offline".into()));
+        let entry = build_repo_list_entry(failed, None, 2, &key, &cache).await;
+        assert!(entry.error.is_some());
+        assert_eq!(entry.payload, rows);
+        assert!(entry.hit_limit);
+    }
+
+    #[tokio::test]
     async fn seed_hydrates_in_memory_cache_from_sqlite() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("claudette.db");
@@ -3362,6 +3439,7 @@ mod ci_auto_fix_tests {
             draft: false,
             ci_status: Some(CiOverallStatus::Failure),
             merged_at: None,
+            ..Default::default()
         };
         let template = "Branch: {{branch}}, PR: {{pr_title}} {{pr_url}} #{{pr_number}}\n{{failed_checks}}\n{{failure_logs}}\n{{all_checks}}";
         let result = format_ci_auto_fix_prompt(template, &checks, &logs, "fix-branch", Some(&pr));
