@@ -1079,7 +1079,7 @@ mod tests {
             ws.branch_name = "review-7".into();
             let link = claudette::db::NewReviewLink {
                 number: 7,
-                url: "u",
+                url: "https://github.com/o/r/pull/7",
                 title: "t",
                 head_sha: "a",
             };
@@ -1091,13 +1091,26 @@ mod tests {
         let refused = "review_permission_ceiling";
         let not_active = "Agent session is not active";
         let cases = [
-            ("Bash", "gh pr comment 7 --body 'ok'", not_active),
-            ("Bash", "gh pr comment 8 --body 'ok'", refused),
-            ("Bash", "gh pr comment 7 --body 'ok'; git push", refused),
+            (
+                "Bash",
+                "gh pr comment https://github.com/o/r/pull/7 --body 'ok'",
+                not_active,
+            ),
+            (
+                "Bash",
+                "gh pr comment https://github.com/o/r/pull/8 --body 'ok'",
+                refused,
+            ),
+            (
+                "Bash",
+                "gh pr comment https://github.com/o/r/pull/7 --body 'ok'; git push",
+                refused,
+            ),
+            ("Bash", "gh pr comment 7 --body 'ok'", refused),
             ("Bash", "git push", refused),
             (
                 "CodexCommandApproval",
-                "/bin/zsh -lc 'gh pr review 7 --approve'",
+                "/bin/zsh -lc 'gh pr review https://github.com/o/r/pull/7 --approve'",
                 not_active,
             ),
             ("CodexCommandApproval", "/bin/zsh -lc 'git push'", refused),

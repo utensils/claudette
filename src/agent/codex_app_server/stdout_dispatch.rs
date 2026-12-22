@@ -16,7 +16,7 @@ use super::{
 pub(super) struct StdoutDispatch {
     pub(super) pid: u32,
     pub(super) level: CodexPermissionLevel,
-    pub(super) review_post_pr: Option<u64>,
+    pub(super) review_post_url: Option<String>,
     pub(super) worktree: PathBuf,
     pub(super) event_tx: broadcast::Sender<AgentEvent>,
     pub(super) rate_limits_tx: broadcast::Sender<CodexRateLimitSnapshot>,
@@ -37,7 +37,7 @@ impl StdoutDispatch {
     pub(super) async fn dispatch(&mut self, message: JsonRpcMessage) {
         if review_gate::intercept_codex(
             self.level,
-            self.review_post_pr,
+            self.review_post_url.as_deref(),
             &self.worktree,
             &message,
             self.pid,
@@ -88,7 +88,7 @@ mod tests {
         StdoutDispatch {
             pid: 1,
             level,
-            review_post_pr: None,
+            review_post_url: None,
             worktree: std::env::temp_dir(),
             event_tx: broadcast::channel(16).0,
             rate_limits_tx: broadcast::channel(4).0,

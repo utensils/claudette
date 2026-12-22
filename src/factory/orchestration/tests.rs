@@ -793,7 +793,7 @@ fn a_review_workspace_pins_every_session_in_it() {
     let ws = crate::db::test_support::make_workspace("rw", "r1", "review-7");
     let link = crate::db::NewReviewLink {
         number: 7,
-        url: "u",
+        url: "https://github.com/o/r/pull/7",
         title: "t",
         head_sha: "a",
     };
@@ -810,7 +810,7 @@ fn a_review_workspace_pins_every_session_in_it() {
         );
         let info = session_info(&db, session).unwrap();
         assert!(!info.reviewer);
-        assert_eq!(info.post_pr(), Some(7));
+        assert_eq!(info.post_url(), Some(link.url));
         assert_eq!(review_approval_refusal(&db, session).unwrap(), None);
         assert_eq!(scheduling_refusal(&db, session).unwrap(), None);
     }
@@ -825,7 +825,7 @@ fn a_review_workspace_pins_every_session_in_it() {
         .unwrap();
     mark_running(&db, &review.id, "rw", &second).unwrap();
     let info = session_info(&db, &second).unwrap();
-    assert_eq!((info.reviewer, info.post_pr()), (true, None));
+    assert_eq!((info.reviewer, info.post_url()), (true, None));
     assert_eq!(
         review_approval_refusal(&db, &second).unwrap(),
         Some(REVIEW_APPROVAL_REFUSED)
@@ -833,9 +833,18 @@ fn a_review_workspace_pins_every_session_in_it() {
     // Nor does one in an ordinary workspace have a pull request.
     let plain = session_info(&db, "plain").unwrap();
     assert_eq!(
-        (plain.post_pr(), plain.level_cap(Some("full"))),
+        (plain.post_url(), plain.level_cap(Some("full"))),
         (None, None)
     );
+    // A stored URL that isn't this pull request's can't be posted on.
+    for url in ["", "https://github.com/o/r/pull/1", "https://h.test/o/r"] {
+        db.conn()
+            .execute("UPDATE workspace_scm_links SET url = ?1", [url])
+            .unwrap();
+        let info = session_info(&db, &first).unwrap();
+        assert!(info.project_review.is_some());
+        assert_eq!(info.post_url(), None, "{url:?}");
+    }
 }
 
 /// The one decision every send path uses, the standalone server included.

@@ -1670,7 +1670,7 @@ impl TurnObserver {
     /// session in no factory spawns nothing.
     pub(crate) fn finish(mut self, app: &AppHandle, chat_session_id: &str) {
         if let Some(review) = self.review.take() {
-            review.finish(app, chat_session_id);
+            review.finish(app);
         }
         if !is_member(super::host::app_runtime(), chat_session_id) {
             return;

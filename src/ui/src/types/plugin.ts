@@ -150,6 +150,10 @@ export interface ReviewWorkspaceResult {
   head_sha: string | null;
   link: WorkspaceScmLink;
   setup_result: SetupResult | null;
+  /** The repository has a setup script that was not run in this new
+   *  workspace: it isn't set to run automatically, or `skipSetup` was given.
+   *  `runWorkspaceSetup` runs it. */
+  setup_skipped: boolean;
 }
 
 export interface IssueLabel {

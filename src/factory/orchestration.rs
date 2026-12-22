@@ -16,7 +16,7 @@
 
 use serde::Serialize;
 
-use crate::db::Database;
+use crate::db::{Database, ReviewedPr};
 use crate::model::{
     Factory, FactoryEvent, FactoryEventKind, FactoryRun, FactoryStatus, FactoryTask, RoleKind,
     RunStatus,
@@ -75,7 +75,7 @@ pub struct SessionFactoryInfo {
     /// project page (`ops::review_workspace`). Capped like `reviewer`; kept
     /// apart from it because such a reviewer may ask the user to post on that
     /// pull request and may schedule, which a factory reviewer may not.
-    pub project_review: Option<u64>,
+    pub project_review: Option<ReviewedPr>,
 }
 
 impl SessionFactoryInfo {
@@ -85,10 +85,17 @@ impl SessionFactoryInfo {
         (self.reviewer || self.project_review.is_some()).then(|| reviewer_level(requested))
     }
 
-    /// The pull request this session may ask the user to post on. `None` for
-    /// a factory reviewer, also one that runs in a review workspace.
-    pub fn post_pr(&self) -> Option<u64> {
-        self.project_review.filter(|_| !self.is_factory_review())
+    /// The URL of the pull request this session may ask the user to post on.
+    /// `None` for a factory reviewer, also one that runs in a review
+    /// workspace, and for a link whose URL is not a GitHub pull request's.
+    pub fn post_url(&self) -> Option<&str> {
+        let pr = self
+            .project_review
+            .as_ref()
+            .filter(|_| !self.is_factory_review())?;
+        u64::try_from(pr.number)
+            .is_ok_and(|n| crate::permissions::is_pull_request_url(&pr.url, n))
+            .then_some(pr.url.as_str())
     }
 
     fn is_factory_review(&self) -> bool {
@@ -131,10 +138,7 @@ pub fn session_info(db: &Database, chat_session_id: &str) -> Result<SessionFacto
             RunStatus::Queued | RunStatus::Running | RunStatus::NeedsAttention
         )
     });
-    let project_review = db
-        .reviewed_pr_for_session(chat_session_id)?
-        // The pin must hold for a number that does not fit; 0 matches no post.
-        .map(|n| u64::try_from(n).unwrap_or(0));
+    let project_review = db.reviewed_pr_for_session(chat_session_id)?;
     Ok(SessionFactoryInfo {
         active_run,
         reviewer,

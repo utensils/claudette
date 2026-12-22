@@ -108,6 +108,9 @@ export function createReviewWorkspace(
     model?: string;
     effort?: string;
     inputValues?: Record<string, string>;
+    /** Don't run the setup script even if the repository runs it
+     *  automatically. */
+    skipSetup?: boolean;
   },
   connectionId: string | null = null,
 ): Promise<ReviewWorkspaceResult> {
@@ -119,6 +122,7 @@ export function createReviewWorkspace(
     model: args.model ?? null,
     effort: args.effort ?? null,
     input_values: args.inputValues ?? null,
+    skip_setup: args.skipSetup ?? false,
   };
   if (connectionId) {
     return sendRemoteCommand(

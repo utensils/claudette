@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
@@ -283,29 +284,6 @@ async fn concurrent_calls_create_one_workspace_and_leave_nothing_behind() {
     );
 }
 
-/// The in-process lock serializes the same pull request and no other.
-#[tokio::test]
-async fn the_lock_is_per_pull_request() {
-    let coordinator = ReviewCoordinator::default();
-    let held = coordinator.lock("r1", 7).await;
-    let wait = std::time::Duration::from_millis(50);
-    tokio::time::timeout(wait, coordinator.lock("r1", 8))
-        .await
-        .expect("other PR");
-    tokio::time::timeout(wait, coordinator.lock("r2", 7))
-        .await
-        .expect("other repo");
-    assert!(
-        tokio::time::timeout(wait, coordinator.lock("r1", 7))
-            .await
-            .is_err()
-    );
-    drop(held);
-    tokio::time::timeout(wait, coordinator.lock("r1", 7))
-        .await
-        .expect("released");
-}
-
 #[tokio::test]
 async fn different_pull_requests_get_their_own_workspaces() {
     let f = Fixture::new();
@@ -495,6 +473,90 @@ async fn re_review_never_moves_a_branch_it_did_not_make() {
     assert_eq!(git_out(worktree, &["rev-parse", "feature"]), one);
 }
 
+/// `git checkout` overwrites an ignored file that the new head tracks unless
+/// told not to. A `.env` the user made in the worktree must survive.
+#[tokio::test]
+async fn re_review_refuses_to_overwrite_an_ignored_file() {
+    let f = Fixture::new();
+    let author = f.dir.path().join("author");
+    std::fs::write(author.join(".gitignore"), ".env\n").unwrap();
+    let one = f.push_pr(7, "one");
+    let out = f.create(&Host::with([answer(7, &one)]), 7).await.unwrap();
+    let worktree = Path::new(&out.worktree_path);
+    std::fs::write(worktree.join(".env"), "SECRET=mine").unwrap();
+    assert_eq!(git_out(worktree, &["status", "--porcelain"]), "");
+
+    std::fs::write(author.join(".env"), "theirs").unwrap();
+    git_out(&author, &["add", "-f", ".env"]);
+    let two = f.push_pr(7, "two");
+    let err = f
+        .create(&Host::with([answer(7, &two)]), 7)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("overwrite") && err.contains(".env"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(worktree.join(".env")).unwrap(),
+        "SECRET=mine"
+    );
+    assert_eq!(git_out(worktree, &["rev-parse", "HEAD"]), one);
+
+    // Once it is out of the way the review goes on.
+    std::fs::remove_file(worktree.join(".env")).unwrap();
+    let again = f.create(&Host::with([answer(7, &two)]), 7).await.unwrap();
+    assert_eq!(again.outcome, ReviewOutcome::Refreshed);
+    assert_eq!(git_out(worktree, &["rev-parse", "HEAD"]), two);
+}
+
+/// Archive, review again, restore: the first workspace stays archived, whole.
+#[tokio::test]
+async fn a_second_review_of_the_same_pull_request_cannot_be_restored() {
+    let f = Fixture::new();
+    let sha = f.push_pr(7, "one");
+    let host = Host::with([answer(7, &sha)]);
+    let first = f.create(&host, 7).await.unwrap();
+    let archive = |id: String| {
+        let f = &f;
+        async move {
+            crate::ops::workspace::archive(
+                &mut f.db(),
+                &NoopHooks,
+                crate::ops::workspace::ArchiveParams {
+                    workspace_id: &id,
+                    delete_branch: false,
+                },
+            )
+            .await
+            .unwrap();
+        }
+    };
+    archive(first.workspace.id.clone()).await;
+    let second = f.create(&host, 7).await.unwrap();
+    assert_ne!(second.workspace.id, first.workspace.id);
+    let restore = || async {
+        let params = crate::ops::workspace::RestoreParams {
+            workspace_id: &first.workspace.id,
+        };
+        crate::ops::workspace::restore(&mut f.db(), &NoopHooks, &f.worktrees(), params).await
+    };
+    let err = restore().await.unwrap_err().to_string();
+    assert!(err.contains(&second.workspace.name), "{err}");
+    let db = f.db();
+    // The claim itself refuses too, for callers that skip the message.
+    assert!(
+        !db.try_claim_archived_for_restore(&first.workspace.id)
+            .unwrap()
+    );
+    let tips = git_out(
+        &f.clone_dir(),
+        &["branch", "--list", &first.workspace.branch_name],
+    );
+    assert!(!tips.is_empty(), "the branch is kept");
+
+    archive(second.workspace.id.clone()).await;
+    restore().await.unwrap();
+}
+
 #[test]
 fn review_branches_are_recognised() {
     for branch in ["review-7", "me/review-7", "me/review-7-2"] {
@@ -527,67 +589,6 @@ async fn a_busy_workspace_is_returned_untouched() {
         git_out(Path::new(&out.worktree_path), &["rev-parse", "HEAD"]),
         one
     );
-}
-
-/// `reviewed_sha` moves only when a review turn finishes successfully.
-#[tokio::test]
-async fn only_a_finished_review_is_recorded() {
-    let f = Fixture::new();
-    let one = f.push_pr(7, "one");
-    let out = f.create(&Host::with([answer(7, &one)]), 7).await.unwrap();
-    let (db, ws, session) = (f.db(), &out.workspace.id, &out.default_session_id);
-    let reviewed = || db.review_link_row(ws).unwrap().unwrap().reviewed_sha;
-    let turns = ReviewCoordinator::default();
-
-    // A turn nobody started as a review (a follow-up question).
-    assert_eq!(turns.claim(session), None);
-    // Started, then failed.
-    turns.begin(session, ws, &one);
-    let turn = turns.claim(session).unwrap();
-    assert_eq!(reviewed(), None);
-    assert!(turns.finish(&db, session, turn, false).unwrap().is_none());
-    assert_eq!(reviewed(), None);
-    // Started, then stopped; the interrupted turn still reports its end.
-    turns.begin(session, ws, &one);
-    let turn = turns.claim(session).unwrap();
-    turns.cancel(session);
-    assert!(turns.finish(&db, session, turn, true).unwrap().is_none());
-    assert_eq!(reviewed(), None);
-    // Finished.
-    turns.begin(session, ws, &one);
-    let turn = turns.claim(session).unwrap();
-    let row = turns.finish(&db, session, turn, true).unwrap().unwrap();
-    assert_eq!(row.reviewed_sha.as_deref(), Some(&*one));
-    assert!(row.reviewed_at.is_some());
-    // A failed re-review keeps the last reviewed commit.
-    turns.begin(session, ws, &"b".repeat(40));
-    let turn = turns.claim(session).unwrap();
-    turns.finish(&db, session, turn, false).unwrap();
-    assert_eq!(reviewed(), Some(one));
-}
-
-/// A stopped review's turn can end after the next review began. It must
-/// neither record the new commit nor swallow the new review.
-#[tokio::test]
-async fn an_old_turn_cannot_finish_a_new_review() {
-    let f = Fixture::new();
-    let one = f.push_pr(7, "one");
-    let out = f.create(&Host::with([answer(7, &one)]), 7).await.unwrap();
-    let (db, ws, session) = (f.db(), &out.workspace.id, &out.default_session_id);
-    let turns = ReviewCoordinator::default();
-
-    turns.begin(session, ws, &one);
-    let old = turns.claim(session).unwrap();
-    turns.cancel(session);
-    let two = "b".repeat(40);
-    turns.begin(session, ws, &two);
-    assert!(turns.finish(&db, session, old, true).unwrap().is_none());
-
-    let new = turns.claim(session).unwrap();
-    // Only one turn carries the review out.
-    assert_eq!(turns.claim(session), None);
-    let row = turns.finish(&db, session, new, true).unwrap().unwrap();
-    assert_eq!(row.reviewed_sha, Some(two));
 }
 
 #[test]

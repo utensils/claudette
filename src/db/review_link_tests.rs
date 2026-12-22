@@ -74,7 +74,8 @@ fn a_new_review_workspace_is_pinned_and_keeps_its_branch() {
     db.insert_review_workspace(&make_workspace("w", "r1", "review-7"), link(7))
         .unwrap();
     let session = db.default_session_id_for_workspace("w").unwrap().unwrap();
-    assert_eq!(db.reviewed_pr_for_session(&session).unwrap(), Some(7));
+    let pr = db.reviewed_pr_for_session(&session).unwrap().unwrap();
+    assert_eq!((pr.number, pr.url.as_str()), (7, link(7).url));
     assert!(db.is_branch_auto_rename_claimed("w").unwrap());
 
     // A work link on the same pull request pins nothing.

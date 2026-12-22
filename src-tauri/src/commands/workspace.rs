@@ -1005,6 +1005,7 @@ pub async fn restore_workspace(
     // future component needs to distinguish "fully restored" from
     // "restore in flight", model a `Restoring` status; until then
     // `Active + worktree_path: None` is the contract.
+    claudette::ops::review_workspace::check_restorable(&db, &id).map_err(|e| e.to_string())?;
     let claimed = db
         .try_claim_archived_for_restore(&id)
         .map_err(|e| e.to_string())?;

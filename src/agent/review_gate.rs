@@ -215,23 +215,23 @@ pub fn codex_review_answer(
     })
 }
 
-/// Whether a Codex command approval is one post on pull request `pr`, which a
+/// Whether a Codex command approval is one post on the pull request at `url`, which a
 /// project-page reviewer may put to the user: the same plain request in the
 /// worktree that a review read needs, with a command the strict post parser
 /// accepts. The user's approval runs it once, and Codex may run it outside the
 /// sandbox, so the parser must know the whole command.
-fn is_codex_review_post(request: &JsonRpcRequest, worktree: &Path, pr: u64) -> bool {
+fn is_codex_review_post(request: &JsonRpcRequest, worktree: &Path, url: &str) -> bool {
     let params = request.params.as_ref().unwrap_or(&Value::Null);
     request.method == "item/commandExecution/requestApproval"
         && codex_command_refusal(params, worktree).is_none()
-        && codex_command_is_post(params, pr)
+        && codex_command_is_post(params, url)
 }
 
-fn codex_command_is_post(input: &Value, pr: u64) -> bool {
+fn codex_command_is_post(input: &Value, url: &str) -> bool {
     input
         .get("command")
         .and_then(Value::as_str)
-        .is_some_and(|c| crate::permissions::is_wrapped_review_post_command(c, pr))
+        .is_some_and(|c| crate::permissions::is_wrapped_review_post_command(c, url))
 }
 
 /// Why an approval is refused in a project-page review session.
@@ -241,25 +241,25 @@ pub const PROJECT_REVIEW_REFUSED: &str = "review_permission_ceiling: a pull requ
 /// The refusal for approving this pending prompt in a workspace made to review
 /// a pull request, or `None` to allow it. The command is judged again here,
 /// when it is approved, so nothing that reached the queue another way is run.
-/// `post_pr` is the pull request the session may post on
-/// ([`crate::factory::orchestration::SessionFactoryInfo::post_pr`]).
+/// `post_url` is the pull request the session may post on
+/// ([`crate::factory::orchestration::SessionFactoryInfo::post_url`]).
 /// Approving a plan or answering a question grants nothing: the level is
 /// pinned.
 pub fn project_review_refusal(
-    post_pr: Option<u64>,
+    post_url: Option<&str>,
     tool_name: &str,
     input: &Value,
 ) -> Option<&'static str> {
     let allowed = match tool_name {
         "ExitPlanMode" | "AskUserQuestion" => true,
-        "Bash" => post_pr.is_some_and(|pr| {
+        "Bash" => post_url.is_some_and(|url| {
             input
                 .get("command")
                 .and_then(Value::as_str)
-                .is_some_and(|c| crate::permissions::is_review_post_command(c, pr))
+                .is_some_and(|c| crate::permissions::is_review_post_command(c, url))
         }),
         super::codex_app_server::CODEX_COMMAND_APPROVAL_TOOL => {
-            post_pr.is_some_and(|pr| codex_command_is_post(input, pr))
+            post_url.is_some_and(|url| codex_command_is_post(input, url))
         }
         _ => false,
     };
@@ -659,11 +659,11 @@ async fn deliver<W, R>(
 /// Answer `message` when it is an approval request of a Codex review session
 /// (`level` is [`CodexPermissionLevel::Review`]). Returns `true` when it was
 /// answered; `false` leaves it to the normal route. Other levels are never
-/// touched. With `review_post_pr` (a project-page review), a post on that pull
+/// touched. With `review_post_url` (a project-page review), a post on that pull
 /// request is left to the normal route too, which asks the user.
 pub(crate) async fn intercept_codex<W: AsyncWrite + Unpin>(
     level: CodexPermissionLevel,
-    review_post_pr: Option<u64>,
+    review_post_url: Option<&str>,
     worktree: &Path,
     message: &JsonRpcMessage,
     pid: u32,
@@ -676,7 +676,7 @@ pub(crate) async fn intercept_codex<W: AsyncWrite + Unpin>(
     let JsonRpcMessage::Request(request) = message else {
         return false;
     };
-    if review_post_pr.is_some_and(|pr| is_codex_review_post(request, worktree, pr)) {
+    if review_post_url.is_some_and(|url| is_codex_review_post(request, worktree, url)) {
         return false;
     }
     let Some(answer) = codex_review_answer(request, worktree) else {

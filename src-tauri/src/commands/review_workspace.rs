@@ -8,16 +8,20 @@
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use async_trait::async_trait;
-use claudette::agent::{AgentEvent, StreamEvent};
+use claudette::agent::AgentEvent;
 use claudette::db::{Database, WorkspaceScmLinkRow};
-use claudette::model::Workspace;
+use claudette::model::{Repository, Workspace};
 use claudette::ops::NoopHooks;
+use claudette::ops::review_turns::{self, ReviewCoordinator};
 use claudette::ops::review_workspace::{
-    self as op, ReviewCoordinator, ReviewHost, ReviewOutcome, ReviewTurnId, ReviewWorkspaceParams,
+    self as op, ReviewHost, ReviewOutcome, ReviewWorkspaceParams,
 };
-use claudette::ops::workspace::{SetupResult, read_branch_prefix_settings, resolve_branch_prefix};
+use claudette::ops::workspace::{
+    SetupResult, has_setup_script, read_branch_prefix_settings, resolve_branch_prefix,
+};
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::plugin_runtime::{PluginError, PluginRegistry};
 use serde::{Deserialize, Serialize};
@@ -45,6 +49,7 @@ pub struct ReviewRequest {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// Don't run the repository's setup script even if it runs automatically.
     #[serde(default)]
     pub skip_setup: bool,
     /// Values for the repository's declared `required_inputs`.
@@ -62,6 +67,10 @@ pub struct ReviewWorkspaceResult {
     pub head_sha: Option<String>,
     pub link: WorkspaceScmLinkRow,
     pub setup_result: Option<SetupResult>,
+    /// The repository has a setup script and it was not run in this new
+    /// workspace: it isn't set to run automatically, or `skip_setup` was
+    /// given. `run_workspace_setup` runs it.
+    pub setup_skipped: bool,
 }
 
 /// Start a review of a pull request, in a new workspace or its existing one.
@@ -131,17 +140,24 @@ async fn create_inner(
 
     let session = out.default_session_id.as_str();
     let mut setup_result = None;
+    let mut setup_skipped = false;
     if out.outcome == ReviewOutcome::Created {
         // The level is pinned by the link; this is what the picker shows.
         db.set_app_setting(&format!("permission_level:{session}"), "review")
             .map_err(|e| e.to_string())?;
         let _ = app.emit(LINK_UPDATED_EVENT, &out.link);
+        let run_setup = runs_setup(&repo, &request);
+        setup_skipped = !run_setup
+            && has_setup_script(
+                std::path::Path::new(&repo.path),
+                repo.setup_script.as_deref(),
+            );
         setup_result = super::workspace::provision_created_workspace(
             &repo,
             &out.workspace,
             &out.worktree_path,
             None,
-            request.skip_setup,
+            !run_setup,
             false,
             app,
             state,
@@ -163,7 +179,7 @@ async fn create_inner(
         let prompt = request
             .prompt
             .filter(|p| !p.trim().is_empty())
-            .unwrap_or_else(|| op::default_review_prompt(request.number));
+            .unwrap_or_else(|| op::default_review_prompt(request.number, &out.link.url));
         REVIEWS.begin(session, &out.workspace.id, head);
         let sent = super::scheduling::dispatch_prompt_with(
             app.clone(),
@@ -192,7 +208,14 @@ async fn create_inner(
         head_sha: out.head_sha,
         link: out.link,
         setup_result,
+        setup_skipped,
     })
+}
+
+/// Whether a new review workspace runs the setup script. Nobody is asked here,
+/// so it runs only when the user has said it may run unasked.
+fn runs_setup(repo: &Repository, request: &ReviewRequest) -> bool {
+    repo.setup_script_auto_run && !request.skip_setup
 }
 
 /// The backend and model the review will run on, refused here when it can't
@@ -251,61 +274,55 @@ impl ReviewHost for AppReviewHost<'_> {
     }
 
     async fn is_busy(&self, workspace_id: &str) -> bool {
-        self.state.agents.read().await.values().any(|s| {
-            s.workspace_id == workspace_id
-                && (s.active_pid.is_some()
-                    || !s.running_background_tasks.is_empty()
-                    || s.background_wake_active)
-        })
+        let agents = self.state.agents.read().await;
+        agents
+            .iter()
+            .any(|(id, s)| s.workspace_id == workspace_id && session_is_busy(id, s))
     }
+}
+
+/// Whether an agent works in this session: in a turn, or as a child agent or
+/// background task that outlived its turn.
+fn session_is_busy(chat_session_id: &str, session: &AgentSessionState) -> bool {
+    session.active_pid.is_some()
+        || !session.running_background_tasks.is_empty()
+        || session.background_wake_active
+        || REVIEWS.has_live_children(chat_session_id, Instant::now())
 }
 
 // ----- the review turn -----
 
-/// The review a chat turn carries out, watched to its end.
+/// The review a chat turn carries out, watched to its end. The rules are
+/// core's, in `claudette::ops::review_turns`.
 #[derive(Debug)]
 pub(crate) struct ReviewTurn {
-    id: ReviewTurnId,
-    succeeded: Option<bool>,
+    session: String,
+    turn: review_turns::ReviewTurn,
 }
 
 impl ReviewTurn {
     pub(crate) fn claim(chat_session_id: &str) -> Option<Self> {
-        REVIEWS.claim(chat_session_id).map(|id| Self {
-            id,
-            succeeded: None,
-        })
+        REVIEWS
+            .claim(chat_session_id, Instant::now())
+            .map(|turn| Self {
+                session: chat_session_id.to_string(),
+                turn,
+            })
     }
 
-    /// The turn's first `Result` decides. Claude Code reports a usage-limit or
-    /// login failure as a "success" with `is_error`.
     pub(crate) fn observe(&mut self, event: &AgentEvent) {
-        if let AgentEvent::Stream(StreamEvent::Result {
-            subtype, is_error, ..
-        }) = event
-            && self.succeeded.is_none()
-        {
-            self.succeeded = Some(subtype == "success" && *is_error != Some(true));
-        }
+        REVIEWS.observe(&self.session, &mut self.turn, event, Instant::now());
     }
 
-    /// Whether the review was carried out. Without a `Result` (the process
-    /// died) nothing was reviewed, and a turn that ends on a plan to approve
-    /// or a question to answer has only paused.
-    fn completed(&self, session: Option<&AgentSessionState>) -> bool {
-        self.succeeded == Some(true)
-            && session.is_none_or(|s| !s.needs_attention && s.pending_permissions.is_empty())
-    }
-
-    /// The turn's event stream closed. Records the reviewed commit in the
-    /// background; never blocks the stream.
-    pub(crate) fn finish(self, app: &AppHandle, chat_session_id: &str) {
-        let (app, session) = (app.clone(), chat_session_id.to_string());
+    /// The turn's event stream closed. Settles the review in the background;
+    /// never blocks the stream.
+    pub(crate) fn finish(self, app: &AppHandle) {
+        let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let state = app.state::<AppState>();
-            let completed = self.completed(state.agents.read().await.get(&session));
+            let waits = waits_on_user(state.agents.read().await.get(&self.session));
             let recorded = Database::open(&state.db_path)
-                .and_then(|db| REVIEWS.finish(&db, &session, self.id, completed));
+                .and_then(|db| REVIEWS.finish(&db, &self.session, self.turn, waits));
             match recorded {
                 Ok(Some(link)) => {
                     let _ = app.emit(LINK_UPDATED_EVENT, &link);
@@ -313,13 +330,28 @@ impl ReviewTurn {
                 Ok(None) => {}
                 Err(e) => tracing::error!(
                     target: "claudette::workspace",
-                    chat_session_id = %session,
+                    chat_session_id = %self.session,
                     error = %e,
                     "could not record the reviewed commit"
                 ),
             }
         });
     }
+}
+
+/// Whether the session stopped on a plan to approve or a question to answer:
+/// its turn has only paused, however its `Result` reads.
+fn waits_on_user(session: Option<&AgentSessionState>) -> bool {
+    session.is_some_and(|s| s.needs_attention || !s.pending_permissions.is_empty())
+}
+
+/// An event of a chat's agent process, in or between turns.
+pub(crate) fn observe_process(chat_session_id: &str, pid: u32, event: &AgentEvent) {
+    REVIEWS.observe_process(chat_session_id, pid, event, Instant::now());
+}
+
+pub(crate) fn process_gone(chat_session_id: &str, pid: u32) {
+    REVIEWS.process_gone(chat_session_id, pid);
 }
 
 /// The user stopped the session: whatever its turn still reports, the review

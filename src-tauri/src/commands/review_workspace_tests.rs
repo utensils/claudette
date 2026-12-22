@@ -1,61 +1,28 @@
 use super::*;
 
-fn result_event(subtype: &str, is_error: Option<bool>) -> AgentEvent {
-    let mut event = json!({ "type": "result", "subtype": subtype });
-    if let Some(is_error) = is_error {
-        event["is_error"] = json!(is_error);
+fn system_event(subtype: &str, task: &str, status: Option<&str>) -> AgentEvent {
+    let mut event = json!({ "type": "system", "subtype": subtype, "task_id": task });
+    if let Some(status) = status {
+        event["status"] = json!(status);
     }
     AgentEvent::Stream(serde_json::from_value(event).unwrap())
-}
-
-/// The review's own end, as the chat stream reports it.
-#[test]
-fn a_review_turn_succeeds_only_on_a_successful_first_result() {
-    let outcome = |events: &[AgentEvent]| {
-        let session = uuid::Uuid::new_v4().to_string();
-        REVIEWS.begin(&session, "w", "sha");
-        let mut turn = ReviewTurn::claim(&session).unwrap();
-        for event in events {
-            turn.observe(event);
-        }
-        REVIEWS.cancel(&session);
-        turn.succeeded
-    };
-    assert_eq!(outcome(&[]), None);
-    assert_eq!(outcome(&[result_event("success", None)]), Some(true));
-    assert_eq!(outcome(&[result_event("success", Some(false))]), Some(true));
-    // A usage limit or a failed login.
-    assert_eq!(outcome(&[result_event("success", Some(true))]), Some(false));
-    assert_eq!(
-        outcome(&[
-            result_event("error_during_execution", None),
-            result_event("success", None)
-        ]),
-        Some(false)
-    );
 }
 
 /// A turn that ends on a plan to approve or a question to answer has only
 /// paused, however its `Result` reads.
 #[test]
-fn a_turn_that_ends_waiting_on_the_user_is_not_a_finished_review() {
+fn a_session_with_an_open_question_waits_on_the_user() {
     use crate::state::AttentionKind;
-    let session = uuid::Uuid::new_v4().to_string();
-    REVIEWS.begin(&session, "w", "sha");
-    let mut turn = ReviewTurn::claim(&session).unwrap();
-    REVIEWS.cancel(&session);
     let mut agent = crate::ipc::tests::fresh_agent_state("s", None);
-
-    assert!(!turn.completed(Some(&agent)), "no result yet");
-    turn.observe(&result_event("success", None));
-    assert!(turn.completed(Some(&agent)) && turn.completed(None));
+    assert!(!waits_on_user(Some(&agent)) && !waits_on_user(None));
     for kind in [AttentionKind::Plan, AttentionKind::Ask] {
         agent.needs_attention = true;
         agent.attention_kind = Some(kind);
-        assert!(!turn.completed(Some(&agent)));
+        assert!(waits_on_user(Some(&agent)));
     }
     // Looking at the chat clears the badge, not the open request.
     agent.reset_attention();
+    assert!(!waits_on_user(Some(&agent)));
     let plan = crate::state::PendingPermission {
         child_owned: false,
         request_id: "r".into(),
@@ -63,7 +30,75 @@ fn a_turn_that_ends_waiting_on_the_user_is_not_a_finished_review() {
         original_input: json!({}),
     };
     agent.pending_permissions.insert("t".into(), plan);
-    assert!(!turn.completed(Some(&agent)));
+    assert!(waits_on_user(Some(&agent)));
+}
+
+/// A re-review would move the worktree under a child agent that outlived its
+/// turn: such a session has no turn and no background task on record.
+#[test]
+fn a_live_child_agent_keeps_the_workspace_busy() {
+    let session = uuid::Uuid::new_v4().to_string();
+    let mut agent = crate::ipc::tests::fresh_agent_state("w", None);
+    agent.active_pid = None;
+    assert!(!session_is_busy(&session, &agent));
+
+    let started = system_event("task_started", "c", None);
+    observe_process(&session, 1, &started);
+    assert!(session_is_busy(&session, &agent));
+    observe_process(
+        &session,
+        1,
+        &system_event("task_notification", "c", Some("completed")),
+    );
+    assert!(!session_is_busy(&session, &agent));
+
+    observe_process(&session, 1, &started);
+    process_gone(&session, 1);
+    assert!(!session_is_busy(&session, &agent));
+
+    agent.active_pid = Some(1);
+    assert!(session_is_busy(&session, &agent));
+}
+
+/// Setup runs unasked only when the repository is set to; what was left out is
+/// reported by whether there is a script at all.
+#[test]
+fn setup_runs_only_when_it_may_run_unasked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut repo = Repository {
+        id: "r".into(),
+        name: "r".into(),
+        path: dir.path().to_string_lossy().into_owned(),
+        path_slug: "r".into(),
+        icon: None,
+        setup_script: Some("make".into()),
+        custom_instructions: None,
+        sort_order: 0,
+        branch_rename_preferences: None,
+        setup_script_auto_run: false,
+        archive_script: None,
+        archive_script_auto_run: false,
+        base_branch: None,
+        default_remote: None,
+        required_inputs: None,
+        path_valid: true,
+        created_at: String::new(),
+    };
+    let mut request = ReviewRequest::default();
+    assert!(!runs_setup(&repo, &request));
+    repo.setup_script_auto_run = true;
+    assert!(runs_setup(&repo, &request));
+    request.skip_setup = true;
+    assert!(!runs_setup(&repo, &request));
+
+    assert!(has_setup_script(dir.path(), Some("make")));
+    assert!(!has_setup_script(dir.path(), None));
+    std::fs::write(
+        dir.path().join(".claudette.json"),
+        r#"{ "scripts": { "setup": "make" } }"#,
+    )
+    .unwrap();
+    assert!(has_setup_script(dir.path(), None));
 }
 
 #[test]

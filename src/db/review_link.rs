@@ -33,12 +33,30 @@ pub struct ReviewWorkspaceLink {
     pub head_sha: Option<String>,
 }
 
+/// The pull request a session's workspace was made to review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewedPr {
+    pub number: i64,
+    /// As the SCM provider gave it.
+    pub url: String,
+}
+
 const ACTIVE_REVIEW_SQL: &str = "SELECT l.workspace_id, l.number, l.review_head_sha
      FROM workspace_scm_links l
      JOIN workspaces w ON w.id = l.workspace_id
      WHERE l.repo_id = ?1 AND l.kind = 'pr' AND l.number = ?2
        AND l.purpose = 'review' AND w.status = 'active'
      ORDER BY l.created_at DESC, l.workspace_id LIMIT 1";
+
+/// The other active workspaces that review the same pull request as review
+/// workspace `?1`.
+pub(super) const OTHER_ACTIVE_REVIEWS: &str = "FROM workspace_scm_links mine
+     JOIN workspace_scm_links l
+       ON l.repo_id = mine.repo_id AND l.kind = mine.kind
+      AND l.number = mine.number AND l.workspace_id != mine.workspace_id
+     JOIN workspaces w ON w.id = l.workspace_id
+     WHERE mine.workspace_id = ?1 AND mine.purpose = 'review'
+       AND l.purpose = 'review' AND w.status = 'active'";
 
 fn read_review_link(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReviewWorkspaceLink> {
     Ok(ReviewWorkspaceLink {
@@ -60,6 +78,18 @@ impl Database {
             .query_row(ACTIVE_REVIEW_SQL, params![repo_id, number], |row| {
                 read_review_link(row)
             })
+            .optional()
+    }
+
+    /// The name of another active workspace that reviews the same pull request
+    /// as review workspace `workspace_id`. `None` for any other workspace.
+    pub fn other_active_review(&self, workspace_id: &str) -> rusqlite::Result<Option<String>> {
+        self.conn
+            .query_row(
+                &format!("SELECT w.name {OTHER_ACTIVE_REVIEWS} LIMIT 1"),
+                params![workspace_id],
+                |row| row.get(0),
+            )
             .optional()
     }
 
@@ -162,17 +192,24 @@ impl Database {
             .optional()
     }
 
-    /// The pull request number a chat session's workspace was made to
-    /// review; `None` for a session in any other workspace. Two primary-key
+    /// The pull request a chat session's workspace was made to review; `None` for a session in any other workspace. Two primary-key
     /// lookups: every send reads it.
-    pub fn reviewed_pr_for_session(&self, chat_session_id: &str) -> rusqlite::Result<Option<i64>> {
+    pub fn reviewed_pr_for_session(
+        &self,
+        chat_session_id: &str,
+    ) -> rusqlite::Result<Option<ReviewedPr>> {
         self.conn
             .query_row(
-                "SELECT l.number FROM chat_sessions s
+                "SELECT l.number, l.url FROM chat_sessions s
                  JOIN workspace_scm_links l ON l.workspace_id = s.workspace_id
                  WHERE s.id = ?1 AND l.purpose = 'review'",
                 params![chat_session_id],
-                |row| row.get(0),
+                |row| {
+                    Ok(ReviewedPr {
+                        number: row.get(0)?,
+                        url: row.get(1)?,
+                    })
+                },
             )
             .optional()
     }

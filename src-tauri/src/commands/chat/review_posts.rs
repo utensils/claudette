@@ -12,20 +12,21 @@ use claudette::agent::review_gate::project_review_refusal;
 use claudette::db::Database;
 use claudette::factory::orchestration::{SessionFactoryInfo, session_info};
 use claudette::permissions::{
-    POST_FORM_HINT, is_review_post_command, is_review_tools, looks_like_review_post,
+    is_review_post_command, is_review_tools, looks_like_review_post, post_form_hint,
 };
 use serde_json::{Value, json};
 
 use crate::state::PendingPermission;
 
-/// The pull request the session may ask the user to post on. Read only for a
+/// The URL of the pull request the session may ask the user to post on. Read only for a
 /// Bash request. A failed read grants nothing: the post is refused.
-pub(super) fn post_pr(db_path: &Path, chat_session_id: &str, tool_name: &str) -> Option<u64> {
+pub(super) fn post_url(db_path: &Path, chat_session_id: &str, tool_name: &str) -> Option<String> {
     if tool_name != "Bash" {
         return None;
     }
     let db = Database::open(db_path).ok()?;
-    session_info(&db, chat_session_id).ok()?.post_pr()
+    let info = session_info(&db, chat_session_id).ok()?;
+    info.post_url().map(str::to_string)
 }
 
 /// What a Bash call is to a project-page reviewer.
@@ -39,12 +40,13 @@ pub(super) enum Post {
     No,
 }
 
-pub(super) fn judge(session_tools: &[String], post_pr: Option<u64>, input: &Value) -> Post {
+pub(super) fn judge(session_tools: &[String], post_url: Option<&str>, input: &Value) -> Post {
     let command = input.get("command").and_then(Value::as_str);
-    let (Some(pr), Some(command), true) = (post_pr, command, is_review_tools(session_tools)) else {
+    let (Some(url), Some(command), true) = (post_url, command, is_review_tools(session_tools))
+    else {
         return Post::No;
     };
-    if is_review_post_command(command, pr) {
+    if is_review_post_command(command, url) {
         Post::Ask
     } else if looks_like_review_post(command) {
         Post::Malformed
@@ -57,8 +59,8 @@ fn deny(message: &str) -> Value {
     json!({ "behavior": "deny", "message": message })
 }
 
-pub(super) fn malformed_response() -> Value {
-    deny(&format!("This post was refused. {POST_FORM_HINT}"))
+pub(super) fn malformed_response(url: &str) -> Value {
+    deny(&format!("This post was refused. {}", post_form_hint(url)))
 }
 
 /// The reply for a post the user did not approve.
@@ -86,7 +88,7 @@ impl ProjectReview {
     /// Refuse approving anything but a plan or a post on the own pull request.
     pub(super) fn check_approval(&self, pending: &PendingPermission) -> Result<(), String> {
         match project_review_refusal(
-            self.0.post_pr(),
+            self.0.post_url(),
             &pending.tool_name,
             &pending.original_input,
         ) {

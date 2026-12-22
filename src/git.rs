@@ -655,15 +655,16 @@ pub async fn is_ancestor(
 }
 
 /// Put a worktree on `commit`: on `branch`, which is moved there, or detached
-/// without one. Not forced: git refuses when that would overwrite uncommitted
-/// changes. A moved branch's old commits are dropped, so the caller checks
-/// them.
+/// without one. Not forced: git refuses when that would overwrite an
+/// uncommitted change or an untracked file, ignored ones included (by default
+/// `checkout` replaces an ignored file that the new commit tracks). A moved
+/// branch's old commits are dropped, so the caller checks them.
 pub async fn move_worktree(
     worktree_path: &str,
     branch: Option<&str>,
     commit: &str,
 ) -> Result<(), GitError> {
-    let mut args = vec!["checkout"];
+    let mut args = vec!["checkout", "--no-overwrite-ignore"];
     match branch {
         Some(branch) => args.extend(["--no-track", "-B", branch]),
         None => args.push("--detach"),

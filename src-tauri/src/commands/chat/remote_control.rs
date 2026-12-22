@@ -450,6 +450,13 @@ async fn ensure_persistent_session_for_remote_control(
         )
         .await;
         if let Ok(db) = Database::open(db_path) {
+            if db
+                .review_link_row(&workspace.id)
+                .map_err(|e| e.to_string())?
+                .is_some()
+            {
+                resolved.keep_users_gh_target();
+            }
             crate::commands::env::merge_workspace_input_env(&db, &workspace.id, &mut resolved);
         }
         resolved

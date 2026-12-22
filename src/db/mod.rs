@@ -98,7 +98,7 @@ pub use settings::RepositoryMcpServer;
 mod scm;
 
 mod review_link;
-pub use review_link::{NewReviewLink, ReviewWorkspaceLink};
+pub use review_link::{NewReviewLink, ReviewWorkspaceLink, ReviewedPr};
 pub use scm::{RepoScmListCacheRow, ScmStatusCacheRow, WorkspaceScmLinkRow, work_purpose};
 
 mod scheduling;

@@ -692,9 +692,17 @@ impl Database {
     /// `try_delete_archived_workspace_with_summary` guard then refuses
     /// the delete because the SQL precondition (`status =
     /// 'archived'`) is no longer satisfied.
+    ///
+    /// Also `Ok(false)` for a review workspace whose pull request has another
+    /// active one: at most one may be active. Callers ask
+    /// [`Database::other_active_review`] first, to say so.
     pub fn try_claim_archived_for_restore(&self, id: &str) -> Result<bool, rusqlite::Error> {
         let updated = self.conn.execute(
-            "UPDATE workspaces SET status = 'active' WHERE id = ?1 AND status = 'archived'",
+            &format!(
+                "UPDATE workspaces SET status = 'active' WHERE id = ?1 AND status = 'archived'
+                 AND NOT EXISTS (SELECT 1 {})",
+                super::review_link::OTHER_ACTIVE_REVIEWS
+            ),
             params![id],
         )?;
         Ok(updated > 0)

@@ -16,11 +16,19 @@ describe("createReviewWorkspace", () => {
     model: "opus",
     effort: null,
     input_values: null,
+    skip_setup: false,
   };
 
   it("sends the request under the names the backend reads", async () => {
     await createReviewWorkspace({ repoId: "r1", number: 7, model: "opus" });
     expect(invoke).toHaveBeenCalledWith("create_review_workspace", { request });
+  });
+
+  it("can leave the setup script out", async () => {
+    await createReviewWorkspace({ repoId: "r1", number: 7, model: "opus", skipSetup: true });
+    expect(invoke).toHaveBeenCalledWith("create_review_workspace", {
+      request: { ...request, skip_setup: true },
+    });
   });
 
   it("goes to the paired server that owns the repository", async () => {
