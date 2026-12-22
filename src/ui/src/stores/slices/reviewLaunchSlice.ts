@@ -10,12 +10,25 @@ export interface ReviewLaunchArgs {
   model?: string;
   backendId?: string;
   effort?: string;
+  /** The repository's required inputs, once asked for. */
+  inputValues?: Record<string, string>;
 }
+
+/** Why a click came to nothing: the backend's own words, or its workspace is
+ *  busy with something else. */
+export type ReviewLaunchFailure =
+  | { kind: "error"; message: string }
+  | { kind: "busy" };
 
 /** The UI's own state of a click, between it and the backend's answer. */
 export type ReviewLaunch =
   | { status: "pending" }
-  | { status: "failed"; error: string; args: ReviewLaunchArgs; failedAt: number };
+  | {
+      status: "failed";
+      failure: ReviewLaunchFailure;
+      args: ReviewLaunchArgs;
+      failedAt: number;
+    };
 
 export interface ReviewLaunchSlice {
   /** Keyed by `reviewLaunchKey`. Held here, not in a row, so that rows
@@ -26,7 +39,11 @@ export interface ReviewLaunchSlice {
   /** Claims the pull request. `false` when a start is already under way, so a
    *  second click in the same tick does nothing. */
   beginReviewLaunch: (key: string) => boolean;
-  failReviewLaunch: (key: string, error: string, args: ReviewLaunchArgs) => void;
+  failReviewLaunch: (
+    key: string,
+    failure: ReviewLaunchFailure,
+    args: ReviewLaunchArgs,
+  ) => void;
   endReviewLaunch: (key: string) => void;
   markReviewSetupSkipped: (workspaceId: string) => void;
 }
@@ -50,11 +67,11 @@ export const createReviewLaunchSlice: StateCreator<
     }));
     return true;
   },
-  failReviewLaunch: (key, error, args) =>
+  failReviewLaunch: (key, failure, args) =>
     set((s) => ({
       reviewLaunches: {
         ...s.reviewLaunches,
-        [key]: { status: "failed", error, args, failedAt: Date.now() },
+        [key]: { status: "failed", failure, args, failedAt: Date.now() },
       },
     })),
   endReviewLaunch: (key) =>

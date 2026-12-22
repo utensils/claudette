@@ -13,6 +13,7 @@ import type { ReviewRun, ReviewRunState } from "../../types/reviewState";
 import type { Workspace } from "../../types/workspace";
 import { actUi, cleanupUi, renderUi } from "../ui/test-render";
 import { PullRequestWorkspaceSlot } from "./PullRequestWorkspaceSlot";
+import { subagentSessionKey } from "../../types/subagent";
 
 const NOW = new Date("2026-12-22T12:00:00Z");
 const HEAD = "b".repeat(40);
@@ -90,6 +91,8 @@ beforeEach(() => {
     workspaceScmLinks: {},
     sessionsByWorkspace: {},
     agentApprovals: {},
+    agentQuestions: {},
+    subagentControls: {},
     reviewLaunches: {},
     reviewSetupSkipped: {},
     settingsOpen: false,
@@ -174,14 +177,16 @@ describe("the states", () => {
   });
 
   it.each([
-    [{ attention_kind: "Ask" as const }, {}, "Has a question for you", "needs-you"],
+    [{ attention_kind: "Ask" as const }, {}, "Waiting for you", "needs-you"],
+    [{ attention_kind: "Ask" as const }, { questions: { s1: {} } }, "Has a question for you", "needs-you"],
     [{ attention_kind: "Plan" as const }, {}, "Has a plan for you to approve", "plan"],
-    [{ attention_kind: "Ask" as const }, { s1: {} }, "Waiting for your approval", "needs-you"],
-  ])("3: says what waits (%#) and opens it there", async (attention, approvals, text, state) => {
+    [{ attention_kind: "Ask" as const }, { approvals: { s1: {} } }, "Waiting for your approval", "needs-you"],
+  ])("3: says what waits (%#) and opens it there", async (attention, waiting, text, state) => {
     seed({ review_run: run("running") });
     useAppStore.setState({
       sessionsByWorkspace: { "review-1": [session({ needs_attention: true, ...attention })] },
-      agentApprovals: approvals as never,
+      agentApprovals: ((waiting as { approvals?: object }).approvals ?? {}) as never,
+      agentQuestions: ((waiting as { questions?: object }).questions ?? {}) as never,
     });
     const ui = await render();
     expect(ui.textContent).toContain(text);
@@ -378,7 +383,14 @@ describe("starting a review", () => {
   it("tries again with what was asked", async () => {
     const args = { repoId: "repo-1", number: 1, note: "retries" };
     useAppStore.setState({
-      reviewLaunches: { "repo-1#1": { status: "failed", error: "x", args, failedAt: 0 } },
+      reviewLaunches: {
+        "repo-1#1": {
+          status: "failed",
+          failure: { kind: "error", message: "x" },
+          args,
+          failedAt: 0,
+        },
+      },
     });
     backend.createReviewWorkspace.mockResolvedValue(result(1));
     await click(main(await render())!);
@@ -402,5 +414,77 @@ describe("starting a review", () => {
     );
     expect(useAppStore.getState().reviewLaunches).toEqual({});
     expect(ui.textContent).not.toContain("The worktree is missing.");
+  });
+});
+
+describe("busy, own workspace and child requests", () => {
+  it("stays pending on a row that left the page and came back", async () => {
+    const calls = deferred();
+    await click(main(await render())!);
+    await cleanupUi();
+    const ui = await render();
+    expect(ui.textContent).toContain("Starting review…");
+    await actUi(() => calls[0].resolve(result(1)));
+    expect(useAppStore.getState().reviewLaunches).toEqual({});
+    expect(openLink(ui)).toBeDefined();
+  });
+
+  it("shows a busy workspace's reason and retries with what was asked", async () => {
+    seed({ reviewed_sha: OLD });
+    backend.createReviewWorkspace.mockResolvedValue({
+      ...result(1),
+      outcome: "already_running",
+      link: link("review-1", { reviewed_sha: OLD }),
+    });
+    const ui = await render();
+    await click(main(ui)!);
+    expect(ui.querySelector('[role="alert"]')!.textContent).toBe(
+      "This review's workspace is busy with another task. Try again when it finishes.",
+    );
+    expect(main(ui)!.textContent).toBe("Try again");
+    await click(main(ui)!);
+    expect(backend.createReviewWorkspace).toHaveBeenCalledTimes(2);
+    expect(backend.createReviewWorkspace).toHaveBeenLastCalledWith({
+      repoId: "repo-1",
+      number: 1,
+    });
+  });
+
+  it("lets a workspace of your own win over an old failure, and forgets it", async () => {
+    useAppStore.setState({
+      reviewLaunches: {
+        "repo-1#1": {
+          status: "failed",
+          failure: { kind: "error", message: "no network" },
+          args: { repoId: "repo-1", number: 1 },
+          failedAt: 0,
+        },
+      },
+      workspaces: [workspace("mine", { branch_name: "feat/1" })],
+    });
+    const ui = await render();
+    expect(ui.textContent).toContain("Your workspace");
+    expect(ui.querySelector('[role="alert"]')).toBeNull();
+    expect(useAppStore.getState().reviewLaunches).toEqual({});
+  });
+
+  it.each([
+    ["Bash", "Waiting for your approval"],
+    ["AskUserQuestion", "Has a question for you"],
+    ["ExitPlanMode", "Has a plan for you to approve"],
+  ])("words a child agent's %s request", async (tool_name, text) => {
+    seed({ review_run: run("waiting") });
+    useAppStore.setState({
+      sessionsByWorkspace: {
+        "review-1": [session({ needs_attention: true, attention_kind: "Ask" })],
+      },
+    });
+    const id = useAppStore.getState().sessionsByWorkspace["review-1"][0].id;
+    useAppStore.setState({
+      subagentControls: {
+        [subagentSessionKey(null, id)]: [{ tool_use_id: "t", tool_name, input: {} }],
+      },
+    });
+    expect((await render()).textContent).toContain(text);
   });
 });

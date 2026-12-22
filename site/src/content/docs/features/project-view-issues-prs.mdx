@@ -36,7 +36,7 @@ If a refresh fails, the earlier rows stay on screen under **Couldn't refresh**, 
 
 ## Review a pull request
 
-**Review** starts an agent on the pull request in the background. You stay on the page, so you can start several. If the repository has required inputs, Claudette asks for them first; cancelling starts nothing. If the review workspace is busy with something else, such as a chat turn of yours, the row says why and nothing starts. Your model choice and note are kept for a retry.
+**Review** starts an agent on the pull request in the background. You stay on the page, so you can start several. If the project has [required inputs](/claudette/features/required-inputs/), Claudette asks for them before it makes a new review workspace, one prompt at a time. Cancelling starts nothing. Reviewing again in an existing workspace doesn't ask.
 
 The arrow beside it changes this one review: the model, the effort (if the model has one), and a note added to the prompt. It also says whose prompt will run and links to the project's review settings.
 
@@ -47,7 +47,7 @@ The prompt and model come from [your project settings, then `.claudette.json`, t
 | **Review** | No review of yours is known. | Start one. |
 | **Starting review…** | You just clicked. | Wait. |
 | **Reviewing · 4m** | A review is running. | Open the workspace. |
-| **Has a question for you**, **Has a plan for you to approve**, **Waiting for your approval**, **Waiting for you** | The review is waiting for you. | Open the workspace to answer. |
+| **Has a question for you**, **Has a plan for you to approve**, **Waiting for your approval**, **Waiting for you** | The review is waiting for you. **Waiting for you** means Claudette can't tell what kind of request it is. | Open the workspace to answer. |
 | **Reviewed yesterday, nothing new** | Nothing was pushed since. Without a latest commit from the provider, only the date shows. | Open the workspace. |
 | **Review 3 new commits** | The pull request moved on since the review. | Review what's new. |
 | **Review new changes** | It moved on, but the commits can't be counted, for example after a force push. | Review again. |
@@ -55,7 +55,8 @@ The prompt and model come from [your project settings, then `.claudette.json`, t
 | **Review workspace** | There is a review workspace, but no record of how its review went. | **Review again**, or open it. |
 | **You reviewed this Dec 18** | You reviewed it on the provider, or in a workspace that is now archived. | **Review again**. |
 | **Your workspace** | You have a workspace on its branch, or one you sent it to. There is no **Review** button then. | Open it. |
-| **Couldn't start the review** | The reason is shown. | **Try again** with the same options. |
+| **Couldn't start the review** | The reason is shown. | **Try again** with the same options and inputs. |
+| **This review's workspace is busy with another task** | Something else is running there, such as a message you sent. Nothing started. | **Try again** when it finishes. Your options and inputs are kept. |
 
 Rows from a fork also say **Its code won't run until you allow it**. **Setup script not run** marks a review you started from this page whose setup script was skipped; the note goes away when you restart Claudette.
 

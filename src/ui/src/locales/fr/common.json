@@ -495,6 +495,7 @@
   "pr_ws_you_reviewed": "Vous l'avez déjà relue",
   "pr_ws_yours": "Votre espace de travail",
   "pr_ws_link_aria": "Ouvrir l'espace de travail {{name}} : {{state}}",
+  "pr_ws_busy": "L’espace de travail de cette relecture est occupé par une autre tâche. Réessayez quand elle sera terminée.",
   "pr_ws_start_failed": "Impossible de lancer la relecture : {{error}}",
   "pr_ws_try_again": "Réessayer",
   "pr_ws_fork": "Son code ne s'exécutera pas sans votre autorisation",

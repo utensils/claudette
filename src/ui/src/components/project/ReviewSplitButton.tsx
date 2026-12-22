@@ -67,7 +67,6 @@ export function ReviewSplitButton({
           repoId={repoId}
           pr={pr}
           anchor={arrow.current}
-          busy={false}
           onClose={close}
           onStart={(args) => {
             setOpen(false);
