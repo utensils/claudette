@@ -3,9 +3,11 @@
 //! and answer its prompts.
 //!
 //! [`AgentHost`] is the seam. The desktop app implements it over its live
-//! sessions. [`SessionLocks`] orders sends, stops and
-//! turn ends within the process. What a run is, and where it is stored,
-//! belongs to the caller: nothing here knows.
+//! sessions; tests use the fake in `fake.rs`, so a runner can be tested
+//! without agents or worktrees. [`SessionLocks`] orders sends, stops and
+//! turn ends within the process, and [`turn`] and [`deadline`] hold the
+//! decisions a runner makes about a run. What a run is, and where it is
+//! stored, belongs to the caller: nothing here knows.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -14,7 +16,12 @@ use crate::slash_commands::SlashCommand;
 
 mod branch;
 pub mod deadline;
+#[cfg(test)]
+pub(crate) mod fake;
 mod locks;
+#[cfg(test)]
+mod tests;
+pub mod turn;
 mod types;
 
 pub use branch::branch_shas;
