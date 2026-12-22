@@ -146,6 +146,7 @@ pub fn validate(def: &Definition) -> Vec<DefinitionError> {
     {
         errors.extend(steps_with_no_end(def));
         errors.extend(unlimited_loop(def));
+        errors.extend(never_approved(def));
     }
     errors
 }
@@ -297,7 +298,7 @@ fn check_gate(def: &Definition, name: &str, gate: &GateStep, errors: &mut Vec<De
             }
         }
     }
-    if def.approval_needs(gate).is_some() && !gate.on.contains_key(APPROVE) {
+    if gate.approves_commit() && !gate.on.contains_key(APPROVE) {
         errors.push(DefinitionError::NoApproveOutcome { step: name.into() });
     }
 }
@@ -354,6 +355,44 @@ fn reachable_exhausted<'a>(def: &'a Definition, name: &str, step: &'a Step) -> O
         }
     }
     None
+}
+
+/// Approvals that no run could give or use. See `outdate` in the engine: a step
+/// that writes makes every earlier result and approval stale.
+fn never_approved(def: &Definition) -> Vec<DefinitionError> {
+    let mut errors = Vec::new();
+    for (name, step) in &def.steps {
+        let Step::Gate(gate) = step else { continue };
+        if !gate.approves_commit() {
+            continue;
+        }
+        let before = def.before(name);
+        // One that is no check or review already has its own error.
+        let needs: Vec<String> = def
+            .approval_needs(name)
+            .into_iter()
+            .filter(|need| def.steps.get(need).is_some_and(Step::is_evidence))
+            .collect();
+        // Two that write take turns making each other's result stale.
+        let writers = needs.iter().filter(|n| def.steps[*n].writes()).count();
+        for requires in needs {
+            let step = name.clone();
+            if !before.contains(&requires.as_str()) {
+                errors.push(DefinitionError::RequirementNotBefore { step, requires });
+            } else if !def.result_reaches(&requires, name)
+                || (writers > 1 && def.steps[&requires].writes())
+            {
+                errors.push(DefinitionError::RequirementAlwaysStale { step, requires });
+            }
+        }
+        for scm in def.scm_without_approval(gate) {
+            errors.push(DefinitionError::ApprovalAlwaysStale {
+                step: scm.into(),
+                gate: name.clone(),
+            });
+        }
+    }
+    errors
 }
 
 /// A run that never stops must, after a while, pass only through steps whose

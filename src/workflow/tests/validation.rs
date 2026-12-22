@@ -2,7 +2,7 @@ use super::*;
 use crate::workflow::DefinitionError as E;
 use crate::workflow::format::Definition;
 
-fn errors(definition: Value) -> Vec<E> {
+pub(super) fn errors(definition: Value) -> Vec<E> {
     match Workflow::from_value(definition) {
         Ok(_) => Vec::new(),
         Err(errors) => errors,

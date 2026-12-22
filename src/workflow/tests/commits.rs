@@ -192,28 +192,6 @@ fn a_commit_after_approval_goes_back_before_source_control_acts() {
 }
 
 #[test]
-fn a_step_that_writes_after_approval_needs_a_new_one() {
-    let mut def = plan_to_pr();
-    def["steps"]["approve"]["on"]["approve"] = json!("changelog");
-    def["steps"]["changelog"] = json!({
-        "type": "agents", "use": ["writer"], "access": "write",
-        "stage": "awaiting_approval", "on": { "completed": "open_pr" }
-    });
-    let mut sim = Sim::new(def);
-    sim.finish("ready", "c0");
-    sim.answer("approve");
-    sim.finish("completed", "c1");
-    sim.finish("passed", "c1");
-    sim.review(&["reviewer"], "clean", "c1");
-    sim.answer("approve");
-    sim.expect("changelog");
-    sim.finish("completed", "c2");
-    sim.expect("checks");
-    let scm = |a: &Action| matches!(a.kind, ActionKind::RunScm { .. });
-    assert!(!sim.actions.iter().any(scm));
-}
-
-#[test]
 fn an_unknown_commit_never_counts_as_current() {
     let mut sim = Sim::at_approval();
     sim.send(unreadable());

@@ -10,6 +10,7 @@ use super::state::RunState;
 use super::{Transition, Workflow, apply};
 
 mod agents;
+mod approvals;
 mod commits;
 mod events;
 mod limits;

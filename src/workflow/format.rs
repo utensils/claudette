@@ -131,8 +131,8 @@ pub struct AgentsStep {
 pub struct GateStep {
     pub stage: TaskStage,
     /// The steps whose results on the current commit [`APPROVE`] rests on.
-    /// Left out: every command step and `findings` step when the stage is
-    /// `awaiting_approval`, and nothing otherwise (approving a plan, say).
+    /// Left out: every command step and `findings` step that can run on the
+    /// way to this gate when the stage is `awaiting_approval`, and nothing otherwise (approving a plan, say).
     /// A result only has to exist: a person may approve despite failed checks
     /// or open findings, which `RunState::evidence` holds for them to see.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -282,23 +282,5 @@ impl Step {
 
     pub fn writes(&self) -> bool {
         matches!(self, Self::Agents(s) if s.access == Access::Write)
-    }
-}
-
-impl Definition {
-    /// The steps [`APPROVE`] at `gate` rests on, or `None` when it does not
-    /// approve a commit.
-    pub fn approval_needs(&self, gate: &GateStep) -> Option<Vec<String>> {
-        match &gate.requires {
-            Some(steps) => Some(steps.clone()),
-            None if gate.stage == TaskStage::AwaitingApproval => Some(
-                self.steps
-                    .iter()
-                    .filter(|(_, step)| step.is_evidence())
-                    .map(|(name, _)| name.clone())
-                    .collect(),
-            ),
-            None => None,
-        }
     }
 }

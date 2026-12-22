@@ -99,6 +99,25 @@ pub enum DefinitionError {
         step: String,
         requires: String,
     },
+    /// `requires` names a step that cannot run on the way to the gate. The gate
+    /// would run it to get its result, before anyone approved.
+    RequirementNotBefore {
+        step: String,
+        requires: String,
+    },
+    /// Whatever the run does, a step that writes makes `requires`'s result
+    /// stale before the gate, so it could never approve. When the gate has no
+    /// `requires`, this is one of the steps it needs by default.
+    RequirementAlwaysStale {
+        step: String,
+        requires: String,
+    },
+    /// An scm step that follows approval at `gate` only after a step that
+    /// writes, which makes the approval stale, so it could never run.
+    ApprovalAlwaysStale {
+        step: String,
+        gate: String,
+    },
     /// `requires: []` would approve without evidence.
     EmptyRequires {
         step: String,
@@ -183,6 +202,20 @@ impl std::fmt::Display for DefinitionError {
             Self::UnknownRequirement { step, requires } => write!(
                 f,
                 "gate `{step}` requires `{requires}`, which is not a command or findings step"
+            ),
+            Self::RequirementNotBefore { step, requires } => write!(
+                f,
+                "gate `{step}` requires `{requires}`, which cannot run before it"
+            ),
+            Self::RequirementAlwaysStale { step, requires } => write!(
+                f,
+                "gate `{step}` needs the result of `{requires}`, but a step that writes always \
+                 comes after it; run `{requires}` last, or name other steps in `requires`"
+            ),
+            Self::ApprovalAlwaysStale { step, gate } => write!(
+                f,
+                "`{step}` needs the approval from `{gate}`, but a step that writes always comes \
+                 between; add an approval gate after that step"
             ),
             Self::EmptyRequires { step } => write!(
                 f,

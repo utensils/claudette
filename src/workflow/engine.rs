@@ -214,7 +214,7 @@ impl<'a> Run<'a> {
     /// way into the step, so a step past its limit is left missing instead.
     fn open_gate(&mut self, name: &str) -> Handled {
         let gate = self.gate(name)?;
-        let missing = self.missing(gate);
+        let missing = self.missing(name);
         if let Some(next) = missing.iter().find(|step| !self.used_up(step))
             && self.recheck_allowed()
         {
@@ -287,22 +287,26 @@ impl<'a> Run<'a> {
     // ----- events -----
 
     fn commit_changed(&mut self, commit: Option<String>) -> Handled {
+        let approved_at = self.state.current_approval().map(|a| a.gate.clone());
         self.state.commit = commit;
         self.outdate();
         match self.state.position.clone() {
             Position::Choosing { step, .. } => self.begin_again(&step),
-            Position::Working { step, .. } => match (self.step(&step)?, &self.state.approval) {
+            Position::Working { step, .. } => match (self.step(&step)?, approved_at) {
                 // Its own commits, most likely. The result will name the last.
                 (step, _) if step.writes() => Ok(()),
-                (Step::Scm(_), Some(approval)) => {
-                    let gate = approval.gate.clone();
+                // Approved for the old commit only. A command on the way to the
+                // gate is a check, and simply runs again.
+                (Step::Scm(_) | Step::Command(_), Some(gate))
+                    if !self.def.before(&gate).contains(&step.as_str()) =>
+                {
                     self.cancel_open();
                     self.open_gate(&gate)
                 }
                 _ => self.begin_again(&step),
             },
             // The question was about the old commit.
-            Position::Gate { step, .. } if self.def.approval_needs(self.gate(&step)?).is_some() => {
+            Position::Gate { step, .. } if self.gate(&step)?.approves_commit() => {
                 self.cancel_open();
                 self.open_gate(&step)
             }
@@ -488,13 +492,13 @@ impl<'a> Run<'a> {
                     return Err(unknown());
                 }
                 self.person_answered();
-                let approves_commit = self.def.approval_needs(gate).is_some();
+                let approves_commit = gate.approves_commit();
                 if approves_commit {
                     // This answer replaces any earlier approval.
                     self.state.approval = None;
                 }
                 if approves_commit && answer == APPROVE {
-                    let missing = self.missing(gate);
+                    let missing = self.missing(&step);
                     if self.state.commit.is_none() || !missing.is_empty() {
                         // Does not count. Get what is missing, then ask again.
                         return match missing.first() {
@@ -556,8 +560,8 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn missing(&self, gate: &GateStep) -> Vec<String> {
-        let mut needs = self.def.approval_needs(gate).unwrap_or_default();
+    fn missing(&self, gate: &str) -> Vec<String> {
+        let mut needs = self.def.approval_needs(gate);
         needs.retain(|step| self.state.current_evidence(step).is_none());
         needs
     }
