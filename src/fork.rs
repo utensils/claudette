@@ -1189,20 +1189,13 @@ mod tests {
         (dir, head)
     }
 
-    #[tokio::test]
-    async fn fork_skips_orphan_worktree_dir_on_disk() {
-        // Real git repo so `git worktree add` actually runs. The source
-        // workspace's worktree IS the repo root itself (we don't need a
-        // separate worktree on disk — checkpoint.commit_hash short-circuits
-        // the `git head_commit` fallback).
-        let (repo_dir, head) = setup_real_repo();
-        let repo_path = repo_dir.path().to_string_lossy().to_string();
-
+    /// Workspace `w-src` in the repo root itself, with checkpoint `cp1`.
+    fn db_with_checkpoint(repo_path: &str, head: &str, code_trust: CodeTrust) -> Database {
         let db = Database::open_in_memory().unwrap();
         db.insert_repository(&Repository {
             id: "r1".into(),
             name: "repo1".into(),
-            path: repo_path.clone(),
+            path: repo_path.to_string(),
             path_slug: "repo1".into(),
             icon: None,
             setup_script: None,
@@ -1224,7 +1217,7 @@ mod tests {
             repository_id: "r1".into(),
             name: "src".into(),
             branch_name: "main".into(),
-            worktree_path: Some(repo_path.clone()),
+            worktree_path: Some(repo_path.to_string()),
             status: WorkspaceStatus::Active,
             agent_status: AgentStatus::Idle,
             status_line: String::new(),
@@ -1232,7 +1225,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
-            code_trust: crate::model::CodeTrust::Trusted,
+            code_trust,
         };
         db.insert_workspace(&source_ws).unwrap();
 
@@ -1264,13 +1257,47 @@ mod tests {
             workspace_id: "w-src".into(),
             chat_session_id: chat_session_id.clone(),
             message_id: "m1".into(),
-            commit_hash: Some(head.clone()),
+            commit_hash: Some(head.to_string()),
             has_file_state: false,
             turn_index: 0,
             message_count: 1,
             created_at: String::new(),
         })
         .unwrap();
+        db
+    }
+
+    #[tokio::test]
+    async fn a_fork_of_untrusted_code_is_untrusted() {
+        let (repo_dir, head) = setup_real_repo();
+        let repo_path = repo_dir.path().to_string_lossy().to_string();
+        let mut db = db_with_checkpoint(&repo_path, &head, CodeTrust::Untrusted);
+        let worktree_base = tempfile::tempdir().unwrap();
+        let inputs = ForkInputs {
+            source_workspace_id: "w-src",
+            checkpoint_id: "cp1",
+            worktree_base: worktree_base.path(),
+            branch_prefix: "u/",
+            db_path: std::path::Path::new(":memory:"),
+            now_iso: || String::new(),
+        };
+        let fork = fork_workspace_at_checkpoint(&mut db, inputs)
+            .await
+            .unwrap()
+            .workspace;
+        assert!(crate::code_trust::for_workspace(&db, &fork.id).is_untrusted());
+    }
+
+    #[tokio::test]
+    async fn fork_skips_orphan_worktree_dir_on_disk() {
+        // Real git repo so `git worktree add` actually runs. The source
+        // workspace's worktree IS the repo root itself (we don't need a
+        // separate worktree on disk — checkpoint.commit_hash short-circuits
+        // the `git head_commit` fallback).
+        let (repo_dir, head) = setup_real_repo();
+        let repo_path = repo_dir.path().to_string_lossy().to_string();
+
+        let db = db_with_checkpoint(&repo_path, &head, CodeTrust::Trusted);
 
         // Set up a worktree-base + an orphan dir at the would-be `src-fork`
         // path. This is the exact precondition the user hit in the bug
