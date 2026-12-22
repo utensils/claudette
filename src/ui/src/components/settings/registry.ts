@@ -82,6 +82,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDef[] = [
     keywords: ["prompts", "pills", "quick prompts", "snippets"],
   },
   {
+    id: "bots",
+    group: "agents",
+    labelKey: "nav_bots",
+    keywords: ["bot", "reviewer", "handle", "approve", "instructions", "repository bots"],
+  },
+  {
     id: "claude-flags",
     group: "agents",
     labelKey: "nav_claude_cli_flags",

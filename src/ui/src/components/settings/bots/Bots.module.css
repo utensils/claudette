@@ -1,0 +1,374 @@
+/* Settings, "Bots": the list, the editor and the review dialog. Theme tokens only. */
+
+.page,
+.editor,
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.dialog {
+  gap: var(--space-4);
+}
+
+/* Focused by code so reading starts here; neither is a control. */
+.dialog:focus-visible,
+.editor h2:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.groupHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-lh);
+  font-weight: var(--type-title-weight);
+  color: var(--text-primary);
+}
+
+.status {
+  margin: 0;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  color: var(--text-primary);
+}
+
+/* Stays in the page while empty, so screen readers hear what it is set to. */
+.status:empty {
+  height: 0;
+  margin-bottom: calc(-1 * var(--space-5));
+}
+
+/* ── Rows ────────────────────────────────────────────────────────── */
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.row + .row {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.picture {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--hover-bg);
+  color: var(--text-muted);
+  font-size: var(--type-title-size);
+}
+
+.rowMain {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.rowTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.rowName {
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.rowText {
+  margin: 0;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.badge,
+.badgeWarning,
+.badgeError {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  font-size: var(--type-micro-size);
+  line-height: 18px;
+  font-weight: var(--type-micro-weight);
+  color: var(--text-muted);
+}
+
+/* The border alone does not show on the raised card. */
+.badge {
+  background: var(--hover-bg);
+}
+
+.badgeWarning {
+  border-color: var(--accent-warning-border);
+  background: var(--accent-warning-bg);
+  color: var(--text-primary);
+}
+
+.badgeError {
+  border-color: var(--accent-error-border);
+  color: var(--accent-error-fg);
+}
+
+.rowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* ── Form ────────────────────────────────────────────────────────── */
+
+.field,
+.fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.fieldset {
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.label {
+  margin: 0;
+  padding: 0;
+  font-size: var(--type-body-strong-size);
+  line-height: var(--type-body-strong-lh);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-primary);
+}
+
+.input,
+.monoInput,
+.numberInput,
+.emojiInput,
+.select,
+.repoSelect {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  /* Not the shorthand: it would wipe the global select chevron (theme.css). */
+  background-color: var(--chat-input-bg);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--type-body-size);
+}
+
+.monoInput {
+  font-family: var(--font-mono);
+}
+
+.numberInput,
+.emojiInput {
+  width: 120px;
+}
+
+.select,
+.repoSelect {
+  padding-right: 26px;
+}
+
+.repoSelect {
+  flex: 0 1 260px;
+  width: auto;
+  min-width: 0;
+}
+
+.input:focus-visible,
+.monoInput:focus-visible,
+.numberInput:focus-visible,
+.emojiInput:focus-visible,
+.select:focus-visible,
+.repoSelect:focus-visible,
+.choice input:focus-visible,
+.instructionText:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.input[aria-invalid="true"],
+.monoInput[aria-invalid="true"],
+.numberInput[aria-invalid="true"] {
+  border-color: var(--accent-error-border);
+}
+
+.segmented {
+  align-self: flex-start;
+}
+
+.start {
+  align-self: flex-start;
+}
+
+.hint {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+}
+
+.fieldError,
+.fieldWarning {
+  margin: 0;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  color: var(--accent-error-fg);
+  overflow-wrap: anywhere;
+}
+
+.fieldWarning,
+.notice,
+.confirm {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--accent-warning-border);
+  border-radius: var(--radius-md);
+  background: var(--accent-warning-bg);
+  color: var(--text-primary);
+}
+
+.notice,
+.confirmText {
+  margin: 0;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.choice input {
+  flex: 0 0 auto;
+  margin: 3px 0 0;
+  /* Neutral: coral is kept for the primary action. */
+  accent-color: var(--text-primary);
+}
+
+.choiceName {
+  display: block;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  color: var(--text-primary);
+}
+
+.choiceText {
+  display: block;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+  color: var(--text-muted);
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* ── Details ─────────────────────────────────────────────────────── */
+
+.instructions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.instructionText {
+  max-height: 280px;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-3);
+  overflow: auto;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  background: var(--chat-input-bg);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--type-code-size);
+  line-height: var(--type-code-lh);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.details dt {
+  color: var(--text-muted);
+}
+
+.details dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
