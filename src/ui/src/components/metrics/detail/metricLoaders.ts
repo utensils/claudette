@@ -1,7 +1,9 @@
 import type { TFunction } from "i18next";
 import { getMetricDetail } from "../../../services/tauri/metrics";
+import { churnDetailData, commitsDetailData } from "./commitsDetail";
 import { costDetailData } from "./costDetail";
 import { isNotAvailable, wireRange, wireSplit } from "./sessionRows";
+import { sessionsDetailData } from "./sessionsDetail";
 import { successDetailData } from "./successDetail";
 import { EMPTY_DETAIL, type MetricDetailLoader, type MetricKey } from "./types";
 
@@ -27,7 +29,7 @@ function unexpected(metric: string): never {
 
 /**
  * The loader for a tile's detail modal, or undefined while that metric's
- * modal has no data source of its own. Cost answers "not available" until
+ * modal has no data source of its own (tokens). Cost answers "not available" until
  * per-turn usage is recorded: it then shows an unavailable state, never
  * made-up numbers. Other failures still reject, so the frame shows its error.
  */
@@ -38,6 +40,21 @@ export function metricDetailLoader(
 ): MetricDetailLoader | undefined {
   const dates = monthDay(lang);
   switch (metric) {
+    case "sessions":
+      return async ({ range, split }) => {
+        const d = await getMetricDetail("sessions", wireRange(range), wireSplit(split));
+        return d.metric === "sessions" ? sessionsDetailData(d, split, t, dates.instant) : unexpected(metric);
+      };
+    case "commits":
+      return async ({ range, split }) => {
+        const d = await getMetricDetail("commits", wireRange(range), wireSplit(split));
+        return d.metric === "commits" ? commitsDetailData(d, split, t) : unexpected(metric);
+      };
+    case "churn":
+      return async ({ range, split }) => {
+        const d = await getMetricDetail("churn", wireRange(range), wireSplit(split));
+        return d.metric === "churn" ? churnDetailData(d, split, t) : unexpected(metric);
+      };
     case "success":
       return async ({ range, split }) => {
         const d = await getMetricDetail("success", wireRange(range), wireSplit(split));

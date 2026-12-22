@@ -41,8 +41,9 @@ impl fmt::Display for MetricKind {
     }
 }
 
-/// How the daily series is split. Sessions, success, commits and churn accept
-/// `none` and `repository`; cost and tokens also accept `model`,
+/// How the daily series is split. Every metric accepts `none` and
+/// `repository`. Sessions also accepts `model` and `backend_kind`; commits and
+/// churn also accept `workspace`; cost and tokens also accept `model`,
 /// `backend_kind` and `effort`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,6 +53,7 @@ pub enum MetricSplit {
     Model,
     BackendKind,
     Effort,
+    Workspace,
 }
 
 impl MetricSplit {
@@ -62,6 +64,7 @@ impl MetricSplit {
             Self::Model => "model",
             Self::BackendKind => "backend_kind",
             Self::Effort => "effort",
+            Self::Workspace => "workspace",
         }
     }
 }
@@ -233,6 +236,40 @@ pub struct CommitRow {
     pub files_changed: u64,
 }
 
+/// The commits one agent session made in one workspace on one local day.
+/// Commits with no recorded session group per workspace and day.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitSessionRow {
+    /// The agent backend session that made the commits, when recorded.
+    pub agent_session_id: Option<String>,
+    /// The conversation (`chat_sessions.id`) to open for this row, resolved
+    /// like [`CommitRow::chat_session_id`].
+    pub chat_session_id: Option<String>,
+    pub workspace_id: String,
+    pub workspace_name: Option<String>,
+    pub workspace_deleted: bool,
+    pub repository_id: String,
+    pub repository_name: Option<String>,
+    /// Local `YYYY-MM-DD` the commits were made on, bucketed like `daily`.
+    pub day: String,
+    pub commits: u64,
+    pub additions: u64,
+    pub deletions: u64,
+    /// RFC3339 UTC time of the group's newest commit.
+    pub last_committed_at: String,
+}
+
+/// A workspace split key's name. `name` is `None` when neither the live
+/// workspace nor a deleted-workspace summary records one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceLabel {
+    pub workspace_id: String,
+    pub name: Option<String>,
+    pub deleted: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitsDetail {
@@ -242,6 +279,12 @@ pub struct CommitsDetail {
     pub repositories: Vec<RepoSplit<u64>>,
     /// Newest first.
     pub commits: RowList<CommitRow>,
+    /// The same commits grouped by session and day, newest first.
+    #[serde(default)]
+    pub sessions: RowList<CommitSessionRow>,
+    /// Names for the daily split keys when split by `workspace`; else empty.
+    #[serde(default)]
+    pub workspaces: Vec<WorkspaceLabel>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -261,6 +304,12 @@ pub struct ChurnDetail {
     pub repositories: Vec<RepoSplit<ChurnCounts>>,
     /// Largest first, by additions plus deletions.
     pub commits: RowList<CommitRow>,
+    /// The same commits grouped by session and day, largest first.
+    #[serde(default)]
+    pub sessions: RowList<CommitSessionRow>,
+    /// Names for the daily split keys when split by `workspace`; else empty.
+    #[serde(default)]
+    pub workspaces: Vec<WorkspaceLabel>,
 }
 
 /// Where a session's cost figure came from.
@@ -422,6 +471,10 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<MetricSplit>("\"repository\"").unwrap(),
             MetricSplit::Repository
+        );
+        assert_eq!(
+            serde_json::from_str::<MetricSplit>("\"workspace\"").unwrap(),
+            MetricSplit::Workspace
         );
     }
 }

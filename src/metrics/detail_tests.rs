@@ -683,10 +683,11 @@ fn all_time_history_outside_the_series_counts_without_daily_points() {
     ];
     for src in &sources {
         let (start, end) = series_window(&conn, None, src).unwrap().unwrap();
-        let rows = daily_rows(&conn, src, &start, &end, &read_u64).unwrap();
+        let rows =
+            daily_rows(&conn, src, Some("x.repository_id"), &start, &end, &read_u64).unwrap();
         let days: Vec<&str> = rows.iter().map(|(d, _, _)| d.as_str()).collect();
         assert_eq!(days, [today.as_str()], "{}", src.filter);
-        assert!(rows.iter().all(|(_, repo, _)| repo == "r"));
+        assert!(rows.iter().all(|(_, repo, _)| repo.as_deref() == Some("r")));
         // Totals still see all three rows, in both repositories (each
         // commit adds 5 lines).
         let per_row = if src.values.contains("additions") {
@@ -764,10 +765,19 @@ fn cost_and_tokens_are_not_available_yet() {
     }
 }
 
+/// Which splits each metric accepts: every metric takes none and
+/// repository; sessions add model and backend kind; commits and churn add
+/// workspace. Everything else is rejected, effort included.
 #[test]
-fn session_metrics_reject_usage_only_splits() {
+fn metrics_accept_only_their_own_splits() {
     let _tz_lock = crate::metrics::tests::local_tz_lock();
     let (_dir, path) = setup_db();
+    let accepts = |m: MetricKind, split: MetricSplit| match split {
+        MetricSplit::None | MetricSplit::Repository => true,
+        MetricSplit::Model | MetricSplit::BackendKind => m == MetricKind::Sessions,
+        MetricSplit::Workspace => matches!(m, MetricKind::Commits | MetricKind::Churn),
+        MetricSplit::Effort => false,
+    };
     for m in [
         MetricKind::Sessions,
         MetricKind::Success,
@@ -775,17 +785,198 @@ fn session_metrics_reject_usage_only_splits() {
         MetricKind::Churn,
     ] {
         for split in [
+            MetricSplit::None,
+            MetricSplit::Repository,
             MetricSplit::Model,
             MetricSplit::BackendKind,
             MetricSplit::Effort,
+            MetricSplit::Workspace,
         ] {
-            let err = metric_detail(&path, m, None, Some(split)).unwrap_err();
-            assert!(
-                matches!(err, MetricDetailError::UnsupportedSplit { metric, split: s } if metric == m && s == split),
-                "{err:?}"
-            );
+            let result = metric_detail(&path, m, None, Some(split));
+            if accepts(m, split) {
+                assert!(result.is_ok(), "{m} by {split}: {result:?}");
+            } else {
+                let err = result.unwrap_err();
+                assert!(
+                    matches!(err, MetricDetailError::UnsupportedSplit { metric, split: s } if metric == m && s == split),
+                    "{m} by {split}: {err:?}"
+                );
+            }
         }
     }
+}
+
+fn turn(conn: &Connection, msg: &str, chat: &str, ws: &str, model: &str, backend: &str, ts: &str) {
+    exec(
+        conn,
+        &format!(
+            "INSERT INTO turn_usage (message_id, chat_session_id, workspace_id, repository_id, backend_kind, model, created_at)
+             VALUES ('{msg}', '{chat}', '{ws}', 'r', '{backend}', '{model}', {ts})"
+        ),
+    );
+}
+
+/// Split by model or backend, each session counts once, under the most
+/// frequent model or backend of its chat's turns within the session; a
+/// session no turn can be tied to, and every deleted session, falls under
+/// the blank key. Each day's splits add up to its value.
+#[test]
+fn sessions_split_by_model_and_backend_from_their_chats_turns() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
+    let (_dir, path) = setup_db();
+    let conn = Connection::open(&path).unwrap();
+    insert_repo(&conn, "r");
+    insert_workspace(&conn, "ws", "r");
+    exec(
+        &conn,
+        "INSERT INTO chat_sessions (id, workspace_id, session_id, name, sort_order, status) VALUES
+             ('chat-a', 'ws', 'sess-a', 'A', 0, 'active'),
+             ('chat-b', 'ws', 'sess-b', 'B', 1, 'active');",
+    );
+    // Everything at `now`, so the rows stay on today's local date at any hour.
+    let now = "datetime('now')";
+    // sess-a: two opus turns and one sonnet turn, plus an older turn of the
+    // same chat from long before the session, which must not count.
+    session(&conn, "sess-a", "ws", "r", now, None);
+    turn(&conn, "a1", "chat-a", "ws", "opus", "anthropic", now);
+    turn(&conn, "a2", "chat-a", "ws", "opus", "anthropic", now);
+    turn(&conn, "a3", "chat-a", "ws", "sonnet", "anthropic", now);
+    turn(
+        &conn,
+        "a-old",
+        "chat-a",
+        "ws",
+        "gpt",
+        "codex_native",
+        "datetime('now', '-1 days')",
+    );
+    // sess-b: one codex turn.
+    session(&conn, "sess-b", "ws", "r", now, Some(true));
+    turn(&conn, "b1", "chat-b", "ws", "gpt", "codex_native", now);
+    // A session no chat points at (its chat moved on): unattributed, even
+    // though another chat's turns fall in its time.
+    session(&conn, "sess-old", "ws", "r", now, Some(true));
+    // A deleted workspace's session: unattributed.
+    exec(
+        &conn,
+        "INSERT INTO deleted_agent_sessions (id, workspace_id, repository_id, started_at, last_message_at, ended_at, turn_count, completed_ok)
+         VALUES ('sess-gone', 'gone', 'r', datetime('now'), datetime('now'), datetime('now'), 1, 1)",
+    );
+    let range = Some(MetricsRange::Today);
+
+    let by_model = sessions(&path, range, Some(MetricSplit::Model));
+    assert_eq!(by_model.total, 4);
+    let today = by_model.daily.last().unwrap();
+    assert_eq!(today.value, 4);
+    let want: BTreeMap<String, u64> = [("opus", 1), ("gpt", 1), ("", 2)]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    assert_eq!(today.splits, want);
+
+    let by_backend = sessions(&path, range, Some(MetricSplit::BackendKind));
+    let today = by_backend.daily.last().unwrap();
+    let want: BTreeMap<String, u64> = [("anthropic", 1), ("codex_native", 1), ("", 2)]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    assert_eq!(today.splits, want);
+    for p in by_model.daily.iter().chain(by_backend.daily.iter()) {
+        assert_eq!(p.splits.values().sum::<u64>(), p.value, "{p:?}");
+    }
+    // The repository split and the headline don't depend on the split.
+    assert_eq!(
+        by_model.repositories,
+        sessions(&path, range, None).repositories
+    );
+}
+
+/// Split by workspace, commits and churn key each day by workspace and name
+/// every key, deleted workspaces included; the session list groups commits
+/// by workspace, agent session and day.
+#[test]
+fn commits_split_by_workspace_and_list_per_session_and_day() {
+    let _tz_lock = crate::metrics::tests::local_tz_lock();
+    let (_dir, path) = setup_db();
+    let conn = Connection::open(&path).unwrap();
+    insert_repo(&conn, "r");
+    insert_workspace(&conn, "ws", "r");
+    insert_workspace(&conn, "ws2", "r");
+    let now = "datetime('now')";
+    commit(&conn, "agent_commits", "c1", "ws", "r", now, 3);
+    commit(&conn, "agent_commits", "c2", "ws", "r", now, 4);
+    commit(&conn, "agent_commits", "c3", "ws2", "r", now, 10);
+    exec(
+        &conn,
+        "UPDATE agent_commits SET session_id = 'sess' WHERE commit_hash IN ('c1', 'c2');
+         INSERT INTO deleted_workspace_summaries (id, workspace_id, workspace_name, repository_id, workspace_created_at)
+         VALUES ('sum', 'gone', 'gone-name', 'r', datetime('now'));",
+    );
+    commit(&conn, "deleted_agent_commits", "c4", "gone", "r", now, 1);
+    let range = Some(MetricsRange::Today);
+
+    let c = commits(&path, range, Some(MetricSplit::Workspace));
+    let today = c.daily.last().unwrap();
+    let want: BTreeMap<String, u64> = [("ws", 2), ("ws2", 1), ("gone", 1)]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    assert_eq!(today.splits, want);
+    let labels: Vec<(&str, Option<&str>, bool)> = c
+        .workspaces
+        .iter()
+        .map(|w| (w.workspace_id.as_str(), w.name.as_deref(), w.deleted))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("gone", Some("gone-name"), true),
+            ("ws", Some("ws"), false),
+            ("ws2", Some("ws2"), false),
+        ]
+    );
+    // Not split by workspace: no labels.
+    assert!(commits(&path, range, None).workspaces.is_empty());
+
+    assert_eq!(c.sessions.total, 3);
+    let grouped = c
+        .sessions
+        .rows
+        .iter()
+        .find(|r| r.agent_session_id.as_deref() == Some("sess"))
+        .unwrap();
+    assert_eq!(
+        (grouped.commits, grouped.additions, grouped.deletions),
+        (2, 7, 2)
+    );
+    assert_eq!(grouped.day, today.date);
+    let newest: String = conn
+        .query_row(
+            "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', MAX(committed_at)) FROM agent_commits WHERE session_id = 'sess'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(grouped.last_committed_at, newest);
+    let gone = c
+        .sessions
+        .rows
+        .iter()
+        .find(|r| r.workspace_id == "gone")
+        .unwrap();
+    assert!(gone.workspace_deleted && gone.chat_session_id.is_none());
+
+    let ch = churn(&path, range, Some(MetricSplit::Workspace));
+    let today = ch.daily.last().unwrap();
+    assert_eq!(
+        today.splits["ws"],
+        ChurnCounts {
+            additions: 7,
+            deletions: 2
+        }
+    );
+    // Largest first.
+    assert_eq!(ch.sessions.rows[0].workspace_id, "ws2");
 }
 
 /// Rows carry the backend id as `agent_session_id` and resolve the

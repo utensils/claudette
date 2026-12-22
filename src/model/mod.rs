@@ -69,10 +69,10 @@ pub use factory_status::{
     PendingSubagentRequest, RunSummary, SpawnBlock, SpawnDecision, StageColumn, TaskSummary,
 };
 pub use metric_detail::{
-    ChurnCounts, ChurnDetail, CommitRow, CommitsDetail, CostDetail, CostSource as MetricCostSource,
-    DailyPoint, EndReasonCount, FailedSessionRow, MetricDetail, MetricKind, MetricSplit, RepoSplit,
-    RowList, SessionRow, SessionsDetail, SuccessCounts, SuccessDetail, TokensDetail,
-    UsageSessionRow,
+    ChurnCounts, ChurnDetail, CommitRow, CommitSessionRow, CommitsDetail, CostDetail,
+    CostSource as MetricCostSource, DailyPoint, EndReasonCount, FailedSessionRow, MetricDetail,
+    MetricKind, MetricSplit, RepoSplit, RowList, SessionRow, SessionsDetail, SuccessCounts,
+    SuccessDetail, TokensDetail, UsageSessionRow, WorkspaceLabel,
 };
 pub use metrics::{
     AgentCommit, AgentSession, AnalyticsMetrics, DashboardMetrics, DeletedWorkspaceSummary,
