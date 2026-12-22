@@ -1026,9 +1026,35 @@ impl RelayClient {
             reason,
             (self.inner.clock)(),
         )?;
-        self.push("device_log_append", json!({"entry": entry.to_wire()}))
+        let reply = self
+            .push("device_log_append", json!({"entry": entry.to_wire()}))
             .await?;
+        if device_id == self.inner.identity.public_identity().ed25519_public {
+            return self.pin_own_revoke(&pin, entry, &reply);
+        }
         self.refresh_own_log().await
+    }
+
+    /// After this device revoked itself: advance the own pin from the
+    /// relay's reply instead of a fetch. The relay revokes this device's
+    /// tokens and closes its socket with the append (§6.5), so the log
+    /// that shows the revocation can no longer be fetched. The reply must
+    /// name exactly the entry this device signed, and that entry must
+    /// extend `pin` under §6.3 like a served one. Anything else leaves the
+    /// pin as it was.
+    fn pin_own_revoke(&self, pin: &Pin, entry: LogEntry, reply: &Value) -> Result<Pin, RelayError> {
+        let head: WireHead = serde_json::from_value(reply.get("head").cloned().unwrap_or_default())
+            .map_err(|e| RelayError::Protocol(format!("device_log_append head: {e}")))?;
+        if head.seq != entry.seq || head.hash != b64(&entry.hash()) {
+            return Err(RelayError::Mismatch("device_log_append head"));
+        }
+        // From the pinned head, as a fetch serves it (§6.6).
+        let mut served: Vec<LogEntry> = pin.log().entries().last().cloned().into_iter().collect();
+        served.push(entry);
+        match self.inner.pins.check(pin.account_id(), &served)? {
+            PinCheck::Pinned(pin) => Ok(pin),
+            PinCheck::Unpinned(_) => Err(RelayError::NotEnrolled),
+        }
     }
 
     // ---- Connect signalling (§8) ----

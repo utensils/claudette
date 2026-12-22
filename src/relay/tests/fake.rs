@@ -20,9 +20,11 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use uuid::Uuid;
 
-use crate::relay::device_log::{LogEntry, VerifiedLog, WireEntry, decode_wire};
+use crate::relay::device_log::{DeviceRecord, LogEntry, VerifiedLog, WireEntry, decode_wire};
 use crate::relay::encoding::{RelayOrigin, b64, b64_decode, b64_decode_fixed};
 use crate::relay::http::{HttpBackend, HttpRequest, HttpResponse, Method};
 use crate::relay::layouts::{TokenOpKind, socket_auth, token_op, verify_device_signature};
@@ -48,6 +50,24 @@ pub enum TokenTamper {
     Account(Uuid),
     /// Bind to another device, or to none.
     Device(Option<[u8; 32]>),
+}
+
+/// How the relay answers a device that revokes itself. Every variant but
+/// `Pretended` appends the entry; every one refuses the device's tokens,
+/// pushes `device_revoked` and closes its socket.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SelfRevoke {
+    /// The relay as specified (§6.5, #1421): the reply, then the close.
+    #[default]
+    Acked,
+    /// The close comes first, so the reply never arrives (a relay from
+    /// before #1421, or a reply lost on the way).
+    Unacked,
+    /// An `ok` reply whose head is not the entry the device signed.
+    WrongHead,
+    /// Nothing is appended and nothing is answered: the relay only says
+    /// the device is revoked.
+    Pretended,
 }
 
 #[derive(Default)]
@@ -87,6 +107,10 @@ pub struct FakeState {
     /// nonce -> (account, device, the access token that fetched it).
     pub socket_nonces: HashMap<[u8; 32], (Uuid, [u8; 32], String)>,
     pub revoked_devices: HashSet<[u8; 32]>,
+    /// What the relay does when a device revokes itself (§6.5).
+    pub self_revoke: SelfRevoke,
+    /// A device to cut off once the reply in hand is sent.
+    cut_after_reply: Option<[u8; 32]>,
     pub enrolments: HashMap<String, Enrolment>,
     /// ticket id -> (account, creator, SHA-256 of code, SHA-256 of secret).
     pub tickets: HashMap<String, TicketRow>,
@@ -123,6 +147,33 @@ pub struct FakeState {
 }
 
 impl FakeState {
+    /// What the relay does to a revoked device (§6.5): refuse its tokens,
+    /// tell it, and close its socket with `4010`.
+    pub fn cut_off(&mut self, device: &[u8; 32]) {
+        self.revoked_devices.insert(*device);
+        let families: Vec<u64> = (self.access.values())
+            .filter(|r| r.device == Some(*device))
+            .map(|r| r.family)
+            .chain(
+                (self.refresh.values())
+                    .filter(|r| r.device == Some(*device))
+                    .map(|r| r.family),
+            )
+            .collect();
+        self.revoked_families.extend(families);
+        if let Some(tx) = self.sockets.get(device) {
+            let id = b64(device);
+            let push =
+                json!([null, null, format!("device:{id}"), "device_revoked", {"device_id": id}]);
+            let _ = tx.send(Message::Text(push.to_string().into()));
+            // The writer stops at a close: frames queued after it are lost.
+            let _ = tx.send(Message::Close(Some(CloseFrame {
+                code: CloseCode::from(4010),
+                reason: "token_revoked".into(),
+            })));
+        }
+    }
+
     /// Whether discovery offers teams (off by default, as before #1166).
     pub fn teams_enabled(&self) -> bool {
         self.discovery["features"]["teams"] == json!(true)
@@ -862,6 +913,10 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                     Ok(v) => send(reply("ok", v)),
                     Err(code) => send(reply("error", json!({"code": code, "message": code}))),
                 }
+                let cut = relay.lock().cut_after_reply.take();
+                if let Some(device) = cut {
+                    relay.lock().cut_off(&device);
+                }
             }
         }
     }
@@ -952,6 +1007,15 @@ fn handle_push(
             let entry = decode_wire(&[wire])
                 .map_err(|_| "invalid_request")?
                 .remove(0);
+            // §6.5: a device that revokes itself loses its tokens and its
+            // socket with the append.
+            let own_revoke = (event == "device_log_append"
+                && DeviceRecord::parse(&entry.record).is_ok_and(|r| r.subject == me.device))
+            .then_some(st.self_revoke);
+            if own_revoke == Some(SelfRevoke::Pretended) {
+                st.cut_off(&me.device);
+                return Err("unanswered");
+            }
             let log = &mut st.accounts.get_mut(&me.account).unwrap().1;
             if entry.seq != log.len() as u64 {
                 return Err("seq_conflict");
@@ -968,6 +1032,14 @@ fn handle_push(
                 if let Some(e) = st.enrolments.get_mut(&id) {
                     e.approved_log = Some(log);
                 }
+            }
+            match own_revoke {
+                Some(SelfRevoke::Unacked) => st.cut_off(&me.device),
+                Some(_) => st.cut_after_reply = Some(me.device),
+                None => {}
+            }
+            if own_revoke == Some(SelfRevoke::WrongHead) {
+                return Ok(json!({"head": {"seq": entry.seq, "hash": b64(&[7u8; 32])}}));
             }
             Ok(json!({"head": {"seq": entry.seq, "hash": b64(&entry.hash())}}))
         }
