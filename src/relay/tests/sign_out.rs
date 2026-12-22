@@ -74,10 +74,12 @@ async fn sign_out_completes_when_the_relay_closes_the_socket() {
     a.control.shutdown().await;
 }
 
-/// The entry was acknowledged and pinned but the wipe did not happen (the
-/// keychain failed, say). The relay refuses the device by now, so the
-/// retry must finish from the verified pin alone and must not append
-/// again.
+/// The entry was acknowledged and pinned but the wipe never began, and
+/// the client is still running. The relay refuses the device by now, so
+/// signing out again must finish from the pin alone and must not append
+/// again. Not covered: a wipe that began and failed (the keychain, say)
+/// has already stopped the client, so a retry gets `not_connected` and
+/// "Remove relay from this device" is the way out.
 #[tokio::test]
 async fn a_half_finished_sign_out_finishes_without_the_relay() {
     let phoenix = FakePhoenix::start().await;
@@ -163,6 +165,7 @@ async fn a_relay_that_only_says_revoked_keeps_the_account() {
     for mode in [
         SelfRevoke::Unacked,
         SelfRevoke::WrongHead,
+        SelfRevoke::WrongSeq,
         SelfRevoke::Pretended,
     ] {
         let phoenix = FakePhoenix::start().await;
@@ -197,6 +200,28 @@ async fn a_relay_that_only_says_revoked_keeps_the_account() {
         b.control.shutdown().await;
         a.control.shutdown().await;
     }
+}
+
+/// The accepted limit of §6.5: the reply is the relay's claim. A relay
+/// that names the entry this device signed without appending it gets the
+/// device to sign out while the account still lists it. The key is
+/// destroyed, so the cost is a stale active device that another device
+/// can revoke. Pinned here so a change to this is deliberate.
+#[tokio::test]
+async fn a_relay_that_acknowledges_without_appending_still_signs_the_device_out() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "5a5a5a5a5a5a5a5a").await;
+    let b = join(&phoenix, &a, "5b5b5b5b5b5b5b5b", "Laptop").await;
+    let before = b.control.status();
+    let b_id = device_bytes(&before);
+    phoenix.relay.lock().self_revoke = SelfRevoke::AckedUnappended;
+
+    b.control.sign_out().await.unwrap();
+
+    assert_signed_out(&b, before.device_id.as_deref().unwrap()).await;
+    assert!(active(&phoenix, &a, &b_id), "the account still lists B");
+    b.control.shutdown().await;
+    a.control.shutdown().await;
 }
 
 /// §6.3 rule 8 (#1416): the last active device cannot revoke itself. The

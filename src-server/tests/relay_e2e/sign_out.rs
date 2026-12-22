@@ -4,6 +4,8 @@
 //! [`RelayControl`] against the relay from `relay/`.
 
 use claudette::relay::control::{RelayControl, RelayControlHooks, RelayPhase, RelayStatus};
+use claudette::relay::http::{HttpBackend, HttpRequest, Method, Secret};
+use claudette::relay::tokens::token_account;
 
 use super::*;
 
@@ -40,6 +42,31 @@ async fn wait_status(
     }
 }
 
+/// The access token in the device's keychain. Never printed.
+fn stored_access_token(device: &Device, origin: &RelayOrigin) -> Secret {
+    let item = token_account(&format!("e2e-{}", device.name), origin);
+    let stored = device.store.get(&item).unwrap().expect("stored tokens");
+    let stored: Value = serde_json::from_slice(&stored).unwrap();
+    Secret::new(stored["access_token"].as_str().expect("access token"))
+}
+
+/// The status of `GET /api/v1/account` with `token`.
+async fn account_status(env: &Env, token: &Secret) -> u16 {
+    ReqwestBackend::new()
+        .unwrap()
+        .send(HttpRequest {
+            method: Method::Get,
+            url: format!("{}/api/v1/account", env.origin.as_str()),
+            bearer: Some(token.clone()),
+            body: None,
+            binary: None,
+            limits: Default::default(),
+        })
+        .await
+        .expect("account request")
+        .status
+}
+
 /// A second device signs out. The relay closes its socket on the revoke;
 /// the device still leaves the account and replaces its key, and the
 /// first device keeps working.
@@ -71,6 +98,9 @@ async fn sign_out_wipes_the_device_when_the_relay_closes_its_socket() {
     })
     .await;
 
+    let old_access = stored_access_token(&second_device, &env.origin);
+    assert_eq!(account_status(&env, &old_access).await, 200);
+
     control.sign_out().await.expect("sign out");
 
     // Wiped locally: no account, no own pin, a new device key.
@@ -94,6 +124,9 @@ async fn sign_out_wipes_the_device_when_the_relay_closes_its_socket() {
     let later = control.status();
     assert_eq!(later.phase, RelayPhase::SignedOut);
     assert!(later.error.is_none(), "{:?}", later.error);
+
+    // The relay refuses the tokens the device held before.
+    assert_eq!(account_status(&env, &old_access).await, 401);
 
     // The first device sees the revocation in its verified log and still
     // works: it reads the log and can enrol another device.

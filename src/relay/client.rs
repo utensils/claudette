@@ -1041,7 +1041,9 @@ impl RelayClient {
     /// that shows the revocation can no longer be fetched. The reply must
     /// name exactly the entry this device signed, and that entry must
     /// extend `pin` under §6.3 like a served one. Anything else leaves the
-    /// pin as it was.
+    /// pin as it was. The reply is the relay's claim that it appended the
+    /// entry, not proof: a relay that lies leaves this device signed out
+    /// while the account still lists it (§6.5, accepted).
     fn pin_own_revoke(&self, pin: &Pin, entry: LogEntry, reply: &Value) -> Result<Pin, RelayError> {
         let head: WireHead = serde_json::from_value(reply.get("head").cloned().unwrap_or_default())
             .map_err(|e| RelayError::Protocol(format!("device_log_append head: {e}")))?;

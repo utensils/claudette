@@ -238,7 +238,8 @@ defmodule ClaudetteRelayWeb.RealtimeTest do
       {client, {:text, pushed}} = WsClient.recv_data(client)
       assert [nil, nil, ^topic, "device_revoked", _] = Jason.decode!(pushed)
       assert {_client, {:close, 4010, "token_revoked"}} = WsClient.recv_data(client)
-      assert_receive %Broadcast{event: "device_log_updated"}
+      # The channel still deletes push and mailbox rows before it announces.
+      assert_receive %Broadcast{event: "device_log_updated"}, 5_000
       assert {:error, :token_revoked} = Tokens.authenticate_access(ctx.dev_tokens.access_token)
       assert Devices.active_device(ctx.dev.ed_pub) == nil
     end

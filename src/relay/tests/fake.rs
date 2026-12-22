@@ -52,9 +52,10 @@ pub enum TokenTamper {
     Device(Option<[u8; 32]>),
 }
 
-/// How the relay answers a device that revokes itself. Every variant but
-/// `Pretended` appends the entry; every one refuses the device's tokens,
-/// pushes `device_revoked` and closes its socket.
+/// How the relay answers a device that revokes itself. `Pretended` and
+/// `AckedUnappended` append nothing, the others append the entry; every
+/// one refuses the device's tokens, pushes `device_revoked` and closes its
+/// socket.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SelfRevoke {
     /// The relay as specified (§6.5, #1421): the reply, then the close.
@@ -63,8 +64,12 @@ pub enum SelfRevoke {
     /// The close comes first, so the reply never arrives (a relay from
     /// before #1421, or a reply lost on the way).
     Unacked,
-    /// An `ok` reply whose head is not the entry the device signed.
+    /// An `ok` reply whose head hash is not the entry the device signed.
     WrongHead,
+    /// An `ok` reply with the entry's hash under another seq.
+    WrongSeq,
+    /// An `ok` reply naming the entry, which the relay did not append.
+    AckedUnappended,
     /// Nothing is appended and nothing is answered: the relay only says
     /// the device is revoked.
     Pretended,
@@ -1025,7 +1030,9 @@ fn handle_push(
             if VerifiedLog::verify(me.account, &next).is_err() {
                 return Err("device_log_invalid");
             }
-            *log = next;
+            if own_revoke != Some(SelfRevoke::AckedUnappended) {
+                *log = next;
+            }
             if event == "enrol_approve" {
                 let id = payload["enrolment_id"].as_str().unwrap_or("").to_string();
                 let log = log.clone();
@@ -1040,6 +1047,9 @@ fn handle_push(
             }
             if own_revoke == Some(SelfRevoke::WrongHead) {
                 return Ok(json!({"head": {"seq": entry.seq, "hash": b64(&[7u8; 32])}}));
+            }
+            if own_revoke == Some(SelfRevoke::WrongSeq) {
+                return Ok(json!({"head": {"seq": entry.seq + 1, "hash": b64(&entry.hash())}}));
             }
             Ok(json!({"head": {"seq": entry.seq, "hash": b64(&entry.hash())}}))
         }

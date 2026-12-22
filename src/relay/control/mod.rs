@@ -916,10 +916,12 @@ impl RelayControl {
     /// (§6.3 rule 7 never re-adds a revoked key). If the relay refuses this
     /// device (`not_connected`, `closed` or `device_revoked`), nothing is forgotten
     /// and the error is returned: the UI then offers [`Self::remove_here`].
-    /// The exception is a device whose verified pin already shows it
-    /// revoked (a sign-out whose wipe failed): a retry in the same run
-    /// finishes here without the relay. After a restart the client takes
-    /// no account from such a pin, and [`Self::remove_here`] clears it.
+    /// The exception is a running client whose pin already shows this
+    /// device revoked (the entry was acknowledged but the wipe never
+    /// began): that finishes here without the relay. A wipe that began and
+    /// failed has already stopped the client, and after a restart the
+    /// client takes no account from such a pin; in both cases
+    /// [`Self::remove_here`] clears what is left.
     pub async fn sign_out(self: &Arc<Self>) -> Result<(), RelayUiError> {
         self.leave_account(RevokeReason::Retired).await
     }
@@ -999,12 +1001,12 @@ impl RelayControl {
         if account.is_some() {
             let me = b64_decode_fixed::<32>("device_id", &client.device_id())
                 .map_err(|e| self.fail(RelayError::from(e)))?;
-            // Only the verified pin decides. It shows this device revoked
-            // once the relay acknowledged the entry this device signed
-            // (the client then extends the pin with it), or once a fetched
-            // log did. A pin that already shows it is a sign-out that
-            // stopped before the wipe: no round trip, the relay refuses
-            // this device by now. A `device_revoked` the pin does not show
+            // Only the pin decides. It shows this device revoked once the
+            // relay acknowledged the entry this device signed (the client
+            // then extends the pin with it; the acknowledgement is the
+            // relay's claim, §6.5), or once a fetched log did. A pin that
+            // already shows it is a sign-out that stopped before the wipe
+            // began: no round trip, the relay refuses this device by now. A `device_revoked` the pin does not show
             // (the relay refusing this device's tokens), a closed socket
             // or any other error is an error, not success.
             if !revoked_in_pin(&client) {
