@@ -64,7 +64,8 @@ pub struct RequestedReviewer {
     pub kind: ReviewerKind,
 }
 
-/// The latest review one person left on a PR.
+/// Where one person's review stands: their latest approval, change request or
+/// dismissal, or their latest comment if they gave no verdict.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PullRequestReview {
     pub login: String,
@@ -85,6 +86,19 @@ where
 {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// [`lenient`] for lists: a malformed entry drops only itself.
+fn lenient_list<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let entries: Vec<serde_json::Value> = lenient(deserializer)?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect())
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -110,14 +124,14 @@ pub struct PullRequest {
     // The fields below are filled by the project-view list only. They are
     // absent from the per-workspace branch lookup, from cache rows written
     // before they existed, and from plugins that don't report them.
-    #[serde(default, deserialize_with = "lenient")]
+    #[serde(default, deserialize_with = "lenient_list")]
     pub labels: Vec<IssueLabel>,
     /// Logins.
-    #[serde(default, deserialize_with = "lenient")]
+    #[serde(default, deserialize_with = "lenient_list")]
     pub assignees: Vec<String>,
-    #[serde(default, deserialize_with = "lenient")]
+    #[serde(default, deserialize_with = "lenient_list")]
     pub requested_reviewers: Vec<RequestedReviewer>,
-    #[serde(default, deserialize_with = "lenient")]
+    #[serde(default, deserialize_with = "lenient_list")]
     pub latest_reviews: Vec<PullRequestReview>,
     #[serde(default, deserialize_with = "lenient")]
     pub review_decision: Option<ReviewDecision>,
@@ -382,7 +396,7 @@ mod tests {
     fn pull_request_survives_unexpected_review_field_shapes() {
         let mut row: serde_json::Value = serde_json::from_str(OLD_PR_ROW).unwrap();
         let odd = serde_json::json!({
-            "labels": ["bug"],
+            "labels": ["bug", {"color": "ee0701"}, {"name": "ui", "color": ""}],
             "assignees": {},
             "requested_reviewers": null,
             "latest_reviews": [{"login": "maya", "state": "PENDING"}],
@@ -394,7 +408,8 @@ mod tests {
             .unwrap()
             .extend(odd.as_object().unwrap().clone());
         let pr: PullRequest = serde_json::from_value(row).unwrap();
-        assert!(pr.labels.is_empty());
+        assert_eq!(pr.labels.len(), 1, "only the valid label is kept");
+        assert_eq!(pr.labels[0].name, "ui");
         assert!(pr.assignees.is_empty());
         assert!(pr.requested_reviewers.is_empty());
         assert_eq!(pr.latest_reviews[0].state, ReviewState::Unknown);

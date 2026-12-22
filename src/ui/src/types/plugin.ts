@@ -29,7 +29,8 @@ export interface PullRequest {
   /** Logins. */
   assignees?: string[];
   requested_reviewers?: RequestedReviewer[];
-  /** The latest review from each person. */
+  /** One per person: their latest approval, change request or dismissal, or
+   *  their latest comment if they gave no verdict. Excludes the PR's author. */
   latest_reviews?: PullRequestReview[];
   review_decision?: ReviewDecision | null;
   additions?: number | null;

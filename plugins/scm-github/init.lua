@@ -35,12 +35,54 @@ end
 
 -- Extra `gh pr list` fields for the project view. They are not requested for
 -- the per-workspace branch lookup, which polls often and doesn't use them.
-local REVIEW_FIELDS = "labels,assignees,reviewRequests,latestReviews,reviewDecision,"
+local REVIEW_FIELDS = "labels,assignees,reviewRequests,reviews,reviewDecision,"
     .. "additions,deletions,updatedAt,headRefOid,isCrossRepository,headRepositoryOwner"
 
 -- Check results counted as failing; the same set M.ci_status reports as
 -- "failure".
 local FAILING = { FAILURE = true, ERROR = true, TIMED_OUT = true }
+
+-- Reduce every review on a PR to one per person: their latest approval,
+-- change request or dismissal, or their latest comment if they gave no
+-- verdict. gh's own `latestReviews` keeps only the last review, so a comment
+-- made after an approval would hide it. gh returns a PR's first 100 reviews.
+--
+-- Bodies are dropped: they are long, and the list is cached.
+local VERDICTS = { APPROVED = true, CHANGES_REQUESTED = true, DISMISSED = true }
+
+local function reviews_by_person(item)
+    if type(item.reviews) ~= "table" then return nil end
+    local author = login_of(item.author)
+    local people, by_login = {}, {}
+    for _, review in ipairs(item.reviews) do
+        local login = login_of(review.author)
+        local state = non_empty_string(review.state)
+        -- PENDING is the user's own unsubmitted draft. Replying to a review
+        -- comment also creates a review, so the PR's author is skipped.
+        if login and state and state ~= "PENDING" and login ~= author then
+            local submitted_at = non_empty_string(review.submittedAt)
+            local kept = by_login[login]
+            if not kept then
+                kept = { login = login, state = state, submitted_at = submitted_at }
+                by_login[login] = kept
+                table.insert(people, kept)
+            else
+                local verdict = VERDICTS[state] or false
+                local kept_verdict = VERDICTS[kept.state] or false
+                -- RFC 3339 times in UTC sort as text.
+                local newer = (submitted_at or "") >= (kept.submitted_at or "")
+                if (verdict and not kept_verdict)
+                    or (verdict == kept_verdict and newer)
+                then
+                    kept.state = state
+                    kept.submitted_at = submitted_at
+                end
+            end
+        end
+    end
+    if #people == 0 then return nil end
+    return people
+end
 
 local function add_review_fields(pr, item)
     pr.labels = map_list(item.labels, function(label)
@@ -57,17 +99,7 @@ local function add_review_fields(pr, item)
         local login = login_of(request)
         return login and { login = login, kind = "user" }
     end)
-    -- Review bodies are dropped: they are long, and the list is cached.
-    pr.latest_reviews = map_list(item.latestReviews, function(review)
-        local login = login_of(review.author)
-        local state = non_empty_string(review.state)
-        if not login or not state then return nil end
-        return {
-            login = login,
-            state = state,
-            submitted_at = non_empty_string(review.submittedAt),
-        }
-    end)
+    pr.latest_reviews = reviews_by_person(item)
     -- "" when the repository doesn't require reviews.
     pr.review_decision = non_empty_string(item.reviewDecision)
     if type(item.additions) == "number" then pr.additions = item.additions end
@@ -179,9 +211,22 @@ function M.list_pull_requests(args)
     return prs
 end
 
--- The signed-in user, so the project view can mark "you".
+-- The host this repository lives on, or nil if it can't be determined.
+local function repo_host()
+    local url = non_empty_string(gh({ "repo", "view", "--json", "url" }).url)
+    local host = url and string.match(url, "^https?://([^/]+)/")
+    -- Passed on as an argument, so accept nothing but a plain hostname.
+    if host and string.match(host, "^%w[%w%.%-]*$") then return host end
+    return nil
+end
+
+-- The signed-in user, so the project view can mark "you". `gh api` ignores
+-- the repository and defaults to github.com, where the login can differ from
+-- the one on a GitHub Enterprise host, so the host is always passed.
 function M.current_user(_args)
-    return { login = login_of(gh({ "api", "user" })) }
+    local host = repo_host()
+    if not host then return {} end
+    return { login = login_of(gh({ "api", "--hostname", host, "user" })) }
 end
 
 function M.list_issues(args)

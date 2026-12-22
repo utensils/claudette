@@ -195,8 +195,23 @@ const GH_PROJECT_VIEW: &str = r#"[
      "assignees":[{"id":"U1","login":"tess","name":"Tess"}],
      "reviewRequests":[{"__typename":"User","login":"jonas"},
         {"__typename":"Team","name":"Core","slug":"acme/core"}],
-     "latestReviews":[
-        {"author":{"login":"ines"},"body":"LONG BODY","state":"APPROVED",
+     "reviews":[
+        {"author":{"login":"ines"},"body":"LONG BODY","state":"CHANGES_REQUESTED",
+         "submittedAt":"2026-12-20T10:00:00Z"},
+        {"author":{"login":"ines"},"body":"","state":"APPROVED",
+         "submittedAt":"2026-12-21T10:00:00Z"},
+        {"author":{"login":"ines"},"body":"","state":"COMMENTED",
+         "submittedAt":"2026-12-22T10:00:00Z"},
+        {"author":{"login":"omar"},"body":"","state":"COMMENTED",
+         "submittedAt":"2026-12-19T10:00:00Z"},
+        {"author":{"login":"omar"},"body":"","state":"COMMENTED",
+         "submittedAt":"2026-12-20T10:00:00Z"},
+        {"author":{"login":"lea"},"body":"","state":"APPROVED",
+         "submittedAt":"2026-12-19T10:00:00Z"},
+        {"author":{"login":"lea"},"body":"","state":"DISMISSED",
+         "submittedAt":"2026-12-20T10:00:00Z"},
+        {"author":{"login":"tess"},"body":"","state":"PENDING","submittedAt":null},
+        {"author":{"login":"maya"},"body":"","state":"COMMENTED",
          "submittedAt":"2026-12-21T10:00:00Z"},
         {"author":null,"body":"","state":"COMMENTED","submittedAt":null}],
      "reviewDecision":"CHANGES_REQUESTED","additions":120,"deletions":7,
@@ -205,7 +220,7 @@ const GH_PROJECT_VIEW: &str = r#"[
     {"number":2,"title":"Bare","state":"OPEN","url":"https://example.test/2",
      "author":{"login":"tess"},"headRefName":"x","baseRefName":"main","isDraft":true,
      "mergedAt":null,"statusCheckRollup":null,"labels":[],"assignees":null,
-     "reviewRequests":[],"latestReviews":[],"reviewDecision":"","additions":0,"deletions":0,
+     "reviewRequests":[],"reviews":[],"reviewDecision":"","additions":0,"deletions":0,
      "updatedAt":null,"headRefOid":"","isCrossRepository":null,"headRepositoryOwner":null}
 ]"#;
 
@@ -234,12 +249,20 @@ fn github_project_view_maps_review_fields_from_one_request() {
     assert_eq!(full.requested_reviewers[1].login, "acme/core");
     assert_eq!(full.requested_reviewers[1].name.as_deref(), Some("Core"));
     assert_eq!(full.requested_reviewers[1].kind, ReviewerKind::Team);
-    assert_eq!(full.latest_reviews.len(), 1);
-    assert_eq!(full.latest_reviews[0].login, "ines");
-    assert_eq!(full.latest_reviews[0].state, ReviewState::Approved);
+    // A later comment doesn't hide a verdict; drafts, the PR's author and
+    // deleted accounts are left out.
+    let reviews: Vec<_> = full
+        .latest_reviews
+        .iter()
+        .map(|r| (r.login.as_str(), r.state, r.submitted_at.as_deref()))
+        .collect();
     assert_eq!(
-        full.latest_reviews[0].submitted_at.as_deref(),
-        Some("2026-12-21T10:00:00Z")
+        reviews,
+        [
+            ("ines", ReviewState::Approved, Some("2026-12-21T10:00:00Z")),
+            ("omar", ReviewState::Commented, Some("2026-12-20T10:00:00Z")),
+            ("lea", ReviewState::Dismissed, Some("2026-12-20T10:00:00Z")),
+        ]
     );
     assert_eq!(full.review_decision, Some(ReviewDecision::ChangesRequested));
     assert_eq!((full.additions, full.deletions), (Some(120), Some(7)));
@@ -327,15 +350,105 @@ fn gitlab_project_view_maps_what_the_list_returns() {
     assert_eq!(prs[2].is_fork, None);
 }
 
+/// `gh api` doesn't look at the repository, so without `--hostname` an
+/// Enterprise project would get the user's github.com login.
 #[test]
-fn current_user_maps_the_login() {
-    for (src, cli, stdout) in [
-        (GITHUB_SRC, "gh", r#"{"login":"tess","id":1}"#),
-        (GITLAB_SRC, "glab", r#"{"username":"tess","id":1}"#),
+fn github_current_user_asks_the_repos_own_host() {
+    // One canned response serves both calls.
+    let (json, calls) = call_recording(
+        GITHUB_SRC,
+        "gh",
+        r#"{"url":"https://ghe.example.test/acme/app","login":"tess-corp"}"#,
+        "current_user({})",
+    );
+    assert_eq!(json, serde_json::json!({ "login": "tess-corp" }));
+    assert_eq!(
+        calls,
+        [
+            vec!["repo", "view", "--json", "url"],
+            vec!["api", "--hostname", "ghe.example.test", "user"],
+        ]
+    );
+}
+
+#[test]
+fn github_current_user_is_absent_when_the_host_is_unclear() {
+    for url in [
+        "null",
+        r#""""#,
+        r#""not a url""#,
+        r#""https://--help/acme/app""#,
+        r#""https://user@ghe.example.test/acme/app""#,
+        r#""https://ghe.example.test evil/acme/app""#,
     ] {
-        let (json, calls) = call_recording(src, cli, stdout, "current_user({})");
-        assert_eq!(json, serde_json::json!({ "login": "tess" }));
-        assert_eq!(calls, [["api", "user"]]);
+        let stdout = format!(r#"{{"url":{url},"login":"tess"}}"#);
+        let (json, calls) = call_recording(GITHUB_SRC, "gh", &stdout, "current_user({})");
+        assert_eq!(json.get("login"), None, "{url}");
+        assert_eq!(calls.len(), 1, "must not ask a guessed host: {url}");
+    }
+}
+
+#[test]
+fn gitlab_current_user_maps_the_login() {
+    let (json, calls) = call_recording(
+        GITLAB_SRC,
+        "glab",
+        r#"{"username":"tess","id":1}"#,
+        "current_user({})",
+    );
+    assert_eq!(json, serde_json::json!({ "login": "tess" }));
+    assert_eq!(calls, [["api", "user"]]);
+}
+
+/// Flags checked against glab's source: `--output json` selects JSON, and
+/// `--mine` would mean assigned to me.
+#[test]
+fn gitlab_list_and_ci_arguments() {
+    let mr = ["mr", "list", "--output", "json", "--per-page", "50"];
+    let issue = ["issue", "list", "--per-page", "50", "--output", "json"];
+    let ci = ["ci", "status", "--branch", "b", "--output", "json"];
+    for (call, base, extra) in [
+        (
+            r#"list_pull_requests({ scope = "open", limit = 50 })"#,
+            mr,
+            vec![],
+        ),
+        (
+            r#"list_pull_requests({ scope = "mine", limit = 50 })"#,
+            mr,
+            vec!["--author", "@me"],
+        ),
+        (
+            r#"list_pull_requests({ scope = "review_requested", limit = 50 })"#,
+            mr,
+            vec!["--reviewer", "@me"],
+        ),
+        (
+            r#"list_pull_requests({ branch = "b", limit = 50 })"#,
+            mr,
+            vec!["--all", "--source-branch", "b"],
+        ),
+        (
+            r#"list_issues({ scope = "open", limit = 50 })"#,
+            issue,
+            vec![],
+        ),
+        (
+            r#"list_issues({ scope = "mine", limit = 50 })"#,
+            issue,
+            vec!["--author", "@me"],
+        ),
+        (
+            r#"list_issues({ state = "closed", limit = 50 })"#,
+            issue,
+            vec!["--closed"],
+        ),
+        (r#"ci_status({ branch = "b" })"#, ci, vec![]),
+        (r#"ci_failure_logs({ branch = "b" })"#, ci, vec![]),
+    ] {
+        let (_, calls) = call_recording(GITLAB_SRC, "glab", "[]", call);
+        let expected: Vec<&str> = base.into_iter().chain(extra).collect();
+        assert_eq!(calls, [expected], "{call}");
     }
 }
 

@@ -19,7 +19,10 @@ type LoginCell = Arc<OnceCell<String>>;
 /// Session cache of the login per `(provider, repo_id)`.
 ///
 /// Keyed by repo as well as provider because one provider can serve several
-/// hosts (gitlab.com and a self-managed GitLab), each with its own login.
+/// hosts (github.com and GitHub Enterprise, gitlab.com and a self-managed
+/// GitLab), each with its own login. The key alone doesn't make the login
+/// right: the plugin has to ask the host the repo lives on, and return no
+/// login when it can't tell which that is.
 pub struct CurrentUserCache {
     lookup_timeout: Duration,
     cells: Mutex<HashMap<(String, String), LoginCell>>,

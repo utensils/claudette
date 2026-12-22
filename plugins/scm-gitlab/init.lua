@@ -82,7 +82,7 @@ function M.list_pull_requests(args)
     local limit = tostring(args.limit or 30)
     local glab_args = {
         "mr", "list",
-        "--output-format", "json",
+        "--output", "json",
         "--per-page", limit,
     }
     if args.branch then
@@ -92,16 +92,15 @@ function M.list_pull_requests(args)
         table.insert(glab_args, "--source-branch")
         table.insert(glab_args, args.branch)
     elseif args.scope == "mine" then
-        table.insert(glab_args, "--opened")
-        table.insert(glab_args, "--mine")
+        -- Not `--mine`: that means assigned to me.
+        table.insert(glab_args, "--author")
+        table.insert(glab_args, "@me")
     elseif args.scope == "review_requested" then
-        table.insert(glab_args, "--opened")
         table.insert(glab_args, "--reviewer")
         table.insert(glab_args, "@me")
-    else
-        -- Default scope = "open".
-        table.insert(glab_args, "--opened")
     end
+    -- Without a state flag glab lists open MRs. Its `--opened` flag is
+    -- deprecated, and older versions print that notice into the JSON.
     local data = glab(glab_args)
     local prs = {}
     for _, item in ipairs(data) do
@@ -132,21 +131,22 @@ function M.list_issues(args)
     local glab_args = {
         "issue", "list",
         "--per-page", limit,
-        "--output-format", "json",
+        "--output", "json",
     }
-    if state == "open" then
-        table.insert(glab_args, "--opened")
-    elseif state == "closed" then
+    -- glab lists open issues by default; its `--opened` flag is deprecated,
+    -- and older versions print that notice into the JSON.
+    if state == "closed" then
         table.insert(glab_args, "--closed")
-    else
+    elseif state ~= "open" then
         table.insert(glab_args, "--all")
     end
     -- Mirror the GitHub plugin's three Issues-tab scopes:
-    --   "mine"     → glab's `--mine` flag (authored by current user)
+    --   "mine"     → `--author @me` (glab's `--mine` means assigned to me)
     --   "assigned" → `--assignee @me`
     --   anything else → no extra filter ("Open")
     if args.scope == "mine" then
-        table.insert(glab_args, "--mine")
+        table.insert(glab_args, "--author")
+        table.insert(glab_args, "@me")
     elseif args.scope == "assigned" then
         table.insert(glab_args, "--assignee")
         table.insert(glab_args, "@me")
@@ -279,7 +279,7 @@ function M.ci_status(args)
     local ok, data = pcall(glab, {
         "ci", "status",
         "--branch", args.branch,
-        "--output-format", "json",
+        "--output", "json",
     })
     if not ok then
         host.log("warn", "ci_status failed for branch " .. tostring(args.branch) .. ": " .. tostring(data))
@@ -302,7 +302,7 @@ function M.ci_failure_logs(args)
     local ok, data = pcall(glab, {
         "ci", "status",
         "--branch", args.branch,
-        "--output-format", "json",
+        "--output", "json",
     })
     if not ok then
         return {}
