@@ -16,7 +16,7 @@ use claudette::db::Database;
 use claudette::model::{CodeTrust, Repository, Workspace};
 use claudette::ops::code_trust::StopSessions;
 use claudette::ops::review_runs::ReviewLinkView;
-use claudette::ops::review_turns::{self, ReviewCoordinator};
+use claudette::ops::review_turns::{self, ReviewCoordinator, WaitsOn};
 use claudette::ops::review_workspace::{
     self as op, ReviewHost, ReviewOutcome, ReviewWorkspaceParams,
 };
@@ -324,7 +324,18 @@ fn session_is_busy(chat_session_id: &str, session: &AgentSessionState) -> bool {
 #[derive(Debug)]
 pub(crate) struct ReviewTurn {
     session: String,
-    turn: review_turns::ReviewTurn,
+    /// Taken when the turn ends.
+    turn: Option<review_turns::ReviewTurn>,
+}
+
+/// Dropped without an end: a turn that got stuck, or that another loop took
+/// over.
+impl Drop for ReviewTurn {
+    fn drop(&mut self) {
+        if let Some(turn) = self.turn.take() {
+            REVIEWS.abandon(&self.session, turn);
+        }
+    }
 }
 
 impl ReviewTurn {
@@ -333,23 +344,28 @@ impl ReviewTurn {
             .claim(chat_session_id, Instant::now())
             .map(|turn| Self {
                 session: chat_session_id.to_string(),
-                turn,
+                turn: Some(turn),
             })
     }
 
     pub(crate) fn observe(&mut self, event: &AgentEvent) {
-        REVIEWS.observe(&self.session, &mut self.turn, event, Instant::now());
+        if let Some(turn) = self.turn.as_mut() {
+            REVIEWS.observe(&self.session, turn, event, Instant::now());
+        }
     }
 
     /// The turn's event stream closed. Settles the review in the background;
     /// never blocks the stream.
-    pub(crate) fn finish(self, app: &AppHandle) {
+    pub(crate) fn finish(mut self, app: &AppHandle) {
+        let Some(turn) = self.turn.take() else {
+            return;
+        };
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let state = app.state::<AppState>();
-            let waits = waits_on_user(state.agents.read().await.get(&self.session));
+            let waits = waits_on(state.agents.read().await.get(&self.session));
             let recorded = Database::open(&state.db_path)
-                .and_then(|db| REVIEWS.finish(&db, &self.session, self.turn, waits));
+                .and_then(|db| REVIEWS.finish(&db, &self.session, turn, waits, Instant::now()));
             if let Err(e) = recorded {
                 tracing::error!(
                     target: "claudette::workspace",
@@ -363,9 +379,22 @@ impl ReviewTurn {
 }
 
 /// Whether the session stopped on a plan to approve or a question to answer:
-/// its turn has only paused, however its `Result` reads.
-fn waits_on_user(session: Option<&AgentSessionState>) -> bool {
-    session.is_some_and(|s| s.needs_attention || !s.pending_permissions.is_empty())
+/// its turn has only paused, however its `Result` reads. A child agent's open
+/// request also raises the session's attention.
+fn waits_on(session: Option<&AgentSessionState>) -> WaitsOn {
+    let Some(session) = session else {
+        return WaitsOn::Nothing;
+    };
+    let pending = &session.pending_permissions;
+    if pending.values().any(|p| !p.child_owned) {
+        WaitsOn::User
+    } else if !pending.is_empty() {
+        WaitsOn::ChildRequest
+    } else if session.needs_attention {
+        WaitsOn::User
+    } else {
+        WaitsOn::Nothing
+    }
 }
 
 /// An event of a chat's agent process, in or between turns.

@@ -40,6 +40,12 @@ impl Fixture {
         git_out(&author, &["commit", "--allow-empty", "-m", "base"]);
         git_out(&author, &["push", "origin", "main"]);
         git_out(root, &["clone", "origin.git", "clone"]);
+        // A common setup that a fetch without a destination would follow too.
+        let every_pr = "+refs/pull/*/head:refs/remotes/origin/pr/*";
+        git_out(
+            &root.join("clone"),
+            &["config", "--add", "remote.origin.fetch", every_pr],
+        );
         let repo = make_repo("r1", &root.join("clone").to_string_lossy(), "repo");
         Self {
             dir,
@@ -137,6 +143,24 @@ async fn callers_at_the_same_time_share_one_fetch() {
     assert_eq!(f.fetches(), 1);
 }
 
+/// Merging `main` into the pull request adds one commit, not all of `main`'s.
+#[tokio::test]
+async fn a_merge_counts_as_one_commit() {
+    let f = Fixture::new();
+    let (reviewed, _) = f.reviewed_then(0);
+    f.author(&["checkout", "main"]);
+    f.author(&["checkout", "-b", "upstream", "HEAD~1"]);
+    for i in 0..5 {
+        f.commit(&format!("upstream {i}"));
+    }
+    f.author(&["checkout", "main"]);
+    f.commit("mine");
+    f.author(&["merge", "--no-ff", "-m", "merge", "upstream"]);
+    let head = f.author(&["rev-parse", "HEAD"]);
+    f.push("refs/pull/7/head");
+    assert_eq!(f.count("github", &reviewed, &head).await, COUNTED_2);
+}
+
 #[tokio::test]
 async fn a_force_push_or_a_lost_commit_is_not_countable() {
     let f = Fixture::new();
@@ -175,6 +199,23 @@ async fn a_failed_fetch_is_unknown_and_remembered() {
     f.push("refs/pull/7/head");
     assert_eq!(f.count("github", &reviewed, &later).await, COUNTED_2);
     assert_eq!(f.fetches(), 3);
+
+    // Each failure doubles the wait, up to a day.
+    let never = "2".repeat(40);
+    let mut waits = Vec::new();
+    for _ in 0..12 {
+        f.count("github", &reviewed, &never).await;
+        let tried = f.fetches();
+        let mut waited = Duration::ZERO;
+        while f.fetches() == tried {
+            f.now += RETRY_AFTER;
+            waited += RETRY_AFTER;
+            f.count("github", &reviewed, &never).await;
+        }
+        waits.push(waited.as_secs() / 600);
+    }
+    assert_eq!(waits[..4], [1, 2, 4, 8]);
+    assert_eq!(waits.last(), Some(&144));
 
     // No remote, or no repository at all.
     f.repo.id = "r2".into();

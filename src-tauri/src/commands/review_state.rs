@@ -3,15 +3,21 @@
 //! in `claudette::ops::review_runs` and `claudette::ops::review_changes`.
 
 use std::sync::{LazyLock, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use claudette::agent::AgentEvent;
+use claudette::agent::live_tasks::task_change;
 use claudette::db::Database;
 use claudette::ops::review_changes::{self, HeadFetcher, ListedPr, ReviewChange};
 use claudette::ops::review_runs::ReviewLinkView;
+use claudette::ops::review_turns::WAKE_GRACE;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::review_workspace::{LINK_UPDATED_EVENT, REVIEWS};
 use crate::state::AppState;
+
+/// A little over the time a review waits for the turn that reads a report.
+const SETTLE_AFTER: Duration = WAKE_GRACE.saturating_add(Duration::from_secs(1));
 
 static HEADS: LazyLock<HeadFetcher> = LazyLock::new(HeadFetcher::default);
 
@@ -48,6 +54,28 @@ pub(super) fn watch(app: &AppHandle) {
     });
 }
 
+/// A child task ended: once its CLI had time to start a turn for it, settle
+/// the review that waited, whether or not the project page is open.
+pub(crate) fn on_child_event(app: &AppHandle, event: &AgentEvent) {
+    if !matches!(task_change(event), Some((_, false))) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SETTLE_AFTER).await;
+        let state = app.state::<AppState>();
+        let settled =
+            Database::open(&state.db_path).and_then(|db| REVIEWS.settle(&db, Instant::now()));
+        if let Err(e) = settled {
+            tracing::warn!(
+                target: "claudette::workspace",
+                error = %e,
+                "could not settle a review"
+            );
+        }
+    });
+}
+
 /// The review workspaces, archived ones included, whose pull request has a
 /// commit the review didn't see, with how many. May fetch, so the page calls
 /// it after it has shown the list. Empty for a repository this app doesn't
@@ -58,9 +86,11 @@ pub async fn list_review_changes(
     pull_requests: Vec<ListedPr>,
     state: State<'_, AppState>,
 ) -> Result<Vec<ReviewChange>, String> {
-    REVIEWS.drop_lost(Instant::now());
     let changes = {
         let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+        REVIEWS
+            .settle(&db, Instant::now())
+            .map_err(|e| e.to_string())?;
         review_changes::changed_since_review(&db, &repo_id, &pull_requests)
             .map_err(|e| e.to_string())?
     };

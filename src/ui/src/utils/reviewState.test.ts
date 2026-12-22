@@ -5,6 +5,8 @@ import type { Workspace } from "../types/workspace";
 import {
   activeReview,
   lastArchivedReview,
+  type PrRelationInput,
+  pullRequestRelation,
   reviewedAtMs,
   reviewProgress,
   workspaceOnPrBranch,
@@ -145,14 +147,152 @@ describe("workspaceOnPrBranch", () => {
 
   it("matches a same-repository pull request by its branch", () => {
     const pr = { branch: "main", is_fork: false };
-    expect(workspaceOnPrBranch(pr, [mine], "r1")?.id).toBe("w");
-    expect(workspaceOnPrBranch({ ...pr, branch: "dev" }, [mine], "r1")).toBeNull();
-    expect(workspaceOnPrBranch(pr, [mine], "r2")).toBeNull();
+    expect(workspaceOnPrBranch(pr, [mine], {}, "r1")?.id).toBe("w");
+    expect(workspaceOnPrBranch({ ...pr, branch: "dev" }, [mine], {}, "r1")).toBeNull();
+    expect(workspaceOnPrBranch(pr, [mine], {}, "r2")).toBeNull();
     const archived = { ...mine, status: "Archived" as const };
-    expect(workspaceOnPrBranch(pr, [archived], "r1")).toBeNull();
+    expect(workspaceOnPrBranch(pr, [archived], {}, "r1")).toBeNull();
+  });
+
+  // The agent or the user can check the pull request's branch out there.
+  it("never takes the review worktree for your own workspace", () => {
+    const pr = { branch: "main", is_fork: false };
+    expect(workspaceOnPrBranch(pr, [mine], byId(link("w")), "r1")).toBeNull();
+    const work = byId(link("w", { purpose: "work" }));
+    expect(workspaceOnPrBranch(pr, [mine], work, "r1")?.id).toBe("w");
   });
 
   it.each([true, null, undefined])("treats is_fork %s as a fork", (is_fork) => {
-    expect(workspaceOnPrBranch({ branch: "main", is_fork }, [mine], "r1")).toBeNull();
+    expect(workspaceOnPrBranch({ branch: "main", is_fork }, [mine], {}, "r1")).toBeNull();
+  });
+});
+
+describe("pullRequestRelation", () => {
+  const review = workspace("review", { branch_name: "review-7" });
+  const own = workspace("own", { branch_name: "feature" });
+
+  /** A finished review of the current head, unless told otherwise. */
+  function relation(over: Partial<PrRelationInput> = {}) {
+    return pullRequestRelation({
+      pr: { number: 7, branch: "feature", is_fork: false, head_sha: "a" },
+      repoId: "r1",
+      workspaces: [review],
+      links: byId(link("review")),
+      sessionsByWorkspace: {},
+      changes: [],
+      ...over,
+    });
+  }
+  const pr = (over: Partial<PrRelationInput["pr"]>): PrRelationInput["pr"] => ({
+    number: 7,
+    branch: "feature",
+    is_fork: false,
+    head_sha: "a",
+    ...over,
+  });
+
+  it("puts a question first, whatever else is true", () => {
+    const sessionsByWorkspace = {
+      review: [{ needs_attention: false }, { needs_attention: true }],
+    };
+    for (const state of ["running", "finished", "failed"] as const) {
+      const links = byId(link("review", { review_run: run(state) }));
+      const workspaces = [own, review];
+      expect(relation({ links, workspaces, sessionsByWorkspace }).kind).toBe("needs_you");
+    }
+  });
+
+  it("shows a review under way before your own workspace", () => {
+    const workspaces = [own, review];
+    const at = (state: ReviewRunState) =>
+      relation({ workspaces, links: byId(link("review", { review_run: run(state) })) });
+    expect(at("running")).toMatchObject({
+      kind: "reviewing",
+      startedAt: "2026-12-18T09:59:00.000Z",
+    });
+    expect(at("waiting").kind).toBe("needs_you");
+    for (const state of ["finished", "stopped", "failed"] as const) {
+      expect(at(state)).toEqual({ kind: "own_workspace", workspace: own });
+    }
+  });
+
+  it("finds your own workspace by its link as well, for a fork too", () => {
+    const linked = [workspace("old"), workspace("new")];
+    const links = byId(
+      link("old", { purpose: "work", created_at: "2026-12-01 00:00:00" }),
+      link("new", { purpose: undefined }),
+    );
+    const found = relation({ workspaces: linked, links, pr: pr({ is_fork: true }) });
+    expect(found).toMatchObject({ kind: "own_workspace", workspace: { id: "new" } });
+  });
+
+  it.each(["stopped", "failed"] as const)(
+    "says a re-review was %s instead of showing the one before it",
+    (state) => {
+      const links = byId(link("review", { review_run: run(state), review_head_sha: "b" }));
+      expect(relation({ links })).toMatchObject({ kind: "unfinished", state });
+    },
+  );
+
+  it("never offers a first review while a review workspace is active", () => {
+    const silent = { review_head_sha: undefined };
+    const unknown = byId(link("review", { ...silent, reviewed_sha: null }));
+    expect(relation({ links: unknown }).kind).toBe("review_unknown");
+    expect(relation({ links: byId(link("review", silent)) }).kind).toBe("reviewed");
+  });
+
+  it("says nothing is new only when it knows the head", () => {
+    expect(relation()).toMatchObject({ kind: "reviewed", upToDate: true });
+    expect(relation({ pr: pr({ head_sha: "A" }) }).kind).toBe("reviewed");
+    expect(relation({ pr: pr({ head_sha: null }) })).toMatchObject({
+      kind: "reviewed",
+      upToDate: false,
+    });
+  });
+
+  it("counts new commits only from an answer about these two commits", () => {
+    const base = { workspace_id: "review", number: 7, reviewed_sha: "a", head_sha: "b" };
+    const counted = { ...base, status: "counted" as const, count: 3 };
+    const count = (...changes: PrRelationInput["changes"]) =>
+      relation({ pr: pr({ head_sha: "b" }), changes });
+    expect(count(counted)).toMatchObject({ kind: "new_commits", count: 3 });
+    for (const changes of [
+      [],
+      [{ ...base, status: "not_countable" as const }],
+      [{ ...base, status: "unknown" as const }],
+      [{ ...counted, reviewed_sha: "x" }],
+      [{ ...counted, head_sha: "x" }],
+      [{ ...counted, workspace_id: "x" }],
+    ]) {
+      expect(count(...changes)).toMatchObject({ kind: "new_commits", count: null });
+    }
+  });
+
+  it("remembers an archived review, then one on the provider", () => {
+    const workspaces = [workspace("review", { status: "Archived" })];
+    const latest_reviews = [
+      { login: "Me", state: "APPROVED" as const, submitted_at: "2026-12-19T08:00:00Z" },
+    ];
+    const reviewed = { pr: pr({ latest_reviews }), currentUser: "me" };
+    expect(relation({ workspaces, ...reviewed })).toMatchObject({
+      kind: "reviewed_before",
+      link: { workspace_id: "review" },
+      atMs: Date.UTC(2026, 11, 18, 10),
+    });
+    expect(relation({ workspaces: [], ...reviewed })).toEqual({
+      kind: "reviewed_before",
+      link: null,
+      atMs: Date.UTC(2026, 11, 19, 8),
+    });
+  });
+
+  it("is not reviewed otherwise, nor by someone else's review", () => {
+    const latest_reviews = [
+      { login: "them", state: "APPROVED" as const, submitted_at: null },
+    ];
+    for (const currentUser of ["me", null]) {
+      const none = { workspaces: [], links: {}, pr: pr({ latest_reviews }), currentUser };
+      expect(relation(none)).toEqual({ kind: "not_reviewed" });
+    }
   });
 });

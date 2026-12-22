@@ -1,8 +1,8 @@
 /** Mirrors `ReviewRunState` in `src/ops/review_runs.rs`.
- *  - `running`: from the launch to the end, pauses for the user included
+ *  - `running`: from the launch to the end, open approvals included
+ *  - `waiting`: its turn ended on a question or plan; the next turn carries
+ *    the review on
  *  - `finished`: the commit was recorded as reviewed
- *  - `waiting`: its turn ended on a question or plan; the answer continues the
- *    chat, but nothing is recorded as reviewed
  *  - `stopped`: by the user
  *  - `failed`: ended any other way before it was done */
 export type ReviewRunState = "running" | "finished" | "waiting" | "stopped" | "failed";

@@ -12,6 +12,7 @@ fn system_event(subtype: &str, task: &str, status: Option<&str>) -> AgentEvent {
 /// paused, however its `Result` reads.
 #[test]
 fn a_session_with_an_open_question_waits_on_the_user() {
+    let waits_on_user = |agent: Option<&AgentSessionState>| waits_on(agent) == WaitsOn::User;
     use crate::state::AttentionKind;
     let mut agent = crate::ipc::tests::fresh_agent_state("s", None);
     assert!(!waits_on_user(Some(&agent)) && !waits_on_user(None));
@@ -31,6 +32,10 @@ fn a_session_with_an_open_question_waits_on_the_user() {
     };
     agent.pending_permissions.insert("t".into(), plan);
     assert!(waits_on_user(Some(&agent)));
+    // A child's request raises the badge too, but the child goes on by itself.
+    agent.pending_permissions.get_mut("t").unwrap().child_owned = true;
+    agent.needs_attention = true;
+    assert_eq!(waits_on(Some(&agent)), WaitsOn::ChildRequest);
 }
 
 /// A re-review would move the worktree under a child agent that outlived its
@@ -100,6 +105,38 @@ fn setup_runs_only_when_it_may_run_unasked() {
     )
     .unwrap();
     assert!(has_setup_script(dir.path(), None));
+}
+
+/// A turn that got stuck is dropped, not finished. Its review must not stay
+/// "running" for good.
+#[test]
+fn a_turn_dropped_before_its_end_gives_the_review_up() {
+    let (session, workspace) = (
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+    );
+    REVIEWS.begin(&session, &workspace, "sha");
+    drop(ReviewTurn::claim(&session).unwrap());
+    assert!(ReviewTurn::claim(&session).is_none());
+}
+
+/// The parts of a launch that need a running app, checked in the source: the
+/// listener is in place before a review shows as running, and an unusable
+/// model is refused before that.
+#[test]
+fn a_launch_is_watched_and_comes_after_every_refusal() {
+    let src = include_str!("review_workspace.rs");
+    let body = src.split_once("async fn create_inner(").unwrap().1;
+    let body = body.split_once("\n}\n").unwrap().0;
+    let at = |what: &str| body.find(what).unwrap_or_else(|| panic!("no {what}"));
+    let launch = at("REVIEWS.launch(");
+    assert!(at("super::review_state::watch(app);") < launch);
+    assert!(at("resolve_agent(state, ") < launch);
+    assert!(at("op::create_review_workspace(") < launch);
+    // Until here an early return drops the guard, which ends the review.
+    assert!(at("put_on_agent(") > launch && at(".prompt(") > launch);
+    assert!(at("launch.launched();") > at("dispatch_prompt_with("));
+    assert!(!body.contains("emit("), "a bare link has no `review_run`");
 }
 
 #[test]

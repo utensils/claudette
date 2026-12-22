@@ -22,14 +22,19 @@ pub enum ReviewRunState {
     Running,
     /// The commit was recorded as reviewed.
     Finished,
-    /// Its turn ended on a question or a plan. The answer continues the chat,
-    /// but nothing is recorded as reviewed.
+    /// Its turn ended on a question or a plan. The next turn carries it on.
     Waiting,
     /// The user stopped it.
     Stopped,
     /// It ended any other way before it was done: it never launched, reported
     /// an error, or its process or a child agent died.
     Failed,
+}
+
+impl ReviewRunState {
+    fn is_over(self) -> bool {
+        !matches!(self, Self::Running | Self::Waiting)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -120,28 +125,28 @@ impl ReviewRuns {
         id
     }
 
-    /// End run `id`, unless it has ended or was replaced.
-    pub(super) fn end(&self, id: u64, state: ReviewRunState) {
-        self.end_where(state, |run_id, _| run_id == id);
+    /// Move run `id` to `state`, unless it has ended or was replaced.
+    pub(super) fn set(&self, id: u64, state: ReviewRunState) {
+        self.set_where(state, |run_id, _| run_id == id);
     }
 
     /// End whatever review runs in this session.
     pub(super) fn end_in_session(&self, session_id: &str, state: ReviewRunState) {
-        self.end_where(state, |_, run| run.chat_session_id == session_id);
+        self.set_where(state, |_, run| run.chat_session_id == session_id);
     }
 
-    fn end_where(&self, state: ReviewRunState, matches: impl Fn(u64, &ReviewRun) -> bool) {
-        let ended = self
+    fn set_where(&self, state: ReviewRunState, matches: impl Fn(u64, &ReviewRun) -> bool) {
+        let changed = self
             .runs()
             .by_workspace
             .iter_mut()
-            .find(|(_, (id, run))| run.state == ReviewRunState::Running && matches(*id, run))
+            .find(|(_, (id, run))| !run.state.is_over() && run.state != state && matches(*id, run))
             .map(|(workspace_id, (_, run))| {
                 run.state = state;
-                run.ended_at = Some(now());
+                run.ended_at = state.is_over().then(now);
                 workspace_id.clone()
             });
-        if let Some(workspace_id) = ended {
+        if let Some(workspace_id) = changed {
             self.changed(&workspace_id);
         }
     }

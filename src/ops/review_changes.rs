@@ -18,9 +18,12 @@ use crate::model::Repository;
 use super::OpsError;
 use super::review_workspace::pull_refs;
 
-/// How long a head that could not be fetched is left alone. The page asks
-/// about once a minute, and a fetch without a network can take that long.
+/// How long a head that could not be fetched is left alone, doubled with each
+/// try up to [`RETRY_AT_MOST`]. The page asks about once a minute, a fetch
+/// can run into its timeout, and git leaves a partial pack behind when it is
+/// killed then.
 const RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
+const RETRY_AT_MOST: Duration = Duration::from_secs(24 * 60 * 60);
 /// Pull requests looked at together.
 const CONCURRENCY: usize = 4;
 
@@ -97,10 +100,22 @@ pub fn changed_since_review(
     Ok(links.into_iter().filter_map(changed).collect())
 }
 
-/// The last fetch of a pull request that did not bring the head it was for.
+/// Fetches of a pull request that did not bring the head they were for.
 struct Miss {
     head: String,
+    /// How many in a row.
+    tries: u32,
+    /// The last one.
     at: Instant,
+}
+
+impl Miss {
+    fn is_due(&self, now: Instant) -> bool {
+        let wait = RETRY_AFTER
+            .saturating_mul(2u32.saturating_pow(self.tries - 1))
+            .min(RETRY_AT_MOST);
+        now.saturating_duration_since(self.at) >= wait
+    }
 }
 
 type PrFetches = HashMap<(String, u64), Arc<tokio::sync::Mutex<Option<Miss>>>>;
@@ -161,10 +176,9 @@ impl HeadFetcher {
         if git::resolve_commit(&repo.path, head).await.is_ok() {
             return true;
         }
-        if miss
-            .as_ref()
-            .is_some_and(|m| m.head == head && now.saturating_duration_since(m.at) < RETRY_AFTER)
-        {
+        let earlier = miss.take().filter(|m| m.head == head);
+        if earlier.as_ref().is_some_and(|m| !m.is_due(now)) {
+            *miss = earlier;
             return false;
         }
         #[cfg(test)]
@@ -186,6 +200,7 @@ impl HeadFetcher {
         let found = git::resolve_commit(&repo.path, head).await.is_ok();
         *miss = (!found).then(|| Miss {
             head: head.to_string(),
+            tries: earlier.map_or(0, |m| m.tries).saturating_add(1),
             at: now,
         });
         found

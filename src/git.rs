@@ -600,8 +600,10 @@ const FETCH_REFSPEC_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 ///
 /// Unlike [`fetch_remote`] every failure is returned, including a timeout:
 /// the caller needs this ref and cannot continue on a stale one. Fetches
-/// nothing else (no tags, no submodules), leaves `FETCH_HEAD` alone so two
-/// fetches can run at once, and never waits on a credential prompt.
+/// nothing else (no tags, no submodules), writes no other ref even when the
+/// remote has a configured refspec that covers this one, and leaves
+/// `FETCH_HEAD` alone, so two fetches can run at once. Never waits on a
+/// credential prompt, and starts no maintenance.
 #[tracing::instrument(
     level = "debug",
     target = "claudette::git",
@@ -629,6 +631,8 @@ pub async fn fetch_refspec(
             "--no-tags",
             "--no-recurse-submodules",
             "--no-write-fetch-head",
+            "--no-auto-maintenance",
+            "--refmap=",
             "--",
             &remote,
             refspec,
@@ -673,10 +677,15 @@ pub async fn is_ancestor(
     Ok(extra.is_empty())
 }
 
-/// How many commits are reachable from `to` and not from `from`.
+/// How many commits `to` has on top of `from`. A merge counts as one commit,
+/// whatever it brings in.
 pub async fn count_commits(repo_path: &str, from: &str, to: &str) -> Result<u32, GitError> {
     let range = format!("{from}..{to}");
-    let count = run_git(repo_path, &["rev-list", "--count", &range, "--"]).await?;
+    let count = run_git(
+        repo_path,
+        &["rev-list", "--count", "--first-parent", &range, "--"],
+    )
+    .await?;
     count
         .parse()
         .map_err(|_| GitError::CommandFailed(format!("unexpected commit count: {count}")))

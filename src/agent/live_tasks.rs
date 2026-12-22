@@ -8,11 +8,11 @@
 //! status. For a foreground child that end comes before the tool result, so
 //! before the turn's `Result`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use super::workflow_progress::is_terminal_task_status;
-use super::{AgentEvent, StreamEvent};
+use super::{AgentEvent, ControlRequestInner, StreamEvent};
 
 /// How long a child may go without a sign of life before it is given up on. A
 /// working child reports progress with every tool call; this only has to end
@@ -62,10 +62,36 @@ pub struct LiveTasks {
     live: HashMap<String, Instant>,
     /// Tasks that reported their end, with when.
     ended: HashMap<String, Instant>,
+    /// Tasks whose report the CLI answers with a turn of its own. Codex starts
+    /// none.
+    wakes_parent: HashSet<String>,
+    /// Requests of child tasks that wait for the user, by id.
+    controls: HashSet<String>,
 }
 
 impl LiveTasks {
     pub fn observe(&mut self, event: &AgentEvent, now: Instant) {
+        match event {
+            AgentEvent::SubagentControl(StreamEvent::ControlRequest {
+                request: ControlRequestInner::CanUseTool { tool_use_id, .. },
+                ..
+            }) => {
+                self.controls.insert(tool_use_id.clone());
+            }
+            AgentEvent::SubagentControlResolved { tool_use_id }
+                if self.controls.remove(tool_use_id) =>
+            {
+                // The waiting child was silent through no fault of its own.
+                // The request doesn't always say which child it is.
+                self.live.values_mut().for_each(|seen| *seen = now);
+            }
+            AgentEvent::Stream(_) => {
+                if let Some((id, true)) = task_change(event) {
+                    self.wakes_parent.insert(id.to_string());
+                }
+            }
+            _ => {}
+        }
         match task_change(event) {
             Some((id, true)) => {
                 self.ended.remove(id);
@@ -81,11 +107,29 @@ impl LiveTasks {
 
     pub fn state(&self, id: &str, now: Instant) -> TaskState {
         match self.live.get(id) {
-            Some(seen) if now.duration_since(*seen) < TASK_SILENCE_LIMIT => TaskState::Live,
+            Some(seen)
+                if self.waits_for_user() || now.duration_since(*seen) < TASK_SILENCE_LIMIT =>
+            {
+                TaskState::Live
+            }
             Some(_) => TaskState::Lost,
             None if self.ended.contains_key(id) => TaskState::Ended,
             None => TaskState::Unknown,
         }
+    }
+
+    /// Whether a child task has a request open that only the user can answer.
+    /// It reports nothing meanwhile.
+    pub fn waits_for_user(&self) -> bool {
+        !self.controls.is_empty()
+    }
+
+    pub fn wakes_parent(&self, id: &str) -> bool {
+        self.wakes_parent.contains(id)
+    }
+
+    pub fn ended_at(&self, id: &str) -> Option<Instant> {
+        self.ended.get(id).copied()
     }
 
     /// Whether a task ended less than `within` ago.

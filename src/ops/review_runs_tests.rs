@@ -42,14 +42,16 @@ fn starting_the_same_run_again_keeps_its_start_time() {
 fn only_the_running_run_can_end() {
     let runs = ReviewRuns::default();
     let old = runs.start("s", "w", "a");
-    runs.end(old, ReviewRunState::Finished);
+    runs.set(old, ReviewRunState::Finished);
     let ended = run(&runs);
     assert!(ended.ended_at.is_some());
     runs.end_in_session("s", ReviewRunState::Stopped);
     assert_eq!(run(&runs), ended);
+    runs.set(old, ReviewRunState::Running);
+    assert_eq!(run(&runs), ended);
 
     runs.start("s", "w", "a");
-    runs.end(old, ReviewRunState::Failed);
+    runs.set(old, ReviewRunState::Failed);
     assert_eq!(run(&runs).state, ReviewRunState::Running);
     runs.end_in_session("other", ReviewRunState::Stopped);
     assert_eq!(run(&runs).state, ReviewRunState::Running);
@@ -68,12 +70,13 @@ fn every_change_is_told_once() {
     }));
     let id = runs.start("s", "w", "a");
     runs.start("s", "w", "a");
-    runs.end(id, ReviewRunState::Failed);
-    runs.end(id, ReviewRunState::Stopped);
-    assert_eq!(
-        *seen.lock().unwrap(),
-        [ReviewRunState::Running, ReviewRunState::Failed]
-    );
+    runs.set(id, ReviewRunState::Waiting);
+    runs.set(id, ReviewRunState::Waiting);
+    assert_eq!(run(&runs).ended_at, None);
+    runs.set(id, ReviewRunState::Failed);
+    runs.set(id, ReviewRunState::Stopped);
+    use ReviewRunState::{Failed, Running, Waiting};
+    assert_eq!(*seen.lock().unwrap(), [Running, Waiting, Failed]);
 }
 
 /// The wire form: the plain row's keys at the top level, as before, and
