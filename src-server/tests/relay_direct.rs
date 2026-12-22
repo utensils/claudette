@@ -915,7 +915,19 @@ async fn a_role_change_reaches_a_direct_session() {
     let mut events = t.event_stream();
     let session = w.acceptor.registry().get(&t.session_id()).unwrap();
     session.set_role(Role::Viewer);
-    let changed = next_event(&mut events, claudette::relay::session::ROLE_CHANGED_EVENT).await;
+    // Refused from the next request on, whether or not the notice has
+    // arrived yet.
+    let r = call(&t, "spawn_pty", json!({})).await;
+    assert_eq!(r["error"]["code"], FORBIDDEN_RPC_CODE, "{r}");
+    // A direct socket states the role it starts with, and that notice may
+    // still be on its way when the stream is opened: any event before the
+    // change says "owner".
+    let changed = loop {
+        let e = next_event(&mut events, claudette::relay::session::ROLE_CHANGED_EVENT).await;
+        if e.payload["role"] != "owner" {
+            break e;
+        }
+    };
     assert_eq!(changed.payload["role"], "viewer");
     assert_eq!(*t.role().borrow(), Some(Role::Viewer));
     let r = call(&t, "spawn_pty", json!({})).await;
