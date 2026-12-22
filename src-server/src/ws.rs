@@ -94,11 +94,20 @@ pub struct AgentSessionState {
     /// Spawn-time agent flags of `persistent_session` (see
     /// `handler::spawn_signature`); a change restarts the CLI.
     pub spawn_signature: String,
+    /// Spawn-time allowed-tools list used by `build_permission_response` for
+    /// non-interactive `can_use_tool` requests (including idle subagents).
+    pub session_allowed_tools: Vec<String>,
+    /// Spawn-time plan-mode flag for `build_permission_response`.
+    pub session_plan_mode: bool,
+    /// Set once `ExitPlanMode` is observed so subsequent tool calls in the
+    /// same subprocess aren't denied as still in plan mode.
+    pub session_exited_plan: bool,
 }
 
 /// Snapshot of a `can_use_tool` request waiting for a client response.
 #[derive(Debug, Clone)]
 pub struct PendingPermission {
+    pub child_owned: bool,
     pub request_id: String,
     pub tool_name: String,
     pub original_input: serde_json::Value,

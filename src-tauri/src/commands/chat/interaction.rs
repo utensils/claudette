@@ -189,6 +189,9 @@ async fn submit_agent_answer_core(
     if !updated_input.is_object() {
         updated_input = serde_json::Value::Object(serde_json::Map::new());
     }
+    if pending.child_owned {
+        claudette::agent::strip_subagent_run_id_in_place(&mut updated_input);
+    }
     if let Some(obj) = updated_input.as_object_mut() {
         let answers_value =
             serde_json::to_value(&answers).map_err(|e| format!("Failed to encode answers: {e}"))?;
@@ -326,9 +329,14 @@ fn build_attention_response(
     }
 
     if approved {
+        let updated_input = if pending.child_owned {
+            claudette::agent::strip_subagent_run_id(&pending.original_input)
+        } else {
+            pending.original_input.clone()
+        };
         Ok(serde_json::json!({
             "behavior": "allow",
-            "updatedInput": pending.original_input,
+            "updatedInput": updated_input,
         }))
     } else {
         let feedback = reason.unwrap_or_else(|| "Plan denied. Please revise the approach.".into());
@@ -1119,5 +1127,74 @@ mod tests {
         for sid in [rev_session, plain_session] {
             assert_eq!(agents[sid].pending_permissions.len(), 2, "{sid}");
         }
+    }
+
+    #[tokio::test]
+    async fn submit_agent_answer_strips_subagent_run_id_from_claude_updated_input() {
+        use tokio::io::AsyncBufReadExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let registry = claudette::plugin_runtime::PluginRegistry::discover(dir.path());
+        let state = AppState::new(
+            dir.path().join("test.db"),
+            dir.path().join("worktrees"),
+            registry,
+        );
+        let (ps, stdin_reader, _in_tx) =
+            claudette::agent::PersistentSession::new_in_memory_for_test(9001);
+        let ps = Arc::new(AgentSession::from_claude_code(ps));
+
+        let mut session = test_session("sess-child");
+        session.persistent_session = Some(ps);
+        session.needs_attention = true;
+        session.attention_kind = Some(AttentionKind::Ask);
+        session.pending_permissions.insert(
+            "subagent-approval-1-req-9".to_string(),
+            PendingPermission {
+                child_owned: true,
+                request_id: "req-9".to_string(),
+                tool_name: "AskUserQuestion".to_string(),
+                original_input: serde_json::json!({
+                    "subagent_run_id": "worker-9",
+                    "questions": [{ "question": "Proceed?", "options": [{ "label": "Yes" }] }]
+                }),
+            },
+        );
+        state
+            .agents
+            .write()
+            .await
+            .insert("sess-child".to_string(), session);
+
+        let answers =
+            std::collections::HashMap::from([("Proceed?".to_string(), "Yes".to_string())]);
+        submit_agent_answer_core(
+            None,
+            &state,
+            "sess-child",
+            "subagent-approval-1-req-9",
+            answers,
+            None,
+            true,
+        )
+        .await
+        .expect("submit child answer");
+
+        let mut reader = tokio::io::BufReader::new(stdin_reader);
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(parsed["type"], "control_response");
+        assert_eq!(parsed["response"]["request_id"], "req-9");
+        assert_eq!(parsed["response"]["response"]["behavior"], "allow");
+        assert_eq!(
+            parsed["response"]["response"]["updatedInput"]["answers"]["Proceed?"],
+            "Yes"
+        );
+        assert!(
+            parsed["response"]["response"]["updatedInput"]
+                .get("subagent_run_id")
+                .is_none()
+        );
     }
 }
