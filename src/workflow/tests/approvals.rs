@@ -1,5 +1,7 @@
 //! What an approval gate may rest on, and what may follow it.
 
+use std::collections::BTreeMap;
+
 use super::validation::errors;
 use super::*;
 use crate::workflow::DefinitionError as E;
@@ -216,4 +218,271 @@ fn a_factorys_implement_review_fix_approve_is_valid() {
     let mut def = with_gate("review", "done", steps);
     def["steps"]["approve"]["on"]["request_changes"] = json!("fix");
     assert_eq!(errors(def), []);
+}
+
+/// `released_after_approval`, approved on `c1`.
+fn approved(def: Value) -> Sim {
+    let mut sim = Sim::new(def);
+    sim.finish("completed", "c1");
+    sim.finish("clean", "c1");
+    sim.answer("approve");
+    sim
+}
+
+#[test]
+fn a_retry_after_the_commit_moved_is_not_an_approval() {
+    let mut sim = approved(released_after_approval());
+    sim.fail();
+    sim.fail();
+    assert!(matches!(sim.state.position, Position::AskOwner { .. }));
+    let ask = sim.open().id;
+    sim.send(moved("c2"));
+    sim.send(answered(&ask, "retry"));
+    // Reviewed and approved again first.
+    sim.expect("review");
+    sim.finish("clean", "c2");
+    sim.expect("approve");
+    sim.answer("approve");
+    sim.expect("release");
+
+    // With the commit still, a retry is all it takes.
+    let mut sim = approved(released_after_approval());
+    sim.fail();
+    sim.fail();
+    sim.answer("retry");
+    sim.expect("release");
+}
+
+/// A step that only reads, between the gate and the command.
+fn notes_after_approval() -> Value {
+    let mut def = released_after_approval();
+    def["steps"]["approve"]["on"]["approve"] = json!("notes");
+    def["steps"]["notes"] = json!({ "type": "agents", "use": ["n"], "stage": "in_review",
+        "on": { "answered": "release" } });
+    def
+}
+
+#[test]
+fn a_commit_during_a_step_before_the_command_needs_a_new_approval() {
+    let mut sim = approved(notes_after_approval());
+    sim.send(moved("c2"));
+    sim.expect("notes");
+    sim.finish("answered", "c2");
+    sim.expect("review");
+    assert!(!started(&sim, "release"));
+}
+
+/// Two approvals, with a step that writes and its check between them.
+fn changelog_between_approvals() -> Value {
+    let mut steps = json!({
+        "review": reviewer("approve"),
+        "changelog": writer("recheck"),
+        "recheck": command("approve_again"),
+        "approve_again": gate("open_pr"),
+        "open_pr": scm("done"),
+    });
+    steps["approve_again"]["requires"] = json!(["recheck"]);
+    with_gate("review", "changelog", steps)
+}
+
+/// Two approvals, where the second rests on a command that needs the first.
+fn release_between_approvals() -> Value {
+    let mut steps = json!({
+        "review": reviewer("approve"),
+        "release": command("approve_again"),
+        "approve_again": gate("announce"),
+        "announce": command("open_pr"),
+        "open_pr": scm("done"),
+    });
+    steps["approve_again"]["requires"] = json!(["release"]);
+    with_gate("review", "release", steps)
+}
+
+/// A repair after approval that leads to the command again, and to no new gate.
+fn repair_after_approval() -> Value {
+    let mut def = released_after_approval();
+    def["steps"]["release"]["on"]["failed"] = json!("repair");
+    def["steps"]["repair"] = writer("release");
+    def["steps"]["repair"]["max_rounds"] = json!(2);
+    def
+}
+
+/// Only a command that leads to another gate may check what was written after
+/// an approval.
+#[test]
+fn after_a_repair_only_a_check_for_another_gate_runs_unapproved() {
+    // `release` fails, `repair` writes, and `next` follows on what it wrote.
+    let run = |next: Value, more: Value| {
+        let mut def = released_after_approval();
+        def["steps"]["release"]["on"]["failed"] = json!("repair");
+        def["steps"]["repair"] = writer("next");
+        def["steps"]["next"] = next;
+        def["steps"]
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let mut sim = approved(def);
+        sim.finish("failed", "c1");
+        sim.finish("completed", "c2");
+        started(&sim, "next")
+    };
+    let again = |requires: &str| {
+        let mut again = gate("done");
+        again["requires"] = json!([requires]);
+        json!({ "approve_again": again })
+    };
+    assert!(run(command("approve_again"), again("next")));
+    // Back to the same gate: that can ask at once.
+    assert!(!run(command("approve"), json!({})));
+    // Source control always needs the approval, whatever its outcomes' names.
+    let mut publish = scm("done");
+    publish["on"] = json!({ "passed": "approve_again" });
+    let mut more = again("release");
+    more["release"] = command("next");
+    more["release"]["on"]["failed"] = json!("repair");
+    assert!(!run(publish, more));
+}
+
+/// A step, the gate it comes after, and whether it checks what a step wrote.
+type Need = (&'static str, &'static str, bool);
+
+/// One path through a definition, and what the person approved on it.
+#[derive(Clone)]
+struct Walk {
+    state: RunState,
+    /// Questions still open: their id, gate, and whether approving counts.
+    asked: Vec<(String, String, bool)>,
+    approved: BTreeMap<String, Option<String>>,
+    /// Gates whose approval a step has written after.
+    wrote: BTreeSet<String>,
+    open: Vec<Action>,
+    trail: Vec<Event>,
+}
+
+/// Every event that can come next, with commits numbered by `depth`.
+fn next_events(workflow: &Workflow, walk: &Walk, depth: usize) -> Vec<Event> {
+    let here = walk.state.commit.clone().unwrap();
+    let new = format!("n{depth}");
+    let mut events = vec![moved(&new)];
+    for action in &walk.open {
+        let step = &workflow.definition().steps[&action.step];
+        match &action.kind {
+            ActionKind::AskOwner { answers, .. } => {
+                events.extend(answers.iter().map(|a| answered(&action.id, a)));
+            }
+            _ => {
+                let at = if step.writes() { &new } else { &here };
+                events.extend(step.on().keys().map(|o| finished(&action.id, o, at)));
+                events.push(failed(&action.id));
+            }
+        }
+    }
+    events
+}
+
+/// Try every order of `depth` more events, and check each command and scm
+/// action in `needs` against what was approved. `checked` collects the steps it saw run.
+fn walk_all(
+    workflow: &Workflow,
+    walk: Walk,
+    needs: &[Need],
+    depth: usize,
+    checked: &mut BTreeSet<String>,
+) {
+    if depth == 0 || walk.state.is_over() {
+        return;
+    }
+    for event in next_events(workflow, &walk, depth) {
+        let t = apply(workflow, &walk.state, &event);
+        assert_eq!(t.ignored, None, "{event:?} after {:#?}", walk.trail);
+        let mut walk = walk.clone();
+        walk.trail.push(event.clone());
+        if let Event::Answered { action, answer } = &event
+            && answer == "approve"
+            && let Some((_, gate, true)) = walk.asked.iter().find(|(id, ..)| id == action)
+        {
+            walk.approved
+                .insert(gate.clone(), walk.state.commit.clone());
+            walk.wrote.remove(gate);
+        }
+        for action in &t.actions {
+            if let Some((_, gate, is_check)) = needs.iter().find(|(s, ..)| *s == action.step)
+                && matches!(
+                    action.kind,
+                    ActionKind::RunCommand { .. } | ActionKind::RunScm { .. }
+                )
+            {
+                checked.insert(action.step.clone());
+                let approved = walk.approved.get(*gate);
+                assert!(
+                    approved == Some(&action.commit) || (*is_check && walk.wrote.contains(*gate)),
+                    "{} ran on {:?}, but {gate} approved {approved:?}: {:#?}",
+                    action.step,
+                    action.commit,
+                    walk.trail
+                );
+            }
+            if let ActionKind::AskOwner { missing, .. } = &action.kind {
+                let counts = missing.is_empty();
+                walk.asked
+                    .push((action.id.clone(), action.step.clone(), counts));
+            }
+            if workflow.definition().steps[&action.step].writes() && !is_cancel(action) {
+                walk.wrote.extend(walk.approved.keys().cloned());
+            }
+        }
+        walk.open = if t.actions.is_empty() {
+            walk.open
+        } else {
+            t.actions.into_iter().filter(|a| !is_cancel(a)).collect()
+        };
+        walk.state = t.state;
+        walk_all(workflow, walk, needs, depth - 1, checked);
+    }
+}
+
+/// The rule itself, whatever the order of events: a command or scm step after
+/// an approval gate runs only on the commit approved there. The exception is a
+/// command that checks what a step wrote since, ahead of a new approval.
+#[test]
+fn nothing_after_a_gate_runs_on_a_commit_not_approved_there() {
+    let cases: [(Value, &[Need]); 5] = [
+        (released_after_approval(), &[("release", "approve", false)]),
+        (notes_after_approval(), &[("release", "approve", false)]),
+        (repair_after_approval(), &[("release", "approve", false)]),
+        (
+            changelog_between_approvals(),
+            &[
+                ("recheck", "approve", true),
+                ("open_pr", "approve_again", false),
+            ],
+        ),
+        (
+            release_between_approvals(),
+            &[
+                ("release", "approve", false),
+                ("announce", "approve_again", false),
+                ("open_pr", "approve_again", false),
+            ],
+        ),
+    ];
+    for (mut def, needs) in cases {
+        // Reach the owner in one failure, to look further in as many events.
+        def["defaults"] = json!({ "failed": { "retry": 0 } });
+        def["steps"]["approve"]["on"]["request_changes"] = json!("implement");
+        let mut sim = Sim::new(def);
+        sim.finish("completed", "c1");
+        sim.finish("clean", "c1");
+        let walk = Walk {
+            asked: vec![(sim.open().id, "approve".into(), true)],
+            open: vec![sim.open()],
+            state: sim.state,
+            approved: BTreeMap::new(),
+            wrote: BTreeSet::new(),
+            trail: Vec::new(),
+        };
+        let mut checked = BTreeSet::new();
+        walk_all(&sim.workflow, walk, needs, 8, &mut checked);
+        assert_eq!(checked.len(), needs.len(), "{checked:?}");
+    }
 }

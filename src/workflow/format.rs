@@ -132,7 +132,9 @@ pub struct GateStep {
     pub stage: TaskStage,
     /// The steps whose results on the current commit [`APPROVE`] rests on.
     /// Left out: every command step and `findings` step that can run on the
-    /// way to this gate when the stage is `awaiting_approval`, and nothing otherwise (approving a plan, say).
+    /// way to this gate when the stage is `awaiting_approval`, and nothing
+    /// otherwise (approving a plan, say).
+    ///
     /// A result only has to exist: a person may approve despite failed checks
     /// or open findings, which `RunState::evidence` holds for them to see.
     #[serde(default, skip_serializing_if = "Option::is_none")]

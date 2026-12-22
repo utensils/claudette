@@ -26,7 +26,7 @@ fn plan_approve_implement_check_review_incorporate_approve() {
     assert_eq!(sim.missing(), [""; 0]);
     sim.answer("approve");
     sim.expect("implement");
-    assert_eq!(sim.state.approval, None, "a plan is not a commit");
+    assert_eq!(sim.state.approvals, [], "a plan is not a commit");
 
     sim.finish("completed", "c1");
     sim.expect("checks");

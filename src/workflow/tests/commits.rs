@@ -118,7 +118,7 @@ fn approving_while_results_are_missing_runs_them_instead() {
     sim.expect("approve");
     assert_eq!(sim.missing(), ["checks", "review"]);
     sim.answer("approve");
-    assert_eq!(sim.state.approval, None);
+    assert!(sim.state.current_approval().is_none());
     sim.expect("checks");
 }
 
@@ -257,7 +257,7 @@ fn with_nothing_to_check_or_review_a_person_still_approves_one_commit() {
     sim.send(unreadable());
     sim.answer("approve");
     sim.expect("approve");
-    assert_eq!(sim.state.approval, None);
+    assert!(sim.state.current_approval().is_none());
 
     sim.send(moved("c3"));
     sim.answer("approve");

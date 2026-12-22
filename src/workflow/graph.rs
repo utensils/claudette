@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use super::format::outcome::PASSED;
 use super::format::{APPROVE, Definition, GateStep, Step};
 use crate::model::TaskStage;
 
@@ -62,6 +63,18 @@ impl Definition {
         // Failing gives no result, so the first move is never that one.
         self.reach(self.targets(step, Moves::Results), Moves::All, keeps)
             .contains(&gate)
+    }
+
+    /// Whether passing `command` leads to an approval gate other than `gate`,
+    /// without going through `gate` first.
+    pub(super) fn leads_to_new_approval(&self, command: &str, gate: &str) -> bool {
+        let passed = self.steps.get(command).and_then(|s| s.on().get(PASSED));
+        let from = passed.filter(|target| self.steps.contains_key(*target));
+        let from = from.map(String::as_str).into_iter().collect();
+        self.reach(from, Moves::Results, |name, _| name != gate)
+            .into_iter()
+            .filter(|name| *name != gate)
+            .any(|name| matches!(&self.steps[name], Step::Gate(g) if g.approves_commit()))
     }
 
     /// The scm steps that follow approval at `gate`, but never with that

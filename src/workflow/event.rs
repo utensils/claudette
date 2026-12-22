@@ -36,7 +36,8 @@ pub enum Event {
         commit: Option<String>,
     },
     /// An action ended with no result: a crash, a time limit, an invalid
-    /// report, a command that could not start.
+    /// report, a command that could not start. It names no commit: if the
+    /// action moved the branch's head, send [`Event::CommitChanged`] first.
     Failed {
         action: String,
         reason: String,

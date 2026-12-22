@@ -24,8 +24,9 @@ pub struct RunState {
     pub rechecks: u32,
     /// Each step's latest result.
     pub evidence: BTreeMap<String, Evidence>,
-    /// The latest approval of a commit.
-    pub approval: Option<Approval>,
+    /// Each gate's approval of a commit, latest last. One that is stale stays,
+    /// to send the run back to its gate.
+    pub approvals: Vec<Approval>,
     /// What last went wrong, until a person answers.
     pub problem: Option<Problem>,
     /// Every action id issued, to tell a late result from an unknown one.
@@ -108,7 +109,18 @@ pub struct Evidence {
 pub struct Approval {
     pub gate: String,
     pub commit: Option<String>,
-    pub stale: bool,
+    /// What first made it stale, if anything did.
+    pub stale: Option<Stale>,
+}
+
+/// Why an approval no longer stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stale {
+    /// The commit moved, and not because a step was writing.
+    Moved,
+    /// The workflow went on to a step that writes.
+    Rewritten,
 }
 
 /// Why the run needs a person, or left its normal path.
@@ -164,7 +176,7 @@ impl RunState {
             extra_rounds: BTreeMap::new(),
             rechecks: 0,
             evidence: BTreeMap::new(),
-            approval: None,
+            approvals: Vec::new(),
             problem: None,
             issued: BTreeSet::new(),
         }
@@ -201,10 +213,12 @@ impl RunState {
             .filter(|e| holds(e.stale, &e.commit, &self.commit))
     }
 
-    /// The approval, if it is for the current commit.
+    /// The latest approval, if it is for the current commit.
     pub fn current_approval(&self) -> Option<&Approval> {
-        self.approval
-            .as_ref()
-            .filter(|a| holds(a.stale, &a.commit, &self.commit))
+        self.approvals.last().filter(|a| self.stands(a))
+    }
+
+    pub(super) fn stands(&self, approval: &Approval) -> bool {
+        holds(approval.stale.is_some(), &approval.commit, &self.commit)
     }
 }

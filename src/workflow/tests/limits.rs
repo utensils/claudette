@@ -130,7 +130,7 @@ fn approving_past_the_limit_grants_the_missing_step_exactly_one_round() {
     for granted in 1..=2 {
         sim.answer("approve");
         sim.expect("review");
-        assert_eq!(sim.state.approval, None);
+        assert!(sim.state.current_approval().is_none());
         block_until_asked(&mut sim);
         assert_eq!(started(&sim, "review"), 1 + granted);
         assert_eq!(started(&sim, "implement"), 2 + granted);
