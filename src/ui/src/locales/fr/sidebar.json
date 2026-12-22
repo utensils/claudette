@@ -193,5 +193,16 @@
   "context_rename_factory_lead_disabled": "Le renommage n'est pas disponible pour le responsable d'une usine",
   "factory_unread_pill_one": "{{count}} terminé",
   "factory_unread_pill_other": "{{count}} terminés",
-  "factory_unread_pill_aria": "Ouvrir le premier espace de travail de {{name}} avec un tour terminé non consulté"
+  "factory_unread_pill_aria": "Ouvrir le premier espace de travail de {{name}} avec un tour terminé non consulté",
+  "nav_aria": "Pages",
+  "nav_dashboard": "Tableau de bord",
+  "nav_documents": "Documents",
+  "nav_scheduled": "Planifiées",
+  "nav_documents_count_one": "{{count}} document",
+  "nav_documents_count_other": "{{count}} documents",
+  "nav_scheduled_needs_you_one": "{{count}} vous attend",
+  "nav_scheduled_needs_you_other": "{{count}} vous attendent",
+  "nav_scheduled_armed_one": "{{count}} programmée",
+  "nav_scheduled_armed_other": "{{count}} programmées",
+  "nav_row_name": "{{label}}, {{status}}"
 }

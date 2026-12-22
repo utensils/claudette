@@ -11,7 +11,7 @@ vi.mock("react-i18next", () => ({
 }));
 vi.mock("../layout/UpdateBanner", () => ({ UpdateBanner: () => null }));
 vi.mock("./HelpMenu", () => ({ HelpMenu: () => null }));
-vi.mock("./SchedulerButton", () => ({ SchedulerButton: () => null }));
+vi.mock("./SidebarNav", () => ({ SidebarNav: () => null }));
 vi.mock("./RemoteSections", () => ({ RemoteSections: () => null }));
 vi.mock("../shared/RepoIcon", () => ({ RepoIcon: () => null }));
 
