@@ -31,7 +31,7 @@ Turn on **Show open issues in project view** to also list open issues, above the
 | --- | --- |
 | **Pull request** | Open or draft icon, the title (opens the PR in your browser; hover for `base ← branch`), number, lines added and removed, check results with the number failing, **From a fork**, and labels. |
 | **People** | The author, then reviewers and assignees. A small icon marks approved, changes requested, review requested or commented, and each badge is named for screen readers and on hover. You appear as **you**. |
-| **Review** | Where the PR stands: your review requested, changes requested (and by whom), approved, waiting on review, review required, or draft. |
+| **Review** | Where the PR stands: your review requested, changes requested (and by whom), approved, waiting on review, review required, who only commented, or draft. A provider that doesn't report reviews (GitLab) shows you or others as reviewers, without saying whether the review is still owed. |
 | **Updated** | How long ago the PR last changed. |
 | **Your workspace** | The workspace already made for this PR, if any. |
 
@@ -41,11 +41,11 @@ Above the table:
 
 - **All open**, **Needs my review** and **Mine**, each with a count. **Needs my review** asks the provider, so requests made to your teams count.
 - **Label** and **Person** filters, and a search over title, number and branch.
-- **Updated … ago** and a refresh button. If a refresh fails, the earlier rows stay on screen and the page says how old they are. If the `gh` or `glab` CLI isn't signed in, it says which command to run.
+- **Updated … ago** and a refresh button. If a refresh fails, the earlier rows stay on screen and the page says how old they are, when that is known. **Mine** keeps using your last known login, also after a restart. If the `gh` or `glab` CLI isn't signed in, it says which command to run.
 
 The provider is asked for at most 50 pull requests. When the list is full, the page says **Showing the 50 most recently opened** and counts read **50+**; the filters and search apply to those 50.
 
-The first 10 rows show, plus any that have a workspace; **Show all** expands the rest. At narrow widths the table scrolls sideways inside its box.
+The first 10 rows show, plus any that have a workspace; **Show all** expands the rest. At narrow widths the table scrolls sideways inside its box, with **Your workspace** pinned on the right.
 
 ## Row actions
 
