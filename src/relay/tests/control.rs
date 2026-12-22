@@ -944,7 +944,18 @@ async fn an_expired_ticket_is_forgotten() {
         .unwrap()
         .as_millis() as u64;
     let t = a.control.create_ticket(false).await.unwrap();
-    assert!(t.expires_at_ms >= before + 1000 && t.expires_at_ms <= before + 3000);
+    let after = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    // Stamped between `before` and `after`, however long the round trip took.
+    assert!(
+        (before + 1000..=after + 1000).contains(&t.expires_at_ms),
+        "{} not in {}..={}",
+        t.expires_at_ms,
+        before + 1000,
+        after + 1000
+    );
     assert_eq!(
         a.control.status().ticket.map(|v| v.expires_at_ms),
         Some(t.expires_at_ms)
