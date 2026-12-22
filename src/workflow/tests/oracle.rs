@@ -1,212 +1,45 @@
-//! Judges what a run does after an approval gate, twice, without calling the
-//! engine's or `graph`'s helpers:
-//! - `judge_history` uses what happened in the walk and no rule about paths, so
-//!   it can show that the rule itself is wrong;
-//! - `judge_rule` works the rule out again from the definition. That finds slips
-//!   in the code, and steps that start wrongly the first time.
+//! Judges what a run starts from the walk's own history. It knows which steps
+//! say they need approval, which gates are about a commit and which steps
+//! write, and no rule about what leads where, so it cannot repeat a mistake in
+//! such a rule.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::*;
 
-/// Moves out of a step: the outcome, or `!` for failing and `>` for a used-up
-/// limit, and the target.
-type Moves = Vec<(String, String)>;
-
-pub(super) struct Graph {
-    start: String,
-    kinds: BTreeMap<String, String>,
+pub(super) struct Marks {
+    /// Command and scm steps that do not say `needs_approval: false`.
+    guarded: BTreeSet<String>,
     writes: BTreeSet<String>,
     /// Gates whose answers are about a commit.
     gates: BTreeSet<String>,
-    /// What gates say they require. Others rest on every check before them.
-    requires: BTreeMap<String, Vec<String>>,
-    moves: BTreeMap<String, Moves>,
 }
 
-impl Graph {
+impl Marks {
     pub(super) fn new(def: &Value) -> Self {
-        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-        let then = def["defaults"]["failed"]["then"]
-            .as_str()
-            .unwrap_or("ask_owner");
-        let mut graph = Self {
-            start: text(&def["start"]),
-            kinds: BTreeMap::new(),
-            writes: BTreeSet::new(),
-            gates: BTreeSet::new(),
-            requires: BTreeMap::new(),
-            moves: BTreeMap::new(),
+        let named = |wanted: &dyn Fn(&Value) -> bool| {
+            let steps = def["steps"].as_object().unwrap().iter();
+            let wanted = steps.filter(|(_, step)| wanted(step));
+            wanted.map(|(name, _)| name.clone()).collect()
         };
-        for (name, step) in def["steps"].as_object().unwrap() {
-            let kind = text(&step["type"]);
-            if step["access"] == "write" {
-                graph.writes.insert(name.clone());
-            }
-            if kind == "gate"
-                && (step["stage"] == "awaiting_approval" || !step["requires"].is_null())
-            {
-                graph.gates.insert(name.clone());
-            }
-            if let Some(requires) = step["requires"].as_array() {
-                let requires = requires.iter().map(text).collect();
-                graph.requires.insert(name.clone(), requires);
-            }
-            let mut moves: Moves = Vec::new();
-            if let Some(on) = step["on"].as_object() {
-                moves.extend(on.iter().map(|(o, t)| (o.clone(), text(t))));
-            }
-            if !step["max_rounds"].is_null() {
-                let exhausted = step["exhausted"].as_str().unwrap_or("ask_owner");
-                moves.push((">".into(), exhausted.into()));
-            }
-            if kind != "gate" && kind != "end" {
-                moves.push(("!".into(), then.into()));
-            }
-            graph.kinds.insert(name.clone(), kind);
-            graph.moves.insert(name.clone(), moves);
+        Self {
+            guarded: named(&|s| {
+                (s["type"] == "command" || s["type"] == "scm") && s["needs_approval"] != false
+            }),
+            writes: named(&|s| s["access"] == "write"),
+            gates: named(&|s| {
+                s["type"] == "gate"
+                    && (s["stage"] == "awaiting_approval" || !s["requires"].is_null())
+            }),
         }
-        graph
-    }
-
-    /// Whether `to` can be reached from `from` (itself included), going past
-    /// only the steps `through` accepts.
-    fn path(&self, from: &str, to: &str, through: impl Fn(&str) -> bool) -> bool {
-        let mut seen = BTreeSet::from([from.to_string()]);
-        let mut todo = vec![from.to_string()];
-        while let Some(at) = todo.pop() {
-            if at == to {
-                return true;
-            }
-            if through(&at) {
-                for (_, target) in self.moves.get(&at).into_iter().flatten() {
-                    if seen.insert(target.clone()) {
-                        todo.push(target.clone());
-                    }
-                }
-            }
-        }
-        false
-    }
-
-    fn answers<'a>(&'a self, gate: &str) -> impl Iterator<Item = &'a (String, String)> {
-        self.moves[gate].iter()
-    }
-
-    /// `answer` at `gate` leads to `step` with nothing written and nobody
-    /// asked about the commit again on the way.
-    fn answer_covers(&self, gate: &str, answer: &str, step: &str) -> bool {
-        let through = |at: &str| !self.gates.contains(at) && !self.writes.contains(at);
-        self.answers(gate)
-            .any(|(a, target)| a == answer && self.path(target, step, through))
-    }
-
-    /// Approving at `gate` rests on `command`'s result.
-    fn rests_on(&self, gate: &str, command: &str) -> bool {
-        let before = |at: &str| at != gate;
-        match self.requires.get(gate) {
-            Some(requires) => requires.iter().any(|r| r == command),
-            None => {
-                self.kinds[command] == "command"
-                    && self.path(&self.start, command, before)
-                    && self.path(command, gate, before)
-            }
-        }
-    }
-
-    /// Approving at some gate is what starts `step`.
-    fn guarded(&self, step: &str) -> bool {
-        self.gates
-            .iter()
-            .any(|g| self.answer_covers(g, "approve", step) && !self.rests_on(g, step))
-    }
-
-    /// Whether a command or scm step runs both after an approval and on a way
-    /// from the start that asks nobody.
-    pub(super) fn has_two_ways(&self) -> bool {
-        let acts = |step: &&String| matches!(self.kinds[*step].as_str(), "command" | "scm");
-        let mut steps = self.kinds.keys().filter(acts);
-        steps.any(|s| self.guarded(s) && self.runs_unapproved(s))
-    }
-
-    /// Where `event` sends the run, as the definition has it. A step that
-    /// starts and is not here was started by a gate that lacks its result.
-    fn leads(&self, event: &Event, open: &[Action], start: bool) -> BTreeSet<String> {
-        let step_of = |id: &str| open.iter().find(|a| a.id == id).map(|a| a.step.clone());
-        let on = |step: &str, outcome: &str| {
-            let moves = self.moves[step].iter();
-            moves
-                .filter(|(o, _)| o == outcome)
-                .map(|(_, target)| target.clone())
-                .collect::<Vec<_>>()
-        };
-        let mut to = match event {
-            _ if start => vec![self.start.clone()],
-            // Its own step again, if it tells of a move.
-            Event::Finished {
-                action, outcome, ..
-            } => {
-                let step = step_of(action).unwrap();
-                [on(&step, outcome), vec![step]].concat()
-            }
-            Event::Failed { action, .. } => {
-                let step = step_of(action).unwrap();
-                [on(&step, "!"), vec![step]].concat()
-            }
-            Event::Answered { action, answer } if answer == "retry" => {
-                step_of(action).into_iter().collect()
-            }
-            Event::Answered { action, answer } => on(&step_of(action).unwrap(), answer),
-            _ => open.iter().map(|a| a.step.clone()).collect(),
-        };
-        let mut all = BTreeSet::new();
-        while let Some(step) = to.pop() {
-            if all.insert(step.clone()) && self.moves.contains_key(&step) {
-                to.extend(on(&step, ">"));
-            }
-        }
-        all
-    }
-
-    /// The definition runs `step` before anyone is asked about a commit.
-    fn runs_unapproved(&self, step: &str) -> bool {
-        self.path(&self.start, step, |at| !self.gates.contains(at))
-    }
-
-    /// `command` may check what was written after `gate` answered: only
-    /// writing leads there, and passing it leads to another gate.
-    fn checks_after(&self, gate: &str, command: &str) -> bool {
-        let leg = |at: &str| !self.gates.contains(at);
-        let reached = self
-            .answers(gate)
-            .any(|(_, target)| self.path(target, command, leg));
-        let covered = self
-            .answers(gate)
-            .any(|(answer, _)| self.answer_covers(gate, answer, command));
-        let passed = self.moves[command].iter().find(|(o, _)| o == "passed");
-        let asks_again = passed.is_some_and(|(_, target)| {
-            let others = self.gates.iter().filter(|g| *g != gate);
-            others
-                .into_iter()
-                .any(|other| self.path(target, other, |at| at != gate))
-        });
-        self.kinds[command] == "command" && reached && !covered && asks_again
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Broken {
-    Moved,
-    Written,
-}
-
-/// A person's answer about a commit, and what first happened to it since.
+/// The latest answer at a commit gate, and what ended it, if anything did.
 #[derive(Debug, Clone)]
-struct Decided {
-    gate: String,
+struct Answer {
     answer: String,
-    commit: Option<String>,
-    broken: Option<Broken>,
+    over: Option<&'static str>,
 }
 
 /// One order of events through a run.
@@ -216,49 +49,29 @@ pub(super) struct Walk {
     /// Actions waiting for a result or an answer.
     pub(super) open: Vec<Action>,
     head: Option<String>,
-    decided: Vec<Decided>,
-    /// The run is still on the way an `approve` sent it: nothing written, and
-    /// no gate reached, since.
-    approved_way: bool,
-    /// Steps that ever started on such a way, and the gates that sent them.
-    approved: BTreeMap<String, BTreeSet<String>>,
-    /// Commands that gave a result, and those that had when each gate was first
-    /// approved.
-    ran: BTreeSet<String>,
-    ran_before: BTreeMap<String, BTreeSet<String>>,
+    latest: Option<Answer>,
     pub(super) trail: Vec<Event>,
-    /// Command and scm actions judged.
+    /// Actions of steps that need approval.
     pub(super) judged: usize,
 }
 
 impl Walk {
-    pub(super) fn start(workflow: &Workflow, graph: &Graph) -> Result<Self, String> {
+    pub(super) fn start(workflow: &Workflow, marks: &Marks) -> Result<Self, String> {
         let mut walk = Self {
             state: RunState::new(commit("c0")),
             open: Vec::new(),
             head: commit("c0"),
-            decided: Vec::new(),
-            approved_way: false,
-            approved: BTreeMap::new(),
-            ran: BTreeSet::new(),
-            ran_before: BTreeMap::new(),
+            latest: None,
             trail: Vec::new(),
             judged: 0,
         };
-        walk.step(workflow, graph, Event::Start)?;
+        walk.step(workflow, marks, Event::Start)?;
         Ok(walk)
     }
 
-    fn head_is(&mut self, head: &Option<String>) {
-        if self.head != *head || head.is_none() {
-            self.head.clone_from(head);
-            self.breaks(Broken::Moved);
-        }
-    }
-
-    fn breaks(&mut self, why: Broken) {
-        for decided in &mut self.decided {
-            decided.broken.get_or_insert(why);
+    fn over(&mut self, why: &'static str) {
+        if let Some(latest) = &mut self.latest {
+            latest.over.get_or_insert(why);
         }
     }
 
@@ -266,19 +79,15 @@ impl Walk {
     pub(super) fn step(
         &mut self,
         workflow: &Workflow,
-        graph: &Graph,
+        marks: &Marks,
         event: Event,
     ) -> Result<(), String> {
-        let leads = graph.leads(&event, &self.open, self.trail.is_empty());
-        if let Event::Finished { action, .. } = &event {
-            let done = self.open.iter().find(|a| a.id == *action).unwrap();
-            if graph.kinds[&done.step] == "command" {
-                self.ran.insert(done.step.clone());
-            }
-        }
         match &event {
             Event::CommitChanged { commit } | Event::Finished { commit, .. } => {
-                self.head_is(commit);
+                if self.head != *commit || commit.is_none() {
+                    self.head.clone_from(commit);
+                    self.over("moved");
+                }
             }
             Event::Answered { action, answer } => {
                 let asked = self.open.iter().find(|a| a.id == *action).unwrap();
@@ -286,19 +95,10 @@ impl Walk {
                     panic!("answered {asked:?}");
                 };
                 let counts = answer != "approve" || (missing.is_empty() && self.head.is_some());
-                let gate = asked.step.clone();
-                if graph.gates.contains(&gate) && !action.ends_with("ask_owner") && counts {
-                    self.approved_way = answer == "approve";
-                    if self.approved_way {
-                        let ran = self.ran_before.entry(gate.clone());
-                        ran.or_insert_with(|| self.ran.clone());
-                    }
-                    self.decided.retain(|d| d.gate != gate);
-                    self.decided.push(Decided {
-                        gate,
+                if marks.gates.contains(&asked.step) && !action.ends_with("ask_owner") && counts {
+                    self.latest = Some(Answer {
                         answer: answer.clone(),
-                        commit: self.head.clone(),
-                        broken: None,
+                        over: self.head.is_none().then_some("no commit"),
                     });
                 }
             }
@@ -308,33 +108,28 @@ impl Walk {
         self.trail.push(event.clone());
         assert_eq!(t.ignored, None, "{:#?}", self.trail);
         self.state = t.state;
-        if let Event::Finished { action, .. } | Event::Answered { action, .. } = &event {
-            self.open.retain(|a| a.id != *action);
-        }
-        if let Event::Failed { action, .. } = &event {
+        if let Event::Finished { action, .. }
+        | Event::Answered { action, .. }
+        | Event::Failed { action, .. } = &event
+        {
             self.open.retain(|a| a.id != *action);
         }
         for action in t.actions {
-            let asks = matches!(action.kind, ActionKind::AskOwner { .. });
-            let cancels = matches!(action.kind, ActionKind::Cancel { .. });
-            if (asks && !action.id.ends_with("ask_owner"))
-                || (!asks && !cancels && !leads.contains(&action.step))
-            {
-                self.approved_way = false;
-            }
             match &action.kind {
                 ActionKind::Cancel { target } => {
                     self.open.retain(|a| a.id != *target);
                     continue;
                 }
-                ActionKind::RunAgent { .. } if graph.writes.contains(&action.step) => {
-                    self.approved_way = false;
-                    self.breaks(Broken::Written);
+                ActionKind::RunAgent { .. } if marks.writes.contains(&action.step) => {
+                    self.over("written");
+                }
+                ActionKind::AskOwner { .. }
+                    if marks.gates.contains(&action.step) && !action.id.ends_with("ask_owner") =>
+                {
+                    self.over("asked again");
                 }
                 ActionKind::RunCommand { .. } | ActionKind::RunScm { .. } => {
-                    self.judged += 1;
-                    self.judge_history(graph, &action)?;
-                    self.judge_rule(graph, &action)?;
+                    self.judge(marks, &action)?;
                 }
                 _ => {}
             }
@@ -343,78 +138,23 @@ impl Walk {
         Ok(())
     }
 
-    /// A step that once started because a person approved starts again only on
-    /// a commit a person answered for, with nothing written or moved since. The
-    /// exception is a result that gate itself is waiting for.
-    fn judge_history(&mut self, graph: &Graph, action: &Action) -> Result<(), String> {
-        let step = &action.step;
-        let latest = self.decided.last();
-        let answered = latest
-            .is_some_and(|d| d.broken.is_none() && d.commit.is_some() && d.commit == action.commit);
-        let waits_for = |gate: &String| match graph.requires.get(gate) {
-            Some(requires) => requires.contains(step),
-            None => self.ran_before[gate].contains(step),
-        };
-        let gates = self.approved.get(step);
-        if !answered && !gates.into_iter().flatten().all(waits_for) {
-            return Err(format!(
-                "history: {} {step} was approved before, not now",
-                graph.kinds[step]
-            ));
-        }
-        if let Some(latest) = latest.filter(|_| self.approved_way) {
-            let gates = self.approved.entry(step.clone()).or_default();
-            gates.insert(latest.gate.clone());
-        }
-        Ok(())
-    }
-
-    fn judge_rule(&self, graph: &Graph, action: &Action) -> Result<(), String> {
+    fn judge(&mut self, marks: &Marks, action: &Action) -> Result<(), String> {
         let step = &action.step;
         if action.commit != self.head {
             return Err(format!("{step}: not on the head"));
         }
-        // A check the definition runs before any gate. One that no gate
-        // follows is no check, and neither is one that an approval starts:
-        // those are free only until somebody decides.
-        let through = |_: &str| true;
-        let precedes = graph.gates.iter().any(|g| graph.path(step, g, through));
-        if graph.runs_unapproved(step)
-            && (self.decided.is_empty() || (precedes && !graph.guarded(step)))
-        {
+        if !marks.guarded.contains(step) {
             return Ok(());
         }
-        let covered = |d: &Decided| {
-            d.broken.is_none()
-                && d.commit.is_some()
-                && d.commit == action.commit
-                && graph.answer_covers(&d.gate, &d.answer, step)
-        };
-        if self.decided.iter().any(covered) {
-            return Ok(());
+        self.judged += 1;
+        match &self.latest {
+            Some(Answer { over: None, .. }) => Ok(()),
+            None => Err(format!("{step}: nobody answered")),
+            Some(Answer {
+                answer,
+                over: Some(why),
+            }) => Err(format!("{step}: after `{answer}`, then {why}")),
         }
-        // The latest answer that led, or could have led, straight to it wins.
-        for d in self.decided.iter().rev().filter(|_| !graph.guarded(step)) {
-            if d.broken == Some(Broken::Written) && graph.checks_after(&d.gate, step) {
-                return Ok(());
-            }
-            let straight =
-                |(answer, _): &(String, String)| graph.answer_covers(&d.gate, answer, step);
-            if graph.answers(&d.gate).any(straight) {
-                break;
-            }
-        }
-        let latest = self.decided.last();
-        Err(format!(
-            "rule: {} {step}: latest answer {:?}, {:?}",
-            graph.kinds[step],
-            latest.map(|d| if d.answer == "approve" {
-                "approve"
-            } else {
-                "other"
-            }),
-            latest.map(|d| d.broken),
-        ))
     }
 
     /// Every event that can come next. New commits are named after `n`.
@@ -443,7 +183,9 @@ impl Walk {
             }
             // A result may also lose the head, or report a move first.
             if let Some(outcome) = step.on().keys().next() {
-                for at in [None, Some(new.clone())] {
+                // A step that writes may also leave the commit as it was.
+                let same = step.writes().then(|| self.head.clone());
+                for at in [None, Some(new.clone())].into_iter().chain(same) {
                     events.push(Event::Finished {
                         action: action.id.clone(),
                         outcome: outcome.clone(),

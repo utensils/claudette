@@ -131,9 +131,10 @@ pub struct AgentsStep {
 pub struct GateStep {
     pub stage: TaskStage,
     /// The steps whose results on the current commit [`APPROVE`] rests on.
-    /// Left out: every command step and `findings` step that can run on the
-    /// way to this gate when the stage is `awaiting_approval`, and nothing
-    /// otherwise (approving a plan, say).
+    /// Left out: every `findings` step, and every command step with
+    /// `needs_approval: false`, that can run on the way to this gate when the
+    /// stage is `awaiting_approval`, and nothing otherwise (approving a plan,
+    /// say).
     ///
     /// A result only has to exist: a person may approve despite failed checks
     /// or open findings, which `RunState::evidence` holds for them to see.
@@ -143,6 +144,10 @@ pub struct GateStep {
     pub on: Outcomes,
 }
 
+fn yes() -> bool {
+    true
+}
+
 /// A command Claudette runs itself, judged by its exit code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,6 +155,14 @@ pub struct CommandStep {
     pub stage: TaskStage,
     /// Program and arguments.
     pub run: Vec<String>,
+    /// False says this step may run on code nobody approved: tests, a lint, a
+    /// push to the work branch. Left out, it is true, and the step runs only
+    /// while a person's answer at a commit gate stands: on that commit, with no
+    /// step that writes and no other such gate since. True is the default
+    /// because a forgotten `false` only asks a person once too often, while a
+    /// forgotten `true` would release code nobody saw.
+    #[serde(default = "yes")]
+    pub needs_approval: bool,
     #[serde(default)]
     pub on: Outcomes,
 }
@@ -160,6 +173,9 @@ pub struct CommandStep {
 pub struct ScmStep {
     pub stage: TaskStage,
     pub action: String,
+    /// As for a [`CommandStep`].
+    #[serde(default = "yes")]
+    pub needs_approval: bool,
     #[serde(default)]
     pub on: Outcomes,
 }
@@ -273,10 +289,20 @@ impl Step {
         }
     }
 
-    /// Its result says something about a commit: a check or a review.
+    /// Whether it may only run on a commit a person answered for.
+    pub fn needs_approval(&self) -> bool {
+        match self {
+            Self::Command(s) => s.needs_approval,
+            Self::Scm(s) => s.needs_approval,
+            _ => false,
+        }
+    }
+
+    /// Its result can help a person approve a commit: a review, or a check
+    /// that may run before they do.
     pub fn is_evidence(&self) -> bool {
         match self {
-            Self::Command(_) => true,
+            Self::Command(s) => !s.needs_approval,
             Self::Agents(s) => s.report() == Report::Findings,
             _ => false,
         }

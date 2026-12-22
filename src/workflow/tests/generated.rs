@@ -1,7 +1,7 @@
 //! Random small definitions, and random orders of events through them, judged
 //! by `oracle`. The seed is fixed, so every run tries the same ones.
 
-use super::oracle::{Graph, Walk};
+use super::oracle::{Marks, Walk};
 use super::*;
 
 /// xorshift64*: small, and the same everywhere.
@@ -21,7 +21,8 @@ impl Random {
 }
 
 /// A start, one or two gates about a commit, a step that writes, one that
-/// reads, two commands, an scm step and an end, with every target random.
+/// reads, two commands, an scm step and an end, with every target
+/// random, and which commands and scm steps need approval.
 fn definition(random: &mut Random) -> Value {
     let two_gates = random.below(3) > 0;
     let mut names = vec!["gate1", "write", "read", "cmd1", "cmd2", "scm", "end"];
@@ -59,19 +60,22 @@ fn definition(random: &mut Random) -> Value {
             _ => {}
         }
     }
-    if random.below(2) == 0 {
-        // One step both before and after a gate, which random targets seldom
-        // give: `via` leads there unasked, and it leads back to the gate.
+    for name in ["cmd1", "cmd2", "scm"] {
+        if random.below(2) == 0 {
+            steps[name]["needs_approval"] = json!(false);
+        }
+    }
+    if random.below(3) > 0 {
+        // A step after a gate and on a way back to it, which random targets
+        // seldom give. One that needs no approval is on a way around it, too.
         let step = *random.pick(&["cmd1", "cmd2", "scm"]);
-        let via = *random.pick(&["start", "read"]);
-        let outcome = if via == "start" {
-            "completed"
+        let free = steps[step]["needs_approval"] == false;
+        let first = if free { step } else { "gate1" };
+        if random.below(2) == 0 {
+            steps["start"]["on"]["completed"] = json!(first);
         } else {
-            "answered"
-        };
-        steps[via]["on"][outcome] = json!(step);
-        if via == "read" {
             steps["start"]["on"]["completed"] = json!("read");
+            steps["read"]["on"]["answered"] = json!(first);
         }
         steps["gate1"]["on"]["approve"] = json!(step);
         let back = if step == "scm" { "conflict" } else { "failed" };
@@ -103,7 +107,7 @@ fn describe(def: &Value, walk: &Walk) -> String {
 fn settle(
     random: &mut Random,
     workflow: &Workflow,
-    graph: &Graph,
+    marks: &Marks,
     walk: &mut Walk,
 ) -> Result<(), String> {
     for _ in 0..60 {
@@ -122,7 +126,7 @@ fn settle(
                 "settled",
             ),
         };
-        walk.step(workflow, graph, event)?;
+        walk.step(workflow, marks, event)?;
     }
     Err("never waits for a person".into())
 }
@@ -130,34 +134,40 @@ fn settle(
 #[test]
 fn no_generated_workflow_gets_around_a_gate() {
     let mut random = Random(0x5EED);
-    let (mut valid, mut judged, mut two_ways) = (0, 0, 0);
+    let (mut valid, mut judged) = (0, 0);
     while valid < DEFINITIONS {
         let def = definition(&mut random);
         let Ok(workflow) = Workflow::from_value(def.clone()) else {
             continue;
         };
         valid += 1;
-        let graph = Graph::new(&def);
-        two_ways += usize::from(graph.has_two_ways());
+        let marks = Marks::new(&def);
         for _ in 0..WALKS {
-            let mut walk = Walk::start(&workflow, &graph).unwrap();
+            let mut walk = Walk::start(&workflow, &marks).unwrap();
             for n in 0..EVENTS {
                 if walk.state.is_over() {
                     break;
                 }
-                let events = walk.next_events(&workflow, n);
+                let mut events = walk.next_events(&workflow, n);
+                if random.below(3) > 0 {
+                    // Mostly get on with it, or few walks get past a gate.
+                    let goes_on = |e: &Event| match e {
+                        Event::Finished { commit, .. } => commit.is_some(),
+                        event => matches!(event, Event::Answered { .. }),
+                    };
+                    events.retain(goes_on);
+                }
                 let event = random.pick(&events).clone();
-                if let Err(why) = walk.step(&workflow, &graph, event) {
+                if let Err(why) = walk.step(&workflow, &marks, event) {
                     panic!("{why}: {}", describe(&def, &walk));
                 }
             }
-            if let Err(why) = settle(&mut random, &workflow, &graph, &mut walk) {
+            if let Err(why) = settle(&mut random, &workflow, &marks, &mut walk) {
                 panic!("{why}: {}", describe(&def, &walk));
             }
             judged += walk.judged;
         }
     }
-    // Enough of them got as far as a command or scm step to mean something.
-    assert!(judged > 5_000, "{judged}");
-    assert!(two_ways > DEFINITIONS / 5, "{two_ways}");
+    // Enough steps that need approval started for this to mean something.
+    assert!(judged > 1_500, "{judged}");
 }

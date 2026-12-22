@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use super::format::outcome::PASSED;
 use super::format::{APPROVE, Definition, GateStep, Step};
 use crate::model::TaskStage;
 
@@ -78,52 +77,10 @@ impl Definition {
         self.reach(self.answers(name, answer), Moves::All, same_code)
     }
 
-    /// Whether approving at some commit gate is what starts `step`. A result
-    /// that gate itself rests on does not count: it has to come first.
-    pub(super) fn starts_on_approval(&self, step: &str) -> bool {
-        self.commit_gates().any(|gate| {
-            self.covered(gate, Some(APPROVE)).contains(&step)
-                && !self.approval_needs(gate).iter().any(|n| n == step)
-        })
-    }
-
-    /// The steps that can follow gate `name` before the next commit gate.
-    pub(super) fn after(&self, name: &str) -> Vec<&str> {
-        let same_answer = |_: &str, step: &Step| !is_commit_gate(step);
-        self.reach(self.answers(name, None), Moves::All, same_answer)
-    }
-
-    /// Whether `command` checks what was written after gate `name` was
-    /// answered: only a step that writes leads there, and passing leads on to
-    /// another commit gate.
-    pub(super) fn checks_after(&self, name: &str, command: &str) -> bool {
-        let passed = match self.steps.get(command) {
-            Some(Step::Command(step)) => step.on.get(PASSED),
-            _ => None,
-        };
-        let from = passed.filter(|target| self.steps.contains_key(*target));
-        let next = self.reach(
-            from.map(String::as_str).into_iter().collect(),
-            Moves::Results,
-            |step, _| step != name,
-        );
-        next.iter()
-            .any(|step| *step != name && is_commit_gate(&self.steps[*step]))
-            && self.after(name).contains(&command)
-            && !self.covered(name, None).contains(&command)
-    }
-
-    /// Whether `step` can run before anyone is asked about a commit.
-    pub(super) fn runs_unasked(&self, step: &str) -> bool {
-        let unasked = |_: &str, step: &Step| !is_commit_gate(step);
-        self.reach(vec![&self.start], Moves::All, unasked)
-            .contains(&step)
-    }
-
-    pub(super) fn leads_to_commit_gate(&self, step: &str) -> bool {
-        self.reach(self.targets(step, Moves::All), Moves::All, |_, _| true)
-            .into_iter()
-            .any(|name| is_commit_gate(&self.steps[name]))
+    /// The steps that can run before anyone is asked about a commit.
+    pub(super) fn unasked(&self) -> Vec<&str> {
+        let not_asked = |_: &str, step: &Step| !is_commit_gate(step);
+        self.reach(vec![&self.start], Moves::All, not_asked)
     }
 
     pub(super) fn commit_gates(&self) -> impl Iterator<Item = &str> {
@@ -131,15 +88,15 @@ impl Definition {
         gates.map(|(name, _)| name.as_str())
     }
 
-    /// The scm steps that follow approval at gate `name`, but never with that
-    /// approval still standing: a step that writes always comes between, and
-    /// no other gate approves what it wrote.
-    pub(super) fn scm_without_approval(&self, name: &str) -> Vec<&str> {
+    /// The steps that need approval and follow it at gate `name`, but never with
+    /// that approval still standing: a step that writes always comes between,
+    /// and no other gate approves what it wrote.
+    pub(super) fn never_approved_after(&self, name: &str) -> Vec<&str> {
         let same_approval = |_: &str, step: &Step| !is_commit_gate(step);
         let approved = self.covered(name, Some(APPROVE));
         let from = self.answers(name, Some(APPROVE));
         let mut after = self.reach(from, Moves::Results, same_approval);
-        after.retain(|name| matches!(self.steps[*name], Step::Scm(_)) && !approved.contains(name));
+        after.retain(|name| self.steps[*name].needs_approval() && !approved.contains(name));
         after
     }
 

@@ -326,6 +326,35 @@ fn steps_with_nothing_to_run_and_the_reserved_name() {
 }
 
 #[test]
+fn a_step_needs_approval_unless_it_says_not() {
+    let workflow = Workflow::from_value(plan_to_pr()).unwrap();
+    let needs = |step: &str| workflow.definition().steps[step].needs_approval();
+    assert!(needs("open_pr"));
+    assert!(!needs("checks"));
+    let left_out = changed(|s| remove(&mut s["checks"], "needs_approval"));
+    let refused = E::NeedsApprovalBeforeGate {
+        step: "checks".into(),
+    };
+    assert_eq!(left_out, [refused]);
+    let message = left_out[0].to_string();
+    assert!(message.contains("`checks`") && message.contains("`needs_approval`"));
+
+    // Only true and false, and only on a command or scm step.
+    let malformed = |errors: Vec<E>| matches!(&errors[..], [E::Malformed { .. }]);
+    for value in [json!("false"), json!(0), json!(null)] {
+        for step in ["checks", "open_pr"] {
+            let errors = changed(|s| s[step]["needs_approval"] = value.clone());
+            assert!(malformed(errors), "{step} {value}");
+        }
+    }
+    for step in ["implement", "approve", "done"] {
+        assert!(malformed(changed(
+            |s| s[step]["needs_approval"] = json!(false)
+        )));
+    }
+}
+
+#[test]
 fn a_misspelt_field_is_an_error() {
     let malformed = |errors: Vec<E>| matches!(&errors[..], [E::Malformed { .. }]);
     assert!(malformed(changed(

@@ -114,18 +114,9 @@ pub struct Decision {
     pub gate: String,
     pub answer: String,
     pub commit: Option<String>,
-    /// What first made it stale, if anything did.
-    pub stale: Option<Stale>,
-}
-
-/// Why a decision no longer stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Stale {
-    /// The commit moved, and not because a step was writing.
-    Moved,
-    /// The workflow went on to a step that writes.
-    Rewritten,
+    /// The commit moved, a step that writes began or a commit gate opened after
+    /// this answer. It stays stale even if the branch returns to the commit.
+    pub stale: bool,
 }
 
 /// Why the run needs a person, or left its normal path.
@@ -225,6 +216,6 @@ impl RunState {
     }
 
     pub(super) fn stands(&self, decision: &Decision) -> bool {
-        holds(decision.stale.is_some(), &decision.commit, &self.commit)
+        holds(decision.stale, &decision.commit, &self.commit)
     }
 }

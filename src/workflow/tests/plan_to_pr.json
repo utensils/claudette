@@ -10,7 +10,7 @@
       "on": { "approve": "implement", "revise": "plan" } },
     "implement": { "type": "agents", "use": ["implementer"], "access": "write", "report": "worker", "stage": "in_flight",
       "on": { "completed": "checks" } },
-    "checks": { "type": "command", "run": ["make", "check"], "stage": "in_flight",
+    "checks": { "type": "command", "run": ["make", "check"], "needs_approval": false, "stage": "in_flight",
       "on": { "passed": "review", "failed": "incorporate" } },
     "review": { "type": "agents", "choose": "lua:review-router", "access": "read", "wait": "all", "combine": "findings",
       "report": "findings", "stage": "in_review",

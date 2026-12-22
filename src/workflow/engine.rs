@@ -10,8 +10,8 @@
 //!   step that only reads begins again, and so does whatever an open approval
 //!   rests on.
 //! - **An answer is about one commit.** `begin` starts every step, and there
-//!   a command or scm step that needs a person's answer about the commit, and
-//!   has none that stands, goes to the gate instead. See `undecided`.
+//!   a step with `needs_approval` goes to a gate instead, unless a person's
+//!   answer about the commit still stands. See `undecided`.
 //! - **Nothing automatic runs forever.** `max_rounds` bounds loops in the
 //!   definition (the validator checks that), and [`MAX_RECHECKS`] bounds what
 //!   the engine repeats because of a commit. Only a person's answer goes past
@@ -22,7 +22,7 @@ use super::event::{Action, ActionKind, Event, Ignored};
 use super::format::{
     APPROVE, ASK_OWNER, AgentsStep, Definition, FailurePolicy, GateStep, RETRY, STOP, Step,
 };
-use super::state::{Decision, Evidence, Position, Problem, RunState, Stale, Why, Work, WorkStatus};
+use super::state::{Decision, Evidence, Position, Problem, RunState, Why, Work, WorkStatus};
 use super::validate::{Workflow, check_roster};
 
 /// How many steps the engine begins again because of the commit before a
@@ -149,7 +149,7 @@ impl<'a> Run<'a> {
         if step.writes() {
             // It may change files without committing, so results from before
             // it no longer count even if the commit stays the same.
-            self.outdate(Stale::Rewritten);
+            self.outdate();
         }
         match step {
             Step::Agents(agents) => match &agents.choose {
@@ -181,57 +181,24 @@ impl<'a> Run<'a> {
 
     /// The gate that has to be answered before `name` may begin, if any.
     ///
-    /// Commands and scm steps act on a commit, so after a commit gate they
-    /// need its say. One may begin when the latest answer covers it and still
-    /// stands. Without that,
-    /// - before anyone has answered a commit gate, it may begin if the
-    ///   definition leads to it without one. A definition that sends a clean
-    ///   review straight to an scm step has chosen to run that without a
-    ///   person; the first answer at a commit gate ends that choice;
-    /// - after an answer, it may begin only as a check for a commit gate: one
-    ///   the definition runs before any, or a command that checks what was
-    ///   written since the answer. What an approval starts is never a check,
-    ///   whatever other ways lead to it.
+    /// A step that needs approval begins only while the latest answer at a
+    /// commit gate stands. An answer stops standing for good when the commit
+    /// moves, a step that writes begins or a commit gate opens. So a step that
+    /// begins while it stands is one that answer led to, and there are no
+    /// exceptions: not for a retry, nor for another way to the step.
     fn undecided(&self, name: &str) -> Handled<Option<String>> {
-        if !matches!(self.step(name)?, Step::Command(_) | Step::Scm(_)) {
-            return Ok(None);
-        }
-        let def = self.def;
         let latest = self.state.decision.as_ref();
-        let may_begin = match latest {
-            None => def.runs_unasked(name),
-            Some(d) => {
-                let covered = || def.covered(&d.gate, Some(&d.answer)).contains(&name);
-                (self.state.stands(d) && covered()) || self.is_check(d, name)
-            }
-        };
-        if may_begin {
+        if !self.step(name)?.needs_approval() || latest.is_some_and(|d| self.state.stands(d)) {
             return Ok(None);
         }
-        // Prefer a gate whose answer can start it, the latest answered first.
-        // One that is itself waiting for its result cannot approve.
-        let gates: Vec<&str> = latest
-            .map(|d| d.gate.as_str())
-            .into_iter()
-            .chain(def.commit_gates())
-            .collect();
-        let free = |gate: &str| !def.approval_needs(gate).iter().any(|n| n == name);
-        let covers = |gate: &str| def.covered(gate, None).contains(&name);
-        let leads = |gate: &str| def.after(gate).contains(&name);
-        let pick = |wanted: &dyn Fn(&str) -> bool| gates.iter().find(|g| wanted(g)).copied();
-        Ok(pick(&|g| covers(g) && free(g))
-            .or_else(|| pick(&|g| leads(g) && free(g)))
-            .or_else(|| gates.first().copied())
-            .map(str::to_string))
-    }
-
-    /// Whether `name` may run after decision `d` without an answer of its own,
-    /// because it only checks something for a gate.
-    fn is_check(&self, d: &Decision, name: &str) -> bool {
-        let def = self.def;
-        let ahead = def.runs_unasked(name) && def.leads_to_commit_gate(name);
-        let of_writing = d.stale == Some(Stale::Rewritten) && def.checks_after(&d.gate, name);
-        !def.starts_on_approval(name) && (ahead || of_writing)
+        // Ask where an answer can start it, the latest answered first.
+        let latest = latest.map(|d| d.gate.as_str());
+        let gates: Vec<&str> = latest.into_iter().chain(self.def.commit_gates()).collect();
+        let covers = |gate: &&&str| self.def.covered(gate, None).contains(&name);
+        let gate = gates.iter().find(covers).or(gates.first());
+        // The validator refuses a definition with no gate for it.
+        let none = || Ignored::NoSuchStep { step: name.into() };
+        gate.map(|gate| Some(gate.to_string())).ok_or_else(none)
     }
 
     fn start_agents(&mut self, name: &str, step: &AgentsStep, agents: &[String]) {
@@ -268,6 +235,12 @@ impl<'a> Run<'a> {
     /// way into the step, so a step past its limit is left missing instead.
     fn open_gate(&mut self, name: &str) -> Handled {
         let gate = self.gate(name)?;
+        if gate.approves_commit()
+            && let Some(decision) = &mut self.state.decision
+        {
+            // This gate has the say now, even if it first gets a result.
+            decision.stale = true;
+        }
         let missing = self.missing(name);
         if let Some(next) = missing.iter().find(|step| !self.used_up(step))
             && self.recheck_allowed()
@@ -342,7 +315,7 @@ impl<'a> Run<'a> {
 
     fn commit_changed(&mut self, commit: Option<String>) -> Handled {
         self.state.commit = commit;
-        self.outdate(Stale::Moved);
+        self.outdate();
         match self.state.position.clone() {
             Position::Choosing { step, .. } => self.begin_again(&step),
             // Its own commits, most likely. The result will name the last.
@@ -409,7 +382,7 @@ impl<'a> Run<'a> {
         }
         if commit.is_none() || *commit != self.state.commit {
             // Moved, or nobody knows: nothing before may claim to be about it.
-            self.outdate(Stale::Moved);
+            self.outdate();
             self.state.commit.clone_from(commit);
         }
         self.settle(
@@ -551,7 +524,7 @@ impl<'a> Run<'a> {
                         gate: step.clone(),
                         answer: answer.into(),
                         commit: self.state.commit.clone(),
-                        stale: None,
+                        stale: false,
                     });
                 }
                 self.leave(&step, answer, By::Person)
@@ -629,12 +602,12 @@ impl<'a> Run<'a> {
         allowed
     }
 
-    fn outdate(&mut self, why: Stale) {
+    fn outdate(&mut self) {
         for evidence in self.state.evidence.values_mut() {
             evidence.stale = true;
         }
         if let Some(decision) = &mut self.state.decision {
-            decision.stale.get_or_insert(why);
+            decision.stale = true;
         }
     }
 

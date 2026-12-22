@@ -146,6 +146,7 @@ pub fn validate(def: &Definition) -> Vec<DefinitionError> {
     {
         errors.extend(steps_with_no_end(def));
         errors.extend(unlimited_loop(def));
+        errors.extend(before_any_gate(def));
         errors.extend(never_approved(def));
     }
     errors
@@ -290,7 +291,13 @@ fn check_gate(def: &Definition, name: &str, gate: &GateStep, errors: &mut Vec<De
             errors.push(DefinitionError::EmptyRequires { step: name.into() });
         }
         for required in requires {
-            if !def.steps.get(required).is_some_and(Step::is_evidence) {
+            let step = def.steps.get(required);
+            if step.is_some_and(Step::needs_approval) {
+                errors.push(DefinitionError::RequirementNeedsApproval {
+                    step: name.into(),
+                    requires: required.clone(),
+                });
+            } else if !step.is_some_and(Step::is_evidence) {
                 errors.push(DefinitionError::UnknownRequirement {
                     step: name.into(),
                     requires: required.clone(),
@@ -357,6 +364,14 @@ fn reachable_exhausted<'a>(def: &'a Definition, name: &str, step: &'a Step) -> O
     None
 }
 
+/// Steps that need approval where nobody could have given it.
+fn before_any_gate(def: &Definition) -> impl Iterator<Item = DefinitionError> {
+    let unasked = def.unasked().into_iter();
+    unasked
+        .filter(|name| def.steps.get(*name).is_some_and(Step::needs_approval))
+        .map(|name| DefinitionError::NeedsApprovalBeforeGate { step: name.into() })
+}
+
 /// Approvals that no run could give or use. See `outdate` in the engine: a step
 /// that writes makes every earlier result and approval stale.
 fn never_approved(def: &Definition) -> Vec<DefinitionError> {
@@ -385,9 +400,9 @@ fn never_approved(def: &Definition) -> Vec<DefinitionError> {
                 errors.push(DefinitionError::RequirementAlwaysStale { step, requires });
             }
         }
-        for scm in def.scm_without_approval(name) {
+        for late in def.never_approved_after(name) {
             errors.push(DefinitionError::ApprovalAlwaysStale {
-                step: scm.into(),
+                step: late.into(),
                 gate: name.clone(),
             });
         }

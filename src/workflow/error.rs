@@ -94,13 +94,23 @@ pub enum DefinitionError {
     NoApproveOutcome {
         step: String,
     },
+    /// The step needs approval, but the run can get to it from `start` without
+    /// passing a gate about a commit.
+    NeedsApprovalBeforeGate {
+        step: String,
+    },
+    /// `requires` names a step that needs approval. The gate would have to run
+    /// it to get its result, before anyone approved.
+    RequirementNeedsApproval {
+        step: String,
+        requires: String,
+    },
     /// `requires` names no command or `findings` step.
     UnknownRequirement {
         step: String,
         requires: String,
     },
-    /// `requires` names a step that cannot run on the way to the gate. The gate
-    /// would run it to get its result, before anyone approved.
+    /// `requires` names a step that cannot run on the way to the gate.
     RequirementNotBefore {
         step: String,
         requires: String,
@@ -112,8 +122,8 @@ pub enum DefinitionError {
         step: String,
         requires: String,
     },
-    /// An scm step that follows approval at `gate` only after a step that
-    /// writes, which makes the approval stale, so it could never run.
+    /// A step that needs approval and follows it at `gate` only after a step
+    /// that writes, which makes the approval stale, so it could never run.
     ApprovalAlwaysStale {
         step: String,
         gate: String,
@@ -199,6 +209,17 @@ impl std::fmt::Display for DefinitionError {
             Self::NoApproveOutcome { step } => {
                 write!(f, "gate `{step}` needs an `approve` outcome")
             }
+            Self::NeedsApprovalBeforeGate { step } => write!(
+                f,
+                "step `{step}` needs approval, but the run can reach it without passing an \
+                 approval gate; put a gate before it, or set `needs_approval` to false if it \
+                 may run on code nobody approved"
+            ),
+            Self::RequirementNeedsApproval { step, requires } => write!(
+                f,
+                "gate `{step}` requires `{requires}`, which itself needs approval; set its \
+                 `needs_approval` to false if it may run before the gate"
+            ),
             Self::UnknownRequirement { step, requires } => write!(
                 f,
                 "gate `{step}` requires `{requires}`, which is not a command or findings step"
