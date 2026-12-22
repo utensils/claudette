@@ -751,6 +751,9 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
 
     let mut left_behind = None;
     let result = async {
+        // A fresh workspace's chat exists, while the setup script runs,
+        // before the run names it: held as the factory's until then.
+        let mut _hold = None;
         let (workspace_id, session_id, worktree, branch) = match &existing {
             Some(ws) => {
                 let session = host
@@ -770,6 +773,10 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
             }
             None => {
                 let name = worker_workspace_name(&factory.name, &task.title);
+                _hold = Some(claudette::factory::workspace_hold::WorkspaceHold::begin(
+                    host.db_path(),
+                    &factory.repository_id,
+                )?);
                 let ws = host
                     .create_workspace(
                         &factory.repository_id,

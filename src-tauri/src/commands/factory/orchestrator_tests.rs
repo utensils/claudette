@@ -434,6 +434,64 @@ async fn a_mark_running_refusal_settles_the_run_and_surfaces_the_code() {
     );
 }
 
+/// A fresh worker workspace's chat exists (while the setup script runs)
+/// before the run names it. The factory holds the repository's new
+/// workspaces as its own for that time, so a remote prompt from anyone but
+/// the owner is refused (`remote_access::factory_sessions`); afterwards the
+/// run names the chat and the hold is gone.
+#[tokio::test]
+async fn a_worker_workspace_is_held_as_the_factorys_while_it_is_set_up() {
+    let f = fx();
+    let repository_id = f.factory.repository_id.clone();
+    let held = Arc::new(std::sync::Mutex::new(None));
+    let seen = Arc::clone(&held);
+    let repo = repository_id.clone();
+    *f.fake.on_create_workspace.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let (seen, repo) = (Arc::clone(&seen), repo.clone());
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            *seen.lock().unwrap() = Some(db.factory_is_creating_workspace_in(&repo).unwrap());
+        })
+    }));
+    assert!(
+        !f.db()
+            .factory_is_creating_workspace_in(&repository_id)
+            .unwrap()
+    );
+    let (_task, spawned) = f.spawned("t").await;
+    assert_eq!(*held.lock().unwrap(), Some(true), "held during setup");
+    assert!(
+        !f.db()
+            .factory_is_creating_workspace_in(&repository_id)
+            .unwrap(),
+        "released once the run names the chat"
+    );
+    let refused = claudette::remote_access::factory_sessions::check_factory_prompt(
+        &claudette::remote_access::CallerContext::paired_session(
+            "s",
+            "phone",
+            claudette::remote_access::Role::Collaborator,
+        ),
+        f.host.db_path(),
+        "send_chat_message",
+        &serde_json::json!({ "chat_session_id": spawned.chat_session_id }),
+    );
+    assert!(refused.is_err());
+
+    // A failed setup releases the hold too.
+    f.fake.fail.lock().unwrap().insert("create_workspace");
+    let task = f.task("doomed");
+    spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(*held.lock().unwrap(), Some(true));
+    assert!(
+        !f.db()
+            .factory_is_creating_workspace_in(&repository_id)
+            .unwrap()
+    );
+}
+
 #[tokio::test]
 async fn a_run_stopped_during_setup_is_never_sent_its_prompt() {
     let f = fx();
