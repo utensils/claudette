@@ -1238,6 +1238,7 @@ mod tests {
             .unwrap();
         assert!(tools_idx + 2 == sources_idx);
         assert_eq!(claude_args[tools_idx + 1], "");
+        assert!(claude_args.contains(&"--strict-mcp-config".to_string()));
         assert_eq!(claude_args.last().map(String::as_str), Some("user prompt"));
 
         let agy_args = build_antigravity_naming_args(Some("gemini-4-carbon"), "prompt text");

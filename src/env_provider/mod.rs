@@ -754,6 +754,52 @@ mod tests {
         assert!(resolved.sources.is_empty());
     }
 
+    /// Untrusted code: no provider is asked anything, so direnv's SHA
+    /// auto-allow and mise's repo trust never get a turn, and a value cached
+    /// before the gate closed is not replayed.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn untrusted_code_calls_no_provider() {
+        let _guard = crate::env::SHELL_ENV_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::env::invalidate_shell_env();
+        let tmp = tempfile::tempdir().unwrap();
+        let envrc = tmp.path().join(".envrc");
+        std::fs::write(&envrc, "x").unwrap();
+        let names = ["env-direnv", "env-mise", "env-dotenv", "env-nix-devshell"];
+        let mut backend = MockBackend::new();
+        for name in names {
+            backend = backend
+                .with_plugin(name)
+                .detects(name, true)
+                .exports(name, export_of(&[(name, Some("v"))], vec![envrc.clone()]));
+        }
+        let cache = EnvCache::new();
+        let mut info = ws_info();
+        info.worktree_path = tmp.path().to_string_lossy().into_owned();
+        let resolve = async |info: &WorkspaceInfo| {
+            resolve_for_workspace(&backend, &cache, tmp.path(), info, &Default::default()).await
+        };
+
+        info.code_trust = Some(crate::model::CodeTrust::Trusted);
+        assert!(resolve(&info).await.vars.contains_key("env-mise"));
+        let before = names.map(|n| backend.call_counts(n));
+
+        info.code_trust = Some(crate::model::CodeTrust::Untrusted);
+        let resolved = resolve(&info).await;
+        assert_eq!(names.map(|n| backend.call_counts(n)), before);
+        for name in names {
+            assert!(!resolved.vars.contains_key(name), "{name}");
+            let source = resolved.sources.iter().find(|s| s.plugin_name == name);
+            let error = source.unwrap().error.as_deref();
+            assert_eq!(error, Some(crate::code_trust::SOURCE_BLOCKED));
+        }
+        // No "Trust" prompt, and the spawn that gets this env knows.
+        assert!(resolved.trust_errors().is_empty());
+        assert!(resolved.vars.contains_key(crate::code_trust::ENV_UNTRUSTED));
+    }
+
     #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn resolve_single_plugin_detects_and_exports() {

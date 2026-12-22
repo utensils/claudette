@@ -1217,6 +1217,36 @@ mod tests {
         }
     }
 
+    /// `claudette plugin invoke env-…` reaches the registry without the
+    /// dispatcher.
+    #[tokio::test]
+    async fn env_provider_ops_are_refused_for_untrusted_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let lua = "local M = {}\nfunction M.detect() return true end\nreturn M";
+        write_plugin(dir.path(), "env-x", lua, &["detect"]);
+        let manifest = dir.path().join("env-x/plugin.json");
+        let mut json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+        json["kind"] = "env-provider".into();
+        std::fs::write(&manifest, json.to_string()).unwrap();
+        let registry = PluginRegistry::discover(dir.path());
+        let detect = async |trust| {
+            let mut ws = test_workspace();
+            ws.code_trust = Some(trust);
+            registry
+                .call_operation("env-x", "detect", serde_json::json!({}), ws)
+                .await
+        };
+        assert_eq!(
+            detect(crate::model::CodeTrust::Trusted).await.unwrap(),
+            true
+        );
+        assert!(matches!(
+            detect(crate::model::CodeTrust::Untrusted).await,
+            Err(PluginError::CodeUntrusted(_))
+        ));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn top_level_cpu_loop_is_interrupted_within_operation_timeout() {
         let dir = tempfile::tempdir().unwrap();

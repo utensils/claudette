@@ -932,6 +932,21 @@ mod tests {
         assert_eq!(workspaces[0].status, WorkspaceStatus::Active);
     }
 
+    /// Rows from before the column existed keep running their scripts.
+    #[test]
+    fn rows_written_without_code_trust_are_trusted() {
+        let db = setup_db_with_workspace();
+        db.conn
+            .execute(
+                "INSERT INTO workspaces (id, repository_id, name, branch_name, status)
+                 VALUES ('old', 'r1', 'old', 'old', 'active')",
+                [],
+            )
+            .unwrap();
+        let (trust, _) = db.workspace_code_trust("old").unwrap().unwrap();
+        assert!(trust.is_trusted());
+    }
+
     #[test]
     fn test_workspace_sleeping_round_trips_and_reports_changes() {
         let db = Database::open_in_memory().unwrap();

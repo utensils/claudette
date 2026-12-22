@@ -715,6 +715,10 @@ pub async fn restore_worktree(
     // Archive keeps a worktree that held uncommitted work; pick it back up.
     if let Some(kept) = worktree_reclaim::kept_worktree(repo_path, branch_name, worktree_path).await
     {
+        if code_trust.is_untrusted() {
+            crate::code_trust::write_marker(Path::new(&kept))
+                .map_err(|e| GitError::CommandFailed(e.to_string()))?;
+        }
         return Ok(kept);
     }
     add_worktree(

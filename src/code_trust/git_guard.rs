@@ -44,7 +44,7 @@ fn fixed_overrides(dir: &Path) -> Vec<(String, String)> {
 /// Drivers that are installed programs which take no script from the
 /// worktree. Everything else is switched off; an allowlist because "does this
 /// command read a worktree file" has no general answer.
-fn is_known_safe_driver(command: &str) -> bool {
+pub(super) fn is_known_safe_driver(command: &str) -> bool {
     if command.contains(['/', '\\', ';', '&', '|', '$', '`', '<', '>', '(', '\n']) {
         return false;
     }

@@ -2074,6 +2074,7 @@ mod tests {
             "submit_agent_approval",
             "submit_plan_approval",
             "steer_queued_chat_message",
+            "allow_workspace_code",
         ] {
             assert!(METHODS.contains(&method), "{method} missing from METHODS");
         }

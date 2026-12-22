@@ -93,6 +93,13 @@ fn make_workspace(repo_id: &str, worktree: &str) -> Workspace {
     }
 }
 
+/// Store the rows, as the app does: an unknown workspace id is untrusted, and
+/// no provider runs for untrusted code.
+fn insert_rows(db: &claudette::db::Database, repo: &Repository, ws: &Workspace) {
+    db.insert_repository(repo).unwrap();
+    db.insert_workspace(ws).unwrap();
+}
+
 /// Build a `ServerState` with the fixture plugin and an `.envrc` in
 /// the worktree. Shared setup for the resolve and apply tests below so
 /// CI failures on either side point at the same minimal scaffolding.
@@ -117,7 +124,7 @@ async fn setup_state_with_envrc() -> (
 
     let db_dir = tempfile::tempdir().unwrap();
     let db_path = db_dir.path().join("test.db");
-    let _ = claudette::db::Database::open(&db_path).unwrap();
+    let db = claudette::db::Database::open(&db_path).unwrap();
 
     let state = Arc::new(ServerState::new_with_plugins(
         db_path,
@@ -127,6 +134,7 @@ async fn setup_state_with_envrc() -> (
 
     let repo = make_repo(&worktree.path().to_string_lossy());
     let ws = make_workspace(&repo.id, &worktree.path().to_string_lossy());
+    insert_rows(&db, &repo, &ws);
     (state, repo, ws, plugin_dir, worktree, db_dir)
 }
 
@@ -195,13 +203,14 @@ async fn server_without_plugin_registry_returns_empty_env() {
     // and the agent inherits its parent env unchanged.
     let db_dir = tempfile::tempdir().unwrap();
     let db_path = db_dir.path().join("test.db");
-    let _ = claudette::db::Database::open(&db_path).unwrap();
+    let db = claudette::db::Database::open(&db_path).unwrap();
 
     let worktree = tempfile::tempdir().unwrap();
     let state = Arc::new(ServerState::new(db_path, PathBuf::from(worktree.path())));
 
     let repo = make_repo(&worktree.path().to_string_lossy());
     let ws = make_workspace(&repo.id, &worktree.path().to_string_lossy());
+    insert_rows(&db, &repo, &ws);
     let resolved = resolve_workspace_env(
         &state,
         &ws,
@@ -238,7 +247,7 @@ async fn server_skips_disabled_provider_per_repo() {
 
     let db_dir = tempfile::tempdir().unwrap();
     let db_path = db_dir.path().join("test.db");
-    let _ = claudette::db::Database::open(&db_path).unwrap();
+    let db = claudette::db::Database::open(&db_path).unwrap();
 
     let state = Arc::new(ServerState::new_with_plugins(
         db_path,
@@ -248,6 +257,7 @@ async fn server_skips_disabled_provider_per_repo() {
 
     let repo = make_repo(&worktree.path().to_string_lossy());
     let ws = make_workspace(&repo.id, &worktree.path().to_string_lossy());
+    insert_rows(&db, &repo, &ws);
     let mut disabled = HashSet::new();
     disabled.insert("env-fixture".to_string());
     let resolved = resolve_workspace_env(
@@ -269,4 +279,40 @@ async fn server_skips_disabled_provider_per_repo() {
         .find(|s| s.plugin_name == "env-fixture")
         .expect("plugin appears in sources");
     assert_eq!(source.error.as_deref(), Some("disabled"));
+}
+
+/// The WSS server obeys the gate: no provider runs for an untrusted
+/// workspace, or for one the database can't vouch for.
+#[tokio::test]
+async fn server_runs_no_provider_for_untrusted_code() {
+    use claudette::code_trust::{ENV_UNTRUSTED, SOURCE_BLOCKED};
+
+    let (state, repo, ws, _pd, _wt, _db_dir) = setup_state_with_envrc().await;
+    let db = claudette::db::Database::open(&state.db_path).unwrap();
+    let mut untrusted = ws.clone();
+    untrusted.id = "ws-untrusted".into();
+    untrusted.name = "from-a-fork".into();
+    untrusted.code_trust = claudette::model::CodeTrust::Untrusted;
+    db.insert_workspace(&untrusted).unwrap();
+    let mut unknown = ws.clone();
+    unknown.id = "ws-unknown".into();
+
+    for workspace in [&untrusted, &unknown] {
+        let resolved = resolve_workspace_env(
+            &state,
+            workspace,
+            Some(&repo),
+            workspace.worktree_path.as_deref().unwrap(),
+            HashSet::new(),
+        )
+        .await;
+        assert!(!resolved.vars.contains_key("FOO"), "{}", workspace.id);
+        assert!(resolved.vars.contains_key(ENV_UNTRUSTED));
+        let fixture = resolved
+            .sources
+            .iter()
+            .find(|s| s.plugin_name == "env-fixture")
+            .unwrap();
+        assert_eq!(fixture.error.as_deref(), Some(SOURCE_BLOCKED));
+    }
 }

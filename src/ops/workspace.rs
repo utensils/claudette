@@ -1397,6 +1397,98 @@ mod tests {
         (repo_dir, db_dir, db, repo)
     }
 
+    async fn create_with(
+        db: &mut Database,
+        base: &Path,
+        repo: &Repository,
+        name: &str,
+        base_branch: Option<&str>,
+        code_trust: CodeTrust,
+    ) -> Workspace {
+        let params = CreateParams {
+            repo_id: &repo.id,
+            name,
+            branch_prefix: "test/",
+            input_values: None,
+            base_branch_override: base_branch,
+            branch_name_override: None,
+            code_trust,
+        };
+        create(db, &RecordingHooks::default(), base, params)
+            .await
+            .unwrap()
+            .workspace
+    }
+
+    #[tokio::test]
+    async fn untrusted_code_runs_no_setup_script() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let base = tempfile::tempdir().unwrap();
+        for (trust, runs) in [(CodeTrust::Trusted, true), (CodeTrust::Untrusted, false)] {
+            let ws = create_with(&mut db, base.path(), &repo, trust.as_str(), None, trust).await;
+            let worktree = std::path::PathBuf::from(ws.worktree_path.clone().unwrap());
+            let result = resolve_and_run_setup(
+                &ws,
+                Path::new(&repo.path),
+                &worktree,
+                Some("echo ran > setup-ran"),
+                None,
+                None,
+                None,
+            )
+            .await;
+            assert_eq!(result.is_some(), runs);
+            assert_eq!(worktree.join("setup-ran").exists(), runs);
+        }
+    }
+
+    #[tokio::test]
+    async fn untrusted_code_runs_no_archive_script() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let base = tempfile::tempdir().unwrap();
+        for (trust, runs) in [(CodeTrust::Trusted, true), (CodeTrust::Untrusted, false)] {
+            let ws = create_with(&mut db, base.path(), &repo, trust.as_str(), None, trust).await;
+            let worktree = std::path::PathBuf::from(ws.worktree_path.clone().unwrap());
+            let result = resolve_and_run_archive(
+                &ws,
+                Path::new(&repo.path),
+                &worktree,
+                Some("echo ran > archive-ran"),
+                None,
+                None,
+                None,
+            )
+            .await;
+            assert_eq!(result.is_some(), runs);
+            assert_eq!(worktree.join("archive-ran").exists(), runs);
+        }
+    }
+
+    #[tokio::test]
+    async fn create_stores_untrusted_and_a_branch_cut_from_it_inherits() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let base = tempfile::tempdir().unwrap();
+        let review = create_with(
+            &mut db,
+            base.path(),
+            &repo,
+            "review",
+            None,
+            CodeTrust::Untrusted,
+        )
+        .await;
+        assert!(review.code_trust.is_untrusted());
+        assert!(crate::code_trust::for_workspace(&db, &review.id).is_untrusted());
+
+        let trusted = CodeTrust::Trusted;
+        let from = Some(review.branch_name.as_str());
+        let child = create_with(&mut db, base.path(), &repo, "child", from, trusted).await;
+        assert!(crate::code_trust::for_workspace(&db, &child.id).is_untrusted());
+
+        let other = create_with(&mut db, base.path(), &repo, "other", Some("main"), trusted).await;
+        assert!(crate::code_trust::for_workspace(&db, &other.id).is_trusted());
+    }
+
     #[tokio::test]
     async fn create_leaves_auto_rename_available_by_default() {
         let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;

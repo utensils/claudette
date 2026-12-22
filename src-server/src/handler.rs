@@ -2369,6 +2369,22 @@ fn resolve_extra_claude_flags(
 mod tests {
     use super::*;
 
+    /// Allowing a workspace restarts its agent; other env changes don't
+    /// count as that.
+    #[test]
+    fn only_the_gate_opening_or_closing_counts_as_a_trust_change() {
+        let env = |keys: &[&str]| -> claudette::env_provider::types::EnvMap {
+            keys.iter()
+                .map(|k| (k.to_string(), Some("1".to_string())))
+                .collect()
+        };
+        let gate = claudette::code_trust::ENV_UNTRUSTED;
+        assert!(code_trust_changed(&env(&[gate]), &env(&["FOO"])));
+        assert!(code_trust_changed(&env(&[]), &env(&[gate])));
+        assert!(!code_trust_changed(&env(&[gate]), &env(&[gate, "FOO"])));
+        assert!(!code_trust_changed(&env(&[]), &env(&["FOO"])));
+    }
+
     /// A host without structured errors answers exactly as before: the
     /// default `dispatch_rpc` adds no `data`.
     #[tokio::test]
