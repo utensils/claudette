@@ -291,6 +291,16 @@ fn joining_never_stops_a_finding_from_blocking() {
 }
 
 #[test]
+fn a_missing_priority_does_not_replace_a_given_one() {
+    let combined = first(&[
+        reviewer("a", vec![at(1, None, "a")]),
+        reviewer("b", vec![at(1, Some(P2), "b")]),
+    ]);
+    assert_eq!(combined.findings[0].priority, Some(P2));
+    assert!(combined.findings[0].blocking);
+}
+
+#[test]
 fn asking_for_changes_without_listing_any_is_not_clean() {
     let combined = first(&[reviewer("a", vec![]), vague("b")]);
     assert_eq!(combined.outcome, CombinedOutcome::ChangesWithoutFindings);
