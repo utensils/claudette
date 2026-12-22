@@ -104,6 +104,7 @@ describe("sections", () => {
       "general",
       "apps",
       "cli",
+      "relay",
       "plugins",
       "claude-code-plugins",
       "community",

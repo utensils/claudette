@@ -1,0 +1,486 @@
+//! Single-use pairing and local-only role management over a real TLS +
+//! WebSocket connection.
+//!
+//! A recording host stands in for whatever serves requests, so a test can
+//! assert a refused call never reached it.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use claudette::remote_access::methods::LOCAL_ONLY_METHODS;
+use claudette::remote_access::{AuthorizedCall, FORBIDDEN_CODE, FORBIDDEN_RPC_CODE, Role};
+use claudette::transport::Transport;
+use claudette::transport::ws::WebSocketTransport;
+use claudette_server::auth::ServerConfig;
+use claudette_server::{RpcHost, ServerHandle, ServerOptions};
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
+
+struct RecordingHost {
+    calls: Mutex<Vec<String>>,
+    events: broadcast::Sender<Value>,
+}
+
+#[async_trait::async_trait]
+impl RpcHost for RecordingHost {
+    async fn dispatch(&self, call: AuthorizedCall) -> Result<Value, String> {
+        self.calls.lock().unwrap().push(call.method().to_string());
+        Ok(json!({"ok": true}))
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<Value> {
+        self.events.subscribe()
+    }
+
+    async fn session_bypasses_approval(&self, _chat_session_id: &str) -> Option<bool> {
+        None
+    }
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    config_path: std::path::PathBuf,
+    handle: ServerHandle,
+    host: Arc<RecordingHost>,
+}
+
+impl Fixture {
+    fn saw(&self, method: &str) -> bool {
+        self.host.calls.lock().unwrap().iter().any(|m| m == method)
+    }
+
+    /// The token at the end of the current connection string.
+    fn pairing_token(&self) -> String {
+        token_of(&self.handle.connection_string())
+    }
+
+    fn on_disk(&self) -> ServerConfig {
+        toml::from_str(&std::fs::read_to_string(&self.config_path).unwrap()).unwrap()
+    }
+
+    async fn device_id(&self, name: &str) -> String {
+        self.handle
+            .pairing()
+            .devices()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|d| d.name == name)
+            .unwrap_or_else(|| panic!("{name} is not paired"))
+            .id
+    }
+}
+
+fn token_of(connection_string: &str) -> String {
+    connection_string.rsplit('/').next().unwrap().to_string()
+}
+
+async fn setup() -> Fixture {
+    let host = Arc::new(RecordingHost {
+        calls: Mutex::new(Vec::new()),
+        events: broadcast::channel(16).0,
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let config_path = dir.path().join("server.toml");
+    let handle = claudette_server::start(
+        ServerOptions {
+            port: 0,
+            bind: "127.0.0.1".into(),
+            name: Some("pairing-test".into()),
+            no_mdns: true,
+            config_path: Some(config_path.clone()),
+            tls_dir: Some(dir.path().to_path_buf()),
+        },
+        host.clone(),
+    )
+    .await
+    .unwrap();
+    Fixture {
+        _dir: dir,
+        config_path,
+        handle,
+        host,
+    }
+}
+
+async fn connect(f: &Fixture) -> WebSocketTransport {
+    WebSocketTransport::connect("127.0.0.1", f.handle.port, None)
+        .await
+        .unwrap()
+        .transport
+}
+
+/// Pair a new device under `name`; returns the connection and its token.
+async fn pair(f: &Fixture, name: &str) -> (WebSocketTransport, String) {
+    let t = connect(f).await;
+    let auth = t
+        .authenticate_pairing(&f.pairing_token(), name)
+        .await
+        .unwrap();
+    (t, auth.session_token.unwrap())
+}
+
+async fn send(t: &WebSocketTransport, method: &str, params: Value) -> Value {
+    t.send(json!({"method": method, "params": params}))
+        .await
+        .unwrap()
+}
+
+async fn assert_closes(t: &WebSocketTransport, why: &str) {
+    let mut closed = t.closed();
+    tokio::time::timeout(Duration::from_secs(5), closed.wait_for(|c| *c))
+        .await
+        .unwrap_or_else(|_| panic!("the connection stayed open after {why}"))
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_connection_string_pairs_exactly_one_device() {
+    let f = setup().await;
+    let mut changes = f.handle.pairing().subscribe();
+    let first = f.handle.connection_string();
+    let mut paired = f.handle.pairing().subscribe_paired();
+
+    // The auth message and its answer are what older clients send and read.
+    let t = connect(&f).await;
+    let auth = t
+        .authenticate_pairing(&token_of(&first), "phone")
+        .await
+        .unwrap();
+    assert_eq!(auth.server_name, "pairing-test");
+    assert!(auth.session_token.is_some());
+
+    let second = f.handle.connection_string();
+    assert_ne!(first, second, "the connection string did not rotate");
+    // The Share modal and the headless console announce the new device.
+    let device = paired.try_recv().expect("no new-device notice");
+    assert_eq!(
+        (device.name.as_str(), device.role.as_str()),
+        ("phone", "owner")
+    );
+    // Watchers (the Share modal, the headless console) learn the new one.
+    tokio::time::timeout(Duration::from_secs(5), changes.wait_for(|cs| *cs == second))
+        .await
+        .expect("no pairing-changed notice")
+        .unwrap();
+
+    let again = connect(&f).await;
+    let Err(err) = again
+        .authenticate_pairing(&token_of(&first), "laptop")
+        .await
+    else {
+        panic!("a used connection string paired a second device");
+    };
+    assert!(err.contains("Authentication failed"), "{err}");
+    let laptop = connect(&f).await;
+    laptop
+        .authenticate_pairing(&token_of(&second), "laptop")
+        .await
+        .unwrap();
+    assert_eq!(f.handle.pairing().devices().await.unwrap().len(), 2);
+    // The first device's session still works.
+    let reconnect = connect(&f).await;
+    reconnect
+        .authenticate_session(&auth.session_token.unwrap())
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn clients_racing_with_one_token_have_exactly_one_winner() {
+    let f = setup().await;
+    for round in 0..5 {
+        let token = f.pairing_token();
+        let mut clients = Vec::new();
+        for _ in 0..8 {
+            clients.push(connect(&f).await);
+        }
+        let attempts = clients.iter().enumerate().map(|(i, t)| {
+            let token = token.clone();
+            async move { t.authenticate_pairing(&token, &format!("racer-{i}")).await }
+        });
+        let results = futures_util::future::join_all(attempts).await;
+        let winners = results.iter().filter(|r| r.is_ok()).count();
+        assert_eq!(winners, 1, "round {round}: {winners} clients paired");
+        assert_eq!(f.handle.pairing().devices().await.unwrap().len(), round + 1);
+    }
+}
+
+#[tokio::test]
+async fn a_device_pairs_with_the_chosen_role_and_it_is_saved() {
+    let f = setup().await;
+    let before = f.handle.connection_string();
+    f.handle
+        .pairing()
+        .set_pairing_role(Role::Viewer)
+        .await
+        .unwrap();
+    assert_ne!(
+        f.handle.connection_string(),
+        before,
+        "a string shown for another role must stop working"
+    );
+    let (t, _) = pair(&f, "tablet").await;
+
+    let on_disk = f.on_disk();
+    assert_eq!(on_disk.auth.pairing_role.as_str(), "viewer");
+    assert_eq!(on_disk.sessions[0].role.as_str(), "viewer");
+
+    let resp = send(&t, "spawn_pty", json!({})).await;
+    assert_eq!(resp["error"]["data"]["code"], FORBIDDEN_CODE, "{resp}");
+    assert!(!f.saw("spawn_pty"));
+}
+
+#[tokio::test]
+async fn a_role_change_ends_the_live_connection_and_applies_on_reconnect() {
+    let f = setup().await;
+    let (t, token) = pair(&f, "laptop").await;
+    let resp = send(&t, "spawn_pty", json!({})).await;
+    assert!(resp.get("error").is_none(), "{resp}");
+
+    let id = f.device_id("laptop").await;
+    let changed = f
+        .handle
+        .pairing()
+        .set_device_role(&id, Role::Viewer)
+        .await
+        .unwrap();
+    assert_eq!(changed.role, "viewer");
+    assert_closes(&t, "a role change").await;
+    assert_eq!(f.on_disk().sessions[0].role.as_str(), "viewer");
+
+    let back = connect(&f).await;
+    back.authenticate_session(&token).await.unwrap();
+    let resp = send(&back, "write_pty", json!({"pty_id": 1, "data": "ls"})).await;
+    assert_eq!(resp["error"]["code"], FORBIDDEN_RPC_CODE, "{resp}");
+    assert_eq!(resp["error"]["data"]["role"], "viewer", "{resp}");
+}
+
+#[tokio::test]
+async fn revoking_a_device_ends_its_connection() {
+    let f = setup().await;
+    let (t, token) = pair(&f, "lost-phone").await;
+    let (other, _) = pair(&f, "laptop").await;
+    let id = f.device_id("lost-phone").await;
+    f.handle.pairing().revoke_device(&id).await.unwrap();
+    assert_closes(&t, "revoking the device").await;
+    assert!(
+        connect(&f)
+            .await
+            .authenticate_session(&token)
+            .await
+            .is_err()
+    );
+    // Other devices stay connected.
+    let resp = send(&other, "load_initial_data", json!({})).await;
+    assert!(resp.get("error").is_none(), "{resp}");
+}
+
+#[tokio::test]
+async fn an_edit_by_another_process_reaches_the_running_server() {
+    let f = setup().await;
+    let (t, token) = pair(&f, "laptop").await;
+    let id = f.device_id("laptop").await;
+
+    // What `claudette-server set-role` does.
+    ServerConfig::edit_file(&f.config_path, |c| c.set_device_role(&id, Role::Viewer))
+        .unwrap()
+        .unwrap();
+    assert_closes(&t, "a role change made by the CLI").await;
+
+    // The server's own next write keeps the CLI's change.
+    let back = connect(&f).await;
+    back.authenticate_session(&token).await.unwrap();
+    let (_other, _) = pair(&f, "tablet").await;
+    let on_disk = f.on_disk();
+    let laptop = on_disk
+        .sessions
+        .iter()
+        .find(|s| s.name == "laptop")
+        .unwrap();
+    assert_eq!(laptop.role.as_str(), "viewer");
+    let resp = send(&back, "spawn_pty", json!({})).await;
+    assert_eq!(resp["error"]["data"]["role"], "viewer", "{resp}");
+
+    // A fresh string printed by `new-pairing` is the one that pairs.
+    let printed = ServerConfig::edit_file(&f.config_path, |c| {
+        c.rotate_pairing_token();
+        c.auth.pairing_token.clone()
+    })
+    .unwrap();
+    let t = connect(&f).await;
+    t.authenticate_pairing(&printed, "desktop").await.unwrap();
+}
+
+#[tokio::test]
+async fn paired_devices_cannot_manage_roles_or_other_devices() {
+    let f = setup().await;
+    let (owner, owner_token) = pair(&f, "owner-phone").await;
+    let (_other, other_token) = pair(&f, "other").await;
+    f.handle
+        .pairing()
+        .set_device_role(&f.device_id("other").await, Role::Viewer)
+        .await
+        .unwrap();
+    let other_id = f.device_id("other").await;
+
+    for method in LOCAL_ONLY_METHODS {
+        let resp = send(
+            &owner,
+            method,
+            json!({"id": other_id, "device": other_id, "role": "owner"}),
+        )
+        .await;
+        assert_eq!(
+            resp["error"]["code"], FORBIDDEN_RPC_CODE,
+            "{method}: {resp}"
+        );
+        assert_eq!(resp["error"]["data"]["reason"], "unknown_method", "{resp}");
+        assert!(!f.saw(method), "{method} reached the host");
+    }
+
+    // Un-pairing names only the caller, whatever the params say.
+    let resp = send(
+        &owner,
+        "revoke_session",
+        json!({"session_token": other_token, "id": other_id}),
+    )
+    .await;
+    assert_eq!(resp["result"]["revoked"], true, "{resp}");
+    let devices = f.handle.pairing().devices().await.unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].id, other_id);
+    assert_eq!(devices[0].role, "viewer");
+    assert!(
+        connect(&f)
+            .await
+            .authenticate_session(&owner_token)
+            .await
+            .is_err()
+    );
+    connect(&f)
+        .await
+        .authenticate_session(&other_token)
+        .await
+        .unwrap();
+}
+
+/// Pairing must not succeed, or use the token up, when it can't be saved.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_pairing_that_cannot_be_saved_fails_and_keeps_the_token() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = setup().await;
+    let token = f.pairing_token();
+    let dir = f.config_path.parent().unwrap().to_path_buf();
+    // The atomic save writes a sibling temp file, so a read-only
+    // directory makes every save fail (the lock file already exists).
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let t = connect(&f).await;
+    let refused = t.authenticate_pairing(&token, "phone").await.is_err();
+    let role_change = f.handle.pairing().set_pairing_role(Role::Viewer).await;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(refused, "paired without saving the session");
+    assert!(
+        role_change.is_err(),
+        "a management call succeeded without saving"
+    );
+    assert_eq!(f.pairing_token(), token, "the token rotated in memory only");
+    assert!(f.handle.pairing().devices().await.unwrap().is_empty());
+    assert_eq!(f.on_disk().auth.pairing_role.as_str(), "owner");
+    // Once saving works again, the same string pairs.
+    connect(&f)
+        .await
+        .authenticate_pairing(&token, "phone")
+        .await
+        .unwrap();
+}
+
+/// Nothing changes, and nobody pairs, without the cross-process lock.
+#[tokio::test]
+async fn without_the_config_lock_pairing_and_management_fail() {
+    let f = setup().await;
+    let token = f.pairing_token();
+    let lock_path = f.config_path.with_extension("toml.lock");
+    std::fs::remove_file(&lock_path).unwrap();
+    // A directory where the lock file goes: the lock can't be taken.
+    std::fs::create_dir(&lock_path).unwrap();
+    let t = connect(&f).await;
+    let refused = t.authenticate_pairing(&token, "phone").await.is_err();
+    let rotate = f.handle.pairing().rotate_pairing_token().await;
+    std::fs::remove_dir(&lock_path).unwrap();
+
+    assert!(refused, "paired without the config lock");
+    assert!(
+        rotate.is_err(),
+        "a management call ran without the config lock"
+    );
+    assert_eq!(f.pairing_token(), token);
+    assert!(f.on_disk().sessions.is_empty());
+}
+
+/// `claudette-server regenerate-token` waits for the config lock and its
+/// change survives the running server's own saves.
+#[tokio::test]
+async fn regenerate_token_from_the_cli_takes_the_lock_and_sticks() {
+    let f = setup().await;
+    let (t, old_session) = pair(&f, "laptop").await;
+
+    // Run the binary once first: the first launch of a freshly built
+    // binary can be slow (macOS scans it), which would hide a CLI that
+    // didn't wait for the lock.
+    let warm = claudette::process::std_command(env!("CARGO_BIN_EXE_claudette-server"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(warm.status.success());
+
+    // Hold the lock as a running server's save would.
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(f.config_path.with_extension("toml.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let mut cli = claudette::process::std_command(env!("CARGO_BIN_EXE_claudette-server"));
+    cli.arg("--config")
+        .arg(&f.config_path)
+        .arg("regenerate-token")
+        .env("CLAUDETTE_LOG_DIR", logs.path())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let mut child = cli.spawn().unwrap();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let early = child.try_wait().unwrap();
+    drop(lock);
+    let status = tokio::task::spawn_blocking(move || child.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        early.is_none(),
+        "regenerate-token ran without the config lock"
+    );
+    assert!(status.success());
+
+    assert_closes(&t, "regenerate-token").await;
+    let new_token = f.on_disk().auth.pairing_token;
+    // The server's next save keeps the revocation.
+    connect(&f)
+        .await
+        .authenticate_pairing(&new_token, "desktop")
+        .await
+        .unwrap();
+    let on_disk = f.on_disk();
+    assert_eq!(on_disk.sessions.len(), 1);
+    assert_eq!(on_disk.sessions[0].name, "desktop");
+    assert!(
+        connect(&f)
+            .await
+            .authenticate_session(&old_session)
+            .await
+            .is_err()
+    );
+}

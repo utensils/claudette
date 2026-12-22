@@ -20,6 +20,7 @@ import { useCiAutoFixSession } from "./hooks/useCiAutoFixSession";
 import { useMcpStatus } from "./hooks/useMcpStatus";
 import { useChatSessionCreatedEvent } from "./hooks/useChatSessionCreatedEvent";
 import { useRemoteConnectionLifecycle } from "./hooks/useRemoteConnectionLifecycle";
+import { useLocalServerPairing } from "./hooks/useLocalServerPairing";
 import {
   hydratePersistedViewState,
   useViewTogglePersistence,
@@ -128,6 +129,7 @@ function App() {
   useMcpStatus();
   useChatSessionCreatedEvent();
   useRemoteConnectionLifecycle();
+  useLocalServerPairing();
   useCiAutoFixSession();
 
   useEffect(() => {

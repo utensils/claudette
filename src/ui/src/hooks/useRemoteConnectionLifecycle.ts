@@ -7,6 +7,8 @@ import {
   listRemoteConnections,
 } from "../services/tauri";
 import { useAppStore } from "../stores/useAppStore";
+import { relayConnectionName } from "../components/relay/relayModel";
+import { takeRelaySessionEnded } from "../components/relay/relaySessionEnded";
 import {
   connectRemoteConnection,
   dropConnectionState,
@@ -28,8 +30,10 @@ export const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 
 function connectionName(id: string): string {
+  const state = useAppStore.getState();
   return (
-    useAppStore.getState().remoteConnections.find((c) => c.id === id)?.name ??
+    state.remoteConnections.find((c) => c.id === id)?.name ??
+    relayConnectionName(state.relayStatus, id) ??
     id
   );
 }
@@ -134,6 +138,9 @@ export function useRemoteConnectionLifecycle() {
         const state = useAppStore.getState();
         if (!state.activeRemoteIds.includes(id)) return;
         dropConnectionState(id);
+        // The host ended a relayed session: its own toast said why, and
+        // reconnecting would only reopen what the host closed.
+        if (takeRelaySessionEnded(id)) return;
         state.addToast(t("remote_connection_lost", { name: connectionName(id) }));
         scheduleReconnect(id, t, { announce: true });
       },

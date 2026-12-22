@@ -1238,7 +1238,7 @@ fn paired_clients_reach_factory_methods_through_dispatch_method() {
     );
     let remote = body(
         include_str!("../../../remote_host.rs"),
-        "async fn dispatch(&self, method: &str, mut params: Value)",
+        "async fn dispatch(&self, call: AuthorizedCall)",
     );
     // Paired clients enter through `dispatch_remote`, which fixes the caller
     // (documents, D14) and hands every method to `dispatch_method`.

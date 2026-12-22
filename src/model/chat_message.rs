@@ -73,4 +73,10 @@ pub struct ChatMessage {
     /// the triggering user message; not a foreign key (the task may be deleted
     /// while its history remains).
     pub scheduled_task_id: Option<String>,
+    /// Who sent this message, when it was not the local user (#1127).
+    /// Not a column: filled from `chat_attributions` by the commands that
+    /// return history ([`crate::attribution::attach_authors`]). `None` is
+    /// the local user, including every message from before attribution.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<super::Author>,
 }

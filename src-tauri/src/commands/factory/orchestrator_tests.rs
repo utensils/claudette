@@ -434,6 +434,64 @@ async fn a_mark_running_refusal_settles_the_run_and_surfaces_the_code() {
     );
 }
 
+/// A fresh worker workspace's chat exists (while the setup script runs)
+/// before the run names it. The factory holds the repository's new
+/// workspaces as its own for that time, so a remote prompt from anyone but
+/// the owner is refused (`remote_access::factory_sessions`); afterwards the
+/// run names the chat and the hold is gone.
+#[tokio::test]
+async fn a_worker_workspace_is_held_as_the_factorys_while_it_is_set_up() {
+    let f = fx();
+    let repository_id = f.factory.repository_id.clone();
+    let held = Arc::new(std::sync::Mutex::new(None));
+    let seen = Arc::clone(&held);
+    let repo = repository_id.clone();
+    *f.fake.on_create_workspace.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let (seen, repo) = (Arc::clone(&seen), repo.clone());
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            *seen.lock().unwrap() = Some(db.factory_is_creating_workspace_in(&repo).unwrap());
+        })
+    }));
+    assert!(
+        !f.db()
+            .factory_is_creating_workspace_in(&repository_id)
+            .unwrap()
+    );
+    let (_task, spawned) = f.spawned("t").await;
+    assert_eq!(*held.lock().unwrap(), Some(true), "held during setup");
+    assert!(
+        !f.db()
+            .factory_is_creating_workspace_in(&repository_id)
+            .unwrap(),
+        "released once the run names the chat"
+    );
+    let refused = claudette::remote_access::factory_sessions::check_factory_prompt(
+        &claudette::remote_access::CallerContext::paired_session(
+            "s",
+            "phone",
+            claudette::remote_access::Role::Collaborator,
+        ),
+        f.host.db_path(),
+        "send_chat_message",
+        &serde_json::json!({ "chat_session_id": spawned.chat_session_id }),
+    );
+    assert!(refused.is_err());
+
+    // A failed setup releases the hold too.
+    f.fake.fail.lock().unwrap().insert("create_workspace");
+    let task = f.task("doomed");
+    spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(*held.lock().unwrap(), Some(true));
+    assert!(
+        !f.db()
+            .factory_is_creating_workspace_in(&repository_id)
+            .unwrap()
+    );
+}
+
 #[tokio::test]
 async fn a_run_stopped_during_setup_is_never_sent_its_prompt() {
     let f = fx();
@@ -787,6 +845,66 @@ async fn only_the_owners_own_send_or_stop_touches_the_hold() {
         send(f.db()).await,
         Some(f.factory.id.clone()),
         "the composer"
+    );
+    assert!(!held());
+}
+
+/// A paired or relayed call is the owner's only when it was authorized as
+/// a whole-machine Owner's own request: a Collaborator's send does not
+/// release a held lead, an Approver's stop does not hold one, and neither
+/// does the relay's revoke cleanup (even of an Owner's session). An
+/// Owner's paired device holds and releases as the composer does.
+#[tokio::test]
+async fn only_an_owners_remote_call_touches_the_hold() {
+    use claudette::factory::lead_hold::wakes_held;
+    use claudette::remote_access::{CallerContext, Role};
+    let f = fx();
+    let held = || wakes_held(&f.db(), &f.factory.id).unwrap();
+    let paired = |role| CallerContext::paired_session("p", "phone", role);
+    let mut cleanup = CallerContext::relay_session(
+        "r",
+        "laptop",
+        Role::Owner,
+        std::sync::Arc::new(claudette::remote_access::scope::Scope::Machine),
+        "dev",
+        "acct",
+    );
+    cleanup.host_cleanup = true;
+
+    // Stops below Owner, and revoke cleanup, hold nothing.
+    for caller in [
+        paired(Role::Approver),
+        paired(Role::Operator),
+        cleanup.clone(),
+    ] {
+        as_remote_caller(&caller, on_user_stop_with(&f.host, &f.lead_session)).await;
+        assert!(!held(), "{caller:?} held the lead");
+    }
+    // An Owner's paired stop holds, as on main.
+    as_remote_caller(
+        &paired(Role::Owner),
+        on_user_stop_with(&f.host, &f.lead_session),
+    )
+    .await;
+    assert!(held());
+
+    let info = orch::session_info(&f.db(), &f.lead_session).unwrap();
+    let send = |db: Database| {
+        let info = info.clone();
+        async move { release_on_owner_send(&db, &info, false).unwrap() }
+    };
+    for caller in [paired(Role::Collaborator), paired(Role::Approver), cleanup] {
+        assert_eq!(
+            as_remote_caller(&caller, send(f.db())).await,
+            None,
+            "{caller:?} released the lead"
+        );
+        assert!(held());
+    }
+    // An Owner's paired send releases, as on main.
+    assert_eq!(
+        as_remote_caller(&paired(Role::Owner), send(f.db())).await,
+        Some(f.factory.id.clone())
     );
     assert!(!held());
 }

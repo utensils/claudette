@@ -520,6 +520,7 @@ mod tests {
             cache_read_tokens: tokens.map(|t| t.2),
             cache_creation_tokens: None,
             scheduled_task_id: None,
+            author: None,
         })
         .unwrap();
     }

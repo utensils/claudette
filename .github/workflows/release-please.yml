@@ -23,7 +23,10 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
-      releases_created: ${{ steps.release.outputs.releases_created }}
+      # The app's own release only. `releases_created` is true when ANY
+      # package released (the relay too, see release-please-config.json);
+      # `release_created` is the root package (`.`), whose tag is `tag_name`.
+      releases_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - id: release
@@ -32,7 +35,7 @@ jobs:
       # Immediately mark the release as draft so it's not visible until
       # all build artifacts have been uploaded successfully.
       - name: Mark release as draft
-        if: steps.release.outputs.releases_created == 'true'
+        if: steps.release.outputs.release_created == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit "${{ steps.release.outputs.tag_name }}" --draft --repo "${{ github.repository }}"

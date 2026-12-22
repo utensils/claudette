@@ -225,14 +225,49 @@ pub fn check_source_chat(db: &Database, chat_session_id: &str, repository_id: &s
 /// [`SOURCE_CHAT_CAP_BYTES`] of message text. Never tool output, system
 /// rows or attachments (only the messages' text is read). `None` when the
 /// chat is gone or has no text: a missing chat never fails a start.
+///
+/// The lead reads a `**Owner:**` row as the owner's word, so only the
+/// owner's rows get that label. A user row that a paired device or another
+/// account on the relay wrote (`chat_attributions`) is left out, whatever
+/// its role: the record names the author, not the role it had. The
+/// owner's own relay devices count as the owner. A chat where any of
+/// those people ever wrote, answered or approved also loses its title,
+/// which they can rename and nothing records who did. If the authors
+/// cannot be read there is no section.
 pub fn source_chat_section(db: &Database, chat_session_id: &str) -> Option<String> {
     let session = db.get_chat_session(chat_session_id).ok()??;
     let messages = db.list_chat_messages_for_session(chat_session_id).ok()?;
+    // Everything anyone but the owner did in the chat, over its whole
+    // history: their messages, and their answers and verdicts too.
+    let theirs: Vec<_> = db
+        .chat_attributions(chat_session_id)
+        .ok()?
+        .into_iter()
+        .filter(|row| {
+            !matches!(
+                crate::attribution::author_of_row(row),
+                crate::model::Author::Relay {
+                    own_account: true,
+                    ..
+                }
+            )
+        })
+        .collect();
+    let by_someone_else = |message_id: &str| {
+        theirs
+            .iter()
+            .any(|row| row.message_id.as_deref() == Some(message_id))
+    };
+    let others = messages
+        .iter()
+        .filter(|m| m.role == ChatRole::User && by_someone_else(&m.id))
+        .count();
     let mut picked: Vec<String> = Vec::new();
     let mut budget = SOURCE_CHAT_CAP_BYTES;
     let mut cut = false;
     for m in messages.iter().rev() {
         let who = match m.role {
+            ChatRole::User if by_someone_else(&m.id) => continue,
             ChatRole::User => "Owner",
             ChatRole::Assistant => "Agent",
             ChatRole::System => continue,
@@ -263,10 +298,21 @@ pub fn source_chat_section(db: &Database, chat_session_id: &str) -> Option<Strin
         return None;
     }
     picked.reverse();
+    let left_out = match (cut, others > 0) {
+        (false, false) => "",
+        (true, false) => " (earlier ones left out)",
+        (false, true) => " (ones other people wrote from another device left out)",
+        (true, true) => {
+            " (earlier ones, and ones other people wrote from another device, left out)"
+        }
+    };
+    let chat = if !theirs.is_empty() {
+        "a chat".to_string()
+    } else {
+        format!("the chat \"{}\"", session.name.trim())
+    };
     let mut out = format!(
-        "## Source chat\n\nThe owner started this factory from the chat \"{}\". Its most recent messages{}:\n\n",
-        session.name.trim(),
-        if cut { " (earlier ones left out)" } else { "" }
+        "## Source chat\n\nThe owner started this factory from {chat}. Its most recent messages{left_out}:\n\n"
     );
     out.push_str(&picked.join("\n\n"));
     Some(out)

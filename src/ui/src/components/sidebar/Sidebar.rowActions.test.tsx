@@ -18,6 +18,7 @@ vi.mock("./HelpMenu", () => ({ HelpMenu: () => null }));
 vi.mock("./UsageFooterButton", () => ({ UsageFooterButton: () => null }));
 vi.mock("../layout/UpdateBanner", () => ({ UpdateBanner: () => null }));
 vi.mock("./RemoteSections", () => ({ RemoteSections: () => null }));
+vi.mock("./MyMachines", () => ({ MyMachines: () => null }));
 
 import "../../i18n";
 import { useAppStore } from "../../stores/useAppStore";

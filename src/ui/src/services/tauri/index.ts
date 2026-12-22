@@ -3,6 +3,9 @@
 export * from "./apps";
 export * from "./localServer";
 export * from "./remote";
+export * from "./relay";
+export * from "./relayPeople";
+export * from "./relayDocuments";
 export * from "./scm";
 export * from "./scheduling";
 export * from "./plugins";
@@ -27,6 +30,7 @@ export * from "./metrics";
 export * from "./notifications";
 export * from "./pinnedPrompts";
 export * from "./plan";
+export * from "./presence";
 export * from "./remoteControl";
 export * from "./repository";
 export * from "./sessionDirs";

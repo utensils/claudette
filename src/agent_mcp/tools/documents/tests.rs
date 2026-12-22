@@ -231,7 +231,10 @@ async fn a_call_while_the_env_gate_is_off_never_reaches_the_parent() {
     let mut c = f.client(false).await;
     // The same tool error the parent gives, not a JSON-RPC error.
     let body = c
-        .err(DOC_CREATE, json!({ "title": "T", "html": "<p>x</p>" }))
+        .err(
+            DOC_CREATE,
+            json!({ "title": "T", "html": "<p>x</p>", "change_summary": "x" }),
+        )
         .await;
     assert_eq!(body["error"], "documents_disabled", "{body}");
     assert_eq!(f.sink.calls.load(Ordering::SeqCst), 0);
@@ -903,6 +906,126 @@ async fn an_empty_metadata_update_changes_nothing() {
     assert_eq!(body["error"], "invalid");
     assert_eq!(f.kinds(), vec![DocumentChangeKind::Created]);
     assert_eq!(store.get(&id).unwrap().updated_at, before);
+}
+
+/// D82: documents received through the relay are not the agent's. No
+/// `doc_*` tool finds, reads, lists or changes one, even by its id, and
+/// no tool is named after them.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn agent_tools_never_see_received_documents() {
+    use crate::documents::received::{IncomingVersion, Inserted, ReceivedStore, root_beside};
+    let f = Fixture::new().await;
+    let mut c = f.client(true).await;
+    // A decision block: the decisions index (#1221) must not reach a
+    // received document's either.
+    let decision = "<script type=\"application/json\" id=\"d\">\
+        {\"decided\":\"Zebra crossing\",\"because\":\"zebra\",\"rejected\":[]}</script>\
+        <cd-decision src=\"#d\"></cd-decision>";
+    let received_html = format!("<p>zebra received</p>{decision}");
+    c.ok(
+        DOC_CREATE,
+        json!({ "title": "Local", "html": "<p>zebra local</p>" }),
+    )
+    .await;
+
+    let db = f.db();
+    let received = ReceivedStore::new(&db, root_beside(&f.db_path));
+    let Inserted::Stored { id, .. } = received
+        .insert(
+            &IncomingVersion {
+                relay_origin: "https://relay.example.com".into(),
+                sender_account_id: uuid::Uuid::new_v4(),
+                sender_name: Some("Kim".into()),
+                from_own_account: false,
+                sender_device_id: "dev".into(),
+                sender_root: "root".into(),
+                share_id: uuid::Uuid::new_v4(),
+                doc_version: 1,
+                title: "Zebra received".into(),
+                description: "zebra".into(),
+                tags: vec!["zebra".into()],
+                html: received_html.clone(),
+                sent_at: 1,
+                expires_at: 2,
+            },
+            None,
+        )
+        .unwrap()
+    else {
+        panic!("stored")
+    };
+
+    let hits = c
+        .ok(DOC_SEARCH, json!({ "query": "zebra", "scope": "all" }))
+        .await;
+    let titles: Vec<&str> = hits["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, vec!["Local"]);
+    let hits = c.ok(DOC_SEARCH, json!({ "scope": "all" })).await;
+    assert_eq!(hits["results"].as_array().unwrap().len(), 1);
+    // The same block in one of the user's own documents is found, so the
+    // empty answer above it is about whose document it is.
+    for (query, count) in [(json!("zebra"), 0), (Value::Null, 0)] {
+        let mut args = json!({ "kind": "decisions", "scope": "all" });
+        if !query.is_null() {
+            args["query"] = query;
+        }
+        let found = c.ok(DOC_SEARCH, args.clone()).await;
+        assert_eq!(found["count"], count, "{args}: {found}");
+    }
+    let own = c
+        .ok(
+            DOC_CREATE,
+            json!({ "title": "Own decision", "html": decision }),
+        )
+        .await;
+    let found = c
+        .ok(
+            DOC_SEARCH,
+            json!({ "kind": "decisions", "query": "zebra", "scope": "all" }),
+        )
+        .await;
+    assert_eq!(found["count"], 1, "{found}");
+    assert_eq!(found["results"][0]["document"]["id"], own["id"]);
+    // Nor can one of the user's documents name a received one as the
+    // document it replaces.
+    let body = c
+        .err(
+            DOC_UPDATE_META,
+            json!({ "id": own["id"], "supersedes": id }),
+        )
+        .await;
+    assert_ne!(body["error"], Value::Null, "{body}");
+
+    for (tool, args) in [
+        (DOC_GET, json!({ "id": id })),
+        (DOC_VERSIONS, json!({ "id": id })),
+        (
+            DOC_EDIT,
+            json!({ "id": id, "base_version": 1, "edits": [{ "old_string": "zebra", "new_string": "x" }], "change_summary": "x" }),
+        ),
+        (
+            DOC_REPLACE,
+            json!({ "id": id, "base_version": 1, "html": "<p>x</p>", "change_summary": "x" }),
+        ),
+        (DOC_UPDATE_META, json!({ "id": id, "title": "x" })),
+        (DOC_UPDATE_META, json!({ "id": id, "status": "in-review" })),
+        (DOC_UPDATE_META, json!({ "id": id, "supersedes": id })),
+    ] {
+        let body = c.err(tool, args).await;
+        assert_eq!(body["error"], "not_found", "{tool}: {body}");
+    }
+    assert_eq!(received.html(&id, 1).unwrap(), received_html, "untouched");
+    for name in c.tool_names().await {
+        assert!(!name.contains("received"), "{name}");
+        assert!(!name.contains("relay"), "{name}");
+        assert!(!name.contains("share"), "{name}");
+    }
 }
 
 /// An agent asking for `accepted` over MCP gets a proposal, not an accept,

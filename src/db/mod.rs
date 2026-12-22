@@ -126,7 +126,34 @@ mod commands;
 
 mod usage;
 
+mod relay;
+pub use relay::{RelayPinEntryRow, RelayPinRow};
+
+mod relay_trust;
+// Shared and received documents through the relay mailbox (#1282).
+mod relay_shares;
+pub use relay_trust::{BindOutcome, RelayTrustRow};
+
+// Per-relay device identity and settings (#1176).
+mod relay_identity;
+pub use relay_identity::{RELAY_IDENTITY_LEGACY, RELAY_IDENTITY_ORIGIN};
+
+mod relay_grants;
+pub use relay_grants::{GrantTargetKind, InviteProposalRow, PersonGrantRow, ScopedWorkspaceRow};
+
+// Relay path counters (#1130).
+mod relay_path_stats;
+pub use relay_path_stats::{
+    RELAY_STATS_MAX_SESSIONS, RELAY_STATS_RETENTION_DAYS, RelayPathDelta, RelayPathUsage,
+};
+
+// Outgoing public pages and private links (#1283).
+mod relay_pages;
+pub use relay_pages::{RelayPageRow, RelayPageState};
+
+mod attribution;
 mod documents;
+pub use attribution::{AttributionRow, ClaimMessageError};
 
 mod claude_account;
 

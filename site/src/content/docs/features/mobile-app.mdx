@@ -22,10 +22,10 @@ The mobile app is being built incrementally. The iOS foundation — pair, browse
 
 1. On the desktop, click **Share this machine** in the sidebar. The desktop starts serving on port 7683 (inside the app itself, so the phone drives the same sessions you see on the desktop) and shows a connection string of the form `claudette://hostname:7683/<pairing-token>`.
 2. The same modal now shows that string as a QR code.
-3. On the iPhone, open **Claudette**, tap **Scan to pair**, and point the camera at the QR. The app reads the host, port, and one-time pairing token, opens a WSS connection, exchanges the pairing token for a long-lived session token, and persists the session token in the app's sandboxed data directory (iOS Data Protection encrypts the sandbox at rest). Migrating to the iOS Keychain via a custom Swift plugin is on the follow-up list — see [What the iOS app cannot do today](#what-the-ios-app-cannot-do-today).
+3. On the iPhone, open **Claudette**, tap **Scan to pair**, and point the camera at the QR. The app reads the host, port, and single-use pairing token, opens a WSS connection, exchanges the pairing token for a long-lived session token, and persists the session token in the app's sandboxed data directory (iOS Data Protection encrypts the sandbox at rest). Migrating to the iOS Keychain via a custom Swift plugin is on the follow-up list — see [What the iOS app cannot do today](#what-the-ios-app-cannot-do-today).
 4. The phone navigates to the workspace list. Tap a workspace to open it; tap a chat session to start sending prompts.
 
-The pairing token stays valid until it is regenerated, so the same QR pairs additional devices. To stop new devices from pairing (and revoke every paired device), regenerate it with `claudette-server regenerate-token`.
+The pairing token is single use: once your phone pairs, that QR code stops working and the desktop shows a new one for the next device. The device pairs with the role chosen under **New devices pair as** (Owner unless you changed it); see [Roles](/claudette/features/remote-workspaces/#roles). To revoke one device, use **Revoke** in the **Share this machine** modal or `claudette-server revoke <id>`; to revoke every paired device, use **Reset pairing** or `claudette-server regenerate-token`.
 
 ### Option B — Pair with a headless server
 
@@ -37,23 +37,76 @@ If you're running `claudette-server` on a Linux VM or Mac mini without a GUI, th
 
 See [Remote Workspaces — Headless Server](/claudette/features/remote-workspaces/#headless-server-standalone) for the full headless install + run flow.
 
+## Over a relay
+
+If you run a relay (an optional, self-hosted service; see [Relay](/claudette/features/relay/) for its status), the phone can join your relay account and open your machines from anywhere, not only from the same network. Hosts without the relay, including older Claudette versions, keep pairing the way described above; nothing about QR pairing changes.
+
+:::note[iPhone only]
+Relay support needs a secure place for the phone's device key. On iPhone that is the iOS Keychain. Android has no supported Keystore storage yet, so the Android build shows **Relay sign-in is not available on Android yet** and keeps direct QR pairing only. The key is never written to a file instead.
+:::
+
+### Add the phone to your account
+
+You add the phone from a device that is already in the account, usually your desktop.
+
+1. On the desktop, open **Settings → Relay → Add a device → Show a code**. It shows a QR code and a code to type.
+2. On the phone, tap **Scan QR code** on the first screen (the same button as for pairing; the app tells the two kinds of QR code apart) or open **Add this phone to your relay account** and scan there.
+3. The phone shows its fingerprint. Check that the desktop's request shows the same fingerprint, then approve it on the desktop.
+4. The phone opens **Your machines**.
+
+Without a camera, open **Add this phone to your relay account**, enter the relay address and the code from **Settings → Relay → Add a device → Show a code** on the desktop, and tap **Use code**. After the desktop approves, the phone shows the account fingerprint: tap **They match** only if the desktop shows the same one. **They don't match** stops the enrolment and the phone trusts nothing.
+
+If your relay offers single sign-on, enter its address and tap **Sign in with single sign-on**. Open the link the phone shows in your browser (or tap **Copy link** and paste it there), check that the page shows the same code, and sign in. The phone then asks your other devices to approve it, as above. An account with no devices yet must be set up on a desktop first: a phone cannot be the first device of an account.
+
+### Open a machine
+
+**Your machines** lists the desktops and servers in your account, each marked **online**, **online, not accepting sessions** or **offline**. Tap an online machine to open it; from there the workspace, chat and approval screens work as for a paired server. **Disconnect** ends the relayed session and returns to the list.
+
+The session is end-to-end encrypted between the phone and that machine with their device keys; the relay forwards bytes it cannot read. The machine treats the phone as one of your own devices.
+
+### Turn the relay off
+
+**Turn off the relay on this phone** on the machines list ends any relayed session and stops the phone from contacting the relay. The phone stays in your account: **Turn the relay on** resumes without adding it again. To remove the phone from the account, revoke it from another device in the account.
+
+### Wake-ups when an agent needs you
+
+When a relay offers push, a machine in your account can wake your phone when one of its agents asks a question, wants a plan approved or needs a tool approved. The phone then reconnects to the relay and reopens the machine you used last, so the question is waiting when you look.
+
+- **Nothing is in the push.** It carries only a marker that says "wake up": no workspace, chat, machine, question or name. Apple or Google, who deliver it, learn only that the relay's app got a push. The phone finds out what is waiting by connecting, as at any other time.
+- **Only your own phones.** A machine can wake only the devices of its own relay account. Teammates and people you gave access to are never woken by it, so a wake never tells them that a workspace exists or that something happened in it.
+- **At most once a minute** per phone, and not while the phone is already connected.
+- **Up to 10 devices per relay account** can have wake-ups on. To add another, turn wake-ups off on one you no longer use, or remove it from the account.
+- **Off until you turn it on.** The app asks for notification permission only when you turn wake-ups on, never at launch. Turning the relay off on the phone, removing it, or revoking the phone from another device stops the wake-ups.
+
+**Not available yet.** The app's iOS and Android side that asks for permission and receives the wake is not built, so there is no switch for it in the app yet. The relay and the machines already support it. Real delivery through Apple's and Google's push services has not been tested.
+
+### When the relay needs attention
+
+If the phone's relay key is gone (for example after moving to a new iPhone or restoring a backup: the key never leaves the phone it was made on, and the relay data is not backed up), or the phone was revoked from your account, the relay screen says so and offers **Remove relay from this phone**. That clears the phone's relay data and makes a new key, so you can add the phone again as above. Scanning another account's code while the phone is already in an account offers the same, as **Remove relay from this phone and add it again**.
+
+:::caution[Revoke the old entry]
+Reinstalling the app, moving to a new phone, or removing the relay from the phone always leaves the old device entry in your account. Revoke it from another device in the account (on the desktop, in **Settings → Relay**). Until you do, the account still lists the old key.
+:::
+
 ## Security model
 
 - TLS 1.2+ with a self-signed certificate; the iOS app pins the certificate fingerprint on first pair (TOFU — Trust On First Use). If the fingerprint changes on a later connection (server reinstalled, MITM, IP reuse), the app refuses to connect and displays the mismatch.
 - **What TOFU does and doesn't protect on the first pair**: pinning the fingerprint protects every connection *after* the initial pair. The initial pair itself happens with `expected_fingerprint = None` — the app accepts whatever cert is presented and pins it. If an attacker sits between your phone and the server during that first connection (e.g. malicious Wi-Fi), they can substitute their own cert and the app will trust it forever. The pairing token in the QR is the out-of-band authenticator that closes this gap — an attacker can't produce the same token without seeing the QR — but for that to hold, the QR scan must happen over a trusted channel (your own screen, not a screen-share or photo of the QR posted publicly). Treat the QR like a password during pairing.
-- The pairing token is a 32-byte cryptographically random value, base64-encoded. It's transmitted once over the already-encrypted WSS to exchange for a session token; the session token is the long-lived credential persisted in the app's sandboxed data directory (iOS Data Protection encrypts at rest).
-- Regenerating the pairing token (`claudette-server regenerate-token`) revokes all existing session tokens — useful if you lose your phone.
-- The app sandbox is scoped to the Claudette bundle ID; another app on the same device cannot read it. (When the Keychain plugin lands as a follow-up, credentials move there for the additional "survives uninstall" property.)
+- The pairing token is a 32-byte cryptographically random value, base64-encoded, and single use: the first device to present it pairs, and the server replaces it at once, so a photo of a used QR code can't pair another device. It's transmitted once over the already-encrypted WSS to exchange for a session token; the session token is the long-lived credential persisted in the app's sandboxed data directory (iOS Data Protection encrypts at rest).
+- **Relay credentials.** The phone's relay device key and relay tokens are kept in the iOS Keychain, readable only after the phone was first unlocked since it started, and never restored onto another phone from a backup. The relay address and the account's verified device list are kept in the app's data directory, excluded from backups; they are not secret. Direct-pairing session tokens are still in the app's data directory, as described above.
+- If you lose your phone, revoke just that device (**Revoke** in the Share modal, or `claudette-server revoke <id>`). Regenerating the pairing token (`claudette-server regenerate-token`) revokes all existing session tokens.
+- The app sandbox is scoped to the Claudette bundle ID; another app on the same device cannot read it. Direct-pairing session tokens are deleted with the app. The relay key in the Keychain can outlive an uninstall, but a reinstalled app never reuses it: it makes a new key (see [When the relay needs attention](#when-the-relay-needs-attention)).
 
 ## What the iOS app cannot do today
 
 These are tracked but intentionally out of scope for the first release:
 
+- **No relay on Android.** See [Over a relay](#over-a-relay).
 - **No agent runtime on the phone.** All `claude` subprocesses run on the paired desktop or server — the phone is a thin remote-control client. (This is what makes a single-codebase Tauri Mobile build feasible.)
 - **No diff viewer / terminal / file editor / voice.** These desktop features stay on the desktop; the mobile app focuses on chat.
 - **No factory views.** [Factories](/claudette/features/factories/) have no board or controls on the phone. You can still chat in a factory worker's or the lead's session.
 - **No file-mention attachments.** Sending images, screenshots, or files alongside a prompt isn't wired yet.
-- **No push notifications.** Agent-finished and `AskUserQuestion` events come in over the active WSS connection only; close the app and you'll miss prompts until you reopen.
+- **No push notifications.** Agent-finished and `AskUserQuestion` events come in over the active WSS connection only; close the app and you'll miss prompts until you reopen. Relay wake-ups (see [Wake-ups when an agent needs you](#wake-ups-when-an-agent-needs-you)) are supported by the relay and the machines, but the app's native side is not built yet.
 - **No App Store / TestFlight distribution yet.** First release ships via local Xcode install to your own paired iPhone.
 
 ## Privacy implications

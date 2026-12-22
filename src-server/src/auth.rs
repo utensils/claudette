@@ -1,7 +1,11 @@
-use std::path::Path;
+use std::fs::{File, OpenOptions};
+use std::path::{Path, PathBuf};
 
+use claudette::remote_access::{CallerContext, Role};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
 /// Generate a cryptographically random token encoded as URL-safe base64.
 pub fn generate_token() -> String {
@@ -27,8 +31,62 @@ pub struct ServerSection {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthSection {
+    /// Single use: a successful pairing replaces it.
     pub pairing_token: String,
+    /// The role the next device to pair gets. Configs written before
+    /// this existed have none, and pair as Owner, as they always did.
+    #[serde(default)]
+    pub pairing_role: SessionRole,
 }
+
+/// Whether `presented` is `expected`, in time that doesn't depend on where
+/// they differ. Both sides are hashed first, so their lengths don't leak
+/// either.
+pub fn tokens_match(expected: &str, presented: &str) -> bool {
+    let expected = Sha256::digest(expected.as_bytes());
+    let presented = Sha256::digest(presented.as_bytes());
+    expected.ct_eq(&presented).into()
+}
+
+/// `claudette://host:port/pairing-token`, what a device pairs with.
+pub fn connection_string(host: &str, port: u16, pairing_token: &str) -> String {
+    format!("claudette://{host}:{port}/{pairing_token}")
+}
+
+/// A paired device as the machine's owner sees it: everything but the
+/// session token, which never leaves the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PairedDevice {
+    /// [`SessionEntry::id`]: stable, non-secret.
+    pub id: String,
+    pub name: String,
+    /// The stored spelling, which may be a role this build doesn't know.
+    pub role: String,
+    pub created_at: String,
+    pub last_seen: String,
+}
+
+/// Why a pairing-management operation failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairingError {
+    /// No paired device has this id (or unique id prefix).
+    UnknownDevice(String),
+    /// More than one paired device starts with this id prefix.
+    AmbiguousDevice(String),
+}
+
+impl std::fmt::Display for PairingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PairingError::UnknownDevice(id) => write!(f, "no paired device has the id {id:?}"),
+            PairingError::AmbiguousDevice(id) => {
+                write!(f, "more than one paired device has an id starting {id:?}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PairingError {}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionEntry {
@@ -36,6 +94,66 @@ pub struct SessionEntry {
     pub name: String,
     pub created_at: String,
     pub last_seen: String,
+    /// What this device may do. Sessions saved before roles existed have
+    /// none and load as Owner, so they keep full access.
+    #[serde(default)]
+    pub role: SessionRole,
+}
+
+/// A session's stored role. A role this build doesn't know (written by a
+/// newer version) is kept as written, so saving doesn't erase it, and the
+/// session is refused rather than the whole config failing to load.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SessionRole {
+    Known(Role),
+    Unrecognized(String),
+}
+
+impl Default for SessionRole {
+    fn default() -> Self {
+        SessionRole::Known(Role::legacy_default())
+    }
+}
+
+impl SessionRole {
+    /// The stored spelling (`"viewer"`, or whatever a newer build wrote).
+    pub fn as_str(&self) -> &str {
+        match self {
+            SessionRole::Known(role) => role.as_str(),
+            SessionRole::Unrecognized(role) => role,
+        }
+    }
+}
+
+impl SessionEntry {
+    /// Stable, non-secret id for this session: a SHA-256 prefix of the
+    /// token, so logs and caller contexts never carry the token itself.
+    pub fn id(&self) -> String {
+        let digest = Sha256::digest(self.token.as_bytes());
+        digest[..8].iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// The caller context for a connection authenticated as this session,
+    /// or `None` when its role is one this build doesn't know.
+    pub fn caller(&self) -> Option<CallerContext> {
+        match &self.role {
+            SessionRole::Known(role) => Some(CallerContext::paired_session(
+                self.id(),
+                self.name.clone(),
+                *role,
+            )),
+            SessionRole::Unrecognized(role) => {
+                tracing::warn!(
+                    target: "claudette::ws",
+                    session = %self.id(),
+                    role = %role,
+                    "refusing a session with an unrecognized role"
+                );
+                None
+            }
+        }
+    }
 }
 
 impl ServerConfig {
@@ -54,6 +172,7 @@ impl ServerConfig {
                 },
                 auth: AuthSection {
                     pairing_token: generate_token(),
+                    pairing_role: SessionRole::default(),
                 },
                 sessions: Vec::new(),
             };
@@ -63,24 +182,82 @@ impl ServerConfig {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let content = toml::to_string_pretty(self)?;
-        std::fs::write(path, content)?;
+        write_atomically(path, &toml::to_string_pretty(self)?)?;
         Ok(())
     }
 
+    /// Load (or create) the config at `path`, change it, and save it, while
+    /// holding the cross-process config lock, so a running server and the
+    /// `claudette-server` subcommands never lose each other's writes. A
+    /// running server picks the change up within a second.
+    pub fn edit_file<R>(
+        path: &Path,
+        edit: impl FnOnce(&mut ServerConfig) -> R,
+    ) -> Result<R, Box<dyn std::error::Error>> {
+        let _lock = lock_config(path)?;
+        let mut config = Self::load_or_create(path)?;
+        let result = edit(&mut config);
+        config.save(path)?;
+        Ok(result)
+    }
+
+    /// Read the config at `path` under the cross-process lock, without
+    /// creating or changing anything. Fails when there is no config yet.
+    pub fn read_file(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        if !path.exists() {
+            return Err(format!(
+                "no server config at {} (start claudette-server once to create it)",
+                path.display()
+            )
+            .into());
+        }
+        let _lock = lock_config(path)?;
+        Ok(toml::from_str(&std::fs::read_to_string(path)?)?)
+    }
+
+    /// New pairing token; revokes every session.
     pub fn regenerate_token(&mut self) {
         self.auth.pairing_token = generate_token();
         self.sessions.clear();
     }
 
-    /// Validate a pairing token and issue a new session token.
+    /// New pairing token, so a connection string handed out earlier can no
+    /// longer pair. Paired sessions are kept.
+    pub fn rotate_pairing_token(&mut self) {
+        self.auth.pairing_token = generate_token();
+    }
+
+    /// Set the role the next device to pair gets. The pairing token
+    /// rotates when the role changes, so a string handed out for one role
+    /// can't later pair with another.
+    pub fn set_pairing_role(&mut self, role: Role) {
+        let role = SessionRole::Known(role);
+        if self.auth.pairing_role != role {
+            self.auth.pairing_role = role;
+            self.rotate_pairing_token();
+        }
+    }
+
+    /// Validate a pairing token and issue a new session token with the
+    /// pairing role. Pairing tokens are single use: success rotates it, so
+    /// a connection string or QR code pairs exactly one device. Callers
+    /// serialize access (the server holds the config behind one lock), so
+    /// of two clients racing with the same token exactly one wins.
     pub fn pair(&mut self, pairing_token: &str, client_name: &str) -> Option<String> {
-        if self.auth.pairing_token != pairing_token {
+        if !tokens_match(&self.auth.pairing_token, pairing_token) {
             return None;
         }
+        if let SessionRole::Unrecognized(role) = &self.auth.pairing_role {
+            // Written by a newer build. The device would be refused on
+            // every connection, so don't pair it or use the token up.
+            tracing::warn!(
+                target: "claudette::ws",
+                role = %role,
+                "refusing to pair: the pairing role is one this build doesn't know"
+            );
+            return None;
+        }
+        self.rotate_pairing_token();
         let session_token = generate_token();
         let now = now_iso();
         self.sessions.push(SessionEntry {
@@ -88,31 +265,156 @@ impl ServerConfig {
             name: client_name.to_string(),
             created_at: now.clone(),
             last_seen: now,
+            role: self.auth.pairing_role.clone(),
         });
         Some(session_token)
     }
 
+    /// The session holding `session_token`. Every entry is compared in
+    /// constant time.
+    fn session_index(&self, session_token: &str) -> Option<usize> {
+        let mut found = None;
+        for (i, session) in self.sessions.iter().enumerate() {
+            if tokens_match(&session.token, session_token) && found.is_none() {
+                found = Some(i);
+            }
+        }
+        found
+    }
+
     /// Forget a session token. Returns whether it existed.
     pub fn revoke_session(&mut self, session_token: &str) -> bool {
-        let before = self.sessions.len();
-        self.sessions.retain(|s| s.token != session_token);
-        self.sessions.len() != before
+        match self.session_index(session_token) {
+            Some(i) => {
+                self.sessions.remove(i);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Whether a session token is currently valid (without touching `last_seen`).
     pub fn has_session(&self, session_token: &str) -> bool {
-        self.sessions.iter().any(|s| s.token == session_token)
+        self.session_index(session_token).is_some()
+    }
+
+    /// The caller context for a session token, without touching `last_seen`.
+    pub fn session_caller(&self, session_token: &str) -> Option<CallerContext> {
+        self.session_index(session_token)
+            .and_then(|i| self.sessions[i].caller())
     }
 
     /// Validate an existing session token. Returns true and updates last_seen if valid.
     pub fn validate_session(&mut self, session_token: &str) -> bool {
-        if let Some(session) = self.sessions.iter_mut().find(|s| s.token == session_token) {
-            session.last_seen = now_iso();
-            true
-        } else {
-            false
+        match self.session_index(session_token) {
+            Some(i) => {
+                self.sessions[i].last_seen = now_iso();
+                true
+            }
+            None => false,
         }
     }
+
+    /// Every paired device, without tokens.
+    pub fn paired_devices(&self) -> Vec<PairedDevice> {
+        self.sessions
+            .iter()
+            .map(|s| PairedDevice {
+                id: s.id(),
+                name: s.name.clone(),
+                role: s.role.as_str().to_string(),
+                created_at: s.created_at.clone(),
+                last_seen: s.last_seen.clone(),
+            })
+            .collect()
+    }
+
+    /// The session a device id names: its full [`SessionEntry::id`] or a
+    /// prefix only one device's id starts with.
+    fn device_index(&self, id: &str) -> Result<usize, PairingError> {
+        let id = id.trim().to_ascii_lowercase();
+        if id.is_empty() {
+            return Err(PairingError::UnknownDevice(id));
+        }
+        if let Some(i) = self.sessions.iter().position(|s| s.id() == id) {
+            return Ok(i);
+        }
+        let mut matches = self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.id().starts_with(&id));
+        match (matches.next(), matches.next()) {
+            (Some((i, _)), None) => Ok(i),
+            (Some(_), Some(_)) => Err(PairingError::AmbiguousDevice(id)),
+            (None, _) => Err(PairingError::UnknownDevice(id)),
+        }
+    }
+
+    /// Change a paired device's role. Its open connections must end so it
+    /// reconnects with the new role (the running server does that).
+    pub fn set_device_role(&mut self, id: &str, role: Role) -> Result<PairedDevice, PairingError> {
+        let i = self.device_index(id)?;
+        self.sessions[i].role = SessionRole::Known(role);
+        Ok(self.paired_devices().swap_remove(i))
+    }
+
+    /// Revoke a paired device by id. Returns the device that was removed.
+    pub fn revoke_device(&mut self, id: &str) -> Result<PairedDevice, PairingError> {
+        let i = self.device_index(id)?;
+        let device = self.paired_devices().swap_remove(i);
+        self.sessions.remove(i);
+        Ok(device)
+    }
+}
+
+/// Session tokens in `before` that `after` no longer accepts with the same
+/// role: revoked, or their role changed. Connections authenticated with
+/// them must end (a changed role is read again when the device reconnects).
+pub fn ended_sessions(before: &ServerConfig, after: &ServerConfig) -> Vec<String> {
+    before
+        .sessions
+        .iter()
+        .filter(|old| {
+            !after
+                .sessions
+                .iter()
+                .any(|new| new.token == old.token && new.role == old.role)
+        })
+        .map(|old| old.token.clone())
+        .collect()
+}
+
+/// Write `content` to `path` through a temporary file and a rename, so a
+/// reader never sees half a config.
+pub(crate) fn write_atomically(path: &Path, content: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, content)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Take the cross-process lock that guards `server.toml` (a sibling
+/// `server.toml.lock` file, so the config itself can be replaced by
+/// rename). Released when the returned file is dropped.
+pub(crate) fn lock_config(path: &Path) -> std::io::Result<File> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut lock_path = path.as_os_str().to_owned();
+    lock_path.push(".lock");
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(PathBuf::from(lock_path))?;
+    file.lock()?;
+    Ok(file)
 }
 
 fn now_iso() -> String {
@@ -145,4 +447,191 @@ fn epoch_days_to_date(days: u64) -> (u64, u64, u64) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     (y, m, d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `server.toml` written before roles existed.
+    const LEGACY_CONFIG: &str = r#"
+[server]
+name = "studio"
+port = 7683
+bind = "0.0.0.0"
+
+[auth]
+pairing_token = "pair-me"
+
+[[sessions]]
+token = "old-session-token"
+name = "Old phone"
+created_at = "2026-01-01T00:00:00Z"
+last_seen = "2026-01-02T00:00:00Z"
+"#;
+
+    #[test]
+    fn a_session_saved_before_roles_existed_loads_as_owner() {
+        let config: ServerConfig = toml::from_str(LEGACY_CONFIG).unwrap();
+        assert_eq!(config.sessions[0].role, SessionRole::Known(Role::Owner));
+        let caller = config.session_caller("old-session-token").unwrap();
+        assert_eq!(caller.role, Role::Owner);
+        assert_eq!(caller.client_name, "Old phone");
+        // Saved back, the role is written out and survives a reload.
+        let saved = toml::to_string_pretty(&config).unwrap();
+        assert!(saved.contains("role = \"owner\""), "{saved}");
+        let reloaded: ServerConfig = toml::from_str(&saved).unwrap();
+        assert_eq!(reloaded.sessions[0].role, SessionRole::Known(Role::Owner));
+    }
+
+    #[test]
+    fn a_session_with_an_unknown_role_is_refused_alone_and_kept_on_save() {
+        let mut config: ServerConfig =
+            toml::from_str(&format!("{LEGACY_CONFIG}role = \"admin\"\n")).unwrap();
+        let other = config.pair("pair-me", "laptop").unwrap();
+        assert!(config.session_caller("old-session-token").is_none());
+        assert_eq!(config.session_caller(&other).unwrap().role, Role::Owner);
+        let saved = toml::to_string_pretty(&config).unwrap();
+        assert!(saved.contains("role = \"admin\""), "{saved}");
+    }
+
+    #[test]
+    fn pairing_uses_the_token_up() {
+        let mut config: ServerConfig = toml::from_str(LEGACY_CONFIG).unwrap();
+        assert!(config.pair("pair-me", "phone").is_some());
+        let next = config.auth.pairing_token.clone();
+        assert_ne!(next, "pair-me");
+        assert!(
+            config.pair("pair-me", "laptop").is_none(),
+            "old token paired twice"
+        );
+        assert!(config.pair(&next, "laptop").is_some());
+        assert_ne!(config.auth.pairing_token, next);
+        // Paired sessions survive the rotation.
+        assert_eq!(config.sessions.len(), 3);
+    }
+
+    #[test]
+    fn tokens_must_match_exactly() {
+        assert!(tokens_match("pair-me", "pair-me"));
+        for presented in ["pair-mf", "pair-m", "pair-me ", "", "PAIR-ME"] {
+            assert!(!tokens_match("pair-me", presented), "{presented:?}");
+        }
+        let mut config: ServerConfig = toml::from_str(LEGACY_CONFIG).unwrap();
+        assert!(config.pair("", "phone").is_none());
+        assert!(config.pair("pair-m", "phone").is_none());
+        assert!(!config.has_session("old-session-tokem"));
+        assert!(config.has_session("old-session-token"));
+    }
+
+    #[test]
+    fn a_device_pairs_with_the_chosen_role_and_it_is_saved() {
+        let mut config: ServerConfig = toml::from_str(LEGACY_CONFIG).unwrap();
+        // A config from before pairing roles pairs as Owner.
+        assert_eq!(config.auth.pairing_role, SessionRole::Known(Role::Owner));
+        let before = config.auth.pairing_token.clone();
+        config.set_pairing_role(Role::Viewer);
+        let token = config.auth.pairing_token.clone();
+        assert_ne!(
+            token, before,
+            "changing the role must retire the old string"
+        );
+        config.set_pairing_role(Role::Viewer);
+        assert_eq!(config.auth.pairing_token, token, "same role, same string");
+
+        let session = config.pair(&token, "tablet").unwrap();
+        assert_eq!(config.session_caller(&session).unwrap().role, Role::Viewer);
+        let reloaded: ServerConfig =
+            toml::from_str(&toml::to_string_pretty(&config).unwrap()).unwrap();
+        assert_eq!(reloaded.auth.pairing_role, SessionRole::Known(Role::Viewer));
+        assert_eq!(
+            reloaded.session_caller(&session).unwrap().role,
+            Role::Viewer
+        );
+    }
+
+    #[test]
+    fn an_unknown_pairing_role_pairs_nobody_and_keeps_the_token() {
+        let mut config: ServerConfig = toml::from_str(&LEGACY_CONFIG.replace(
+            "pairing_token = \"pair-me\"",
+            "pairing_token = \"pair-me\"\npairing_role = \"admin\"",
+        ))
+        .unwrap();
+        assert_eq!(
+            config.auth.pairing_role,
+            SessionRole::Unrecognized("admin".into())
+        );
+        assert!(config.pair("pair-me", "phone").is_none());
+        assert_eq!(config.auth.pairing_token, "pair-me");
+        assert_eq!(config.sessions.len(), 1);
+    }
+
+    #[test]
+    fn devices_are_managed_by_id_and_never_show_tokens() {
+        let mut config: ServerConfig = toml::from_str(LEGACY_CONFIG).unwrap();
+        let token = config.pair("pair-me", "laptop").unwrap();
+        let devices = config.paired_devices();
+        assert_eq!(devices.len(), 2);
+        let listed = serde_json::to_string(&devices).unwrap();
+        assert!(!listed.contains(&token) && !listed.contains("old-session-token"));
+
+        let laptop = devices
+            .iter()
+            .find(|d| d.name == "laptop")
+            .unwrap()
+            .id
+            .clone();
+        let changed = config
+            .set_device_role(&laptop[..6], Role::Approver)
+            .unwrap();
+        assert_eq!(changed.role, "approver");
+        assert_eq!(config.session_caller(&token).unwrap().role, Role::Approver);
+
+        assert_eq!(
+            config.set_device_role("ffffffffffffffff", Role::Owner),
+            Err(PairingError::UnknownDevice("ffffffffffffffff".into()))
+        );
+        assert!(matches!(
+            config.revoke_device(""),
+            Err(PairingError::UnknownDevice(_))
+        ));
+        assert_eq!(config.revoke_device(&laptop).unwrap().name, "laptop");
+        assert!(!config.has_session(&token));
+        assert!(config.has_session("old-session-token"));
+    }
+
+    #[test]
+    fn ended_sessions_are_the_revoked_and_the_changed_ones() {
+        let mut before: ServerConfig = toml::from_str(LEGACY_CONFIG).unwrap();
+        let kept = before.pair("pair-me", "kept").unwrap();
+        let changed = before
+            .pair(&before.auth.pairing_token.clone(), "changed")
+            .unwrap();
+        let mut after = before.clone();
+        after.revoke_session("old-session-token");
+        let id = after
+            .sessions
+            .iter()
+            .find(|s| s.token == changed)
+            .unwrap()
+            .id();
+        after.set_device_role(&id, Role::Viewer).unwrap();
+        after.validate_session(&kept);
+        let mut ended = ended_sessions(&before, &after);
+        ended.sort();
+        let mut expected = vec!["old-session-token".to_string(), changed];
+        expected.sort();
+        assert_eq!(ended, expected);
+    }
+
+    #[test]
+    fn the_caller_session_id_never_carries_the_token() {
+        let mut config: ServerConfig = toml::from_str(LEGACY_CONFIG).unwrap();
+        let token = config.pair("pair-me", "laptop").unwrap();
+        let caller = config.session_caller(&token).unwrap();
+        assert!(!caller.session_id.contains(&token));
+        assert_eq!(caller.session_id.len(), 16);
+        assert_eq!(caller.role, Role::Owner);
+        assert!(config.session_caller("not-a-session").is_none());
+    }
 }

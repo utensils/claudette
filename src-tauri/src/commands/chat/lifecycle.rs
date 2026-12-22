@@ -122,7 +122,13 @@ pub async fn stop_agent(
     // Settle a factory run `stopped` before the interrupt ends its turn.
     crate::commands::factory::orchestrator::on_user_stop(&app, &chat_session_id).await;
     if let Some(drained) = to_deny_stop {
-        deny_drained_permissions(state.inner(), drained, "Session stopped by user.").await;
+        deny_drained_permissions(
+            state.inner(),
+            &chat_session_id,
+            drained,
+            "Session stopped by user.",
+        )
+        .await;
     }
     // Belt-and-suspenders sweep for any orphaned MCP reply channels for this session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
@@ -169,6 +175,7 @@ pub async fn stop_agent(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
     db.insert_chat_message(&msg).map_err(|e| e.to_string())?;
 
@@ -209,7 +216,7 @@ pub async fn reset_agent_session(
     };
 
     if let Some(drained) = to_deny_reset {
-        deny_drained_permissions(state.inner(), drained, "Session reset.").await;
+        deny_drained_permissions(state.inner(), &chat_session_id, drained, "Session reset.").await;
     }
     // Belt-and-suspenders sweep for any orphaned MCP reply channels for this session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
@@ -420,6 +427,7 @@ pub async fn prepare_cross_harness_migration(
     if let Some(drained) = snapshot.drained_permissions {
         deny_drained_permissions(
             state.inner(),
+            &chat_session_id,
             drained,
             "Session migrated to a different runtime.",
         )

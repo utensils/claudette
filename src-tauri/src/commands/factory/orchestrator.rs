@@ -767,6 +767,9 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
 
     let mut left_behind = None;
     let result = async {
+        // A fresh workspace's chat exists, while the setup script runs,
+        // before the run names it: held as the factory's until then.
+        let mut _hold = None;
         let (workspace_id, session_id, worktree, branch) = match &existing {
             Some(ws) => {
                 let session = host
@@ -786,6 +789,10 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
             }
             None => {
                 let name = worker_workspace_name(&factory.name, &task.title);
+                _hold = Some(claudette::factory::workspace_hold::WorkspaceHold::begin(
+                    host.db_path(),
+                    &factory.repository_id,
+                )?);
                 // Setup can take a minute: link the workspace to its task
                 // first, so the sidebar nests it in the factory throughout.
                 let link = |ws_id: &str| link_provisioning(host, &run, ws_id);
@@ -1504,6 +1511,24 @@ pub(crate) async fn as_ipc_caller<F: std::future::Future>(
         not_the_owner(fut).await
     } else {
         fut.await
+    }
+}
+
+/// [`not_the_owner`] for a call from a paired or relayed device, decided
+/// from the role it was authorized with: only an Owner of the whole
+/// machine acts as the owner (and may hold or release a lead's wakes). A
+/// Collaborator's send, an Approver's stop and the relay's revoke cleanup
+/// ([`claudette::remote_access::CallerContext::host_cleanup`], whatever
+/// its role) do not. `caller_session_id` can still mark an
+/// Owner's call as an agent's ([`as_ipc_caller`]), never the reverse.
+pub(crate) async fn as_remote_caller<F: std::future::Future>(
+    caller: &claudette::remote_access::CallerContext,
+    fut: F,
+) -> F::Output {
+    if caller.is_owner_acting() {
+        fut.await
+    } else {
+        not_the_owner(fut).await
     }
 }
 

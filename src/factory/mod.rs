@@ -91,6 +91,7 @@ pub mod task_restart;
 pub mod templates;
 pub mod usage;
 pub mod worker_restore;
+pub mod workspace_hold;
 
 pub use error::{FactoryError, FactoryErrorBody, ReportError};
 

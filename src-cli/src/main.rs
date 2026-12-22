@@ -22,8 +22,8 @@ mod output;
 use clap::{CommandFactory, Parser, Subcommand};
 
 use crate::commands::{
-    agent, batch as batch_cmd, capabilities, chat, doc, factory, plugin, pr, repo, routine, rpc,
-    version, workspace,
+    agent, batch as batch_cmd, capabilities, chat, doc, factory, plugin, pr, relay, repo, routine,
+    rpc, version, workspace,
 };
 
 #[derive(Parser)]
@@ -38,7 +38,7 @@ use crate::commands::{
 struct Cli {
     /// Print machine-readable JSON for commands that have a
     /// human-readable renderer (today: `workspace list`, `repo list`,
-    /// `pr list`, `plugin list`). Other commands always emit JSON
+    /// `pr list`, `plugin list`, `relay stats`). Other commands always emit JSON
     /// regardless of this flag (`capabilities`, `rpc`, `chat list`,
     /// `pr show`, `workspace create`, `workspace archive`, etc. —
     /// they have no table-style renderer yet).
@@ -140,6 +140,13 @@ enum Command {
         action: doc::Action,
     },
 
+    /// The relay as this machine sees it: `relay stats` shows which path
+    /// relayed sessions ran on, counted locally.
+    Relay {
+        #[command(subcommand)]
+        action: relay::Action,
+    },
+
     /// Generate shell completion script for the named shell.
     /// Pipe to your shell's completion file:
     ///   `claudette completion zsh > ~/.zsh/completions/_claudette`
@@ -164,6 +171,7 @@ async fn main() {
         Command::Pr { action } => pr::run(action, cli.json).await,
         Command::Routine { action } => routine::run(action, cli.json).await,
         Command::Doc { action } => doc::run(action, cli.json).await,
+        Command::Relay { action } => relay::run(action, cli.json).await,
         Command::Factory { action } => factory::run(action, cli.json).await,
         // Exits with the wrapped command's code, never the `error:` path.
         Command::Agent { action } => std::process::exit(agent::run(action).await),

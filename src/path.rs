@@ -76,6 +76,13 @@ pub fn documents_dir() -> PathBuf {
     data_dir().join("documents")
 }
 
+/// Root of documents received through the relay (#1282, D82):
+/// `<data_dir>/received_documents/`, apart from [`documents_dir`]. Each
+/// version is `<received-id>/<number>.html` beneath it.
+pub fn received_documents_dir() -> PathBuf {
+    data_dir().join("received_documents")
+}
+
 /// Strip the `\\?\` verbatim-path prefix when it hides a plain
 /// drive-letter path (`\\?\C:\...`). Leaves the string untouched when the
 /// prefix is absent or when stripping would change semantics — notably

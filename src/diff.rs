@@ -124,6 +124,17 @@ pub async fn merge_base(repo_path: &str, branch: &str, base: &str) -> Result<Str
     run_git(repo_path, &["merge-base", "--", base, branch]).await
 }
 
+/// Whether `commit` is an ancestor of (or is) `HEAD` in `repo_path`.
+/// `false` on any error, an unknown commit included.
+pub async fn is_ancestor_of_head(repo_path: &str, commit: &str) -> bool {
+    if commit.starts_with('-') {
+        return false;
+    }
+    run_git(repo_path, &["merge-base", "--is-ancestor", commit, "HEAD"])
+        .await
+        .is_ok()
+}
+
 /// Owned inputs extracted from the DB for [`resolve_workspace_merge_base`].
 ///
 /// Returned by the synchronous extraction step so the `&Database` reference is

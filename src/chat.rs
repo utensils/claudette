@@ -354,6 +354,7 @@ pub fn build_assistant_chat_message(args: BuildAssistantArgs<'_>) -> ChatMessage
             .as_ref()
             .and_then(|u| u.cache_creation_input_tokens.map(|n| n as i64)),
         scheduled_task_id: None,
+        author: None,
     }
 }
 
@@ -388,6 +389,7 @@ pub fn build_compaction_sentinel(
         cache_read_tokens: Some(meta.post_tokens as i64),
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     }
 }
 

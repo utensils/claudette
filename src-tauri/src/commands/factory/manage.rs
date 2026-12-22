@@ -706,6 +706,13 @@ pub(crate) async fn create_factory_with<H: FactoryHost>(
             }
         },
     };
+    // The lead's workspace and chat exist, while the setup script runs,
+    // before the factory's rows name them: held as the factory's until then,
+    // so nobody but the owner can prompt the chat remotely meanwhile.
+    let hold = claudette::factory::workspace_hold::WorkspaceHold::begin(
+        host.db_path(),
+        &input.repository_id,
+    )?;
     let ws = host
         .create_lead_workspace(
             &input.repository_id,
@@ -739,11 +746,13 @@ pub(crate) async fn create_factory_with<H: FactoryHost>(
             );
             roll_back(host, &ws.workspace_id).await;
             drop(creating);
+            drop(hold);
             reload_membership(host);
             return Err(e);
         }
     };
     drop(creating);
+    drop(hold);
 
     // The factory exists from here on: nothing below may fail the command,
     // or the caller would retry and create a second factory. Problems are

@@ -179,6 +179,7 @@ pub async fn rollback_to_checkpoint(
     if let Some(drained) = snapshot.drained_permissions {
         deny_drained_permissions(
             state.inner(),
+            &chat_session_id,
             drained,
             "Rolled back to an earlier checkpoint.",
         )

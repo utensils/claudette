@@ -131,6 +131,9 @@ struct TestHost {
     archived: Mutex<Vec<String>>,
     /// Kept only when a test asks for it, like the app's.
     membership: Option<claudette::factory::membership::Membership>,
+    /// At each checkpoint: whether a paired Collaborator's prompt into the
+    /// new lead workspace's chat was refused.
+    remote_prompt_refused: Mutex<Vec<(CreateStep, bool)>>,
 }
 
 impl TestHost {
@@ -266,6 +269,28 @@ impl FactoryHost for TestHost {
     }
 
     fn checkpoint(&self, step: CreateStep) -> Result<(), String> {
+        if let Some(workspace_id) = self.created().last() {
+            let chat = Database::open(&self.db_path)
+                .unwrap()
+                .list_chat_sessions_for_workspace(workspace_id, false)
+                .unwrap()
+                .remove(0);
+            let refused = claudette::remote_access::factory_sessions::check_factory_prompt(
+                &claudette::remote_access::CallerContext::paired_session(
+                    "s",
+                    "phone",
+                    claudette::remote_access::Role::Collaborator,
+                ),
+                &self.db_path,
+                "send_chat_message",
+                &serde_json::json!({ "chat_session_id": chat.id }),
+            )
+            .is_err();
+            self.remote_prompt_refused
+                .lock()
+                .unwrap()
+                .push((step, refused));
+        }
         if self.fail_at == Some(step) {
             Err(format!("injected failure at {step:?}"))
         } else {
@@ -1214,6 +1239,50 @@ async fn an_unreadable_repo_config_is_refused_before_any_workspace_exists() {
     assert!(host.created().is_empty());
 }
 
+/// The lead's chat exists before the factory's rows do (in the app the
+/// setup script runs in between). A non-owner's remote prompt into it is
+/// refused from the moment the workspace exists, and the hold that does it
+/// is gone once the creation ends, whether it worked or not.
+#[tokio::test]
+async fn a_remote_prompt_during_the_lead_workspaces_setup_is_refused() {
+    let fx = fixture().await;
+    let held = |fx: &Fixture| {
+        fx.db()
+            .factory_is_creating_workspace_in(&fx.repo.id)
+            .unwrap()
+    };
+
+    let (host, factory) = created(&fx, "F", &["a"]).await;
+    assert_eq!(
+        *host.remote_prompt_refused.lock().unwrap(),
+        [
+            (CreateStep::WorkspaceCreated, true),
+            (CreateStep::FactoryWritten, true)
+        ]
+    );
+    assert!(!held(&fx));
+    // Still closed afterwards: the lead run names the chat now.
+    let lead = lead_run(&fx.db(), &factory).chat_session_id.unwrap();
+    assert!(
+        claudette::remote_access::factory_sessions::factory_closure(&fx.db(), &lead)
+            .unwrap()
+            .is_some()
+    );
+
+    let failing = TestHost {
+        fail_at: Some(CreateStep::WorkspaceCreated),
+        ..fx.host()
+    };
+    create_factory_with(&failing, fx.input("Doomed"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        *failing.remote_prompt_refused.lock().unwrap(),
+        [(CreateStep::WorkspaceCreated, true)]
+    );
+    assert!(!held(&fx));
+}
+
 #[tokio::test]
 async fn one_creation_at_a_time_per_repository() {
     let fx = fixture().await;
@@ -1629,6 +1698,7 @@ mod start {
                 cache_read_tokens: None,
                 cache_creation_tokens: None,
                 scheduled_task_id: None,
+                author: None,
             })
             .unwrap();
         }

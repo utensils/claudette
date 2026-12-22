@@ -8,9 +8,19 @@
     { "type": "docs", "section": "Documentation", "hidden": true },
     { "type": "chore", "section": "Miscellaneous", "hidden": true }
   ],
+  "separate-pull-requests": true,
   "packages": {
     ".": {
-      "include-component-in-tag": false
+      "include-component-in-tag": false,
+      "exclude-paths": ["relay"]
+    },
+    "relay": {
+      "release-type": "elixir",
+      "component": "relay",
+      "include-component-in-tag": true,
+      "changelog-path": "CHANGELOG.md",
+      "initial-version": "0.1.0",
+      "prerelease": true
     }
   }
 }

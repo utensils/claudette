@@ -9,6 +9,11 @@
 //! server (`src-server/src/handler.rs`), so a client behaves the same
 //! against a desktop host and a headless one. Methods not handled here fall
 //! through to the CLI's IPC dispatch (`ipc::dispatch_remote`).
+//!
+//! Every call arrives already checked against the caller's role
+//! ([`claudette::remote_access`]): only methods in its table, at the
+//! caller's role, get here, so the IPC fall-through is not the full CLI
+//! surface.
 
 use std::sync::Mutex;
 
@@ -17,6 +22,7 @@ use tauri::{AppHandle, EventId, Listener, Manager};
 use tokio::sync::broadcast;
 
 use claudette::db::Database;
+use claudette::remote_access::AuthorizedCall;
 use claudette::rpc::RpcError;
 use claudette_server::RpcHost;
 
@@ -52,6 +58,8 @@ const FORWARDED_EVENTS: &[&str] = &[
     "pty-exit",
     // The factory board's refresh signal; `{factory_id}`.
     "factory-updated",
+    // Who is in which workspace (#1127), from `crate::presence`.
+    claudette::presence::PRESENCE_EVENT,
 ];
 
 /// Capacity of the outbound event bus. Matches the standalone server.
@@ -132,6 +140,17 @@ fn outbound_envelope(name: &str, raw_payload: &str) -> Option<Value> {
     Some(json!({ "event": name, "payload": payload }))
 }
 
+/// Whether a chat's live agent runs tools without asking. `None` when no
+/// agent process is running (the next turn spawns at the level it is sent
+/// with) or the level it was spawned with is unknown.
+fn live_agent_bypasses_approval(session: &crate::state::AgentSessionState) -> Option<bool> {
+    if session.persistent_session.is_none() && session.active_pid.is_none() {
+        return None;
+    }
+    let tools = &session.session_allowed_tools;
+    (!tools.is_empty()).then(|| claudette::permissions::is_bypass_tools(tools))
+}
+
 fn str_param(params: &Value, key: &str) -> Result<String, String> {
     params
         .get(key)
@@ -165,158 +184,235 @@ fn to_value<T: serde::Serialize>(value: T) -> Result<Value, String> {
 
 #[async_trait::async_trait]
 impl RpcHost for TauriRpcHost {
-    async fn dispatch(&self, method: &str, mut params: Value) -> Result<Value, String> {
+    async fn dispatch(&self, call: AuthorizedCall) -> Result<Value, String> {
         use crate::commands;
 
+        let (caller, method, mut params) = call.into_parts();
+        let method = method.as_str();
         let app = &self.app;
-        match method {
-            "load_initial_data" => to_value(commands::data::load_initial_data(self.state()).await?),
-            "load_chat_history" => to_value(
-                commands::chat::send::load_chat_history(chat_session_param(&params)?, self.state())
-                    .await?,
-            ),
-            "load_diff_files" => to_value(
-                commands::diff::load_diff_files(str_param(&params, "workspace_id")?, self.state())
-                    .await?,
-            ),
-            "load_file_diff" => to_value(
-                commands::diff::load_file_diff(
-                    str_param(&params, "worktree_path")?,
-                    str_param(&params, "merge_base")?,
-                    str_param(&params, "file_path")?,
-                    params
-                        .get("diff_layer")
-                        .and_then(|v| v.as_str())
-                        .map(String::from),
-                )
-                .await?,
-            ),
-            "load_commit_file_diff" => to_value(
-                commands::diff::load_commit_file_diff(
-                    str_param(&params, "worktree_path")?,
-                    str_param(&params, "commit_hash")?,
-                    str_param(&params, "file_path")?,
-                )
-                .await?,
-            ),
-            "prepare_cross_harness_migration" => {
-                commands::chat::lifecycle::prepare_cross_harness_migration(
-                    chat_session_param(&params)?,
-                    app.clone(),
-                    self.state(),
-                )
-                .await?;
-                Ok(json!(null))
-            }
-            "read_plan_file" => {
-                to_value(commands::plan::read_plan_file(str_param(&params, "path")?).await?)
-            }
-            "restore_workspace" => {
-                let id = str_param(&params, "workspace_id")?;
-                let worktree_path =
-                    commands::workspace::restore_workspace(id, app.clone(), self.state()).await?;
-                Ok(json!({ "worktree_path": worktree_path }))
-            }
-            "submit_agent_approval" => {
-                commands::chat::interaction::submit_agent_approval(
-                    chat_session_param(&params)?,
-                    str_param(&params, "tool_use_id")?,
-                    params
-                        .get("approved")
-                        .and_then(|v| v.as_bool())
-                        .ok_or("missing approved")?,
-                    params
-                        .get("reason")
-                        .and_then(|v| v.as_str())
-                        .map(String::from),
-                    params
-                        .get("option_id")
-                        .or_else(|| params.get("optionId"))
-                        .and_then(|v| v.as_str())
-                        .map(String::from),
-                    app.clone(),
-                    self.state(),
-                )
-                .await?;
-                Ok(json!(null))
-            }
-            "list_chat_child_processes" => {
-                let watch = app.state::<claudette::process_watch::ChildProcessWatch>();
-                let mut value = to_value(watch.snapshot(&chat_session_param(&params)?))?;
-                claudette::process_watch::redact_for_remote(&mut value);
-                Ok(value)
-            }
-            "list_child_runs" => {
-                commands::chat::child_runs::remote_list(app, &chat_session_param(&params)?)
-            }
-            "request_child_run_stop" => commands::chat::child_runs::remote_request_stop(
-                app,
-                &chat_session_param(&params)?,
-                &str_param(&params, "id")?,
-            ),
-            "spawn_pty" => self.spawn_pty(&params).await,
-            "write_pty" => {
-                let data: Vec<u8> = params
-                    .get("data")
-                    .cloned()
-                    .map(serde_json::from_value)
-                    .transpose()
-                    .map_err(|e| format!("invalid data: {e}"))?
-                    .unwrap_or_default();
-                crate::pty::write_pty(u64_param(&params, "pty_id")?, data, self.state()).await?;
-                Ok(json!(null))
-            }
-            "resize_pty" => {
-                crate::pty::resize_pty(
-                    u64_param(&params, "pty_id")?,
-                    u16_param_or(&params, "cols", 80),
-                    u16_param_or(&params, "rows", 24),
-                    self.state(),
-                )
-                .await?;
-                Ok(json!(null))
-            }
-            "close_pty" => {
-                crate::pty::close_pty(u64_param(&params, "pty_id")?, self.state()).await?;
-                Ok(json!(null))
-            }
-            _ => {
-                // The standalone server's `create_workspace` takes
-                // `repository_id`; the IPC handler takes `repo_id`.
-                if method == "create_workspace"
-                    && params.get("repo_id").is_none()
-                    && let Some(repo_id) = params.get("repository_id").cloned()
-                    && let Some(obj) = params.as_object_mut()
-                {
-                    obj.insert("repo_id".into(), repo_id);
+        // Whether this call is the factory owner's own (D34: an owner's
+        // send releases a lead's held wakes, an owner's stop holds them) is
+        // decided from the role the call was authorized with, never from a
+        // param: below Owner, every method here runs as not the owner's.
+        let serve = async {
+            match method {
+                "presence.update" | "presence.leave" => {
+                    let db = Database::open(&self.state().db_path).ok();
+                    claudette::presence::serve_remote_call(
+                        &crate::presence::hub(app),
+                        db.as_ref(),
+                        &caller,
+                        method,
+                        &params,
+                    )
                 }
-                crate::ipc::dispatch_remote(app, method, &params).await
+                "load_initial_data" => {
+                    to_value(commands::data::load_initial_data(self.state()).await?)
+                }
+                "load_chat_history" => to_value(
+                    commands::chat::send::load_chat_history(
+                        chat_session_param(&params)?,
+                        self.state(),
+                    )
+                    .await?,
+                ),
+                "load_diff_files" => to_value(
+                    commands::diff::load_diff_files(
+                        str_param(&params, "workspace_id")?,
+                        self.state(),
+                    )
+                    .await?,
+                ),
+                "load_file_diff" => to_value({
+                    self.confine_diff(&params, "merge_base")?;
+                    commands::diff::load_file_diff(
+                        str_param(&params, "worktree_path")?,
+                        str_param(&params, "merge_base")?,
+                        str_param(&params, "file_path")?,
+                        params
+                            .get("diff_layer")
+                            .and_then(|v| v.as_str())
+                            .map(String::from),
+                    )
+                    .await?
+                }),
+                "load_commit_file_diff" => to_value({
+                    self.confine_diff(&params, "commit_hash")?;
+                    commands::diff::load_commit_file_diff(
+                        str_param(&params, "worktree_path")?,
+                        str_param(&params, "commit_hash")?,
+                        str_param(&params, "file_path")?,
+                    )
+                    .await?
+                }),
+                "prepare_cross_harness_migration" => {
+                    commands::chat::lifecycle::prepare_cross_harness_migration(
+                        chat_session_param(&params)?,
+                        app.clone(),
+                        self.state(),
+                    )
+                    .await?;
+                    Ok(json!(null))
+                }
+                "read_plan_file" => {
+                    to_value(commands::plan::read_plan_file(str_param(&params, "path")?).await?)
+                }
+                "restore_workspace" => {
+                    let id = str_param(&params, "workspace_id")?;
+                    let worktree_path =
+                        commands::workspace::restore_workspace(id, app.clone(), self.state())
+                            .await?;
+                    Ok(json!({ "worktree_path": worktree_path }))
+                }
+                "submit_agent_approval" => {
+                    commands::chat::interaction::submit_agent_approval(
+                        chat_session_param(&params)?,
+                        str_param(&params, "tool_use_id")?,
+                        params
+                            .get("approved")
+                            .and_then(|v| v.as_bool())
+                            .ok_or("missing approved")?,
+                        params
+                            .get("reason")
+                            .and_then(|v| v.as_str())
+                            .map(String::from),
+                        params
+                            .get("option_id")
+                            .or_else(|| params.get("optionId"))
+                            .and_then(|v| v.as_str())
+                            .map(String::from),
+                        app.clone(),
+                        self.state(),
+                    )
+                    .await?;
+                    Ok(json!(null))
+                }
+                "list_chat_child_processes" => {
+                    let watch = app.state::<claudette::process_watch::ChildProcessWatch>();
+                    let mut value = to_value(watch.snapshot(&chat_session_param(&params)?))?;
+                    claudette::process_watch::redact_for_remote(&mut value);
+                    Ok(value)
+                }
+                "list_child_runs" => {
+                    commands::chat::child_runs::remote_list(app, &chat_session_param(&params)?)
+                }
+                "request_child_run_stop" => commands::chat::child_runs::remote_request_stop(
+                    app,
+                    &chat_session_param(&params)?,
+                    &str_param(&params, "id")?,
+                ),
+                "spawn_pty" => self.spawn_pty(&params).await,
+                "write_pty" => {
+                    let data: Vec<u8> = params
+                        .get("data")
+                        .cloned()
+                        .map(serde_json::from_value)
+                        .transpose()
+                        .map_err(|e| format!("invalid data: {e}"))?
+                        .unwrap_or_default();
+                    crate::pty::write_pty(u64_param(&params, "pty_id")?, data, self.state())
+                        .await?;
+                    Ok(json!(null))
+                }
+                "resize_pty" => {
+                    crate::pty::resize_pty(
+                        u64_param(&params, "pty_id")?,
+                        u16_param_or(&params, "cols", 80),
+                        u16_param_or(&params, "rows", 24),
+                        self.state(),
+                    )
+                    .await?;
+                    Ok(json!(null))
+                }
+                "close_pty" => {
+                    crate::pty::close_pty(u64_param(&params, "pty_id")?, self.state()).await?;
+                    Ok(json!(null))
+                }
+                _ => {
+                    // The standalone server's `create_workspace` takes
+                    // `repository_id`; the IPC handler takes `repo_id`.
+                    if method == "create_workspace"
+                        && params.get("repo_id").is_none()
+                        && let Some(repo_id) = params.get("repository_id").cloned()
+                        && let Some(obj) = params.as_object_mut()
+                    {
+                        obj.insert("repo_id".into(), repo_id);
+                    }
+                    crate::ipc::dispatch_remote(app, method, &params).await
+                }
             }
-        }
+        };
+        crate::commands::factory::orchestrator::as_remote_caller(&caller, serve).await
     }
 
     /// Factory methods keep their `{code, message}` error, as over the
     /// local IPC; everything else is [`Self::dispatch`].
-    async fn dispatch_rpc(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+    /// Takes the [`AuthorizedCall`] like [`Self::dispatch`]: the role and
+    /// scope checks already ran, and the factory branch reads the checked
+    /// (possibly rewritten) method and params, never the raw request.
+    async fn dispatch_rpc(&self, call: AuthorizedCall) -> Result<Value, RpcError> {
         use crate::commands::factory::ipc as factory_ipc;
-        if let Some(result) = factory_ipc::dispatch(&self.app, method, &params).await {
+        use crate::commands::factory::orchestrator::as_remote_caller;
+        let factory = factory_ipc::dispatch(&self.app, call.method(), call.params());
+        if let Some(result) = as_remote_caller(call.caller(), factory).await {
             return result.map_err(factory_ipc::rpc_error);
         }
-        self.dispatch(method, params)
-            .await
-            .map_err(|message| RpcError {
-                code: -1,
-                message,
-                data: None,
-            })
+        self.dispatch(call).await.map_err(|message| RpcError {
+            code: -1,
+            message,
+            data: None,
+        })
     }
 
     fn subscribe(&self) -> broadcast::Receiver<Value> {
         self.events.subscribe()
     }
+
+    async fn session_bypasses_approval(&self, chat_session_id: &str) -> Option<bool> {
+        let state = self.state();
+        let agents = state.agents.read().await;
+        live_agent_bypasses_approval(agents.get(chat_session_id)?)
+    }
+
+    fn db_path(&self) -> Option<std::path::PathBuf> {
+        Some(self.state().db_path.clone())
+    }
+
+    fn prompted_chat(&self, method: &str, params: &Value) -> Option<String> {
+        desktop_prompted_chat(method, params)
+    }
+
+    fn caller_left(&self, caller: &claudette::remote_access::CallerContext) {
+        crate::presence::hub(&self.app).leave(&claudette::presence::participant_key(caller));
+    }
+}
+
+/// The chat the desktop's IPC handlers act on: `send_chat_message` reads
+/// `session_id` first (`parse_send_chat_params`), steering reads
+/// `chat_session_id` first (`param_chat_session_id`).
+fn desktop_prompted_chat(method: &str, params: &Value) -> Option<String> {
+    if method == "send_chat_message" {
+        claudette_server::host::chat_id_preferring(params, "session_id", "chat_session_id")
+    } else {
+        claudette_server::host::chat_id_preferring(params, "chat_session_id", "session_id")
+    }
 }
 
 impl TauriRpcHost {
+    /// Refuse a diff request whose caller-supplied worktree isn't one of
+    /// this machine's workspaces, whose file leaves it, or whose revision
+    /// (`rev_key`) would be read as a git option.
+    fn confine_diff(&self, params: &Value, rev_key: &str) -> Result<(), String> {
+        let db = Database::open(&self.state().db_path).map_err(|e| e.to_string())?;
+        claudette::remote_access::confine::diff_request(
+            &db,
+            &str_param(params, "worktree_path")?,
+            &str_param(params, "file_path")?,
+            &str_param(params, rev_key)?,
+        )
+        .map_err(|e| e.to_string())
+    }
+
     /// Open a shell in a workspace. Params: `workspace_id`, optional `cwd`
     /// (defaults to the worktree), `rows`, `cols`. Returns `{"pty_id"}`;
     /// output arrives as `pty-output` events.
@@ -377,6 +473,25 @@ impl TauriRpcHost {
 
 #[cfg(test)]
 mod tests {
+    /// #1178: only the chat the desktop's handler acts on is recorded.
+    #[test]
+    fn the_prompted_chat_is_the_one_the_desktop_handler_reads() {
+        let both = serde_json::json!({"chat_session_id": "a", "session_id": "b"});
+        assert_eq!(
+            super::desktop_prompted_chat("send_chat_message", &both).as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            super::desktop_prompted_chat("steer_queued_chat_message", &both).as_deref(),
+            Some("a")
+        );
+        let one = serde_json::json!({"chat_session_id": "a"});
+        assert_eq!(
+            super::desktop_prompted_chat("send_chat_message", &one).as_deref(),
+            Some("a")
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -438,11 +553,34 @@ mod tests {
         let src = include_str!("remote_host.rs");
         let body = &src[src.find("async fn dispatch_rpc(").unwrap()..];
         let factory = body
-            .find("factory_ipc::dispatch(&self.app, method, &params)")
+            .find("factory_ipc::dispatch(&self.app, call.method(), call.params())")
             .unwrap();
         let mapped = body.find("result.map_err(factory_ipc::rpc_error)").unwrap();
-        let rest = body.find("self.dispatch(method, params)").unwrap();
+        let rest = body.find("self.dispatch(call)").unwrap();
         assert!(factory < mapped && mapped < rest);
+    }
+
+    /// Every method this host serves, and the factory branch, runs inside
+    /// `as_remote_caller` with the authorized caller, so only an Owner's
+    /// own call can hold or release a factory lead's wakes (D34). The
+    /// decision itself is tested in `orchestrator_tests`.
+    #[test]
+    fn every_remote_call_runs_as_its_authorized_caller() {
+        let src = include_str!("remote_host.rs");
+        let dispatch = &src[src
+            .find("async fn dispatch(&self, call: AuthorizedCall)")
+            .unwrap()..];
+        let dispatch = &dispatch[..dispatch.find("async fn dispatch_rpc(").unwrap()];
+        assert!(dispatch.contains("let (caller, method, mut params) = call.into_parts();"));
+        let serve = dispatch.find("let serve = async {").unwrap();
+        let first_arm = dispatch.find("\"load_initial_data\" =>").unwrap();
+        let wrapped = dispatch
+            .find("crate::commands::factory::orchestrator::as_remote_caller(&caller, serve).await")
+            .unwrap();
+        assert!(serve < first_arm && first_arm < wrapped);
+        let rpc = &src[src.find("async fn dispatch_rpc(").unwrap()..];
+        let rpc = &rpc[..rpc.find("fn subscribe(").unwrap()];
+        assert!(rpc.contains("as_remote_caller(call.caller(), factory).await"));
     }
 
     #[test]
@@ -476,6 +614,61 @@ mod tests {
         assert!(env["payload"].get("log_path").is_none());
         assert_eq!(env["payload"]["session_id"], "c");
         assert_eq!(env["payload"]["status"], "running");
+    }
+
+    /// The fall-through serves `ipc::METHODS` to paired devices; each needs
+    /// a row in the remote role table or it is refused for everyone.
+    /// (`src-server/tests/remote_method_coverage.rs` also checks this, and
+    /// this host's own arms, in CI.)
+    #[test]
+    fn every_ipc_method_has_a_remote_role() {
+        let missing: Vec<&str> = crate::ipc::METHODS
+            .iter()
+            .chain(crate::commands::factory::ipc::METHODS)
+            .chain(crate::commands::factory::start::ipc_methods())
+            .copied()
+            // Documents are the local CLI's only (D14) and have no row.
+            .filter(|m| !claudette::remote_access::methods::LOCAL_CLI_ONLY_METHODS.contains(m))
+            .filter(|m| claudette::remote_access::methods::required_role(m).is_none())
+            .collect();
+        assert!(missing.is_empty(), "no remote role for {missing:?}");
+    }
+
+    #[test]
+    fn a_live_agent_bypasses_approval_only_when_spawned_at_full() {
+        use crate::ipc::tests::fresh_agent_state;
+        let running = |tools: &[&str]| {
+            let mut s = fresh_agent_state("cli", Some(42));
+            s.session_allowed_tools = tools.iter().map(|t| t.to_string()).collect();
+            s
+        };
+        assert_eq!(live_agent_bypasses_approval(&running(&["*"])), Some(true));
+        assert_eq!(
+            live_agent_bypasses_approval(&running(&["Read", "Write", "Edit"])),
+            Some(false)
+        );
+        // Running, but its level is unknown.
+        assert_eq!(live_agent_bypasses_approval(&running(&[])), None);
+        // Nothing running: the next turn spawns at the level it is sent with.
+        let mut idle = running(&["*"]);
+        idle.active_pid = None;
+        assert_eq!(live_agent_bypasses_approval(&idle), None);
+    }
+
+    /// Every event this host forwards has a role: unlisted events reach
+    /// Owners only, which would silently hide them from every other role.
+    #[test]
+    fn every_forwarded_event_has_a_remote_role() {
+        let missing: Vec<&str> = FORWARDED_EVENTS
+            .iter()
+            .copied()
+            .filter(|e| {
+                !claudette::remote_access::events::REMOTE_EVENTS
+                    .iter()
+                    .any(|(name, _)| name == e)
+            })
+            .collect();
+        assert!(missing.is_empty(), "no remote role for events {missing:?}");
     }
 
     #[test]

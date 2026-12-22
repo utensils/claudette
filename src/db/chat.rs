@@ -151,6 +151,7 @@ impl Database {
             cache_read_tokens: row.get(11)?,
             cache_creation_tokens: row.get(12)?,
             scheduled_task_id: row.get(13)?,
+            author: None,
         })
     }
 
