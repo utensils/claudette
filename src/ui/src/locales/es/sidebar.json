@@ -181,5 +181,16 @@
   "context_rename_factory_lead_disabled": "Renombrar no está disponible para el líder de una fábrica",
   "factory_unread_pill_one": "{{count}} terminado",
   "factory_unread_pill_other": "{{count}} terminados",
-  "factory_unread_pill_aria": "Abrir el primer espacio de trabajo de {{name}} con un turno terminado sin ver"
+  "factory_unread_pill_aria": "Abrir el primer espacio de trabajo de {{name}} con un turno terminado sin ver",
+  "nav_aria": "Páginas",
+  "nav_dashboard": "Panel",
+  "nav_documents": "Documentos",
+  "nav_scheduled": "Programados",
+  "nav_documents_count_one": "{{count}} documento",
+  "nav_documents_count_other": "{{count}} documentos",
+  "nav_scheduled_needs_you_one": "{{count}} te necesita",
+  "nav_scheduled_needs_you_other": "{{count}} te necesitan",
+  "nav_scheduled_armed_one": "{{count}} activo",
+  "nav_scheduled_armed_other": "{{count}} activos",
+  "nav_row_name": "{{label}}, {{status}}"
 }

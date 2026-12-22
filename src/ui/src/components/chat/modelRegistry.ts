@@ -59,10 +59,14 @@ export const MODELS: readonly Model[] = [
   // We optimize for Max/Team/Enterprise (Claudette's primary audience), so only legacy
   // Sonnet 4.6 1M carries the indicator; Pro users selecting legacy Opus 4.8 1M see no
   // warning even though it counts against their extra-usage allotment.
-  // Claude Code v2.1.354 resolves these aliases to the native 1M models on Anthropic.
+  // `opus`, `sonnet` and `haiku` are Claude Code nicknames. Left alone, the installed CLI
+  // picks the version (2.1.346 resolves `opus` to Opus 5.5), so on the Anthropic path
+  // Claudette pins each nickname to a concrete id through `ANTHROPIC_DEFAULT_*_MODEL`
+  // (`src/agent/model_aliases.rs`). That also covers Agent-tool subagents, which can only
+  // name a nickname. Keep these labels in step with `PINNED_MODEL_ALIASES` there.
   { id: "opus", label: "Opus 5.6", group: "Claude Code", extraUsage: false, contextWindowTokens: 1_000_000 },
   { id: "sonnet", label: "Sonnet 5.6", group: "Claude Code", extraUsage: false, contextWindowTokens: 1_000_000 },
-  { id: "haiku", label: "Haiku 4.5", group: "Claude Code", extraUsage: false, contextWindowTokens: 200_000 },
+  { id: "haiku", label: "Haiku 5.5", group: "Claude Code", extraUsage: false, contextWindowTokens: 1_000_000 },
   // Fable 5.2 is the current Fable — Anthropic's most capable widely released model,
   // full effort support incl. xhigh/max, and the first non-Opus model to carry fast
   // mode (GA on Fable 5.2, no beta header). Like Opus 5.5 and Fable 5.1, its 1M window

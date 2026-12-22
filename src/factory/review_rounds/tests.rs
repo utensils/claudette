@@ -2350,7 +2350,7 @@ fn the_lead_cannot_leave_review_while_the_loop_waits() {
     let factory = db.get_factory(&f.id).unwrap().unwrap();
     let err = ensure_no_owner_wait(&db, &factory.recipe, &t).unwrap_err();
     assert_eq!(err.code(), "review_round_cap", "{err}");
-    let err = move_task_for_agent(&db, &t.id, TaskStage::InFlight, None).unwrap_err();
+    let err = move_task_for_agent(&db, &t.id, TaskStage::InFlight, None, None).unwrap_err();
     assert_eq!(err.code(), "review_round_cap", "{err}");
     assert_eq!(
         db.get_factory_task(&t.id).unwrap().unwrap().stage,

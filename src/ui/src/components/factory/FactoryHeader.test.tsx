@@ -341,4 +341,24 @@ describe("FactoryHeader", () => {
     });
     expect(mocks.openUrl).toHaveBeenCalledWith("https://github.com/org/repo/pull/42");
   });
+
+  it("renders the right sidebar toggle and collapses/expands the right sidebar", async () => {
+    useAppStore.setState({ rightSidebarVisible: true });
+    await render(makeSnapshot());
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="panel_toggle_changes"]');
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => {
+      toggle!.click();
+    });
+    expect(useAppStore.getState().rightSidebarVisible).toBe(false);
+    expect(toggle?.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => {
+      toggle!.click();
+    });
+    expect(useAppStore.getState().rightSidebarVisible).toBe(true);
+    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
+  });
 });

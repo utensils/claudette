@@ -117,6 +117,12 @@ pub enum FactoryError {
         task_id: String,
         approval: super::approval::TaskApproval,
     },
+    /// An agent moved a task to `done` under `auto_approve_tasks` without a
+    /// passed review of its current work, and the owner was not asked.
+    ReviewRequired {
+        task_id: String,
+        gap: super::review_evidence::ReviewGap,
+    },
     /// The task has an unsettled run.
     TaskHasActiveRun {
         task_id: String,
@@ -228,7 +234,9 @@ impl FactoryError {
             Self::LeadWorkspaceInUse { .. } => "lead_workspace_in_use",
             Self::TaskRestartRefused { .. } => super::task_restart::TASK_RESTART_REFUSED,
             Self::NotAwaitingApproval { .. } => "not_awaiting_approval",
-            Self::ApprovalRequired { .. } => super::approval::APPROVAL_REQUIRED,
+            Self::ApprovalRequired { .. } | Self::ReviewRequired { .. } => {
+                super::approval::APPROVAL_REQUIRED
+            }
             Self::RunNotSteerable { .. } => "run_not_steerable",
             Self::RunNotSilent { .. } => "run_not_silent",
             Self::ReviewRoundCap { .. } => "review_round_cap",
@@ -398,6 +406,7 @@ impl std::fmt::Display for FactoryError {
                     .refusal(task_id)
                     .unwrap_or_else(|| format!("task {task_id} needs the owner's approval")),
             ),
+            Self::ReviewRequired { task_id, gap } => f.write_str(&gap.refusal(task_id)),
             Self::TaskHasActiveRun { task_id, run_id } => {
                 write!(f, "task {task_id} has an unsettled run {run_id}")
             }

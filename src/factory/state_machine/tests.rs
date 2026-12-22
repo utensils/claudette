@@ -352,7 +352,7 @@ fn non_loop_review_triggers_fix_with_priority_and_defers_when_slots_full() {
 }
 
 #[test]
-fn auto_approve_allows_agent_move_to_done_unless_owner_requested_changes() {
+fn auto_approve_never_overrides_the_owner_or_a_missing_review() {
     let (db, f) = db_with_factory();
     let f = set_factory_perms(
         &db,
@@ -368,9 +368,11 @@ fn auto_approve_allows_agent_move_to_done_unless_owner_requested_changes() {
     move_task(&db, &t.id, TaskStage::InReview, None).unwrap();
     move_task(&db, &t.id, TaskStage::AwaitingApproval, None).unwrap();
 
-    // With auto_approve_tasks and no open owner ask or change request, agent can move to done.
-    let done = move_task_for_agent(&db, &t.id, TaskStage::Done, Some("merged")).unwrap();
-    assert_eq!(done.stage, TaskStage::Done);
+    // Nobody asked the owner, but no review ran either: refused (#1348).
+    // What a passed review allows is tested in `review_evidence`.
+    let err = move_task_for_agent(&db, &t.id, TaskStage::Done, Some("merged"), None).unwrap_err();
+    assert_eq!(err.code(), "approval_required");
+    assert!(err.to_string().contains("no review"), "{err}");
 
     // If the owner explicitly requested changes on a task in awaiting_approval, it still refuses!
     let t2 = add_specced_task(&db, &f, "feature 2", TaskRisk::Routine, &[], &[]);
@@ -378,7 +380,7 @@ fn auto_approve_allows_agent_move_to_done_unless_owner_requested_changes() {
     move_task(&db, &t2.id, TaskStage::InReview, None).unwrap();
     move_task(&db, &t2.id, TaskStage::AwaitingApproval, None).unwrap();
     request_task_changes(&db, &f.id, &t2.id, "please rename").unwrap();
-    let err = move_task_for_agent(&db, &t2.id, TaskStage::Done, None).unwrap_err();
+    let err = move_task_for_agent(&db, &t2.id, TaskStage::Done, None, None).unwrap_err();
     assert_eq!(err.code(), "approval_required");
 
     // If there is an open owner action on the task, it still refuses until completed.
@@ -388,14 +390,14 @@ fn auto_approve_allows_agent_move_to_done_unless_owner_requested_changes() {
     move_task(&db, &t3.id, TaskStage::AwaitingApproval, None).unwrap();
     let ask = add_owner_action(&db, &f.id, Some(&t3.id), "confirm migration").unwrap();
     assert_eq!(
-        move_task_for_agent(&db, &t3.id, TaskStage::Done, None)
+        move_task_for_agent(&db, &t3.id, TaskStage::Done, None, None)
             .unwrap_err()
             .code(),
         "approval_required"
     );
     complete_owner_action(&db, &f.id, ask.id, "ok").unwrap();
     assert_eq!(
-        move_task_for_agent(&db, &t3.id, TaskStage::Done, None)
+        move_task_for_agent(&db, &t3.id, TaskStage::Done, None, None)
             .unwrap()
             .stage,
         TaskStage::Done

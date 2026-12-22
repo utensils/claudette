@@ -366,6 +366,28 @@ describe("AppLayout factory view", () => {
     expect(c.querySelector('[data-testid="portfolio-page"]')).toBeNull();
     expect(c.querySelector('[data-testid="dashboard"]')).not.toBeNull();
   });
+
+  it("collapses and expands the right sidebar from the factory header", async () => {
+    useAppStore.setState({ rightSidebarVisible: true });
+    const c = await render();
+    await select("lead-f1");
+
+    const toggle = c.querySelector<HTMLButtonElement>('header button[aria-label="panel_toggle_changes"]');
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => {
+      toggle!.click();
+    });
+    expect(useAppStore.getState().rightSidebarVisible).toBe(false);
+    expect(toggle?.getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => {
+      toggle!.click();
+    });
+    expect(useAppStore.getState().rightSidebarVisible).toBe(true);
+    expect(toggle?.getAttribute("aria-pressed")).toBe("true");
+  });
 });
 
 function getFactoryStatusCalls() {

@@ -271,11 +271,12 @@ pub(crate) async fn spawn_review_with(
     vars.branch = workspace.branch_name.clone();
     let noted = after_restore(was_restored, &workspace);
     // The round's commits, read now: a git failure leaves them unknown.
-    let (head_sha, base_sha) = rounds::resolve::branch_shas(
-        workspace.worktree_path.as_deref().unwrap_or_default(),
-        &vars.base_branch,
-    )
-    .await;
+    let (head_sha, base_sha) = host
+        .branch_shas(
+            workspace.worktree_path.as_deref().unwrap_or_default(),
+            &vars.base_branch,
+        )
+        .await;
     // From round 2, the ledger and what this round reviews.
     vars.prior_rounds = open(host)
         .and_then(|db| {

@@ -67,7 +67,8 @@ deterministic state machine automatically handles the mechanical pipeline withou
 - spawns fix rounds when a review loop resolves `fix then review` (or the owner grants a round) and
   re-reviews after fixes complete;
 - moves tasks straight to `awaiting_approval` once review passes (opening an approval request for
-  the owner, or auto-approving when `auto_approve_tasks` is granted).
+  the owner, or auto-approving when `auto_approve_tasks` is granted; a fix is then always reviewed
+  again first).
 
 The app wakes you only when your judgment is needed: initial planning, thin owner-added tasks that
 need specs, failed/blocked/timed-out runs, subagent prompts, owner change requests, and (in
@@ -159,7 +160,8 @@ follow-up task if a user would notice it, or drop it. Do not spend a round trip 
 let follow-ups breed follow-ups.
 
 Without a loop, a second review is for a risky change that was substantially rewritten in its fix
-round, not for small fixes. Before you accept a fix round, check that the fix commits actually
+round, not for small fixes. With `auto_approve_tasks` the app reviews every fix again, since nobody
+else looks at it; if that review blocks too, you decide: another fix round, or ask the owner. Before you accept a fix round, check that the fix commits actually
 contain the tests the report describes; reports have described tests that were never committed.
 
 **Review loops.** `roles` lists each review role's policy under `review_loops`: how many rounds
@@ -246,7 +248,11 @@ refused (`approval_required`) until the owner has completed an approval request 
 last entered awaiting approval, and none for it is still open; end your turn and wait to be woken.
 With `auto_approve_tasks`, tasks that pass review do not need a per-task owner approval click — in
 `integration_branch` mode you may merge them onto the integration branch, run combined checks, and
-move them directly to done (still respecting any explicit owner change request or open action). A
+move them directly to done (still respecting any explicit owner change request or open action). That
+holds only for the commit that was reviewed: after a fix run or a new commit on the task's branch
+(a conflict you resolved there, say), or with no review at all, the move is refused with
+`approval_required` until another review passes or the owner approves. To review again, move the task
+back to in flight and call `review_spawn`; when its review loop has no round left, ask the owner. A
 task sent back for more work needs a new approval. Merge only if the factory's standing permissions
 allow merging after approval, and only after the owner approves. Push branches or open pull requests
 only when the factory's permissions allow it. Never bypass the repository's protections.

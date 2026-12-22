@@ -183,5 +183,16 @@
   "context_rename_factory_lead_disabled": "Umbenennen ist für die Leitung einer Fabrik nicht verfügbar",
   "factory_unread_pill_one": "{{count}} fertig",
   "factory_unread_pill_other": "{{count}} fertig",
-  "factory_unread_pill_aria": "Ersten Workspace in {{name}} mit ungesehenem abgeschlossenem Durchlauf öffnen"
+  "factory_unread_pill_aria": "Ersten Workspace in {{name}} mit ungesehenem abgeschlossenem Durchlauf öffnen",
+  "nav_aria": "Seiten",
+  "nav_dashboard": "Dashboard",
+  "nav_documents": "Dokumente",
+  "nav_scheduled": "Geplant",
+  "nav_documents_count_one": "{{count}} Dokument",
+  "nav_documents_count_other": "{{count}} Dokumente",
+  "nav_scheduled_needs_you_one": "{{count}} braucht dich",
+  "nav_scheduled_needs_you_other": "{{count}} brauchen dich",
+  "nav_scheduled_armed_one": "{{count}} geplant",
+  "nav_scheduled_armed_other": "{{count}} geplant",
+  "nav_row_name": "{{label}}, {{status}}"
 }

@@ -13,7 +13,7 @@ import {
 
 /** Ids whose 1M window is native, so they carry no `[1m]` suffix to key off. */
 const NATIVELY_1M_IDS = [
-  "opus", "claude-opus-5-5", "claude-opus-5", "sonnet", "claude-sonnet-5-5", "claude-sonnet-5",
+  "opus", "claude-opus-5-5", "claude-opus-5", "sonnet", "claude-sonnet-5-5", "claude-sonnet-5", "haiku",
   "claude-fable-5-2", "claude-fable-5-1",
 ];
 const isNatively1m = (id: string) => NATIVELY_1M_IDS.includes(id);
@@ -95,6 +95,12 @@ describe("modelRegistry", () => {
         expect(get1mFallback(id)).toBe(id);
       },
     );
+
+    it("labels the nickname rows with the versions Claudette pins them to", () => {
+      // Mirrors PINNED_MODEL_ALIASES in src/agent/model_aliases.rs.
+      const label = (id: string) => MODELS.find((m) => m.id === id)?.label;
+      expect([label("opus"), label("sonnet"), label("haiku")]).toEqual(["Opus 5.6", "Sonnet 5.6", "Haiku 5.5"]);
+    });
 
     it("returns the `sonnet` alias unchanged (Sonnet 5.6 is natively 1M, no 200K variant)", () => {
       expect(get1mFallback("sonnet")).toBe("sonnet");

@@ -1,3 +1,4 @@
+import { createContext, useContext, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { getHotkeyLabel, tooltipAttributes } from "../../hotkeys/display";
@@ -91,4 +92,27 @@ export function RightSidebarToggle() {
       onToggle={toggleRightSidebar}
     />
   );
+}
+
+/** Provided with `true` by an outer frame (e.g. `FactoryWorkspaceFrame`) when
+ *  its own header already renders `RightSidebarToggle`, so nested headers
+ *  (`WorkspacePanelHeader` inside the lead chat tab) don't render a duplicate. */
+const OuterRightSidebarToggleContext = createContext(false);
+
+export function RightSidebarToggleHost({
+  owned,
+  children,
+}: {
+  owned: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <OuterRightSidebarToggleContext.Provider value={owned}>
+      {children}
+    </OuterRightSidebarToggleContext.Provider>
+  );
+}
+
+export function useOuterOwnsRightSidebarToggle(): boolean {
+  return useContext(OuterRightSidebarToggleContext);
 }
