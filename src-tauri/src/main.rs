@@ -1489,6 +1489,7 @@ fn main() {
             // SCM Plugins
             commands::scm::list_scm_providers,
             commands::scm::get_scm_provider,
+            commands::repo_web::get_repo_web_url,
             commands::scm::set_scm_provider,
             commands::scm::load_scm_detail,
             commands::scm::scm_create_pr,

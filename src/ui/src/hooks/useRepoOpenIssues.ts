@@ -50,6 +50,9 @@ export function useRepoOpenIssues(
   );
   const setRepoIssues = useAppStore((s) => s.setRepoIssues);
   const [loading, setLoading] = useState(false);
+  // Settings hides the page without unmounting it, so unmount alone does
+  // not stop the polling.
+  const covered = useAppStore((s) => s.settingsOpen);
 
   // Track the active repoId/scope via refs so the polling tick can
   // early-return if the user has navigated away mid-flight.
@@ -101,7 +104,7 @@ export function useRepoOpenIssues(
   }, [enabled, repoId, fetchOnce]);
 
   useEffect(() => {
-    if (!enabled || !repoId) return;
+    if (!enabled || !repoId || covered) return;
     let cancelled = false;
 
     // Initial fetch.
@@ -115,6 +118,9 @@ export function useRepoOpenIssues(
       if (cancelled || document.visibilityState !== "visible") return;
       await fetchOnce();
       if (cancelled) return;
+      // A hide/show during the fetch already armed a timer; replace it so
+      // only one polling chain survives.
+      if (timer) clearTimeout(timer);
       timer = setTimeout(tick, POLL_INTERVAL_MS);
     };
     timer = setTimeout(tick, POLL_INTERVAL_MS);
@@ -136,7 +142,7 @@ export function useRepoOpenIssues(
       if (timer) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [enabled, repoId, fetchOnce]);
+  }, [enabled, repoId, fetchOnce, covered]);
 
   // Stale-while-revalidate: when the requested scope hasn't been
   // fetched yet (first switch to it), fall back to the most recent

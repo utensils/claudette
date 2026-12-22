@@ -1,17 +1,21 @@
 ---
-title: Project view — Issues & PRs
-description: Surface open issues and pull requests from the resolved SCM provider on the repo overview screen.
+title: Project page — pull requests & issues
+description: The page behind a project in the sidebar, with its active workspaces, open pull requests and archived workspaces.
 ---
 
-When you click a repo in the sidebar without selecting a workspace, Claudette renders a project overview screen. By default that view shows the "Start a workspace" card, active workspaces, and the archived list — what's outstanding *locally*.
+Click a project in the sidebar to open its page:
 
-Turn on **Show open issues & PRs in project view** to also surface what's outstanding *upstream*: open issues and open pull requests for that repo, pulled through the same SCM provider plugin (`scm-github`, `scm-gitlab`) that already powers Claudette's per-workspace PR badges.
+- **Header**: the project's name and icon, its path and base branch, and buttons to open the repository on its provider, open the project's settings, and create a **New workspace**.
+- **Active workspaces**: cards for workspaces that need you (including a plan waiting for approval) come first, then running ones, then others, up to four unless more need you or are running. Each card shows the status glyph, the pending question or latest message, lines changed and the pull request. **Show all** expands the strip. A project with no active workspaces shows the "Start a workspace" card instead.
+- **Tabs**: **Pull requests** (with the open count) and **Archived workspaces**, where you can restore or clean up. Use the arrow keys to move between tabs.
 
-## What you see
+Pull requests come through the same SCM provider plugin (`scm-github`, `scm-gitlab`) that powers Claudette's per-workspace PR badges. Projects with no matching provider, and projects on a remote server, show a short note in that tab instead.
 
-Between the "Start a workspace" card and the Workspaces section, two new collapsible sections appear:
+Turn on **Show open issues in project view** to also list open issues, above the tabs.
 
-- **Issues** — open issues with their label chips (max 2 visible per row, "+N" overflow), comment count, and relative age. The section header carries a scope selector:
+## The lists
+
+- **Issues** (optional) — open issues with their label chips (max 2 visible per row, "+N" overflow), comment count, and relative age. The section header carries a scope selector:
   - **Open** — every open issue on the repo
   - **Mine** — open issues you opened (`--author @me` via `gh`, `--mine` via `glab`)
   - **Assigned** — open issues assigned to you (`--assignee @me`)
@@ -52,20 +56,15 @@ When you send an issue or PR to a workspace, Claudette records the link — whic
 
 The link is keyed on the workspace — one workspace owns at most one item. It survives an **archive → restore** round-trip: archiving a workspace only hides its badge, it doesn't drop the link. Hard-deleting the workspace drops the link for good.
 
-The association is part of this feature: with **Show open issues & PRs in project view** turned off, no links are written and none of the badges, breadcrumbs, or sidebar dots appear.
+Pull request links are always on. Issue links belong to the optional Issues list: with **Show open issues in project view** turned off, no issue links are written and their badges, breadcrumbs, and sidebar dots are hidden.
 
-Both sections poll every 60 seconds while the project view is visible. Polling pauses on `visibilitychange` to hidden — Claudette doesn't burn your `gh` / `glab` rate-limit budget for a tab you walked away from. The Refresh button in each section header forces an immediate fresh fetch.
+The lists poll every 60 seconds while they are on screen: not while the window is hidden or another view, Settings or the other tab is open, so Claudette doesn't burn your `gh` / `glab` rate-limit budget for a tab you walked away from. The Refresh button in each section header forces an immediate fresh fetch.
 
-## How to enable
+## How to enable issues
 
-Open **Settings → Git → Project view** and flip **Show open issues & PRs in project view** on.
+The project page and its pull requests need no setting. For issues, open **Settings → Git → Project view** and flip **Show open issues in project view** on. It is off by default (persisted as `project_view_issues_prs_enabled` in `app_settings`), and with it off the backend returns no issues without invoking the SCM plugin.
 
-The toggle is off by default. Once enabled, the feature is doubly gated:
-
-1. The flag itself (persisted as `project_view_issues_prs_enabled` in `app_settings`).
-2. The repo must have a resolved SCM provider. If `git remote get-url origin` doesn't match any installed plugin's `remote_patterns`, the sections don't render — same gate today's sidebar PR badge uses. A repo with no remote, or a remote that no installed plugin claims, sees no change.
-
-Both gates are checked backend-side too: with the flag off, the Tauri commands return empty without invoking the SCM plugin, so a stale frontend cannot trigger network calls.
+Both lists need a resolved SCM provider: if the repository's remote URL doesn't match any installed plugin's `remote_patterns`, there is nothing to list — the same gate the sidebar PR badge uses.
 
 ## Supported providers
 
@@ -93,6 +92,6 @@ Issue/PR ↔ workspace associations live in a separate local table (`workspace_s
 
 ## Troubleshooting
 
-- **The sections don't appear**: confirm the toggle is on AND that the repo's git remote matches an installed SCM plugin. The Settings → Plugins page shows which providers are loaded and which CLIs (`gh` / `glab`) are detected.
+- **No pull requests or issues**: confirm that the repo's git remote matches an installed SCM plugin (for issues, also that the toggle is on). The Settings → Plugins page shows which providers are loaded and which CLIs (`gh` / `glab`) are detected.
 - **Rate-limit errors**: GitHub's anonymous rate limit is 60 req/hr; authenticated is 5000 req/hr. If you see persistent retry banners, `gh auth status` will confirm authentication; the polling cadence is 60 seconds so a single repo's footprint is tiny — most rate-limit pressure comes from other tooling on the same token.
 - **"Issues are not supported by this provider"**: the resolved plugin doesn't declare `list_issues` in its `plugin.json` `operations` list. Open the plugin's manifest to add it, or use a provider that does (`scm-github`, `scm-gitlab`).

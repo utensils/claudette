@@ -34,6 +34,7 @@ pub mod plan;
 pub mod plugin;
 pub mod plugins_runtime;
 pub mod remote;
+pub mod repo_web;
 pub mod repository;
 pub mod scheduling;
 pub mod scm;

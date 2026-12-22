@@ -439,9 +439,10 @@ pub async fn scm_refresh(
 
 // --- Repo-wide SCM lists (project view) ---
 
-/// Feature-flag key for the project-view issues/PRs panel. Backend reads
-/// this every entry to short-circuit when the flag is off, even if the
-/// frontend mistakenly invokes the command.
+/// Feature-flag key for the project-view Issues list (the key predates the
+/// pull request list becoming always-on). Backend reads this on every issue
+/// entry point to short-circuit when the flag is off, even if the frontend
+/// mistakenly invokes the command.
 const PROJECT_VIEW_ISSUES_PRS_ENABLED_KEY: &str = "project_view_issues_prs_enabled";
 
 /// TTL for the repo-wide SCM list cache. Project-view sections poll on a
@@ -489,7 +490,16 @@ fn list_kind_for_issue_scope(scope: IssueScope) -> String {
     format!("issues:{}", scope.as_cache_segment())
 }
 
-/// True when the project-view issues/PRs feature flag is enabled.
+/// Only issue links belong to the optional Issues list; pull request links
+/// come from the always-on project page.
+fn check_scm_link_allowed(db: &Database, kind: &str) -> Result<(), String> {
+    if kind == "issue" && !read_project_view_flag(db) {
+        return Err("project-view issues feature is disabled".to_string());
+    }
+    Ok(())
+}
+
+/// True when the project-view Issues feature flag is enabled.
 fn read_project_view_flag(db: &Database) -> bool {
     db.get_app_setting(PROJECT_VIEW_ISSUES_PRS_ENABLED_KEY)
         .ok()
@@ -775,19 +785,6 @@ pub async fn list_repo_open_pull_requests(
     state: State<'_, AppState>,
 ) -> Result<RepoPullRequestsPayload, String> {
     let scope = scope.unwrap_or(PullRequestScope::Open);
-    {
-        let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-        if !read_project_view_flag(&db) {
-            return Ok(RepoPullRequestsPayload {
-                pull_requests: vec![],
-                scope,
-                fetched_at: now_iso(),
-                error: None,
-                unsupported: false,
-                provider: None,
-            });
-        }
-    }
 
     let (provider_opt, repo) = resolve_repo_provider(&state, &repo_id).await?;
     let Some(provider_name) = provider_opt else {
@@ -884,13 +881,6 @@ pub async fn create_workspace_scm_link(
     state: State<'_, AppState>,
 ) -> Result<WorkspaceScmLinkRow, String> {
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    // Feature-gate short-circuit (defense in depth): the association is
-    // part of the project-view issues/PRs feature, and the only caller
-    // (`sendToNewWorkspace`) is reachable only from the gated sections.
-    // A stale frontend must not be able to write links with the flag off.
-    if !read_project_view_flag(&db) {
-        return Err("project-view issues/PRs feature is disabled".to_string());
-    }
     // Validate `kind` server-side: the frontend resolver matches and
     // filters on it, so an unexpected value would silently break badge
     // resolution. The `workspace_scm_links.kind` CHECK constraint also
@@ -901,6 +891,9 @@ pub async fn create_workspace_scm_link(
             "invalid SCM link kind {kind:?}: expected \"issue\" or \"pr\""
         ));
     }
+    // Defense in depth: a stale frontend must not write issue links while
+    // the Issues list is off.
+    check_scm_link_allowed(&db, &kind)?;
     let row = WorkspaceScmLinkRow {
         workspace_id,
         repo_id,
@@ -2578,6 +2571,17 @@ mod tests {
     use super::*;
     use claudette::plugin_runtime::PluginError;
     use claudette::scm::types::{CiCheckStatus, PrState};
+
+    #[test]
+    fn only_issue_links_need_the_project_view_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("t.db")).unwrap();
+        assert!(check_scm_link_allowed(&db, "pr").is_ok());
+        assert!(check_scm_link_allowed(&db, "issue").is_err());
+        db.set_app_setting(PROJECT_VIEW_ISSUES_PRS_ENABLED_KEY, "true")
+            .unwrap();
+        assert!(check_scm_link_allowed(&db, "issue").is_ok());
+    }
 
     fn make_pr(branch: &str, number: u64) -> PullRequest {
         PullRequest {

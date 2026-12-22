@@ -129,7 +129,7 @@ Native agent wakeups and routines are managed by the scheduler described in [Age
 | CI auto-fix model | Model used for auto-fix sessions. Leave unset to use the global default model. | Use default model |
 | CI auto-fix prompt template | Prompt template for the created session. Supports `{{failed_checks}}`, `{{failure_logs}}`, `{{branch}}`, `{{pr_title}}`, `{{pr_url}}`, `{{pr_number}}`, and `{{all_checks}}`. | Built-in template |
 | CI auto-fix cooldown | Minimum seconds between auto-fix session creations per workspace. Values are clamped to 60-3600. | 300 seconds |
-| Show open issues & PRs in project view | Surface open issues and pull requests from the resolved SCM provider on the repo overview screen. Requires a configured SCM provider (`scm-github`, `scm-gitlab`). See [Project view — Issues & PRs](project-view-issues-prs). | Off |
+| Show open issues in project view | List open issues from the resolved SCM provider on the project page. Pull requests are always shown. Requires a configured SCM provider (`scm-github`, `scm-gitlab`). See [Project page](project-view-issues-prs). | Off |
 
 #### Branch Prefix Mode
 
@@ -190,7 +190,7 @@ The cleanup modal shows live per-row progress while a run is in flight: a spinne
 
 Each row in the cleanup modal also shows the on-disk size of its worktree (binary units, sourced from the same `compute_storage_stats` scan the Storage page uses), and the selection counter renders a running "X B to free" total so the user can see the disk impact before confirming. Rows whose archive is still in flight — i.e. `useWorkspaceLifecycle.archive` flipped the store entry to Archived but the backend hasn't yet committed the status flip — render disabled with a "still archiving" hint instead of letting the user click Delete and get a misleading "workspace no longer archived" failure. The modal re-runs the storage scan whenever the archived-id set in the store changes, so those rows become selectable as soon as the backend confirms.
 
-The same modal is reachable from the project dashboard's **ARCHIVED** section header and from each per-repo settings page's **Workspace cleanup** field. See [Bulk Cleanup of Archived Workspaces](/claudette/features/git-worktrees/#bulk-cleanup-of-archived-workspaces) for the full UI walkthrough and the matching CLI subcommand.
+The same modal is reachable from the project page's **Archived workspaces** tab and from each per-repo settings page's **Workspace cleanup** field. See [Bulk Cleanup of Archived Workspaces](/claudette/features/git-worktrees/#bulk-cleanup-of-archived-workspaces) for the full UI walkthrough and the matching CLI subcommand.
 
 ### Environment
 
