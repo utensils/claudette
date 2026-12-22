@@ -21,8 +21,8 @@ pub struct ClaudetteConfig {
     /// Repository defaults for new factories. Filled by [`load_config`].
     #[serde(skip)]
     pub factory: Option<FactoryConfig>,
-    /// Problems found in `factory` that were ignored so the rest of the file
-    /// could load. `load_config` logs each at warn level, once per file and
+    /// Problems found in `factory` or `review` that were ignored so the rest
+    /// of the file could load. `load_config` logs each at warn level, once per file and
     /// message.
     #[serde(skip)]
     pub warnings: Vec<String>,
