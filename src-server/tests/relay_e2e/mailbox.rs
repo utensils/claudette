@@ -141,10 +141,10 @@ async fn a_document_shared_with_a_team_reaches_the_teammate() {
 
 use claudette::relay::share::{ShareTarget as Target, Shared};
 use phase3::{
-    another_desktop, deliveries, join, mailbox_and_teams, newest_item_recipients, next_received,
-    offered, received, record_items, replace_newest_wrap, restore_log, rewrite_newest_body,
-    rewrite_newest_header, rewrite_root, save_log, share_new, start_receiving, team_with_link,
-    wait_pinned,
+    another_desktop, deliveries, dropped_steps_since, join, mailbox_and_teams,
+    newest_item_recipients, next_received, offered, received, record_items, replace_newest_wrap,
+    restore_log, rewrite_newest_body, rewrite_newest_header, rewrite_root, save_log, share_new,
+    start_receiving, team_with_link, wait_pinned, watch_drops,
 };
 
 /// Case 2 and case 7: a share to this account's own desktops reaches the
@@ -306,6 +306,12 @@ impl Fixture {
         )
         .await;
         assert!(shared.missed.is_empty(), "{:?}", shared.missed);
+        // A was addressed, so "A never got it" cannot mean "A was never
+        // sent it".
+        assert!(
+            shared.sent_to.iter().any(|r| r.device_id == self.a_id),
+            "the share was not sent to A"
+        );
         record_items(&env(), self.kim_id).await;
         shared
     }
@@ -396,20 +402,33 @@ async fn an_item_from_a_sender_whose_key_the_relay_substituted_is_held() {
     f.stop().await;
 }
 
-/// Case 4: items the relay rewrote or forged are rejected. A compromised
-/// relay can change only what it stores, so the test changes it there:
-/// one byte of a body in its mailbox storage directory, one byte of a
-/// signed header in its database, and one recipient's key wrap (replaced
-/// by a non-contributory one). Each is dropped unopened and acknowledged
-/// (§21.9 steps 5, 3 and 6); none is stored. A later untampered item from
-/// the same sender opens.
+/// Case 4: items the relay rewrote or forged are rejected and never
+/// stored. A compromised relay can change only what it stores, so the test
+/// changes it there: one byte of a body in its mailbox storage directory,
+/// one byte of a signed header in its database, and one recipient's key
+/// wrap (replaced by zeros). Each is dropped and acknowledged, at the step
+/// of §21.9 the client logs for it: the body at step 5 (its hash), the
+/// header at step 3 (its signature), the wrap at step 6. Without the hash
+/// check the body would fail at step 7, and without the signature check
+/// the header at step 6, so the steps show those two checks ran. A later
+/// untampered item from the same sender opens.
+///
+/// Step 6 for the wrap does not show the low-order ephemeral check (§4.1)
+/// ran: the relay cannot forge a wrap that opens, so a zeroed wrap fails
+/// step 6 with or without it. The unit tests pin that check
+/// (`negative_zero_ephemeral_wrap_is_rejected` in
+/// `src/relay/mailbox/tests/vectors.rs`, `weak_keys_are_rejected` in
+/// `tests/rejections.rs`) and the other checks of §21.9.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs a running relay: make relay-e2e"]
 async fn items_the_relay_rewrote_or_forged_are_rejected() {
     let env = env();
-    let Some(f) = Fixture::new(&env, "Forged", true).await else {
+    let Some(mut f) = Fixture::new(&env, "Forged", true).await else {
         return;
     };
+    // S is a recipient too and would race the rewrites, dropping some of
+    // these items itself. Stopped, A is the only client that drops any.
+    f.stop_s().await;
     f.kim_shares("E2E body", "<p>body</p>", None).await;
     rewrite_newest_body(&env, f.kim_id).await;
     f.kim_shares("E2E header", "<p>header</p>", None).await;
@@ -418,10 +437,17 @@ async fn items_the_relay_rewrote_or_forged_are_rejected() {
     replace_newest_wrap(&env, f.kim_id, &f.a_id).await;
     f.kim_shares("E2E intact", "<p>intact</p>", None).await;
 
+    let mark = watch_drops();
     let (a, mut rx) = start_receiving(&f.a_device).await;
     assert_eq!(
         next_received(&f.a_device, &mut rx, "the untampered item").await,
         "E2E intact"
+    );
+    // The relay lists oldest first: the body, the header, then the wrap.
+    assert_eq!(
+        dropped_steps_since(mark),
+        [5, 3, 6],
+        "the §21.9 step each tampered item was dropped at (body, header, wrap)"
     );
     let titles: Vec<String> = received(&f.a_device).into_iter().map(|d| d.title).collect();
     assert_eq!(titles, ["E2E intact"], "no tampered item was stored");
@@ -430,7 +456,9 @@ async fn items_the_relay_rewrote_or_forged_are_rejected() {
         0,
         "every tampered item was dropped and acknowledged"
     );
-    println!("[relay-e2e] rewritten body, forged header and swapped wrap rejected");
+    println!(
+        "[relay-e2e] rewritten body, forged header and swapped wrap dropped at steps 5, 3 and 6"
+    );
 
     a.shutdown().await;
     f.stop().await;

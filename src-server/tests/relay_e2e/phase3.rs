@@ -3,14 +3,17 @@
 //! and come back, documents, and what a compromised relay can do to its
 //! own database and mailbox storage.
 //!
-//! Item ids, page ids, page URLs, link keys and the plaintext markers are
-//! secrets (D83): the tests record each one with [`secret`] or
+//! Page ids, page URLs and link keys are secrets (D83), and the plaintext
+//! markers stand for the page content the relay must never see. Item ids
+//! are not secrets under D83; the tests keep them out of the output too,
+//! as a precaution. The tests record each value with [`secret`] or
 //! [`page_secret`], and `scripts/relay-e2e.sh` fails the run if any of them
 //! appears in the test output (page secrets: in the relay's log too). No
 //! assertion here formats one; SQL is keyed by account or device id, never
 //! by an item or page id, because `psql` echoes a failing statement.
 
 use std::io::Write;
+use std::sync::Once;
 
 use claudette::documents::received::{ReceivedDocument, ReceivedStore, root_beside};
 use claudette::documents::store::DocumentStore;
@@ -304,8 +307,12 @@ pub(super) async fn rewrite_newest_header(env: &Env, sender: Uuid) {
 }
 
 /// A compromised relay replaces `recipient`'s key wrap of `sender`'s
-/// newest item with one whose ephemeral key is all zeros (§21.4: a
-/// non-contributory key the recipient must refuse).
+/// newest item with 80 zero bytes. The recipient cannot open it (§21.9
+/// step 6). Its ephemeral key is all zeros, which §4.1 refuses as
+/// non-contributory, but this does not prove that check: the relay cannot
+/// forge a wrap that would open without it, so the wrap fails step 6 either
+/// way. `negative_zero_ephemeral_wrap_is_rejected` in
+/// `src/relay/mailbox/tests/vectors.rs` pins the check.
 pub(super) async fn replace_newest_wrap(env: &Env, sender: Uuid, recipient: &str) {
     assert_eq!(
         psql(
@@ -321,6 +328,79 @@ pub(super) async fn replace_newest_wrap(env: &Env, sender: Uuid, recipient: &str
         "1",
         "one wrap replaced"
     );
+}
+
+/// The §21.9 step of every mailbox item a client in this process dropped,
+/// in order, since [`watch_drops`] was first called.
+static DROPPED_STEPS: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+/// Records the `step` of each "mailbox: dropped an item" event
+/// (`src/relay/share/incoming.rs`) and nothing else. It prints nothing.
+struct DropSteps;
+
+#[derive(Default)]
+struct DropEvent {
+    dropped: bool,
+    step: Option<u8>,
+}
+
+impl tracing::field::Visit for DropEvent {
+    fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+        if field.name() == "step" {
+            self.step = u8::try_from(value).ok();
+        }
+    }
+
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.dropped = format!("{value:?}") == "mailbox: dropped an item";
+        }
+    }
+}
+
+impl tracing::Subscriber for DropSteps {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        metadata.is_event() && metadata.target() == "claudette::relay"
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut seen = DropEvent::default();
+        event.record(&mut seen);
+        if let (true, Some(step)) = (seen.dropped, seen.step) {
+            DROPPED_STEPS.lock().unwrap().push(step);
+        }
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// Start recording the step of every dropped mailbox item, and return a
+/// mark for [`dropped_steps_since`]. The drop is logged without an item or
+/// device id, and by every client in this process, so a test that reads
+/// the steps must have one receiving client running and no other test
+/// beside it (`scripts/relay-e2e.sh` runs with `--test-threads=1`).
+pub(super) fn watch_drops() -> usize {
+    static INSTALL: Once = Once::new();
+    INSTALL.call_once(|| {
+        tracing::subscriber::set_global_default(DropSteps)
+            .expect("no other tracing subscriber in the e2e suite");
+    });
+    DROPPED_STEPS.lock().unwrap().len()
+}
+
+/// The steps of the items dropped since `mark`, oldest first.
+pub(super) fn dropped_steps_since(mark: usize) -> Vec<u8> {
+    DROPPED_STEPS.lock().unwrap()[mark..].to_vec()
 }
 
 /// The table a [`save_log`] copy lives in.
