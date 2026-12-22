@@ -36,15 +36,14 @@ export function ReviewSplitButton({
   };
 
   return (
-    <span
-      className={styles.split}
-      // A held Enter must not click again.
-      onKeyDown={(e) => {
-        if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
-      }}
-    >
+    <span className={styles.split}>
       <Button
         className={styles.splitMain}
+        // A held Enter must not click again. Not on the wrapper: keys from the
+        // portalled panel bubble to it.
+        onKeyDown={(e) => {
+          if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+        }}
         icon={<Icon name="show" size={14} />}
         aria-label={t("pr_ws_button_aria", { label, number: pr.number })}
         onClick={() => onStart(primaryArgs ?? { repoId, number: pr.number })}

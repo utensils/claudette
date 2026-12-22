@@ -170,7 +170,6 @@
   "pr_ws_link_aria": "Arbeitsbereich {{name}} öffnen: {{state}}",
   "pr_ws_start_failed": "Prüfung konnte nicht gestartet werden: {{error}}",
   "pr_ws_try_again": "Erneut versuchen",
-  "pr_ws_try_again_aria": "Prüfung von #{{number}} erneut versuchen",
   "pr_ws_fork": "Der Code läuft erst, wenn du es erlaubst",
   "pr_ws_setup_skipped": "Setup-Skript nicht ausgeführt",
   "pr_ws_panel_title": "#{{number}} prüfen",

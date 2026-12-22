@@ -497,7 +497,6 @@
   "pr_ws_link_aria": "Ouvrir l'espace de travail {{name}} : {{state}}",
   "pr_ws_start_failed": "Impossible de lancer la relecture : {{error}}",
   "pr_ws_try_again": "Réessayer",
-  "pr_ws_try_again_aria": "Réessayer la relecture de #{{number}}",
   "pr_ws_fork": "Son code ne s'exécutera pas sans votre autorisation",
   "pr_ws_setup_skipped": "Script de préparation non exécuté",
   "pr_ws_panel_title": "Relire #{{number}}",

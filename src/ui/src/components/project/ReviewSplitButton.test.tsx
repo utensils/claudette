@@ -127,6 +127,13 @@ describe("ReviewSplitButton", () => {
     expect((await key(byLabel("Review (#42)"), "Enter")).defaultPrevented).toBe(false);
   });
 
+  it("leaves held keys in the panel alone", async () => {
+    await render();
+    await click(arrow());
+    const event = await key(panel()!.querySelector("textarea")!, " ", { repeat: true });
+    expect(event.defaultPrevented).toBe(false);
+  });
+
   it("opens a panel that says whose prompt runs, and lists no ACP model", async () => {
     await render();
     await click(arrow());

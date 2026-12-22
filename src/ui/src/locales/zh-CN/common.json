@@ -166,7 +166,6 @@
   "pr_ws_link_aria": "打开工作区 {{name}}：{{state}}",
   "pr_ws_start_failed": "无法启动审查：{{error}}",
   "pr_ws_try_again": "重试",
-  "pr_ws_try_again_aria": "重试审查 #{{number}}",
   "pr_ws_fork": "在你允许之前不会运行其代码",
   "pr_ws_setup_skipped": "未运行设置脚本",
   "pr_ws_panel_title": "审查 #{{number}}",

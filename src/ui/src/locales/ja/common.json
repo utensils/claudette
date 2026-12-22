@@ -166,7 +166,6 @@
   "pr_ws_link_aria": "ワークスペース {{name}} を開く：{{state}}",
   "pr_ws_start_failed": "レビューを開始できませんでした：{{error}}",
   "pr_ws_try_again": "再試行",
-  "pr_ws_try_again_aria": "#{{number}} のレビューを再試行",
   "pr_ws_fork": "許可するまでコードは実行されません",
   "pr_ws_setup_skipped": "セットアップスクリプトは未実行です",
   "pr_ws_panel_title": "#{{number}} をレビュー",

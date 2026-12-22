@@ -168,7 +168,6 @@
   "pr_ws_link_aria": "Abrir o espaço de trabalho {{name}}: {{state}}",
   "pr_ws_start_failed": "Não foi possível iniciar a revisão: {{error}}",
   "pr_ws_try_again": "Tentar novamente",
-  "pr_ws_try_again_aria": "Tentar revisar #{{number}} novamente",
   "pr_ws_fork": "O código não será executado até você permitir",
   "pr_ws_setup_skipped": "Script de configuração não executado",
   "pr_ws_panel_title": "Revisar #{{number}}",

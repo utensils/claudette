@@ -18,6 +18,7 @@ vi.mock("../../hooks/useCreateWorkspace", () => ({
 }));
 
 import "../../i18n";
+import { listReviewChanges } from "../../services/tauri/reviewState";
 import { useRepoOpenPullRequests } from "../../hooks/useRepoOpenPullRequests";
 import { useAppStore } from "../../stores/useAppStore";
 import type {
@@ -256,6 +257,43 @@ describe("stale and error states", () => {
       ui.querySelector<HTMLButtonElement>('[aria-label="Refresh pull requests"]')!.click(),
     );
     expect(refresh).toHaveBeenCalled();
+  });
+});
+
+describe("review state", () => {
+  it("counts new commits once per list and puts the number on the row", async () => {
+    const reviewed = "a".repeat(40);
+    const head = "b".repeat(40);
+    vi.mocked(listReviewChanges).mockClear().mockResolvedValue([
+      {
+        workspace_id: "w1",
+        number: 42,
+        reviewed_sha: reviewed,
+        head_sha: head,
+        status: "counted",
+        count: 3,
+      },
+    ]);
+    setOpen([makePr(42, { head_sha: head, is_fork: false })]);
+    useAppStore.setState({
+      workspaces: [{ id: "w1", name: "review-42", status: "Active" } as Workspace],
+      workspaceScmLinks: {
+        w1: {
+          workspace_id: "w1",
+          repo_id: "repo-1",
+          kind: "pr",
+          number: 42,
+          url: "",
+          title: "",
+          created_at: "2026-01-01 00:00:00",
+          purpose: "review",
+          reviewed_sha: reviewed,
+        },
+      },
+    });
+    const ui = await render();
+    expect(ui.textContent).toContain("Review 3 new commits");
+    expect(listReviewChanges).toHaveBeenCalledTimes(1);
   });
 });
 
