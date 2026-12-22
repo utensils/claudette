@@ -69,7 +69,8 @@ impl PipeControl {
     }
 
     /// Stop forwarding while keeping both ends open (a dead peer behind
-    /// a live relay).
+    /// a live relay). An end that then closes is not reported to the
+    /// other, which stays open until it closes too or the pipe is cut.
     pub fn stall(&self) {
         self.stalled.store(true, Ordering::Relaxed);
     }
@@ -435,12 +436,16 @@ async fn forward(
 ) {
     let mut index = 0usize;
     let mut held: Option<Vec<u8>> = None;
+    let mut source_gone = false;
     loop {
         let frame = tokio::select! {
             _ = cut.wait_for(|c| *c) => break,
             f = rx.recv() => match f {
                 Some(f) => f,
-                None => break,
+                None => {
+                    source_gone = true;
+                    break;
+                }
             },
         };
         if *paused.borrow() {
@@ -482,6 +487,14 @@ async fn forward(
         // first).
         poll_closed(&rx).await;
         closed.send_replace(true);
+    }
+    if source_gone && stalled.load(Ordering::Relaxed) {
+        // A stalled relay forwards nothing, a close included: the other
+        // end stays open until it goes away itself or the pipe is cut.
+        tokio::select! {
+            _ = cut.wait_for(|c| *c) => {}
+            () = tx.closed() => {}
+        }
     }
 }
 

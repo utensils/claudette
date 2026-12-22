@@ -836,6 +836,21 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                 let response = handle_push(&relay, &me, ev, &payload);
                 let dropped =
                     ev == "team_invite_redeem" && relay.lock().teams_fake.drop_redeem_reply;
+                let gate = (ev == "team_list")
+                    .then(|| relay.lock().teams_fake.list_gate.take())
+                    .flatten();
+                if let (Some(gate), Ok(v)) = (gate, &response) {
+                    // Answered, but the answer is held: the read loop goes
+                    // on, so pushes sent meanwhile are answered first.
+                    let tx = tx.clone();
+                    let frame = reply("ok", v.clone());
+                    tokio::spawn(async move {
+                        gate.arrived.notify_one();
+                        gate.release.notified().await;
+                        let _ = tx.send(Message::Text(frame.to_string().into()));
+                    });
+                    continue;
+                }
                 match response {
                     _ if dropped => {}
                     Ok(v) => send(reply("ok", v)),

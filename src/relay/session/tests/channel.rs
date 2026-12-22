@@ -271,6 +271,26 @@ async fn liveness_detects_a_dead_peer() {
     assert_eq!(host.ended().await, EndReason::Dead);
 }
 
+/// The side that notices a dead peer second still reports `Dead`: the
+/// stalled relay keeps its socket open after the first side gave up. The
+/// host hears from the guest last at the hello, the guest from the host
+/// 50 ms later, so the host's liveness runs out first.
+#[tokio::test]
+async fn a_dead_peer_is_dead_to_the_side_that_notices_second() {
+    let t = crate::relay::session::SessionTimings {
+        keepalive_after: Duration::from_millis(100),
+        liveness: Duration::from_millis(500),
+        ..timings()
+    };
+    let (mut guest, host, control) = secure_pair(Tamper::None, t, true).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    host.channel.send_json(&json!({"id": 1})).await.unwrap();
+    assert_eq!(message(guest.next().await), json!({"id": 1}));
+    control.stall();
+    assert_eq!(host.ended().await, EndReason::Dead);
+    assert_eq!(guest.ended().await, EndReason::Dead);
+}
+
 /// RPC traffic before the peer's hello is a protocol violation.
 #[tokio::test]
 async fn rpc_before_hello_is_refused() {

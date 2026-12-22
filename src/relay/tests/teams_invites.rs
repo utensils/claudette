@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::client::add_record;
 use super::fake::FakePhoenix;
+use super::fake_pages::ListGate;
 use super::teams::{
     add_member, contact, enable_teams, kim, platform, report_head, sean, wait_teams, with_param,
 };
@@ -577,6 +578,52 @@ async fn a_team_hidden_for_a_whole_sync_is_still_known_to_a_failing_redeem() {
     b.client.leave_team(home).await.unwrap();
     assert!(!b.client.inner.pins.known_teams().unwrap().contains(&home));
     a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// A sync that read `team_list` before Kim left a team, and whose answer
+/// arrives after, must not remember that team again: a left team that
+/// stays known is never quarantined by a later failing redeem (#1268).
+/// The relay tells Kim's device nothing about the leave, so only the
+/// leave itself can make that sync stale.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sync_that_listed_a_team_before_the_leave_does_not_remember_it() {
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    let (b, _kim_id) = kim(&phoenix).await;
+    let home = b.client.create_team("Home").await.unwrap();
+    wait_teams(&b, "Home cached", |s| {
+        s.teams.iter().any(|t| t.team_id == home)
+    })
+    .await;
+    b.client.inner.teams.synced().await;
+    assert!(b.client.inner.pins.known_teams().unwrap().contains(&home));
+
+    let gate = Arc::new(ListGate::default());
+    {
+        let mut st = phoenix.relay.lock();
+        st.teams_fake.silent_leave = true;
+        st.teams_fake.list_gate = Some(Arc::clone(&gate));
+    }
+    b.client.refresh_teams();
+    // The relay has answered the list, with Home in it, but the answer is
+    // not back yet.
+    gate.arrived.notified().await;
+    b.client.leave_team(home).await.unwrap();
+    assert!(!b.client.inner.pins.known_teams().unwrap().contains(&home));
+    // Nor is it cached any more (the cached list feeds a redeem's baseline
+    // too), though no sync has finished and the relay pushed nothing.
+    let s = b.client.inner.teams.snapshot();
+    assert!(!s.teams.iter().any(|t| t.team_id == home), "{s:?}");
+    gate.release.notify_one();
+    b.client.inner.teams.synced().await;
+    let known = b.client.inner.pins.known_teams().unwrap();
+    assert!(
+        !known.contains(&home),
+        "the stale sync remembered the team Kim left: {known:?}"
+    );
+    let s = b.client.inner.teams.snapshot();
+    assert!(!s.teams.iter().any(|t| t.team_id == home), "{s:?}");
     b.client.shutdown().await;
 }
 

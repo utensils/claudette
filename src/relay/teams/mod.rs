@@ -591,6 +591,26 @@ impl TeamsState {
         self.lock().list.teams.iter().map(|t| t.team_id).collect()
     }
 
+    /// The user left `team_id` (the relay confirmed it): it is no longer
+    /// one of this account's teams, cached or known (#1268). The epoch is
+    /// bumped and the known team forgotten under one lock, the lock a sync
+    /// commits and remembers under. So a sync that read `team_list` before
+    /// the leave commits nothing, whether or not the relay pushes
+    /// `team_member_left`, and cannot remember the team again.
+    pub(super) fn forget_left_team(
+        &self,
+        pins: &super::pins::PinStore,
+        team_id: Uuid,
+    ) -> Result<(), RelayError> {
+        let mut st = self.lock();
+        st.epoch += 1;
+        st.list.teams.retain(|t| t.team_id != team_id);
+        st.presence.remove(&team_id);
+        st.live.remove(&team_id);
+        self.publish(&st);
+        pins.forget_known_team(team_id)
+    }
+
     /// A redeem joined `team_id`: a pending baseline must not quarantine it.
     pub(super) fn joined_by_redeem(&self, team_id: Uuid) {
         if let Some(b) = self.lock().quarantine_baseline.as_mut() {
@@ -1001,16 +1021,18 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
     }
 
     let listed: HashSet<Uuid> = list.teams.iter().map(|t| t.team_id).collect();
-    // Teams seen while no redeem was being decided are known from now on:
-    // a relay hiding one later cannot make it look new to a failing redeem
-    // (#1268). Quarantined teams were filtered out above.
-    if settled && let Err(e) = inner.pins.remember_teams(&listed) {
-        tracing::warn!(target: "claudette::relay", error = %e, "could not remember the account's teams");
-    }
     let (to_join, to_leave) = {
         let mut st = teams.lock();
         if st.epoch != epoch {
             return Synced::Stale;
+        }
+        // Teams seen while no redeem was being decided are known from now
+        // on: a relay hiding one later cannot make it look new to a failing
+        // redeem (#1268). Quarantined teams were filtered out above. Under
+        // the lock and after the epoch check, as `forget_left_team` is, so
+        // a list read before the user left a team never remembers it.
+        if settled && let Err(e) = inner.pins.remember_teams(&listed) {
+            tracing::warn!(target: "claudette::relay", error = %e, "could not remember the account's teams");
         }
         st.own = Some(own);
         st.own_device = Some(inner.identity.public_identity().ed25519_public);
