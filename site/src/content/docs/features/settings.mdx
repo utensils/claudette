@@ -129,7 +129,7 @@ Native agent wakeups and routines are managed by the scheduler described in [Age
 | CI auto-fix model | Model used for auto-fix sessions. Leave unset to use the global default model. | Use default model |
 | CI auto-fix prompt template | Prompt template for the created session. Supports `{{failed_checks}}`, `{{failure_logs}}`, `{{branch}}`, `{{pr_title}}`, `{{pr_url}}`, `{{pr_number}}`, and `{{all_checks}}`. | Built-in template |
 | CI auto-fix cooldown | Minimum seconds between auto-fix session creations per workspace. Values are clamped to 60-3600. | 300 seconds |
-| Show open issues in project view | List open issues from the resolved SCM provider on the project page. Pull requests are always shown. Requires a configured SCM provider (`scm-github`, `scm-gitlab`). See [Project page](project-view-issues-prs). | Off |
+| Show open issues in project view | List open issues from the resolved SCM provider on the project page. Pull requests are always shown. Requires a configured SCM provider (`scm-github`, `scm-gitlab`). See [Project page](/claudette/features/project-view-issues-prs/). | Off |
 
 #### Branch Prefix Mode
 
@@ -167,6 +167,7 @@ Per-repository settings (setup and archive scripts, branch overrides, Claude CLI
 |---------|-------------|---------|
 | Review prompt | The prompt a [pull request review](/claudette/features/per-repo-settings/#pull-request-reviews) starts with. | The repository's `.claudette.json` prompt, else the built-in one |
 | Model (pull request reviews) | The model reviews run on. ACP agents aren't listed. | The repository's `.claudette.json` model, else the app default |
+| Permissions (pull request reviews) | Always **Review (read-only)**, with fixed rules you can read but not change. See [what a reviewer can do](/claudette/features/project-view-issues-prs/#what-a-reviewer-can-and-cant-do). | Review (read-only) |
 
 ### Worktrees and storage
 
