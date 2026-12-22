@@ -1,3 +1,4 @@
+import { leaveSettingsSection } from "../../hooks/useSettingsLeaveGuard";
 import type { StateCreator } from "zustand";
 import type { AttachmentInput } from "../../types";
 import type {
@@ -418,14 +419,11 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   chatAuthLoginPanelOpen: false,
   chatAuthLoginRequestId: 0,
   chatAuthLoginStartedRequestId: null,
-  openSettings: (section = "general", focus = null) =>
-    set((state) => {
-      let nextSection = section;
-      if (focus === "claude-auth" && nextSection === "general") {
-        nextSection = "models";
-      }
-      const resetMarketplaceIntent = nextSection === "claude-code-plugins";
-      return {
+  openSettings: (section = "general", focus = null) => {
+    const nextSection = focus === "claude-auth" && section === "general" ? "models" : section;
+    const resetMarketplaceIntent = nextSection === "claude-code-plugins";
+    const open = () =>
+      set((state) => ({
         settingsOpen: true,
         schedulerOpen: false,
         documentsOpen: false,
@@ -440,8 +438,11 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
         pluginSettingsTab: resetMarketplaceIntent
           ? "available"
           : state.pluginSettingsTab,
-      };
-    }),
+      }));
+    if (nextSection === get().settingsSection) open();
+    // Settings may be mounted but hidden: show it, so the section's question can be seen.
+    else if (leaveSettingsSection(open)) set({ settingsOpen: true, schedulerOpen: false, documentsOpen: false });
+  },
 
   // Scheduler page
   schedulerOpen: false,
@@ -481,21 +482,23 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
     get().selectWorkspace(null);
     set({ factoryPortfolioRepoId: repositoryId, selectedRepositoryId: null, schedulerOpen: false });
   },
-  closeSettings: () =>
-    set({
-      settingsOpen: false,
-      settingsSection: null,
-      settingsFocus: null,
-      settingsOverlayCount: 0,
-      pluginSettingsIntent: null,
-      pluginSettingsRepoId: null,
-    }),
-  setSettingsSection: (section) =>
-    set((state) => {
-      const nextSection = section;
-      const resetMarketplaceIntent = nextSection === "claude-code-plugins";
-      return {
-        settingsSection: nextSection,
+  closeSettings: () => {
+    leaveSettingsSection(() =>
+      set({
+        settingsOpen: false,
+        settingsSection: null,
+        settingsFocus: null,
+        settingsOverlayCount: 0,
+        pluginSettingsIntent: null,
+        pluginSettingsRepoId: null,
+      }),
+    );
+  },
+  setSettingsSection: (section) => {
+    const resetMarketplaceIntent = section === "claude-code-plugins";
+    const show = () =>
+      set((state) => ({
+        settingsSection: section,
         settingsFocus: null,
         pluginSettingsIntent: resetMarketplaceIntent
           ? null
@@ -506,8 +509,10 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
         pluginSettingsTab: resetMarketplaceIntent
           ? "available"
           : state.pluginSettingsTab,
-      };
-    }),
+      }));
+    if (section === get().settingsSection) show();
+    else leaveSettingsSection(show);
+  },
   clearSettingsFocus: () => set({ settingsFocus: null }),
   setClaudeAuthFailure: (failure) => set({ claudeAuthFailure: failure }),
   setResolvedClaudeAuthFailureMessageId: (messageId) =>
@@ -528,25 +533,28 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   pluginSettingsRepoId: null,
   pluginSettingsIntent: null,
   pluginRefreshToken: 0,
-  openPluginSettings: (intent = {}) =>
-    set((state) => {
-      const mergedIntent: PluginSettingsIntent = {
-        action: intent.action ?? null,
-        repoId: intent.repoId ?? null,
-        scope: intent.scope ?? "user",
-        source: intent.source ?? null,
-        tab: intent.tab ?? state.pluginSettingsTab,
-        target: intent.target ?? null,
-      };
-      return {
-        settingsOpen: true,
-        settingsSection: "claude-code-plugins",
-        settingsFocus: null,
-        pluginSettingsTab: mergedIntent.tab,
-        pluginSettingsRepoId: mergedIntent.repoId,
-        pluginSettingsIntent: mergedIntent,
-      };
-    }),
+  openPluginSettings: (intent = {}) => {
+    const open = () =>
+      set((state) => {
+        const mergedIntent: PluginSettingsIntent = {
+          action: intent.action ?? null,
+          repoId: intent.repoId ?? null,
+          scope: intent.scope ?? "user",
+          source: intent.source ?? null,
+          tab: intent.tab ?? state.pluginSettingsTab,
+          target: intent.target ?? null,
+        };
+        return {
+          settingsOpen: true,
+          settingsSection: "claude-code-plugins",
+          settingsFocus: null,
+          pluginSettingsTab: mergedIntent.tab,
+          pluginSettingsRepoId: mergedIntent.repoId,
+          pluginSettingsIntent: mergedIntent,
+        };
+      });
+    if (leaveSettingsSection(open)) set({ settingsOpen: true });
+  },
   setPluginSettingsTab: (tab) => set({ pluginSettingsTab: tab }),
   setPluginSettingsRepoId: (repoId) => set({ pluginSettingsRepoId: repoId }),
   clearPluginSettingsIntent: () => set({ pluginSettingsIntent: null }),

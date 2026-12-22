@@ -21,7 +21,9 @@ export function useEditorEscape(root: RefObject<HTMLElement | null>, onEscape: (
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing) return;
-      const { commandPaletteOpen, fuzzyFinderOpen, activeModal } = useAppStore.getState();
+      const { settingsOpen, commandPaletteOpen, fuzzyFinderOpen, activeModal } = useAppStore.getState();
+      // Settings stays mounted behind the app once it has been opened.
+      if (!settingsOpen) return;
       if (commandPaletteOpen || fuzzyFinderOpen || activeModal) return;
       // Another field on the page, such as the settings search, keeps its own Escape.
       const active = document.activeElement;

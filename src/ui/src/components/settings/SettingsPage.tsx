@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { leaveSettingsSection } from "../../hooks/useSettingsLeaveGuard";
 import { useAppStore } from "../../stores/useAppStore";
 import { SettingsSidebar } from "./SettingsSidebar";
 import { SettingsToolbar, type SettingsScope } from "./SettingsToolbar";
@@ -282,9 +283,15 @@ export function SettingsPage() {
           <div className={wide ? pageStyles.pageWide : pageStyles.page}>
             <SettingsToolbar
               query={query}
-              onQueryChange={setQuery}
+              onQueryChange={(next) => {
+                // Results take the section's place.
+                if (next.trim() === "") setQuery(next);
+                else leaveSettingsSection(() => setQuery(next));
+              }}
               modifiedOnly={modifiedOnly}
-              onModifiedOnlyChange={setModifiedOnly}
+              onModifiedOnlyChange={(next) => {
+                leaveSettingsSection(() => setModifiedOnly(next));
+              }}
               modifiedTotal={modifiedTotal}
               scope={scopeProp}
               autoFocusSearch={settingsFocus === null}

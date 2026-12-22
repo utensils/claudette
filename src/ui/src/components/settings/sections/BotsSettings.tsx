@@ -53,24 +53,39 @@ export function BotsSettings() {
   const page = useRef<HTMLDivElement>(null);
   /** Selector to focus once the list is on screen again. */
   const focusNext = useRef<string | null>(null);
-  const request = useRef(0);
+  /** The form on screen, for a save that finishes after it was closed. */
+  const form = useRef<BotEditing | null>(null);
+  const latest = useRef<Promise<string | null> | null>(null);
 
-  const load = useCallback(async () => {
-    const mine = ++request.current;
-    try {
-      const list = await listBots(repositoryId);
-      if (mine !== request.current) return;
-      setLoaded({ repositoryId, list });
-      setError(null);
-    } catch (err) {
-      if (mine === request.current) setError(t("bots_load_failed", { message: factoryErrorMessage(err) }));
-    }
+  const showForm = (next: BotEditing | null) => {
+    form.current = next;
+    setEditing(next);
+  };
+
+  /** Read the bots. Resolves to what went wrong, or `null`; a read that was overtaken answers with the newer one's result. */
+  const load = useCallback(() => {
+    const read = async (): Promise<string | null> => {
+      let list: BotList | null = null;
+      let failure: string | null = null;
+      try {
+        list = await listBots(repositoryId);
+      } catch (err) {
+        failure = t("bots_load_failed", { message: factoryErrorMessage(err) });
+      }
+      if (latest.current !== mine) return latest.current;
+      if (list) setLoaded({ repositoryId, list });
+      setError(failure);
+      return failure;
+    };
+    const mine = read();
+    latest.current = mine;
+    return mine;
   }, [repositoryId, t]);
 
   useEffect(() => {
     void load();
     return () => {
-      request.current += 1;
+      latest.current = null;
     };
   }, [load]);
 
@@ -95,13 +110,12 @@ export function BotsSettings() {
       setError(factoryErrorMessage(err));
       return;
     }
-    await load();
-    setStatus(done);
+    if ((await load()) === null) setStatus(done);
   };
 
   const closeEditor = (focus: string) => {
     focusNext.current = focus;
-    setEditing(null);
+    showForm(null);
   };
 
   if (editing) {
@@ -113,8 +127,9 @@ export function BotsSettings() {
         onSaved={(handle, warnings) => {
           setStatus(t("bots_saved", { handle }));
           // Close only once the list has the bot, so focus can land on its row.
-          void load().then(() => {
-            if (warnings.length === 0) closeEditor(`[data-bot="app:${CSS.escape(handle)}"] [data-field="edit"]`);
+          return load().then(() => {
+            if (warnings.length > 0 || form.current !== editing) return;
+            closeEditor(`[data-bot="app:${CSS.escape(handle)}"] [data-field="edit"]`);
           });
         }}
         onClose={() => closeEditor('[data-field="new"]')}
@@ -138,13 +153,13 @@ export function BotsSettings() {
       onEdit={() => {
         if (!hasBot(b)) return;
         setStatus("");
-        setEditing({ original: b.handle, draft: draftOf(b.bot), showProblems: b.issues.length > 0 });
+        showForm({ original: b.handle, draft: draftOf(b.bot), showProblems: b.issues.length > 0 });
       }}
       onDuplicate={() => {
         if (!hasBot(b)) return;
         setStatus("");
         const name = b.bot.name ? t("bots_copy_name", { name: b.bot.name }) : "";
-        setEditing({
+        showForm({
           original: null,
           draft: duplicateOf(
             b,
@@ -217,7 +232,7 @@ export function BotsSettings() {
                 data-field="new"
                 onClick={() => {
                   setStatus("");
-                  setEditing({ original: null, draft: newBot() });
+                  showForm({ original: null, draft: newBot() });
                 }}
               >
                 {t("bots_new")}
@@ -297,7 +312,9 @@ export function BotsSettings() {
                   onApproved: () => {
                     closeDetails();
                     setError(null);
-                    void load().then(() => setStatus(t("bots_approved", { name: nameOf(open) })));
+                    void load().then((failure) => {
+                      if (failure === null) setStatus(t("bots_approved", { name: nameOf(open) }));
+                    });
                   },
                   onChanged: load,
                 }
