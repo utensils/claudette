@@ -16,10 +16,12 @@ Select a model from the dropdown in the chat header. Available models:
 |-------|-----|-------------|
 | **Opus 5.6** | `opus` | Native 1M context window and effort levels through Max |
 | **Sonnet 5.6** | `sonnet` | Native 1M context window and effort levels through Max |
-| **Haiku 4.5** | `haiku` | Fastest, most affordable |
+| **Haiku 5.5** | `haiku` | Fastest, most affordable. Native 1M context window |
 | **Fable 5.2** | `claude-fable-5-2` | Latest Fable; Anthropic's most capable widely released model. Native 1M context window (no extra usage), full effort support incl. XHigh, fast mode |
 
-Opus 5.6 and Sonnet 5.6 require Claude Code v2.1.354 or later. Alias resolution can vary by provider and organization settings. See [Claude Code model configuration](https://code.claude.com/docs/en/model-config#model-aliases).
+On the Anthropic API, Claudette pins Claude Code's `opus`, `sonnet`, `haiku` and `fable` nicknames to the versions listed here by setting `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` and `ANTHROPIC_DEFAULT_FABLE_MODEL` on every Claude Code process it starts. The version shown is then the version that runs, whichever Claude Code you have installed, and the same applies to subagents the agent starts with one of those nicknames. Claude Code older than v2.1.354 still runs Opus 5.6 and Sonnet 5.6 this way, but logs that it doesn't recognize them and turns off its advisor tool; update Claude Code to avoid that.
+
+To use a different version, set the variable yourself, in your shell, a workspace env provider, or the `env` block of a Claude Code settings file, and Claudette leaves it alone. Claudette doesn't pin anything for alternative backends, or when `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY` or `ANTHROPIC_BASE_URL` is set in the environment or in a settings file's `env` block (managed, project or user). In those cases, and with server-managed or MDM-deployed settings it can't read, the nicknames resolve however your provider, organization settings and installed Claude Code decide, so the version can differ from the label. See [Claude Code model configuration](https://code.claude.com/docs/en/model-config#model-aliases).
 
 Earlier-generation models (Opus 5.5, Opus 5, Fable 5.1, Fable 5, Fable 5 1M, Opus 4.8, Opus 4.8 1M, Opus 4.7, Opus 4.7 1M, Opus 4.6, Opus 4.6 1M, Opus 4.5, Sonnet 5.5, Sonnet 5, Sonnet 4.6, Sonnet 4.6 1M, Sonnet 4.5, Haiku 3.5) remain selectable in the picker as legacy entries.
 

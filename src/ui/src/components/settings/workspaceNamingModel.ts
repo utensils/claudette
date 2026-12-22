@@ -146,7 +146,7 @@ export function defaultAutoNamingModel(
 ): NamingModelChoice | null {
   if (backend.kind === "anthropic") {
     const haiku = MODELS.find((m) => m.id === "haiku");
-    return { id: "haiku", label: haiku?.label ?? "Haiku 4.5" };
+    return { id: "haiku", label: haiku?.label ?? "Haiku 5.5" };
   }
   if (backend.kind === "ollama") {
     // Ollama keeps the active chat model hot in VRAM when Auto is selected.
