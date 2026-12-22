@@ -137,6 +137,25 @@ describe("ToolCallGroup.module.css invariants", () => {
   });
 });
 
+describe("FactoryProposalCard.module.css invariants", () => {
+  // Regression: `.card` sits inside `.messages` (flex column with
+  // `overflow-y: auto`) and sets `overflow: hidden` for rounded corners.
+  // Without `flex-shrink: 0`, flex shrinks the card below its content
+  // height and clips the expand link, facts, and action footer.
+  it("pins flex-shrink: 0 on .card so the action footer is never clipped", () => {
+    const css = readCss("FactoryProposalCard.module.css");
+    const body = ruleBody(css, ".card");
+    expect(body).toMatch(/flex-shrink:\s*0\s*;/);
+    expect(body).toMatch(/overflow:\s*hidden\s*;/);
+  });
+
+  it("uses the warning token for the Risky tag to match the factory UI", () => {
+    const css = readCss("FactoryProposalCard.module.css");
+    const body = ruleBody(css, ".riskTag");
+    expect(body).toMatch(/color:\s*var\(--accent-warning\)\s*;/);
+  });
+});
+
 // Accent budget: coral marks running state and the one primary action
 // (Send). Focus and toolbar on-states in the composer stay neutral, per
 // the Chat board.
