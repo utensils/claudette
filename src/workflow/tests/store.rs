@@ -678,10 +678,10 @@ fn a_run_needs_a_copy_of_every_bot() {
 fn ends_with(code: &str, break_it: impl Fn(&Database, &str)) {
     let sim = Sim::at_approval();
     let approve = answered(&sim.open().id, "approve");
-    let enter: [&dyn Fn(&Database, &str) -> StoreError; 2] =
-        [&|db, run| load(db, run).unwrap_err(), &|db, run| {
-            apply_event(db, run, &approve, None).unwrap_err()
-        }];
+    type Enter<'a> = &'a dyn Fn(&Database, &str) -> StoreError;
+    let enter: [Enter<'_>; 2] = [&|db, run| load(db, run).unwrap_err(), &|db, run| {
+        apply_event(db, run, &approve, None).unwrap_err()
+    }];
     for enter in enter {
         let disk = Disk::new();
         let db = disk.open();
@@ -790,7 +790,8 @@ fn parts_that_contradict_each_other_end_the_run() {
 #[test]
 fn an_unreadable_action_ends_the_run() {
     let me = ClaimOwner::new();
-    let enter: [&dyn Fn(&Database, &str, &str) -> StoreError; 3] = [
+    type Enter<'a> = &'a dyn Fn(&Database, &str, &str) -> StoreError;
+    let enter: [Enter<'_>; 3] = [
         &|db, run, _| pending_actions(db, run).unwrap_err(),
         &|db, run, id| claim_action(db, run, id, &me).unwrap_err(),
         &|db, run, id| {
