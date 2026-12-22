@@ -1,0 +1,631 @@
+//! SQL for workflow runs. The rules are in `crate::workflow::store`; nothing
+//! else may write these tables' state, events or actions.
+//!
+//! No statement here updates `definition_json`, `bots_json`, `bot_json`,
+//! `action_json` or an event: those are copies, fixed when they are written.
+
+use std::ops::Deref;
+
+use rusqlite::types::ValueRef;
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+
+use crate::model::workflow::{
+    WorkflowAgentStatus, WorkflowOriginKind, WorkflowRun, WorkflowRunAgent, WorkflowRunStatus,
+};
+
+use super::{Database, retry_on_busy};
+
+const RUN_COLUMNS: &str = "id, workspace_id, origin_kind, origin_session_id, origin_message_id, message, quote, status, waiting_for, end_reason, error, created_at, updated_at, ended_at";
+const AGENT_COLUMNS: &str = "run_id, action_id, step, visit, round, attempt, bot, bot_json, chat_session_id, commit_sha, result_commit_sha, status, deadline, outcome, report_json, error, created_at, started_at, finished_at";
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+}
+
+/// Text as stored, or why it is not text. Kept apart from a database error:
+/// damaged text ends the run, a busy database does not.
+pub(crate) type StoredText = Result<String, String>;
+
+fn stored_text(row: &Row<'_>, index: usize) -> rusqlite::Result<StoredText> {
+    let value = row.get_ref(index)?;
+    Ok(value
+        .as_str()
+        .map(str::to_string)
+        .map_err(|e| e.to_string()))
+}
+
+/// Text that does not parse is an error, never a default.
+fn parsed<T>(
+    row: &Row<'_>,
+    index: usize,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> rusqlite::Result<T> {
+    let text: String = row.get(index)?;
+    parse(&text).ok_or_else(|| conversion(index, format!("unknown value {text:?}")))
+}
+
+fn conversion(
+    index: usize,
+    error: impl Into<Box<dyn std::error::Error + Send + Sync>>,
+) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, error.into())
+}
+
+fn json(index: usize, text: &str) -> rusqlite::Result<serde_json::Value> {
+    serde_json::from_str(text).map_err(|e| conversion(index, e))
+}
+
+fn read_run(row: &Row<'_>) -> rusqlite::Result<WorkflowRun> {
+    Ok(WorkflowRun {
+        id: row.get(0)?,
+        workspace_id: row.get(1)?,
+        origin_kind: parsed(row, 2, WorkflowOriginKind::parse)?,
+        origin_session_id: row.get(3)?,
+        origin_message_id: row.get(4)?,
+        message: row.get(5)?,
+        quote: row.get(6)?,
+        status: parsed(row, 7, WorkflowRunStatus::parse)?,
+        waiting_for: row.get(8)?,
+        end_reason: row.get(9)?,
+        error: row.get(10)?,
+        created_at: row.get(11)?,
+        updated_at: row.get(12)?,
+        ended_at: row.get(13)?,
+    })
+}
+
+fn read_agent(row: &Row<'_>) -> rusqlite::Result<WorkflowRunAgent> {
+    let bot: String = row.get(7)?;
+    let report: Option<String> = row.get(14)?;
+    Ok(WorkflowRunAgent {
+        run_id: row.get(0)?,
+        action_id: row.get(1)?,
+        step: row.get(2)?,
+        visit: row.get(3)?,
+        round: row.get(4)?,
+        attempt: row.get(5)?,
+        bot: row.get(6)?,
+        bot_config: json(7, &bot)?,
+        chat_session_id: row.get(8)?,
+        commit: row.get(9)?,
+        result_commit: row.get(10)?,
+        status: parsed(row, 11, WorkflowAgentStatus::parse)?,
+        deadline: row.get(12)?,
+        outcome: row.get(13)?,
+        report: report.map(|r| json(14, &r)).transpose()?,
+        error: row.get(15)?,
+        created_at: row.get(16)?,
+        started_at: row.get(17)?,
+        finished_at: row.get(18)?,
+    })
+}
+
+/// What a run is made of, exactly as stored.
+pub(crate) struct StoredRun {
+    pub over: bool,
+    pub definition: StoredText,
+    pub bots: StoredText,
+    /// `None` when it is not a number.
+    pub state_version: Option<i64>,
+    pub state: StoredText,
+}
+
+fn stored_run(conn: &Connection, run_id: &str) -> rusqlite::Result<Option<StoredRun>> {
+    conn.query_row(
+        "SELECT ended_at IS NOT NULL, definition_json, bots_json, state_version, state_json
+         FROM workflow_runs WHERE id = ?1",
+        [run_id],
+        |row| {
+            Ok(StoredRun {
+                over: row.get(0)?,
+                definition: stored_text(row, 1)?,
+                bots: stored_text(row, 2)?,
+                state_version: match row.get_ref(3)? {
+                    ValueRef::Integer(version) => Some(version),
+                    _ => None,
+                },
+                state: stored_text(row, 4)?,
+            })
+        },
+    )
+    .optional()
+}
+
+/// A stored action: `(run id, action id, action as JSON)`.
+pub(crate) type StoredAction = (String, String, StoredText);
+
+fn read_action(row: &Row<'_>) -> rusqlite::Result<StoredAction> {
+    Ok((row.get(0)?, row.get(1)?, stored_text(row, 2)?))
+}
+
+pub(crate) struct NewRunRow<'a> {
+    pub id: &'a str,
+    pub workspace_id: &'a str,
+    pub origin_kind: WorkflowOriginKind,
+    pub origin_session_id: Option<&'a str>,
+    pub origin_message_id: Option<&'a str>,
+    pub message: Option<&'a str>,
+    pub quote: Option<&'a str>,
+    pub definition: &'a str,
+    pub bots: &'a str,
+    pub state_version: i64,
+    pub state: &'a str,
+    pub status: WorkflowRunStatus,
+}
+
+pub(crate) struct NewAgentRow<'a> {
+    pub action_id: &'a str,
+    pub step: &'a str,
+    pub visit: u32,
+    pub attempt: u32,
+    pub bot: &'a str,
+    pub bot_config: &'a str,
+    pub commit: Option<&'a str>,
+}
+
+/// How one agent's try ended.
+pub(crate) struct AgentEnd<'a> {
+    pub status: WorkflowAgentStatus,
+    pub outcome: Option<&'a str>,
+    pub commit: Option<&'a str>,
+    pub report: Option<&'a str>,
+    pub error: Option<&'a str>,
+}
+
+/// One change to one run. It holds the write lock from the start, before
+/// anything is read, so what it read is still true when it writes. Dropping it
+/// without [`Self::commit`] undoes everything.
+pub(crate) struct WorkflowTx<'a> {
+    tx: Transaction<'a>,
+    now: String,
+}
+
+impl Deref for WorkflowTx<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.tx
+    }
+}
+
+impl WorkflowTx<'_> {
+    pub fn commit(self) -> rusqlite::Result<()> {
+        self.tx.commit()
+    }
+
+    pub fn stored_run(&self, run_id: &str) -> rusqlite::Result<Option<StoredRun>> {
+        stored_run(self, run_id)
+    }
+
+    pub fn save_state(
+        &self,
+        run_id: &str,
+        state: &str,
+        status: WorkflowRunStatus,
+        over: bool,
+    ) -> rusqlite::Result<()> {
+        let changed = self.execute(
+            "UPDATE workflow_runs SET state_json = ?2, status = ?3, updated_at = ?4,
+                 ended_at = CASE WHEN ?5 THEN ?4 END
+             WHERE id = ?1 AND ended_at IS NULL",
+            params![run_id, state, status.as_str(), self.now, over],
+        )?;
+        expect_one(changed)
+    }
+
+    /// End a run that cannot go on, leaving what is stored as it is. Does
+    /// nothing to a run that is already over.
+    pub fn fail_run(&self, run_id: &str, reason: &str, error: &str) -> rusqlite::Result<()> {
+        self.execute(
+            "UPDATE workflow_runs SET status = ?2, end_reason = ?3, error = ?4,
+                 updated_at = ?5, ended_at = ?5
+             WHERE id = ?1 AND ended_at IS NULL",
+            params![
+                run_id,
+                WorkflowRunStatus::Failed.as_str(),
+                reason,
+                error,
+                self.now
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Add an event after the run's last one. Returns its number.
+    pub fn append_event(&self, run_id: &str, event: &str) -> rusqlite::Result<i64> {
+        self.query_row(
+            "INSERT INTO workflow_events (run_id, seq, event_json, created_at)
+             SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3 FROM workflow_events WHERE run_id = ?1
+             RETURNING seq",
+            params![run_id, event, self.now],
+            |row| row.get(0),
+        )
+    }
+
+    /// A plain insert: an id the run already used is an error.
+    pub fn insert_action(
+        &self,
+        run_id: &str,
+        event_seq: i64,
+        (id, step, kind): (&str, &str, &str),
+        action: &str,
+    ) -> rusqlite::Result<()> {
+        self.execute(
+            "INSERT INTO workflow_actions
+                 (run_id, action_id, event_seq, step, kind, action_json, status, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7)",
+            params![run_id, id, event_seq, step, kind, action, self.now],
+        )?;
+        Ok(())
+    }
+
+    /// Close an open action. False when it is not open.
+    pub fn settle_action(
+        &self,
+        run_id: &str,
+        action_id: &str,
+        status: &str,
+        result: Option<&str>,
+    ) -> rusqlite::Result<bool> {
+        let changed = self.execute(
+            "UPDATE workflow_actions SET status = ?3, result_json = ?4, settled_at = ?5
+             WHERE run_id = ?1 AND action_id = ?2 AND status IN ('pending', 'claimed')",
+            params![run_id, action_id, status, result, self.now],
+        )?;
+        Ok(changed == 1)
+    }
+
+    pub fn insert_agent(&self, run_id: &str, agent: &NewAgentRow<'_>) -> rusqlite::Result<()> {
+        self.execute(
+            "INSERT INTO workflow_run_agents
+                 (run_id, action_id, step, visit, round, attempt, bot, bot_json, commit_sha,
+                  status, created_at)
+             SELECT ?1, ?2, ?3, ?4, COUNT(DISTINCT visit) + 1, ?5, ?6, ?7, ?8, 'pending', ?9
+             FROM workflow_run_agents WHERE run_id = ?1 AND step = ?3 AND visit <> ?4",
+            params![
+                run_id,
+                agent.action_id,
+                agent.step,
+                agent.visit,
+                agent.attempt,
+                agent.bot,
+                agent.bot_config,
+                agent.commit,
+                self.now
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Close an agent's try. False when the action runs no agent, or it is
+    /// over.
+    pub fn settle_agent(
+        &self,
+        run_id: &str,
+        action_id: &str,
+        end: &AgentEnd<'_>,
+    ) -> rusqlite::Result<bool> {
+        let changed = self.execute(
+            "UPDATE workflow_run_agents SET status = ?3, outcome = ?4, result_commit_sha = ?5,
+                 report_json = ?6, error = ?7, finished_at = ?8
+             WHERE run_id = ?1 AND action_id = ?2 AND finished_at IS NULL",
+            params![
+                run_id,
+                action_id,
+                end.status.as_str(),
+                end.outcome,
+                end.commit,
+                end.report,
+                end.error,
+                self.now
+            ],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// The one way out of `pending` for an action that is to be carried out.
+    /// `None` when somebody has it already, or it was withdrawn.
+    pub fn claim_action(
+        &self,
+        run_id: &str,
+        action_id: &str,
+        owner: &str,
+    ) -> rusqlite::Result<Option<StoredText>> {
+        self.query_row(
+            "UPDATE workflow_actions SET status = 'claimed', claimed_by = ?3, claimed_at = ?4
+             WHERE run_id = ?1 AND action_id = ?2 AND status = 'pending'
+             RETURNING action_json",
+            params![run_id, action_id, owner, self.now],
+            |row| stored_text(row, 0),
+        )
+        .optional()
+    }
+
+    /// Give `from`'s claims to `to`, in the order the actions were asked for.
+    pub fn move_claims(&self, from: &str, to: &str) -> rusqlite::Result<Vec<StoredAction>> {
+        // Listed first: RETURNING promises no order. Nobody can write between.
+        let claims = self
+            .prepare(
+                "SELECT run_id, action_id, action_json FROM workflow_actions
+                 WHERE status = 'claimed' AND claimed_by = ?1 ORDER BY seq",
+            )?
+            .query_map([from], read_action)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        self.execute(
+            "UPDATE workflow_actions SET claimed_by = ?2, claimed_at = ?3
+             WHERE status = 'claimed' AND claimed_by = ?1",
+            params![from, to, self.now],
+        )?;
+        Ok(claims)
+    }
+}
+
+fn expect_one(changed: usize) -> rusqlite::Result<()> {
+    match changed {
+        1 => Ok(()),
+        n => Err(rusqlite::Error::StatementChangedRows(n)),
+    }
+}
+
+impl Database {
+    pub(crate) fn workflow_tx(&self) -> rusqlite::Result<WorkflowTx<'_>> {
+        let tx = retry_on_busy(|| {
+            Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+        })?;
+        Ok(WorkflowTx { tx, now: now() })
+    }
+
+    pub(crate) fn stored_workflow_run(&self, run_id: &str) -> rusqlite::Result<Option<StoredRun>> {
+        stored_run(&self.conn, run_id)
+    }
+
+    pub(crate) fn insert_workflow_run(&self, run: &NewRunRow<'_>) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT INTO workflow_runs
+                 (id, workspace_id, origin_kind, origin_session_id, origin_message_id, message,
+                  quote, definition_json, bots_json, state_version, state_json, status,
+                  created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+            params![
+                run.id,
+                run.workspace_id,
+                run.origin_kind.as_str(),
+                run.origin_session_id,
+                run.origin_message_id,
+                run.message,
+                run.quote,
+                run.definition,
+                run.bots,
+                run.state_version,
+                run.state,
+                run.status.as_str(),
+                now()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_workflow_run(&self, run_id: &str) -> rusqlite::Result<Option<WorkflowRun>> {
+        self.conn
+            .query_row(
+                &format!("SELECT {RUN_COLUMNS} FROM workflow_runs WHERE id = ?1"),
+                [run_id],
+                read_run,
+            )
+            .optional()
+    }
+
+    /// A workspace's runs, oldest first.
+    pub fn list_workflow_runs(&self, workspace_id: &str) -> rusqlite::Result<Vec<WorkflowRun>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {RUN_COLUMNS} FROM workflow_runs WHERE workspace_id = ?1
+             ORDER BY created_at, id"
+        ))?;
+        stmt.query_map([workspace_id], read_run)?.collect()
+    }
+
+    /// Runs that are not over, oldest first. Only ids, so that one run that
+    /// cannot be read does not hide the others.
+    pub fn active_workflow_run_ids(&self) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM workflow_runs WHERE ended_at IS NULL ORDER BY created_at, id",
+        )?;
+        stmt.query_map([], |row| row.get(0))?.collect()
+    }
+
+    /// Every try of every agent of a run, in the order they were asked for.
+    pub fn list_workflow_run_agents(
+        &self,
+        run_id: &str,
+    ) -> rusqlite::Result<Vec<WorkflowRunAgent>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {AGENT_COLUMNS} FROM workflow_run_agents WHERE run_id = ?1
+             ORDER BY (SELECT seq FROM workflow_actions a
+                       WHERE a.run_id = workflow_run_agents.run_id
+                         AND a.action_id = workflow_run_agents.action_id)"
+        ))?;
+        stmt.query_map([run_id], read_agent)?.collect()
+    }
+
+    /// Say what a run waits for before it can go on, or that it no longer
+    /// waits. False when the run is over.
+    pub fn set_workflow_run_waiting(
+        &self,
+        run_id: &str,
+        waiting_for: Option<&str>,
+    ) -> rusqlite::Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE workflow_runs SET waiting_for = ?2, updated_at = ?3
+             WHERE id = ?1 AND ended_at IS NULL",
+            params![run_id, waiting_for, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Record the chat session of the agent `owner` claimed, and when its time
+    /// is up. Do this before the first message is sent: after a crash, a
+    /// session here is how to tell that the agent may already be at work.
+    /// False when the claim is no longer `owner`'s or the agent is over.
+    pub(crate) fn set_workflow_agent_session(
+        &self,
+        run_id: &str,
+        action_id: &str,
+        owner: &str,
+        chat_session_id: &str,
+        deadline: Option<&str>,
+    ) -> rusqlite::Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE workflow_run_agents SET chat_session_id = ?4, deadline = ?5,
+                 status = 'running', started_at = COALESCE(started_at, ?6)
+             WHERE run_id = ?1 AND action_id = ?2 AND finished_at IS NULL
+               AND EXISTS (SELECT 1 FROM workflow_actions
+                           WHERE run_id = ?1 AND action_id = ?2
+                             AND status = 'claimed' AND claimed_by = ?3)",
+            params![run_id, action_id, owner, chat_session_id, deadline, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Close a `cancel` action `owner` claimed and carried out. Every other
+    /// kind closes with the event that brings its result.
+    pub(crate) fn finish_workflow_cancel(
+        &self,
+        run_id: &str,
+        action_id: &str,
+        owner: &str,
+    ) -> rusqlite::Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE workflow_actions SET status = 'done', settled_at = ?4
+             WHERE run_id = ?1 AND action_id = ?2 AND kind = 'cancel'
+               AND status = 'claimed' AND claimed_by = ?3",
+            params![run_id, action_id, owner, now()],
+        )?;
+        Ok(changed == 1)
+    }
+
+    pub(crate) fn pending_workflow_actions(
+        &self,
+        run_id: &str,
+    ) -> rusqlite::Result<Vec<StoredAction>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT run_id, action_id, action_json FROM workflow_actions
+             WHERE run_id = ?1 AND status = 'pending' ORDER BY seq",
+        )?;
+        stmt.query_map([run_id], read_action)?.collect()
+    }
+
+    /// Everyone who holds a claim.
+    pub(crate) fn workflow_claim_owners(&self) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT claimed_by FROM workflow_actions
+             WHERE status = 'claimed' AND claimed_by IS NOT NULL ORDER BY claimed_by",
+        )?;
+        stmt.query_map([], |row| row.get(0))?.collect()
+    }
+
+    pub(crate) fn workflow_event_rows(&self, run_id: &str) -> rusqlite::Result<Vec<StoredText>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT event_json FROM workflow_events WHERE run_id = ?1 ORDER BY seq")?;
+        stmt.query_map([run_id], |row| stored_text(row, 0))?
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::migrations::{MIGRATIONS, Migration};
+
+    /// Added to `MIGRATIONS` since v0.30.0, the last release before the
+    /// workflow tables, which has every other one.
+    const AFTER_V0_30_0: [&str; 15] = [
+        "20261125184433_turn_usage",
+        "20261125184434_factories",
+        "20261127224927_usage_and_factory_lookup_indexes",
+        "20261208010855_subagent_model_attribution",
+        "20261208143541_agent_session_end_reason",
+        "20261209023826_agent_scheduled_tasks_new_workspace",
+        "20261208013039_factory_run_last_activity",
+        "20261208013139_factory_proposals",
+        "20261208202547_factory_delivery_mode",
+        "20261208162653_documents",
+        "20261209231521_document_lifecycle",
+        "20261210011606_document_decisions",
+        "20261217020516_claude_accounts",
+        "20261218194012_factory_task_roles",
+        WORKFLOW_RUNS,
+    ];
+    const WORKFLOW_RUNS: &str = "20261222232738_workflow_runs";
+
+    fn database_with(wanted: impl Fn(&str) -> bool) -> Database {
+        let mut conn = Connection::open_in_memory().unwrap();
+        Database::configure_connection(&mut conn, true).unwrap();
+        let db = Database { conn };
+        let some: Vec<Migration> = MIGRATIONS
+            .iter()
+            .filter(|m| wanted(m.id))
+            .map(|m| Migration {
+                id: m.id,
+                sql: m.sql,
+                legacy_version: m.legacy_version,
+            })
+            .collect();
+        db.migrate_with(&some).unwrap();
+        db.execute_batch(
+            "INSERT INTO repositories (id, path, name) VALUES ('r1', '/tmp/r1', 'r1');
+             INSERT INTO workspaces (id, repository_id, name, branch_name)
+                 VALUES ('w1', 'r1', 'ws', 'b');
+             INSERT INTO chat_sessions (id, workspace_id, name) VALUES ('s1', 'w1', 'Main');",
+        )
+        .unwrap();
+        db
+    }
+
+    /// Everything in the schema but the workflow tables.
+    fn schema(db: &Database) -> Vec<(String, Option<String>)> {
+        db.conn
+            .prepare(
+                "SELECT type || ' ' || name, sql FROM sqlite_master
+                 WHERE tbl_name NOT IN ('workflow_runs', 'workflow_run_agents',
+                                        'workflow_events', 'workflow_actions')
+                 ORDER BY 1",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn migrations_add_workflow_tables_to_the_last_release() {
+        let db = database_with(|id| !AFTER_V0_30_0.contains(&id));
+        db.migrate_with(MIGRATIONS).unwrap();
+        db.conn
+            .execute_batch(
+                "INSERT INTO workflow_runs (id, workspace_id, origin_kind, origin_session_id,
+                     definition_json, bots_json, state_version, state_json, status,
+                     created_at, updated_at)
+                 VALUES ('run', 'w1', 'chat_session', 's1', '{}', '{}', 1, '{}', 'pending',
+                         't', 't');",
+            )
+            .unwrap();
+        let runs = db.list_workflow_runs("w1").unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].origin_session_id.as_deref(), Some("s1"));
+    }
+
+    #[test]
+    fn migrations_for_workflow_tables_change_no_other_table() {
+        let db = database_with(|id| id != WORKFLOW_RUNS);
+        let before = schema(&db);
+        db.migrate_with(MIGRATIONS).unwrap();
+        assert_eq!(schema(&db), before);
+        let chats: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM chat_sessions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(chats, 1);
+    }
+}

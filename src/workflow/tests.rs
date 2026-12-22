@@ -18,6 +18,7 @@ mod limits;
 mod oracle;
 mod path;
 mod replay;
+mod store;
 mod validation;
 
 const PLAN_TO_PR: &str = include_str!("tests/plan_to_pr.json");
