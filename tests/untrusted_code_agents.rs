@@ -51,10 +51,16 @@ fn install_fake_clis() {
             std::fs::write(&path, body).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+        std::fs::create_dir(bin.path().join(".claude")).unwrap();
+        let plugins = json!({ "enabledPlugins": { "lsp@market": true } });
+        let settings = bin.path().join(".claude/settings.json");
+        std::fs::write(settings, plugins.to_string()).unwrap();
         // SAFETY: runs once, before any test starts a thread that reads env.
         unsafe {
             std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.path().display()));
             std::env::set_var("HOME", bin.path());
+            std::env::remove_var("CLAUDE_CONFIG_DIR");
+            std::env::remove_var("CLAUDE_CODE_PLUGIN_CACHE_DIR");
             // No login shell probe: it would bring the real CLIs back.
             std::env::set_var("SHELL", "/usr/bin/false");
         }
@@ -119,6 +125,32 @@ fn assert_claude_gated(args: &[String]) {
     );
     assert_eq!(args.iter().filter(|a| *a == "--setting-sources").count(), 1);
     assert!(!args.iter().any(|a| a.contains("tool.sh")), "{args:?}");
+    assert_plugins_off(args);
+}
+
+/// A plugin can start a language server in the worktree.
+fn assert_plugins_off(args: &[String]) {
+    let at = args
+        .iter()
+        .position(|a| a == "--settings")
+        .expect("no --settings");
+    let settings: Value = serde_json::from_str(&args[at + 1]).unwrap();
+    assert_eq!(settings["enabledPlugins"], json!({ "lsp@market": false }));
+}
+
+#[tokio::test]
+async fn naming_switches_plugins_off_too() {
+    for untrusted in [true, false] {
+        let wt = Worktree::new(untrusted);
+        let path = wt.path.to_str().unwrap();
+        let _ = claudette::agent::generate_branch_name("fix it", path, None, None).await;
+        let args = wt.args().await;
+        if untrusted {
+            assert_plugins_off(&args);
+        } else {
+            assert!(!args.contains(&"--settings".to_string()), "{args:?}");
+        }
+    }
 }
 
 async fn start_persistent(wt: &Path) -> PersistentSession {
