@@ -1,9 +1,9 @@
 -- Runs once in every decision VM before the plugin, see `decision.rs`.
--- It replaces the few library functions that would let a plugin see a memory
--- address or stay inside one C call past the deadline. The originals are only
--- reachable as upvalues here, and the VM has no `debug` library to get at them.
+-- It replaces library functions so that a plugin cannot see a memory address or
+-- stay inside C past the deadline. The originals are only reachable as upvalues
+-- here, and the VM has no `debug` library to get at them.
 
-local describe, MAX_SEARCH = ...
+local globals, describe, MAX_SEARCH = ...
 
 local type, error, select = type, error, select
 local raw_tostring, pack, unpack = tostring, table.pack, table.unpack
@@ -59,11 +59,56 @@ for _, name in { "find", "match", "gmatch", "gsub", "split" } do
   end
 end
 
--- Sorting without a comparator never leaves C. A Luau comparator does.
+-- A sort without a comparator never leaves C, and the interrupt runs when Luau
+-- code is called, never when C calls C. So always compare in Luau.
 local raw_sort = table.sort
 local function ascending(a, b)
   return a < b
 end
 function table.sort(list, compare)
-  return raw_sort(list, if compare == nil then ascending else compare)
+  if compare == nil then
+    return raw_sort(list, ascending)
+  elseif type(compare) ~= "function" then
+    return raw_sort(list, compare) -- raises the usual type error
+  end
+  return raw_sort(list, function(a, b)
+    return compare(a, b)
+  end)
+end
+
+-- `pairs` hands out the C function `next`.
+local raw_pairs, raw_next = pairs, next
+local function next_entry(list, key)
+  return raw_next(list, key)
+end
+function pairs(list)
+  local _, state, start = raw_pairs(list)
+  return next_entry, state, start
+end
+
+-- Errors point at the caller of `error`, not at this file.
+local raw_error = error
+globals.error = function(message, level)
+  level = if level == nil then 1 else level
+  raw_error(message, if type(level) == "number" and level > 0 then level + 1 else level)
+end
+
+-- The same holds for everything else in C that calls a function: `__eq` in
+-- `table.find`, a replacement in `gsub`, and metamethods of plain operators.
+-- With no C function in the plugin's hands, each such call enters Luau.
+local function in_luau(raw)
+  return function(...)
+    return raw(...)
+  end
+end
+for name, value in globals do
+  if type(value) == "table" then
+    for key, item in value do
+      if type(item) == "function" then
+        value[key] = in_luau(item)
+      end
+    end
+  elseif type(value) == "function" and name ~= "error" then
+    globals[name] = in_luau(value)
+  end
 end

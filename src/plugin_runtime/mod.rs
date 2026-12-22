@@ -285,8 +285,8 @@ impl PluginRegistry {
 
             // Parse the manifest before checking for `init.lua` so that
             // declarative-only kinds (currently `language-grammar`) can
-            // opt out of the script requirement. Operation-driven kinds
-            // (`scm`, `env-provider`) still need `init.lua` to dispatch.
+            // opt out of the script requirement. Kinds that run Lua (`scm`,
+            // `env-provider`, `decision`) still need `init.lua`.
             match manifest::parse_manifest(&manifest_path) {
                 Ok(manifest) => {
                     let init_path = path.join("init.lua");

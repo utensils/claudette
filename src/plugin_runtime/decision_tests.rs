@@ -126,6 +126,33 @@ fn vm_has_exactly_the_allowed_globals_and_libraries() {
     }
 }
 
+/// The deadline is checked in Luau code only. A plugin that holds a C function
+/// can use it as a comparator or metamethod and stay in C.
+#[test]
+fn plugins_never_hold_a_c_function() {
+    let lua = vm();
+    let globals = lua.globals();
+    let mut functions = Vec::new();
+    for pair in globals.pairs::<String, Value>() {
+        match pair.unwrap() {
+            (name, Value::Function(f)) => functions.push((name, f)),
+            (library, Value::Table(table)) => {
+                for pair in table.pairs::<String, Value>() {
+                    if let (name, Value::Function(f)) = pair.unwrap() {
+                        functions.push((format!("{library}.{name}"), f));
+                    }
+                }
+            }
+            other => panic!("unexpected global {other:?}"),
+        }
+    }
+    functions.push(("pairs()".into(), lua.load("(pairs({}))").eval().unwrap()));
+    assert!(functions.len() > 90, "{}", functions.len());
+    for (name, function) in functions {
+        assert_eq!(function.info().what, "Lua", "{name}");
+    }
+}
+
 /// The lists themselves, so an addition to `GLOBALS` or `LIBRARIES` that
 /// opens a way out fails here.
 #[test]
@@ -272,7 +299,8 @@ async fn loop_while_loading_times_out() {
 }
 
 /// Work inside one C call is not interrupted, so each of these must fail or
-/// stop by itself. Asserted on the worker, not on the caller's own timeout.
+/// stop by itself. Asserted on the worker, not on the caller's own timeout, and
+/// on a detached thread, so a call that never ends fails here instead of hanging.
 #[test]
 fn long_library_calls_cannot_outlive_the_deadline() {
     for body in [
@@ -286,6 +314,19 @@ fn long_library_calls_cannot_outlive_the_deadline() {
          for i = 1, 1e5 do t[i] = if i % 2 == 0 then a else b end\n\
          table.sort(t)",
         "table.move({}, 1, 2^31 - 2, 2)",
+        // C code calling a C function never reaches the interrupt either.
+        "local big = table.create(1e6, 1)\n\
+         table.sort(table.create(1e6, big), table.find)",
+        "local meta = { __eq = table.find }\n\
+         local a = setmetatable(table.create(1e6, 1), meta)\n\
+         local b = setmetatable({}, meta)\n\
+         table.find(table.create(1e6, b), a)",
+        &format!(
+            "local a = setmetatable(table.create(2e6, 1), {{ __add = table.maxn }})\n{}",
+            "_ = a + a\n".repeat(3000)
+        ),
+        "local slow = setmetatable(table.create(1e6, 1), { __index = table.find })\n\
+         string.gsub(('a'):rep(1e6), '.', slow)",
     ] {
         let run = DecisionRun {
             plugin_name: NAME.into(),
@@ -293,8 +334,11 @@ fn long_library_calls_cannot_outlive_the_deadline() {
             config: Arc::default(),
             question: question(vec![]),
         };
-        let start = Instant::now();
-        let result = run.ask_twice(SHORT);
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(run.ask_twice(SHORT)));
+        let result = finished
+            .recv_timeout(SHORT + THREAD_GRACE)
+            .unwrap_or_else(|_| panic!("still running past the deadline: {body}"));
         assert!(
             // Out of memory would mean the long call was never reached.
             matches!(
@@ -302,11 +346,6 @@ fn long_library_calls_cannot_outlive_the_deadline() {
                 Err(DecisionError::Script(_) | DecisionError::Timeout)
             ),
             "{body}: {result:?}"
-        );
-        assert!(
-            start.elapsed() < SHORT + THREAD_GRACE,
-            "{body}: {:?}",
-            start.elapsed()
         );
     }
 }
@@ -374,7 +413,7 @@ async fn answer_size_is_limited() {
 async fn script_errors_are_errors() {
     let result = ask(agents("error('no idea')")).await;
     assert!(
-        matches!(&result, Err(DecisionError::Script(m)) if m.contains("no idea")),
+        matches!(&result, Err(DecisionError::Script(m)) if m.contains("init.lua:3: no idea")),
         "{result:?}"
     );
     let result = ask("this is not lua").await;
@@ -641,6 +680,23 @@ async fn json_and_library_replacements_work() {
             "(function() local t = {3,1,2} table.sort(t, function(a, b) return a > b end) return table.concat(t) end)()",
             "321",
         ),
+        (
+            "select(2, pcall(table.sort, {2, 1}, 7)):match('function expected') or 'none'",
+            "function expected",
+        ),
+        (
+            "(function() local a, b = {}, {} return table.find({a, b, a}, b) .. table.find({a, b, a}, a, 2) end)()",
+            "23",
+        ),
+        (
+            "tostring(table.find({ {} }, {})) .. table.find({'x', 'y'}, 'y')",
+            "nil2",
+        ),
+        (
+            "(function() local m = { __eq = function() return true end } return table.find({ setmetatable({}, m) }, setmetatable({}, m)) end)()",
+            "1",
+        ),
+        ("tostring(pcall(table.find, { {} }, {}, 0))", "false"),
         (
             "(function() host.log('info', 'hello') return 'ok' end)()",
             "ok",

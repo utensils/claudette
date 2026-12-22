@@ -479,10 +479,11 @@ fn create_decision_vm(
         keep_only(&globals.raw_get(*name)?, allowed)?;
     }
     keep_only(&globals, GLOBALS)?;
+    globals.raw_set("host", create_host(&lua, plugin_name, config, log)?)?;
+    let describe = lua.create_function(describe)?;
     lua.load(PRELUDE)
         .set_name("=decision_prelude")
-        .call::<()>((lua.create_function(describe)?, MAX_SEARCH))?;
-    globals.raw_set("host", create_host(&lua, plugin_name, config, log)?)?;
+        .call::<()>((&globals, describe, MAX_SEARCH))?;
     Ok(lua)
 }
 

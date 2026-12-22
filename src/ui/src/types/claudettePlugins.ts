@@ -4,7 +4,7 @@
  * `src/ui/src/types/plugins.ts`.
  */
 
-export type ClaudettePluginKind = 
+export type ClaudettePluginKind =
   | "scm"
   | "env-provider"
   | "language-grammar"
