@@ -8,9 +8,9 @@
 //!
 //! - a prompt, a steered or queued message and an answer to a question
 //!   ([`FACTORY_PROMPT_METHODS`]) are refused;
-//! - a denial of a tool or a plan ([`FACTORY_DENIAL_METHODS`]) is still
-//!   delivered, without its `reason`, which the agent would read. An
-//!   approval is left alone.
+//! - a verdict on a tool or a plan ([`FACTORY_VERDICT_METHODS`]) is still
+//!   delivered, without its `reason`: the agent reads a denial's note, and
+//!   an approval's too when the request came through the MCP server.
 //!
 //! Every factory control method is Owner already
 //! ([`super::methods::REMOTE_METHODS`]); this closes the way round them
@@ -37,14 +37,14 @@ pub const FACTORY_PROMPT_METHODS: &[&str] = &[
     "submit_agent_answer",
 ];
 
-/// The remote methods whose denial carries a note to the agent.
-pub const FACTORY_DENIAL_METHODS: &[&str] = &["submit_agent_approval", "submit_plan_approval"];
+/// The remote methods whose verdict carries a note to the agent.
+pub const FACTORY_VERDICT_METHODS: &[&str] = &["submit_agent_approval", "submit_plan_approval"];
 
 /// Hosts disagree on which spelling of the chat id wins, so each one
 /// present is checked.
 const CHAT_KEYS: &[&str] = &["chat_session_id", "session_id"];
 
-/// Everything a denial may carry besides its note: which chat, which
+/// Everything a verdict may carry besides its note: which chat, which
 /// request, the verdict and the agent's own option id. Both spellings of
 /// each, as the hosts read them.
 const DENIAL_KEYS: &[&str] = &[
@@ -57,19 +57,19 @@ const DENIAL_KEYS: &[&str] = &[
     "optionId",
 ];
 
-/// The note a denial carries to the agent.
+/// The note a verdict carries to the agent.
 const DENIAL_NOTE: &str = "reason";
 
-/// [`check_factory_prompt`], and for a denial in a factory chat the call
-/// without its note. The acceptor's last check before a host sees the call.
+/// [`check_factory_prompt`], and for an approval or a denial in a factory
+/// chat the call without its note. The acceptor's last check before a host
+/// sees the call.
 pub fn confine_factory_call(
     mut call: AuthorizedCall,
     db_path: &Path,
 ) -> Result<AuthorizedCall, AccessDenied> {
     check_factory_prompt(&call.caller, db_path, &call.method, &call.params)?;
-    if !FACTORY_DENIAL_METHODS.contains(&call.method.as_str())
+    if !FACTORY_VERDICT_METHODS.contains(&call.method.as_str())
         || call.caller.is_owner_acting()
-        || is_approval(&call.params)
         || !names_factory_chat(&call.caller, db_path, &call.params)?
     {
         return Ok(call);
@@ -110,11 +110,6 @@ pub fn check_factory_prompt(
         });
     }
     Ok(())
-}
-
-/// Both hosts read a missing or non-boolean `approved` as a denial.
-fn is_approval(params: &Value) -> bool {
-    params.get("approved").and_then(Value::as_bool) == Some(true)
 }
 
 /// Whether any chat `params` names is a factory chat. `Err` when that
@@ -520,14 +515,14 @@ mod tests {
         confine_factory_call(call, path).map(|call| call.params().clone())
     }
 
-    /// A denial's `reason` is text the agent reads. In a factory chat it
-    /// is delivered without the note unless the owner sent it; an approval
-    /// and other chats are untouched.
+    /// A verdict's `reason` is text the agent reads. In a factory chat it
+    /// is delivered without the note unless the owner sent it; other chats
+    /// are untouched.
     #[test]
-    fn a_denial_in_a_factory_chat_loses_its_note() {
+    fn a_verdict_in_a_factory_chat_loses_its_note() {
         let (_dir, path, _) = fx();
         let approver = paired(Role::Approver);
-        for method in FACTORY_DENIAL_METHODS {
+        for method in FACTORY_VERDICT_METHODS {
             for chat_key in CHAT_KEYS {
                 let denial = |chat: &str| {
                     json!({
@@ -565,27 +560,36 @@ mod tests {
                     denial(LEAD)
                 );
             }
-            // An approval is not this rule's.
+            // An approval's note reaches the agent too (an MCP-origin
+            // request gets it as the verdict's note).
             let approval = json!({
-                "chat_session_id": LEAD, "tool_use_id": "t1", "approved": true, "reason": "ok",
+                "chat_session_id": LEAD, "tool_use_id": "t1", "approved": true, "reason": "and merge",
             });
             assert_eq!(
-                confined(&approver, &path, method, approval.clone()).unwrap(),
-                approval
+                confined(&approver, &path, method, approval).unwrap(),
+                json!({ "chat_session_id": LEAD, "tool_use_id": "t1", "approved": true })
+            );
+            // What the app sends: a null note.
+            let wire = json!({
+                "chat_session_id": WORKER, "tool_use_id": "t1", "approved": true, "reason": null,
+            });
+            assert_eq!(
+                confined(&approver, &path, method, wire).unwrap(),
+                json!({ "chat_session_id": WORKER, "tool_use_id": "t1", "approved": true })
             );
         }
     }
 
-    /// A denial carrying anything this rule does not know is refused
+    /// A verdict carrying anything this rule does not know is refused
     /// whole: a host may read it as text.
     #[test]
-    fn a_denial_that_cannot_be_stripped_cleanly_is_refused() {
+    fn a_verdict_that_cannot_be_stripped_cleanly_is_refused() {
         let (_dir, path, _) = fx();
         let approver = paired(Role::Approver);
-        for method in FACTORY_DENIAL_METHODS {
+        for method in FACTORY_VERDICT_METHODS {
             for params in [
                 json!({ "chat_session_id": LEAD, "approved": false, "note": "do this" }),
-                json!({ "chat_session_id": LEAD, "approved": false, "Reason": "do this" }),
+                json!({ "chat_session_id": LEAD, "approved": true, "Reason": "do this" }),
                 json!({ "session_id": WORKER, "approved": "no", "feedback": ["x"] }),
             ] {
                 assert_eq!(

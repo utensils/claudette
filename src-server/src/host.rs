@@ -146,7 +146,7 @@ pub async fn authorize_session_call(
         remote_access::confine_scoped_call(call, &db_path).await?
     };
     // Only the owner prompts a factory's lead, workers and reviewers, and
-    // a denial there carries no note. A host with no database serves no
+    // a verdict there carries no note. A host with no database serves no
     // factories.
     let call = match host.db_path() {
         Some(db_path) => remote_access::factory_sessions::confine_factory_call(call, &db_path)?,
@@ -365,7 +365,7 @@ mod tests {
 
     /// The check every acceptor runs refuses a prompt, a steer and an
     /// answer into a factory's session from anyone but the owner, whatever
-    /// the session's level, and strips a denial's note there
+    /// the session's level, and strips a verdict's note there
     /// (`claudette::remote_access::factory_sessions`), for a running and a
     /// paused factory; other chats and other methods are as before.
     #[tokio::test]
@@ -377,7 +377,7 @@ mod tests {
         use claudette::model::{AgentStatus, Repository, Workspace, WorkspaceStatus};
         use claudette::remote_access::AccessDenied;
         use claudette::remote_access::factory_sessions::{
-            FACTORY_DENIAL_METHODS, FACTORY_PROMPT_METHODS,
+            FACTORY_PROMPT_METHODS, FACTORY_VERDICT_METHODS,
         };
 
         let dir = tempfile::tempdir().unwrap();
@@ -467,8 +467,8 @@ mod tests {
                         .unwrap_or_else(|e| panic!("{role:?} {method} to an ordinary chat: {e}"));
                 }
             }
-            // A denial is delivered without its note; an approval as sent.
-            for method in FACTORY_DENIAL_METHODS {
+            // A verdict is delivered without its note, unless the owner's.
+            for method in FACTORY_VERDICT_METHODS {
                 let verdict = |approved: bool| {
                     json!({
                         "chat_session_id": "lead-s",
@@ -490,7 +490,11 @@ mod tests {
                     super::authorize_call(&host, &paired(Role::Approver), method, verdict(true))
                         .await
                         .unwrap();
-                assert_eq!(approved.params(), &verdict(true), "{method}");
+                assert_eq!(
+                    approved.params(),
+                    &json!({"chat_session_id": "lead-s", "tool_use_id": "t1", "approved": true}),
+                    "{method}"
+                );
                 let owner =
                     super::authorize_call(&host, &paired(Role::Owner), method, verdict(false))
                         .await
