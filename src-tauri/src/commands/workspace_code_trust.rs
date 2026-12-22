@@ -230,11 +230,19 @@ pub async fn answer_allow_code_request(
 /// Stops a workspace's agents and terminals before its code is replaced.
 pub(crate) struct WorkspaceSessions<'a>(pub &'a AppState);
 
+impl WorkspaceSessions<'_> {
+    /// Stop the agents, idle ones and what they started included. Their
+    /// conversations can still be resumed. Terminals stay open.
+    pub(crate) async fn stop_agents(&self, workspace_id: &str) {
+        super::workspace_sleep::kill_agent_trees(workspace_id, self.0).await;
+        super::workspace_sleep::stop_workspace_agents(workspace_id, self.0).await;
+    }
+}
+
 #[async_trait::async_trait]
 impl StopSessions for WorkspaceSessions<'_> {
     async fn stop_sessions(&self, workspace_id: &str) -> Result<(), String> {
-        super::workspace_sleep::kill_agent_trees(workspace_id, self.0).await;
-        super::workspace_sleep::stop_workspace_agents(workspace_id, self.0).await;
+        self.stop_agents(workspace_id).await;
         crate::pty::close_workspace_ptys(workspace_id, self.0).await;
         Ok(())
     }

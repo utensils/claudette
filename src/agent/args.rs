@@ -207,13 +207,11 @@ pub fn build_claude_args(
     }
 
     // Only append custom instructions on the first turn — resumed sessions
-    // already have the system prompt set from the initial turn.
-    if !is_resume
-        && let Some(instructions) = custom_instructions
-        && !instructions.trim().is_empty()
-    {
+    // already have the system prompt set from the initial turn. The session's
+    // own rules are repeated.
+    if let Some(instructions) = settings.instructions(custom_instructions, is_resume) {
         args.push("--append-system-prompt".to_string());
-        args.push(instructions.to_string());
+        args.push(instructions);
     }
 
     // Per-session additional directories (`/add-dir` / `@add-dir`). Emitted
@@ -1819,5 +1817,28 @@ mod tests {
         assert!(line.contains("--allowedTools Bash,Read"), "{line}");
         assert!(line.contains("--session-id session-uuid"), "{line}");
         assert!(line.ends_with(" <prompt>"), "{line}");
+    }
+
+    /// Rules must hold on resumed turns too, on Claude Code versions that
+    /// don't restore a session's instructions by themselves.
+    #[test]
+    fn session_rules_are_passed_on_every_spawn() {
+        let settings = AgentSettings {
+            session_rules: Some("RULES".into()),
+            ..Default::default()
+        };
+        let passed = |settings: &AgentSettings, is_resume| {
+            let args =
+                build_claude_args("s", "hi", is_resume, &[], Some("CUSTOM"), settings, false);
+            args.iter()
+                .position(|a| a == "--append-system-prompt")
+                .map(|at| args[at + 1].clone())
+        };
+        assert_eq!(passed(&settings, false).as_deref(), Some("CUSTOM\n\nRULES"));
+        assert_eq!(passed(&settings, true).as_deref(), Some("RULES"));
+        let plain = AgentSettings::default();
+        assert_eq!(passed(&plain, false).as_deref(), Some("CUSTOM"));
+        assert_eq!(passed(&plain, true), None);
+        assert_eq!(settings.instructions(None, false).as_deref(), Some("RULES"));
     }
 }

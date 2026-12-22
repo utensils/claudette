@@ -102,8 +102,11 @@ export function createReviewWorkspace(
   args: {
     repoId: string;
     number: number;
-    /** The full prompt; a built-in one when omitted. */
+    /** The prompt for this review only; the repository's when omitted. May use
+     *  the same variables. */
     prompt?: string;
+    /** Added after the prompt for this review only, as typed. */
+    note?: string;
     backendId?: string;
     model?: string;
     effort?: string;
@@ -118,6 +121,7 @@ export function createReviewWorkspace(
     repo_id: args.repoId,
     number: args.number,
     prompt: args.prompt ?? null,
+    note: args.note ?? null,
     backend_id: args.backendId ?? null,
     model: args.model ?? null,
     effort: args.effort ?? null,
