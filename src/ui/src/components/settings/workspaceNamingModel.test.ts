@@ -63,7 +63,7 @@ describe("workspaceNamingModel", () => {
     });
     expect(defaultAutoNamingModel(anthropic)).toEqual({
       id: "haiku",
-      label: "Haiku 4.5",
+      label: "Haiku 5.5",
     });
   });
 

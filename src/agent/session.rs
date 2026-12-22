@@ -179,6 +179,12 @@ impl PersistentSession {
 
         apply_artifact_opt_in(&mut cmd, settings.claude_artifact_opt_in);
 
+        // Last, so it sees every override the steps above set or removed.
+        super::model_aliases::apply_pinned_model_aliases(
+            &mut cmd,
+            !settings.backend_runtime.env.is_empty(),
+        );
+
         apply_teammate_command_override(&mut cmd, settings.team_agent_session_tabs_enabled);
 
         if let Some(env) = ws_env {

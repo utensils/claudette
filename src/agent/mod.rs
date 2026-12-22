@@ -8,6 +8,7 @@ pub mod detached_turn;
 mod environment;
 pub mod harness;
 pub mod history_seeder;
+pub mod model_aliases;
 mod naming;
 mod process;
 mod provider_subagents;
