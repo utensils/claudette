@@ -53,6 +53,7 @@ use uuid::Uuid;
 
 mod mailbox;
 mod pages;
+mod phase3;
 mod teams;
 
 const APP_VERSION: &str = "0.0.0-e2e";
@@ -1146,47 +1147,7 @@ async fn a_root_rewritten_in_the_relay_database_is_an_identity_change() {
     let pinned_fingerprint = pinned.log().account_fingerprint();
     let calls_before = account.host.calls().len();
 
-    let forger = DeviceIdentity::load_or_create_in(&MemoryStore::new(), "forger").unwrap();
-    let mut forged = vec![
-        root_entry(
-            &forger,
-            account_id,
-            DeviceKind::Desktop,
-            "desktop",
-            claudette::relay::encoding::now_ms(),
-        )
-        .unwrap(),
-    ];
-    while (forged.len() as u64) <= pinned_head + 1 {
-        let extra = DeviceIdentity::load_or_create_in(&MemoryStore::new(), "extra").unwrap();
-        let p = extra.public_identity();
-        let prev = forged.last().unwrap();
-        forged.push(
-            DeviceRecord {
-                account_id,
-                seq: forged.len() as u64,
-                prev_hash: prev.hash(),
-                created_at: claudette::relay::encoding::now_ms(),
-                signer: forger.public_identity().ed25519_public,
-                subject: p.ed25519_public,
-                body: RecordBody::Add {
-                    x25519_pub: p.x25519_public,
-                    binding_sig: p.binding_signature,
-                    kind: DeviceKind::Server,
-                    name: "e2e-host".into(),
-                },
-            }
-            .sign(&forger),
-        );
-    }
-    psql(
-        &env,
-        &format!("DELETE FROM device_log_entries WHERE account_id = '{account_id}'"),
-    )
-    .await;
-    for entry in &forged {
-        insert_log_entry(&env, account_id, entry).await;
-    }
+    phase3::rewrite_root(&env, account_id, pinned_head).await;
 
     let err = connect(
         &account.desktop,

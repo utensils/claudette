@@ -40,6 +40,20 @@
 #                 the script sets RELAY_E2E_EXPECT_MAILBOX=1, so the sharing
 #                 test fails rather than skips without them.
 #
+# The phase 3 tests (#1285) also get, from this script:
+#   RELAY_E2E_MAILBOX_DIR   the relay's mailbox storage, to rewrite a stored
+#                           body as a compromised relay could;
+#   RELAY_E2E_TAKEDOWN      a wrapper that runs the operator's
+#                           `mix relay.pages.takedown PAGE_ID` on this run's
+#                           database (no server, no port);
+#   RELAY_E2E_SECRETS, RELAY_E2E_PAGE_SECRETS
+#                           files the tests append the item ids, page ids,
+#                           links, keys and plaintext markers they make to.
+#                           After the run the script fails if any of them is
+#                           in the test output, or a page secret is in the
+#                           relay's log (PROTOCOL.md 22.1), without printing
+#                           it.
+#
 # Needs: Postgres on localhost:5432, user and password postgres (as
 # relay/config/dev.exs), mix (Elixir from relay/mise.toml), cargo, curl,
 # python3 (free port), lsof (port ownership) and psql (the key-substitution
@@ -79,6 +93,11 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/relay-e2e.XXXXXX")"
 db="claudette_relay_e2e_$(date +%s)_$$_${RANDOM}"
 relay_log="$work/relay.log"
 mailbox_dir="$work/mailbox"
+secrets="$work/secrets"
+page_secrets="$work/page-secrets"
+takedown="$work/takedown"
+# Set when a secret leaked: the logs are then kept but not printed.
+leaked=false
 relay_pid=""
 test_pid=""
 db_created=false
@@ -117,7 +136,7 @@ cleanup() {
       || log "could not drop database $db; drop it by hand"
   fi
   if [ "$status" -ne 0 ]; then
-    if [ -s "$relay_log" ]; then
+    if [ -s "$relay_log" ] && [ "$leaked" = false ]; then
       log "relay log (last 80 lines; full log in $relay_log):"
       tail -n 80 "$relay_log" >&2
     fi
@@ -167,8 +186,19 @@ resolved="$(relay_env mix run --no-start -e 'IO.puts("db=" <> to_string(Claudett
 db_created=true
 relay_env mix ecto.create
 relay_env mix ecto.migrate
-invite="$(relay_env mix relay.invite.create --uses 50 --expires-in 1h | sed -n 's/^Invite code: \([^ ]*\).*/\1/p')"
+invite="$(relay_env mix relay.invite.create --uses 100 --expires-in 1h | sed -n 's/^Invite code: \([^ ]*\).*/\1/p')"
 [ -n "$invite" ] || die "could not mint an invite code"
+
+# The operator's takedown, as the tests run it: the relay's code and this
+# run's database, without the server (no PHX_SERVER) and with every optional
+# feature off, so it binds no port and touches no storage.
+{
+  printf '#!/usr/bin/env bash\nset -euo pipefail\ncd %q\n' "$relay_dir"
+  printf 'exec env -u PHX_SERVER MIX_ENV=dev RELAY_DEV_DATABASE=%q RELAY_FEATURE_PAGES=false RELAY_FEATURE_MAILBOX=false RELAY_FEATURE_PUSH=false mix relay.pages.takedown "$1"\n' "$db"
+} >"$takedown"
+chmod 700 "$takedown"
+: >"$secrets"
+: >"$page_secrets"
 
 # 3. Start the relay. Job control puts it in its own process group, so the
 #    whole group (mix, the BEAM and its helpers) stops together, and only
@@ -226,6 +256,10 @@ set -m
   RELAY_E2E_INVITE="$invite" \
   RELAY_E2E_DATABASE_URL="$pg_url_base/$db" \
   RELAY_E2E_PSQL="$(command -v psql)" \
+  RELAY_E2E_MAILBOX_DIR="$mailbox_dir" \
+  RELAY_E2E_TAKEDOWN="$takedown" \
+  RELAY_E2E_SECRETS="$secrets" \
+  RELAY_E2E_PAGE_SECRETS="$page_secrets" \
     cargo test -p claudette-server --test relay_e2e -- \
       --ignored --nocapture --test-threads=1 ${RELAY_E2E_TESTS:-} 2>&1 | tee "$test_log"
 ) </dev/null &
@@ -234,7 +268,19 @@ set +m
 status=0
 wait "$test_pid" || status=$?
 test_pid=""
+# No secret the tests recorded may be in their output, and no page secret
+# in the relay's log, whether or not the tests passed. Fixed strings, never
+# printed.
+if [ -s "$secrets" ] && grep -qF -f "$secrets" "$test_log"; then
+  leaked=true
+  die "a secret the tests recorded (an item id, page id, link, key or marker) is in the test output; see $test_log"
+fi
+if [ -s "$page_secrets" ] && grep -qF -f "$page_secrets" "$relay_log"; then
+  leaked=true
+  die "a page id, link, key or page text is in the relay's log; see $relay_log"
+fi
 [ "$status" -eq 0 ] || exit "$status"
+log "no recorded secret in the test output or page secret in the relay log ($(wc -l <"$secrets" | tr -d ' ') checked)"
 passed="$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' "$test_log" | tail -n 1)"
 [ "${passed:-0}" -gt 0 ] || die "no test ran"
 log "passed: $passed tests against $url"
