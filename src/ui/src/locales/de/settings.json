@@ -624,6 +624,7 @@
   "repo_review_issue_backend_disabled": "{{backend}} ist in den Einstellungen deaktiviert, daher kann kein Review gestartet werden.",
   "repo_review_issue_backend_not_allowed": "{{backend}} ist ein ACP-Agent, der sich nicht auf Nur-Lesen beschränken lässt, daher kann kein Review gestartet werden.",
   "repo_review_issue_model_not_found": "Das ist kein Claude-Modell und kein Anbieter in den Einstellungen bietet es an, daher kann kein Review gestartet werden.",
+  "repo_review_issue_default_unavailable": "Der Anbieter des Standardmodells der App ist nicht verfügbar, daher kann kein Review gestartet werden.",
   "repo_review_permissions": "Berechtigungen",
   "repo_review_permission_review": "Review (nur lesen)",
   "repo_review_rules_hint": "Diese Regeln gelten immer, unabhängig vom Prompt.",

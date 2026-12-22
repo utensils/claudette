@@ -436,6 +436,7 @@
   "repo_review_issue_backend_disabled": "{{backend}} は設定で無効になっているため、レビューを開始できません。",
   "repo_review_issue_backend_not_allowed": "{{backend}} は ACP エージェントで読み取り専用に制限できないため、レビューを開始できません。",
   "repo_review_issue_model_not_found": "これは Claude のモデルではなく、設定内のどのプロバイダーも提供していないため、レビューを開始できません。",
+  "repo_review_issue_default_unavailable": "アプリのデフォルトモデルのプロバイダーが利用できないため、レビューを開始できません。",
   "repo_review_permissions": "権限",
   "repo_review_permission_review": "レビュー（読み取り専用）",
   "repo_review_rules_hint": "これらのルールは、プロンプトの内容にかかわらず常に適用されます。",

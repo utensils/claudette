@@ -643,6 +643,7 @@
   "repo_review_issue_backend_disabled": "{{backend}} est désactivé dans les Réglages, la revue ne peut donc pas démarrer.",
   "repo_review_issue_backend_not_allowed": "{{backend}} est un agent ACP, qui ne peut pas être limité à la lecture seule, la revue ne peut donc pas démarrer.",
   "repo_review_issue_model_not_found": "Ce n'est pas un modèle Claude et aucun fournisseur des Réglages ne le propose, la revue ne peut donc pas démarrer.",
+  "repo_review_issue_default_unavailable": "Le fournisseur du modèle par défaut de l'application n'est pas disponible, la revue ne peut donc pas démarrer.",
   "repo_review_permissions": "Autorisations",
   "repo_review_permission_review": "Revue (lecture seule)",
   "repo_review_rules_hint": "Ces règles s'appliquent toujours, quel que soit le prompt.",

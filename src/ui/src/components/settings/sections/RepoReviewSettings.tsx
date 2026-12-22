@@ -72,6 +72,8 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
   const hasCursor = useRef(false);
   /** The draft last sent, so a second blur doesn't send it again. */
   const sent = useRef<string | null>(null);
+  /** The draft Reset threw away; it isn't saved unless the user edits again. */
+  const discarded = useRef<string | null>(null);
   /** Writes run one at a time, so the last answer is the newest state. */
   const writes = useRef<Promise<void>>(Promise.resolve());
 
@@ -125,7 +127,7 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
     settings.prompt.source === "settings" && fallback.prompt.source === "repo";
 
   const savePrompt = () => {
-    if (draft === null) return;
+    if (draft === null || draft === discarded.current) return;
     if (draft === (sent.current ?? settings.prompt.text)) {
       if (sent.current === null) setDraft(null);
       return;
@@ -145,21 +147,36 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
         setPromptError(message);
       },
       () => {
+        setPromptError(null);
         if (sent.current === submitted) sent.current = null;
         setDraft((current) => (current === submitted ? null : current));
       },
     );
   };
 
-  const resetPrompt = () => {
-    const discarded = draft;
+  const resetPrompt = (button: HTMLButtonElement) => {
+    const dropped = draft;
+    discarded.current = dropped;
     sent.current = null;
     setPromptError(null);
     write(
       () => setReviewPrompt(repoId, null),
       setPromptError,
-      () => setDraft((current) => (current === discarded ? null : current)),
+      () => {
+        setPromptError(null);
+        setDraft((current) => (current === dropped ? null : current));
+        // The button is about to disable itself, which would drop focus.
+        const focused = document.activeElement;
+        if (focused === button || focused === document.body) {
+          textarea.current?.focus();
+        }
+      },
     );
+  };
+
+  const edit = (value: string) => {
+    discarded.current = null;
+    setDraft(value);
   };
 
   const insert = (variable: string) => {
@@ -168,7 +185,7 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
     if (!hasCursor.current) {
       field.setSelectionRange(field.value.length, field.value.length);
     }
-    insertAtCursor(field, variable, setDraft);
+    insertAtCursor(field, variable, edit);
   };
 
   const models = reviewModelOptions(registry, disable1mContext);
@@ -196,6 +213,7 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
       () =>
         setReviewModel(repoId, choice?.model ?? null, choice?.backendId ?? null),
       setModelError,
+      () => setModelError(null),
     );
   };
 
@@ -203,7 +221,7 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
     <div className={shared.fieldGroup}>
       <div className={shared.fieldLabel}>{t("repo_review_title")}</div>
       {settings.config_problems.map((problem) => (
-        <div key={problem} className={shared.error}>
+        <div key={problem} className={shared.error} role="status">
           {problem}
         </div>
       ))}
@@ -218,7 +236,7 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
           disabled={settings.prompt.source !== "settings" && draft === null}
           // Keeps the textarea from saving the text this is about to discard.
           onMouseDown={(e) => e.preventDefault()}
-          onClick={resetPrompt}
+          onClick={(e) => resetPrompt(e.currentTarget)}
         >
           {t(
             fallback.prompt.source === "repo"
@@ -244,7 +262,7 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
         ref={textarea}
         className={shared.textarea}
         value={text}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => edit(e.target.value)}
         onFocus={() => (hasCursor.current = true)}
         onBlur={savePrompt}
         rows={9}
@@ -288,9 +306,15 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
           </div>
           {settings.model_issue && (
             <div className={shared.error} role="status">
-              {t(ISSUE_KEYS[settings.model_issue.code], {
-                backend: settings.model_issue.backend,
-              })}
+              {t(
+                // With no backend chosen, the command names it "default".
+                settings.model_issue.code === "backend_unavailable" &&
+                  !settings.model.backend_id &&
+                  settings.model_issue.backend === "default"
+                  ? "repo_review_issue_default_unavailable"
+                  : ISSUE_KEYS[settings.model_issue.code],
+                { backend: settings.model_issue.backend },
+              )}
             </div>
           )}
           {modelError && (

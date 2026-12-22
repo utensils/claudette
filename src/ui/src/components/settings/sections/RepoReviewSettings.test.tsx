@@ -104,6 +104,16 @@ async function type(value: string) {
   });
 }
 
+/** What a pointer does: the press moves focus unless it is prevented. */
+async function press(label: string) {
+  await act(async () => {
+    const target = button(label);
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    if (target.dispatchEvent(down)) textarea().blur();
+    target.click();
+  });
+}
+
 async function blur() {
   await act(async () => {
     textarea().focus();
@@ -154,6 +164,101 @@ describe("RepoReviewSettings", () => {
     expect(backend.setReviewPrompt).toHaveBeenCalledWith("r1", null);
     expect(textarea().value).toBe("Repo prompt");
     expect(source()).toBe("repo_review_prompt_source_repo");
+  });
+
+  const mine = { text: "Mine", source: "settings" } as const;
+
+  it("stores nothing when the fallback is typed back", async () => {
+    await render(info({ prompt: mine }));
+    backend.setReviewPrompt.mockResolvedValue(info());
+    await type(`${DEFAULT.text}\n`);
+    await blur();
+    expect(backend.setReviewPrompt).toHaveBeenCalledExactlyOnceWith("r1", null);
+  });
+
+  it("does not let pressing Reset or a variable save the draft", async () => {
+    await render(info({ prompt: mine }));
+    backend.setReviewPrompt.mockResolvedValue(info());
+    await act(async () => textarea().focus());
+    await type("Draft");
+    await press("{number}");
+    expect(backend.setReviewPrompt).not.toHaveBeenCalled();
+    await press("repo_review_reset_default");
+    expect(backend.setReviewPrompt).toHaveBeenCalledExactlyOnceWith("r1", null);
+  });
+
+  it("does not save a discarded draft while Reset is pending or after it fails", async () => {
+    await render(info({ prompt: mine }));
+    let fail: (reason: string) => void = () => {};
+    backend.setReviewPrompt.mockReturnValue(
+      new Promise((_, reject) => (fail = reject)),
+    );
+    await type("Draft");
+    await click("repo_review_reset_default");
+    await blur();
+    await act(async () => fail("locked"));
+    await blur();
+    expect(backend.setReviewPrompt).toHaveBeenCalledExactlyOnceWith("r1", null);
+    expect(textarea().value).toBe("Draft");
+    expect(container.querySelector('[role="alert"]')!.textContent).toContain("locked");
+
+    backend.setReviewPrompt.mockResolvedValue(info({ prompt: mine }));
+    await type("Draft again");
+    await blur();
+    expect(backend.setReviewPrompt).toHaveBeenLastCalledWith("r1", "Draft again");
+  });
+
+  it("moves focus to the box after a Reset from the keyboard", async () => {
+    await render(info({ prompt: mine }));
+    backend.setReviewPrompt.mockResolvedValue(info());
+    button("repo_review_reset_default").focus();
+    await click("repo_review_reset_default");
+    expect(document.activeElement).toBe(textarea());
+  });
+
+  it("drops a save error once a queued save succeeds", async () => {
+    await render();
+    let fail: (reason: string) => void = () => {};
+    backend.setReviewPrompt
+      .mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+      .mockResolvedValue(info({ prompt: mine }));
+    await type("First");
+    await blur();
+    await type("Mine");
+    await blur();
+    await act(async () => fail("disk full"));
+    expect(backend.setReviewPrompt).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("drops a model error once a queued change succeeds", async () => {
+    await render();
+    let fail: (reason: string) => void = () => {};
+    backend.setReviewModel
+      .mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+      .mockResolvedValue(info());
+    const pick = async () => {
+      await click("repo_review_model_default");
+      await act(async () =>
+        container.querySelectorAll<HTMLButtonElement>('[role="option"]')[1].click(),
+      );
+    };
+    await pick();
+    await pick();
+    await act(async () => fail("disk full"));
+    expect(backend.setReviewModel).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("words an unavailable default provider without an id", async () => {
+    await render(
+      info({
+        model_issue: { code: "backend_unavailable", backend: "default", message: "english" },
+        config_problems: ["bad review block"],
+      }),
+    );
+    expect(container.textContent).toContain("repo_review_issue_default_unavailable");
+    expect(container.querySelector('[role="status"]')!.textContent).toBe("bad review block");
   });
 
   it("saves an edit on blur, and an emptied box as no prompt", async () => {

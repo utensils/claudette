@@ -436,6 +436,7 @@
   "repo_review_issue_backend_disabled": "{{backend}} está desativado nas Configurações, então não é possível iniciar uma revisão.",
   "repo_review_issue_backend_not_allowed": "{{backend}} é um agente ACP, que não pode ser restrito a somente leitura, então não é possível iniciar uma revisão.",
   "repo_review_issue_model_not_found": "Este não é um modelo Claude e nenhum provedor nas Configurações o oferece, então não é possível iniciar uma revisão.",
+  "repo_review_issue_default_unavailable": "O provedor do modelo padrão do aplicativo não está disponível, então não é possível iniciar uma revisão.",
   "repo_review_permissions": "Permissões",
   "repo_review_permission_review": "Revisão (somente leitura)",
   "repo_review_rules_hint": "Estas regras sempre se aplicam, seja qual for o prompt.",
