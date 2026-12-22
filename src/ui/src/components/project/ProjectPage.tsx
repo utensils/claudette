@@ -62,7 +62,7 @@ export function ProjectPage({
   ) : provider === null ? (
     <p className={styles.hint}>{t("project_prs_no_provider")}</p>
   ) : (
-    <RepoPullRequestsSection repoId={repo.id} defaultOpen />
+    <RepoPullRequestsSection repoId={repo.id} />
   );
 
   return (

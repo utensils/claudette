@@ -1,29 +1,36 @@
 // @vitest-environment happy-dom
 
-import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RepoPullRequestsSection } from "./RepoPullRequestsSection";
-import { useRepoOpenPullRequests } from "../../hooks/useRepoOpenPullRequests";
-import { openUrl } from "../../services/tauri";
-import type { PullRequest, RepoPullRequestsPayload } from "../../types/plugin";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
-  .IS_REACT_ACT_ENVIRONMENT = true;
+const tauri = vi.hoisted(() => ({
+  openUrl: vi.fn<(url: string) => Promise<void>>(),
+}));
 
+vi.mock("../../services/tauri", () => tauri);
 vi.mock("../../hooks/useRepoOpenPullRequests", () => ({
   useRepoOpenPullRequests: vi.fn(),
-}));
-vi.mock("../../services/tauri", () => ({
-  openUrl: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("../../hooks/useCreateWorkspace", () => ({
   createWorkspaceOrchestrated: vi.fn().mockResolvedValue(null),
 }));
 
-const mockedHook = vi.mocked(useRepoOpenPullRequests);
+import "../../i18n";
+import { useRepoOpenPullRequests } from "../../hooks/useRepoOpenPullRequests";
+import { useAppStore } from "../../stores/useAppStore";
+import type {
+  PullRequest,
+  PullRequestScope,
+  RepoPullRequestsPayload,
+} from "../../types/plugin";
+import type { Workspace } from "../../types/workspace";
+import { actUi, cleanupUi, renderUi } from "../ui/test-render";
+import { RepoPullRequestsSection } from "./RepoPullRequestsSection";
 
-function makePr(n: number): PullRequest {
+const NOW = new Date("2026-12-22T12:00:00Z");
+const refresh = vi.fn(async () => {});
+let payloads: Partial<Record<PullRequestScope, RepoPullRequestsPayload>>;
+
+function makePr(n: number, over: Partial<PullRequest> = {}): PullRequest {
   return {
     number: n,
     title: `PR ${n}`,
@@ -34,134 +41,283 @@ function makePr(n: number): PullRequest {
     base: "main",
     draft: false,
     ci_status: null,
-  };
-}
-
-function makePayload(
-  over: Partial<RepoPullRequestsPayload>,
-): RepoPullRequestsPayload {
-  return {
-    pull_requests: [],
-    scope: "open",
-    fetched_at: "2026-05-19T00:00:00Z",
-    error: null,
-    unsupported: false,
-    provider: "scm-github",
     ...over,
   };
 }
 
-const roots: Root[] = [];
-
-function render(): HTMLElement {
-  const container = document.createElement("div");
-  document.body.appendChild(container);
-  const root = createRoot(container);
-  roots.push(root);
-  act(() => {
-    root.render(<RepoPullRequestsSection repoId="repo-1" />);
-  });
-  return container;
+function payload(
+  scope: PullRequestScope,
+  prs: PullRequest[],
+  over: Partial<RepoPullRequestsPayload> = {},
+): RepoPullRequestsPayload {
+  return {
+    pull_requests: prs,
+    scope,
+    fetched_at: new Date(NOW.getTime() - 20_000).toISOString(),
+    error: null,
+    unsupported: false,
+    provider: "scm-github",
+    hit_limit: false,
+    current_user: "me",
+    ...over,
+  };
 }
 
-function expand(container: HTMLElement) {
-  const header = container.querySelector("button");
-  act(() => {
-    header?.click();
+function setOpen(prs: PullRequest[], over: Partial<RepoPullRequestsPayload> = {}) {
+  payloads.open = payload("open", prs, over);
+}
+
+const render = async () =>
+  (await renderUi(<RepoPullRequestsSection repoId="repo-1" />)).container;
+
+const rowTitles = (ui: HTMLElement) =>
+  [...ui.querySelectorAll('tbody th [role="link"]')].map((el) => el.textContent);
+
+const radios = (ui: HTMLElement) =>
+  [...ui.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+
+const button = (ui: HTMLElement, text: string) =>
+  [...ui.querySelectorAll("button")].find((b) => b.textContent === text);
+
+async function change(el: HTMLInputElement | HTMLSelectElement, value: string) {
+  const proto = el instanceof HTMLSelectElement ? HTMLSelectElement : HTMLInputElement;
+  await actUi(() => {
+    Object.getOwnPropertyDescriptor(proto.prototype, "value")?.set?.call(el, value);
+    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
   });
 }
 
 beforeEach(() => {
-  mockedHook.mockReset();
+  vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+  payloads = { review_requested: payload("review_requested", []) };
+  refresh.mockClear();
+  tauri.openUrl.mockReset().mockResolvedValue(undefined);
+  vi.mocked(useRepoOpenPullRequests).mockImplementation((repoId, scope) => ({
+    payload: repoId ? payloads[scope] : undefined,
+    isStale: false,
+    loading: false,
+    refresh,
+  }));
+  useAppStore.setState({ workspaceScmLinks: {}, workspaces: [] });
 });
 
-afterEach(() => {
-  act(() => {
-    roots.forEach((r) => r.unmount());
+afterEach(async () => {
+  await cleanupUi();
+  vi.useRealTimers();
+});
+
+describe("filters and counts", () => {
+  const prs = [
+    makePr(1, { author: "me", labels: [{ name: "bug", color: "ff0000" }] }),
+    makePr(2, { author: "tess" }),
+    makePr(3, { author: "jonas" }),
+  ];
+
+  it("counts each filter and switches between them", async () => {
+    setOpen(prs);
+    payloads.review_requested = payload("review_requested", [prs[1], prs[2]]);
+    const ui = await render();
+    expect(radios(ui).map((r) => r.textContent)).toEqual([
+      "All open3",
+      "Needs my review2",
+      "Mine1",
+    ]);
+    await actUi(() => radios(ui)[1].click());
+    expect(rowTitles(ui)).toEqual(["PR 2", "PR 3"]);
+    await actUi(() => radios(ui)[2].click());
+    expect(rowTitles(ui)).toEqual(["PR 1"]);
   });
-  roots.length = 0;
-  document.body.innerHTML = "";
+
+  it("asks the provider for Mine when the login is unknown", async () => {
+    setOpen(prs, { current_user: null });
+    payloads.review_requested = payload("review_requested", [], { current_user: null });
+    payloads.mine = payload("mine", [prs[2]], { current_user: null });
+    const ui = await render();
+    await actUi(() => radios(ui)[2].click());
+    expect(rowTitles(ui)).toEqual(["PR 3"]);
+    expect(radios(ui)[2].textContent).toBe("Mine1");
+  });
+
+  it("narrows by label, person and search, and can clear them", async () => {
+    setOpen(prs);
+    const ui = await render();
+    const [label, person] = ui.querySelectorAll("select");
+    await change(label, "bug");
+    expect(rowTitles(ui)).toEqual(["PR 1"]);
+    await change(label, "");
+    await change(person, "tess");
+    expect(rowTitles(ui)).toEqual(["PR 2"]);
+    await change(ui.querySelector("input")!, "nothing like this");
+    expect(ui.textContent).toContain("No pull requests match these filters");
+    await actUi(() => button(ui, "Clear filters")!.click());
+    expect(rowTitles(ui)).toHaveLength(3);
+  });
+
+  it("offers all open when nothing needs your review", async () => {
+    setOpen(prs);
+    const ui = await render();
+    await actUi(() => radios(ui)[1].click());
+    expect(ui.textContent).toContain("Nothing needs your review");
+    expect(ui.textContent).toContain("3 other pull requests are open.");
+    await actUi(() => button(ui, "Show all open")!.click());
+    expect(rowTitles(ui)).toHaveLength(3);
+  });
 });
 
-describe("RepoPullRequestsSection error/cache handling", () => {
-  it("keeps cached PR rows visible behind a non-destructive banner on refresh failure", () => {
-    mockedHook.mockReturnValue({
-      payload: makePayload({
-        pull_requests: [makePr(10), makePr(11)],
-        error: "rate limited",
+describe("limits", () => {
+  const many = Array.from({ length: 50 }, (_, i) => makePr(i + 1));
+
+  it("says the list was cut off and does not present 50 as the total", async () => {
+    setOpen(many, { hit_limit: true });
+    const ui = await render();
+    expect(radios(ui)[0].textContent).toBe("All open50+");
+    expect(ui.textContent).toContain("Showing the 50 most recently opened");
+  });
+
+  it("shows ten rows plus any with a workspace until expanded", async () => {
+    setOpen(many);
+    useAppStore.setState({
+      workspaces: [{ id: "w1", name: "review-40", status: "Active" } as Workspace],
+      workspaceScmLinks: {
+        w1: {
+          workspace_id: "w1",
+          repo_id: "repo-1",
+          kind: "pr",
+          number: 40,
+          url: "",
+          title: "",
+          created_at: "2026-01-01 00:00:00",
+        },
+      },
+    });
+    const ui = await render();
+    expect(rowTitles(ui)).toHaveLength(11);
+    expect(ui.querySelector('[aria-label="Go to workspace review-40"]')).toBeTruthy();
+    await actUi(() => button(ui, "Show all (50)")!.click());
+    expect(rowTitles(ui)).toHaveLength(50);
+  });
+});
+
+describe("stale and error states", () => {
+  const failed = { error: "rate limited", fetched_at: "2026-12-22T11:48:00Z" };
+
+  it("keeps the old rows and says how old they are", async () => {
+    setOpen([makePr(10)], failed);
+    const ui = await render();
+    expect(rowTitles(ui)).toEqual(["PR 10"]);
+    expect(ui.textContent).toContain("Couldn't refresh");
+    expect(ui.textContent).toContain("Showing pull requests from 12m ago.");
+    await actUi(() => button(ui, "Retry")!.click());
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it("shows only the error when nothing is cached", async () => {
+    setOpen([], failed);
+    const ui = await render();
+    expect(ui.textContent).toContain("Could not load pull requests.");
+    expect(ui.textContent).not.toContain("ago");
+    expect(radios(ui)[0].textContent).toBe("All open");
+  });
+
+  it("says how to sign in", async () => {
+    setOpen([], { error: "CLI tool 'gh' is not authenticated" });
+    const ui = await render();
+    expect(ui.textContent).toContain("GitHub isn't signed in");
+    expect(ui.textContent).toContain("gh auth login");
+  });
+
+  it("dates the rows and refreshes on demand", async () => {
+    setOpen([makePr(1)]);
+    const ui = await render();
+    expect(ui.textContent).toContain("Updated 20s ago");
+    await actUi(() =>
+      ui.querySelector<HTMLButtonElement>('[aria-label="Refresh pull requests"]')!.click(),
+    );
+    expect(refresh).toHaveBeenCalled();
+  });
+});
+
+describe("rows", () => {
+  it("renders an old cached row with blank cells", async () => {
+    setOpen([
+      makePr(42, {
+        labels: [],
+        assignees: [],
+        requested_reviewers: [],
+        latest_reviews: [],
+        review_decision: null,
+        updated_at: null,
+        head_sha: null,
+        is_fork: null,
       }),
-      isStale: false,
-      loading: false,
-      refresh: vi.fn(),
-    });
-    const container = render();
-    expand(container);
-
-    expect(container.textContent).toContain("PR 10");
-    expect(container.textContent).toContain("PR 11");
-    expect(container.textContent).toContain("showing cached results");
-    expect(container.textContent).not.toContain(
-      "Could not load pull requests.",
-    );
+    ]);
+    const ui = await render();
+    const cells = [...ui.querySelectorAll("tbody td")].map((td) => td.textContent);
+    expect(cells.slice(1)).toEqual(["", "", ""]);
+    expect(ui.textContent).not.toContain("From a fork");
+    expect(ui.textContent).not.toContain("Nobody assigned");
   });
 
-  it("replaces the list with an error banner when nothing is cached", () => {
-    mockedHook.mockReturnValue({
-      payload: makePayload({ pull_requests: [], error: "boom" }),
-      isStale: false,
-      loading: false,
-      refresh: vi.fn(),
-    });
-    const container = render();
-    expand(container);
-    expect(container.textContent).toContain("Could not load pull requests.");
+  it("names the state, the people and the fork", async () => {
+    setOpen([
+      makePr(1, {
+        author: "mira",
+        is_fork: true,
+        failing_checks: 2,
+        ci_status: "pending",
+        latest_reviews: [{ login: "jonas", state: "APPROVED", submitted_at: null }],
+        requested_reviewers: [{ login: "me", name: null, kind: "user" }],
+      }),
+      makePr(2, { state: "draft", draft: true }),
+    ]);
+    const ui = await render();
+    for (const name of ["Open", "Draft", "mira, author", "jonas, approved", "you, review requested"]) {
+      expect(ui.querySelector(`[aria-label="${name}"]`), name).toBeTruthy();
+    }
+    expect(ui.textContent).toContain("From a fork");
+    expect(ui.textContent).toContain("2 checks failing");
+    expect(ui.textContent).toContain("Your review requested");
+    expect(ui.textContent).toContain("1 approval");
   });
 
-  it("activates a row on Space as well as Enter (role=button a11y)", () => {
-    mockedHook.mockReturnValue({
-      payload: makePayload({ pull_requests: [makePr(10)] }),
-      isStale: false,
-      loading: false,
-      refresh: vi.fn(),
-    });
-    const container = render();
-    expand(container);
-    vi.mocked(openUrl).mockClear();
-
-    const row = container.querySelector('[role="button"]');
-    expect(row).toBeTruthy();
-    act(() => {
-      row?.dispatchEvent(
-        new KeyboardEvent("keydown", { key: " ", bubbles: true }),
-      );
-    });
-    expect(vi.mocked(openUrl)).toHaveBeenCalledWith(
-      "https://example.com/pull/10",
-    );
+  it("puts only a valid label colour in a style", async () => {
+    setOpen([
+      makePr(1, {
+        labels: [
+          { name: "ok", color: "00ff00" },
+          { name: "evil", color: "0;background:url(x)" },
+        ],
+      }),
+    ]);
+    const ui = await render();
+    const styled = [...ui.querySelectorAll("tbody [style]")].map((el) => el.getAttribute("style"));
+    expect(styled.join()).toContain(`#${"00ff00"}`);
+    expect(styled.join()).not.toContain("url(");
   });
 
-  it("renders the honest 'New workspace in this repo' context-menu label", () => {
-    mockedHook.mockReturnValue({
-      payload: makePayload({ pull_requests: [makePr(10)] }),
-      isStale: false,
-      loading: false,
-      refresh: vi.fn(),
-    });
-    const container = render();
-    expand(container);
+  it("opens the PR from its title link", async () => {
+    setOpen([makePr(10)]);
+    const ui = await render();
+    await actUi(() => ui.querySelector<HTMLButtonElement>('tbody [role="link"]')!.click());
+    expect(tauri.openUrl).toHaveBeenCalledWith("https://example.com/pull/10");
+  });
 
-    // Right-click the PR row to open the context menu.
-    const row = container.querySelector('[role="button"]');
-    expect(row).toBeTruthy();
-    act(() => {
-      row?.dispatchEvent(
+  it("keeps the context menu", async () => {
+    setOpen([makePr(10)]);
+    const ui = await render();
+    await actUi(() => {
+      ui.querySelector("tbody tr")!.dispatchEvent(
         new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }),
       );
     });
-    const menuText = document.body.textContent ?? "";
-    // The action no longer claims to check out the PR branch — it only
-    // creates a workspace on the repo's default branch.
-    expect(menuText).toContain("New workspace in this repo");
-    expect(menuText).not.toContain("Create workspace for this branch");
+    const menu = document.body.textContent ?? "";
+    for (const item of [
+      "Open in browser",
+      "Copy URL",
+      "New workspace in this repo",
+      "Send to new workspace",
+    ]) {
+      expect(menu).toContain(item);
+    }
   });
 });

@@ -23,12 +23,31 @@ Turn on **Show open issues in project view** to also list open issues, above the
   Mine and Assigned are kept separate because the workflows differ — "what did I file?" vs. "what's on my plate?". There's no **Review** option (GitHub issues have no review-requested concept).
 
   Click a row to open the issue in your browser; right-click for Open / Copy URL.
-- **Pull requests** — open PRs with a scope selector at the section header:
-  - **Open** — every open PR on the repo
-  - **Mine** — open PRs authored by you (`@me` via `gh` / `glab`)
-  - **Review** — open PRs where review is requested from you
+- **Pull requests** — a table of the open PRs, described under [The pull request table](#the-pull-request-table).
 
-Each PR row shows the PR's number, a CI-tinted state icon (open / draft / merged / closed; the open variant tints by CI status), title, `base ← branch`, and author.
+## The pull request table
+
+| Column | Shows |
+| --- | --- |
+| **Pull request** | Open or draft icon, the title (opens the PR in your browser; hover for `base ← branch`), number, lines added and removed, check results with the number failing, **From a fork**, and labels. |
+| **People** | The author, then reviewers and assignees. A small icon marks approved, changes requested, review requested or commented, and each badge is named for screen readers and on hover. You appear as **you**. |
+| **Review** | Where the PR stands: your review requested, changes requested (and by whom), approved, waiting on review, review required, or draft. |
+| **Updated** | How long ago the PR last changed. |
+| **Your workspace** | The workspace already made for this PR, if any. |
+
+Cells stay blank when the provider, or a list cached by an earlier version, doesn't have the information.
+
+Above the table:
+
+- **All open**, **Needs my review** and **Mine**, each with a count. **Needs my review** asks the provider, so requests made to your teams count.
+- **Label** and **Person** filters, and a search over title, number and branch.
+- **Updated … ago** and a refresh button. If a refresh fails, the earlier rows stay on screen and the page says how old they are. If the `gh` or `glab` CLI isn't signed in, it says which command to run.
+
+The provider is asked for at most 50 pull requests. When the list is full, the page says **Showing the 50 most recently opened** and counts read **50+**; the filters and search apply to those 50.
+
+The first 10 rows show, plus any that have a workspace; **Show all** expands the rest. At narrow widths the table scrolls sideways inside its box.
+
+## Row actions
 
 Right-click any issue or PR row for:
 
@@ -51,14 +70,14 @@ Right-click any issue or PR row for:
 
 When you send an issue or PR to a workspace, Claudette records the link — which workspace was spun up for which upstream item — and surfaces it on both sides:
 
-- **In the project view**, dispatched issues/PRs are lifted into a collapsible **"In progress"** group at the top of the list, above the plain **"Open"** group — so they stay visible even if they'd otherwise sit past the row cap. Each dispatched row also carries an accent-tinted **badge** with its workspace's name; click the badge (or the right-click **Go to workspace** item) to jump straight to it. No more sending the same issue to two workspaces by accident.
+- **In the project view**, a dispatched issue or PR carries an accent-tinted **badge** with its workspace's name (for PRs, in the **Your workspace** column); click the badge, or the right-click **Go to workspace** item, to jump straight to it. Dispatched issues are also lifted into a collapsible **"In progress"** group above the **"Open"** group. Both stay visible even if they'd otherwise sit past the row cap. No more sending the same issue to two workspaces by accident.
 - **On the workspace**, the chat header breadcrumb gains a `#<N> — <title>` pill (click it to open the issue/PR in your browser), and the sidebar workspace row gains a small accent dot whose tooltip names the item. Both make it obvious what each workspace is for.
 
 The link is keyed on the workspace — one workspace owns at most one item. It survives an **archive → restore** round-trip: archiving a workspace only hides its badge, it doesn't drop the link. Hard-deleting the workspace drops the link for good.
 
 Pull request links are always on. Issue links belong to the optional Issues list: with **Show open issues in project view** turned off, no issue links are written and their badges, breadcrumbs, and sidebar dots are hidden.
 
-The lists poll every 60 seconds while they are on screen: not while the window is hidden or another view, Settings or the other tab is open, so Claudette doesn't burn your `gh` / `glab` rate-limit budget for a tab you walked away from. The Refresh button in each section header forces an immediate fresh fetch.
+The lists poll every 60 seconds while they are on screen: not while the window is hidden or another view, Settings or the other tab is open, so Claudette doesn't burn your `gh` / `glab` rate-limit budget for a tab you walked away from. The Refresh button forces an immediate fresh fetch, and keeps the rows you already have if that fetch fails.
 
 ## Review workspaces
 
@@ -102,7 +121,7 @@ Issue/PR ↔ workspace associations live in a separate local table (`workspace_s
 ## Limits
 
 - Default 10 visible rows; click **Show all (N)** to expand to 50. Beyond 50, use the provider's web UI.
-- Sort: `updated_at DESC` (matches `gh` / `glab` defaults). No client-side resort.
+- Rows keep the order `gh` / `glab` return them in. No client-side resort.
 - Avatars are not rendered in v1 to keep the GitHub rate-limit footprint flat. A separate setting may add them later behind a per-plugin URL allowlist.
 - "New workspace in this repo" (PR row right-click) creates a workspace on the repo's default base branch and surfaces the PR head branch in a toast. Threading the PR branch through the create flow lands as a follow-up — see the issue tracker.
 

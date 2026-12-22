@@ -11,9 +11,7 @@ const tauri = vi.hoisted(() => ({
 
 vi.mock("../../services/tauri", () => tauri);
 vi.mock("./RepoPullRequestsSection", () => ({
-  RepoPullRequestsSection: ({ defaultOpen }: { defaultOpen?: boolean }) => (
-    <div data-testid="prs" data-open={String(!!defaultOpen)} />
-  ),
+  RepoPullRequestsSection: () => <div data-testid="prs" />,
 }));
 vi.mock("./RepoIssuesSection", () => ({
   RepoIssuesSection: () => <div data-testid="issues" />,
@@ -117,12 +115,12 @@ afterEach(async () => {
 });
 
 describe("ProjectPage", () => {
-  it("shows the header, the expanded PR list and no issues by default", async () => {
+  it("shows the header, the PR list and no issues by default", async () => {
     const { container } = await renderUi(page());
     expect(container.querySelector("h1")?.textContent).toBe("alpha");
     expect(container.querySelectorAll("h1")).toHaveLength(1);
     expect(container.textContent).toContain("/tmp/alpha· branches from main");
-    expect(container.querySelector('[data-testid="prs"]')?.getAttribute("data-open")).toBe("true");
+    expect(container.querySelector('[data-testid="prs"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="issues"]')).toBeNull();
 
     const open = container.querySelector<HTMLButtonElement>('[aria-label="Open on GitHub"]');
