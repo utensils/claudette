@@ -179,9 +179,11 @@ export function ReviewOptionsPanel({
     };
   }, [anchor]);
 
+  // Only once placed: a real browser can't focus a hidden element.
+  const placed = position !== null;
   useEffect(() => {
-    panel.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
-  }, []);
+    if (placed) panel.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+  }, [placed]);
 
   const options = reviewModelOptions(registry, disable1mContext);
   const choice = decodeReviewModel(registry, modelValue);

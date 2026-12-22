@@ -178,6 +178,21 @@ describe("ReviewSplitButton", () => {
     });
   });
 
+  it("focuses the panel only once it can be seen", async () => {
+    const seen: string[] = [];
+    const focus = HTMLElement.prototype.focus;
+    const spy = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      seen.push(this.closest<HTMLElement>('[role="dialog"]')?.style.visibility ?? "outside");
+      focus.call(this);
+    });
+    await render();
+    await click(arrow());
+    spy.mockRestore();
+    expect(seen).toEqual([""]);
+  });
+
   it("closes on Escape and returns focus to the arrow", async () => {
     await render();
     await click(arrow());
