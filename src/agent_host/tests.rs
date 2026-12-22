@@ -16,6 +16,7 @@ use super::turn::{
 use super::*;
 use crate::db::Database;
 use crate::db::test_support::{make_repo, make_workspace};
+use crate::model::SessionStatus;
 
 fn spec() -> SendSpec {
     SendSpec {
@@ -408,4 +409,51 @@ async fn the_fake_keeps_sessions_prompts_and_failures_like_the_app() {
         .extend([Op::Send, Op::CreateSession]);
     assert!(host.send_prompt(&session, "go", &spec()).await.is_err());
     assert!(host.create_session("w", "Bot").await.is_err());
+}
+
+/// The app's Stop drains a session's prompts, and archiving drops its agent
+/// and archives the row: a reply that comes later has nowhere to go.
+#[tokio::test]
+async fn a_stopped_or_archived_session_takes_no_reply() {
+    let (_dir, fake, host) = host();
+    let stopped = host.create_session("w", "Stopped").await.unwrap();
+    let archived = host.create_session("w", "Archived").await.unwrap();
+    let other = host.create_session("w", "Other").await.unwrap();
+    for session in [&stopped, &archived, &other] {
+        fake.ask(
+            session,
+            SessionPendingPrompt {
+                request_id: "p1".into(),
+                tool_name: "AskUserQuestion".into(),
+                input: json!({}),
+            },
+        );
+    }
+    let answer = || PromptReply::Answer {
+        answers: Default::default(),
+    };
+
+    host.stop_agent(&stopped).await.unwrap();
+    host.archive_session(&archived).await.unwrap();
+    for session in [&stopped, &archived] {
+        assert!(host.pending_requests(session).await.is_empty());
+        assert!(!host.has_pending_request(session, "p1").await);
+        let reply = host.respond_to_request(session, "p1", answer()).await;
+        assert!(reply.is_err(), "{reply:?}");
+    }
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|c| matches!(c, Call::Respond { .. })),
+        "no reply was delivered"
+    );
+
+    let db = Database::open(host.db_path()).unwrap();
+    let status = |id: &str| db.get_chat_session(id).unwrap().unwrap().status;
+    assert_eq!(status(&archived), SessionStatus::Archived);
+    assert_eq!(status(&stopped), SessionStatus::Active);
+    // Another session's prompt is untouched.
+    let reply = host.respond_to_request(&other, "p1", answer()).await;
+    assert_eq!(reply, Ok(0));
 }

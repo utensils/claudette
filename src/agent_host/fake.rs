@@ -194,6 +194,8 @@ impl AgentHost for FakeAgentHost {
         self.log(Call::Stop {
             session: chat_session_id.into(),
         });
+        // As the app's Stop does: a drained prompt can no longer be answered.
+        self.pending.lock().unwrap().remove(chat_session_id);
         self.set_idle(chat_session_id);
         Ok(())
     }
@@ -202,8 +204,13 @@ impl AgentHost for FakeAgentHost {
         self.log(Call::Archive {
             session: chat_session_id.into(),
         });
+        // As in the app, the agent entry goes with its prompts, then the row
+        // is archived.
         self.live.lock().unwrap().remove(chat_session_id);
-        Ok(())
+        self.pending.lock().unwrap().remove(chat_session_id);
+        Database::open(&self.db_path)
+            .and_then(|db| db.archive_chat_session_only(chat_session_id))
+            .map_err(|e| e.to_string())
     }
 
     async fn live_sessions(&self) -> HashMap<String, SessionLiveness> {
