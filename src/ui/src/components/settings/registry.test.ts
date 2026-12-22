@@ -93,6 +93,7 @@ describe("sections", () => {
       "models",
       "new-chat-defaults",
       "pinned-prompts",
+      "bots",
       "claude-flags",
       "documents",
       "automation",
