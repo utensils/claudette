@@ -643,50 +643,47 @@ async fn a_fix_round_that_waited_out_a_restart_restores_nothing() {
     assert_eq!(f.workspace(&old).status, WorkspaceStatus::Archived);
 }
 
-/// The implement spawn releases the restore lock only after its run is
-/// planned. The lock is fair, so a waiter queued behind the spawn gets it
-/// the moment the spawn lets go: it must find the planned run then. (A
-/// `task_restart` is such a waiter; finding the run is what refuses it.)
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+/// The implement spawn keeps the restore lock until its run is planned: a
+/// `task_restart` that gets the lock after it must find that run, which is
+/// what refuses it. Looked at from inside the spawn, each time it asks for
+/// the runtime. The last time with no run on the task yet is right before
+/// the plan (`plan_spawning_by`), and the lock must still be held there.
+#[tokio::test]
 async fn an_implement_spawn_holds_the_restore_lock_until_its_run_is_planned() {
-    use claudette::model::RunStatus;
-    let f = Arc::new(fx());
+    tokio::task_local! {
+        /// Set in the spawn's own task: the wake of the run `worked` stopped
+        /// uses the host in the background too, at any moment.
+        static IN_SPAWN: ();
+    }
+    let f = fx();
     let old = f.worked().await;
-    let held = f.host.runtime().restore_lock(&old).lock_owned().await;
-    let spawn = {
-        let f = f.clone();
-        tokio::spawn(async move { f.spawn().await })
-    };
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(!spawn.is_finished(), "the spawn waits for the lock");
-    let waiter = {
-        let (f, old) = (f.clone(), old.clone());
-        tokio::spawn(async move {
-            let _lock = f.host.runtime().restore_lock(&old).lock_owned().await;
-            f.db()
-                .list_factory_runs(&f.a.id)
+    let task_id = f.task().id;
+    let lock = f.host.runtime().restore_lock(&old);
+    let held_before_plan = Arc::new(Mutex::new(Vec::new()));
+    *f.fake.on_runtime.lock().unwrap() = Some({
+        let (path, seen) = (f.path.clone(), held_before_plan.clone());
+        Arc::new(move || {
+            if IN_SPAWN.try_with(|_| ()).is_err() {
+                return;
+            }
+            let db = Database::open(&path).unwrap();
+            let planned = claudette::factory::orchestration::active_worker_run(&db, &task_id)
                 .unwrap()
-                .into_iter()
-                .filter(|r| {
-                    r.task_id.is_some()
-                        && matches!(
-                            r.status,
-                            RunStatus::Queued | RunStatus::Running | RunStatus::NeedsAttention
-                        )
-                })
-                .count()
+                .is_some();
+            if !planned {
+                seen.lock().unwrap().push(lock.try_lock().is_err());
+            }
         })
-    };
-    // The waiter is queued behind the spawn. Every step of the spawn now
-    // takes a while, so an early release would leave the waiter plenty of
-    // time before the plan.
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    *f.fake.db_open_delay.lock().unwrap() = std::time::Duration::from_millis(50);
-    drop(held);
-    let unsettled = waiter.await.unwrap();
-    *f.fake.db_open_delay.lock().unwrap() = std::time::Duration::ZERO;
-    let (_, ws) = spawn.await.unwrap().unwrap();
-    assert_eq!(unsettled, 1, "the lock was free before the run was planned");
+    });
+    let (_, ws) = IN_SPAWN.scope((), f.spawn()).await.unwrap();
+    *f.fake.on_runtime.lock().unwrap() = None;
+
+    let held = held_before_plan.lock().unwrap().clone();
+    assert_eq!(
+        held.last(),
+        Some(&true),
+        "the lock was free before the run was planned: {held:?}"
+    );
     assert_eq!(ws, old, "the run continues in the task's workspace");
 }
 

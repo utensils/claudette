@@ -86,9 +86,10 @@ pub(crate) struct FakeHost {
     pub worktree_base: Mutex<Option<PathBuf>>,
     /// How long a send takes, to widen race windows.
     pub send_delay: Mutex<Duration>,
-    /// How long every database open through this host blocks its thread,
-    /// to widen the windows between the orchestrator's steps.
-    pub db_open_delay: Mutex<Duration>,
+    /// Runs whenever the orchestrator asks for the runtime, in the calling
+    /// task. It does so right before it plans a run, among other places. The
+    /// hook must not call `runtime()` itself.
+    pub on_runtime: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub on_create_workspace: Mutex<Option<Hook>>,
     /// Runs once the workspace row exists, while its setup would run.
     pub on_workspace_setup: Mutex<Option<Hook>>,
@@ -148,7 +149,7 @@ impl FakeHost {
             create_workspace_delay: Mutex::new(Duration::ZERO),
             worktree_base: Mutex::default(),
             send_delay: Mutex::new(Duration::ZERO),
-            db_open_delay: Mutex::new(Duration::ZERO),
+            on_runtime: Mutex::default(),
             on_create_workspace: Mutex::default(),
             on_workspace_setup: Mutex::default(),
             on_send: Mutex::default(),
@@ -232,14 +233,14 @@ impl FactoryHost for FakeHost {
         if *self.fail_db_open_at.lock().unwrap() == Some(n) {
             return &self.bad_db_path;
         }
-        let delay = *self.db_open_delay.lock().unwrap();
-        if !delay.is_zero() {
-            std::thread::sleep(delay);
-        }
         &self.db_path
     }
 
     fn runtime(&self) -> &FactoryRuntime {
+        let hook = self.on_runtime.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook();
+        }
         &self.runtime
     }
 
