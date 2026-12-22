@@ -208,6 +208,7 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
 /// injection in the PR would ask for exactly this command).
 fn refuse_inside_agent(is_set: impl Fn(&str) -> bool) -> Result<(), Box<dyn Error>> {
     let keys = [
+        super::factory::SESSION_ENV,
         claudette::child_run::ENV_CHILD_AUTH,
         claudette::code_trust::ENV_UNTRUSTED,
     ];
@@ -413,7 +414,11 @@ mod tests {
     #[test]
     fn allow_code_is_refused_for_agents_and_untrusted_shells() {
         assert!(refuse_inside_agent(|_| false).is_ok());
-        for key in ["CLAUDETTE_CHILD_AUTH", "CLAUDETTE_CODE_UNTRUSTED"] {
+        for key in [
+            "CLAUDETTE_SESSION_ID",
+            "CLAUDETTE_CHILD_AUTH",
+            "CLAUDETTE_CODE_UNTRUSTED",
+        ] {
             assert!(refuse_inside_agent(|k| k == key).is_err(), "{key}");
         }
     }

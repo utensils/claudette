@@ -296,5 +296,9 @@
   "claude_account_repo_default": "Padrão do repositório",
   "claude_account_switch_hint": "Vale a partir da próxima mensagem. O chat continua com a nova conta.",
   "claude_account_switch_failed": "Não foi possível trocar a conta Claude.",
-  "claude_account_lookup_failed": "Não foi possível saber qual conta Claude este workspace usa, então o login não foi iniciado. Tente novamente."
+  "claude_account_lookup_failed": "Não foi possível saber qual conta Claude este workspace usa, então o login não foi iniciado. Tente novamente.",
+  "untrusted_code_label": "Código de um fork",
+  "untrusted_code_message": "Este workspace contém código de um fork, então o script de configuração, o ambiente e a configuração de agentes dele estão desativados. Leia as mudanças antes de permitir.",
+  "untrusted_code_allow": "Permitir neste workspace",
+  "untrusted_code_allow_failed": "Não foi possível permitir o código deste workspace: {{error}}"
 }

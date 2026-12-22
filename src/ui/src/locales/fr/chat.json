@@ -734,5 +734,9 @@
   "claude_account_repo_default": "Valeur par défaut du dépôt",
   "claude_account_switch_hint": "Prend effet au prochain message. Le chat reprend avec le nouveau compte.",
   "claude_account_switch_failed": "Impossible de changer de compte Claude.",
-  "claude_account_lookup_failed": "Impossible de savoir quel compte Claude utilise cet espace de travail ; la connexion n'a pas démarré. Réessayez."
+  "claude_account_lookup_failed": "Impossible de savoir quel compte Claude utilise cet espace de travail ; la connexion n'a pas démarré. Réessayez.",
+  "untrusted_code_label": "Code issu d'un fork",
+  "untrusted_code_message": "Cet espace de travail contient du code issu d'un fork : son script d'installation, son environnement et sa configuration d'agents sont désactivés. Lisez les modifications avant de les autoriser.",
+  "untrusted_code_allow": "Autoriser pour cet espace de travail",
+  "untrusted_code_allow_failed": "Impossible d'autoriser le code de cet espace de travail : {{error}}"
 }

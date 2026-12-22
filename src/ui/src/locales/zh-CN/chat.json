@@ -290,5 +290,9 @@
   "claude_account_repo_default": "仓库默认",
   "claude_account_switch_hint": "从下一条消息开始生效。聊天将以新账号继续。",
   "claude_account_switch_failed": "无法切换 Claude 账号。",
-  "claude_account_lookup_failed": "无法确定此工作区使用的 Claude 账号,因此未开始登录。请重试。"
+  "claude_account_lookup_failed": "无法确定此工作区使用的 Claude 账号,因此未开始登录。请重试。",
+  "untrusted_code_label": "来自分叉的代码",
+  "untrusted_code_message": "此工作区包含来自分叉的代码,因此其设置脚本、环境和代理配置均已关闭。请先阅读更改再允许。",
+  "untrusted_code_allow": "允许在此工作区运行",
+  "untrusted_code_allow_failed": "无法允许此工作区的代码:{{error}}"
 }

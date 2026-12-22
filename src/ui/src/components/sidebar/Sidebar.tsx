@@ -74,6 +74,7 @@ import { RepoAttentionCount } from "./RepoAttentionCount";
 import type { ChatSession } from "../../types";
 import styles from "./Sidebar.module.css";
 import rowStyles from "./WorkspaceRow.module.css";
+import { isCodeUntrusted } from "../../utils/codeTrust";
 
 
 function pickClaudeSessionId(
@@ -411,7 +412,8 @@ export const Sidebar = memo(function Sidebar() {
         } catch {
           // No config or error reading it — fall back to per-repo override.
         }
-        if (script && !repo.archive_script_auto_run) {
+        // Untrusted code: the backend skips the script, so don't ask about it.
+        if (script && !repo.archive_script_auto_run && !(ws && isCodeUntrusted(ws))) {
           openModal("confirmArchiveScript", {
             workspaceId: wsId,
             repoId: repo.id,

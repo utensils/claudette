@@ -15,6 +15,7 @@ import { prepareCrossHarnessMigration, submitAgentApproval, submitPlanApproval }
 import { createChatSession } from "./chatSessions";
 import { closePty, spawnPty, writePty } from "./pty";
 import { loadCommitFileDiff } from "./diff";
+import { allowWorkspaceCode } from "./workspace";
 
 describe("remote routing", () => {
   beforeEach(() => {
@@ -54,6 +55,18 @@ describe("remote routing", () => {
     expect(invoke).toHaveBeenCalledWith("submit_agent_approval", {
       sessionId: "remote-session", toolUseId: "child-2", approved: false, reason: null,
     });
+  });
+
+  it("allows a workspace's code where the workspace lives", async () => {
+    sendRemoteCommand.mockResolvedValue({ changed: true });
+    invoke.mockResolvedValue(true);
+    expect(await allowWorkspaceCode("remote-ws")).toBe(true);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(sendRemoteCommand).toHaveBeenCalledWith("conn-1", "allow_workspace_code", {
+      workspace_id: "remote-ws",
+    });
+    await allowWorkspaceCode("local-ws");
+    expect(invoke).toHaveBeenCalledWith("allow_workspace_code", { id: "local-ws" });
   });
 
   it("keeps local sessions on the local command", async () => {

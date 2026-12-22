@@ -5,6 +5,7 @@ import {
 } from "../../stores/useAppStore";
 import { selectTerminalViewActive } from "../../stores/slices/terminalSlice";
 import { Sidebar } from "../sidebar/Sidebar";
+import { UntrustedCodeBanner } from "./UntrustedCodeBanner";
 import { ChatPanel } from "../chat/ChatPanel";
 import { FactoryWorkspaceFrame } from "../factory/FactoryWorkspaceFrame";
 import { DiffViewer } from "../diff/DiffViewer";
@@ -214,6 +215,9 @@ export function AppLayout() {
                 <TerminalView workspaceId={schedulerOpen ? null : selectedWorkspaceId} />
               </div>
             </div>
+            {!schedulerOpen && !documentsOpen && selectedWorkspaceId && (
+              <UntrustedCodeBanner key={selectedWorkspaceId} workspaceId={selectedWorkspaceId} />
+            )}
           </div>
           {!schedulerOpen && !documentsOpen && selectedWorkspaceId && documentPane && (
             <DocumentPane

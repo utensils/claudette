@@ -63,6 +63,20 @@ export function wakeWorkspace(id: string): Promise<boolean> {
   return invoke("wake_workspace", { id });
 }
 
+/** Let an untrusted workspace's own code run: scripts, env providers, agent
+ *  config. Only for an explicit user action. Resolves to whether it was
+ *  untrusted. */
+export async function allowWorkspaceCode(id: string): Promise<boolean> {
+  const connectionId = remoteConnectionForWorkspace(id);
+  if (connectionId) {
+    const result = (await sendRemoteCommand(connectionId, "allow_workspace_code", {
+      workspace_id: id,
+    })) as { changed: boolean };
+    return result.changed;
+  }
+  return invoke("allow_workspace_code", { id });
+}
+
 /** Restore an archived workspace; resolves to its recreated worktree path. */
 export async function restoreWorkspace(id: string): Promise<string> {
   const connectionId = remoteConnectionForWorkspace(id);
