@@ -115,8 +115,9 @@ fn mark_and_allow_keep_the_row_and_the_marker_in_step() {
 
     assert!(mark_untrusted(&db, &NoopHooks, "w1").unwrap());
     assert!(!mark_untrusted(&db, &NoopHooks, "w1").unwrap());
-    assert!(for_workspace(&db, "w1").is_untrusted());
+    // The marker first: reading the row would restore it.
     assert!(trust_at(&repo).is_untrusted());
+    assert!(for_workspace(&db, "w1").is_untrusted());
 
     assert!(allow(&db, &NoopHooks, "w1").unwrap());
     assert!(!allow(&db, &NoopHooks, "w1").unwrap());
@@ -327,11 +328,20 @@ mod git_gate {
         // calls a script from the checkout.
         let hooks = Path::new(&fx.repo).join(".git/hooks");
         std::fs::create_dir_all(&hooks).unwrap();
-        let hook = hooks.join("post-checkout");
-        std::fs::write(&hook, "#!/bin/sh\nexec ./.hooks/post-checkout\n").unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        for name in ["post-checkout", "post-index-change"] {
+            let hook = hooks.join(name);
+            let mark = fx.root.join("ran").join(name);
+            let body = format!(
+                "#!/bin/sh\necho ran > '{}'\nexec ./.hooks/{name}\n",
+                mark.display()
+            );
+            std::fs::write(&hook, body).unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         fx.worktree("trusted", CodeTrust::Trusted).await;
-        assert_eq!(fx.ran(), [".hooks-post-checkout"]);
+        let ran = fx.ran();
+        assert!(ran.contains(&"post-checkout".to_string()), "{ran:?}");
+        assert!(ran.contains(&".hooks-post-checkout".to_string()), "{ran:?}");
 
         let wt = fx.worktree("review", CodeTrust::Untrusted).await;
         assert_eq!(fx.ran(), [""; 0]);
