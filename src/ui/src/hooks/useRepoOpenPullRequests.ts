@@ -33,12 +33,14 @@ export function useRepoOpenPullRequests(
   repoId: string | null,
   scope: PullRequestScope,
 ): UseRepoOpenPullRequestsResult {
-  const enabled = useAppStore((s) => s.projectViewIssuesPrsEnabled);
   const payload = useAppStore((s) =>
     repoId ? s.repoPullRequestsByRepoId[repoId]?.[scope] : undefined,
   );
   const setRepoPullRequests = useAppStore((s) => s.setRepoPullRequests);
   const [loading, setLoading] = useState(false);
+  // Settings hides the page without unmounting it, so unmount alone does
+  // not stop the polling.
+  const covered = useAppStore((s) => s.settingsOpen);
 
   const activeRepoRef = useRef<string | null>(repoId);
   const activeScopeRef = useRef<PullRequestScope>(scope);
@@ -48,7 +50,7 @@ export function useRepoOpenPullRequests(
   }, [repoId, scope]);
 
   const fetchOnce = useCallback(async () => {
-    if (!enabled || !repoId) return;
+    if (!repoId) return;
     setLoading(true);
     try {
       const next = await listRepoOpenPullRequests(repoId, scope);
@@ -72,20 +74,20 @@ export function useRepoOpenPullRequests(
         setLoading(false);
       }
     }
-  }, [enabled, repoId, scope, setRepoPullRequests]);
+  }, [repoId, scope, setRepoPullRequests]);
 
   const refresh = useCallback(async () => {
-    if (!enabled || !repoId) return;
+    if (!repoId) return;
     try {
       await refreshRepoScmLists(repoId);
     } catch {
       // best-effort
     }
     await fetchOnce();
-  }, [enabled, repoId, fetchOnce]);
+  }, [repoId, fetchOnce]);
 
   useEffect(() => {
-    if (!enabled || !repoId) return;
+    if (!repoId || covered) return;
     let cancelled = false;
 
     void fetchOnce();
@@ -95,6 +97,9 @@ export function useRepoOpenPullRequests(
       if (cancelled || document.visibilityState !== "visible") return;
       await fetchOnce();
       if (cancelled) return;
+      // A hide/show during the fetch already armed a timer; replace it so
+      // only one polling chain survives.
+      if (timer) clearTimeout(timer);
       timer = setTimeout(tick, POLL_INTERVAL_MS);
     };
     timer = setTimeout(tick, POLL_INTERVAL_MS);
@@ -116,7 +121,7 @@ export function useRepoOpenPullRequests(
       if (timer) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [enabled, repoId, fetchOnce]);
+  }, [repoId, fetchOnce, covered]);
 
   // Stale-while-revalidate fallback — see useRepoOpenIssues for the
   // full rationale. Without this, switching scope tabs flashes a

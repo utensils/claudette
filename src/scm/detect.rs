@@ -42,6 +42,40 @@ pub fn parse_hostname(remote_url: &str) -> Option<String> {
     None
 }
 
+/// Web page for a git remote URL, for "open on provider".
+///
+/// Accepts `https://`, `http://`, `ssh://` and scp-style (`git@host:path`)
+/// remotes. Credentials in the URL are dropped, and so is an ssh port (it is
+/// not the web port). Returns `None` for local paths and for hosts without a
+/// dot, which are usually ssh config aliases rather than real hostnames.
+pub fn remote_web_url(remote_url: &str) -> Option<String> {
+    let url = remote_url.trim();
+    let (scheme, authority, path) = if let Some((scheme, rest)) = url.split_once("://") {
+        let (authority, path) = rest.split_once('/')?;
+        let authority = authority.rsplit('@').next()?;
+        match scheme.to_ascii_lowercase().as_str() {
+            "https" => ("https", authority, path),
+            "http" => ("http", authority, path),
+            "ssh" => ("https", authority.split(':').next()?, path),
+            _ => return None,
+        }
+    } else {
+        let (authority, path) = url.split_once(':')?;
+        let authority = authority.rsplit('@').next()?;
+        if authority.contains(['/', '\\']) {
+            return None;
+        }
+        ("https", authority, path)
+    };
+    let host = authority.split(':').next()?;
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    if !host.contains('.') || path.is_empty() || path.contains(['?', '#']) {
+        return None;
+    }
+    Some(format!("{scheme}://{authority}/{path}"))
+}
+
 /// Detect the SCM provider plugin for a given git remote URL.
 ///
 /// Matches the hostname from the remote URL against each plugin's declared
@@ -125,6 +159,40 @@ mod tests {
     #[test]
     fn test_parse_hostname_invalid() {
         assert_eq!(parse_hostname("not-a-url"), None);
+    }
+
+    #[test]
+    fn test_remote_web_url_forms() {
+        for remote in [
+            "git@github.com:user/repo.git",
+            "ssh://git@github.com:22/user/repo.git",
+            "https://github.com/user/repo.git/",
+            "https://user:token@github.com/user/repo",
+        ] {
+            assert_eq!(
+                remote_web_url(remote).as_deref(),
+                Some("https://github.com/user/repo"),
+                "{remote}"
+            );
+        }
+        assert_eq!(
+            remote_web_url("http://git.example.com:8080/group/sub/repo.git").as_deref(),
+            Some("http://git.example.com:8080/group/sub/repo")
+        );
+    }
+
+    #[test]
+    fn test_remote_web_url_rejects_non_web_remotes() {
+        for remote in [
+            "/srv/git/repo.git",
+            "../repo",
+            "C:\\code\\repo",
+            "file:///srv/git/repo.git",
+            "git@work-alias:user/repo.git",
+            "https://github.com/",
+        ] {
+            assert_eq!(remote_web_url(remote), None, "{remote}");
+        }
     }
 
     #[test]
