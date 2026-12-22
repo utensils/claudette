@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
 use claudette::agent::{AgentEvent, StreamEvent};
+use claudette::agent_host::turn;
 use claudette::db::Database;
 use claudette::factory::orchestration::{self as orch, TurnEnd, TurnEndAction};
 use claudette::factory::recipe::{
@@ -219,8 +220,7 @@ pub(super) fn send_spec(agent: &RecipeAgent, permission: String) -> SendSpec {
 
 /// `now + minutes`, RFC 3339, for `PlanRun.deadline_at`.
 pub(super) fn deadline(timeout_minutes: Option<u32>) -> Option<String> {
-    timeout_minutes
-        .map(|m| (chrono::Utc::now() + chrono::Duration::minutes(i64::from(m))).to_rfc3339())
+    claudette::agent_host::deadline::deadline_after(timeout_minutes, chrono::Utc::now())
 }
 
 /// Hot-file keys fold case on the platforms whose default filesystems do.
@@ -1260,18 +1260,14 @@ async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> Or
 
 /// A turn is in flight in the session right now.
 async fn session_busy(host: &Host, chat_session_id: &str) -> bool {
-    host.session(chat_session_id).await.is_some_and(|s| s.busy)
+    turn::newer_turn_running(host.session(chat_session_id).await)
 }
 
 /// Send the one report reminder. Returns `true` when the run should stay
 /// open (the reminder went out, or another turn already started), `false`
 /// when it should settle now.
 async fn remind(host: &Host, run: &FactoryRun, chat_session_id: &str) -> OrchResult<bool> {
-    if host
-        .session(chat_session_id)
-        .await
-        .is_some_and(|s| !s.idle())
-    {
+    if !turn::may_remind(host.session(chat_session_id).await) {
         // A newer turn is already running; its end decides.
         return Ok(true);
     }

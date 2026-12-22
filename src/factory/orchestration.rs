@@ -16,6 +16,7 @@
 
 use serde::Serialize;
 
+use crate::agent_host::turn::{self, RunPhase, TurnAction};
 use crate::db::Database;
 use crate::model::{
     Factory, FactoryEvent, FactoryEventKind, FactoryRun, FactoryStatus, FactoryTask, RoleKind,
@@ -225,16 +226,7 @@ pub fn report_lead_session_missing(db: &Database, factory: &Factory) -> Result<b
 
 // ----- turn ends -----
 
-/// How a chat turn ended, as the stream loop saw it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct TurnEnd {
-    /// The turn ended with a successful result.
-    pub completed_ok: bool,
-    /// A person stopped the turn.
-    pub stopped_by_user: bool,
-    /// The session is waiting on a question, plan or approval.
-    pub needs_attention: bool,
-}
+pub use crate::agent_host::turn::TurnEnd;
 
 /// What the orchestrator does about a turn end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,8 +257,8 @@ pub struct TurnEndPlan {
 }
 
 /// Decide what a turn end means for `run`, the session's newest unsettled
-/// run. A lead run is never settled here (D23): its turn end only triggers
-/// wake delivery.
+/// run: [`turn::decide_turn_end`], except that a lead run is never settled
+/// here (D23). Its turn end only triggers wake delivery.
 pub fn decide_turn_end(run: Option<&FactoryRun>, end: TurnEnd) -> TurnEndPlan {
     let plan = |action| TurnEndPlan {
         clear_attention: false,
@@ -278,25 +270,20 @@ pub fn decide_turn_end(run: Option<&FactoryRun>, end: TurnEnd) -> TurnEndPlan {
     if run.role_kind == RoleKind::Lead {
         return plan(TurnEndAction::WakeLead);
     }
-    if !matches!(run.status, RunStatus::Running | RunStatus::NeedsAttention) {
-        return plan(TurnEndAction::Ignore);
-    }
-    if end.stopped_by_user {
-        return plan(TurnEndAction::SettleStopped);
-    }
-    if end.needs_attention {
-        return plan(if run.status == RunStatus::Running {
-            TurnEndAction::MarkAttention
-        } else {
-            TurnEndAction::Ignore
-        });
-    }
+    let phase = match run.status {
+        RunStatus::Running => RunPhase::Running,
+        RunStatus::NeedsAttention => RunPhase::NeedsAttention,
+        _ => RunPhase::NotRunning,
+    };
+    let decided = turn::decide_turn_end(phase, end);
     TurnEndPlan {
-        clear_attention: run.status == RunStatus::NeedsAttention,
-        action: if end.completed_ok {
-            TurnEndAction::RemindOrSettle
-        } else {
-            TurnEndAction::SettleFailed
+        clear_attention: decided.clear_attention,
+        action: match decided.action {
+            TurnAction::Ignore => TurnEndAction::Ignore,
+            TurnAction::MarkAttention => TurnEndAction::MarkAttention,
+            TurnAction::SettleStopped => TurnEndAction::SettleStopped,
+            TurnAction::SettleFailed => TurnEndAction::SettleFailed,
+            TurnAction::RemindOrSettle => TurnEndAction::RemindOrSettle,
         },
     }
 }
@@ -341,11 +328,7 @@ pub fn reminder_prompt(kind: RoleKind) -> String {
         RoleKind::Review | RoleKind::MergeReview => super::briefs::REVIEWER_REPORT_INSTRUCTIONS,
         _ => super::briefs::WORKER_REPORT_INSTRUCTIONS,
     };
-    format!(
-        "Your turn ended without a report. Finish by calling `report_submit` now; \
-         this is the only reminder, and the run is recorded as failed (missing report) \
-         if the next turn also ends without one.\n\n{instructions}"
-    )
+    turn::report_reminder(instructions)
 }
 
 // ----- attention -----
