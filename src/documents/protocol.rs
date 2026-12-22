@@ -534,16 +534,26 @@ mod tests {
             // received id asking for one is a cross-namespace lookup.
             fn resources(&self, id: &str, _v: u32) -> Option<String> {
                 assert_eq!(id, ID, "resources looked up for a received id");
-                None
+                Some("{}".to_string())
             }
         }
         let get = |url: String| serve(Ok(()), "GET", &url, &Split, &policy(), Some(KIT));
-        assert_eq!(get(format!("claudette-doc://{ID}/v1")).status, 200);
+        let attr = crate::documents::block_resources::RESOURCES_ATTR;
+        let mine = get(format!("claudette-doc://{ID}/v1"));
+        assert_eq!(mine.status, 200);
+        // The user's own document carries its sidecar, so the check on the
+        // received body below is not vacuous.
+        assert!(String::from_utf8_lossy(&mine.body).contains(attr));
         assert_eq!(get(format!("claudette-doc://received/{ID}/v1")).status, 404);
         let theirs = "1b8f5c1e-3a2d-4c6b-9e7f-1a2b3c4d5e6f";
         let r = get(format!("claudette-doc://received/{theirs}/v1"));
         assert_eq!(r.status, 200);
-        assert!(String::from_utf8_lossy(&r.body).contains("theirs"));
+        let body = String::from_utf8_lossy(&r.body);
+        assert!(body.contains("theirs"));
+        assert!(
+            !body.contains("data-claudette-block-resources"),
+            "a received document was served a block-resources element"
+        );
         assert!(header(&r, "Content-Security-Policy").is_some());
         assert_eq!(get(format!("claudette-doc://{theirs}/v1")).status, 404);
     }
