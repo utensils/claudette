@@ -16,8 +16,8 @@ use crate::model::{
 use super::leases::normalize_repo_path;
 use super::orchestration::OWNER_TASK_ADDED;
 use super::outcome::{
-    AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, SettingsOutcome, StageMoveOutcome,
-    WorkspaceProblem,
+    AgentFinish, AttachOutcome, CreateFactoryOutcome, FactoryStatusOutcome, SettingsOutcome,
+    StageMoveOutcome, WorkspaceProblem,
 };
 use super::{FactoryError, Result};
 
@@ -725,14 +725,17 @@ pub fn move_task(
     to: TaskStage,
     reason: Option<&str>,
 ) -> Result<FactoryTask> {
-    move_task_inner(db, task_id, to, reason, false)
+    move_task_inner(db, task_id, to, reason, None)
 }
 
 /// [`move_task`] as an agent makes it (the lead's `task_update` tool): a
 /// move to `done` also needs the owner's approval of the task's current
 /// round (D32, D38), read inside the same transaction as the stage change,
 /// so an approval the owner withdrew a moment ago never finishes the task.
-/// Refused with `ApprovalRequired`, writing nothing. A move to
+/// Refused with `ApprovalRequired`, writing nothing. Under
+/// `auto_approve_tasks`, a round nobody asked the owner about needs a passed
+/// review of the task's current work instead (`ReviewRequired`): `head` is
+/// the task branch's commit now, `None` when it could not be read. A move to
 /// `in_flight` is refused with `review_round_cap` while the task's review
 /// loop waits on the owner. Other moves are [`move_task`]. The owner's
 /// own surfaces (app, CLI) call [`move_task`].
@@ -741,6 +744,7 @@ pub fn move_task_for_agent(
     task_id: &str,
     to: TaskStage,
     reason: Option<&str>,
+    head: Option<&str>,
 ) -> Result<FactoryTask> {
     if to == TaskStage::InFlight {
         // Back to work while the review loop waits on the owner would be
@@ -750,7 +754,8 @@ pub fn move_task_for_agent(
             super::review_rounds::ensure_no_owner_wait(db, &factory.recipe, &task)?;
         }
     }
-    move_task_inner(db, task_id, to, reason, to == TaskStage::Done)
+    let finish = (to == TaskStage::Done).then_some(AgentFinish { head });
+    move_task_inner(db, task_id, to, reason, finish)
 }
 
 fn move_task_inner(
@@ -758,7 +763,7 @@ fn move_task_inner(
     task_id: &str,
     to: TaskStage,
     reason: Option<&str>,
-    require_approval: bool,
+    finish: Option<AgentFinish<'_>>,
 ) -> Result<FactoryTask> {
     let task = get_task(db, task_id)?;
     let from = task.stage;
@@ -777,7 +782,7 @@ fn move_task_inner(
         to,
         require_deps,
         refuse_if_active_run,
-        require_approval,
+        finish,
         reason,
     )? {
         StageMoveOutcome::Moved(task) => Ok(task),
@@ -797,6 +802,10 @@ fn move_task_inner(
         StageMoveOutcome::ApprovalRequired(approval) => Err(FactoryError::ApprovalRequired {
             task_id: task_id.to_string(),
             approval,
+        }),
+        StageMoveOutcome::ReviewRequired(gap) => Err(FactoryError::ReviewRequired {
+            task_id: task_id.to_string(),
+            gap,
         }),
         StageMoveOutcome::NotFound => Err(FactoryError::not_found("task", task_id)),
     }
@@ -1272,7 +1281,7 @@ mod tests {
                 TaskStage::InFlight,
                 true,
                 false,
-                false,
+                None,
                 None,
             )
             .unwrap();

@@ -67,6 +67,23 @@ pub enum DetachedTurnEnd {
     HandedOff,
 }
 
+/// Where a `ControlRequest` event was routed by [`TurnOwnership::observe_event`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlRequestDelivery {
+    /// The event was not a `ControlRequest`.
+    NotApplicable,
+    /// Delivered to the active `Phase::Hosted` sink.
+    Hosted,
+    /// Returned in `signals` for the active `Phase::Detached` consumer.
+    Detached,
+    /// Observed during `Phase::External` (owned by Remote Control if its
+    /// monitor is active).
+    External,
+    /// No active turn claimed this `ControlRequest` (`Phase::Idle`,
+    /// `Phase::Pending`, or a `Phase::Hosted` whose receiver already closed).
+    Unclaimed,
+}
+
 /// Where a hosted turn's events go: the sender's per-turn channel.
 pub type HostedSink = UnboundedSender<AgentEvent>;
 
@@ -137,10 +154,26 @@ impl TurnOwnership {
     /// Route one event, in stdout order. Hosted events go straight to their
     /// sink; the returned signals are for the detached-turn consumer.
     pub fn observe(&mut self, event: &AgentEvent) -> Vec<DetachedTurnSignal> {
+        self.observe_event(event).0
+    }
+
+    /// Route one event, in stdout order, also reporting whether a
+    /// `ControlRequest` was claimed by an active turn consumer.
+    pub fn observe_event(
+        &mut self,
+        event: &AgentEvent,
+    ) -> (Vec<DetachedTurnSignal>, ControlRequestDelivery) {
         if matches!(event, AgentEvent::ProcessExited(_)) {
-            return self.process_exited(event);
+            return (
+                self.process_exited(event),
+                ControlRequestDelivery::NotApplicable,
+            );
         }
         let is_result = matches!(event, AgentEvent::Stream(StreamEvent::Result { .. }));
+        let is_control_request = matches!(
+            event,
+            AgentEvent::Stream(StreamEvent::ControlRequest { .. })
+        );
         let echoed = echoed_prompt_uuid(event);
 
         match std::mem::take(&mut self.phase) {
@@ -150,22 +183,41 @@ impl TurnOwnership {
                 let sink = echoed
                     .and_then(|uuid| self.take_reservation(uuid))
                     .unwrap_or(sink);
-                let _ = sink.send(event.clone());
+                let sent = sink.send(event.clone()).is_ok();
                 if !is_result {
                     self.phase = Phase::Hosted(sink);
                 }
-                Vec::new()
+                let delivery = if !is_control_request {
+                    ControlRequestDelivery::NotApplicable
+                } else if sent {
+                    ControlRequestDelivery::Hosted
+                } else {
+                    ControlRequestDelivery::Unclaimed
+                };
+                (Vec::new(), delivery)
             }
             Phase::External => {
+                let mut delivery = if is_control_request {
+                    ControlRequestDelivery::External
+                } else {
+                    ControlRequestDelivery::NotApplicable
+                };
                 if let Some(sink) = echoed.and_then(|uuid| self.take_reservation(uuid)) {
-                    let _ = sink.send(event.clone());
+                    let sent = sink.send(event.clone()).is_ok();
+                    if is_control_request {
+                        delivery = if sent {
+                            ControlRequestDelivery::Hosted
+                        } else {
+                            ControlRequestDelivery::Unclaimed
+                        };
+                    }
                     if !is_result {
                         self.phase = Phase::Hosted(sink);
                     }
                 } else if !is_result {
                     self.phase = Phase::External;
                 }
-                Vec::new()
+                (Vec::new(), delivery)
             }
             Phase::Detached => {
                 if let Some(sink) = echoed.and_then(|uuid| self.take_reservation(uuid)) {
@@ -173,7 +225,10 @@ impl TurnOwnership {
                     if !is_result {
                         self.phase = Phase::Hosted(sink);
                     }
-                    return vec![DetachedTurnSignal::End(DetachedTurnEnd::HandedOff)];
+                    return (
+                        vec![DetachedTurnSignal::End(DetachedTurnEnd::HandedOff)],
+                        ControlRequestDelivery::NotApplicable,
+                    );
                 }
                 let mut out = vec![DetachedTurnSignal::Event(event.clone())];
                 if is_result {
@@ -181,13 +236,27 @@ impl TurnOwnership {
                 } else {
                     self.phase = Phase::Detached;
                 }
-                out
+                let delivery = if is_control_request {
+                    ControlRequestDelivery::Detached
+                } else {
+                    ControlRequestDelivery::NotApplicable
+                };
+                (out, delivery)
             }
             phase @ (Phase::Idle | Phase::Pending(_)) => {
                 let mut buffered = match phase {
                     Phase::Pending(buffered) => Some(buffered),
                     _ => None,
                 };
+                if is_control_request {
+                    // Outside a decided turn (`Idle` or `Pending` before the
+                    // first prompt echo / assistant message), a control request
+                    // cannot belong to a not-yet-started turn. Leave `buffered`
+                    // and `waiting` untouched and report it unclaimed so the
+                    // process-lifetime observer answers it exactly once.
+                    self.phase = buffered.map_or(Phase::Idle, Phase::Pending);
+                    return (Vec::new(), ControlRequestDelivery::Unclaimed);
+                }
                 if is_result {
                     // A result with no attributable turn. Old behaviour was
                     // "first result after subscribing ends the turn", so the
@@ -198,7 +267,7 @@ impl TurnOwnership {
                         }
                         let _ = front.sink.send(event.clone());
                     }
-                    return Vec::new();
+                    return (Vec::new(), ControlRequestDelivery::NotApplicable);
                 }
                 match classify_turn_event(event) {
                     TurnEventKind::NotATurnEvent => {
@@ -210,7 +279,7 @@ impl TurnOwnership {
                             None => self.deliver_idle(event),
                         }
                         self.phase = buffered.map_or(Phase::Idle, Phase::Pending);
-                        Vec::new()
+                        (Vec::new(), ControlRequestDelivery::NotApplicable)
                     }
                     TurnEventKind::TurnPreamble => {
                         let mut buffered = buffered.unwrap_or_default();
@@ -218,7 +287,7 @@ impl TurnOwnership {
                             buffered.push(event.clone());
                         }
                         self.phase = Phase::Pending(buffered);
-                        Vec::new()
+                        (Vec::new(), ControlRequestDelivery::NotApplicable)
                     }
                     TurnEventKind::Prompt => {
                         let owner = echoed.and_then(|uuid| self.take_reservation(uuid));
@@ -228,7 +297,7 @@ impl TurnOwnership {
                             }
                             None => self.phase = Phase::External,
                         }
-                        Vec::new()
+                        (Vec::new(), ControlRequestDelivery::NotApplicable)
                     }
                     TurnEventKind::MainMessage => {
                         // No prompt echo. A waiting sender whose prompt the
@@ -237,7 +306,7 @@ impl TurnOwnership {
                         // started it by itself.
                         if let Some(front) = self.waiting.pop_front() {
                             self.start_hosted(front.sink, buffered, event);
-                            return Vec::new();
+                            return (Vec::new(), ControlRequestDelivery::NotApplicable);
                         }
                         self.phase = Phase::Detached;
                         self.detached_turns_started += 1;
@@ -246,7 +315,7 @@ impl TurnOwnership {
                         out.push(DetachedTurnSignal::Start);
                         out.extend(buffered.into_iter().map(DetachedTurnSignal::Event));
                         out.push(DetachedTurnSignal::Event(event.clone()));
-                        out
+                        (out, ControlRequestDelivery::NotApplicable)
                     }
                 }
             }
@@ -669,5 +738,80 @@ mod tests {
                 "end:Completed"
             ]
         );
+    }
+
+    fn control_request(req_id: &str, tool_name: &str) -> AgentEvent {
+        ev(&format!(
+            r#"{{"type":"control_request","request_id":"{req_id}","request":{{"subtype":"can_use_tool","tool_name":"{tool_name}","tool_use_id":"toolu_{req_id}","input":{{"command":"ls"}}}}}}"#
+        ))
+    }
+
+    #[test]
+    fn control_request_while_idle_or_pending_is_unclaimed_and_never_buffered() {
+        let mut own = TurnOwnership::default();
+        let req_idle = control_request("r-idle", "Bash");
+        let (signals, delivery) = own.observe_event(&req_idle);
+        assert!(signals.is_empty());
+        assert_eq!(delivery, ControlRequestDelivery::Unclaimed);
+
+        // Even with a waiting sender reserved (turn about to start), an idle
+        // control_request must stay unclaimed rather than going to the waiting
+        // sender before its turn begins.
+        let mut hosted = reserve(&mut own, "u-start");
+        let req_before_init = control_request("r-before-init", "Bash");
+        let (signals, delivery) = own.observe_event(&req_before_init);
+        assert!(signals.is_empty());
+        assert_eq!(delivery, ControlRequestDelivery::Unclaimed);
+        assert!(drain(&mut hosted).is_empty());
+
+        // Same during `Phase::Pending` (after `init`, before prompt echo):
+        // must stay unclaimed and NOT be buffered into the subsequent turn.
+        own.observe(&init());
+        let req_pending = control_request("r-pending", "Bash");
+        let (signals, delivery) = own.observe_event(&req_pending);
+        assert!(signals.is_empty());
+        assert_eq!(delivery, ControlRequestDelivery::Unclaimed);
+
+        own.observe(&echo("u-start", "hello"));
+        let hosted_events = drain(&mut hosted);
+        assert_eq!(hosted_events, ["system:init", "user:u-start"]);
+    }
+
+    #[test]
+    fn control_request_delivery_tracks_hosted_detached_and_external_phases() {
+        let mut own = TurnOwnership::default();
+        // Hosted turn with live sink -> Hosted.
+        let mut hosted = reserve(&mut own, "u-h");
+        own.observe(&init());
+        own.observe(&echo("u-h", "hi"));
+        let (_, delivery) = own.observe_event(&control_request("r-hosted", "Bash"));
+        assert_eq!(delivery, ControlRequestDelivery::Hosted);
+        assert_eq!(
+            drain(&mut hosted)
+                .iter()
+                .filter(|s| s.contains("ControlRequest"))
+                .count(),
+            1
+        );
+        // Once the hosted receiver drops, a control request becomes Unclaimed.
+        drop(hosted);
+        let (_, delivery) = own.observe_event(&control_request("r-dropped", "Bash"));
+        assert_eq!(delivery, ControlRequestDelivery::Unclaimed);
+        own.observe(&result());
+
+        // Detached turn -> Detached.
+        own.observe(&init());
+        own.observe(&assistant("detached"));
+        let (signals, delivery) = own.observe_event(&control_request("r-detached", "Bash"));
+        assert_eq!(delivery, ControlRequestDelivery::Detached);
+        assert_eq!(signals.len(), 1);
+        own.observe(&result());
+
+        // External turn -> External.
+        own.observe(&init());
+        own.observe(&echo("remote-u1", "from phone"));
+        let (signals, delivery) = own.observe_event(&control_request("r-ext", "Bash"));
+        assert!(signals.is_empty());
+        assert_eq!(delivery, ControlRequestDelivery::External);
     }
 }

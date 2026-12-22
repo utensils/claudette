@@ -705,6 +705,7 @@ async fn run_claude_naming_prompt(
         cmd.env("ANTHROPIC_CUSTOM_MODEL_OPTION", model);
         cmd.env("ANTHROPIC_CUSTOM_MODEL_OPTION_NAME", model);
     }
+    super::model_aliases::apply_pinned_model_aliases(&mut cmd, !target.runtime.env.is_empty());
 
     let output = tokio::time::timeout(NAMING_TIMEOUT, cmd.output())
         .await

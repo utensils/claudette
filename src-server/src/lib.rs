@@ -472,4 +472,4 @@ mod tests {
 }
 
 mod child_runs;
-mod subagents;
+pub mod subagents;

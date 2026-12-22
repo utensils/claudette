@@ -53,4 +53,23 @@ describe("left sidebar toggle placement on macOS", () => {
     const button = titleBar.querySelector("button");
     expect(button?.classList.contains(toggleStyles.titleBar)).toBe(true);
   });
+
+  it("suppresses WorkspacePanelHeader's right sidebar toggle only when an outer host owns it", async () => {
+    const { RightSidebarToggleHost } = await import("./PanelToggles");
+    const { WorkspacePanelHeader } = await import("./WorkspacePanelHeader");
+
+    const unowned = await render(
+      <RightSidebarToggleHost owned={false}>
+        <WorkspacePanelHeader />
+      </RightSidebarToggleHost>,
+    );
+    expect(unowned.querySelector('button[aria-label="panel_toggle_changes"]')).not.toBeNull();
+
+    const owned = await render(
+      <RightSidebarToggleHost owned={true}>
+        <WorkspacePanelHeader />
+      </RightSidebarToggleHost>,
+    );
+    expect(owned.querySelector('button[aria-label="panel_toggle_changes"]')).toBeNull();
+  });
 });

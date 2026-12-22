@@ -10,14 +10,17 @@
 //! - Review loop `FixThenReview` (or owner `RunRound`, or non-loop first
 //!   `ChangesRequested`) -> resume worker for a fix round (respecting worker
 //!   capacity and hot-file leases; queued silently when full).
-//! - Clean `fix` completion -> spawn next review round when allowed (or
-//!   advance to approval when no further review is needed).
+//! - Clean `fix` completion -> spawn next review round when allowed (or,
+//!   without `auto_approve_tasks`, advance to the owner's approval when no
+//!   further review is needed).
 //! - Review passed (`Converged`, `AcceptOpen`, owner `Accept`, or clean
 //!   single-round `Approve`) -> move straight to `awaiting_approval` (opening
 //!   an owner approval action when `auto_approve_tasks` is off, moving
 //!   straight to `done` in `per_task_pr` mode without `merge_after_approval`
 //!   when `auto_approve_tasks` is on, or waking the lead once to merge and
 //!   finish in `integration_branch` / `merge_after_approval` mode).
+//! - Auto-approval rests on `review_evidence`: a review of the task's current
+//!   work passed. Without it the owner is asked instead.
 //! - Owner approval in `per_task_pr` without `merge_after_approval` -> move
 //!   straight to `done`.
 //! - Ready `backlog` tasks (non-empty `spec`, met `depends_on`, unblocked, no
@@ -48,6 +51,7 @@ use super::orchestration::{
     WAKE_BATCH_LIMIT,
 };
 use super::owner_review::OWNER_CHANGES_REQUESTED;
+use super::review_evidence;
 use super::review_merge::{self as groups, GroupIndex};
 use super::review_rounds::{self as rounds, LoopAnswer, TaskLoop};
 use super::runs;
@@ -287,6 +291,10 @@ pub fn record_auto_approved(
         .is_some())
 }
 
+fn ready_key(task_id: &str, round_key: &str) -> String {
+    format!("ready-to-integrate:{task_id}:{round_key}")
+}
+
 /// Record once that `task_id` passed review and is ready for the lead to
 /// integrate/merge and mark `done`. Returns whether a new note was written.
 pub fn record_ready_to_integrate(
@@ -296,7 +304,7 @@ pub fn record_ready_to_integrate(
     round_key: &str,
     summary: &str,
 ) -> Result<bool> {
-    let key = format!("ready-to-integrate:{}:{round_key}", task.id);
+    let key = ready_key(&task.id, round_key);
     if db.factory_run_note_exists(&key, TASK_READY_TO_INTEGRATE)? {
         return Ok(false);
     }
@@ -379,7 +387,7 @@ fn worker_report(run: &FactoryRun) -> Option<WorkerReport> {
     serde_json::from_value(run.report.clone()?).ok()
 }
 
-fn reviewer_report(run: &FactoryRun) -> Option<ReviewerReport> {
+pub(super) fn reviewer_report(run: &FactoryRun) -> Option<ReviewerReport> {
     if run.status != RunStatus::Completed {
         return None;
     }
@@ -388,7 +396,10 @@ fn reviewer_report(run: &FactoryRun) -> Option<ReviewerReport> {
 
 /// Runs on `task` belonging to its current workspace/epoch (ignoring runs
 /// detached by an earlier `task_restart`).
-fn current_epoch_runs<'a>(task: &FactoryTask, task_runs: &[&'a FactoryRun]) -> Vec<&'a FactoryRun> {
+pub(super) fn current_epoch_runs<'a>(
+    task: &FactoryTask,
+    task_runs: &[&'a FactoryRun],
+) -> Vec<&'a FactoryRun> {
     match task.workspace_id.as_deref() {
         Some(ws) => task_runs
             .iter()
@@ -589,6 +600,13 @@ pub fn plan_next_actions(
                 if task.workspace_id.is_none() {
                     continue;
                 }
+                // Work from before the owner's change request: the fix they
+                // asked for comes first, not another review.
+                if factory.permissions.auto_approve_tasks
+                    && loop_state.is_some_and(|l| l.change_request_after(last_worker))
+                {
+                    continue;
+                }
                 let prior_role = loop_state
                     .and_then(TaskLoop::latest)
                     .map(|r| r.opened.role_id.as_str());
@@ -627,9 +645,13 @@ pub fn plan_next_actions(
                         }
                     } else {
                         // No review loop: risky tasks get one verification review after
-                        // their first fix; routine tasks go straight to approval.
+                        // their first fix; routine tasks go straight to the
+                        // owner. With auto-approve nobody would look at the
+                        // fix, so it is always reviewed.
                         let review_rounds_done = loop_state.map_or(0, |l| l.counted());
-                        if task.risk == TaskRisk::Risky && review_rounds_done < 2 {
+                        if factory.permissions.auto_approve_tasks
+                            || (task.risk == TaskRisk::Risky && review_rounds_done < 2)
+                        {
                             plan.actions.push(NextAction::SpawnReview {
                                 task_id: task.id.clone(),
                                 role_id: review_role,
@@ -653,6 +675,12 @@ pub fn plan_next_actions(
                     .rev()
                     .find(|r| matches!(r.role_kind, RoleKind::Implement | RoleKind::Fix))
                     .copied();
+                // With auto-approve only the evidence advances a task. Where
+                // it is missing (a failed reviewer, a panel nobody merged)
+                // the events stay unhandled and wake the lead.
+                let may_advance = !factory.permissions.auto_approve_tasks
+                    || loop_state
+                        .is_some_and(|l| review_evidence::evidence(&epoch_runs, l).is_ok());
                 if let Some(state) = loop_state.filter(|l| l.is_on()) {
                     let Some(latest) = state.latest() else {
                         continue;
@@ -680,6 +708,9 @@ pub fn plan_next_actions(
                     match (&resolved.record.step, latest.answer) {
                         (Some(LoopStep::Converged | LoopStep::AcceptOpen), _)
                         | (_, Some(LoopAnswer::Accept)) => {
+                            if !may_advance {
+                                continue;
+                            }
                             let summary = resolved
                                 .result_run_id
                                 .as_deref()
@@ -724,6 +755,9 @@ pub fn plan_next_actions(
                         continue;
                     };
                     if report.verdict == ReviewVerdict::Approve && report.blocking.is_empty() {
+                        if !may_advance {
+                            continue;
+                        }
                         plan.actions.push(NextAction::AdvanceApproved {
                             task_id: task.id.clone(),
                             outcome: convergence_outcome(&factory),
@@ -766,6 +800,31 @@ pub fn plan_next_actions(
                         task_id: task.id.clone(),
                         suppress_event_ids: suppress_ids,
                     });
+                } else if factory.permissions.auto_approve_tasks
+                    && !lead_busy
+                    && approvals
+                        .get(&task.id)
+                        .is_none_or(|r| r.approval() == TaskApproval::NotRequested)
+                    && let Some(state) = loop_state
+                    && let Ok(passed) = review_evidence::evidence(&epoch_runs, state)
+                {
+                    // Auto-approval stopped halfway (the stage moved, then
+                    // the app quit): finish it.
+                    let outcome = convergence_outcome(&factory);
+                    let handed_over = outcome == ConvergenceOutcome::AutoApproveForLeadMerge
+                        && db.factory_run_note_exists(
+                            &ready_key(&task.id, &passed.round_key),
+                            TASK_READY_TO_INTEGRATE,
+                        )?;
+                    if !handed_over {
+                        plan.actions.push(NextAction::AdvanceApproved {
+                            task_id: task.id.clone(),
+                            outcome,
+                            round_key: passed.round_key,
+                            summary: passed.summary,
+                            suppress_event_ids: suppress_ids,
+                        });
+                    }
                 }
             }
             TaskStage::Backlog | TaskStage::Done => {}

@@ -628,6 +628,7 @@ async fn dispatch_task_prompt_inner(
             None,
             None,
             false,
+            None,
             &app,
             &state,
         )
