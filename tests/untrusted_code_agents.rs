@@ -229,6 +229,11 @@ async fn codex_ignores_project_config_and_starts_no_stdio_server() {
     let wt = Worktree::new(true);
     let config = codex_thread_config(&wt).await;
     assert_eq!(config["mcp_servers"]["mine"]["enabled"], false, "{config}");
+    // Codex builds the env of its shell commands itself.
+    let shell_env = |key: &str| &config[format!("shell_environment_policy.set.{key}")];
+    assert_eq!(shell_env("GIT_CONFIG_KEY_0"), "core.hooksPath", "{config}");
+    assert!(shell_env("GIT_CONFIG_COUNT").is_string());
+    assert_eq!(shell_env(ENV_UNTRUSTED), "1");
     let args = wt.args().await;
     let entry = format!(
         "projects={{{}={{trust_level=\"untrusted\"}}}}",

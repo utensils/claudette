@@ -143,3 +143,34 @@ pub(crate) fn refuse_acp(trust: CodeTrust, label: &str) -> Result<(), String> {
          workspace's code first."
     ))
 }
+
+/// Thread config that puts the git guard in the env of Codex's shell
+/// commands. Codex builds that env from its own policy (`inherit = "core"`
+/// drops everything else), so the process env alone does not reach them.
+///
+/// Starts from an empty env: the user's own `GIT_CONFIG_*` values can hold a
+/// credential, and must not reach a shell they were kept out of.
+pub(crate) async fn codex_shell_guard(working_dir: &Path) -> Vec<(String, Value)> {
+    super::git_guard::env_overlay(working_dir, |_| None)
+        .await
+        .into_iter()
+        .filter_map(|(key, value)| {
+            let value = Value::String(value?);
+            Some((format!("shell_environment_policy.set.{key}"), value))
+        })
+        .collect()
+}
+
+/// Add [`codex_shell_guard`] to a `thread/start` or `thread/resume` request.
+pub(crate) fn add_codex_thread_config(params: &mut Option<Value>, entries: &[(String, Value)]) {
+    if entries.is_empty() {
+        return;
+    }
+    let params = params.get_or_insert_with(|| json!({}));
+    if !params["config"].is_object() {
+        params["config"] = json!({});
+    }
+    for (key, value) in entries {
+        params["config"][key] = value.clone();
+    }
+}

@@ -131,6 +131,8 @@ pub struct CodexAppServerSession {
     custom_instructions: Option<String>,
     additional_dirs: Vec<String>,
     mcp_config: Option<String>,
+    /// Extra thread `config` entries for untrusted code; empty otherwise.
+    untrusted_thread_config: Vec<(String, Value)>,
     /// Sent with every `thread/start`/`thread/resume`; `None` for probes.
     agent_identity: Option<crate::child_run::AgentIdentity>,
     thread_id: Arc<tokio::sync::Mutex<Option<String>>>,
@@ -163,7 +165,10 @@ impl CodexAppServerSession {
         let trust = crate::code_trust::for_spawn(working_dir, options.resolved_env.as_ref());
         let mut args = codex_launch_args(&options);
         let mut mcp_config = options.mcp_config;
+        let mut untrusted_thread_config = Vec::new();
         if trust.is_untrusted() {
+            untrusted_thread_config =
+                crate::code_trust::agent::codex_shell_guard(working_dir).await;
             args.splice(0..0, crate::code_trust::agent::codex_args(working_dir));
             mcp_config = mcp_config
                 .as_deref()
@@ -241,6 +246,7 @@ impl CodexAppServerSession {
             ),
             additional_dirs: options.additional_dirs,
             mcp_config,
+            untrusted_thread_config,
             agent_identity,
             thread_id: Arc::new(tokio::sync::Mutex::new(None)),
             active_turn_id: Arc::new(tokio::sync::Mutex::new(None)),
@@ -321,6 +327,7 @@ impl CodexAppServerSession {
             custom_instructions: None,
             additional_dirs: Vec::new(),
             mcp_config: None,
+            untrusted_thread_config: Vec::new(),
             agent_identity: None,
             thread_id: Arc::new(tokio::sync::Mutex::new(None)),
             active_turn_id: Arc::new(tokio::sync::Mutex::new(None)),
@@ -689,17 +696,15 @@ impl CodexAppServerSession {
             return Ok(thread_id);
         }
         let params = self.thread_request_params();
-        let response = if let Some(resume_thread_id) = self.resume_thread_id.as_deref() {
-            self.send_request(build_thread_resume_request(
-                self.next_id(),
-                resume_thread_id,
-                params,
-            ))
-            .await?
-        } else {
-            self.send_request(build_thread_start_request(self.next_id(), params))
-                .await?
+        let mut request = match self.resume_thread_id.as_deref() {
+            Some(thread_id) => build_thread_resume_request(self.next_id(), thread_id, params),
+            None => build_thread_start_request(self.next_id(), params),
         };
+        crate::code_trust::agent::add_codex_thread_config(
+            &mut request.params,
+            &self.untrusted_thread_config,
+        );
+        let response = self.send_request(request).await?;
         let thread_id = thread_id_from_response(&response)?;
         *self.thread_id.lock().await = Some(thread_id.clone());
         Ok(thread_id)
