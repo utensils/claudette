@@ -317,3 +317,29 @@ async fn subagent_model_and_background_stop_route_through_dispatch() {
     .unwrap_err();
     assert!(err.contains("not running"), "unexpected error: {err}");
 }
+
+/// A paired client can set any other app setting, but it cannot approve a
+/// repository's bot or add one of the owner's.
+#[tokio::test]
+async fn a_client_cannot_write_bots_or_their_approvals() {
+    let f = setup().await;
+    let set = async |key: &str| {
+        dispatch(
+            &f.state,
+            "set_app_setting",
+            json!({"key": key, "value": "[]"}),
+        )
+        .await
+    };
+    for key in [
+        "app_bots".to_string(),
+        format!("bot_approval:{}:x", f.repo.id),
+    ] {
+        assert!(set(&key).await.is_err(), "{key}");
+        let stored = dispatch(&f.state, "get_app_setting", json!({"key": key}))
+            .await
+            .unwrap();
+        assert_eq!(stored, json!(null), "{key}");
+    }
+    set("some_other_setting").await.unwrap();
+}
