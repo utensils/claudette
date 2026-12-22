@@ -103,3 +103,40 @@ describe("useRepoOpenPullRequests polling", () => {
     expect(calls()).toBe(before + 1);
   });
 });
+
+describe("overlapping fetches", () => {
+  it("never lets an older response replace a newer one", async () => {
+    const pending: ((fetchedAt: string) => void)[] = [];
+    tauri.listRepoOpenPullRequests.mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          pending.push((fetched_at) => resolve({ scope: "open", fetched_at })),
+        ),
+    );
+    const stored = () => useAppStore.getState().repoPullRequestsByRepoId.r1?.open?.fetched_at;
+    await renderUi(<Probe />);
+    await setVisibility("visible");
+    expect(pending).toHaveLength(2);
+
+    await actUi(() => pending[1]("newer"));
+    await actUi(() => pending[0]("older"));
+    expect(stored()).toBe("newer");
+  });
+
+  it("still applies responses that arrive in order", async () => {
+    const pending: ((fetchedAt: string) => void)[] = [];
+    tauri.listRepoOpenPullRequests.mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          pending.push((fetched_at) => resolve({ scope: "open", fetched_at })),
+        ),
+    );
+    const stored = () => useAppStore.getState().repoPullRequestsByRepoId.r1?.open?.fetched_at;
+    await renderUi(<Probe />);
+    await setVisibility("visible");
+    await actUi(() => pending[0]("first"));
+    expect(stored()).toBe("first");
+    await actUi(() => pending[1]("second"));
+    expect(stored()).toBe("second");
+  });
+});

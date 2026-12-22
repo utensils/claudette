@@ -3,10 +3,13 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{Mutex, OnceCell};
+
+use crate::db::Database;
 
 /// Optional SCM plugin operation returning `{ login }`.
 pub const CURRENT_USER_OPERATION: &str = "current_user";
@@ -93,10 +96,67 @@ impl CurrentUserCache {
         }
     }
 
+    /// [`Self::get_or_lookup`], falling back to the last login a lookup
+    /// returned, in this session or an earlier one. Offline, "you" and "Mine"
+    /// keep working; signing in as someone else replaces the remembered login
+    /// on the next lookup that succeeds.
+    pub async fn resolve<F, Fut, E>(
+        &self,
+        db_path: &Path,
+        provider: &str,
+        repo_id: &str,
+        lookup: F,
+    ) -> Option<String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<serde_json::Value, E>>,
+        E: std::fmt::Display,
+    {
+        let found = self.get_or_lookup(provider, repo_id, lookup).await;
+        match found {
+            Some(login) => {
+                remember(db_path, provider, repo_id, &login);
+                Some(login)
+            }
+            None => remembered(db_path, provider, repo_id),
+        }
+    }
+
+    /// The login already known or remembered. Never calls the provider.
+    pub async fn known(&self, db_path: &Path, provider: &str, repo_id: &str) -> Option<String> {
+        match self.get(provider, repo_id).await {
+            Some(login) => Some(login),
+            None => remembered(db_path, provider, repo_id),
+        }
+    }
+
     /// Forget a repo's login, so signing in as someone else takes effect on
     /// the next manual refresh.
     pub async fn forget_repo(&self, repo_id: &str) {
         self.cells.lock().await.retain(|(_, id), _| id != repo_id);
+    }
+}
+
+fn setting_key(provider: &str, repo_id: &str) -> String {
+    format!("repo:{repo_id}:scm_login:{provider}")
+}
+
+fn remembered(db_path: &Path, provider: &str, repo_id: &str) -> Option<String> {
+    Database::open(db_path)
+        .ok()?
+        .get_app_setting(&setting_key(provider, repo_id))
+        .ok()?
+}
+
+/// Best-effort: an unwritable database only costs the offline fallback.
+fn remember(db_path: &Path, provider: &str, repo_id: &str, login: &str) {
+    if remembered(db_path, provider, repo_id).as_deref() == Some(login) {
+        return;
+    }
+    let result = Database::open(db_path)
+        .and_then(|db| db.set_app_setting(&setting_key(provider, repo_id), login));
+    if let Err(error) = result {
+        tracing::warn!(target: "claudette::scm", error = %error, "failed to remember SCM login");
     }
 }
 
@@ -175,6 +235,60 @@ mod tests {
             })
             .await;
         assert_eq!(got, None);
+    }
+
+    async fn resolve(
+        cache: &CurrentUserCache,
+        db_path: &Path,
+        result: Result<serde_json::Value, String>,
+    ) -> Option<String> {
+        cache
+            .resolve(db_path, "github", "r1", || async { result })
+            .await
+    }
+
+    #[tokio::test]
+    async fn last_login_survives_a_failed_refresh_and_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("claudette.db");
+        let offline = || Err("offline".to_string());
+        let cache = CurrentUserCache::default();
+        resolve(&cache, &db, login("tess")).await;
+
+        cache.forget_repo("r1").await;
+        assert_eq!(
+            resolve(&cache, &db, offline()).await.as_deref(),
+            Some("tess")
+        );
+        assert_eq!(
+            cache.known(&db, "github", "r1").await.as_deref(),
+            Some("tess")
+        );
+
+        let restarted = CurrentUserCache::default();
+        assert_eq!(
+            resolve(&restarted, &db, offline()).await.as_deref(),
+            Some("tess")
+        );
+        assert_eq!(restarted.known(&db, "gitlab", "r1").await, None);
+    }
+
+    #[tokio::test]
+    async fn a_new_account_replaces_the_remembered_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("claudette.db");
+        let cache = CurrentUserCache::default();
+        resolve(&cache, &db, login("tess")).await;
+        cache.forget_repo("r1").await;
+        assert_eq!(
+            resolve(&cache, &db, login("tess-work")).await.as_deref(),
+            Some("tess-work")
+        );
+        let restarted = CurrentUserCache::default();
+        assert_eq!(
+            restarted.known(&db, "github", "r1").await.as_deref(),
+            Some("tess-work")
+        );
     }
 
     #[tokio::test]
