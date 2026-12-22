@@ -20,6 +20,7 @@ vi.mock("../../../services/tauri", async (importOriginal) => {
   return { ...actual, ...mocks };
 });
 
+import { useKeyboardShortcuts } from "../../../hooks/useKeyboardShortcuts";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { Bot, ListedBot } from "../../../types/bots";
 import type { Repository } from "../../../types/repository";
@@ -330,6 +331,105 @@ describe("the form", () => {
     await click(mustField("save"));
     await flush();
     expect(mocks.createBot).toHaveBeenCalledWith(expect.objectContaining({ permission: "review" }));
+  });
+});
+
+describe("Escape in the form", () => {
+  /** With the app's own Escape handler, which closes Settings when nothing inside claims the key. */
+  function WithShortcuts() {
+    useKeyboardShortcuts();
+    return <BotsSettings />;
+  }
+  const escape = async () => {
+    await act(async () => {
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    await flush();
+  };
+  const settingsOpen = () => useAppStore.getState().settingsOpen;
+
+  beforeEach(async () => {
+    useAppStore.setState({ settingsOpen: true, settingsOverlayCount: 0 });
+    await act(async () => root.render(<WithShortcuts />));
+    await flush();
+  });
+
+  it("closes Settings from the list, as before", async () => {
+    await escape();
+    expect(settingsOpen()).toBe(false);
+  });
+
+  it.each<[string, () => HTMLElement]>([
+    ["a radio", () => radio("readonly")],
+    ["a button", () => mustField("fallback.add")],
+    ["a text field", () => mustField("name")],
+    ["the page, where WebKit leaves focus after a click", () => document.body],
+  ])("from %s keeps Settings open and a changed draft intact", async (_from, target) => {
+    await click(mustField("new"));
+    await setText(mustField<HTMLInputElement>("name"), "Sec");
+    await setText(mustField<HTMLTextAreaElement>("instructions.inline"), "Long text.");
+    (document.activeElement as HTMLElement | null)?.blur();
+    target().focus();
+    const before = document.activeElement;
+    await escape();
+    expect(settingsOpen()).toBe(true);
+    expect(document.activeElement).toBe(mustField("discard.keep"));
+
+    // A second Escape takes the safe answer.
+    await escape();
+    expect(settingsOpen()).toBe(true);
+    expect(field("discard")).toBeNull();
+    expect(document.activeElement).toBe(before === document.body ? document.querySelector("h2") : before);
+    expect(mustField<HTMLInputElement>("name").value).toBe("Sec");
+    expect(mustField<HTMLTextAreaElement>("instructions.inline").value).toBe("Long text.");
+  });
+
+  it("drops the draft only when told to", async () => {
+    await click(mustField("edit", rowOf("app:mine")));
+    await click(radio("readonly"));
+    await escape();
+    await click(mustField("discard.confirm"));
+    await flush();
+    expect(field("save")).toBeNull();
+    expect(settingsOpen()).toBe(true);
+    expect(mocks.updateBot).not.toHaveBeenCalled();
+  });
+
+  it("goes back to the list, not out of Settings, when nothing changed", async () => {
+    await click(mustField("edit", rowOf("app:mine")));
+    await escape();
+    expect(field("save")).toBeNull();
+    expect(settingsOpen()).toBe(true);
+    await escape();
+    expect(settingsOpen()).toBe(false);
+  });
+
+  it("closes the icons first", async () => {
+    await click(mustField("new"));
+    await click([...mustField("picture").querySelectorAll<HTMLElement>('[role="radio"]')][1]);
+    await click(mustField("picture.choose"));
+    await escape();
+    expect(mustField("picture.choose").getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(mustField("picture.choose"));
+    expect(field("discard")).toBeNull();
+    expect(settingsOpen()).toBe(true);
+  });
+
+  it("counts a saved draft as unchanged", async () => {
+    mocks.createBot.mockImplementation(async (bot: Bot) => ({
+      bot,
+      warnings: [{ issue: "command_prompt_not_native", name: "audit" }],
+    }));
+    await click(mustField("new"));
+    await setText(mustField<HTMLInputElement>("handle"), "sec");
+    await setText(mustField<HTMLTextAreaElement>("instructions.inline"), "x");
+    await click(mustField("save"));
+    await flush();
+    await escape();
+    expect(field("save")).toBeNull();
+    expect(settingsOpen()).toBe(true);
   });
 });
 

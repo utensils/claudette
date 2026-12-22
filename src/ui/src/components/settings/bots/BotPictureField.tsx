@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { BotPicture } from "../../../types/bots";
 import { IconPicker } from "../../modals/IconPicker";
@@ -13,15 +13,18 @@ const kindOf = (p: BotPicture | null): Kind => (!p ? "none" : "icon" in p ? "ico
 export function BotPictureField({
   picture,
   onChange,
+  picking,
+  onPickingChange,
 }: {
   picture: BotPicture | null;
   onChange: (next: BotPicture | null) => void;
+  /** Whether the icons are on show. The editor holds this so that Escape can close them. */
+  picking: boolean;
+  onPickingChange: (picking: boolean) => void;
 }) {
   const { t } = useTranslation("settings");
   const id = useId();
   const kind = kindOf(picture);
-  // Hundreds of icons are hundreds of tab stops, so they show only while one is being picked.
-  const [picking, setPicking] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   return (
     <div className={styles.field} role="group" aria-labelledby={`${id}-label`} data-field="picture">
@@ -38,7 +41,10 @@ export function BotPictureField({
           { value: "icon", label: t("bots_picture_icon") },
           { value: "emoji", label: t("bots_picture_emoji") },
         ]}
-        onChange={(next) => onChange(next === "none" ? null : next === "icon" ? { icon: "" } : { emoji: "" })}
+        onChange={(next) => {
+          onPickingChange(false);
+          onChange(next === "none" ? null : next === "icon" ? { icon: "" } : { emoji: "" });
+        }}
       />
       {picture && "icon" in picture && (
         <>
@@ -48,11 +54,12 @@ export function BotPictureField({
             className={styles.start}
             data-field="picture.choose"
             aria-expanded={picking}
-            onClick={() => setPicking(!picking)}
+            onClick={() => onPickingChange(!picking)}
           >
             {picture.icon && <BotPictureView picture={picture} />}
             {picture.icon ? t("bots_picture_change", { name: picture.icon }) : t("bots_picture_choose")}
           </Button>
+          {/* Hundreds of icons are hundreds of tab stops, so they show only while one is being picked. */}
           {picking && (
             // Enter in the picker's search box would otherwise submit the form.
             <div
@@ -64,7 +71,7 @@ export function BotPictureField({
                 value={picture.icon}
                 onChange={(icon) => {
                   onChange({ icon });
-                  setPicking(false);
+                  onPickingChange(false);
                   toggle.current?.focus();
                 }}
               />
