@@ -163,6 +163,11 @@ App-level recipe templates for [factories](/claudette/features/factories/): who 
 
 Per-repository settings (setup and archive scripts, branch overrides, Claude CLI flag overrides, pinned prompts, and more) are documented in [Per-Repo Settings](/claudette/features/per-repo-settings/). Each registered repository has its own entry in the nav, under **Repositories**.
 
+| Setting | Description | Default |
+|---------|-------------|---------|
+| Review prompt | The prompt a [pull request review](/claudette/features/per-repo-settings/#pull-request-reviews) starts with. | The repository's `.claudette.json` prompt, else the built-in one |
+| Model (pull request reviews) | The model reviews run on. ACP agents aren't listed. | The repository's `.claudette.json` model, else the app default |
+
 ### Worktrees and storage
 
 | Setting | Description | Default |

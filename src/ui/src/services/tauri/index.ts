@@ -28,6 +28,7 @@ export * from "./notifications";
 export * from "./pinnedPrompts";
 export * from "./plan";
 export * from "./remoteControl";
+export * from "./reviewSettings";
 export * from "./repository";
 export * from "./sessionDirs";
 export * from "./settings";
