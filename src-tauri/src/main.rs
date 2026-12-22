@@ -519,6 +519,14 @@ fn main() {
         let now = chrono::Utc::now().to_rfc3339();
         let _ = db.set_app_setting("install_date", &now);
     }
+    // Nothing in this process can be creating a factory workspace yet (no
+    // window, IPC socket or remote session is up), so a hold found now was
+    // left by a crash. Skipped when a peer instance shares the database, as
+    // the sweep below is: the hold may be its live one. One short write; a
+    // hold left in place lapses after a day.
+    if peer_instances.is_empty() {
+        let _ = claudette::factory::workspace_hold::clear_at_startup(&db_path);
+    }
 
     // Resolve `Workflow` activities that a previous app session left mid-run.
     // Background tasks live inside the Claude CLI process and none survive a

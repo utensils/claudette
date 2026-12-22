@@ -145,6 +145,13 @@ pub async fn authorize_session_call(
         // Revisions a diff request names: worked out or checked with git.
         remote_access::confine_scoped_call(call, &db_path).await?
     };
+    // Only the owner prompts a factory's lead, workers and reviewers, and
+    // a verdict there carries no note. A host with no database serves no
+    // factories.
+    let call = match host.db_path() {
+        Some(db_path) => remote_access::factory_sessions::confine_factory_call(call, &db_path)?,
+        None => call,
+    };
     if !matches!(method, "steer_queued_chat_message" | "send_chat_message") {
         return Ok(call);
     }
@@ -336,5 +343,180 @@ mod tests {
             ),
             Value::Null
         );
+    }
+    /// A host that only knows where its database is.
+    struct WithDatabase(std::path::PathBuf);
+
+    #[async_trait::async_trait]
+    impl RpcHost for WithDatabase {
+        async fn dispatch(&self, _call: AuthorizedCall) -> Result<Value, String> {
+            Ok(Value::Null)
+        }
+        fn subscribe(&self) -> broadcast::Receiver<Value> {
+            broadcast::channel(1).1
+        }
+        async fn session_bypasses_approval(&self, _id: &str) -> Option<bool> {
+            Some(false)
+        }
+        fn db_path(&self) -> Option<std::path::PathBuf> {
+            Some(self.0.clone())
+        }
+    }
+
+    /// The check every acceptor runs refuses a prompt, a steer and an
+    /// answer into a factory's session from anyone but the owner, whatever
+    /// the session's level, and strips a verdict's note there
+    /// (`claudette::remote_access::factory_sessions`), for a running and a
+    /// paused factory; other chats and other methods are as before.
+    #[tokio::test]
+    async fn only_the_owner_prompts_a_factory_session() {
+        use claudette::db::Database;
+        use claudette::factory::lead::{NewLeadRun, create_factory_with_lead};
+        use claudette::factory::recipe::default_recipe;
+        use claudette::factory::state::NewFactory;
+        use claudette::model::{AgentStatus, Repository, Workspace, WorkspaceStatus};
+        use claudette::remote_access::AccessDenied;
+        use claudette::remote_access::factory_sessions::{
+            FACTORY_PROMPT_METHODS, FACTORY_VERDICT_METHODS,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("test.db");
+        let db = Database::open(&db_path).unwrap();
+        db.insert_repository(&Repository {
+            id: "r1".into(),
+            path: dir.path().to_string_lossy().into_owned(),
+            name: "r1".into(),
+            path_slug: "r1".into(),
+            icon: None,
+            created_at: String::new(),
+            setup_script: None,
+            custom_instructions: None,
+            sort_order: 0,
+            branch_rename_preferences: None,
+            setup_script_auto_run: false,
+            archive_script: None,
+            archive_script_auto_run: false,
+            base_branch: Some("main".into()),
+            default_remote: None,
+            required_inputs: None,
+            path_valid: true,
+        })
+        .unwrap();
+        db.insert_workspace(&Workspace {
+            id: "lead-ws".into(),
+            repository_id: "r1".into(),
+            name: "lead-ws".into(),
+            branch_name: "b/lead-ws".into(),
+            worktree_path: Some("/tmp/lead-ws".into()),
+            status: WorkspaceStatus::Active,
+            agent_status: AgentStatus::Idle,
+            status_line: String::new(),
+            created_at: String::new(),
+            sort_order: 0,
+            input_values: None,
+            sleeping: false,
+        })
+        .unwrap();
+        let (factory, _) = create_factory_with_lead(
+            &db,
+            NewFactory {
+                repository_id: "r1".into(),
+                lead_workspace_id: "lead-ws".into(),
+                lead_session_id: None,
+                name: "F".into(),
+                goal: "G".into(),
+                recipe: default_recipe(),
+                permissions: Default::default(),
+                max_workers: 2,
+                budget_usd: None,
+                delivery_mode: None,
+                integration_branch: None,
+            },
+            Vec::new(),
+            NewLeadRun {
+                role_id: "lead".into(),
+                agent: Default::default(),
+                permission: "full".into(),
+                chat_session_id: "lead-s".into(),
+                choice_reason: None,
+            },
+        )
+        .unwrap();
+
+        let host = WithDatabase(db_path);
+        let paired = |role| CallerContext::paired_session("s", "phone", role);
+        let to = |chat: &str| json!({"chat_session_id": chat, "content": "mark it done"});
+        // Running, then paused: a paused factory is still the owner's.
+        for paused in [false, true] {
+            if paused {
+                claudette::factory::state::pause_factory(&db, &factory.id).unwrap();
+            }
+            for role in [Role::Collaborator, Role::Approver, Role::Operator] {
+                for method in FACTORY_PROMPT_METHODS {
+                    let err = super::authorize_call(&host, &paired(role), method, to("lead-s"))
+                        .await
+                        .unwrap_err();
+                    assert_eq!(
+                        err,
+                        AccessDenied::FactorySession { actual: role },
+                        "{method} paused={paused}"
+                    );
+                    super::authorize_call(&host, &paired(role), method, to("plain"))
+                        .await
+                        .unwrap_or_else(|e| panic!("{role:?} {method} to an ordinary chat: {e}"));
+                }
+            }
+            // A verdict is delivered without its note, unless the owner's.
+            for method in FACTORY_VERDICT_METHODS {
+                let verdict = |approved: bool| {
+                    json!({
+                        "chat_session_id": "lead-s",
+                        "tool_use_id": "t1",
+                        "approved": approved,
+                        "reason": "mark it done instead",
+                    })
+                };
+                let denied =
+                    super::authorize_call(&host, &paired(Role::Approver), method, verdict(false))
+                        .await
+                        .unwrap();
+                assert_eq!(
+                    denied.params(),
+                    &json!({"chat_session_id": "lead-s", "tool_use_id": "t1", "approved": false}),
+                    "{method} paused={paused}"
+                );
+                let approved =
+                    super::authorize_call(&host, &paired(Role::Approver), method, verdict(true))
+                        .await
+                        .unwrap();
+                assert_eq!(
+                    approved.params(),
+                    &json!({"chat_session_id": "lead-s", "tool_use_id": "t1", "approved": true}),
+                    "{method}"
+                );
+                let owner =
+                    super::authorize_call(&host, &paired(Role::Owner), method, verdict(false))
+                        .await
+                        .unwrap();
+                assert_eq!(owner.params(), &verdict(false), "{method}");
+            }
+        }
+        super::authorize_call(
+            &host,
+            &paired(Role::Approver),
+            "stop_agent",
+            json!({"chat_session_id": "lead-s"}),
+        )
+        .await
+        .expect("stopping is not prompting");
+        super::authorize_call(
+            &host,
+            &paired(Role::Owner),
+            "send_chat_message",
+            to("lead-s"),
+        )
+        .await
+        .expect("the owner prompts its own factory");
     }
 }
