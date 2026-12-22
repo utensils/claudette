@@ -51,10 +51,14 @@ export function listRepoOpenIssues(
   return invoke("list_repo_open_issues", { repoId, scope, limit });
 }
 
+/** PRs fetched for the project view. The backend caps it at the same value,
+ *  because larger requests time out on GitHub. */
+export const PROJECT_PULL_REQUEST_LIMIT = 50;
+
 export function listRepoOpenPullRequests(
   repoId: string,
   scope: PullRequestScope = "open",
-  limit?: number,
+  limit: number = PROJECT_PULL_REQUEST_LIMIT,
 ): Promise<RepoPullRequestsPayload> {
   return invoke("list_repo_open_pull_requests", { repoId, scope, limit });
 }

@@ -78,6 +78,27 @@ SCM providers are **Lua plugins** that live in `~/.claudette/plugins/<name>/`. E
 
 GitHub and GitLab ship as bundled plugins — they're seeded to disk on first launch and kept up to date automatically. If you've customized a bundled plugin, your changes are preserved.
 
+### Optional pull request data
+
+When Claudette lists a project's pull requests, it calls `list_pull_requests` with a `scope` (`open`, `mine` or `review_requested`) and a `limit` of at most 50. Besides the basic fields, a plugin can return any of these for each pull request. Leave out what your provider doesn't report; an omitted field is treated as unknown.
+
+| Field | Value |
+|---|---|
+| `labels` | List of `{ name, color }`, with `color` in hex without `#` (or an empty string) |
+| `assignees` | List of logins |
+| `requested_reviewers` | List of `{ login, name, kind }`, where `kind` is `user` or `team` |
+| `latest_reviews` | One `{ login, state, submitted_at }` per person, where `state` is `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED` or `DISMISSED` |
+| `review_decision` | `APPROVED`, `CHANGES_REQUESTED` or `REVIEW_REQUIRED` |
+| `additions`, `deletions` | Number of changed lines |
+| `updated_at` | RFC 3339 time |
+| `head_sha`, `head_owner` | The head commit, and the owner of the repository it lives in |
+| `is_fork` | `true` when the head is in another repository |
+| `failing_checks` | Number of failing checks |
+
+An empty Lua table is not a valid empty list, so omit a list field instead of returning `{}`.
+
+A plugin can also declare and implement `current_user`, returning `{ login }` for the signed-in user. The bundled GitHub and GitLab plugins do. The GitLab plugin fills only what `glab mr list` returns: labels, assignees, reviewers, the update time, the head commit and whether it is a fork.
+
 The plugin sandbox enforces strict security:
 
 - **CLI allowlist** — plugins can only invoke the executables declared in their manifest

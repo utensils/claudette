@@ -8,6 +8,89 @@ local function gh(args)
     return host.json_decode(result.stdout)
 end
 
+-- A decoded JSON null is not nil, so every optional field is checked by type
+-- before it is read.
+local function non_empty_string(value)
+    if type(value) == "string" and #value > 0 then return value end
+    return nil
+end
+
+local function login_of(user)
+    return type(user) == "table" and non_empty_string(user.login) or nil
+end
+
+-- Map each entry of `list` through `fn`, skipping nil results. Returns nil
+-- instead of an empty table, which would reach the host as JSON `{}` and not
+-- `[]` (see the note on labels in M.list_issues).
+local function map_list(list, fn)
+    if type(list) ~= "table" then return nil end
+    local out = {}
+    for _, item in ipairs(list) do
+        local mapped = fn(item)
+        if mapped ~= nil then table.insert(out, mapped) end
+    end
+    if #out == 0 then return nil end
+    return out
+end
+
+-- Extra `gh pr list` fields for the project view. They are not requested for
+-- the per-workspace branch lookup, which polls often and doesn't use them.
+local REVIEW_FIELDS = "labels,assignees,reviewRequests,latestReviews,reviewDecision,"
+    .. "additions,deletions,updatedAt,headRefOid,isCrossRepository,headRepositoryOwner"
+
+-- Check results counted as failing; the same set M.ci_status reports as
+-- "failure".
+local FAILING = { FAILURE = true, ERROR = true, TIMED_OUT = true }
+
+local function add_review_fields(pr, item)
+    pr.labels = map_list(item.labels, function(label)
+        return { name = label.name, color = non_empty_string(label.color) or "" }
+    end)
+    pr.assignees = map_list(item.assignees, login_of)
+    pr.requested_reviewers = map_list(item.reviewRequests, function(request)
+        if request.__typename == "Team" then
+            local name = non_empty_string(request.name)
+            local slug = non_empty_string(request.slug) or name
+            if not slug then return nil end
+            return { login = slug, name = name, kind = "team" }
+        end
+        local login = login_of(request)
+        return login and { login = login, kind = "user" }
+    end)
+    -- Review bodies are dropped: they are long, and the list is cached.
+    pr.latest_reviews = map_list(item.latestReviews, function(review)
+        local login = login_of(review.author)
+        local state = non_empty_string(review.state)
+        if not login or not state then return nil end
+        return {
+            login = login,
+            state = state,
+            submitted_at = non_empty_string(review.submittedAt),
+        }
+    end)
+    -- "" when the repository doesn't require reviews.
+    pr.review_decision = non_empty_string(item.reviewDecision)
+    if type(item.additions) == "number" then pr.additions = item.additions end
+    if type(item.deletions) == "number" then pr.deletions = item.deletions end
+    pr.updated_at = non_empty_string(item.updatedAt)
+    pr.head_sha = non_empty_string(item.headRefOid)
+    if type(item.isCrossRepository) == "boolean" then
+        pr.is_fork = item.isCrossRepository
+    end
+    -- null when the fork has been deleted.
+    pr.head_owner = login_of(item.headRepositoryOwner)
+    if type(item.statusCheckRollup) == "table" then
+        local failing = 0
+        for _, check in ipairs(item.statusCheckRollup) do
+            -- Check runs have a `conclusion`, commit statuses a `state`.
+            if FAILING[check.conclusion] or FAILING[check.state] then
+                failing = failing + 1
+            end
+        end
+        pr.failing_checks = failing
+    end
+end
+
 function M.list_pull_requests(args)
     -- Two call-sites:
     --   1. per-workspace branch lookup (args.branch set) — feeds the
@@ -16,12 +99,17 @@ function M.list_pull_requests(args)
     --   2. project-view aggregation (args.scope set, no branch) —
     --      always open PRs, filtered by scope.
     local limit = tostring(args.limit or 30)
+    local project_view = args.scope ~= nil and not args.branch
+    local fields = "number,title,state,url,author,headRefName,baseRefName,isDraft,statusCheckRollup,mergedAt"
+    if project_view then
+        fields = fields .. "," .. REVIEW_FIELDS
+    end
     local gh_args = {
         "pr", "list",
         -- mergedAt lets the host tell a merge that belongs to the polling
         -- workspace from one it inherited via a branch-name collision (see
         -- src/scm/auto_archive.rs). It is null for unmerged PRs.
-        "--json", "number,title,state,url,author,headRefName,baseRefName,isDraft,statusCheckRollup,mergedAt",
+        "--json", fields,
         "--limit", limit,
     }
     if args.branch then
@@ -47,7 +135,7 @@ function M.list_pull_requests(args)
     local prs = {}
     for _, item in ipairs(data) do
         local ci = nil
-        if item.statusCheckRollup and #item.statusCheckRollup > 0 then
+        if type(item.statusCheckRollup) == "table" and #item.statusCheckRollup > 0 then
             -- "SKIPPED" / "NEUTRAL" conclusions don't break "all pass":
             -- they're informational (workflow `if:` was false, action
             -- early-returned). Without this, a merged PR whose only
@@ -85,9 +173,15 @@ function M.list_pull_requests(args)
         if type(item.mergedAt) == "string" and #item.mergedAt > 0 then
             pr.merged_at = item.mergedAt
         end
+        if project_view then add_review_fields(pr, item) end
         table.insert(prs, pr)
     end
     return prs
+end
+
+-- The signed-in user, so the project view can mark "you".
+function M.current_user(_args)
+    return { login = login_of(gh({ "api", "user" })) }
 end
 
 function M.list_issues(args)

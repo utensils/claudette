@@ -15,7 +15,9 @@ use mlua::{Lua, LuaSerdeExt};
 
 use crate::plugin_runtime::host_api::{HostContext, WorkspaceInfo, create_lua_vm};
 use crate::plugin_runtime::manifest::PluginKind;
-use crate::scm::types::{PrState, PullRequest};
+use crate::scm::types::{
+    CiOverallStatus, PrState, PullRequest, ReviewDecision, ReviewState, ReviewerKind,
+};
 
 const GITHUB_SRC: &str = include_str!("../../plugins/scm-github/init.lua");
 const GITLAB_SRC: &str = include_str!("../../plugins/scm-gitlab/init.lua");
@@ -148,4 +150,204 @@ fn merged_at_from_the_github_plugin_drives_the_auto_archive_gate() {
         evaluate(merged, "2026-08-04 09:00:00", None),
         AutoArchiveVerdict::Archive
     );
+}
+
+/// Run `M.<op>(<args>)` with a stub that records each CLI call. Returns the
+/// operation's result and the recorded argument lists.
+fn call_recording(
+    src: &str,
+    cli: &str,
+    stdout: &str,
+    call: &str,
+) -> (serde_json::Value, Vec<Vec<String>>) {
+    let lua = vm_with_stubbed_exec("scm-test", cli, stdout);
+    let script = format!(
+        r#"
+        local calls = {{}}
+        local stub = host.exec
+        host.exec = function(cmd, args)
+            table.insert(calls, args)
+            return stub(cmd, args)
+        end
+        local M = (function() {src} end)()
+        return M.{call}, calls
+        "#
+    );
+    let (result, calls): (mlua::Value, mlua::Value) = lua.load(&script).eval().expect(call);
+    (
+        lua.from_value(result).expect("lua -> json"),
+        lua.from_value(calls).expect("recorded calls"),
+    )
+}
+
+const GH_PROJECT_VIEW: &str = r#"[
+    {"number":1,"title":"Full","state":"OPEN","url":"https://example.test/1",
+     "author":{"login":"maya"},"headRefName":"main","baseRefName":"main","isDraft":false,
+     "mergedAt":null,
+     "statusCheckRollup":[
+        {"__typename":"CheckRun","name":"build","conclusion":"FAILURE","status":"COMPLETED"},
+        {"__typename":"CheckRun","name":"e2e","conclusion":"TIMED_OUT","status":"COMPLETED"},
+        {"__typename":"CheckRun","name":"lint","conclusion":"SUCCESS","status":"COMPLETED"},
+        {"__typename":"CheckRun","name":"slow","conclusion":"","status":"IN_PROGRESS"},
+        {"__typename":"StatusContext","context":"ci/ext","state":"ERROR"},
+        {"__typename":"StatusContext","context":"ci/ok","state":"SUCCESS"}],
+     "labels":[{"id":"L1","name":"bug","description":"","color":"d73a4a"}],
+     "assignees":[{"id":"U1","login":"tess","name":"Tess"}],
+     "reviewRequests":[{"__typename":"User","login":"jonas"},
+        {"__typename":"Team","name":"Core","slug":"acme/core"}],
+     "latestReviews":[
+        {"author":{"login":"ines"},"body":"LONG BODY","state":"APPROVED",
+         "submittedAt":"2026-12-21T10:00:00Z"},
+        {"author":null,"body":"","state":"COMMENTED","submittedAt":null}],
+     "reviewDecision":"CHANGES_REQUESTED","additions":120,"deletions":7,
+     "updatedAt":"2026-12-22T09:00:00Z","headRefOid":"6adb5a778a82",
+     "isCrossRepository":true,"headRepositoryOwner":{"id":"U2","login":"maya"}},
+    {"number":2,"title":"Bare","state":"OPEN","url":"https://example.test/2",
+     "author":{"login":"tess"},"headRefName":"x","baseRefName":"main","isDraft":true,
+     "mergedAt":null,"statusCheckRollup":null,"labels":[],"assignees":null,
+     "reviewRequests":[],"latestReviews":[],"reviewDecision":"","additions":0,"deletions":0,
+     "updatedAt":null,"headRefOid":"","isCrossRepository":null,"headRepositoryOwner":null}
+]"#;
+
+#[test]
+fn github_project_view_maps_review_fields_from_one_request() {
+    let (json, calls) = call_recording(
+        GITHUB_SRC,
+        "gh",
+        GH_PROJECT_VIEW,
+        r#"list_pull_requests({ scope = "open", limit = 50 })"#,
+    );
+    assert_eq!(calls.len(), 1, "one request for the whole list: {calls:?}");
+    assert_eq!(calls[0][..2], ["pr", "list"]);
+    assert!(calls[0].iter().any(|arg| arg.contains("isCrossRepository")));
+    assert!(calls[0].windows(2).any(|w| w == ["--limit", "50"]));
+    assert!(!json.to_string().contains("LONG BODY"));
+
+    let prs: Vec<PullRequest> = serde_json::from_value(json).unwrap();
+    let full = &prs[0];
+    assert_eq!(full.labels[0].name, "bug");
+    assert_eq!(full.labels[0].color, "d73a4a");
+    assert_eq!(full.assignees, ["tess"]);
+    assert_eq!(full.requested_reviewers.len(), 2);
+    assert_eq!(full.requested_reviewers[0].login, "jonas");
+    assert_eq!(full.requested_reviewers[0].kind, ReviewerKind::User);
+    assert_eq!(full.requested_reviewers[1].login, "acme/core");
+    assert_eq!(full.requested_reviewers[1].name.as_deref(), Some("Core"));
+    assert_eq!(full.requested_reviewers[1].kind, ReviewerKind::Team);
+    assert_eq!(full.latest_reviews.len(), 1);
+    assert_eq!(full.latest_reviews[0].login, "ines");
+    assert_eq!(full.latest_reviews[0].state, ReviewState::Approved);
+    assert_eq!(
+        full.latest_reviews[0].submitted_at.as_deref(),
+        Some("2026-12-21T10:00:00Z")
+    );
+    assert_eq!(full.review_decision, Some(ReviewDecision::ChangesRequested));
+    assert_eq!((full.additions, full.deletions), (Some(120), Some(7)));
+    assert_eq!(full.updated_at.as_deref(), Some("2026-12-22T09:00:00Z"));
+    assert_eq!(full.head_sha.as_deref(), Some("6adb5a778a82"));
+    assert_eq!(full.is_fork, Some(true));
+    assert_eq!(full.head_owner.as_deref(), Some("maya"));
+    assert_eq!(full.failing_checks, Some(3));
+    assert_eq!(full.ci_status, Some(CiOverallStatus::Failure));
+
+    let bare = &prs[1];
+    assert!(bare.labels.is_empty() && bare.assignees.is_empty());
+    assert!(bare.requested_reviewers.is_empty() && bare.latest_reviews.is_empty());
+    assert_eq!(bare.review_decision, None);
+    assert_eq!(bare.additions, Some(0));
+    assert_eq!(bare.head_sha, None);
+    assert_eq!(bare.is_fork, None, "unknown, not \"not a fork\"");
+    assert_eq!(bare.head_owner, None);
+    assert_eq!(bare.failing_checks, None);
+}
+
+/// The branch lookup polls every workspace, so it must not pay for the
+/// project view's fields.
+#[test]
+fn github_branch_lookup_request_is_unchanged() {
+    let (_, calls) = call_recording(
+        GITHUB_SRC,
+        "gh",
+        GH_PR_LIST,
+        r#"list_pull_requests({ branch = "b" })"#,
+    );
+    assert_eq!(
+        calls,
+        [[
+            "pr",
+            "list",
+            "--json",
+            "number,title,state,url,author,headRefName,baseRefName,isDraft,statusCheckRollup,mergedAt",
+            "--limit",
+            "30",
+            "--state",
+            "all",
+            "--head",
+            "b",
+        ]]
+    );
+}
+
+#[test]
+fn gitlab_project_view_maps_what_the_list_returns() {
+    let stdout = r##"[
+        {"iid":1,"title":"Fork","state":"opened","web_url":"https://example.test/1",
+         "author":{"username":"maya"},"source_branch":"main","target_branch":"main",
+         "draft":false,"merged_at":null,"labels":["bug",{"name":"ui","color":"#00ff00"}],
+         "assignees":[{"username":"tess"}],"reviewers":[{"username":"jonas"}],
+         "updated_at":"2026-12-22T09:00:00Z","sha":"abc123",
+         "source_project_id":7,"target_project_id":3},
+        {"iid":2,"title":"Same repo","state":"opened","web_url":"https://example.test/2",
+         "author":{"username":"tess"},"source_branch":"x","target_branch":"main",
+         "draft":false,"merged_at":null,"labels":[],"assignees":[],"reviewers":null,
+         "updated_at":null,"sha":null,"source_project_id":3,"target_project_id":3},
+        {"iid":3,"title":"Deleted fork","state":"opened","web_url":"https://example.test/3",
+         "author":{"username":"tess"},"source_branch":"y","target_branch":"main",
+         "draft":false,"merged_at":null,"source_project_id":null,"target_project_id":3}
+    ]"##;
+    let (json, calls) = call_recording(
+        GITLAB_SRC,
+        "glab",
+        stdout,
+        r#"list_pull_requests({ scope = "open", limit = 50 })"#,
+    );
+    assert_eq!(calls.len(), 1, "one request for the whole list: {calls:?}");
+
+    let prs: Vec<PullRequest> = serde_json::from_value(json).unwrap();
+    assert_eq!(prs[0].labels[0].name, "bug");
+    assert_eq!(prs[0].labels[1].color, "00ff00");
+    assert_eq!(prs[0].assignees, ["tess"]);
+    assert_eq!(prs[0].requested_reviewers[0].login, "jonas");
+    assert_eq!(prs[0].updated_at.as_deref(), Some("2026-12-22T09:00:00Z"));
+    assert_eq!(prs[0].head_sha.as_deref(), Some("abc123"));
+    assert_eq!(prs[0].is_fork, Some(true));
+    assert_eq!(prs[0].failing_checks, None);
+    assert_eq!(prs[1].is_fork, Some(false));
+    assert!(prs[1].labels.is_empty() && prs[1].requested_reviewers.is_empty());
+    assert_eq!(prs[2].is_fork, None);
+}
+
+#[test]
+fn current_user_maps_the_login() {
+    for (src, cli, stdout) in [
+        (GITHUB_SRC, "gh", r#"{"login":"tess","id":1}"#),
+        (GITLAB_SRC, "glab", r#"{"username":"tess","id":1}"#),
+    ] {
+        let (json, calls) = call_recording(src, cli, stdout, "current_user({})");
+        assert_eq!(json, serde_json::json!({ "login": "tess" }));
+        assert_eq!(calls, [["api", "user"]]);
+    }
+}
+
+/// `call_operation` refuses an operation the manifest doesn't list.
+#[test]
+fn bundled_manifests_declare_current_user() {
+    for manifest in [
+        include_str!("../../plugins/scm-github/plugin.json"),
+        include_str!("../../plugins/scm-gitlab/plugin.json"),
+    ] {
+        let manifest: serde_json::Value = serde_json::from_str(manifest).unwrap();
+        let operations = manifest["operations"].as_array().unwrap();
+        assert!(operations.iter().any(|op| op == "current_user"));
+    }
 }

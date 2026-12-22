@@ -21,6 +21,60 @@ local function with_merged_at(pr, data)
     return pr
 end
 
+-- A decoded JSON null is not nil, so every optional field is checked by type
+-- before it is read.
+local function non_empty_string(value)
+    if type(value) == "string" and #value > 0 then return value end
+    return nil
+end
+
+local function username_of(user)
+    return type(user) == "table" and non_empty_string(user.username) or nil
+end
+
+-- Map each entry of `list` through `fn`, skipping nil results. Returns nil
+-- instead of an empty table, which would reach the host as JSON `{}` and not
+-- `[]` (see the note on labels in M.list_issues).
+local function map_list(list, fn)
+    if type(list) ~= "table" then return nil end
+    local out = {}
+    for _, item in ipairs(list) do
+        local mapped = fn(item)
+        if mapped ~= nil then table.insert(out, mapped) end
+    end
+    if #out == 0 then return nil end
+    return out
+end
+
+-- Fill the project view's extra fields from what `glab mr list` already
+-- returns. The list has no approvals, diff size, or pipeline results, and
+-- filling them would take a request per MR, so they stay absent.
+local function add_review_fields(pr, item)
+    -- Labels are strings or objects depending on the glab version.
+    pr.labels = map_list(item.labels, function(label)
+        if type(label) == "table" then
+            local color = non_empty_string(label.color) or ""
+            return { name = label.name, color = (string.gsub(color, "^#", "")) }
+        end
+        return { name = tostring(label), color = "" }
+    end)
+    pr.assignees = map_list(item.assignees, username_of)
+    -- GitLab keeps a reviewer listed after they review, and the list doesn't
+    -- say whether they have.
+    pr.requested_reviewers = map_list(item.reviewers, function(reviewer)
+        local login = username_of(reviewer)
+        return login and { login = login, kind = "user" }
+    end)
+    pr.updated_at = non_empty_string(item.updated_at)
+    pr.head_sha = non_empty_string(item.sha)
+    -- source_project_id is null once the fork is deleted: leave it unknown.
+    if type(item.source_project_id) == "number"
+        and type(item.target_project_id) == "number"
+    then
+        pr.is_fork = item.source_project_id ~= item.target_project_id
+    end
+end
+
 function M.list_pull_requests(args)
     -- Two call-sites: per-branch sidebar lookup (args.branch) and the
     -- repo-wide project-view aggregation (args.scope). Match the
@@ -51,7 +105,7 @@ function M.list_pull_requests(args)
     local data = glab(glab_args)
     local prs = {}
     for _, item in ipairs(data) do
-        table.insert(prs, with_merged_at({
+        local pr = with_merged_at({
             number = item.iid,
             title = item.title,
             state = item.state == "opened" and "open" or item.state,
@@ -60,9 +114,16 @@ function M.list_pull_requests(args)
             branch = item.source_branch,
             base = item.target_branch,
             draft = item.draft or false,
-        }, item))
+        }, item)
+        if args.scope and not args.branch then add_review_fields(pr, item) end
+        table.insert(prs, pr)
     end
     return prs
+end
+
+-- The signed-in user, so the project view can mark "you".
+function M.current_user(_args)
+    return { login = username_of(glab({ "api", "user" })) }
 end
 
 function M.list_issues(args)
