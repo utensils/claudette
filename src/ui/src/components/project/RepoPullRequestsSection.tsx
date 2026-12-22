@@ -30,10 +30,14 @@ const SCOPES = [
 
 export interface RepoPullRequestsSectionProps {
   repoId: string;
+  /** Start expanded, for hosts (the project page tab) whose own heading
+   *  already is the disclosure. */
+  defaultOpen?: boolean;
 }
 
 export const RepoPullRequestsSection = memo(function RepoPullRequestsSection({
   repoId,
+  defaultOpen = false,
 }: RepoPullRequestsSectionProps) {
   const { t } = useTranslation();
   const [scope, setScope] = useState<PullRequestScope>("open");
@@ -41,9 +45,9 @@ export const RepoPullRequestsSection = memo(function RepoPullRequestsSection({
     repoId,
     scope,
   );
-  // Collapsed by default — header surfaces the count, clicking the
-  // chevron expands. Symmetrical with RepoIssuesSection.
-  const [open, setOpen] = useState(false);
+  // Collapsed unless the host asks otherwise — header surfaces the count,
+  // clicking the chevron expands. Symmetrical with RepoIssuesSection.
+  const [open, setOpen] = useState(defaultOpen);
   const [showAll, setShowAll] = useState(false);
   const addToast = useAppStore((s) => s.addToast);
 

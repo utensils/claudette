@@ -18,6 +18,10 @@ export function getScmProvider(repoId: string): Promise<string | null> {
   return invoke("get_scm_provider", { repoId });
 }
 
+export function getRepoWebUrl(repoId: string): Promise<string | null> {
+  return invoke("get_repo_web_url", { repoId });
+}
+
 export function setScmProvider(repoId: string, pluginName: string): Promise<void> {
   return invoke("set_scm_provider", { repoId, pluginName });
 }
