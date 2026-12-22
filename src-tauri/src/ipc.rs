@@ -81,6 +81,7 @@ pub(crate) const METHODS: &[&str] = &[
     "create_review_workspace",
     "archive_workspace",
     "allow_workspace_code",
+    "workspace_code_head",
     "delete_workspaces_bulk",
     "send_chat_message",
     "steer_queued_chat_message",
@@ -562,11 +563,14 @@ async fn dispatch_method(
         "archive_workspace" => handle_archive_workspace(app, params).await,
         "allow_workspace_code" => {
             let id = string_param(params, "workspace_id")?;
+            let head_sha = params.get("head_sha").and_then(|v| v.as_str());
+            crate::commands::workspace_code_trust::ipc_allow(app, caller, &id, head_sha).await
+        }
+        "workspace_code_head" => {
+            let id = string_param(params, "workspace_id")?;
             let state = app_state(app)?;
-            let changed = crate::commands::workspace_code_trust::allow_workspace_code_inner(
-                &id, app, &state,
-            )?;
-            Ok(json!({ "changed": changed }))
+            let head = crate::commands::workspace_code_trust::head(&id, &state).await?;
+            Ok(json!({ "head_sha": head }))
         }
         "delete_workspaces_bulk" => handle_delete_workspaces_bulk(app, params).await,
         "send_chat_message" => handle_send_chat_message(app, params).await,
@@ -2080,6 +2084,7 @@ pub(crate) mod tests {
             "submit_plan_approval",
             "steer_queued_chat_message",
             "allow_workspace_code",
+            "workspace_code_head",
         ] {
             assert!(METHODS.contains(&method), "{method} missing from METHODS");
         }

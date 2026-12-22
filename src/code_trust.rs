@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 
 use crate::db::Database;
 use crate::env_provider::ResolvedEnv;
+use crate::env_provider::types::EnvMap;
 use crate::model::CodeTrust;
 
 /// Marker file name inside the worktree's git directory.
@@ -99,6 +100,12 @@ fn unreadable(dir: &Path, error: &io::Error) -> CodeTrust {
         "could not read the untrusted-code marker; treating the code as untrusted"
     );
     CodeTrust::Untrusted
+}
+
+/// Whether the gate opened or closed since a process got `spawned` as its env.
+/// It then has to restart, whatever else it is busy with.
+pub fn gate_moved(spawned: &EnvMap, current: &EnvMap) -> bool {
+    spawned.contains_key(ENV_UNTRUSTED) != current.contains_key(ENV_UNTRUSTED)
 }
 
 /// Write the marker for a worktree. Idempotent.

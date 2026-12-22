@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::db::test_support::{make_repo, make_workspace};
 use crate::ops::NoopHooks;
+use crate::ops::code_trust::{StopSessions, allow, head, replace_with_untrusted};
 
 /// A directory with a `.git` folder, as `trust_at` sees a repository.
 fn fake_repo() -> (tempfile::TempDir, PathBuf) {
@@ -107,34 +108,174 @@ fn either_source_closes_the_gate() {
     assert!(for_spawn(&repo, None).is_untrusted());
 }
 
-#[test]
-fn mark_and_allow_keep_the_row_and_the_marker_in_step() {
-    use crate::ops::code_trust::{allow, mark_untrusted};
-    let (_dir, repo) = fake_repo();
-    let db = db_with(&repo, CodeTrust::Trusted);
+/// A real repository with one commit. Returns the commit too.
+fn real_repo() -> (tempfile::TempDir, PathBuf, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().to_path_buf();
+    run(&repo, &["init", "-q"]);
+    let head = commit(&repo);
+    (dir, repo, head)
+}
 
-    assert!(mark_untrusted(&db, &NoopHooks, "w1").unwrap());
-    assert!(!mark_untrusted(&db, &NoopHooks, "w1").unwrap());
+fn run(repo: &Path, args: &[&str]) -> String {
+    let out = crate::process::std_command("git")
+        .args(["-c", "user.email=t@t.test", "-c", "user.name=T"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn commit(repo: &Path) -> String {
+    run(repo, &["commit", "-q", "--allow-empty", "-m", "c"]);
+    run(repo, &["rev-parse", "HEAD"])
+}
+
+/// Records what the gate said at each stop.
+struct Sessions {
+    repo: PathBuf,
+    trust_when_stopped: std::sync::Mutex<Vec<CodeTrust>>,
+    fail: bool,
+}
+
+#[async_trait::async_trait]
+impl StopSessions for Sessions {
+    async fn stop_sessions(&self, workspace_id: &str) -> Result<(), String> {
+        assert_eq!(workspace_id, "w1");
+        let trust = trust_at(&self.repo);
+        self.trust_when_stopped.lock().unwrap().push(trust);
+        if self.fail {
+            Err("stuck".into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn sessions(repo: &Path, fail: bool) -> Sessions {
+    Sessions {
+        repo: repo.into(),
+        trust_when_stopped: Default::default(),
+        fail,
+    }
+}
+
+#[tokio::test]
+async fn new_code_arrives_after_the_stop_and_the_mark() {
+    let (_dir, repo, _) = real_repo();
+    let mut db = db_with(&repo, CodeTrust::Trusted);
+    let host = sessions(&repo, false);
+    let replaced = replace_with_untrusted(&mut db, &NoopHooks, &host, "w1", async {
+        // Before and after the mark, both ahead of the files.
+        assert_eq!(
+            *host.trust_when_stopped.lock().unwrap(),
+            [CodeTrust::Trusted, CodeTrust::Untrusted]
+        );
+        assert!(trust_at(&repo).is_untrusted());
+        Ok("moved")
+    });
+    assert_eq!(replaced.await.unwrap(), "moved");
+    assert!(for_workspace_row(&db).is_untrusted());
+}
+
+#[tokio::test]
+async fn a_failed_stop_or_move_leaves_the_gate_closed() {
+    let (_dir, repo, _) = real_repo();
+    let mut db = db_with(&repo, CodeTrust::Trusted);
+    let stuck = sessions(&repo, true);
+    let result = replace_with_untrusted(&mut db, &NoopHooks, &stuck, "w1", async {
+        panic!("moved while an agent may still run")
+    });
+    let result: Result<(), _> = result.await;
+    assert!(result.unwrap_err().to_string().contains("stuck"));
+    assert!(for_workspace_row(&db).is_untrusted());
+
+    let mut db = db_with(&repo, CodeTrust::Trusted);
+    clear_marker(&repo).unwrap();
+    let host = sessions(&repo, false);
+    let failed = async { Err::<(), _>(crate::ops::OpsError::Other("no".into())) };
+    let result = replace_with_untrusted(&mut db, &NoopHooks, &host, "w1", failed);
+    assert!(result.await.is_err());
+    assert!(for_workspace_row(&db).is_untrusted());
+    assert!(trust_at(&repo).is_untrusted());
+}
+
+#[tokio::test]
+async fn allow_covers_only_the_commit_the_user_was_shown() {
+    let (_dir, repo, seen) = real_repo();
+    let mut db = db_with(&repo, CodeTrust::Untrusted);
+    write_marker(&repo).unwrap();
+    assert_eq!(head(&mut db, "w1").await.unwrap(), seen);
+
+    let new = commit(&repo);
+    let refused = allow(&mut db, &NoopHooks, "w1", &seen).await;
+    assert!(refused.unwrap_err().to_string().contains(&new[..7]));
+    assert!(allow(&mut db, &NoopHooks, "w1", "").await.is_err());
+    assert!(for_workspace(&db, "w1").is_untrusted());
+    assert!(trust_at(&repo).is_untrusted());
+
+    assert!(allow(&mut db, &NoopHooks, "w1", &new).await.unwrap());
+    assert!(for_workspace(&db, "w1").is_trusted());
+}
+
+#[tokio::test]
+async fn mark_and_allow_keep_the_row_and_the_marker_in_step() {
+    let (_dir, repo, head) = real_repo();
+    let mut db = db_with(&repo, CodeTrust::Trusted);
+    let host = sessions(&repo, false);
+    let none = async { Ok(()) };
+    replace_with_untrusted(&mut db, &NoopHooks, &host, "w1", none)
+        .await
+        .unwrap();
     // The marker first: reading the row would restore it.
     assert!(trust_at(&repo).is_untrusted());
     assert!(for_workspace(&db, "w1").is_untrusted());
 
-    assert!(allow(&db, &NoopHooks, "w1").unwrap());
-    assert!(!allow(&db, &NoopHooks, "w1").unwrap());
+    assert!(allow(&mut db, &NoopHooks, "w1", &head).await.unwrap());
+    assert!(!allow(&mut db, &NoopHooks, "w1", &head).await.unwrap());
     assert!(for_workspace(&db, "w1").is_trusted());
     assert!(trust_at(&repo).is_trusted());
 
-    assert!(allow(&db, &NoopHooks, "missing").is_err());
-    assert!(mark_untrusted(&db, &NoopHooks, "missing").is_err());
+    let missing = allow(&mut db, &NoopHooks, "missing", &head).await;
+    assert!(missing.is_err());
+    let none = async { Ok(()) };
+    let missing = replace_with_untrusted(&mut db, &NoopHooks, &NoSessions, "missing", none);
+    assert!(missing.await.is_err());
+}
+
+struct NoSessions;
+
+#[async_trait::async_trait]
+impl StopSessions for NoSessions {
+    async fn stop_sessions(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[test]
-fn a_failed_allow_leaves_the_gate_closed() {
-    let (_dir, repo) = fake_repo();
-    let db = db_with(&repo, CodeTrust::Untrusted);
+fn only_the_gate_opening_or_closing_counts_as_a_moved_gate() {
+    let env = |keys: &[&str]| -> EnvMap {
+        keys.iter()
+            .map(|k| (k.to_string(), Some("1".to_string())))
+            .collect()
+    };
+    let gate = ENV_UNTRUSTED;
+    assert!(gate_moved(&env(&[gate]), &env(&["FOO"])));
+    assert!(gate_moved(&env(&[]), &env(&[gate])));
+    assert!(!gate_moved(&env(&[gate]), &env(&[gate, "FOO"])));
+    assert!(!gate_moved(&env(&[]), &env(&["FOO"])));
+}
+
+#[tokio::test]
+async fn a_failed_allow_leaves_the_gate_closed() {
+    let (_dir, repo, head) = real_repo();
+    let mut db = db_with(&repo, CodeTrust::Untrusted);
     // A folder in the marker's place can't be removed as a file.
     std::fs::create_dir(repo.join(".git").join(MARKER)).unwrap();
-    assert!(crate::ops::code_trust::allow(&db, &NoopHooks, "w1").is_err());
+    assert!(allow(&mut db, &NoopHooks, "w1", &head).await.is_err());
     assert!(for_workspace_row(&db).is_untrusted());
 }
 
@@ -143,6 +284,53 @@ fn for_workspace_row(db: &Database) -> CodeTrust {
 }
 
 // --- Agent launches ----------------------------------------------------------
+
+#[test]
+fn every_installed_or_enabled_claude_plugin_is_switched_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = crate::agent_backend::AgentBackendRuntime {
+        claude_config_dir: Some(dir.path().into()),
+        ..Default::default()
+    };
+    let list = || agent::claude_plugins(&runtime, None);
+    assert_eq!(list(), Ok(vec![]), "no files, no plugins");
+
+    let settings = dir.path().join("settings.json");
+    let installed = dir.path().join("plugins/installed_plugins.json");
+    std::fs::create_dir(dir.path().join("plugins")).unwrap();
+    std::fs::write(&settings, r#"{"enabledPlugins":{"lsp@m":true}}"#).unwrap();
+    std::fs::write(&installed, r#"{"version":2,"plugins":{"other@m":[]}}"#).unwrap();
+    assert_eq!(list(), Ok(vec!["lsp@m".into(), "other@m".into()]));
+
+    // The hook bridge shares the JSON, and the prompt stays last.
+    let args = ["--settings", r#"{"hooks":{"PreToolUse":[]}}"#, "prompt"].map(String::from);
+    let args = agent::claude_args(args.into(), CodeTrust::Untrusted, list).unwrap();
+    assert_eq!(args.last().unwrap(), "prompt");
+    let at = args.iter().position(|a| a == "--settings").unwrap();
+    let json: serde_json::Value = serde_json::from_str(&args[at + 1]).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "hooks": { "PreToolUse": [] },
+            "enabledPlugins": { "lsp@m": false, "other@m": false },
+        })
+    );
+
+    // A list that can't be read may name a plugin we'd miss.
+    for (file, text) in [
+        (&settings, "{ not json"),
+        (&settings, r#"{"enabledPlugins":[]}"#),
+        (&installed, r#"{"version":9}"#),
+    ] {
+        let before = std::fs::read(file).unwrap();
+        std::fs::write(file, text).unwrap();
+        assert!(list().is_err(), "{text}");
+        let refused = agent::claude_args(vec!["p".into()], CodeTrust::Untrusted, list);
+        assert!(refused.is_err());
+        assert!(agent::claude_args(vec!["p".into()], CodeTrust::Trusted, list).is_ok());
+        std::fs::write(file, before).unwrap();
+    }
+}
 
 fn servers(config: Option<String>) -> Vec<String> {
     let Some(config) = config else {

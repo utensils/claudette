@@ -41,7 +41,8 @@ pub enum Action {
     },
     /// Allow the code of a workspace made from a fork pull request: its
     /// setup script, env providers, git hooks and agent config may run from
-    /// now on. Read the changes first. Agents can't run this.
+    /// now on. Read the changes first. The Claudette app asks you to confirm,
+    /// and this command waits for your answer. Agents can't run it.
     AllowCode {
         /// Workspace ID.
         id: String,
@@ -122,10 +123,13 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
         }
         Action::AllowCode { id } => {
             refuse_method_inside_agent(ALLOW_CODE_METHOD, |key| std::env::var_os(key).is_some())?;
+            eprintln!("Waiting for you to confirm in the Claudette app...");
             let params = serde_json::json!({ "workspace_id": id });
             let value = ipc::call(&info, ALLOW_CODE_METHOD, params).await?;
             if json {
                 output::print_json(&value)?;
+            } else if value["changed"] == false {
+                println!("the code in workspace {id} was already allowed");
             } else {
                 println!("allowed the code in workspace {id}");
             }
@@ -219,7 +223,8 @@ pub(super) fn refuse_method_inside_agent(
 
 /// Allowing a stranger's code is the user's decision, so refuse when an agent
 /// runs this, or when it comes from inside the untrusted workspace (a prompt
-/// injection in the PR would ask for exactly this command).
+/// injection in the PR would ask for exactly this command). Only an early
+/// answer: the env can be cleared, so the app asks the user in any case.
 fn refuse_inside_agent(is_set: impl Fn(&str) -> bool) -> Result<(), Box<dyn Error>> {
     let keys = [
         super::factory::SESSION_ENV,

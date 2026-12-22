@@ -319,7 +319,14 @@ pub async fn dispatch(
         }
         "allow_workspace_code" => {
             let workspace_id = param_str(&params, "workspace_id");
-            handle_allow_workspace_code(state, &workspace_id)
+            let head_sha = param_str(&params, "head_sha");
+            handle_allow_workspace_code(state, &workspace_id, &head_sha).await
+        }
+        "workspace_code_head" => {
+            let workspace_id = param_str(&params, "workspace_id");
+            let mut db = open_db(state)?;
+            let head = claudette::ops::code_trust::head(&mut db, &workspace_id).await;
+            Ok(json!({ "head_sha": head.map_err(|e| e.to_string())? }))
         }
         "load_diff_files" => {
             let workspace_id = param_str(&params, "workspace_id");
@@ -468,17 +475,6 @@ fn env_drift_requires_reset(
     current_env: &claudette::env_provider::types::EnvMap,
 ) -> bool {
     has_running_process && turn_count > 0 && spawned_env != current_env
-}
-
-/// Whether the untrusted-code gate opened or closed since the process started.
-fn code_trust_changed(
-    spawned_env: &claudette::env_provider::types::EnvMap,
-    current_env: &claudette::env_provider::types::EnvMap,
-) -> bool {
-    let untrusted = |env: &claudette::env_provider::types::EnvMap| {
-        env.contains_key(claudette::code_trust::ENV_UNTRUSTED)
-    };
-    untrusted(spawned_env) != untrusted(current_env)
 }
 
 /// Fingerprint of the spawn-time agent flags; a change forces a respawn.
@@ -888,7 +884,7 @@ async fn handle_send_chat_message(
     // the process started: restart it on the same conversation. Checked
     // before the env drift below, which would start a new conversation.
     if session.persistent_session.is_some()
-        && code_trust_changed(&session.session_resolved_env, &resolved_env.vars)
+        && claudette::code_trust::gate_moved(&session.session_resolved_env, &resolved_env.vars)
     {
         session.persistent_session = None;
         session.active_pid = None;
@@ -1952,14 +1948,17 @@ pub async fn handle_restore_workspace(
 
 /// "Allow for this workspace" from a paired client. Emits
 /// `workspaces-changed` so every client's banner goes away.
-pub fn handle_allow_workspace_code(
+pub async fn handle_allow_workspace_code(
     state: &ServerState,
     workspace_id: &str,
+    head_sha: &str,
 ) -> Result<serde_json::Value, String> {
     use claudette::ops::{NoopHooks, code_trust};
 
-    let db = open_db(state)?;
-    let changed = code_trust::allow(&db, &NoopHooks, workspace_id).map_err(|e| e.to_string())?;
+    let mut db = open_db(state)?;
+    let changed = code_trust::allow(&mut db, &NoopHooks, workspace_id, head_sha)
+        .await
+        .map_err(|e| e.to_string())?;
     let workspace = db
         .list_workspaces()
         .map_err(|e| e.to_string())?
@@ -2383,22 +2382,6 @@ fn resolve_extra_claude_flags(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Allowing a workspace restarts its agent; other env changes don't
-    /// count as that.
-    #[test]
-    fn only_the_gate_opening_or_closing_counts_as_a_trust_change() {
-        let env = |keys: &[&str]| -> claudette::env_provider::types::EnvMap {
-            keys.iter()
-                .map(|k| (k.to_string(), Some("1".to_string())))
-                .collect()
-        };
-        let gate = claudette::code_trust::ENV_UNTRUSTED;
-        assert!(code_trust_changed(&env(&[gate]), &env(&["FOO"])));
-        assert!(code_trust_changed(&env(&[]), &env(&[gate])));
-        assert!(!code_trust_changed(&env(&[gate]), &env(&[gate, "FOO"])));
-        assert!(!code_trust_changed(&env(&[]), &env(&["FOO"])));
-    }
 
     /// A host without structured errors answers exactly as before: the
     /// default `dispatch_rpc` adds no `data`.

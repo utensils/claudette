@@ -1173,6 +1173,8 @@ fn main() {
             commands::workspace::run_workspace_setup,
             commands::workspace::archive_workspace,
             commands::workspace_code_trust::allow_workspace_code,
+            commands::workspace_code_trust::workspace_code_head,
+            commands::workspace_code_trust::answer_allow_code_request,
             commands::workspace_sleep::sleep_workspace,
             commands::workspace_sleep::wake_workspace,
             commands::workspace::restore_workspace,

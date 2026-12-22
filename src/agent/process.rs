@@ -94,7 +94,9 @@ pub async fn run_turn(
         settings,
         has_attachments,
     );
-    let args = crate::code_trust::agent::claude_args(args, trust);
+    let args = crate::code_trust::agent::claude_args(args, trust, || {
+        crate::code_trust::agent::claude_plugins(&settings.backend_runtime, resolved_env)
+    })?;
 
     // Pre-check the working directory exists so a deleted worktree does not
     // surface as a misleading MISSING_CLI sentinel — see

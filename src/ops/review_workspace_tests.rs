@@ -126,6 +126,7 @@ struct Host {
     answers: Mutex<VecDeque<serde_json::Value>>,
     lookups: AtomicUsize,
     busy: AtomicBool,
+    stops: AtomicUsize,
 }
 
 fn answer(number: u64, sha: &str) -> serde_json::Value {
@@ -143,6 +144,14 @@ impl Host {
             answers: Mutex::new(answers.into_iter().collect()),
             ..Default::default()
         }
+    }
+}
+
+#[async_trait]
+impl StopSessions for Host {
+    async fn stop_sessions(&self, _workspace_id: &str) -> Result<(), String> {
+        self.stops.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
 }
 
@@ -231,6 +240,13 @@ async fn concurrent_calls_create_one_workspace_and_leave_nothing_behind() {
         barrier: tokio::sync::Barrier,
     }
     #[async_trait]
+    impl StopSessions for Together {
+        async fn stop_sessions(&self, _workspace_id: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
     impl ReviewHost for Together {
         async fn get_pull_request(&self, number: u64) -> Result<serde_json::Value, String> {
             self.barrier.wait().await;
@@ -294,39 +310,117 @@ async fn different_pull_requests_get_their_own_workspaces() {
     assert_eq!(b.workspace.name, "review-8");
 }
 
-/// Forks, and pull requests the provider can't place, are refused before
-/// anything is fetched.
+/// `answer` with another `is_fork`; `None` leaves the field out, as plugins
+/// that predate it do.
+fn from_fork(number: u64, sha: &str, is_fork: Option<serde_json::Value>) -> serde_json::Value {
+    let mut pr = answer(number, sha);
+    match is_fork {
+        Some(value) => pr["is_fork"] = value,
+        None => drop(pr.as_object_mut().unwrap().remove("is_fork")),
+    }
+    pr
+}
+
+/// What is stored, not what the op returned.
+fn stored_trust(f: &Fixture, id: &str) -> CodeTrust {
+    f.db().workspace_code_trust(id).unwrap().unwrap().0
+}
+
+/// Only a clear "not a fork" is stored as trusted, and marked so on disk.
 #[tokio::test]
-async fn fork_and_unknown_origin_are_refused_before_the_fetch() {
-    let f = Fixture::new();
-    let sha = f.push_pr(7, "one");
-    for is_fork in [json!(true), json!(null), json!("missing")] {
-        let mut pr = answer(7, &sha);
-        if is_fork == json!("missing") {
-            pr.as_object_mut().unwrap().remove("is_fork");
-        } else {
-            pr["is_fork"] = is_fork.clone();
-        }
-        let err = f.create(&Host::with([pr]), 7).await.unwrap_err();
-        assert!(err.to_string().contains("fork"), "{is_fork}: {err}");
-        f.assert_untouched();
+async fn the_workspace_of_a_fork_or_unknown_origin_is_stored_untrusted() {
+    for (is_fork, trust) in [
+        (Some(json!(true)), CodeTrust::Untrusted),
+        (Some(json!(null)), CodeTrust::Untrusted),
+        (None, CodeTrust::Untrusted),
+        (Some(json!(false)), CodeTrust::Trusted),
+    ] {
+        let f = Fixture::new();
+        let sha = f.push_pr(7, "one");
+        let host = Host::with([from_fork(7, &sha, is_fork.clone())]);
+        let out = f.create(&host, 7).await.unwrap();
+        assert_eq!(stored_trust(&f, &out.workspace.id), trust, "{is_fork:?}");
+        assert_eq!(out.workspace.code_trust, trust);
+        assert_eq!(out.is_fork, Some(trust.is_untrusted()));
+        let on_disk = crate::code_trust::trust_at(Path::new(&out.worktree_path));
+        assert_eq!(on_disk, trust);
     }
 }
 
-/// The same holds when the workspace exists and the re-review's lookup says
-/// fork.
+/// The origin belongs to the lookup whose commit was fetched.
 #[tokio::test]
-async fn fork_is_refused_on_a_re_review_too() {
+async fn a_retried_lookup_decides_the_trust_again() {
+    let f = Fixture::new();
+    let old = f.push_pr(7, "one");
+    let new = f.push_pr(7, "two");
+    let host = Host::with([answer(7, &old), from_fork(7, &new, Some(json!(true)))]);
+    let out = f.create(&host, 7).await.unwrap();
+    assert_eq!(host.lookups.load(Ordering::SeqCst), 2);
+    assert_eq!(stored_trust(&f, &out.workspace.id), CodeTrust::Untrusted);
+}
+
+#[tokio::test]
+async fn a_new_fork_head_stops_sessions_and_drops_the_users_allow() {
+    let f = Fixture::new();
+    let fork = |sha: &str| Host::with([from_fork(7, sha, Some(json!(true)))]);
+    let one = f.push_pr(7, "one");
+    let out = f.create(&fork(&one), 7).await.unwrap();
+    let id = out.workspace.id.as_str();
+    crate::ops::code_trust::allow(&mut f.db(), &NoopHooks, id, &one)
+        .await
+        .unwrap();
+
+    // The same head: the user's answer stands and nothing is stopped.
+    let host = fork(&one);
+    let again = f.create(&host, 7).await.unwrap();
+    assert_eq!(again.outcome, ReviewOutcome::Refreshed);
+    assert_eq!(again.workspace.code_trust, CodeTrust::Trusted);
+    assert_eq!(host.stops.load(Ordering::SeqCst), 0);
+
+    let two = f.push_pr(7, "two");
+    let host = fork(&two);
+    let moved = f.create(&host, 7).await.unwrap();
+    assert!(host.stops.load(Ordering::SeqCst) > 0);
+    assert_eq!(stored_trust(&f, id), CodeTrust::Untrusted);
+    assert_eq!((moved.is_fork, moved.head_sha), (Some(true), Some(two)));
+
+    // The provider now says "no fork": still only the user allows it.
+    let three = f.push_pr(7, "three");
+    f.create(&Host::with([answer(7, &three)]), 7).await.unwrap();
+    assert_eq!(stored_trust(&f, id), CodeTrust::Untrusted);
+}
+
+/// Commits pulled in by hand since the last review are not what was allowed.
+#[tokio::test]
+async fn a_head_the_user_pulled_in_is_new_code_too() {
+    let f = Fixture::new();
+    let fork = |sha: &str| Host::with([from_fork(7, sha, Some(json!(true)))]);
+    let one = f.push_pr(7, "one");
+    let out = f.create(&fork(&one), 7).await.unwrap();
+    let id = out.workspace.id.as_str();
+    crate::ops::code_trust::allow(&mut f.db(), &NoopHooks, id, &one)
+        .await
+        .unwrap();
+    let two = f.push_pr(7, "two");
+    let worktree = Path::new(&out.worktree_path);
+    git_out(worktree, &["fetch", "origin", "refs/pull/7/head"]);
+    git_out(worktree, &["reset", "--hard", &two]);
+    f.create(&fork(&two), 7).await.unwrap();
+    assert_eq!(stored_trust(&f, id), CodeTrust::Untrusted);
+}
+
+#[tokio::test]
+async fn a_move_that_fails_leaves_the_fork_untrusted() {
     let f = Fixture::new();
     let one = f.push_pr(7, "one");
     let out = f.create(&Host::with([answer(7, &one)]), 7).await.unwrap();
-    let mut pr = answer(7, &f.push_pr(7, "two"));
-    pr["is_fork"] = json!(true);
+    assert_eq!(out.workspace.code_trust, CodeTrust::Trusted);
+    let worktree = Path::new(&out.worktree_path);
+    std::fs::write(worktree.join("change.txt"), "the user's edit").unwrap();
+    let pr = from_fork(7, &f.push_pr(7, "two"), Some(json!(true)));
     assert!(f.create(&Host::with([pr]), 7).await.is_err());
-    assert_eq!(
-        git_out(Path::new(&out.worktree_path), &["rev-parse", "HEAD"]),
-        one
-    );
+    assert_eq!(git_out(worktree, &["rev-parse", "HEAD"]), one);
+    assert_eq!(stored_trust(&f, &out.workspace.id), CodeTrust::Untrusted);
 }
 
 #[tokio::test]

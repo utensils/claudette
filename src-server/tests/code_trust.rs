@@ -92,6 +92,13 @@ async fn a_paired_client_can_allow_a_workspace() {
     assert_eq!(listed[0]["code_trust"], "untrusted");
 
     let params = json!({ "workspace_id": id });
+    let head = dispatch(&state, "workspace_code_head", params.clone())
+        .await
+        .unwrap();
+    let refused = dispatch(&state, "allow_workspace_code", params).await;
+    assert!(refused.is_err(), "no commit named");
+    assert!(for_workspace_at(&state.db_path, &id).is_untrusted());
+    let params = json!({ "workspace_id": id, "head_sha": head["head_sha"] });
     let result = dispatch(&state, "allow_workspace_code", params).await;
     assert_eq!(result.unwrap(), json!({ "changed": true }));
     assert!(for_workspace_at(&state.db_path, &id).is_trusted());

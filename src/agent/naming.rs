@@ -688,11 +688,12 @@ async fn run_claude_naming_prompt(
         .stdin(std::process::Stdio::null())
         .env("PATH", crate::env::enriched_path())
         .current_dir(worktree_path);
-    cmd.args(build_claude_naming_args(
-        target.model.as_deref(),
-        system_prompt,
-        user_message,
-    ));
+    let mut args = build_claude_naming_args(target.model.as_deref(), system_prompt, user_message);
+    if crate::code_trust::trust_at(Path::new(worktree_path)).is_untrusted() {
+        let plugins = crate::code_trust::agent::claude_plugins(&target.runtime, None)?;
+        args = crate::code_trust::agent::without_plugins(args, plugins)?;
+    }
+    cmd.args(args);
 
     sanitize_claude_subprocess_env(&mut cmd);
 

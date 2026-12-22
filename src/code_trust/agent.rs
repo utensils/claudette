@@ -6,12 +6,15 @@
 //! `node_modules/.bin` from it.
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 use crate::agent::AgentSettings;
+use crate::agent_backend::AgentBackendRuntime;
 use crate::agent_mcp::server::SERVER_NAME;
+use crate::env_provider::ResolvedEnv;
 use crate::model::CodeTrust;
 
 /// Claudette's own MCP server: this executable, nothing from the worktree.
@@ -60,17 +63,113 @@ pub(crate) fn claude_settings(
     Cow::Owned(safe)
 }
 
-/// Keep Claude from loading the worktree's `.claude/` and `.mcp.json`. The
-/// flags go first, so the prompt stays the last argument.
-pub(crate) fn claude_args(args: Vec<String>, trust: CodeTrust) -> Vec<String> {
+/// Keep Claude from loading the worktree's `.claude/` and `.mcp.json`, and
+/// switch off the plugins listed in `plugins`. The flags go first, so the
+/// prompt stays the last argument.
+pub(crate) fn claude_args(
+    args: Vec<String>,
+    trust: CodeTrust,
+    plugins: impl FnOnce() -> Result<Vec<String>, String>,
+) -> Result<Vec<String>, String> {
     if trust.is_trusted() {
-        return args;
+        return Ok(args);
     }
-    ["--setting-sources", "user", "--strict-mcp-config"]
+    let args = without_plugins(args, plugins()?)?;
+    Ok(["--setting-sources", "user", "--strict-mcp-config"]
         .map(str::to_string)
         .into_iter()
         .chain(args)
-        .collect()
+        .collect())
+}
+
+/// Turn `plugins` off in the `--settings` JSON of a Claude launch.
+///
+/// A plugin can bring a language server, which Claude starts in the worktree:
+/// typescript-language-server then loads the worktree's own `tsserver.js`.
+/// `--strict-mcp-config` stops only a plugin's MCP servers. Our hook bridge is
+/// in the same JSON and keeps working. Checked with Claude 2.1.355.
+pub(crate) fn without_plugins(
+    mut args: Vec<String>,
+    plugins: Vec<String>,
+) -> Result<Vec<String>, String> {
+    if plugins.is_empty() {
+        return Ok(args);
+    }
+    let off: serde_json::Map<String, Value> = plugins
+        .into_iter()
+        .map(|id| (id, Value::Bool(false)))
+        .collect();
+    match args.iter().position(|a| a == "--settings") {
+        Some(flag) => {
+            let mut settings: Value = args
+                .get(flag + 1)
+                .and_then(|json| serde_json::from_str(json).ok())
+                .filter(Value::is_object)
+                .ok_or("Could not read the settings of this Claude launch")?;
+            settings["enabledPlugins"] = Value::Object(off);
+            args[flag + 1] = settings.to_string();
+        }
+        None => {
+            let settings = json!({ "enabledPlugins": off }).to_string();
+            args.splice(0..0, ["--settings".to_string(), settings]);
+        }
+    }
+    Ok(args)
+}
+
+/// Every plugin the user has installed or enabled, as Claude will see it with
+/// this backend and env. `Err` when a list exists but can't be read, because
+/// Claude may still read it and start what we missed.
+pub(crate) fn claude_plugins(
+    runtime: &AgentBackendRuntime,
+    env: Option<&ResolvedEnv>,
+) -> Result<Vec<String>, String> {
+    let var = |key: &str| -> Option<PathBuf> {
+        let from_runtime = runtime.env.iter().rev().find(|(k, _)| k == key);
+        let value = match (from_runtime, env.and_then(|env| env.vars.get(key))) {
+            (Some((_, value)), _) => Some(value.into()),
+            (None, Some(value)) => value.as_ref().map(Into::into),
+            (None, None) => std::env::var_os(key),
+        };
+        value.filter(|v| !v.is_empty()).map(PathBuf::from)
+    };
+    let config_dir = runtime
+        .claude_config_dir
+        .clone()
+        .or_else(|| var(crate::claude_accounts::CLAUDE_CONFIG_DIR_ENV))
+        .or_else(|| dirs::home_dir().map(|home| home.join(".claude")))
+        .ok_or("Could not find Claude's config folder")?;
+    let plugins_dir =
+        var("CLAUDE_CODE_PLUGIN_CACHE_DIR").unwrap_or_else(|| config_dir.join("plugins"));
+    list_claude_plugins(&config_dir, &plugins_dir)
+}
+
+fn list_claude_plugins(config_dir: &Path, plugins_dir: &Path) -> Result<Vec<String>, String> {
+    let mut ids = BTreeSet::new();
+    for (file, key, required) in [
+        (config_dir.join("settings.json"), "enabledPlugins", false),
+        (plugins_dir.join("installed_plugins.json"), "plugins", true),
+    ] {
+        let unreadable = |why: String| {
+            format!(
+                "Claude can't start here: this workspace holds code from a fork, and the list of \
+                 plugins to switch off could not be read from {}: {why}",
+                file.display()
+            )
+        };
+        let text = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(unreadable(e.to_string())),
+        };
+        let doc: Value = serde_json::from_str(&text).map_err(|e| unreadable(e.to_string()))?;
+        match doc.get(key) {
+            Some(Value::Object(plugins)) => ids.extend(plugins.keys().cloned()),
+            None if !required && doc.is_object() => {}
+            _ => return Err(unreadable(format!("unexpected \"{key}\""))),
+        }
+    }
+    Ok(ids.into_iter().collect())
 }
 
 /// Codex flags that keep the worktree's `.codex/` disabled.
