@@ -724,4 +724,26 @@ mod tests {
         }
         assert!(!busy.accepts_wake() && !asking.accepts_wake());
     }
+
+    /// A Stop waits on the factory runtime's locks, so a caller that only
+    /// knows [`AgentHost`] must send under the same ones.
+    #[test]
+    fn a_general_caller_shares_the_factory_runtimes_session_locks() {
+        let host = fake::FakeHost::new(Path::new("/no/such/claudette.db")).host();
+        let general: Arc<dyn AgentHost> = host.clone();
+        assert!(Arc::ptr_eq(
+            &general.session_locks().send_lock("s"),
+            &host.runtime().send_lock("s")
+        ));
+        assert!(Arc::ptr_eq(
+            &general.session_locks().turn_end_lock("s"),
+            &host.runtime().turn_end_lock("s")
+        ));
+        // The app's host needs a running app, so read that it does the same.
+        let source = include_str!("host.rs");
+        let app = &source[source.find("impl AgentHost for TauriHost {").unwrap()..];
+        let locks = &app[app.find("fn session_locks").unwrap()..];
+        let locks = &locks[..locks.find("    }").unwrap()];
+        assert!(locks.contains("&app_runtime().sessions"));
+    }
 }
