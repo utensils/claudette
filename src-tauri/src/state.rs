@@ -443,6 +443,9 @@ pub struct RepoListEntry {
     /// hint instead of treating it as a transient failure.
     pub unsupported: bool,
     pub provider: Option<String>,
+    /// The provider returned as many rows as were requested, so `payload`
+    /// may be only part of the list.
+    pub hit_limit: bool,
 }
 
 /// In-memory cache for repo-wide SCM lists (open issues, open PRs by scope).
@@ -616,6 +619,8 @@ pub struct AppState {
     /// Cached repo-wide SCM lists (open issues / open PRs by scope) keyed
     /// by `(repo_id, list_kind)`. Powers the project-view sections.
     pub repo_scm_lists_cache: RepoScmListsCache,
+    /// The user's login on each repo's SCM provider, kept for the session.
+    pub scm_current_user: claudette::scm::current_user::CurrentUserCache,
     /// Short-TTL cache for `git merge-base <base_branch> HEAD`, keyed by
     /// workspace_id. See `MergeBaseCache` doc comment for the full rationale.
     pub merge_base_cache: MergeBaseCache,
@@ -747,6 +752,7 @@ impl AppState {
             scm_cache: ScmCache::new(),
             scm_fetch_locks: RwLock::new(HashMap::new()),
             repo_scm_lists_cache: RepoScmListsCache::new(),
+            scm_current_user: Default::default(),
             merge_base_cache: MergeBaseCache::new(),
             diff_load_locks: RwLock::new(HashMap::new()),
             ci_last_status: RwLock::new(HashMap::new()),

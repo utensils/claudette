@@ -361,6 +361,31 @@ mod tests {
         assert!(rows.is_empty());
     }
 
+    /// A row written by the release before PRs carried labels and review
+    /// status must still load as a PR list after an in-place upgrade.
+    #[test]
+    fn test_repo_scm_list_cache_reads_pre_review_fields_row() {
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&make_repo("r1", "/tmp/repo1", "repo1"))
+            .unwrap();
+        db.upsert_repo_scm_list_cache(&RepoScmListCacheRow {
+            repo_id: "r1".into(),
+            list_kind: "pull_requests:open".into(),
+            provider: Some("github".into()),
+            payload: r#"[{"author":"octocat","base":"main","branch":"fix","ci_status":"pending","draft":false,"number":42,"state":"open","title":"Fix","url":"https://github.com/o/r/pull/42"}]"#.into(),
+            error: None,
+            fetched_at: String::new(),
+        })
+        .unwrap();
+
+        let rows = db.load_all_repo_scm_list_cache().unwrap();
+        let prs: Vec<crate::scm::types::PullRequest> =
+            serde_json::from_str(&rows[0].payload).unwrap();
+        assert_eq!(prs[0].number, 42);
+        assert!(prs[0].labels.is_empty());
+        assert_eq!(prs[0].is_fork, None);
+    }
+
     #[test]
     fn test_scm_status_cache_nullable_pr() {
         let db = Database::open_in_memory().unwrap();

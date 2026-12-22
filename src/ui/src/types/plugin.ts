@@ -22,6 +22,56 @@ export interface PullRequest {
    *  from older remote servers and on SCM cache rows written before the
    *  field existed, so treat it as optional. */
   merged_at?: string | null;
+
+  // Filled by the project-view list only. Absent (or empty) on cache rows
+  // written before they existed and for providers that don't report them.
+  labels?: IssueLabel[];
+  /** Logins. */
+  assignees?: string[];
+  requested_reviewers?: RequestedReviewer[];
+  /** One per person: their latest approval, change request or dismissal, or
+   *  their latest comment if they gave no verdict. Excludes the PR's author. */
+  latest_reviews?: PullRequestReview[];
+  review_decision?: ReviewDecision | null;
+  additions?: number | null;
+  deletions?: number | null;
+  /** RFC 3339. */
+  updated_at?: string | null;
+  head_sha?: string | null;
+  /** null or absent means unknown, not "same repository". */
+  is_fork?: boolean | null;
+  /** Owner of the head repository. */
+  head_owner?: string | null;
+  failing_checks?: number | null;
+}
+
+/** `UNKNOWN` is a value the backend doesn't recognise. */
+export type ReviewState =
+  | "APPROVED"
+  | "CHANGES_REQUESTED"
+  | "COMMENTED"
+  | "DISMISSED"
+  | "UNKNOWN";
+
+export type ReviewDecision =
+  | "APPROVED"
+  | "CHANGES_REQUESTED"
+  | "REVIEW_REQUIRED"
+  | "UNKNOWN";
+
+export interface RequestedReviewer {
+  /** User login, or the team's slug (`org/team`). */
+  login: string;
+  /** Display name; set for teams. */
+  name: string | null;
+  kind: "user" | "team";
+}
+
+export interface PullRequestReview {
+  login: string;
+  state: ReviewState;
+  /** RFC 3339. */
+  submitted_at: string | null;
 }
 
 export interface CiCheck {
@@ -129,4 +179,8 @@ export interface RepoPullRequestsPayload {
   error: string | null;
   unsupported: boolean;
   provider: string | null;
+  /** The list is as long as the fetch limit, so there may be more PRs. */
+  hit_limit?: boolean;
+  /** The user's login on the provider, when it can be determined. */
+  current_user?: string | null;
 }
