@@ -834,6 +834,7 @@ pub async fn create_workspace_scm_link(
         purpose: claudette::db::work_purpose(),
         reviewed_sha: None,
         reviewed_at: None,
+        review_head_sha: None,
     };
     db.upsert_workspace_scm_link(&row)
         .map_err(|e| e.to_string())?;

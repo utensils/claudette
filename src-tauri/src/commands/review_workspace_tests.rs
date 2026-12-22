@@ -12,6 +12,7 @@ fn system_event(subtype: &str, task: &str, status: Option<&str>) -> AgentEvent {
 /// paused, however its `Result` reads.
 #[test]
 fn a_session_with_an_open_question_waits_on_the_user() {
+    let waits_on_user = |agent: Option<&AgentSessionState>| waits_on(agent) == WaitsOn::User;
     use crate::state::AttentionKind;
     let mut agent = crate::ipc::tests::fresh_agent_state("s", None);
     assert!(!waits_on_user(Some(&agent)) && !waits_on_user(None));
@@ -31,6 +32,10 @@ fn a_session_with_an_open_question_waits_on_the_user() {
     };
     agent.pending_permissions.insert("t".into(), plan);
     assert!(waits_on_user(Some(&agent)));
+    // A child's request raises the badge too, but the child goes on by itself.
+    agent.pending_permissions.get_mut("t").unwrap().child_owned = true;
+    agent.needs_attention = true;
+    assert_eq!(waits_on(Some(&agent)), WaitsOn::ChildRequest);
 }
 
 /// A re-review would move the worktree under a child agent that outlived its
@@ -102,12 +107,93 @@ fn setup_runs_only_when_it_may_run_unasked() {
     assert!(has_setup_script(dir.path(), None));
 }
 
+/// A turn that got stuck is dropped, not finished. Its review must not stay
+/// "running" for good.
+#[test]
+fn a_turn_dropped_before_its_end_gives_the_review_up() {
+    use claudette::ops::review_runs::ReviewRunState;
+    let (session, workspace) = (
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+    );
+    REVIEWS.begin(&session, &workspace, "sha");
+    let state = || {
+        let link = serde_json::from_value(json!({
+            "workspace_id": workspace, "repo_id": "r1", "kind": "pr", "number": 7,
+            "url": "u", "title": "t", "created_at": "",
+        }));
+        REVIEWS.view(link.unwrap()).review_run.unwrap().state
+    };
+    let turn = ReviewTurn::claim(&session).unwrap();
+    assert_eq!(state(), ReviewRunState::Running);
+    drop(turn);
+    assert_eq!(state(), ReviewRunState::Failed);
+}
+
+/// The parts of a launch that need a running app, checked in the source: the
+/// listener is in place before a review shows as running, and an unusable
+/// model is refused before that.
+#[test]
+fn a_launch_is_watched_and_comes_after_every_refusal() {
+    let src = include_str!("review_workspace.rs");
+    let body = src.split_once("async fn create_inner(").unwrap().1;
+    let body = body.split_once("\n}\n").unwrap().0;
+    let at = |what: &str| body.find(what).unwrap_or_else(|| panic!("no {what}"));
+    let launch = at("REVIEWS.launch(");
+    assert!(at("super::review_state::watch(app);") < launch);
+    assert!(at("resolve_agent(state, ") < launch);
+    assert!(at("op::create_review_workspace(") < launch);
+    // Until here an early return drops the guard, which ends the review.
+    assert!(at("put_on_agent(") > launch && at(".prompt(") > launch);
+    assert!(at("launch.launched();") > at("dispatch_prompt_with("));
+    assert!(!body.contains("emit("), "a bare link has no `review_run`");
+}
+
+/// The process watcher needs a running app, so its calls are checked in the
+/// source: requests reach the review, or a child that waits for an approval
+/// is taken for a silent one, and a child's end is followed up without a page.
+#[test]
+fn the_process_watcher_reports_to_the_review() {
+    let src = include_str!("chat/subagents.rs");
+    let (watcher, controls) = src.split_once("async fn sync_controls(").unwrap();
+    let observe = "crate::commands::review_workspace::observe_process(";
+    assert!(watcher.contains(observe) && controls.contains(observe));
+    assert!(watcher.contains("crate::commands::review_state::on_child_event("));
+}
+
 #[test]
 fn a_stopped_review_is_no_longer_claimable() {
     let session = uuid::Uuid::new_v4().to_string();
     REVIEWS.begin(&session, "w", "sha");
     on_user_stop(&session);
     assert!(ReviewTurn::claim(&session).is_none());
+}
+
+/// A reload of the window finds a running review again, and with it since when.
+#[test]
+fn the_initial_load_carries_the_running_review() {
+    use crate::ipc::tests::{make_repo, make_workspace};
+    use claudette::db::NewReviewLink;
+    let db = Database::open_in_memory().unwrap();
+    db.insert_repository(&make_repo("r1")).unwrap();
+    let workspace = uuid::Uuid::new_v4().to_string();
+    let link = NewReviewLink {
+        number: 7,
+        url: "u",
+        title: "t",
+        head_sha: "sha",
+    };
+    db.insert_review_workspace(&make_workspace(&workspace, "r1"), link)
+        .unwrap();
+    let run = || {
+        crate::commands::review_state::links(&db).unwrap()[0]
+            .review_run
+            .clone()
+    };
+    assert!(run().is_none());
+    let session = uuid::Uuid::new_v4().to_string();
+    REVIEWS.launch(&session, &workspace, "sha").launched();
+    assert_eq!(run().unwrap().chat_session_id, session);
 }
 
 /// The IPC and remote form, as the CLI and older or newer clients send it.
