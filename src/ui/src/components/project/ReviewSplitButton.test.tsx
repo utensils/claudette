@@ -70,7 +70,7 @@ async function render() {
   await renderUi(
     <ReviewSplitButton
       repoId="repo-1"
-      pr={{ number: 1342, title: "Retry uploads" }}
+      pr={{ number: 42, title: "Retry uploads" }}
       label="Review"
       onStart={onStart}
     />,
@@ -79,7 +79,7 @@ async function render() {
 
 const byLabel = (label: string) =>
   document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
-const arrow = () => byLabel("Review options for #1342");
+const arrow = () => byLabel("Review options for #42");
 const panel = () => document.querySelector<HTMLElement>('[role="dialog"]');
 const inPanel = (text: string) =>
   [...panel()!.querySelectorAll("button")].find((b) => b.textContent === text)!;
@@ -114,24 +114,24 @@ async function pickModel(label: string) {
 describe("ReviewSplitButton", () => {
   it("starts with the project's settings in one click, asking nothing", async () => {
     await render();
-    await click(byLabel("Review (#1342)"));
-    expect(onStart).toHaveBeenCalledWith({ repoId: "repo-1", number: 1342 });
+    await click(byLabel("Review (#42)"));
+    expect(onStart).toHaveBeenCalledWith({ repoId: "repo-1", number: 42 });
     expect(backend.getReviewSettings).not.toHaveBeenCalled();
     expect(panel()).toBeNull();
   });
 
   it("swallows a held Enter", async () => {
     await render();
-    const event = await key(byLabel("Review (#1342)"), "Enter", { repeat: true });
+    const event = await key(byLabel("Review (#42)"), "Enter", { repeat: true });
     expect(event.defaultPrevented).toBe(true);
-    expect((await key(byLabel("Review (#1342)"), "Enter")).defaultPrevented).toBe(false);
+    expect((await key(byLabel("Review (#42)"), "Enter")).defaultPrevented).toBe(false);
   });
 
   it("opens a panel that says whose prompt runs, and lists no ACP model", async () => {
     await render();
     await click(arrow());
     expect(arrow().getAttribute("aria-expanded")).toBe("true");
-    expect(panel()!.textContent).toContain("Review #1342");
+    expect(panel()!.textContent).toContain("Review #42");
     expect(panel()!.textContent).toContain("Runs the repository's prompt (.claudette.json)");
     await click(panel()!.querySelector<HTMLElement>('[aria-haspopup="listbox"]')!);
     const options = [...panel()!.querySelectorAll('[role="option"]')].map((o) => o.textContent);
@@ -142,7 +142,7 @@ describe("ReviewSplitButton", () => {
     await render();
     await click(arrow());
     await click(inPanel("Start review"));
-    expect(onStart).toHaveBeenCalledWith({ repoId: "repo-1", number: 1342 });
+    expect(onStart).toHaveBeenCalledWith({ repoId: "repo-1", number: 42 });
     expect(panel()).toBeNull();
   });
 
@@ -155,7 +155,7 @@ describe("ReviewSplitButton", () => {
     await click(inPanel("Start review"));
     expect(onStart).toHaveBeenCalledWith({
       repoId: "repo-1",
-      number: 1342,
+      number: 42,
       model: "claude-opus-4-8",
       backendId: "anthropic",
       effort: "high",
@@ -172,7 +172,7 @@ describe("ReviewSplitButton", () => {
     await click(inPanel("Start review"));
     expect(onStart).toHaveBeenCalledWith({
       repoId: "repo-1",
-      number: 1342,
+      number: 42,
       model: "local-1",
       backendId: "ollama",
     });
