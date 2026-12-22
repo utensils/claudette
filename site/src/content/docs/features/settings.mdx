@@ -77,6 +77,38 @@ Manage [pinned prompts](/claudette/features/pinned-prompts/): reusable prompt sn
 | Duplicate | Creates a copy with " copy" added to the name. | — |
 | Delete | Removes the prompt after a confirmation. | — |
 
+### Bots
+
+A bot is one agent you set up once: its instructions, model and access. The section lists your own bots, the ones built into Claudette, and the ones a repository defines under `bots` in its `.claudette.json`. When two have the same handle, yours is used first, then the built-in one, then the repository's.
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| New bot | Opens the form below on an empty bot. | — |
+| Edit | Opens one of your bots in the form. Built-in and repository bots cannot be edited. | — |
+| Duplicate | Opens the form on a copy of any bot, under a free handle. A copy of a repository bot starts with read-only access at most, because your own bots need no approval. | — |
+| Delete | Removes one of your bots after a confirming second click. A built-in bot it replaced is used again. | — |
+| View | Shows everything a built-in bot, or a repository bot that cannot be approved, is set up to do. | — |
+| Repository | Whose repository bots to show. Only repositories on this machine are listed. | The open workspace's repository |
+| Reload | Reads the bots again, for example after you edit `.claudette.json`. | — |
+| Review | Shows a repository bot's instructions, agent and the access it asks for, then lets you approve it. A repository bot cannot run until you approve it, and an edited one is marked **Changed, needs approval again**. Approval covers what is in `.claudette.json`: for a skill or slash command that is its name, not its text. | Not approved |
+| Access you grant | In the review, what the approved bot may do. You can grant less than it asks for, never more. | Read-only review, or Read-only if that is all it asks for |
+| Withdraw approval | Stops an approved repository bot from running until you approve it again. | — |
+
+The form has these fields. A problem that stops a save is shown under its field.
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| Name | The name shown in lists. | Empty (the handle is shown) |
+| Handle | What the bot is called by: 1 to 64 letters, digits and hyphens, starting with a letter or digit. Upper and lower case count as the same, and two of your bots cannot share one. A built-in bot's handle replaces that bot. | — (required) |
+| Picture | No picture, an icon or an emoji. | None |
+| Purpose | One sentence on what the bot is for. | Empty |
+| Instructions | Inline text, a skill, a slash command or a built-in brief, with optional text appended. If an agent's backend cannot run slash commands, the bot is still saved and a warning appears under that agent. | Inline text (required) |
+| Agent | Backend and model, then effort, from the same list as the chat's model picker. | App default |
+| Fallback agents | Agents to try in order when the main one is not available. | None |
+| Access | **Read-only** reads files and searches the web. **Read-only review** also reads pull requests, issues and git history. **Edit files** creates and changes files without asking. **Full access** also runs any command without asking. Raising a bot to one of the last two needs a separate confirmation. | Read-only review |
+| Answer format | **Text**, **Findings** (a list of problems), **Plan** (steps, without making the change) or **Work report** (what changed and which checks ran). | Text |
+| Time limit (minutes) | How long the bot may run. | 20 |
+
 ### Claude CLI flags
 
 | Setting | Description | Default |
