@@ -34,75 +34,9 @@ pub(crate) struct CreatedWorkspace {
 
 pub(crate) use claudette::factory::worker_restore::{RestoreError, RestoredWorkspace};
 
-/// How a prompt is sent into a factory session. `permission` is not
-/// optional: `send_chat_message` treats a missing level as `full`, so every
-/// factory send names its level, a reviewer's above all.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SendSpec {
-    pub permission: String,
-    pub backend_id: Option<String>,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    /// Suppress clean `Finished` completion notifications (still alerts on
-    /// `Error`). True only for autonomous factory lead wake turns.
-    pub quiet_completion: bool,
-    /// Plan-mode override for this turn (`Some(true)` keeps/enters plan mode,
-    /// `Some(false)` / `None` runs normally).
-    pub plan_mode: Option<bool>,
-}
-
-/// What the host knows about a session with a live agent entry.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct SessionLiveness {
-    /// A turn is in flight.
-    pub busy: bool,
-    /// The session waits on a question, plan or approval.
-    pub needs_attention: bool,
-    /// Background tasks the agent started are still running, or their
-    /// completion turn is about to be injected: the agent is not done.
-    pub background: bool,
-    /// A turn is in flight in a persistent session whose harness can steer
-    /// it, so a message can be steered into it (a nudge).
-    pub steerable: bool,
-}
-
-impl SessionLiveness {
-    /// Whether a new prompt may be sent now. A session waiting on a person
-    /// is not idle (a new send would deny the pending prompt), and neither
-    /// is one with background tasks (their completion turn is still to come).
-    pub fn idle(self) -> bool {
-        !self.busy && !self.needs_attention && !self.background
-    }
-
-    /// Whether the lead may be woken now. Background tasks do not hold the
-    /// wake back: a lead's watcher may never end.
-    pub fn accepts_wake(self) -> bool {
-        !self.busy && !self.needs_attention
-    }
-
-    /// The liveness of one agent entry in `AppState.agents`.
-    pub fn of(agent: LivenessInput) -> Self {
-        Self {
-            busy: agent.active_pid.is_some(),
-            needs_attention: agent.needs_attention,
-            background: agent.running_background_tasks > 0 || agent.background_wake_active,
-            steerable: agent.active_pid.is_some() && agent.steer_capable,
-        }
-    }
-}
-
-/// The fields of an `AgentSessionState` that decide [`SessionLiveness`],
-/// named so the mapping is checked by name, not position.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct LivenessInput {
-    pub active_pid: Option<u32>,
-    pub needs_attention: bool,
-    pub running_background_tasks: usize,
-    pub background_wake_active: bool,
-    /// The session has a persistent agent process whose harness can steer
-    /// a running turn (Claude Code, Codex app-server; not ACP).
-    pub steer_capable: bool,
-}
+pub(crate) use claudette::agent_host::{
+    BackendCheck, LivenessInput, SendSpec, SessionLiveness, SessionLocks,
+};
 
 /// The scheduler dispatch options for a factory prompt (D21): the level,
 /// backend, model and effort from `spec`, and nothing else.
@@ -242,26 +176,9 @@ pub(crate) trait FactoryHost: Send + Sync + 'static {
 
 pub(crate) type Host = Arc<dyn FactoryHost>;
 
-/// What [`FactoryHost::check_backend`] found.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum BackendCheck {
-    Usable,
-    /// A definite cause (D36): not configured, disabled, unknown model, no
-    /// API key. A fallback may stand in.
-    Unavailable(String),
-    /// Anything else (model discovery, the database): the member fails with
-    /// this error and the reviewing model is never switched silently.
-    Error(String),
-}
-
 #[path = "backend_check.rs"]
 mod backend_check;
 pub(crate) use backend_check::classify_backend_error;
-
-/// How long a stop waits for a send that is starting the agent. A send
-/// returns once the turn starts; environment setup (direnv, nix) can take a
-/// while, but not this long.
-pub(crate) const SEND_WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// How long the wake waits for more items before messaging the lead.
 pub(crate) const WAKE_DEBOUNCE: Duration = Duration::from_secs(3);
@@ -272,19 +189,12 @@ pub(crate) struct FactoryRuntime {
     pub spawning: Mutex<HashSet<String>>,
     pub wake: super::wake::WakeSlots,
     pub wake_debounce: Duration,
-    /// One lock per session with a factory run, held while a turn end is
-    /// acted on, so two stream loops ending on one result act in turn.
-    turn_ends: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// One lock per session the orchestrator sends into, held from the
-    /// run's status check until the send returns, so a stop can wait out
-    /// a send that is starting the agent.
-    sends: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The send and turn-end locks of every session a factory drives.
+    sessions: SessionLocks,
     /// One lock per workspace a fix round may restore, held from the look at
     /// the workspace until it is restored, so of two fix rounds on one
     /// archived workspace the second finds it restored.
     restores: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    /// How long a stop waits for a send before it goes ahead anyway.
-    pub send_wait_limit: Mutex<Duration>,
     /// Which sessions may be in a factory, so ordinary sessions skip the
     /// factory hooks without a database read. Loaded when the app starts
     /// (`supervisor::start`); until then every session takes the DB path.
@@ -309,10 +219,8 @@ impl FactoryRuntime {
             spawning: Mutex::new(HashSet::new()),
             wake: Default::default(),
             wake_debounce,
-            turn_ends: Mutex::default(),
-            sends: Mutex::default(),
+            sessions: SessionLocks::default(),
             restores: Mutex::default(),
-            send_wait_limit: Mutex::new(SEND_WAIT_LIMIT),
             membership: Default::default(),
             ticks: Default::default(),
             stall: Default::default(),
@@ -337,41 +245,6 @@ impl FactoryRuntime {
             .clone()
     }
 
-    /// The send lock of a session, made on first use.
-    pub fn send_lock(&self, chat_session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-        self.sends
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(chat_session_id.to_string())
-            .or_default()
-            .clone()
-    }
-
-    /// Return once no orchestrator send into the session is in flight, or
-    /// after [`Self::send_wait_limit`] (a stuck send must not hold up the
-    /// supervisor or a Stop for long; the stop then goes ahead as before).
-    /// A session never sent into has no lock and does not wait.
-    pub async fn wait_for_send(&self, chat_session_id: &str) {
-        let lock = self
-            .sends
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(chat_session_id)
-            .cloned();
-        let Some(lock) = lock else { return };
-        let limit = *self
-            .send_wait_limit
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if tokio::time::timeout(limit, lock.lock()).await.is_err() {
-            tracing::warn!(
-                target: "claudette::factory",
-                chat_session_id = %chat_session_id,
-                "a send into this session is still starting; stopping without waiting"
-            );
-        }
-    }
-
     /// The restore lock of a workspace, made on first use.
     pub fn restore_lock(&self, workspace_id: &str) -> Arc<tokio::sync::Mutex<()>> {
         self.restores
@@ -382,22 +255,22 @@ impl FactoryRuntime {
             .clone()
     }
 
-    /// The turn-end lock of a session.
-    pub fn turn_end_lock(&self, chat_session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-        self.turn_ends
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(chat_session_id.to_string())
-            .or_default()
-            .clone()
-    }
-
     /// The runs being spawned right now.
     pub fn spawning_snapshot(&self) -> HashSet<String> {
         self.spawning
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+}
+
+/// `send_lock`, `turn_end_lock`, `wait_for_send` and `send_wait_limit` are
+/// the session locks' own.
+impl std::ops::Deref for FactoryRuntime {
+    type Target = SessionLocks;
+
+    fn deref(&self) -> &SessionLocks {
+        &self.sessions
     }
 }
 
