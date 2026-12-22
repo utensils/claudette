@@ -286,17 +286,17 @@ A bot is one configured agent with a handle. The `bots` key defines bots for eve
 | `picture` | `{ "icon": "name" }` or `{ "emoji": "🔒" }` |
 | `agent` | `backend_id`, `model` and `effort`. Leave a field out for the app default. |
 | `fallback` | Agents to use, in order, if `agent` is unavailable |
-| `permission` | The access the bot asks for: `review` (default, read-only), `readonly`, `standard`, or `full` |
+| `permission` | The access the bot asks for: `readonly`, `review` (default: read-only, plus reads through `gh`), `standard`, or `full` |
 | `answer_format` | `findings`, `worker`, `plan`, or `text` (default) |
 | `timeout_minutes` | Time limit (default 20). Must be at least 1. |
 | `format_version` | `1`, the default |
 
-A repository's bot needs your approval before it can run, and any edit to its entry needs approval again. `permission` is only a request: the bot gets the access you grant, which is read-only review unless you choose more. A repository's bots are off in a workspace that is not known to be trusted. Approval covers the entry in this file, not the contents of a skill or command it names.
+A repository's bot needs your approval before it can run, and any edit to its entry needs approval again. `permission` is only a request: the bot gets the access you grant, which is read-only review unless you choose otherwise, and never more than it asks for. A repository's bots are off in a workspace that is not known to be trusted. Approval covers the entry in this file, not the contents of a skill or command it names.
 
 Your own bots and the built-in ones (`reviewer`, `security-reviewer`, `planner`) come first when handles clash: your bot wins, then the built-in, then the repository's. A mistake in one bot ignores only that bot and writes a warning to the Claudette log.
 
 :::note
-`.claudette.json` settings take precedence over settings configured in the UI. If both are present, the file wins.
+`.claudette.json` settings take precedence over settings configured in the UI. If both are present, the file wins. Bots are the exception: your own come before the file's.
 :::
 
 Unknown keys in `.claudette.json` are silently ignored, so the file is forward-compatible with future settings.

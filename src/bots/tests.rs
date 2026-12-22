@@ -153,8 +153,16 @@ fn permission_levels_are_the_apps_and_ranked_from_least_access() {
         assert_eq!(serde_json::to_value(permission).unwrap(), json!(level));
     }
     assert!(BotPermission::ALL.is_sorted());
-    assert_eq!(BotPermission::ALL[0], BotPermission::Review);
     assert_eq!(BotPermission::ALL[3], BotPermission::Full);
+    // `review` allows everything `readonly` does and more.
+    let tools = |p: BotPermission| crate::permissions::tools_for_level(p.as_level());
+    let review = tools(BotPermission::Review);
+    assert!(
+        tools(BotPermission::Readonly)
+            .iter()
+            .all(|t| review.contains(t))
+    );
+    assert!(BotPermission::Readonly < BotPermission::Review);
 }
 
 #[test]
@@ -731,13 +739,18 @@ fn a_repository_bot_gets_the_access_the_owner_grants_not_what_it_asks_for() {
         assert_eq!(f.list().find("deploy").unwrap().access, Some(granted));
     }
 
-    // A grant above what the bot asks for adds nothing.
-    f.write_bots(json!([repo_bot("deploy")]));
-    f.approve("deploy", BotPermission::Full);
-    assert_eq!(
-        f.check_trusted("deploy").unwrap().permission(),
-        BotPermission::Review
-    );
+    // Never above the grant, nor above what the bot asks for.
+    for asked in BotPermission::ALL {
+        let mut asks = repo_bot("deploy");
+        asks["permission"] = json!(asked);
+        f.write_bots(json!([asks]));
+        for granted in BotPermission::ALL {
+            f.approve("deploy", granted);
+            let got = f.check_trusted("deploy").unwrap().permission();
+            assert!(got <= granted && got <= asked, "{asked:?} {granted:?}");
+            assert!(got == granted || got == asked);
+        }
+    }
 }
 
 #[test]

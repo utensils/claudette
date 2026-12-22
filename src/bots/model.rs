@@ -22,17 +22,18 @@ pub const DEFAULT_TIMEOUT_MINUTES: u32 = recipe::DEFAULT_REVIEW_TIMEOUT_MINUTES;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BotPermission {
-    /// Read-only review. Also what an empty value means, as in a recipe.
+    Readonly,
+    /// Read-only review: `Readonly` plus reads through the GitHub CLI. Also
+    /// what an empty value means, as in a recipe.
     #[default]
     #[serde(alias = "")]
     Review,
-    Readonly,
     Standard,
     Full,
 }
 
 impl BotPermission {
-    pub const ALL: [Self; 4] = [Self::Review, Self::Readonly, Self::Standard, Self::Full];
+    pub const ALL: [Self; 4] = [Self::Readonly, Self::Review, Self::Standard, Self::Full];
 
     /// The level's name in `crate::permissions`.
     pub fn as_level(self) -> &'static str {
