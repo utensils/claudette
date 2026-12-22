@@ -85,11 +85,12 @@ fn setup_runs_only_when_it_may_run_unasked() {
         created_at: String::new(),
     };
     let mut request = ReviewRequest::default();
-    assert!(!runs_setup(&repo, &request));
+    assert!(!runs_setup(&repo, CodeTrust::Trusted, &request));
     repo.setup_script_auto_run = true;
-    assert!(runs_setup(&repo, &request));
+    assert!(runs_setup(&repo, CodeTrust::Trusted, &request));
+    assert!(!runs_setup(&repo, CodeTrust::Untrusted, &request));
     request.skip_setup = true;
-    assert!(!runs_setup(&repo, &request));
+    assert!(!runs_setup(&repo, CodeTrust::Trusted, &request));
 
     assert!(has_setup_script(dir.path(), Some("make")));
     assert!(!has_setup_script(dir.path(), None));
@@ -177,6 +178,7 @@ async fn a_review_workspace_finds_its_pull_request_by_number() {
         worktree_path: dir.path().to_string_lossy().into_owned(),
         repo_path: dir.path().to_string_lossy().into_owned(),
         repo_id: None,
+        code_trust: None,
     };
     let fetch = async |review_pr| {
         fetch_scm_results(

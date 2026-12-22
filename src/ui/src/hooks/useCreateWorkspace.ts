@@ -12,6 +12,7 @@ import { runAndRecordSetupScript } from "../utils/setupScriptMessage";
 import { makeChatMessage } from "../utils/chatMessage";
 import type { Workspace } from "../types/workspace";
 import { promptRequiredInputsIfDeclared } from "./promptRequiredInputs";
+import { isCodeUntrusted } from "../utils/codeTrust";
 
 /** Build the optimistic-placeholder Workspace inserted at the start
  *  of a create flow. The fields are best-effort approximations of
@@ -279,7 +280,7 @@ async function runCreateWorkspaceOrchestrated(
         .repositories.find((r) => r.id === repoId);
       const script = config.setup_script ?? repo?.setup_script;
       const source = config.setup_script ? "repo" : "settings";
-      if (script) {
+      if (script && !isCodeUntrusted(result.workspace)) {
         if (repo?.setup_script_auto_run) {
           const wsId = result.workspace.id;
           const store = useAppStore.getState();

@@ -67,6 +67,7 @@ impl OpsHooks for TauriHooks {
                 WorkspaceChangeKind::Deleted => "deleted",
                 WorkspaceChangeKind::Renamed => "renamed",
                 WorkspaceChangeKind::SleepChanged => "sleep_changed",
+                WorkspaceChangeKind::CodeTrustChanged => "code_trust_changed",
             },
             workspace_id: workspace_id.to_string(),
             workspace,
@@ -125,6 +126,7 @@ impl OpsHooks for TauriHooks {
             WorkspaceChangeKind::Deleted => "deleted",
             WorkspaceChangeKind::Renamed => "renamed",
             WorkspaceChangeKind::SleepChanged => "sleep_changed",
+            WorkspaceChangeKind::CodeTrustChanged => "code_trust_changed",
         };
 
         for id in workspace_ids {

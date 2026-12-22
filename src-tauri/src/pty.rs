@@ -132,6 +132,10 @@ pub async fn spawn_pty(
         worktree_path: working_dir.clone(),
         repo_path: root_path.clone(),
         repo_id: repo_id_opt,
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            &state.db_path,
+            &workspace_id,
+        )),
     };
     let mut resolved_env = {
         // Snapshot the plugin registry — `plugins_snapshot` releases
@@ -330,6 +334,7 @@ pub async fn spawn_pty(
     };
 
     let handle = PtyHandle {
+        workspace_id: ws_env.workspace_id,
         writer: Mutex::new(writer),
         master: Mutex::new(pair.master),
         child: Mutex::new(child),
@@ -464,10 +469,30 @@ pub async fn close_pty(pty_id: u64, state: State<'_, AppState>) -> Result<(), St
         ptys.remove(&pty_id)
     };
 
-    let Some(handle) = handle else {
-        return Ok(());
-    };
+    if let Some(handle) = handle {
+        close_handle(handle).await;
+    }
+    Ok(())
+}
 
+/// Close every terminal of a workspace. The reader of each one tells the
+/// frontend, which removes its tab.
+pub(crate) async fn close_workspace_ptys(workspace_id: &str, state: &AppState) {
+    let handles: Vec<PtyHandle> = {
+        let mut ptys = state.ptys.write().await;
+        let ids: Vec<u64> = ptys
+            .iter()
+            .filter(|(_, handle)| handle.workspace_id == workspace_id)
+            .map(|(id, _)| *id)
+            .collect();
+        ids.iter().filter_map(|id| ptys.remove(id)).collect()
+    };
+    for handle in handles {
+        close_handle(handle).await;
+    }
+}
+
+async fn close_handle(handle: PtyHandle) {
     // Wake the tracker first so it drops its duplicated master FD before
     // the handle (and the original master) goes out of scope.
     if let Some(cancel) = &handle.tracker_cancel {
@@ -499,7 +524,6 @@ pub async fn close_pty(pty_id: u64, state: State<'_, AppState>) -> Result<(), St
         })
         .await;
     }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------

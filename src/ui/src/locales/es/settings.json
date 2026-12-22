@@ -716,5 +716,6 @@
   "repo_claude_accounts_system_login": "Inicio de sesión del sistema",
   "repo_claude_accounts_save_failed": "No se pudieron guardar las cuentas de Claude de este repositorio.",
   "claude_accounts_create_failed": "No se pudo añadir la cuenta.",
-  "claude_accounts_remove_failed": "No se pudo quitar la cuenta."
+  "claude_accounts_remove_failed": "No se pudo quitar la cuenta.",
+  "env_panel_state_code_blocked": "desactivado: código de un fork"
 }

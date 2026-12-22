@@ -342,6 +342,7 @@ impl AgentSessionState {
 /// The inner fields are `Send` but not `Sync`, so we wrap them in `Mutex`
 /// to satisfy Tauri's `State<AppState>: Send + Sync` requirement.
 pub struct PtyHandle {
+    pub workspace_id: String,
     /// Writer for sending input to the PTY.
     pub writer: Mutex<Box<dyn std::io::Write + Send>>,
     /// Master side — kept alive for resize operations.
