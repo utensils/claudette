@@ -491,23 +491,44 @@ fn source_control_that_loses_the_commit_loses_the_approval() {
 fn a_gate_does_not_start_what_only_another_gate_leads_to() {
     // `smoke` belongs to the path through `other`. The run took the one
     // through `write`, which has nothing to do with it.
-    let mut steps = json!({
-        "write": writer("last"),
-        "other": gate("smoke"),
-        "smoke": command("last"),
-        "last": gate("done"),
-    });
-    steps["last"]["requires"] = json!(["smoke"]);
-    let mut def = with_gate("approve", "write", steps);
-    def["steps"]["approve"]["on"]["other"] = json!("other");
-    let mut sim = Sim::new(def);
-    sim.finish("completed", "c1");
-    sim.answer("approve");
-    sim.finish("completed", "c2");
-    assert!(!started(&sim, "smoke"));
-    sim.expect("other");
-    sim.answer("approve");
-    sim.expect("smoke");
+    // It is no check of what `write` wrote, whichever answer leads to it.
+    for answer in ["approve", "smoke"] {
+        let mut steps = json!({
+            "write": writer("last"),
+            "other": gate("done"),
+            "smoke": command("last"),
+            "last": gate("done"),
+        });
+        steps["last"]["requires"] = json!(["smoke"]);
+        steps["other"]["on"][answer] = json!("smoke");
+        let mut def = with_gate("approve", "write", steps);
+        def["steps"]["approve"]["on"]["other"] = json!("other");
+        let mut sim = Sim::new(def);
+        sim.finish("completed", "c1");
+        sim.answer("approve");
+        sim.finish("completed", "c2");
+        assert!(!started(&sim, "smoke"));
+        sim.expect("other");
+        sim.answer(answer);
+        sim.expect("smoke");
+    }
+}
+
+#[test]
+fn a_commit_that_moved_before_the_writing_needs_a_new_answer() {
+    // `recheck` checks what `changelog` wrote, but not what `merge` brought in.
+    let mut def = changelog_between_approvals();
+    def["steps"]["approve"]["on"]["approve"] = json!("merge");
+    def["steps"]["merge"] = scm("changelog");
+    let run = |merged: &str| {
+        let mut sim = approved(def.clone());
+        sim.finish("created", merged);
+        sim.expect("changelog");
+        sim.finish("completed", "c3");
+        started(&sim, "recheck")
+    };
+    assert!(run("c1"));
+    assert!(!run("c2"));
 }
 
 /// `open_pr` follows a clean review, or approval of one that was not, and a
