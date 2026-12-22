@@ -282,6 +282,7 @@ mod tests {
                 input_values: None,
                 base_branch_override: None,
                 branch_name_override: None,
+                code_trust: crate::model::CodeTrust::Trusted,
             },
         )
         .await

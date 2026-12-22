@@ -1,7 +1,7 @@
 //! Reviewing a pull request in its own read-only workspace: the one path
 //! behind the Tauri command, the CLI's IPC method and paired remote clients.
 //!
-//! The rules (once per pull request, no fork code, the exact head commit) are
+//! The rules (once per pull request, fork code untrusted, the exact head commit) are
 //! core's, in `claudette::ops::review_workspace`. This resolves the provider
 //! and the agent, provisions a new workspace like any other create, launches
 //! the review turn, and records what was reviewed when that turn ends.
@@ -13,8 +13,8 @@ use std::time::Instant;
 use async_trait::async_trait;
 use claudette::agent::AgentEvent;
 use claudette::db::{Database, WorkspaceScmLinkRow};
-use claudette::model::{Repository, Workspace};
-use claudette::ops::NoopHooks;
+use claudette::model::{CodeTrust, Repository, Workspace};
+use claudette::ops::code_trust::StopSessions;
 use claudette::ops::review_turns::{self, ReviewCoordinator};
 use claudette::ops::review_workspace::{
     self as op, ReviewHost, ReviewOutcome, ReviewWorkspaceParams,
@@ -22,6 +22,7 @@ use claudette::ops::review_workspace::{
 use claudette::ops::workspace::{
     SetupResult, has_setup_script, read_branch_prefix_settings, resolve_branch_prefix,
 };
+use claudette::ops::{OpsHooks, WorkspaceChangeKind};
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::plugin_runtime::{PluginError, PluginRegistry};
 use claudette::pr_review::settings::{ReviewSettingSource, ReviewSettings};
@@ -29,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::ops_hooks::TauriHooks;
 use crate::state::{AgentSessionState, AppState};
 
 /// Emitted with the [`WorkspaceScmLinkRow`] of a review workspace when it is
@@ -74,8 +76,9 @@ pub struct ReviewWorkspaceResult {
     pub link: WorkspaceScmLinkRow,
     pub setup_result: Option<SetupResult>,
     /// The repository has a setup script and it was not run in this new
-    /// workspace: it isn't set to run automatically, or `skip_setup` was
-    /// given. `run_workspace_setup` runs it.
+    /// workspace: it isn't set to run automatically, `skip_setup` was given, or
+    /// the code comes from a fork. `run_workspace_setup` runs it, for a fork
+    /// only once the user allowed its code.
     pub setup_skipped: bool,
     /// Where the prompt of the review just started came from. This and the
     /// two below are `None` when a review was already running.
@@ -133,11 +136,9 @@ async fn create_inner(
         provider: &provider,
         info: super::scm::make_workspace_info_for_repo(&repo),
     };
-    // `provision_created_workspace` fires the `Created` hooks, as for every
-    // other create.
     let out = op::create_review_workspace(
         &mut db,
-        &NoopHooks,
+        &TrustHooks(TauriHooks::new(app.clone())),
         &host,
         &worktree_base,
         ReviewWorkspaceParams {
@@ -161,7 +162,7 @@ async fn create_inner(
         db.set_app_setting(&format!("permission_level:{session}"), "review")
             .map_err(|e| e.to_string())?;
         let _ = app.emit(LINK_UPDATED_EVENT, &out.link);
-        let run_setup = runs_setup(&repo, &request);
+        let run_setup = runs_setup(&repo, out.workspace.code_trust, &request);
         setup_skipped = !run_setup
             && has_setup_script(
                 std::path::Path::new(&repo.path),
@@ -184,7 +185,14 @@ async fn create_inner(
         out.head_sha.as_deref(),
     ) {
         drop(db);
-        put_on_agent(state, session, backend_id.as_deref(), model.as_deref()).await?;
+        put_on_agent(
+            state,
+            &out.workspace.id,
+            session,
+            backend_id.as_deref(),
+            model.as_deref(),
+        )
+        .await?;
         let _ = app.emit(LINK_UPDATED_EVENT, &out.link);
         let template = settings.template(request.prompt.as_deref());
         prompt_source = Some(template.source);
@@ -233,6 +241,7 @@ async fn create_inner(
 /// over as text, as when the model picker changes it.
 async fn put_on_agent(
     state: &AppState,
+    workspace_id: &str,
     session: &str,
     backend_id: Option<&str>,
     model: Option<&str>,
@@ -242,6 +251,10 @@ async fn put_on_agent(
         harness_changes(&db, session, backend_id, model)?
     };
     if changes {
+        // The migration forgets an idle process without stopping it.
+        super::workspace_code_trust::WorkspaceSessions(state)
+            .stop_agents(workspace_id)
+            .await;
         super::chat::lifecycle::migrate_session_harness(state, session).await?;
     }
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
@@ -294,8 +307,21 @@ fn harness_changes(
 
 /// Whether a new review workspace runs the setup script. Nobody is asked here,
 /// so it runs only when the user has said it may run unasked.
-fn runs_setup(repo: &Repository, request: &ReviewRequest) -> bool {
-    repo.setup_script_auto_run && !request.skip_setup
+/// Never in a fork's code: the script calls files of the worktree.
+fn runs_setup(repo: &Repository, trust: CodeTrust, request: &ReviewRequest) -> bool {
+    repo.setup_script_auto_run && !request.skip_setup && trust.is_trusted()
+}
+
+/// `provision_created_workspace` fires the `Created` hooks, as for every other
+/// create, so the op's own are dropped. A trust change is only told here.
+struct TrustHooks(std::sync::Arc<TauriHooks>);
+
+impl OpsHooks for TrustHooks {
+    fn workspace_changed(&self, workspace_id: &str, kind: WorkspaceChangeKind) {
+        if kind == WorkspaceChangeKind::CodeTrustChanged {
+            self.0.workspace_changed(workspace_id, kind);
+        }
+    }
 }
 
 /// The backend and model the review will run on, refused here when it can't
@@ -339,6 +365,15 @@ struct AppReviewHost<'a> {
     state: &'a AppState,
     provider: &'a str,
     info: WorkspaceInfo,
+}
+
+#[async_trait]
+impl StopSessions for AppReviewHost<'_> {
+    async fn stop_sessions(&self, workspace_id: &str) -> Result<(), String> {
+        super::workspace_code_trust::WorkspaceSessions(self.state)
+            .stop_sessions(workspace_id)
+            .await
+    }
 }
 
 #[async_trait]

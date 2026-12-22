@@ -9,10 +9,12 @@
 //! - **Once.** A pull request has at most one active review workspace per
 //!   repository. The database decides
 //!   (`Database::insert_review_workspace`); [`ReviewCoordinator::lock`](super::review_turns::ReviewCoordinator::lock)
-//!   only//!   keeps the callers of one process from doing the work twice, and is held
+//!   only keeps the callers of one process from doing the work twice, and is held
 //!   until the turn is launched so a second click sees a running agent.
-//! - **No fork code.** A pull request from a fork, or one the provider can't
-//!   place, is refused before anything is fetched. See [`refuse_untrusted`].
+//! - **No fork code runs.** The workspace of a pull request from a fork, or of
+//!   one the provider can't place, is untrusted before its files are checked
+//!   out ([`crate::code_trust`]), and again whenever they change. Only the user
+//!   allows it.
 //! - **Read-only.** The review link written with the workspace pins every
 //!   session in it to the `review` level.
 //! - **Reviewed means finished.** `reviewed_sha` moves only when a review ends
@@ -27,11 +29,12 @@ use serde::{Deserialize, Serialize};
 use crate::agent_backend::AgentBackendRuntimeHarness;
 use crate::db::{Database, NewReviewLink, ReviewWorkspaceLink, WorkspaceScmLinkRow};
 use crate::git;
-use crate::model::{AgentStatus, Repository, Workspace, WorkspaceStatus};
+use crate::model::{AgentStatus, CodeTrust, Repository, Workspace, WorkspaceStatus};
 use crate::pr_review::model::harness_allowed;
 use crate::pr_review::prompt::{PullRequestVars, ReviewAgain, build_review_prompt};
 use crate::workspace_alloc::allocate_workspace_name;
 
+use super::code_trust::{StopSessions, replace_with_untrusted};
 use super::workspace::validate_repository_inputs;
 // Named by the module docs.
 use super::{NotificationEvent, OpsError, OpsHooks, WorkspaceChangeKind};
@@ -46,7 +49,7 @@ const FETCH_ATTEMPTS: usize = 2;
 // `async_trait` puts a bare `#[must_use]` on the generated methods.
 #[allow(clippy::double_must_use)]
 #[async_trait]
-pub trait ReviewHost: Send + Sync {
+pub trait ReviewHost: StopSessions {
     /// The SCM provider's `get_pull_request` answer for this repository.
     async fn get_pull_request(&self, number: u64) -> Result<serde_json::Value, String>;
     /// Whether an agent, a child agent or other background work of one runs in
@@ -191,29 +194,14 @@ impl PrHead {
                 ))
             })
     }
-}
 
-/// Refuse a pull request whose code may not be the repository's own. An
-/// unknown origin counts as a fork.
-///
-/// TODO(#1352): once `workspaces.code_trust` exists, create the workspace
-/// marked untrusted instead of refusing. The mark must be in place before
-/// `git worktree add` (its checkout hooks run), the setup script and the env
-/// providers.
-fn refuse_untrusted(pr: &PrHead) -> Result<(), OpsError> {
-    match pr.is_fork {
-        Some(false) => Ok(()),
-        Some(true) => Err(OpsError::Validation(format!(
-            "Pull request #{} comes from a fork. Reviewing fork code in a workspace isn't \
-             supported yet, because opening it could run that code.",
-            pr.number
-        ))),
-        None => Err(OpsError::Validation(format!(
-            "Can't tell whether pull request #{} comes from a fork, so it is treated as one. \
-             Reviewing fork code in a workspace isn't supported yet, because opening it could \
-             run that code.",
-            pr.number
-        ))),
+    /// Only the provider's clear "not a fork" is trusted.
+    fn code_trust(&self) -> CodeTrust {
+        if self.is_fork == Some(false) {
+            CodeTrust::Trusted
+        } else {
+            CodeTrust::Untrusted
+        }
     }
 }
 
@@ -259,7 +247,7 @@ fn pull_refs(provider: &str, number: u64) -> (String, String) {
 }
 
 /// Look the pull request up and fetch its head, until the fetched commit is
-/// the one the provider named. Fork code is refused before each fetch.
+/// the one the provider named.
 async fn fetch_head(
     host: &dyn ReviewHost,
     repo: &Repository,
@@ -273,7 +261,6 @@ async fn fetch_head(
             OpsError::Other(format!("Could not look up pull request #{number}: {e}"))
         })?;
         let pr = PrHead::parse(value, number)?;
-        refuse_untrusted(&pr)?;
         let expected = pr.head()?.to_ascii_lowercase();
         git::fetch_refspec(&repo.path, repo.default_remote.as_deref(), &refspec).await?;
         if git::resolve_commit(&repo.path, &local_ref).await? == expected {
@@ -307,14 +294,14 @@ pub async fn create_review_workspace(
         .ok_or_else(|| OpsError::NotFound("Repository not found".to_string()))?;
 
     if let Some(existing) = db.active_review_workspace(&repo.id, number)? {
-        return refresh(db, host, &repo, &params, existing).await;
+        return refresh(db, hooks, host, &repo, &params, existing).await;
     }
 
     // Before the fetch and the worktree, like `ops::workspace::create`.
     let inputs =
         validate_repository_inputs(&repo, params.input_values).map_err(OpsError::Validation)?;
     let (pr, head) = fetch_head(host, &repo, &params).await?;
-    let ws = add_worktree(db, &repo, &params, worktree_base, &head).await?;
+    let ws = add_worktree(db, &repo, &params, worktree_base, &head, pr.code_trust()).await?;
 
     let inserted = db
         .insert_review_workspace(
@@ -352,7 +339,7 @@ pub async fn create_review_workspace(
         return Err(OpsError::Db(e));
     }
 
-    let mut created = output(db, &ws.id, ReviewOutcome::Created, Some(head))?;
+    let mut created = output(db, &ws.id, ReviewOutcome::Created, Some((&pr, head)))?;
     created.pull_request = Some(pr.into_text());
     hooks.workspace_changed(&ws.id, WorkspaceChangeKind::Created);
     hooks.notification(NotificationEvent::SessionStart);
@@ -368,6 +355,7 @@ async fn add_worktree(
     params: &ReviewWorkspaceParams<'_>,
     worktree_base: &Path,
     head: &str,
+    code_trust: CodeTrust,
 ) -> Result<Workspace, OpsError> {
     let name = format!("review-{}", params.number);
     let mut last_collision = None;
@@ -383,7 +371,9 @@ async fn add_worktree(
         .await
         .map_err(|e| OpsError::Repo(e.to_string()))?;
         let path = slot.worktree_path.to_string_lossy().to_string();
-        match git::create_worktree_from_ref(&repo.path, &slot.branch_name, &path, head).await {
+        match git::create_worktree_from_ref(&repo.path, &slot.branch_name, &path, head, code_trust)
+            .await
+        {
             Ok(worktree_path) => {
                 return Ok(Workspace {
                     id: uuid::Uuid::new_v4().to_string(),
@@ -398,6 +388,7 @@ async fn add_worktree(
                     sort_order: 0,
                     input_values: None,
                     sleeping: false,
+                    code_trust,
                 });
             }
             // Someone took the name between the check and `git worktree add`.
@@ -422,6 +413,7 @@ async fn discard_worktree(repo: &Repository, ws: &Workspace) {
 /// Bring an existing review workspace to the pull request's current head.
 async fn refresh(
     db: &mut Database,
+    hooks: &dyn OpsHooks,
     host: &dyn ReviewHost,
     repo: &Repository,
     params: &ReviewWorkspaceParams<'_>,
@@ -449,9 +441,11 @@ async fn refresh(
     // user switched to. That one is not ours to move: leave it, detached.
     let branch = Some(current.workspace.branch_name.as_str())
         .filter(|branch| is_review_branch(branch, params.number));
-    git::move_worktree(&current.worktree_path, branch, &head)
-        .await
-        .map_err(|e| {
+    let same_code = link.head_sha.as_deref() == Some(head.as_str())
+        && git::head_commit(&current.worktree_path).await? == head;
+    let move_files = async {
+        let moved = git::move_worktree(&current.worktree_path, branch, &head).await;
+        moved.map_err(|e| {
             let name = &current.workspace.name;
             let detail = e.to_string();
             // git lists the files; an ignored one (a local `.env`) is among them
@@ -468,13 +462,21 @@ async fn refresh(
                      commit: {detail}"
                 )
             })
-        })?;
+        })
+    };
+    // Unchanged code keeps the user's answer. Changed code never opens the
+    // gate, even when the provider now says it is no fork.
+    if same_code || pr.code_trust().is_trusted() {
+        move_files.await?;
+    } else {
+        replace_with_untrusted(db, hooks, host, id, move_files).await?;
+    }
     db.set_review_head(id, &head, &pr.url, &pr.title)?;
     let review_again = match current.link.reviewed_sha.as_deref() {
         Some(reviewed) => new_commits(&current.worktree_path, reviewed, &head).await,
         None => None,
     };
-    let mut refreshed = output(db, id, ReviewOutcome::Refreshed, Some(head))?;
+    let mut refreshed = output(db, id, ReviewOutcome::Refreshed, Some((&pr, head)))?;
     refreshed.pull_request = Some(pr.into_text());
     refreshed.review_again = review_again;
     Ok(refreshed)
@@ -532,7 +534,7 @@ fn output(
     db: &Database,
     workspace_id: &str,
     outcome: ReviewOutcome,
-    head_sha: Option<String>,
+    looked_up: Option<(&PrHead, String)>,
 ) -> Result<ReviewWorkspaceOutput, OpsError> {
     let missing = || OpsError::NotFound("The review workspace no longer exists".to_string());
     let workspace = db
@@ -548,9 +550,10 @@ fn output(
         worktree_path: workspace.worktree_path.clone().unwrap_or_default(),
         workspace,
         link: db.review_link_row(workspace_id)?.ok_or_else(missing)?,
-        // Anything else was refused in `refuse_untrusted`.
-        is_fork: head_sha.as_ref().map(|_| false),
-        head_sha,
+        is_fork: looked_up
+            .as_ref()
+            .map(|(pr, _)| pr.code_trust().is_untrusted()),
+        head_sha: looked_up.map(|(_, head)| head),
         pull_request: None,
         review_again: None,
     })

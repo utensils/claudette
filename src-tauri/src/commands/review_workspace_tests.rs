@@ -85,11 +85,12 @@ fn setup_runs_only_when_it_may_run_unasked() {
         created_at: String::new(),
     };
     let mut request = ReviewRequest::default();
-    assert!(!runs_setup(&repo, &request));
+    assert!(!runs_setup(&repo, CodeTrust::Trusted, &request));
     repo.setup_script_auto_run = true;
-    assert!(runs_setup(&repo, &request));
+    assert!(runs_setup(&repo, CodeTrust::Trusted, &request));
+    assert!(!runs_setup(&repo, CodeTrust::Untrusted, &request));
     request.skip_setup = true;
-    assert!(!runs_setup(&repo, &request));
+    assert!(!runs_setup(&repo, CodeTrust::Trusted, &request));
 
     assert!(has_setup_script(dir.path(), Some("make")));
     assert!(!has_setup_script(dir.path(), None));
@@ -177,6 +178,7 @@ async fn a_review_workspace_finds_its_pull_request_by_number() {
         worktree_path: dir.path().to_string_lossy().into_owned(),
         repo_path: dir.path().to_string_lossy().into_owned(),
         repo_id: None,
+        code_trust: None,
     };
     let fetch = async |review_pr| {
         fetch_scm_results(
@@ -286,6 +288,7 @@ fn reviewed_with(
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: CodeTrust::Trusted,
     };
     db.insert_workspace(&workspace).unwrap();
     let session = db.default_session_id_for_workspace("w").unwrap().unwrap();
@@ -358,7 +361,7 @@ async fn a_review_on_another_harness_never_resumes_the_old_session() {
         ),
     ] {
         let (_dir, state, session) = reviewed_with(harness, stored);
-        put_on_agent(&state, &session, Some(backend), Some(model))
+        put_on_agent(&state, "w", &session, Some(backend), Some(model))
             .await
             .unwrap();
         let db = Database::open(&state.db_path).unwrap();
@@ -392,7 +395,7 @@ async fn a_review_on_the_same_harness_resumes_its_session() {
         ("claude_code", &[], None, None),
     ] {
         let (_dir, state, session) = reviewed_with(Some(harness), stored);
-        put_on_agent(&state, &session, backend, model)
+        put_on_agent(&state, "w", &session, backend, model)
             .await
             .unwrap();
         let db = Database::open(&state.db_path).unwrap();
@@ -406,10 +409,49 @@ async fn a_review_on_the_same_harness_resumes_its_session() {
 #[tokio::test]
 async fn going_back_to_the_default_model_forgets_the_old_one() {
     let (_dir, state, session) = reviewed_with(Some("claude_code"), &CLAUDE);
-    put_on_agent(&state, &session, None, None).await.unwrap();
+    put_on_agent(&state, "w", &session, None, None)
+        .await
+        .unwrap();
     let db = Database::open(&state.db_path).unwrap();
     for key in ["model", "model_provider"] {
         let stored = db.get_app_setting(&format!("{key}:{session}")).unwrap();
         assert_eq!(stored, None, "{key}");
     }
+}
+
+/// The old agent may sit idle between reviews. It is stopped before the
+/// session moves on, not left running with nothing that knows it.
+#[cfg(unix)]
+#[tokio::test]
+async fn changing_the_harness_stops_the_idle_agent_first() {
+    let (_dir, state, session) = reviewed_with(None, &CODEX);
+    let mut child = claudette::process::std_command("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let (ps, _stdin, _events) =
+        claudette::agent::PersistentSession::new_in_memory_for_test(child.id());
+    let mut agent = crate::ipc::tests::fresh_agent_state("old-id", None);
+    agent.workspace_id = "w".into();
+    agent.persistent_session = Some(std::sync::Arc::new(
+        claudette::agent::AgentSession::from_claude_code(ps),
+    ));
+    state.agents.write().await.insert(session.clone(), agent);
+
+    put_on_agent(&state, "w", &session, Some("anthropic"), Some("opus"))
+        .await
+        .unwrap();
+    let mut stopped = false;
+    for _ in 0..100 {
+        stopped = child.try_wait().unwrap().is_some();
+        if stopped {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let _ = child.kill();
+    assert!(stopped);
+    let agents = state.agents.read().await;
+    assert!(agents[&session].persistent_session.is_none());
+    assert!(agents[&session].pending_history_prelude.is_some());
 }

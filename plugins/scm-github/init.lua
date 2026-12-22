@@ -80,7 +80,9 @@ local function reviews_by_person(item)
             end
         end
     end
-    if #people == 0 then return nil end
+    -- An empty Lua table would reach the host as `{}`. "Nobody has reviewed"
+    -- must arrive as `[]`, apart from a provider that doesn't report reviews.
+    if #people == 0 then return host.json_decode("[]") end
     return people
 end
 

@@ -426,6 +426,10 @@ async fn ensure_persistent_session_for_remote_control(
         worktree_path: worktree_path.to_string(),
         repo_path: repo_path.to_string(),
         repo_id: repo.as_ref().map(|r| r.id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            db_path,
+            &workspace.id,
+        )),
     };
     let disabled_env_providers = {
         let db = Database::open(db_path).map_err(|e| e.to_string())?;
@@ -1482,6 +1486,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         }
     }
 

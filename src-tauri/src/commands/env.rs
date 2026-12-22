@@ -759,7 +759,8 @@ pub(crate) fn build_trust_needed_payload(
 /// "unavailable" = required CLI not on PATH; bundled env-providers
 /// ship for everyone, so most users won't have all of nix/mise/
 /// direnv installed and that is not a user-actionable error
-/// (issue #718). Both are silent skips at the toast layer.
+/// (issue #718). Both are silent skips at the toast layer, as is a
+/// source the untrusted-code gate skipped: the workspace banner says so.
 fn prepare_workspace_error(resolved: &claudette::env_provider::ResolvedEnv) -> Option<String> {
     let summaries = resolved
         .sources
@@ -768,6 +769,7 @@ fn prepare_workspace_error(resolved: &claudette::env_provider::ResolvedEnv) -> O
             source.error.as_deref().is_some_and(|error| {
                 error != "disabled"
                     && error != "unavailable"
+                    && error != claudette::code_trust::SOURCE_BLOCKED
                     && !claudette::env_provider::is_trust_error_str(error)
             })
         })
@@ -1018,7 +1020,10 @@ pub async fn run_env_trust(
     // Collect every path we need to approve. For a Workspace target
     // it's just that workspace. For a Repo target it's repo.path +
     // every workspace.worktree_path that exists for that repo.
-    let scope = resolve_trust_scope(&state, &target).await?;
+    let scope = {
+        let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+        resolve_trust_scope(&db, &target)?
+    };
     if scope.paths.is_empty() {
         return Err("no worktrees to run trust against".to_string());
     }
@@ -1086,8 +1091,15 @@ struct TrustScope {
 /// Gather every on-disk path we should run the trust command against.
 /// `Workspace` → the workspace's worktree. `Repo` → repo.path plus
 /// every workspace.worktree_path that currently exists for the repo.
-async fn resolve_trust_scope(state: &AppState, target: &EnvTarget) -> Result<TrustScope, String> {
-    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
+///
+/// Untrusted workspaces are left out: approving a config there would save a
+/// trust decision (the tool's own, or an `.envrc` hash that then
+/// auto-approves the same file elsewhere) for a stranger's code.
+fn resolve_trust_scope(db: &Database, target: &EnvTarget) -> Result<TrustScope, String> {
+    let is_untrusted = |ws_id: &str, worktree: &str| {
+        let stored = claudette::code_trust::for_workspace(db, ws_id);
+        claudette::code_trust::effective(stored, Path::new(worktree)).is_untrusted()
+    };
     match target {
         EnvTarget::Workspace { workspace_id } => {
             let ws = db
@@ -1100,6 +1112,9 @@ async fn resolve_trust_scope(state: &AppState, target: &EnvTarget) -> Result<Tru
                 .worktree_path
                 .clone()
                 .ok_or("Workspace has no worktree")?;
+            if is_untrusted(&ws.id, &worktree) {
+                return Err("Allow this workspace's code before trusting its config".into());
+            }
             Ok(TrustScope {
                 repo_id: ws.repository_id,
                 paths: vec![worktree],
@@ -1116,6 +1131,7 @@ async fn resolve_trust_scope(state: &AppState, target: &EnvTarget) -> Result<Tru
                 if ws.repository_id == *repo_id
                     && let Some(wt) = ws.worktree_path
                     && wt != repo.path
+                    && !is_untrusted(&ws.id, &wt)
                 {
                     paths.push(wt);
                 }
@@ -1198,6 +1214,7 @@ fn workspace_info_for_repo(repo: claudette::model::Repository) -> EnvResolveTarg
         worktree_path: repo.path.clone(),
         repo_path: repo.path.clone(),
         repo_id: Some(repo.id.clone()),
+        code_trust: None,
     };
     (repo.path, ws_info, repo.id)
 }
@@ -1227,6 +1244,7 @@ fn resolve_target_from_db(db: &Database, target: &EnvTarget) -> Result<EnvResolv
                 worktree_path: worktree.clone(),
                 repo_path: repo.path,
                 repo_id: Some(repo_id.clone()),
+                code_trust: Some(claudette::code_trust::for_workspace(db, &ws.id)),
             };
             Ok((worktree, ws_info, repo_id))
         }
@@ -1272,6 +1290,7 @@ fn resolve_worktree_target_from_db(
             worktree_path: worktree_path.clone(),
             repo_path: repo.path,
             repo_id: Some(repo_id.clone()),
+            code_trust: Some(claudette::code_trust::for_workspace(db, &ws.id)),
         };
         return Ok(Some((worktree_path, ws_info, repo_id)));
     }
@@ -1752,6 +1771,7 @@ pub fn spawn_repo_env_warmup(app: AppHandle, repo_id: String) {
             worktree_path: repo.path.clone(),
             repo_path: repo.path.clone(),
             repo_id: Some(repo.id.clone()),
+            code_trust: None,
         };
         let disabled = load_disabled_providers(&db, &repo.id);
         // Best-effort warmup — snapshot so the resolve doesn't stall
@@ -1878,6 +1898,80 @@ mod tests {
         };
 
         assert_eq!(prepare_workspace_error(&resolved), None);
+    }
+
+    #[test]
+    fn a_source_the_untrusted_code_gate_skipped_is_silent() {
+        let mut source = src("env-direnv");
+        source.error = Some(claudette::code_trust::SOURCE_BLOCKED.to_string());
+        let resolved = ResolvedEnv {
+            sources: vec![source],
+            ..Default::default()
+        };
+
+        assert_eq!(prepare_workspace_error(&resolved), None);
+        assert!(build_trust_needed_payload("w1", "r1", &resolved).is_none());
+    }
+
+    /// The Trust button runs `direnv allow` / `mise trust` and saves the
+    /// `.envrc` hash, so an untrusted worktree must never be in its scope.
+    #[test]
+    fn the_trust_button_leaves_untrusted_workspaces_out() {
+        let db = Database::open_in_memory().unwrap();
+        let base = tempfile::tempdir().unwrap();
+        let path = |name: &str| base.path().join(name).to_string_lossy().into_owned();
+        db.insert_repository(&claudette::model::Repository {
+            id: "r1".into(),
+            path: path("main"),
+            name: "repo".into(),
+            path_slug: "repo".into(),
+            icon: None,
+            created_at: String::new(),
+            setup_script: None,
+            custom_instructions: None,
+            sort_order: 0,
+            branch_rename_preferences: None,
+            setup_script_auto_run: false,
+            archive_script: None,
+            archive_script_auto_run: false,
+            base_branch: None,
+            default_remote: None,
+            required_inputs: None,
+            path_valid: true,
+        })
+        .unwrap();
+        for (id, trust) in [
+            ("own", claudette::model::CodeTrust::Trusted),
+            ("fork", claudette::model::CodeTrust::Untrusted),
+        ] {
+            db.insert_workspace(&claudette::model::Workspace {
+                id: id.into(),
+                repository_id: "r1".into(),
+                name: id.into(),
+                branch_name: id.into(),
+                worktree_path: Some(path(id)),
+                status: claudette::model::WorkspaceStatus::Active,
+                agent_status: claudette::model::AgentStatus::Idle,
+                status_line: String::new(),
+                created_at: String::new(),
+                sort_order: 0,
+                input_values: None,
+                sleeping: false,
+                code_trust: trust,
+            })
+            .unwrap();
+        }
+
+        let whole_repo = EnvTarget::Repo {
+            repo_id: "r1".into(),
+        };
+        let scope = resolve_trust_scope(&db, &whole_repo).unwrap();
+        assert_eq!(scope.paths, [path("main"), path("own")]);
+        let only = |id: &str| EnvTarget::Workspace {
+            workspace_id: id.into(),
+        };
+        assert!(resolve_trust_scope(&db, &only("own")).is_ok());
+        assert!(resolve_trust_scope(&db, &only("fork")).is_err());
     }
 
     #[test]

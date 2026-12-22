@@ -33,7 +33,8 @@ export interface PullRequest {
   assignees?: string[];
   requested_reviewers?: RequestedReviewer[];
   /** One per person: their latest approval, change request or dismissal, or
-   *  their latest comment if they gave no verdict. Excludes the PR's author. */
+   *  their latest comment if they gave no verdict. Excludes the PR's author.
+   *  Absent when the provider doesn't report reviews, which is not `[]`. */
   latest_reviews?: PullRequestReview[];
   review_decision?: ReviewDecision | null;
   additions?: number | null;

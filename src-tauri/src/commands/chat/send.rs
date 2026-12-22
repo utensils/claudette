@@ -42,6 +42,7 @@ use super::{
 
 mod background_tasks;
 pub(super) mod detached_turns;
+mod env_restart;
 mod team_agents;
 pub(crate) mod turn_usage;
 
@@ -52,6 +53,7 @@ use self::background_tasks::{
     mirror_background_task_output, schedule_background_task_wake, should_defer_persistent_restart,
     terminal_text,
 };
+use self::env_restart::EnvChange;
 use self::team_agents::TeamAgentInputTracker;
 pub(super) use self::team_agents::team_agent_session_tabs_enabled;
 
@@ -1934,6 +1936,10 @@ pub async fn send_chat_message(
         worktree_path: worktree_path.clone(),
         repo_path: repo_path.to_string(),
         repo_id: repo.as_ref().map(|r| r.id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            &state.db_path,
+            &ws.id,
+        )),
     };
     let disabled_env_providers = {
         let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
@@ -1981,17 +1987,25 @@ pub async fn send_chat_message(
     // snapshot stored at spawn and teardown on any divergence. The
     // mtime-keyed cache makes this re-resolve nearly free on quiet
     // turns, so the check costs nothing in the common case.
-    let env_drifted = env_provider_drifted(session, &resolved_env);
-    if should_defer_persistent_restart(session) && env_drifted {
+    let env_change = env_restart::on_env_change(env_restart::RunningAgent {
+        has_process: session.persistent_session.is_some(),
+        env_drifted: env_provider_drifted(session, &resolved_env),
+        gate_moved: claudette::code_trust::gate_moved(
+            &session.session_resolved_env,
+            &resolved_env.vars,
+        ),
+        background_tasks: should_defer_persistent_restart(session),
+        remote_control_live: remote_control_should_defer_drift_teardown_for_turn(
+            &session.claude_remote_control,
+        ),
+    });
+    if env_change == EnvChange::WaitForBackgroundTasks {
         tracing::info!(
             target: "claudette::chat",
             workspace_id = %workspace_id,
             "env-provider output changed but background tasks are running — deferring persistent session restart"
         );
-    } else if remote_control_should_defer_drift_teardown_for_turn(&session.claude_remote_control)
-        && session.persistent_session.is_some()
-        && env_drifted
-    {
+    } else if env_change == EnvChange::WaitForRemoteControl {
         // Env-provider output can drift spuriously between turns when the
         // workspace files Claude touched bumped a watched mtime (e.g. a
         // direnv .envrc rerun returns the same vars in a different
@@ -2004,7 +2018,7 @@ pub async fn send_chat_message(
             workspace_id = %workspace_id,
             "env-provider output changed but Claude Remote Control is active — deferring persistent session restart"
         );
-    } else if session.persistent_session.is_some() && env_drifted {
+    } else if env_change == EnvChange::Restart {
         tracing::info!(
             target: "claudette::chat",
             workspace_id = %workspace_id,

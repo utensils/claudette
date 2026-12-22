@@ -12,6 +12,7 @@
 //! (until we wire it up), and the CLI inherits the GUI's behavior because it
 //! invokes the GUI's own hook implementation over IPC.
 
+pub mod code_trust;
 pub mod review_turns;
 pub mod review_workspace;
 pub mod workspace;
@@ -82,6 +83,9 @@ pub enum WorkspaceChangeKind {
     /// The workspace was put to sleep or woken. The row's `sleeping` field
     /// carries the new state.
     SleepChanged,
+    /// The workspace's code was marked untrusted or allowed. The row's
+    /// `code_trust` field carries the new state.
+    CodeTrustChanged,
 }
 
 /// Notification events that ops fire through [`OpsHooks::notification`].
