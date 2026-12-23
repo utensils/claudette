@@ -253,6 +253,10 @@ impl Executor {
                     warn(&claim.run_id, "could not read a recovered action", &e);
                 }
             }
+            // Another process on this database may have started bots.
+            if let Err(e) = self.runtime.load_sessions(&db) {
+                warn("all", "could not reload the bot sessions", &e.into());
+            }
             (db.abandoned_workflow_runs()?, self.overdue(&db, now)?)
         };
         let stops = abandoned.iter().map(|run| self.stop_run(run));

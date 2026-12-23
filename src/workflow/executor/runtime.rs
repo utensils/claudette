@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
 use super::super::store::ClaimOwner;
+use crate::bots::BotPermission;
 use crate::db::Database;
 
 /// One per app process.
@@ -55,11 +56,29 @@ impl WorkflowRuntime {
         Ok(())
     }
 
-    /// Whether a bot may have worked in this session. Never a false "no": a
-    /// session is added before the write that makes it a bot's.
+    /// Whether a bot may have worked in this session. A bot this process
+    /// started never gets a false "no": its session is added before the write
+    /// that makes it a bot's. One of another process on the same database can,
+    /// until [`Self::session_bot`] or the next tick finds it. So this may only
+    /// skip work, and never decide what a session is allowed.
     pub fn may_be_bot(&self, chat_session_id: &str) -> bool {
         let sessions = lock(&self.sessions);
         !sessions.loaded || sessions.bots.contains(chat_session_id)
+    }
+
+    /// The access of the bot `chat_session_id` belongs to, always from the
+    /// database, for whatever limits a session. A bot found here is remembered,
+    /// so the hooks apply to it from now on.
+    pub fn session_bot(
+        &self,
+        db: &Database,
+        chat_session_id: &str,
+    ) -> rusqlite::Result<Option<BotPermission>> {
+        let bot = super::session_bot(db, chat_session_id)?;
+        if bot.is_some() {
+            self.add_bot(chat_session_id);
+        }
+        Ok(bot)
     }
 
     /// Whether an active run may need this session.
@@ -67,7 +86,7 @@ impl WorkflowRuntime {
         self.may_be_bot(chat_session_id) || lock(&self.sessions).origins.contains(chat_session_id)
     }
 
-    pub(super) fn add_bot(&self, chat_session_id: &str) {
+    pub fn add_bot(&self, chat_session_id: &str) {
         lock(&self.sessions).bots.insert(chat_session_id.into());
     }
 

@@ -4,6 +4,7 @@
 //! Only the window starts bots. No agent tool, IPC method or paired client
 //! reaches [`start_bot_run`]; a test in the core crate checks that.
 
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -16,7 +17,7 @@ use claudette::db::Database;
 use claudette::model::RecipeAgent;
 use claudette::model::workflow::{WorkflowRun, WorkflowRunAgent};
 use claudette::workflow::executor::{
-    self, Executor, ReportError, StartBots, WorkflowEnv, WorkflowRuntime,
+    Executor, ReportError, StartBots, WorkflowEnv, WorkflowRuntime,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -265,22 +266,22 @@ pub(crate) async fn on_workspace_archived(app: &AppHandle, workspace_id: &str) {
     executor(app).on_workspace_archived(workspace_id).await;
 }
 
-/// Whether a bot may have worked in this session, from memory. Never a false
-/// "no".
-pub(crate) fn may_be_bot(chat_session_id: &str) -> bool {
-    RUNTIME.may_be_bot(chat_session_id)
-}
-
-/// The access of the bot `chat_session_id` belongs to, which caps every send
-/// into it. `None` for any other session, without reading the database.
+/// The access of the bot `chat_session_id` belongs to, or `None` for any other
+/// session. It limits the session, so it is always read from `db`: another
+/// app process may have started the bot, and this one's memory would say no.
 pub(crate) fn session_bot(
     db: &Database,
     chat_session_id: &str,
 ) -> Result<Option<BotPermission>, String> {
-    if !RUNTIME.may_be_bot(chat_session_id) {
-        return Ok(None);
-    }
-    executor::session_bot(db, chat_session_id).map_err(|e| e.to_string())
+    RUNTIME
+        .session_bot(db, chat_session_id)
+        .map_err(|e| e.to_string())
+}
+
+/// A check found a bot's session without [`session_bot`]: the hooks apply to
+/// it from now on.
+pub(crate) fn note_bot_session(chat_session_id: &str) {
+    RUNTIME.add_bot(chat_session_id);
 }
 
 /// Answers what a bot's session asks of the MCP bridge differently from an
@@ -291,15 +292,14 @@ pub(crate) async fn bot_payload(
     chat_session_id: &str,
     payload: BridgePayload,
 ) -> Result<BridgeResponse, Box<BridgePayload>> {
-    if !RUNTIME.may_be_bot(chat_session_id) {
-        return Err(Box::new(payload));
-    }
-    let db_path = app.state::<AppState>().db_path.clone();
-    let bot = Database::open(&db_path).and_then(|db| executor::session_bot(&db, chat_session_id));
-    match bot {
-        Ok(Some(_)) => {}
-        Ok(None) => return Err(Box::new(payload)),
-        Err(e) => return Ok(BridgeResponse::err(e.to_string())),
+    match is_bots(&app.state::<AppState>().db_path, chat_session_id, &payload) {
+        Ok(true) => {}
+        Ok(false) => return Err(Box::new(payload)),
+        Err(e) => {
+            return Ok(BridgeResponse::err(format!(
+                "could not check whether this session may use the tool: {e}"
+            )));
+        }
     }
     match payload {
         BridgePayload::FactoryToolList => {
@@ -322,8 +322,19 @@ pub(crate) async fn bot_payload(
     }
 }
 
+/// Whether [`bot_payload`] answers `payload`: a bot's session asks for one of
+/// the tools that differ for bots. Reads no database for any other payload,
+/// such as a hook event for every tool call of every chat.
+fn is_bots(db_path: &Path, chat_session_id: &str, payload: &BridgePayload) -> Result<bool, String> {
+    if !matches!(payload, BridgePayload::FactoryToolList) && !refused_to_bots(payload) {
+        return Ok(false);
+    }
+    let db = Database::open(db_path).map_err(|e| e.to_string())?;
+    Ok(session_bot(&db, chat_session_id)?.is_some())
+}
+
 /// The tools that would start work in the bot's session after its turn, or
-/// work anywhere else.
+/// work anywhere else. `report_submit` is answered before this is asked.
 fn refused_to_bots(payload: &BridgePayload) -> bool {
     matches!(
         payload,
@@ -357,6 +368,27 @@ fn report_argument(mut arguments: Value) -> Value {
         Value::String(text) => serde_json::from_str(text).unwrap_or(report),
         _ => report,
     }
+}
+
+/// What the app does at its start: from here on the memory answers for every
+/// session, also for those it does not know.
+#[cfg(test)]
+pub(crate) fn load_sessions_for_test(db: &Database) {
+    RUNTIME.load_sessions(db).unwrap();
+}
+
+#[cfg(test)]
+pub(crate) fn is_bots_for_test(
+    db_path: &Path,
+    chat_session_id: &str,
+    payload: &BridgePayload,
+) -> Result<bool, String> {
+    is_bots(db_path, chat_session_id, payload)
+}
+
+#[cfg(test)]
+pub(crate) fn may_be_bot_for_test(chat_session_id: &str) -> bool {
+    RUNTIME.may_be_bot(chat_session_id)
 }
 
 #[cfg(test)]
@@ -411,6 +443,22 @@ mod tests {
     }
 
     #[test]
+    fn a_check_that_cannot_read_the_database_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory is no database file.
+        let monitor = BridgePayload::Monitor {
+            task_id: "t".into(),
+            until: None,
+        };
+        assert!(is_bots(dir.path(), "s", &monitor).is_err());
+        // What no bot is refused needs no database.
+        let question = BridgePayload::AskUser {
+            questions: json!([]),
+        };
+        assert_eq!(is_bots(dir.path(), "s", &question), Ok(false));
+    }
+
+    #[test]
     fn a_report_sent_as_json_text_is_read() {
         let object = json!({"text": "fine"});
         let text = json!({"report": object.to_string()});
@@ -445,9 +493,17 @@ mod tests {
         assert!(hook < body.find("agent::stop_agent(").unwrap());
         let sink = include_str!("../../agent_mcp_sink.rs");
         assert_eq!(count(sink, "commands::workflow::bot_payload("), 1);
-        // Approvals: the ceiling knows bots, and Codex-mapped levels are gated.
+        // Approvals: the ceiling asks the database about every session, and
+        // Codex-mapped levels are gated.
         let approvals = include_str!("../chat/interaction.rs");
-        assert_eq!(count(approvals, "commands::workflow::may_be_bot("), 1);
+        let start = approvals.find("fn check_review_approval_ceiling(").unwrap();
+        let ceiling = &approvals[start..][..approvals[start..].find("\n}\n").unwrap()];
+        assert_eq!(
+            count(ceiling, "review_approval_refusal(&db, session_id)"),
+            1
+        );
+        assert_eq!(count(ceiling, "commands::workflow::note_bot_session("), 1);
+        assert_eq!(count(ceiling, "return"), 0);
         let send = include_str!("../chat/send.rs");
         let gated =
             "factory_session.gated_level(CodexPermissionLevel::from_claudette_level(level))";

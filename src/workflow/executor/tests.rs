@@ -1118,6 +1118,43 @@ fn the_start_command_cannot_fail_after_a_run_is_saved() {
     }
 }
 
+// ----- two apps on one database -----
+
+#[tokio::test]
+async fn an_app_learns_the_bots_another_one_started() {
+    let f = Fixture::new();
+    let other = executor(&f.host, &f.env);
+    other.runtime.load_sessions(&f.db()).unwrap();
+    let (_, agents) = f.running(&["talker", "second"]).await;
+    let (first, second) = (session(&agents[0]), session(&agents[1]));
+    assert!(!other.runtime.may_be_bot(first));
+    let bot = other.runtime.session_bot(&f.db(), first).unwrap();
+    assert_eq!(bot, Some(BotPermission::Readonly));
+    assert!(other.runtime.may_be_bot(first));
+    assert_eq!(other.runtime.session_bot(&f.db(), &f.chat).unwrap(), None);
+    assert!(!other.runtime.may_be_bot(&f.chat));
+
+    assert!(!other.runtime.may_be_bot(second));
+    other.tick(Utc::now()).await.unwrap();
+    assert!(other.runtime.may_be_bot(second));
+}
+
+/// Every send asks this, so it must not grow with the number of runs.
+#[test]
+fn finding_a_sessions_bot_uses_an_index() {
+    let f = Database::open_in_memory().unwrap();
+    let plan: String = f
+        .conn()
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT bot_json FROM workflow_run_agents
+             WHERE chat_session_id = 's' ORDER BY created_at DESC LIMIT 1",
+            [],
+            |row| row.get("detail"),
+        )
+        .unwrap();
+    assert!(plan.contains("idx_workflow_run_agents_session"), "{plan}");
+}
+
 // ----- ordinary chats -----
 
 /// With the database gone, a hook that read it would log or fail; these calls
