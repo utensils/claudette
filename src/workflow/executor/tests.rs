@@ -20,6 +20,7 @@ use crate::factory::orchestration::{
 use crate::model::workflow::{WorkflowAgentStatus as A, WorkflowRunStatus as R};
 use crate::model::{ChatRole, PromptSource};
 
+mod step;
 mod trust;
 mod turns;
 
@@ -30,6 +31,7 @@ struct TestEnv {
     on_update: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     closing: AtomicBool,
     turns: Mutex<Vec<String>>,
+    asked: Mutex<Vec<String>>,
 }
 
 impl WorkflowEnv for TestEnv {
@@ -39,6 +41,9 @@ impl WorkflowEnv for TestEnv {
         if let Some(once) = once {
             once();
         }
+    }
+    fn needs_owner(&self, run_id: &str) {
+        self.asked.lock().unwrap().push(run_id.into());
     }
     fn bind_selection(&self, _: &str, _: &SendSpec) {}
     fn lacks_slash_commands(&self, _: &RecipeAgent) -> bool {
@@ -1087,9 +1092,16 @@ fn bots_are_started_only_from_the_app_window() {
         .filter(|p| !p.starts_with(&own) && !p.ends_with("src/workflow/executor.rs"))
         .filter(|p| {
             let text = std::fs::read_to_string(p).unwrap();
-            ["start_bot_run", "start_bots", "StartBots"]
-                .iter()
-                .any(|name| text.contains(name))
+            [
+                "start_bot_run",
+                "start_bots",
+                "StartBots",
+                // `retry` runs bots again.
+                "answer_workflow_run",
+                "answer_run_question",
+            ]
+            .iter()
+            .any(|name| text.contains(name))
         })
         .map(|p| p.strip_prefix(root).unwrap().to_path_buf())
         .collect();
@@ -1104,7 +1116,7 @@ fn bots_are_started_only_from_the_app_window() {
     // Its hooks for the agent bridge must not start one either.
     let commands = std::fs::read_to_string(root.join(callers[0].as_path())).unwrap();
     let hooks = &commands[commands.find("// ----- hooks -----").unwrap()..];
-    assert!(!hooks.contains("start_bot"));
+    assert!(!hooks.contains("start_bot") && !hooks.contains("answer_"));
 }
 
 /// An error tells the caller to try again, which would start the bots twice.

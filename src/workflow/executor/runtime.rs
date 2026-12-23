@@ -2,7 +2,9 @@
 //! a restart: the database says what is left to do.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use tokio::sync::OnceCell;
 
 use super::super::store::ClaimOwner;
 use super::super::workspace_turn::WorkspaceTurns;
@@ -15,8 +17,12 @@ pub struct WorkflowRuntime {
     owner: ClaimOwner,
     sessions: Mutex<Sessions>,
     work: Mutex<HashMap<Key, Phase>>,
+    changes: Mutex<HashMap<String, (u32, Change)>>,
     pub turns: WorkspaceTurns,
 }
+
+/// The diff the agents of one step are told about.
+type Change = Arc<OnceCell<Option<String>>>;
 
 /// A run and one of its actions.
 type Key = (String, String);
@@ -108,8 +114,24 @@ impl WorkflowRuntime {
         Some(Busy { runtime: self, key })
     }
 
+    /// What the agents of a run's `visit` share. An earlier visit's is dropped:
+    /// its agents are over.
+    pub(super) fn change(&self, run: &str, visit: u32) -> Change {
+        let mut changes = lock(&self.changes);
+        let entry = changes.entry(run.into()).or_default();
+        if entry.0 < visit {
+            *entry = (visit, Change::default());
+        }
+        if entry.0 == visit {
+            entry.1.clone()
+        } else {
+            Change::default()
+        }
+    }
+
     /// Forget the agents of a run that is over.
     pub(super) fn forget(&self, run: &str) {
+        lock(&self.changes).remove(run);
         lock(&self.work).retain(|(of, _), phase| of != run || *phase == Phase::Busy);
     }
 }
