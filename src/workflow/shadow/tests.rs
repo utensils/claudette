@@ -6,6 +6,10 @@ use std::path::PathBuf;
 use super::*;
 use crate::factory::journal::{add_owner_action, complete_owner_action};
 use crate::factory::owner_review::request_task_changes;
+use crate::factory::review_merge::{
+    GroupState, MergeStart, ReviewGroup, SealOutcome, group_state, merge_agent, new_group_id,
+    planned_merge_inputs, seal_group, start_group_merge,
+};
 use crate::factory::review_rounds::{LoopAnswer, RoundOpened, answer, claim_round, resolve};
 use crate::factory::runs::{RunOutcome, mark_running, plan_run_as, settle_run};
 use crate::factory::state::{get_task, move_task, pause_factory, set_blocked};
@@ -95,6 +99,7 @@ impl Fx {
         for role in &mut f.recipe.roles {
             if role.kind == RoleKind::Review {
                 role.review_loop = settings.review_loop.clone();
+                role.agents = vec![Default::default()];
             }
         }
         db.update_factory(&f).unwrap();
@@ -152,26 +157,27 @@ impl Fx {
         settle_run(&self.db, run, outcome).unwrap();
     }
 
-    /// A round of one reviewer for each of `verdicts`, on `head`.
-    async fn review_at(&self, head: Option<String>, verdicts: &[Verdict]) {
+    fn open_round(&self, members: &[String], head: Option<String>, group: Option<String>) {
         let state = rounds::task_loop(&self.db, &self.f.recipe, &self.task(), None).unwrap();
-        let ids: Vec<String> = verdicts
-            .iter()
-            .map(|_| uuid::Uuid::new_v4().to_string())
-            .collect();
         let opened = RoundOpened {
             round: state.next_round(),
             epoch: state.epoch,
             role_id: "review".into(),
-            members: ids.clone(),
-            labels: vec!["m".into(); ids.len()],
+            group_id: group,
+            members: members.to_vec(),
+            labels: vec!["m".into(); members.len()],
             head_sha: head,
             loop_on: state.is_on(),
             ..Default::default()
         };
-        claim_round(&self.db, &self.f.id, &self.t.id, &opened)
-            .unwrap()
-            .unwrap();
+        let claimed = claim_round(&self.db, &self.f.id, &self.t.id, &opened);
+        claimed.unwrap().unwrap();
+    }
+
+    /// A round of one reviewer for each of `verdicts`, on `head`.
+    async fn review_at(&self, head: Option<String>, verdicts: &[Verdict]) {
+        let ids = run_ids(verdicts.len());
+        self.open_round(&ids, head, None);
         for id in &ids {
             let req = plan(&self.f, Some(&self.task()), RoleKind::Review);
             plan_run_as(&self.db, req, id.clone()).unwrap();
@@ -182,6 +188,60 @@ impl Fx {
         for (id, verdict) in ids.iter().zip(verdicts) {
             self.settle(id, review_report(*verdict));
         }
+        resolve::sweep(&self.path, &self.f.id, chrono::Utc::now())
+            .await
+            .unwrap();
+    }
+
+    /// A panel of `verdicts` whose merge run then gives `merge`. `recorded`:
+    /// with a round on record.
+    async fn panel(&self, verdicts: &[Verdict], merge: Verdict, recorded: bool) {
+        let ids = run_ids(verdicts.len());
+        let group = ReviewGroup {
+            group_id: new_group_id(),
+            factory_id: self.f.id.clone(),
+            task_id: Some(self.t.id.clone()),
+            role_id: "review".into(),
+            members: ids.clone(),
+            sealed_at: String::new(),
+        };
+        if recorded {
+            self.open_round(&ids, Some(self.head()), Some(group.group_id.clone()));
+        }
+        assert_eq!(seal_group(&self.db, &group).unwrap(), SealOutcome::Sealed);
+        for (id, verdict) in ids.iter().zip(verdicts) {
+            let req = plan(&self.f, Some(&self.task()), RoleKind::Review);
+            plan_run_as(&self.db, req, id.clone()).unwrap();
+            mark_running(&self.db, id, self.workspace, &format!("s-{id}")).unwrap();
+            self.settle(id, review_report(*verdict));
+        }
+        let state = group_state(&self.db, &group, chrono::Utc::now()).unwrap();
+        let GroupState::Merge { role, .. } = state else {
+            panic!("not ready to merge: {state:?}");
+        };
+        let started = start_group_merge(&self.db, &group, &role, merge_agent(&role), None);
+        let MergeStart::Started(run) = started.unwrap() else {
+            panic!("no merge started");
+        };
+        mark_running(&self.db, &run.id, self.workspace, "s-merge").unwrap();
+        // Nothing to say while it is out.
+        assert_eq!(self.compared(), (Move::Wait, None));
+        // Every finding of the reviewers is kept, or dropped with a reason.
+        let (inputs, _) = planned_merge_inputs(&self.db, &run).unwrap();
+        let sources: Vec<String> = inputs.sources.into_iter().map(|s| s.id).collect();
+        let report = review_report(merge).map(|mut report| {
+            if merge == Verdict::Blocking {
+                report["blocking"][0]["sources"] = serde_json::json!(sources);
+            } else {
+                let drop = |id| serde_json::json!({ "source": id, "reason": PRIVATE });
+                report["dropped"] = sources.iter().map(drop).collect();
+            }
+            report
+        });
+        self.settle(&run.id, report);
+        let settled = self.db.get_factory_run(&run.id).unwrap().unwrap();
+        let failed = settled.status != RunStatus::Completed;
+        assert_eq!(failed, merge == Verdict::Failed, "{:?}", settled.error);
         resolve::sweep(&self.path, &self.f.id, chrono::Utc::now())
             .await
             .unwrap();
@@ -268,6 +328,11 @@ impl Fx {
     fn differ(&self, factory: Move, engine: Move, reason: Reason) {
         assert_eq!(self.compared(), (factory, Some((engine, reason))));
     }
+}
+
+fn run_ids(count: usize) -> Vec<String> {
+    let id = |_| uuid::Uuid::new_v4().to_string();
+    (0..count).map(id).collect()
 }
 
 fn review_report(verdict: Verdict) -> Option<serde_json::Value> {
@@ -505,6 +570,62 @@ fn reviews_without_a_round_count_in_both() {
         let run = plan_ok(&fx.db, &fx.f, Some(&fx.task()), RoleKind::Review);
         mark_running(&fx.db, &run.id, "w1", "s-old").unwrap();
         fx.settle(&run.id, review_report(verdict));
+        fx.agree(expected);
+    }
+}
+
+/// Each panel and its merge run's verdict, with the move after them.
+const PANELS: [([Verdict; 2], Verdict, Move); 7] = [
+    ([Verdict::Blocking; 2], Verdict::Clean, Move::Advance),
+    ([Verdict::Blocking; 2], Verdict::Blocking, Move::StartFix),
+    (
+        [Verdict::Blocking, Verdict::Clean],
+        Verdict::Blocking,
+        Move::StartFix,
+    ),
+    // Whatever the reviewers said, it is the lead's to look at.
+    ([Verdict::Blocking; 2], Verdict::Failed, Move::Wait),
+    ([Verdict::Clean; 2], Verdict::Failed, Move::Wait),
+    ([Verdict::Blocking; 2], Verdict::Vague, Move::Wait),
+    ([Verdict::Clean; 2], Verdict::Vague, Move::Wait),
+];
+
+#[tokio::test]
+async fn without_a_loop_only_the_merge_run_speaks_for_a_panel() {
+    for settings in every_setting() {
+        if settings.review_loop.is_some() {
+            continue;
+        }
+        for (verdicts, merge, expected) in PANELS {
+            let mut fx = Fx::new(settings.clone());
+            fx.implement();
+            fx.panel(&verdicts, merge, true).await;
+            let case = format!("{settings:?} {verdicts:?} {merge:?}");
+            assert_eq!(fx.compared(), (expected, None), "{case}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_merged_panel_without_a_round_counts_the_same() {
+    for (verdicts, merge, expected) in PANELS {
+        let mut fx = Fx::new(plain());
+        fx.implement();
+        fx.panel(&verdicts, merge, false).await;
+        assert_eq!(fx.compared(), (expected, None), "{verdicts:?} {merge:?}");
+    }
+}
+
+/// A loop goes on with the reviewers' own findings when the merge failed.
+#[tokio::test]
+async fn with_a_loop_a_failed_merge_leaves_the_reviewers_findings() {
+    for (verdicts, expected) in [
+        ([Verdict::Blocking; 2], Move::StartFix),
+        ([Verdict::Clean; 2], Move::Advance),
+    ] {
+        let mut fx = Fx::new(looped(2, LoopThen::Ask));
+        fx.implement();
+        fx.panel(&verdicts, Verdict::Failed, true).await;
         fx.agree(expected);
     }
 }

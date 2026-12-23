@@ -561,7 +561,7 @@ fn history(
         let works = matches!(run.role_kind, RoleKind::Implement | RoleKind::Fix);
         let round = round_of(run);
         if (works || round.is_some()) && !unrecorded.is_empty() {
-            history.push(Happened::Reviewed(unrecorded_review(&unrecorded)));
+            history.push(Happened::Reviewed(unrecorded_review(facts, &unrecorded)));
             unrecorded.clear();
         }
         let planned = parse_time(&run.created_at);
@@ -579,7 +579,11 @@ fn history(
         } else if let Some(index) = round {
             if told.insert(index) {
                 let round = &state.rounds[index];
-                history.push(Happened::Reviewed(recorded_review(round, state.is_on())));
+                history.push(Happened::Reviewed(recorded_review(
+                    facts,
+                    round,
+                    state.is_on(),
+                )));
             }
         } else if run.role_kind == RoleKind::Review
             // A recorded round already has its merge run's result.
@@ -590,7 +594,7 @@ fn history(
         }
     }
     if !unrecorded.is_empty() {
-        history.push(Happened::Reviewed(unrecorded_review(&unrecorded)));
+        history.push(Happened::Reviewed(unrecorded_review(facts, &unrecorded)));
     }
     history.extend(requests.map(|_| Happened::ChangesRequested));
     if task.stage == TaskStage::AwaitingApproval && *approval == TaskApproval::Approved {
@@ -614,8 +618,27 @@ fn worker_outcome(run: &FactoryRun) -> Option<&'static str> {
     })
 }
 
+/// What a review's report says, as the factory reads it without a loop.
+/// Changes requested and none named is `None`: the lead has to read it.
+fn review_outcome(report: &ReviewerReport) -> Option<&'static str> {
+    match report.verdict {
+        _ if !report.blocking.is_empty() => Some(outcome::BLOCKING),
+        ReviewVerdict::Approve => Some(outcome::CLEAN),
+        _ => None,
+    }
+}
+
+/// What the round's merge run reported, if it had one. `Some(None)` when that
+/// run gave no report.
+fn merge_report(facts: &Facts, round: &RoundView) -> Option<Option<ReviewerReport>> {
+    let note = facts.groups.merging.get(round.opened.group_id.as_ref()?)?;
+    let id = note.get("merge_run_id").and_then(|id| id.as_str());
+    let run = facts.runs.iter().find(|r| Some(r.id.as_str()) == id);
+    Some(run.and_then(report))
+}
+
 /// `loop_on`: a loop governs the task now.
-fn recorded_review(round: &RoundView, loop_on: bool) -> Review {
+fn recorded_review(facts: &Facts, round: &RoundView, loop_on: bool) -> Review {
     let mut review = Review {
         head: round
             .opened
@@ -646,13 +669,14 @@ fn recorded_review(round: &RoundView, loop_on: bool) -> Review {
         .result_run_id
         .as_ref()
         .is_some_and(|id| !round.opened.members.contains(id));
-    review.outcome = if blocking > 0 {
-        Some(outcome::BLOCKING)
-    } else if loop_on || merged || verdicts().all(approves) {
-        Some(outcome::CLEAN)
-    } else {
-        // Changes requested, and none named: the lead has to read it.
-        None
+    // Without a loop a merge run alone speaks for its panel. The record falls
+    // back to the reviewers when it failed; the factory waits for the lead.
+    let merge = (!loop_on).then(|| merge_report(facts, round)).flatten();
+    review.outcome = match merge {
+        Some(report) => report.as_ref().and_then(review_outcome),
+        None if blocking > 0 => Some(outcome::BLOCKING),
+        None if loop_on || verdicts().all(approves) => Some(outcome::CLEAN),
+        None => None,
     };
     review.growth_stop = matches!(
         &record.step,
@@ -669,16 +693,17 @@ fn recorded_review(round: &RoundView, loop_on: bool) -> Review {
 }
 
 /// Reviews with no round on record, from before rounds were recorded: the
-/// newest report speaks for all.
-fn unrecorded_review(runs: &[&FactoryRun]) -> Review {
-    let newest = runs.iter().rev().find_map(|r| report::<ReviewerReport>(r));
+/// newest report speaks for all, but for a panel only its merge run does.
+fn unrecorded_review(facts: &Facts, runs: &[&FactoryRun]) -> Review {
+    let was_merged = |run: &&&FactoryRun| {
+        let group = facts.groups.group_of_member(&run.id);
+        group.is_some_and(|g| facts.groups.merging.contains_key(&g.group_id))
+    };
+    let mut speaking = runs.iter().rev().filter(|run| !was_merged(run));
+    let newest = speaking.find_map(|r| report::<ReviewerReport>(r));
     Review {
         head: Head::NotRecorded,
-        outcome: newest.and_then(|report| match report.verdict {
-            _ if !report.blocking.is_empty() => Some(outcome::BLOCKING),
-            ReviewVerdict::Approve => Some(outcome::CLEAN),
-            _ => None,
-        }),
+        outcome: newest.as_ref().and_then(review_outcome),
         growth_stop: false,
         split: false,
         answer: None,
