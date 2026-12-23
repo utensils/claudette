@@ -84,7 +84,16 @@ A bot sees:
 
 - your message, and references to any documents you added to it
 - the workspace's files
-- what the branch changes in tracked files compared with the base branch, including edits you have not committed. Only the first 60 KB is in its message, and it can read the rest itself
+- what the branch changes in tracked files compared with the base branch, including edits you have not committed. Only the first 60 KB is in its message
+
+What a bot can do about a longer change depends on its access. With Claude Code as its agent:
+
+| Access | The rest of a change over 60 KB |
+|---|---|
+| **Read-only review**, **Full access** | The bot can read it with git. |
+| **Read-only**, **Edit files** | The bot cannot run git, and Claudette refuses it without asking you. It can open the files as they are now, but does not see what else was changed or deleted. |
+
+For a large change, use a bot with **Read-only review**. Other agents, such as Codex, have their own rules for running commands.
 
 A bot does not see:
 
