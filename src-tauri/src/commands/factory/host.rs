@@ -303,26 +303,7 @@ impl AgentHost for TauriHost {
     }
 
     async fn live_sessions(&self) -> HashMap<String, SessionLiveness> {
-        let state = self.app.state::<AppState>();
-        let agents = state.agents.read().await;
-        agents
-            .iter()
-            .map(|(id, s)| {
-                (
-                    id.clone(),
-                    SessionLiveness::of(LivenessInput {
-                        active_pid: s.active_pid,
-                        needs_attention: s.needs_attention,
-                        running_background_tasks: s.running_background_tasks.len(),
-                        background_wake_active: s.background_wake_active,
-                        steer_capable: s
-                            .persistent_session
-                            .as_ref()
-                            .is_some_and(|p| p.capabilities().steer_turn),
-                    }),
-                )
-            })
-            .collect()
+        crate::commands::workflow::turn::live_sessions(&self.app.state::<AppState>()).await
     }
 
     fn skills(&self, repo_path: &Path) -> Vec<SlashCommand> {

@@ -4,6 +4,8 @@ import type {
   StartBotRunInput,
   WorkflowRunDetail,
   WorkflowRunUpdated,
+  WorkspaceEditor,
+  WorkspaceTurnChanged,
 } from "../../types/workflowRuns";
 
 // Runs live on this machine, so none of these are routed to a paired server.
@@ -33,4 +35,14 @@ export function onWorkflowRunUpdated(
   handler: (update: WorkflowRunUpdated) => void,
 ): Promise<UnlistenFn> {
   return listen<WorkflowRunUpdated>("workflow-run-updated", (event) => handler(event.payload));
+}
+
+export function getWorkspaceTurn(workspaceId: string): Promise<WorkspaceEditor | null> {
+  return invoke("get_workspace_turn", { workspaceId });
+}
+
+export function onWorkspaceTurnChanged(
+  handler: (change: WorkspaceTurnChanged) => void,
+): Promise<UnlistenFn> {
+  return listen<WorkspaceTurnChanged>("workspace-turn-changed", (event) => handler(event.payload));
 }

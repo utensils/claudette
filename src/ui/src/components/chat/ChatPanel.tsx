@@ -11,6 +11,7 @@ import {
 } from "../../services/tauri";
 import { addPersistedUserMessageToStore } from "./chatTurnLifecycle";
 import { routeBotMessage, sendQueuedBotMessage } from "./bots/sendToBots";
+import { editorBlocking } from "./bots/workspaceTurn";
 import { dispatchChatMessage } from "./chatMessageDispatch";
 import { shouldRecordSendFailureInChat } from "./chatSendFailure";
 import type { AttachmentInput } from "../../types/chat";
@@ -347,6 +348,7 @@ export function ChatPanel() {
     setError(null);
 
     if (!isRunning) {
+      if (editorBlocking(useAppStore.getState(), sessionId)) return;
       const filesSet = mentionedFiles?.length ? new Set(mentionedFiles) : undefined;
       removeQueuedMessage(sessionId, queuedMessage.id);
       await handleSend(content, filesSet, attachments, answersRun);
@@ -434,7 +436,7 @@ export function ChatPanel() {
     // If the agent is running, queue the message instead of interrupting.
     // The user can press Escape to stop the agent if they want to interrupt.
     // Queued messages are auto-sent when the current turn finishes.
-    if (isRunning) {
+    if (isRunning || editorBlocking(useAppStore.getState(), sessionId)) {
       setQueuedMessage(
         sessionId,
         trimmed,

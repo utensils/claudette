@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { isBotMessage } from "../components/chat/bots/botMessage";
 import { sendTakenBotMessage } from "../components/chat/bots/sendToBots";
+import { editorBlocking } from "../components/chat/bots/workspaceTurn";
 import { dispatchChatMessage } from "../components/chat/chatMessageDispatch";
 import { shouldAutoDispatchQueuedMessage } from "../components/chat/queuedMessageEditing";
 import { useAppStore } from "../stores/useAppStore";
@@ -22,6 +23,8 @@ export function useQueuedMessageAutoDispatch() {
   const sessionsByWorkspace = useAppStore((s) => s.sessionsByWorkspace);
   const clearQueuedMessage = useAppStore((s) => s.clearQueuedMessage);
   const removeQueuedMessage = useAppStore((s) => s.removeQueuedMessage);
+  // The end of an editing bot lets the messages that waited for it go.
+  const workspaceEditors = useAppStore((s) => s.workspaceEditors);
   // Bots leave the session idle, so nothing else would send the next message.
   const [botsSent, setBotsSent] = useState(0);
   const autoDispatchQueuedIdsRef = useRef<Record<string, string>>({});
@@ -48,6 +51,8 @@ export function useQueuedMessageAutoDispatch() {
       }
 
       const { id, content, mentionedFiles, attachments, answersRun } = nextQueuedMessage;
+      // A message for bots may go: a bot that has to wait does so by itself.
+      if (!isBotMessage(content) && editorBlocking(state, sessionId)) continue;
       autoDispatchQueuedIdsRef.current[sessionId] = id;
       removeQueuedMessage(sessionId, id);
       const forBots = isBotMessage(content);
@@ -60,7 +65,8 @@ export function useQueuedMessageAutoDispatch() {
         }).finally(() => {
           const { [sessionId]: _, ...rest } = autoDispatchQueuedIdsRef.current;
           autoDispatchQueuedIdsRef.current = rest;
-          if (forBots) setBotsSent((n) => n + 1);
+          // Also after a refused message came back to the queue.
+          setBotsSent((n) => n + 1);
         });
       });
     }
@@ -71,6 +77,7 @@ export function useQueuedMessageAutoDispatch() {
     steering,
     sessionsByWorkspace,
     botsSent,
+    workspaceEditors,
     clearQueuedMessage,
     removeQueuedMessage,
   ]);

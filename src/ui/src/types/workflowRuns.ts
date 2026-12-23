@@ -56,6 +56,8 @@ export interface WorkflowRunDetail {
   message: string | null;
   quote: string | null;
   status: WorkflowRunStatus;
+  /** What an editing bot waits for: `chat:<session>`, `remote_control:<session>`
+   *  or `bot:<session>`. */
   waiting_for: string | null;
   end_reason: string | null;
   error: string | null;
@@ -72,6 +74,19 @@ export interface StartBotRunInput {
   message: string | null;
   quote: string | null;
   handles: string[];
+}
+
+/** The bot that edits files in a workspace now. Nothing else starts there. */
+export interface WorkspaceEditor {
+  run_id: string;
+  session_id: string;
+  /** Its name. */
+  bot: string;
+}
+
+/** The `workspace-turn-changed` event. */
+export interface WorkspaceTurnChanged {
+  workspace_id: string;
 }
 
 /** The `workflow-run-updated` event. */

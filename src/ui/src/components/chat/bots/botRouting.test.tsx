@@ -230,7 +230,7 @@ describe("where a chat message goes", () => {
   });
 
   it("keeps the message and its pill and says why when the bot does not start", async () => {
-    startBot = () => Promise.reject({ code: "bot_edits_files", message: "raw" });
+    startBot = () => Promise.reject({ code: "bot_edits_alone", message: "raw" });
     await open();
     await mention();
     await type("try this");
@@ -238,7 +238,7 @@ describe("where a chat message goes", () => {
     await settle();
     expect(box().value).toBe("try this");
     expect(useAppStore.getState().composerBots[CHAT]).toEqual([REVIEWER]);
-    expect(document.body.textContent).toContain(i18n.t("chat:bot_error_edits_files"));
+    expect(document.body.textContent).toContain(i18n.t("chat:bot_error_edits_alone"));
     expect(toAgent()).toEqual([]);
     expect(queue()).toEqual([]);
   });

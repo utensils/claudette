@@ -497,6 +497,11 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
     };
 
     for task in due {
+        // It stays due, and fires when the bot is done (`scheduler_notify`) or
+        // at the next pass.
+        if held_by_bot(&state, &task).await {
+            continue;
+        }
         if let Err(err) = mark_and_dispatch_due_task(app.clone(), task, now).await {
             tracing::warn!(target: "claudette::scheduling", error = %err, "failed to fire scheduled task");
         }
@@ -513,6 +518,34 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
         .unwrap_or_else(|| Duration::from_secs(60))
         .clamp(Duration::from_millis(250), Duration::from_secs(60))
 }
+
+/// Whether the prompt would be refused because a bot edits files where it goes.
+async fn held_by_bot(state: &AppState, task: &ScheduledTask) -> bool {
+    if task.create_new_workspace {
+        return false;
+    }
+    let Some(workspace_id) = scheduled_workspace(state, task) else {
+        return false;
+    };
+    let editor = crate::commands::workflow::turn::workspace_editor(state, &workspace_id).await;
+    // When it cannot be read, the send finds out and says so.
+    editor.is_ok_and(|editor| {
+        editor.is_some_and(|e| Some(&e.session_id) != task.chat_session_id.as_ref())
+    })
+}
+
+fn scheduled_workspace(state: &AppState, task: &ScheduledTask) -> Option<String> {
+    let session = task.chat_session_id.as_deref();
+    let Some(session) = session.filter(|_| !task.create_new_session) else {
+        return task.workspace_id.clone();
+    };
+    let db = Database::open(&state.db_path).ok()?;
+    let session = db.get_chat_session(session).ok()??;
+    Some(session.workspace_id)
+}
+
+/// How soon a prompt that a bot kept out is tried again.
+const HELD_RETRY: chrono::Duration = chrono::Duration::seconds(15);
 
 async fn mark_and_dispatch_due_task(
     app: AppHandle,
@@ -534,7 +567,13 @@ async fn mark_and_dispatch_due_task(
         Err(err) => {
             let state = app.state::<AppState>();
             if let Ok(db) = Database::open(&state.db_path) {
-                let result = if is_terminal_scheduled_task_error(&err) {
+                let result = if claudette::workflow::workspace_turn::is_workspace_busy(&err) {
+                    // A bot began just now. The task was marked as fired, and a
+                    // wakeup fires only once, so it has to be put back.
+                    let now = Utc::now();
+                    db.resume_agent_scheduled_task(&task.id, now + HELD_RETRY, now)
+                        .map(|_| 1)
+                } else if is_terminal_scheduled_task_error(&err) {
                     db.disable_agent_scheduled_task_after_failure(
                         &task.id,
                         Utc::now(),

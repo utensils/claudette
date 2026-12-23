@@ -4,6 +4,7 @@ import type { PermissionLevel } from "../../stores/useAppStore";
 import type { AttachmentInput } from "../../types/chat";
 import { parseBotMessage } from "./bots/botMessage";
 import { startBots } from "./bots/sendToBots";
+import { isWorkspaceBusyError, loadWorkspaceTurn } from "./bots/workspaceTurn";
 import { shouldDisable1mContext } from "./chatHelpers";
 import {
   buildSendFailureSystemMessage,
@@ -123,6 +124,30 @@ export async function dispatchChatMessage({
     const current = useAppStore.getState();
     if (answersRun) current.setBotAnswerSent(sessionId, answersRun, null);
     rollbackChatTurnStarting(sessionId, workspaceId);
+    if (isWorkspaceBusyError(errMsg)) {
+      // A bot is editing files. Nothing was saved, so the message leaves the
+      // chat and waits in the queue. Without a way to tell when the bot is
+      // done, as in a remote workspace, the queue is held.
+      const known = !workspace.remote_connection_id && (await loadWorkspaceTurn(workspaceId));
+      const store = useAppStore.getState();
+      store.setChatMessages(
+        sessionId,
+        (store.chatMessages[sessionId] ?? []).filter((m) => m.id !== messageId),
+      );
+      store.returnQueuedMessage(
+        sessionId,
+        {
+          id: crypto.randomUUID(),
+          content: trimmed,
+          mentionedFiles,
+          attachments,
+          ...(answersRun === undefined ? {} : { answersRun }),
+        },
+        !known,
+      );
+      if (known) return null;
+      throw e;
+    }
     if (shouldRecordSendFailureInChat(errMsg)) {
       current.addChatMessage(
         sessionId,

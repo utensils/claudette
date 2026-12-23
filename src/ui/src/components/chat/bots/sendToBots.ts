@@ -19,8 +19,10 @@ export function botStartErrorText(err: unknown): string {
     case "bot_needs_approval":
     case "bot_approval_outdated":
       return t("bot_error_needs_approval");
-    case "bot_edits_files":
-      return t("bot_error_edits_files");
+    case "bot_review_workspace":
+      return t("bot_error_review_workspace");
+    case "bot_edits_alone":
+      return t("bot_error_edits_alone");
     case "bot_called_from_bot":
       return t("bot_error_from_bot");
     default:

@@ -424,7 +424,30 @@ pub(super) async fn start_and_send(
 /// Send into a run's session if the run is still unsettled. The session's
 /// send lock is held from the check until the send returns, so a stop that
 /// settles the run meanwhile waits for the agent to start, then stops it.
+/// While a bot edits files in the workspace, the brief waits for it.
 pub(super) async fn send_checked(
+    host: &Host,
+    run: &FactoryRun,
+    chat_session_id: &str,
+    prompt: &str,
+    spec: &SendSpec,
+) -> OrchResult<()> {
+    loop {
+        match send_if_unsettled(host, run, chat_session_id, prompt, spec).await {
+            // A bot edits files in the workspace. The lock is free meanwhile,
+            // so a stop settles the run and the next try sees that.
+            Err(e) if claudette::workflow::workspace_turn::is_workspace_busy(&e.message) => {
+                tokio::time::sleep(BUSY_RETRY).await;
+            }
+            done => return done,
+        }
+    }
+}
+
+/// How soon a send that found a bot editing files is tried again.
+const BUSY_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
+
+async fn send_if_unsettled(
     host: &Host,
     run: &FactoryRun,
     chat_session_id: &str,

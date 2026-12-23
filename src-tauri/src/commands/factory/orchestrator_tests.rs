@@ -1200,6 +1200,7 @@ async fn a_fix_round_takes_a_fresh_session_with_the_resume_brief_when_the_parent
             needs_attention: false,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     let fix = resume_run_with(
@@ -1289,6 +1290,7 @@ async fn two_racing_report_submissions_settle_once_and_wake_once() {
             needs_attention: false,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     let barrier = Arc::new(std::sync::Barrier::new(2));
@@ -1520,6 +1522,7 @@ async fn the_leads_turn_end_never_settles_its_run_and_delivers_the_wake() {
             needs_attention: false,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     submit_report_with(
@@ -1677,6 +1680,7 @@ async fn a_lead_waiting_on_a_question_is_not_interrupted() {
             needs_attention: true,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     assert_eq!(
@@ -1725,6 +1729,7 @@ async fn a_wake_pending_before_a_restart_is_delivered_after_it() {
             needs_attention: false,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     submit_report_with(
@@ -1816,6 +1821,7 @@ async fn the_tick_syncs_attention_from_the_live_sessions() {
             needs_attention: true,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     supervisor::tick(&f.host, chrono::Utc::now()).await;
@@ -1827,6 +1833,7 @@ async fn the_tick_syncs_attention_from_the_live_sessions() {
             needs_attention: false,
             background: false,
             steerable: false,
+            remote_control: false,
         },
     );
     supervisor::tick(&f.host, chrono::Utc::now()).await;
@@ -3091,6 +3098,7 @@ async fn one_failing_attention_sync_does_not_skip_the_others() {
                 needs_attention: true,
                 background: false,
                 steerable: false,
+                remote_control: false,
             },
         );
     }

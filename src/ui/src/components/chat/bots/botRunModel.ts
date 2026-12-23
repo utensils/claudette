@@ -4,7 +4,7 @@ import type { ChatMessage } from "../../../types/chat";
 import type { WorkflowRunAgent, WorkflowRunDetail } from "../../../types/workflowRuns";
 import { storedTimeMs } from "../proposalPlacement";
 
-export type BotRunState = "working" | "needs_you" | "done" | "failed" | "stopped";
+export type BotRunState = "working" | "waiting" | "needs_you" | "done" | "failed" | "stopped";
 
 /** The newest try of each bot, in the order the bots were called. */
 export function currentAgents(run: WorkflowRunDetail): WorkflowRunAgent[] {
@@ -39,6 +39,7 @@ export function agentRunState(
       return "stopped";
     default:
       if (run.ended_at !== null) return run.status === "failed" ? "failed" : "stopped";
+      if (run.waiting_for !== null) return "waiting";
       return agent.chat_session_id !== null && asking.has(agent.chat_session_id)
         ? "needs_you"
         : "working";
@@ -52,7 +53,7 @@ export function botRunState(run: WorkflowRunDetail, asking: ReadonlySet<string>)
     if (run.ended_at === null) return "working";
     return run.status === "failed" ? "failed" : "stopped";
   }
-  for (const state of ["needs_you", "working", "failed", "stopped"] as const) {
+  for (const state of ["needs_you", "working", "waiting", "failed", "stopped"] as const) {
     if (states.includes(state)) return state;
   }
   return "done";
