@@ -20,6 +20,7 @@ use crate::factory::orchestration::{
 use crate::model::workflow::{WorkflowAgentStatus as A, WorkflowRunStatus as R};
 use crate::model::{ChatRole, PromptSource};
 
+mod prompt;
 mod routing;
 mod step;
 mod trust;

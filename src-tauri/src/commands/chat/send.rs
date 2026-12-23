@@ -33,7 +33,7 @@ use crate::state::{
 };
 
 use super::interaction::{deny_drained_permissions, drain_pending_permissions};
-use super::naming::{try_auto_rename, try_generate_session_name};
+use super::naming::{claim_auto_rename, try_auto_rename, try_generate_session_name};
 use super::{
     ATTENTION_NOTIFY_DELAY_MS, AgentStreamPayload, AttachmentInput, AttachmentResponse,
     ChatHistoryPage, build_agent_hook_bridge, fire_completion_notification, now_iso,
@@ -2833,22 +2833,10 @@ pub async fn send_chat_message(
     // early exit) can't re-trigger a rename on a later prompt because the
     // claim has already been taken. The flag tracks the claim, not the
     // outcome: a Haiku/git failure below intentionally does not release it.
-    let claimed_rename = if has_repo && should_run_auto_naming(remote_control_active_for_turn) {
-        match db.claim_branch_auto_rename(&workspace_id) {
-            Ok(claimed) => claimed,
-            Err(e) => {
-                tracing::warn!(
-                    target: "claudette::chat",
-                    workspace_id = %workspace_id,
-                    error = %e,
-                    "claim_branch_auto_rename failed"
-                );
-                false
-            }
-        }
-    } else {
-        false
-    };
+    // A bot's session never takes it: see `claim_auto_rename`.
+    let claimed_rename = has_repo
+        && should_run_auto_naming(remote_control_active_for_turn)
+        && claim_auto_rename(&db, &workspace_id, &factory_session);
 
     crate::tray::rebuild_tray(&app);
 

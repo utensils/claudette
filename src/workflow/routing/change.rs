@@ -126,14 +126,16 @@ impl<'a> Index<'a> {
         let index = Self { worktree, dir };
         index.clear_flags().await?;
         index.git(&["add", "-u", "--sparse"], b"").await?;
+        let mut left = index.left().await?;
+        if !left.is_empty() {
+            // Since 2.54, `git add -u` skips a submodule with `ignore = all`,
+            // with `--force` too unless its path is given. This command has no
+            // such rule, and takes no path that is not in the index already.
+            let update = ["update-index", "-z", "--stdin"];
+            index.git(&update, &left).await?;
+            left = index.left().await?;
+        }
         // Nothing may be left that only the files on disk have.
-        let left = [
-            "diff-files",
-            "--name-only",
-            "-z",
-            "--ignore-submodules=dirty",
-        ];
-        let left = index.git(&left, b"").await?;
         match entries(&left).next() {
             None => Ok(index),
             Some(path) => Err(format!(
@@ -141,6 +143,18 @@ impl<'a> Index<'a> {
                 String::from_utf8_lossy(path)
             )),
         }
+    }
+
+    /// The tracked paths whose state on disk the index does not have, each
+    /// ended by a NUL.
+    async fn left(&self) -> Result<Vec<u8>, String> {
+        let left = [
+            "diff-files",
+            "--name-only",
+            "-z",
+            "--ignore-submodules=dirty",
+        ];
+        self.git(&left, b"").await
     }
 
     async fn clear_flags(&self) -> Result<(), String> {
