@@ -16,6 +16,7 @@
 
 use serde::Serialize;
 
+use crate::agent::codex_app_server::CodexPermissionLevel;
 use crate::agent_host::turn::{self, RunPhase, TurnAction};
 use crate::bots::BotPermission;
 use crate::db::Database;
@@ -100,6 +101,18 @@ impl SessionFactoryInfo {
             None => requested.unwrap_or("full"),
         }
     }
+
+    /// The Codex-mapped `level` of a send into this session, given what
+    /// [`Self::effective_level`] says. In the session of a read-only bot the
+    /// host answers approvals itself, as for reviewers: `Review` is the
+    /// `Readonly` sandbox with [`crate::agent::review_gate`] on. Antigravity
+    /// and ACP sessions get their gate from this level too.
+    pub fn gated_level(&self, level: CodexPermissionLevel) -> CodexPermissionLevel {
+        match (self.bot, level) {
+            (Some(_), CodexPermissionLevel::Readonly) => CodexPermissionLevel::Review,
+            _ => level,
+        }
+    }
 }
 
 /// [`SessionFactoryInfo::effective_level`] from one read, for a send path
@@ -152,15 +165,23 @@ pub fn scheduling_refusal(db: &Database, chat_session_id: &str) -> Result<Option
 pub const REVIEW_APPROVAL_REFUSED: &str = "review_permission_ceiling: review sessions stay \
      read-only and cannot be approved for write, command, or plan escalation";
 
+/// The same for the session of a workflow bot that may not edit files. It has
+/// the same code, because clients handle both alike.
+pub const BOT_APPROVAL_REFUSED: &str = "review_permission_ceiling: this bot has read-only access \
+     and cannot be approved for write, command, or plan escalation";
+
 /// The refusal for granting a pending prompt in this session, or `None` to
 /// allow it. One decision for every approval path (desktop GUI, CLI IPC,
 /// remote, the lead's `run_respond`, and the standalone server): a session
 /// that has had a review-kind run, or whose active run is one, stays
-/// read-only.
+/// read-only, and so does one of a bot without write access.
 pub fn review_approval_refusal(
     db: &Database,
     chat_session_id: &str,
 ) -> Result<Option<&'static str>> {
+    if session_bot(db, chat_session_id)?.is_some_and(|bot| !bot.edits_files()) {
+        return Ok(Some(BOT_APPROVAL_REFUSED));
+    }
     let info = session_info(db, chat_session_id)?;
     let is_review = info.reviewer
         || info

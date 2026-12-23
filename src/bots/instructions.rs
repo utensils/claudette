@@ -39,7 +39,16 @@ pub(super) fn read(
     prompt: &PromptSource,
 ) -> Result<Option<InstructionFile>, BotIssue> {
     // The order `recipe::render` picks a source in.
-    let (name, skill) = if non_empty(&prompt.inline).is_some() {
+    let (name, skill) = if let Some(text) = non_empty(&prompt.inline) {
+        // A slash command is replaced by a file this check never saw, and which
+        // the branch can change.
+        if text.trim_start().starts_with('/') {
+            return Err(BotIssue::InstructionsUnreadable {
+                name: text.split_whitespace().next().unwrap_or(text).into(),
+                message: "inline text cannot start with a slash; name a command with `command`"
+                    .into(),
+            });
+        }
         return Ok(None);
     } else if let Some(name) = non_empty(&prompt.skill) {
         (name, true)

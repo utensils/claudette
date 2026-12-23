@@ -12,11 +12,16 @@ use super::bot::{BotCopy, read_only_level};
 use super::{Executor, Place, report};
 use crate::agent_host::BackendCheck;
 use crate::bots::model::handle_key;
-use crate::bots::{self, BotPermission, BotRefusal, RunnableBot, WorkspaceTrust};
+use crate::bots::{self, BotPermission, BotRefusal, BotSource, RunnableBot, WorkspaceTrust};
 use crate::factory::briefs::builtin_brief;
 use crate::factory::command_prompts::command_name;
 use crate::factory::recipe::{APPEND_BUILTIN_PREFIX, SkillLookup, non_empty};
 use crate::model::{RecipeAgent, SessionStatus};
+
+/// Goes before a repository bot's instructions. An agent runs a slash command
+/// only at the very start of a message, so text the owner approved cannot turn
+/// into a command file the branch changed.
+pub(super) const REPOSITORY_LINE: &str = "Your instructions, from this repository:";
 
 /// Bots to run together, about one message of a chat.
 #[derive(Debug, Clone)]
@@ -236,6 +241,10 @@ impl Executor {
                 handle: handle(),
                 message,
             })?;
+        let instructions = match runnable.source() {
+            BotSource::Repository => format!("{REPOSITORY_LINE}\n\n{instructions}"),
+            BotSource::App | BotSource::Builtin => instructions,
+        };
         Ok(BotCopy {
             bot: bot.clone(),
             source: runnable.source(),

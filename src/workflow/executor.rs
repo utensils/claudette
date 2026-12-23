@@ -71,6 +71,9 @@ pub trait WorkflowEnv: Send + Sync + 'static {
     fn bind_selection(&self, chat_session_id: &str, spec: &SendSpec);
     /// Whether `agent` would only see a slash command as text.
     fn lacks_slash_commands(&self, agent: &RecipeAgent) -> bool;
+    /// Whether the app is quitting. That kills the agents, so from then on a
+    /// failure says nothing about a bot, and the next launch goes on with it.
+    fn closing(&self) -> bool;
 }
 
 type Done<T = ()> = Result<T, StoreError>;
@@ -502,7 +505,12 @@ impl Executor {
         })
     }
 
+    /// Settle a try as failed, unless the app is quitting: then the failure is
+    /// most likely the quit's, and settling would lose the run.
     fn fail(&self, run_id: &str, action: &str, reason: &str) -> Done {
+        if self.env.closing() {
+            return Ok(());
+        }
         let event = Event::Failed {
             action: action.into(),
             reason: reason.into(),
@@ -593,6 +601,10 @@ impl Executor {
     async fn turn_ended(&self, session: &str, end: TurnEnd) -> Done {
         let lock = self.host.session_locks().turn_end_lock(session);
         let _acting = lock.lock().await;
+        // Before anything is written: a reminder counts as given once claimed.
+        if self.env.closing() {
+            return Ok(());
+        }
         let Some(row) = self.open()?.working_workflow_agent(session)? else {
             return Ok(());
         };

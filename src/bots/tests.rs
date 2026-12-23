@@ -758,6 +758,27 @@ fn approval_covers_the_text_of_a_skill_or_command() {
     }
 }
 
+/// `/look` as inline text would run a command file nobody approved.
+#[test]
+fn a_repository_bots_inline_text_cannot_start_with_a_slash_command() {
+    let f = fixture();
+    f.write_command("look", "Look.");
+    let write = |inline: &str| {
+        f.write_bots(json!([{ "handle": "audit", "instructions": { "inline": inline } }]));
+    };
+    for inline in ["/look", " \n/look at auth"] {
+        write(inline);
+        let Err(BotRefusal::Invalid { issues, .. }) = f.check_trusted("audit") else {
+            panic!("{inline:?} was accepted");
+        };
+        let is_it = |i: &BotIssue| matches!(i, BotIssue::InstructionsUnreadable { name, .. } if name == "/look");
+        assert!(issues.iter().any(is_it), "{issues:?}");
+    }
+    write("Look at a/b, then /look.");
+    f.approve("audit", BotPermission::Review);
+    assert!(f.check_trusted("audit").is_ok());
+}
+
 #[test]
 fn a_repository_bot_whose_skill_file_cannot_be_used_is_refused() {
     let f = fixture();

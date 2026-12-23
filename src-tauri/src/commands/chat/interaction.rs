@@ -27,11 +27,13 @@ fn notify_attention_cleared(app: Option<&AppHandle>, chat_session_id: &str, noti
 }
 
 /// Enforce the read-only permission ceiling for factory review and merge-review
-/// sessions on every approval path (GUI, CLI IPC, remote, and factory lead).
+/// sessions, and those of read-only bots, on every approval path (GUI, CLI IPC, remote, and factory lead).
 /// Runs before touching `mcp_pending_replies` or `pending_permissions` so a
 /// refused approval leaves the pending prompt intact.
 fn check_review_approval_ceiling(state: &AppState, session_id: &str) -> Result<(), String> {
-    if !crate::commands::factory::orchestrator::may_have_factory_session(session_id) {
+    if !crate::commands::factory::orchestrator::may_have_factory_session(session_id)
+        && !crate::commands::workflow::may_be_bot(session_id)
+    {
         return Ok(());
     }
     let db = claudette::db::Database::open(&state.db_path)
@@ -861,6 +863,85 @@ mod tests {
         let registry = claudette::plugin_runtime::PluginRegistry::discover(dir.path());
         let state = AppState::new(db_path, dir.path().join("worktrees"), registry);
         (dir, state)
+    }
+
+    /// Make `session` the tab of a workflow bot in `state`'s database. The
+    /// bot's copy is unreadable, which counts as read-only.
+    fn make_bot_session(state: &AppState, session: &str) {
+        use claudette::db::Database;
+        use claudette::workflow::store::{
+            self, Applied, Bots, ClaimOwner, NewRun, claim_action, set_agent_session,
+        };
+        use claudette::workflow::{Event, Workflow};
+
+        let db = Database::open(&state.db_path).unwrap();
+        let workflow = Workflow::from_value(serde_json::json!({
+            "version": 1, "id": "w", "start": "ask",
+            "steps": {
+                "ask": { "type": "agents", "stage": "in_flight", "use": ["b"],
+                         "access": "read", "report": "text", "on": { "answered": "done" } },
+                "done": { "type": "end", "stage": "done" },
+            }
+        }))
+        .unwrap();
+        let bots = Bots::from([("b".to_string(), serde_json::json!({}))]);
+        let run = NewRun {
+            workspace_id: "rev-ws",
+            chat_session_id: session,
+            chat_message_id: None,
+            message: None,
+            quote: None,
+            workflow: &workflow,
+            bots: &bots,
+            commit: None,
+        };
+        let run = store::create_run(&db, &run).unwrap();
+        let Applied::Changed(change) = store::apply_event(&db, &run, &Event::Start, None).unwrap()
+        else {
+            panic!("the run did not start");
+        };
+        let action = &change.actions[0].id;
+        let owner = ClaimOwner::new();
+        claim_action(&db, &run, action, &owner).unwrap().unwrap();
+        assert!(set_agent_session(&db, &run, action, &owner, session, None).unwrap());
+    }
+
+    /// A read-only bot on Codex asks to run a command or change a file; every
+    /// approval path goes through here.
+    #[tokio::test]
+    async fn a_write_cannot_be_approved_in_a_read_only_bots_session() {
+        let (_dir, state) = review_session_state();
+        let chat = {
+            let db = claudette::db::Database::open(&state.db_path).unwrap();
+            db.create_chat_session("rev-ws").unwrap().id
+        };
+        assert_eq!(check_review_approval_ceiling(&state, &chat), Ok(()));
+        make_bot_session(&state, &chat);
+        let mut session = test_session(&chat);
+        session.needs_attention = true;
+        for tool in ["codexCommandApproval", "codexFileChangeApproval"] {
+            session.pending_permissions.insert(
+                tool.to_string(),
+                PendingPermission {
+                    child_owned: false,
+                    request_id: tool.to_string(),
+                    tool_name: tool.to_string(),
+                    original_input: serde_json::json!({}),
+                },
+            );
+        }
+        state.agents.write().await.insert(chat.clone(), session);
+        for tool in ["codexCommandApproval", "codexFileChangeApproval"] {
+            let approved =
+                submit_approval_response_core(None, &state, &chat, tool, true, None, None, true);
+            let err = approved.await.unwrap_err();
+            assert!(
+                err.starts_with("review_permission_ceiling"),
+                "{tool}: {err}"
+            );
+        }
+        let agents = state.agents.read().await;
+        assert_eq!(agents[&chat].pending_permissions.len(), 2);
     }
 
     #[tokio::test]

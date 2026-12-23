@@ -4,6 +4,7 @@
 //! Only the window starts bots. No agent tool, IPC method or paired client
 //! reaches [`start_bot_run`]; a test in the core crate checks that.
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -25,7 +26,7 @@ use crate::commands::agent_backends;
 use crate::commands::factory::host::TauriHost;
 use crate::commands::factory::manage::{CmdResult, CommandError};
 use crate::commands::factory::orchestrator::TurnObserver;
-use crate::state::AppState;
+use crate::state::{APP_SHUTTING_DOWN, AppState};
 
 /// Emitted with [`WorkflowRunUpdated`] whenever a run or one of its agents
 /// changes.
@@ -85,6 +86,16 @@ impl WorkflowEnv for AppEnv {
             agent_backends::lacks_slash_commands(&db, backend, model)
         })
     }
+
+    fn closing(&self) -> bool {
+        shutting_down()
+    }
+}
+
+/// Set before the exit handler kills the agents, so every turn end the kill
+/// causes comes after it.
+fn shutting_down() -> bool {
+    APP_SHUTTING_DOWN.load(Ordering::SeqCst)
 }
 
 fn executor(app: &AppHandle) -> Executor {
@@ -211,9 +222,10 @@ pub async fn list_workflow_runs(
 // ----- hooks -----
 
 /// A turn ended. Runs in the background; nothing happens for a session no bot
-/// worked in.
+/// worked in, nor for a turn that ended because the app is quitting. The
+/// executor checks the latter again just before it settles anything.
 pub(crate) fn on_turn_end(app: &AppHandle, chat_session_id: &str, turn: &TurnObserver) {
-    if !RUNTIME.may_be_bot(chat_session_id) {
+    if shutting_down() || !RUNTIME.may_be_bot(chat_session_id) {
         return;
     }
     let host = TauriHost::for_app(app);
@@ -247,6 +259,12 @@ pub(crate) async fn on_session_closed(app: &AppHandle, chat_session_id: &str) {
 /// A workspace is about to be archived.
 pub(crate) async fn on_workspace_archived(app: &AppHandle, workspace_id: &str) {
     executor(app).on_workspace_archived(workspace_id).await;
+}
+
+/// Whether a bot may have worked in this session, from memory. Never a false
+/// "no".
+pub(crate) fn may_be_bot(chat_session_id: &str) -> bool {
+    RUNTIME.may_be_bot(chat_session_id)
 }
 
 /// The access of the bot `chat_session_id` belongs to, which caps every send
@@ -374,5 +392,16 @@ mod tests {
         assert!(hook < body.find("agent::stop_agent(").unwrap());
         let sink = include_str!("../../agent_mcp_sink.rs");
         assert_eq!(count(sink, "commands::workflow::bot_payload("), 1);
+        // Approvals: the ceiling knows bots, and Codex-mapped levels are gated.
+        let approvals = include_str!("../chat/interaction.rs");
+        assert_eq!(count(approvals, "commands::workflow::may_be_bot("), 1);
+        let send = include_str!("../chat/send.rs");
+        let gated =
+            "factory_session.gated_level(CodexPermissionLevel::from_claudette_level(level))";
+        assert_eq!(count(send, gated), 1);
+        assert_eq!(
+            count(send, "CodexPermissionLevel::from_claudette_level("),
+            1
+        );
     }
 }

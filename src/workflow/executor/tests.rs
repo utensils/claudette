@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
@@ -12,13 +13,16 @@ use crate::agent_host::fake::{Call, FakeAgentHost, Op};
 use crate::bots::test_support::{add_app_bot, approve};
 use crate::bots::{AnswerFormat, Bot, BotPicture, BotRefusal, WorkspaceTrust};
 use crate::db::test_support::{make_chat_msg, make_repo, make_workspace};
-use crate::factory::orchestration::send_level;
+use crate::factory::orchestration::{
+    BOT_APPROVAL_REFUSED, SessionFactoryInfo, review_approval_refusal, send_level,
+};
 use crate::model::workflow::{WorkflowAgentStatus as A, WorkflowRunStatus as R};
 use crate::model::{ChatRole, PromptSource};
 
 #[derive(Default)]
 struct TestEnv {
     updated: Mutex<Vec<String>>,
+    closing: AtomicBool,
 }
 
 impl WorkflowEnv for TestEnv {
@@ -28,6 +32,9 @@ impl WorkflowEnv for TestEnv {
     fn bind_selection(&self, _: &str, _: &SendSpec) {}
     fn lacks_slash_commands(&self, _: &RecipeAgent) -> bool {
         false
+    }
+    fn closing(&self) -> bool {
+        self.closing.load(Ordering::SeqCst)
     }
 }
 
@@ -119,6 +126,7 @@ impl Fixture {
     /// The app closed and was opened again: no agent is live, and the claims
     /// belong to a process that is gone.
     fn restart(&mut self) {
+        self.env.closing.store(false, Ordering::SeqCst);
         let host = FakeAgentHost::new(&self.path);
         *host.shas.lock().unwrap() = self.host.shas.lock().unwrap().clone();
         self.host = host;
@@ -444,6 +452,38 @@ async fn a_review_bot_is_sent_at_review() {
     assert_eq!(level(Some("readonly")), "readonly");
 }
 
+/// Codex and ACP agents ask to leave the sandbox. In a read-only bot's session
+/// the host answers that, and nobody can approve it.
+#[tokio::test]
+async fn nobody_can_approve_a_write_in_a_read_only_bots_session() {
+    use crate::agent::codex_app_server::CodexPermissionLevel as Level;
+    use crate::agent::review_gate::is_review_session;
+    let f = Fixture::new();
+    let review = Bot {
+        permission: BotPermission::Review,
+        ..text_bot("runner", AnswerFormat::Text)
+    };
+    add_app_bot(&f.db(), review);
+    let (_, agents) = f.running(&["talker", "runner"]).await;
+    let db = f.db();
+    for agent in &agents {
+        let refusal = review_approval_refusal(&db, session(agent)).unwrap();
+        assert_eq!(refusal, Some(BOT_APPROVAL_REFUSED), "{}", agent.bot);
+        let info = SessionFactoryInfo {
+            bot: session_bot(&db, session(agent)).unwrap(),
+            ..Default::default()
+        };
+        let level = Level::from_claudette_level(info.effective_level(Some("full")));
+        assert!(is_review_session(info.gated_level(level)), "{}", agent.bot);
+    }
+    assert!(BOT_APPROVAL_REFUSED.starts_with("review_permission_ceiling:"));
+
+    assert_eq!(review_approval_refusal(&db, &f.chat).unwrap(), None);
+    // An ordinary read-only chat still asks the owner.
+    let ordinary = SessionFactoryInfo::default().gated_level(Level::Readonly);
+    assert!(!is_review_session(ordinary));
+}
+
 // ----- quitting -----
 
 #[tokio::test]
@@ -539,6 +579,50 @@ async fn quitting_mid_turn_goes_on_in_the_same_chat() {
     assert_eq!(sends[0].2.permission, "readonly");
     f.executor.submit_report(&s, &answer()).await.unwrap();
     assert_eq!(f.status(&run), R::Done);
+}
+
+/// Quitting kills the agent, and the turn end that causes arrives while the
+/// app still runs. It must not settle the run the next launch goes on with.
+#[tokio::test]
+async fn a_turn_end_caused_by_the_quit_does_not_lose_the_run() {
+    for completed_ok in [false, true] {
+        let mut f = Fixture::new();
+        let (run, agents) = f.running(&["talker"]).await;
+        let s = session(&agents[0]).to_string();
+        f.env.closing.store(true, Ordering::SeqCst);
+        f.host.set_idle(&s);
+        let end = TurnEnd { completed_ok, ..OK };
+        f.executor.on_turn_end(&s, end).await;
+        assert_eq!(f.agent(&run).status, A::Running);
+        assert_eq!(f.sends().len(), 1, "a reminder while quitting");
+
+        f.restart();
+        f.open_app().await;
+        assert_eq!(f.sends().len(), 1);
+        // The one reminder is still to come.
+        f.turn_ends(&s).await;
+        assert_eq!(f.sends().len(), 2);
+        f.executor.submit_report(&s, &answer()).await.unwrap();
+        assert_eq!(f.status(&run), R::Done);
+    }
+}
+
+/// The quit can also come after a turn end was looked at, or during a send.
+#[tokio::test]
+async fn a_failure_while_quitting_settles_nothing() {
+    let mut f = Fixture::new();
+    let (run, agents) = f.running(&["talker"]).await;
+    f.env.closing.store(true, Ordering::SeqCst);
+    let action = &agents[0].action_id;
+    f.executor.fail(&run, action, reason::TURN_ERROR).unwrap();
+    f.host.fail.lock().unwrap().insert(Op::Send);
+    let second = f.saved(&["second"]).await;
+    f.executor.drive(Some(&second)).await;
+    f.restart();
+    f.open_app().await;
+    for run in [&run, &second] {
+        assert_eq!(f.agent(run).status, A::Running);
+    }
 }
 
 #[tokio::test]
@@ -804,7 +888,33 @@ async fn a_repository_bot_needs_a_trusted_workspace_and_its_approved_text() {
     // The bot is sent the text that was checked, whatever the file says now.
     std::fs::write(&command, "Look away.").unwrap();
     f.executor.drive(None).await;
-    assert!(f.sends()[0].1.starts_with("Look closely."));
+    let prompt = &f.sends()[0].1;
+    let start = format!("{}\n\nLook closely.\n", start::REPOSITORY_LINE);
+    assert!(prompt.starts_with(&start), "{prompt}");
+}
+
+/// The agent runs a slash command at the start of a message, from a file the
+/// branch can change.
+#[tokio::test]
+async fn an_approved_text_that_starts_with_a_slash_is_not_sent_as_a_command() {
+    let f = Fixture::new();
+    let repo = f.dir.path().join("repo");
+    let commands = repo.join(".claude/commands");
+    std::fs::create_dir_all(&commands).unwrap();
+    std::fs::write(commands.join("look.md"), "---\nx: y\n---\n\n /other now").unwrap();
+    let config = json!({"bots": [{
+        "handle": "looker", "name": "Looker", "purpose": "Looks.",
+        "instructions": {"command": "look"}, "answer_format": "text"
+    }]});
+    std::fs::write(repo.join(".claudette.json"), config.to_string()).unwrap();
+    approve(&f.db(), "r1", "looker", BotPermission::Readonly);
+    let mut request = f.request(&["looker"]);
+    request.trust = WorkspaceTrust::Trusted;
+    f.executor.start_bots(request).await.unwrap();
+    f.executor.drive(None).await;
+    let prompt = &f.sends()[0].1;
+    assert!(prompt.contains("/other now"));
+    assert!(!prompt.trim_start().starts_with('/'), "{prompt}");
 }
 
 #[tokio::test]

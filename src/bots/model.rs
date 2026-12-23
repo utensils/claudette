@@ -49,6 +49,10 @@ impl BotPermission {
         Self::ALL.into_iter().find(|p| p.as_level() == level)
     }
 
+    pub fn edits_files(self) -> bool {
+        matches!(self, Self::Standard | Self::Full)
+    }
+
     /// The level a send into a session of a bot with this access runs at: the
     /// requested one, but never more than the bot's, which is also what no
     /// request means. A level nobody knows is the lowest.
