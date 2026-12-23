@@ -26,6 +26,41 @@ impl AgentStatus {
     }
 }
 
+/// Whether code from a workspace's own files (scripts, env files, agent
+/// config, git hooks) may run. No `Default`: every place that builds one has
+/// to decide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeTrust {
+    Trusted,
+    Untrusted,
+}
+
+impl CodeTrust {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Trusted => "trusted",
+            Self::Untrusted => "untrusted",
+        }
+    }
+
+    /// Fails closed: anything but the exact stored `trusted` is untrusted.
+    pub fn from_stored(value: Option<&str>) -> Self {
+        match value {
+            Some("trusted") => Self::Trusted,
+            _ => Self::Untrusted,
+        }
+    }
+
+    pub fn is_trusted(self) -> bool {
+        self == Self::Trusted
+    }
+
+    pub fn is_untrusted(self) -> bool {
+        self == Self::Untrusted
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum WorkspaceStatus {
     Active,
@@ -92,4 +127,7 @@ pub struct Workspace {
     /// (agent processes, terminals, SCM polling, branch reconcile, scheduled
     /// tasks) is stopped or skipped until the user opens it again.
     pub sleeping: bool,
+    /// Whether code from the worktree's own files may run
+    /// (`workspaces.code_trust`). See [`crate::code_trust`].
+    pub code_trust: CodeTrust,
 }

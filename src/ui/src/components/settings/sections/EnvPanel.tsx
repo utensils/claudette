@@ -25,6 +25,7 @@ import type { EnvSourceInfo, EnvTarget } from "../../../types/env";
 import { PluginSettingInput } from "../PluginSettingInput";
 import { classifyPostActionError } from "../../modals/EnvTrustModal";
 import { summarizeError } from "../../modals/envTrustFormat";
+import { CODE_BLOCKED } from "../../../utils/codeTrust";
 import { envProviderCategoryColor } from "./envProviderCategory";
 import styles from "../Settings.module.css";
 
@@ -46,6 +47,7 @@ interface EnvPanelProps {
 function stateColor(source: EnvSourceInfo): string {
   if (source.unavailable) return "var(--text-faint)";
   if (!source.enabled) return "var(--text-faint)";
+  if (source.error === CODE_BLOCKED) return "var(--text-faint)";
   if (source.error) return "var(--status-stopped)";
   if (!source.detected) return "var(--text-faint)";
   return source.cached ? "var(--status-idle)" : "var(--status-running)";
@@ -57,6 +59,7 @@ function stateBadge(t: TFn, source: EnvSourceInfo): string {
   // toggling Claudette or installing the underlying tool.
   if (source.unavailable) return t("env_panel_state_not_installed");
   if (!source.enabled) return t("env_panel_state_disabled");
+  if (source.error === CODE_BLOCKED) return t("env_panel_state_code_blocked");
   if (source.error) return t("env_panel_state_error");
   if (!source.detected) return t("env_panel_state_not_detected");
   return source.cached ? t("env_panel_state_cached") : t("env_panel_state_fresh");
@@ -685,7 +688,8 @@ export function EnvPanel({ target }: EnvPanelProps) {
             source.enabled &&
             !source.unavailable &&
             !!source.error &&
-            source.error !== "disabled";
+            source.error !== "disabled" &&
+            source.error !== CODE_BLOCKED;
           const trustError = hasError && isTrustClassError(source.error);
           const isOpen = expanded.has(source.plugin_name);
           // Treat the toggle as locked-off while unavailable: visually

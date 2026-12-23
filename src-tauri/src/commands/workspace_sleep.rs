@@ -117,7 +117,7 @@ pub(crate) async fn wake_workspace_inner(
 /// remote-control monitor and the MCP bridge (dropped with the state).
 /// The resume id and turn count live in `chat_sessions`, so the next turn
 /// continues the conversation with `--resume`, as after an app restart.
-async fn stop_workspace_agents(workspace_id: &str, state: &AppState) {
+pub(super) async fn stop_workspace_agents(workspace_id: &str, state: &AppState) {
     let removed: Vec<(String, crate::state::AgentSessionState)> = {
         let mut agents = state.agents.write().await;
         let keys: Vec<String> = agents
@@ -158,6 +158,27 @@ async fn stop_workspace_agents(workspace_id: &str, state: &AppState) {
                 claudette::model::EndReason::for_sleep(mid_turn),
             );
         }
+    }
+}
+
+/// Kill the workspace's agent processes with everything they started, such as
+/// MCP servers and background commands. [`stop_workspace_agents`] signals only
+/// the agents themselves on Unix.
+pub(super) async fn kill_agent_trees(workspace_id: &str, state: &AppState) {
+    let roots: Vec<i32> = state
+        .agents
+        .read()
+        .await
+        .values()
+        .filter(|s| s.workspace_id == workspace_id)
+        .flat_map(agent_pids)
+        .map(|pid| pid as i32)
+        .collect();
+    if !roots.is_empty() {
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::subprocess_cleanup::kill_processes_with_descendants(&roots, 100);
+        })
+        .await;
     }
 }
 

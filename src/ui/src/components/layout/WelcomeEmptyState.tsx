@@ -30,6 +30,8 @@ export interface WelcomeEmptyStateProps {
   /** Optional sub-headline override paired with `title`. Defaults flex on the
    *  presence of repositories so the zero-repo case reads as onboarding. */
   subtitle?: string;
+  /** Headline element; a host with its own `h1` passes `h2`. */
+  headingLevel?: "h1" | "h2";
 }
 
 /** Welcome card shown on the Dashboard when no active workspaces exist. Replaces the
@@ -42,6 +44,7 @@ export const WelcomeEmptyState = memo(function WelcomeEmptyState({
   creating = false,
   title,
   subtitle,
+  headingLevel: Heading = "h1",
 }: WelcomeEmptyStateProps) {
   const { t } = useTranslation();
   // Per-row workspace counts give each project chip something more concrete
@@ -113,7 +116,7 @@ export const WelcomeEmptyState = memo(function WelcomeEmptyState({
     <div className={styles.welcome}>
       <div className={styles.card}>
         <div className={styles.header}>
-          <h1 className={styles.title}>{resolvedTitle}</h1>
+          <Heading className={styles.title}>{resolvedTitle}</Heading>
           <p className={styles.subtitle}>{resolvedSubtitle}</p>
         </div>
 

@@ -69,6 +69,7 @@ fn workspace(id: &str) -> Workspace {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: claudette::model::CodeTrust::Trusted,
     }
 }
 
@@ -2197,6 +2198,10 @@ fn every_send_resolves_its_level_through_the_reviewer_ceiling() {
         .find("persist_user_send(&db, &prepared_user_send)?")
         .unwrap();
     assert!(read < persist, "read before the user row is written");
+    // A project-page review refuses an ACP harness before anything is stored.
+    let harness = between(body, "if factory_session.project_review.is_some() {", "}");
+    assert!(harness.contains("check_review_harness(backend_runtime.harness)"));
+    assert!(body.find("project_review.is_some()").unwrap() < persist);
     let level = between(body, "let level =", ";");
     assert!(
         level.contains("crate::commands::factory::orchestrator::effective_level(")

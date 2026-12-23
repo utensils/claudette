@@ -19,7 +19,7 @@ use serde::Serialize;
 use crate::agent::codex_app_server::CodexPermissionLevel;
 use crate::agent_host::turn::{self, RunPhase, TurnAction};
 use crate::bots::BotPermission;
-use crate::db::Database;
+use crate::db::{Database, ReviewedPr};
 use crate::model::{
     Factory, FactoryEvent, FactoryEventKind, FactoryRun, FactoryStatus, FactoryTask, RoleKind,
     RunStatus,
@@ -76,25 +76,53 @@ pub struct SessionFactoryInfo {
     /// into it, from anyone, is capped at the `review` level (D31).
     pub reviewer: bool,
     /// The access of the workflow bot the session belongs to, which caps
-    /// every send into it. Set by [`send_level`] and by the app, which knows
-    /// without a read that most sessions are no bot's; not by
-    /// [`session_info`].
+    /// every send into it.
     pub bot: Option<BotPermission>,
+    /// The pull request the session's workspace was made to review from the
+    /// project page (`ops::review_workspace`). Capped like `reviewer`; kept
+    /// apart from it because such a reviewer may ask the user to post on that
+    /// pull request and may schedule, which a factory reviewer may not.
+    pub project_review: Option<ReviewedPr>,
 }
 
 impl SessionFactoryInfo {
     /// The level a send into this session must use instead of the requested
     /// one, or `None` to leave the request alone.
     pub fn level_cap(&self, requested: Option<&str>) -> Option<&'static str> {
-        match self.bot {
-            Some(bot) => Some(bot.cap(requested)),
-            None => self.reviewer.then(|| reviewer_level(requested)),
+        let bot = self.bot.map(|bot| bot.cap(requested));
+        if self.reviewer || self.project_review.is_some() {
+            // A bot that works in a review workspace gets the lower of the
+            // two ceilings.
+            return Some(reviewer_level(bot.or(requested)));
         }
+        bot
+    }
+
+    /// The URL of the pull request this session may ask the user to post on.
+    /// `None` for a factory reviewer, also one that runs in a review
+    /// workspace, for a bot, and for a link whose URL is not a GitHub pull
+    /// request's.
+    pub fn post_url(&self) -> Option<&str> {
+        let pr = self
+            .project_review
+            .as_ref()
+            .filter(|_| self.bot.is_none() && !self.is_factory_review())?;
+        u64::try_from(pr.number)
+            .is_ok_and(|n| crate::permissions::is_pull_request_url(&pr.url, n))
+            .then_some(pr.url.as_str())
+    }
+
+    fn is_factory_review(&self) -> bool {
+        self.reviewer
+            || self.active_run.as_ref().is_some_and(|run| {
+                matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview)
+            })
     }
 
     /// The level a send into this session runs at: the requested one
     /// (`full` when none), or the reviewer level in a session that has had
-    /// a review run, whatever was requested (D31).
+    /// a review run or sits in a review workspace, whatever was requested
+    /// (D31).
     pub fn effective_level<'a>(&self, requested: Option<&'a str>) -> &'a str {
         match self.level_cap(requested) {
             Some(capped) => capped,
@@ -119,10 +147,7 @@ impl SessionFactoryInfo {
 /// that has no other use for the session's factory info (a standalone
 /// server sharing the app's database). An error must fail the send.
 pub fn send_level(db: &Database, chat_session_id: &str, requested: Option<&str>) -> Result<String> {
-    let info = SessionFactoryInfo {
-        bot: session_bot(db, chat_session_id)?,
-        ..session_info(db, chat_session_id)?
-    };
+    let info = session_info(db, chat_session_id)?;
     Ok(info.effective_level(requested).to_string())
 }
 
@@ -138,10 +163,12 @@ pub fn session_info(db: &Database, chat_session_id: &str) -> Result<SessionFacto
             RunStatus::Queued | RunStatus::Running | RunStatus::NeedsAttention
         )
     });
+    let project_review = db.reviewed_pr_for_session(chat_session_id)?;
     Ok(SessionFactoryInfo {
         active_run,
         reviewer,
-        bot: None,
+        bot: session_bot(db, chat_session_id)?,
+        project_review,
     })
 }
 
@@ -179,16 +206,11 @@ pub fn review_approval_refusal(
     db: &Database,
     chat_session_id: &str,
 ) -> Result<Option<&'static str>> {
-    if session_bot(db, chat_session_id)?.is_some_and(|bot| !bot.edits_files()) {
+    let info = session_info(db, chat_session_id)?;
+    if info.bot.is_some_and(|bot| !bot.edits_files()) {
         return Ok(Some(BOT_APPROVAL_REFUSED));
     }
-    let info = session_info(db, chat_session_id)?;
-    let is_review = info.reviewer
-        || info
-            .active_run
-            .as_ref()
-            .is_some_and(|run| matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview));
-    Ok(is_review.then_some(REVIEW_APPROVAL_REFUSED))
+    Ok(info.is_factory_review().then_some(REVIEW_APPROVAL_REFUSED))
 }
 
 /// A reviewer's level: `readonly` if that was asked for, else `review`.

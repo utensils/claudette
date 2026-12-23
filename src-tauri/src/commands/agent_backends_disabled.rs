@@ -134,6 +134,30 @@ pub async fn resolve_backend_runtime(
     Ok(AgentBackendRuntime::default())
 }
 
+pub fn agent_harness(
+    _db: &claudette::db::Database,
+    _backend_id: Option<&str>,
+    _model: Option<&str>,
+) -> Result<claudette::agent_backend::AgentBackendRuntimeHarness, String> {
+    Ok(claudette::agent_backend::AgentBackendRuntimeHarness::ClaudeCode)
+}
+
+/// This build runs everything on Claude Code, so any other backend is
+/// unavailable, and so is a model of theirs.
+pub fn review_model_issue(
+    _db: &claudette::db::Database,
+    backend_id: Option<&str>,
+    model: Option<&str>,
+) -> Option<claudette::pr_review::model::ReviewModelIssue> {
+    use claudette::pr_review::model::{ReviewModelIssue, may_be_claude_model};
+    if let Some(id) = backend_id.filter(|id| *id != "anthropic") {
+        return Some(ReviewModelIssue::unavailable(id, disabled_error()));
+    }
+    model
+        .filter(|model| !may_be_claude_model(model))
+        .map(ReviewModelIssue::model_not_found)
+}
+
 /// Usage attribution lookup. This build only resolves the default runtime
 /// (no backend id), so only the built-in Anthropic id can reach here.
 pub fn backend_kind_for_id(

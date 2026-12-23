@@ -43,6 +43,7 @@ fn fixture() -> Fixture {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: crate::model::CodeTrust::Trusted,
     };
     Fixture { dir, db, workspace }
 }

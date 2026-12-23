@@ -493,6 +493,7 @@ impl FactoryHost for FakeHost {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         };
         db.insert_workspace(&ws).map_err(|e| e.to_string())?;
         let session = db

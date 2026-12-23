@@ -9,7 +9,9 @@
 //! module just provides the SCM-specific shapes on top.
 
 pub mod auto_archive;
+pub mod current_user;
 pub mod detect;
 #[cfg(test)]
 mod plugin_tests;
+pub mod repo_list;
 pub mod types;

@@ -47,6 +47,9 @@ pub enum ForkError {
     Db(rusqlite::Error),
     Git(git::GitError),
     Snapshot(String),
+    /// The source was made to review a pull request. A fork would carry the
+    /// reviewer's conversation into a workspace without the read-only pin.
+    ReviewWorkspace,
     Io(std::io::Error),
 }
 
@@ -65,6 +68,11 @@ impl std::fmt::Display for ForkError {
             Self::Db(e) => write!(f, "Database error: {e}"),
             Self::Git(e) => write!(f, "Git error: {e:?}"),
             Self::Snapshot(msg) => write!(f, "Snapshot error: {msg}"),
+            Self::ReviewWorkspace => write!(
+                f,
+                "A pull request review can't be forked: its agent is read-only, and the fork's \
+                 would not be. Create a new workspace instead."
+            ),
             Self::Io(e) => write!(f, "I/O error: {e}"),
         }
     }
@@ -134,11 +142,14 @@ pub async fn fork_workspace_at_checkpoint(
     db: &mut Database,
     inputs: ForkInputs<'_>,
 ) -> Result<ForkOutcome, ForkError> {
-    let source_ws = db
+    let mut source_ws = db
         .list_workspaces()?
         .into_iter()
         .find(|w| w.id == inputs.source_workspace_id)
         .ok_or(ForkError::SourceWorkspaceMissing)?;
+    if db.review_link_row(&source_ws.id)?.is_some() {
+        return Err(ForkError::ReviewWorkspace);
+    }
     let repo = db
         .list_repositories()?
         .into_iter()
@@ -192,9 +203,18 @@ pub async fn fork_workspace_at_checkpoint(
     .await?;
     let worktree_path_str = worktree_path.to_string_lossy().to_string();
 
-    let actual_path =
-        git::create_worktree_from_ref(&repo.path, &new_branch_name, &worktree_path_str, &base_ref)
-            .await?;
+    // The fork holds the same code, so it needs the same permission.
+    if let Some(path) = source_ws.worktree_path.as_deref() {
+        source_ws.code_trust = crate::code_trust::effective(source_ws.code_trust, Path::new(path));
+    }
+    let actual_path = git::create_worktree_from_ref(
+        &repo.path,
+        &new_branch_name,
+        &worktree_path_str,
+        &base_ref,
+        source_ws.code_trust,
+    )
+    .await?;
 
     // From here on we own a worktree + branch on disk. If any subsequent step
     // fails, roll them back best-effort so we don't leave orphan state.
@@ -252,6 +272,7 @@ async fn fork_after_worktree(
         sort_order: 0,
         input_values: source_ws.input_values.clone(),
         sleeping: false,
+        code_trust: source_ws.code_trust,
     };
     db.insert_workspace(&new_ws)?;
     if let Some(o) = db.lookup_workspace_sort_order(&new_ws.id)? {
@@ -658,6 +679,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: crate::model::CodeTrust::Trusted,
         }
     }
 
@@ -1175,20 +1197,17 @@ mod tests {
         (dir, head)
     }
 
-    #[tokio::test]
-    async fn fork_skips_orphan_worktree_dir_on_disk() {
-        // Real git repo so `git worktree add` actually runs. The source
-        // workspace's worktree IS the repo root itself (we don't need a
-        // separate worktree on disk — checkpoint.commit_hash short-circuits
-        // the `git head_commit` fallback).
-        let (repo_dir, head) = setup_real_repo();
-        let repo_path = repo_dir.path().to_string_lossy().to_string();
-
+    /// Workspace `w-src` in the repo root itself, with checkpoint `cp1`.
+    fn db_with_checkpoint(
+        repo_path: &str,
+        head: &str,
+        code_trust: crate::model::CodeTrust,
+    ) -> Database {
         let db = Database::open_in_memory().unwrap();
         db.insert_repository(&Repository {
             id: "r1".into(),
             name: "repo1".into(),
-            path: repo_path.clone(),
+            path: repo_path.to_string(),
             path_slug: "repo1".into(),
             icon: None,
             setup_script: None,
@@ -1210,7 +1229,7 @@ mod tests {
             repository_id: "r1".into(),
             name: "src".into(),
             branch_name: "main".into(),
-            worktree_path: Some(repo_path.clone()),
+            worktree_path: Some(repo_path.to_string()),
             status: WorkspaceStatus::Active,
             agent_status: AgentStatus::Idle,
             status_line: String::new(),
@@ -1218,6 +1237,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust,
         };
         db.insert_workspace(&source_ws).unwrap();
 
@@ -1249,13 +1269,47 @@ mod tests {
             workspace_id: "w-src".into(),
             chat_session_id: chat_session_id.clone(),
             message_id: "m1".into(),
-            commit_hash: Some(head.clone()),
+            commit_hash: Some(head.to_string()),
             has_file_state: false,
             turn_index: 0,
             message_count: 1,
             created_at: String::new(),
         })
         .unwrap();
+        db
+    }
+
+    #[tokio::test]
+    async fn a_fork_of_untrusted_code_is_untrusted() {
+        let (repo_dir, head) = setup_real_repo();
+        let repo_path = repo_dir.path().to_string_lossy().to_string();
+        let mut db = db_with_checkpoint(&repo_path, &head, crate::model::CodeTrust::Untrusted);
+        let worktree_base = tempfile::tempdir().unwrap();
+        let inputs = ForkInputs {
+            source_workspace_id: "w-src",
+            checkpoint_id: "cp1",
+            worktree_base: worktree_base.path(),
+            branch_prefix: "u/",
+            db_path: std::path::Path::new(":memory:"),
+            now_iso: || String::new(),
+        };
+        let fork = fork_workspace_at_checkpoint(&mut db, inputs)
+            .await
+            .unwrap()
+            .workspace;
+        assert!(crate::code_trust::for_workspace(&db, &fork.id).is_untrusted());
+    }
+
+    #[tokio::test]
+    async fn fork_skips_orphan_worktree_dir_on_disk() {
+        // Real git repo so `git worktree add` actually runs. The source
+        // workspace's worktree IS the repo root itself (we don't need a
+        // separate worktree on disk — checkpoint.commit_hash short-circuits
+        // the `git head_commit` fallback).
+        let (repo_dir, head) = setup_real_repo();
+        let repo_path = repo_dir.path().to_string_lossy().to_string();
+
+        let db = db_with_checkpoint(&repo_path, &head, crate::model::CodeTrust::Trusted);
 
         // Set up a worktree-base + an orphan dir at the would-be `src-fork`
         // path. This is the exact precondition the user hit in the bug
@@ -1482,5 +1536,36 @@ mod tests {
             Some("wanted-value".into())
         );
         assert!(db.get_app_setting("model:dst-similar").unwrap().is_none());
+    }
+
+    /// A fork has no link to the pull request, so its agent, which resumes the
+    /// reviewer's session, would no longer be held to the review level.
+    #[tokio::test]
+    async fn a_review_workspace_is_not_forked() {
+        let mut db = Database::open_in_memory().unwrap();
+        db.insert_repository(&make_repo("r1")).unwrap();
+        let workspace = crate::db::test_support::make_workspace("w", "r1", "review-7");
+        let link = crate::db::NewReviewLink {
+            number: 7,
+            url: "https://github.com/o/r/pull/7",
+            title: "T",
+            head_sha: "a",
+        };
+        db.insert_review_workspace(&workspace, link).unwrap();
+        let worktrees = tempfile::tempdir().unwrap();
+        let result = fork_workspace_at_checkpoint(
+            &mut db,
+            ForkInputs {
+                source_workspace_id: "w",
+                checkpoint_id: "cp1",
+                worktree_base: worktrees.path(),
+                branch_prefix: "",
+                db_path: std::path::Path::new(":memory:"),
+                now_iso: String::new,
+            },
+        )
+        .await;
+        assert!(matches!(result, Err(ForkError::ReviewWorkspace)));
+        assert_eq!(db.list_workspaces().unwrap().len(), 1);
     }
 }

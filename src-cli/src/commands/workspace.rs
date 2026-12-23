@@ -39,6 +39,14 @@ pub enum Action {
         )]
         no_delete_branch: bool,
     },
+    /// Allow the code of a workspace made from a fork pull request: its
+    /// setup script, env providers, git hooks and agent config may run from
+    /// now on. Read the changes first. The Claudette app asks you to confirm,
+    /// and this command waits for your answer. Agents can't run it.
+    AllowCode {
+        /// Workspace ID.
+        id: String,
+    },
     /// Hard-delete archived workspaces in bulk. Removes worktrees,
     /// branches, and chat history; lifetime metrics are preserved in
     /// `deleted_workspace_summaries`. Active workspaces are never
@@ -113,6 +121,19 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let value = ipc::call(&info, "archive_workspace", params).await?;
             output::print_json(&value)?;
         }
+        Action::AllowCode { id } => {
+            refuse_method_inside_agent(ALLOW_CODE_METHOD, |key| std::env::var_os(key).is_some())?;
+            eprintln!("Waiting for you to confirm in the Claudette app...");
+            let params = serde_json::json!({ "workspace_id": id });
+            let value = ipc::call(&info, ALLOW_CODE_METHOD, params).await?;
+            if json {
+                output::print_json(&value)?;
+            } else if value["changed"] == false {
+                println!("the code in workspace {id} was already allowed");
+            } else {
+                println!("allowed the code in workspace {id}");
+            }
+        }
         Action::Purge {
             repo,
             older_than_days,
@@ -182,6 +203,40 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+const ALLOW_CODE_METHOD: &str = "allow_workspace_code";
+
+/// [`refuse_inside_agent`] for the one method it protects. `claudette rpc`
+/// calls this too, so the raw call is refused like `workspace allow-code`.
+pub(super) fn refuse_method_inside_agent(
+    method: &str,
+    is_set: impl Fn(&str) -> bool,
+) -> Result<(), Box<dyn Error>> {
+    if method == ALLOW_CODE_METHOD {
+        refuse_inside_agent(is_set)?;
+    }
+    Ok(())
+}
+
+/// Allowing a stranger's code is the user's decision, so refuse when an agent
+/// runs this, or when it comes from inside the untrusted workspace (a prompt
+/// injection in the PR would ask for exactly this command). Only an early
+/// answer: the env can be cleared, so the app asks the user in any case.
+fn refuse_inside_agent(is_set: impl Fn(&str) -> bool) -> Result<(), Box<dyn Error>> {
+    let keys = [
+        super::factory::SESSION_ENV,
+        claudette::child_run::ENV_CHILD_AUTH,
+        claudette::code_trust::ENV_UNTRUSTED,
+    ];
+    if keys.into_iter().any(is_set) {
+        return Err(
+            "only the user can allow a workspace's code: use the banner in the app, \
+             or a terminal outside this workspace"
+                .into(),
+        );
     }
     Ok(())
 }
@@ -373,7 +428,28 @@ fn render_workspace_table(value: &serde_json::Value) {
 
 #[cfg(test)]
 mod tests {
-    use super::{active_workspaces, parse_created_at};
+    use super::{
+        active_workspaces, parse_created_at, refuse_inside_agent, refuse_method_inside_agent,
+    };
+
+    #[test]
+    fn allow_code_is_refused_for_agents_and_untrusted_shells() {
+        assert!(refuse_inside_agent(|_| false).is_ok());
+        for key in [
+            "CLAUDETTE_SESSION_ID",
+            "CLAUDETTE_CHILD_AUTH",
+            "CLAUDETTE_CODE_UNTRUSTED",
+        ] {
+            assert!(refuse_inside_agent(|k| k == key).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn rpc_refuses_only_the_allow_method_for_agents() {
+        assert!(refuse_method_inside_agent("allow_workspace_code", |_| true).is_err());
+        assert!(refuse_method_inside_agent("allow_workspace_code", |_| false).is_ok());
+        assert!(refuse_method_inside_agent("list_workspaces", |_| true).is_ok());
+    }
 
     #[test]
     fn parses_unix_seconds_string() {

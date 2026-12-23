@@ -50,9 +50,23 @@ fn validate_file_path(file_path: &str) -> Result<(), DiffError> {
     Ok(())
 }
 
+async fn git_in(dir: &str) -> Result<tokio::process::Command, DiffError> {
+    crate::code_trust::git_guard::command_in(dir)
+        .await
+        .map_err(|e| DiffError::CommandFailed(e.to_string()))
+}
+
 async fn run_git(path: &str, args: &[&str]) -> Result<String, DiffError> {
-    let output = crate::process::command(crate::git::resolve_git_path_blocking())
-        .args(["-C", path])
+    let mut cmd = git_in(path).await?;
+    // The parsers here need git's own format, not an external diff tool's.
+    let args = match args.split_first() {
+        Some((&"diff", rest)) => {
+            cmd.args(["diff", "--no-ext-diff"]);
+            rest
+        }
+        _ => args,
+    };
+    let output = cmd
         .args(args)
         .output()
         .await
@@ -502,8 +516,9 @@ async fn suppress_unstaged_rename_deletion_ghosts(
 }
 
 async fn hash_worktree_file(worktree_path: &str, relative_path: &str) -> Option<String> {
-    let output = crate::process::command(crate::git::resolve_git_path_blocking())
-        .args(["-C", worktree_path])
+    let output = git_in(worktree_path)
+        .await
+        .ok()?
         .arg("hash-object")
         .arg(format!("--path={relative_path}"))
         .arg("--")
@@ -680,10 +695,11 @@ pub async fn file_diff(
     if !ls_output.trim().is_empty() {
         // Untracked file — diff against /dev/null
         let full_path = Path::new(worktree_path).join(file_path);
-        let output = crate::process::command(crate::git::resolve_git_path_blocking())
-            .args(["-C", worktree_path])
+        let output = git_in(worktree_path)
+            .await?
             .args([
                 "diff",
+                "--no-ext-diff",
                 "--no-index",
                 "--",
                 "/dev/null",
@@ -732,10 +748,11 @@ pub async fn file_diff_for_layer(
         Some("untracked") => {
             // Diff against /dev/null for untracked files
             let full_path = Path::new(worktree_path).join(file_path);
-            let output = crate::process::command(crate::git::resolve_git_path_blocking())
-                .args(["-C", worktree_path])
+            let output = git_in(worktree_path)
+                .await?
                 .args([
                     "diff",
+                    "--no-ext-diff",
                     "--no-index",
                     "--",
                     "/dev/null",

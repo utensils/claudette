@@ -220,6 +220,14 @@ impl AgentSession {
         }
     }
 
+    /// See [`super::PersistentSession::child_request_put_to_user`]. The other
+    /// harnesses forward only requests that wait on the user.
+    pub fn child_request_put_to_user(&self, request_id: &str) {
+        if let Self::ClaudeCode(session) = self {
+            session.child_request_put_to_user(request_id);
+        }
+    }
+
     /// Mark an external-turn monitor (Claude Remote Control) active on this
     /// session for the lifetime of the returned guard. `None` for harnesses
     /// without Remote Control.

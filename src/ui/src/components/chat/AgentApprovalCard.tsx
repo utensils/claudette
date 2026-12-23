@@ -53,7 +53,7 @@ export function AgentApprovalCard({ approval, onRespond }: AgentApprovalCardProp
                 <span className={styles.permTool}>
                   {t(`agent_approval_detail_${detail.labelKey}`)}
                 </span>
-                <span>{detail.value}</span>
+                <span className={styles.permValue}>{detail.value}</span>
               </div>
             ))}
           </div>
