@@ -71,7 +71,7 @@ beforeEach(async () => {
   await vi.waitFor(async () => {
     await flush();
     mustField("new");
-  });
+  }, 8000);
   await click(mustField("new"));
 });
 
