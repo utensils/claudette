@@ -229,7 +229,7 @@ pub async fn answer_workflow_run(
     state: State<'_, AppState>,
 ) -> CmdResult<RunDetail> {
     let executor = executor(&app);
-    let answered = executor.answer_owner(&run_id, &action_id, &answer);
+    let answered = executor.answer_run_question(&run_id, &action_id, &answer);
     let answered = answered.map_err(|e| CommandError::new(e.code(), e.to_string()))?;
     if let Applied::Ignored(why @ Ignored::UnknownOutcome { .. }) = answered {
         return Err(CommandError::new("invalid", why.to_string()));

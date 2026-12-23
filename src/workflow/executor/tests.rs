@@ -1139,7 +1139,7 @@ fn bots_are_started_only_from_the_app_window() {
                 "StartBots",
                 // `retry` runs bots again.
                 "answer_workflow_run",
-                "answer_owner",
+                "answer_run_question",
             ]
             .iter()
             .any(|name| text.contains(name))

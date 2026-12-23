@@ -51,8 +51,8 @@ impl Fixture {
 
     /// The newest try of a bot.
     fn newest(&self, run: &str, bot: &str) -> WorkflowRunAgent {
-        let tries = self.agents(run).into_iter();
-        tries.filter(|a| a.bot == bot).next_back().unwrap()
+        let mut tries = self.agents(run).into_iter();
+        tries.rfind(|a| a.bot == bot).unwrap()
     }
 
     async fn answers(&self, run: &str, bot: &str, report: Value) -> Result<(), ReportError> {
@@ -146,7 +146,7 @@ async fn a_retried_agent_gets_the_diff_the_others_got() {
     f.answers(&run, "claude", review(json!([]))).await.unwrap();
     let question = f.detail(&run).question.unwrap();
     f.executor
-        .answer_owner(&run, &question.action_id, "retry")
+        .answer_run_question(&run, &question.action_id, "retry")
         .unwrap();
     f.executor.drive(Some(&run)).await;
     let prompt = f.prompt_of(&f.newest(&run, "codex"));
@@ -272,7 +272,7 @@ async fn a_failed_agent_is_tried_once_more_and_then_the_owner_is_asked() {
     f.breaks(&run, "codex").await;
 
     assert_eq!(f.status(&run), R::NeedsOwner);
-    assert_eq!(*f.env.asked.lock().unwrap(), [run.clone()]);
+    assert_eq!(*f.env.asked.lock().unwrap(), [run.as_str()]);
     let detail = f.detail(&run);
     let question = detail.question.unwrap();
     let Why::AgentsFailed { agents } = question.problem.unwrap().why else {
@@ -297,7 +297,7 @@ async fn a_failed_agent_is_tried_once_more_and_then_the_owner_is_asked() {
     // Again: everybody is asked anew, and an old question stays answered.
     let answer = |a: &str| {
         f.executor
-            .answer_owner(&run, &question.action_id, a)
+            .answer_run_question(&run, &question.action_id, a)
             .unwrap()
     };
     assert!(matches!(
@@ -330,7 +330,7 @@ async fn the_owner_can_end_a_run_that_asks() {
         } else {
             let question = f.detail(&run).question.unwrap();
             f.executor
-                .answer_owner(&run, &question.action_id, "stop")
+                .answer_run_question(&run, &question.action_id, "stop")
                 .unwrap();
             f.executor.drive(None).await;
         }

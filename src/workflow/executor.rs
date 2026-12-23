@@ -22,7 +22,7 @@
 //!
 //! **A step with several agents** ends when each has an answer or is out of
 //! tries. [`step`] has what they need beyond that. A run that asks the owner
-//! waits for [`Executor::answer`]; its question is nobody's to claim.
+//! waits for [`Executor::answer_run_question`]; its question is nobody's to claim.
 //!
 //! What a quit leaves behind, [`Executor::tick`] and [`Executor::drive`] pick
 //! up: runs that never started, claims, agents out of time, `cancel` actions,
@@ -879,7 +879,7 @@ impl Executor {
     /// that is no longer open changes nothing. Follow it with [`Self::drive`].
     ///
     /// Only the owner, in the app, like [`Self::start_bots`].
-    pub fn answer_owner(&self, run_id: &str, action: &str, answer: &str) -> Done<Applied> {
+    pub fn answer_run_question(&self, run_id: &str, action: &str, answer: &str) -> Done<Applied> {
         let event = Event::Answered {
             action: action.into(),
             answer: answer.into(),
