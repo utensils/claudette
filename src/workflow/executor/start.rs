@@ -7,6 +7,7 @@ use std::path::Path;
 use serde_json::json;
 
 use super::super::Workflow;
+use super::super::format::{ASK_OWNER, Combine, Report};
 use super::super::store::{self, Bots, NewRun, StoreError};
 use super::bot::BotCopy;
 use super::{Executor, Place, report};
@@ -341,8 +342,12 @@ impl Executor {
 }
 
 /// A workflow with one step that runs the bots together, and ends whatever
-/// they answer. No retry and no question: a bot that fails ends the run with
-/// the reason, and calling it again is the owner's choice.
+/// they answer.
+///
+/// Several bots answer together or not at all: one that fails is tried once
+/// more, and then the owner is asked. A bot on its own gets neither. Its
+/// failure ends the run with the reason, and calling it again is the owner's
+/// choice.
 pub(super) fn one_step(copies: &[BotCopy]) -> Started<Workflow> {
     let report = report::step_report(copies.iter().map(|c| c.bot.answer_format));
     let on: serde_json::Map<_, _> = report
@@ -353,14 +358,21 @@ pub(super) fn one_step(copies: &[BotCopy]) -> Started<Workflow> {
     let handles: Vec<&str> = copies.iter().map(|c| c.bot.handle.as_str()).collect();
     let edits = copies.iter().any(BotCopy::edits_files);
     let access = if edits { "write" } else { "read" };
+    let several = copies.len() > 1;
+    let (retry, then) = if several {
+        (1, ASK_OWNER)
+    } else {
+        (0, "failed")
+    };
+    let combine = (several && report == Report::Findings).then_some(Combine::Findings);
     let definition = json!({
         "version": 1,
         "id": "bots",
         "start": "ask",
-        "defaults": { "failed": { "retry": 0, "then": "failed" } },
+        "defaults": { "failed": { "retry": retry, "then": then } },
         "steps": {
             "ask": { "type": "agents", "stage": "in_flight", "use": handles,
-                     "access": access, "report": report, "on": on },
+                     "access": access, "report": report, "combine": combine, "on": on },
             "done": { "type": "end", "stage": "done" },
             "failed": { "type": "end", "stage": "done" },
         }

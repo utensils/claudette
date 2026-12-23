@@ -338,6 +338,44 @@ fn no_report_is_not_clean_and_changes_no_ledger() {
     );
 }
 
+/// The reviewer who raised a finding fails in the next round, and another one
+/// reports clean.
+#[test]
+fn a_missing_report_is_not_clean_and_keeps_earlier_findings_open() {
+    let one = first(&[
+        reviewer("a", vec![at(1, Some(P1), "s")]),
+        reviewer("b", vec![]),
+    ]);
+    let failed = ReviewerResult {
+        reviewer: "a".into(),
+        report: None,
+    };
+    let two = run(2, &one.ledger, &[failed, reviewer("b", vec![])]);
+    assert_eq!(two.outcome, CombinedOutcome::MissingReports);
+    assert_eq!(two.ledger, one.ledger);
+    // Once both report, the finding is settled.
+    let both = [reviewer("a", vec![]), reviewer("b", vec![])];
+    let three = run(3, &two.ledger, &both);
+    assert_eq!(three.outcome, CombinedOutcome::Clean);
+    assert_eq!(three.ledger[0].outcome, FindingOutcome::Fixed);
+}
+
+#[test]
+fn a_priority_the_ledger_leaves_out_is_kept_as_dissent() {
+    let combined = first(&[
+        reviewer("a", vec![at(1, None, "a")]),
+        reviewer("b", vec![at(1, Some(P2), "b")]),
+    ]);
+    let entry = &combined.ledger[0];
+    assert_eq!(entry.priority, None);
+    let dissent: Vec<_> = entry
+        .dissent
+        .iter()
+        .map(|d| (&*d.reviewer, d.priority))
+        .collect();
+    assert_eq!(dissent, [("b", Some(P2))]);
+}
+
 #[test]
 fn ids_stay_the_same_across_rounds() {
     let one = first(&[

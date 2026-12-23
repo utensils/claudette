@@ -65,6 +65,55 @@ export interface WorkflowRunDetail {
   updated_at: string;
   ended_at: string | null;
   agents: WorkflowRunAgent[];
+  /** What the run asks the owner. */
+  question: WorkflowRunQuestion | null;
+  /** Set once every reviewer of the step answered about the same commit. */
+  combined: CombinedReview | null;
+}
+
+/** Mirrors `Question` in `src/workflow/executor/detail.rs`. */
+export interface WorkflowRunQuestion {
+  /** Goes back with the answer. */
+  action_id: string;
+  answers: string[];
+  problem: WorkflowRunProblem | null;
+}
+
+/** Why the run asks. `why` can have more values than are named here. */
+export interface WorkflowRunProblem {
+  step: string;
+  why: string;
+  /** For `agents_failed`: each bot without an answer, and its reason. */
+  agents?: Record<string, string>;
+}
+
+/** Mirrors `src/workflow/combine.rs`. Reviewers are named by their handle. */
+export interface CombinedReview {
+  outcome:
+    | "clean"
+    | "blocking"
+    | "changes_without_findings"
+    | "missing_reports"
+    | "no_reports";
+  findings: CombinedFinding[];
+}
+
+export interface CombinedFinding {
+  id: string;
+  path: string;
+  line: number | null;
+  priority: string | null;
+  blocking: boolean;
+  raised_by: string[];
+  raised: RaisedFinding[];
+}
+
+export interface RaisedFinding {
+  reviewer: string;
+  source: string;
+  priority: string | null;
+  scenario: string;
+  fix: string;
 }
 
 export interface StartBotRunInput {

@@ -56,6 +56,12 @@ export function answerMarkdown(report: unknown, t: T): string {
   return parts.join("\n\n");
 }
 
+/** A reviewer's report without the findings that the card shows combined. */
+export function answerWithoutFindings(report: unknown, t: T): string {
+  const isReview = typeof report === "object" && report !== null && "blocking" in report;
+  return answerMarkdown(isReview ? { ...report, blocking: [] } : report, t);
+}
+
 /**
  * What "Send to chat" gives the chat's agent, which has seen neither the
  * question nor the answer. Both are fenced, so nothing in them can pass for

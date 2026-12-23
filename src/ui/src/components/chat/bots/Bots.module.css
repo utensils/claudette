@@ -71,6 +71,54 @@
   color: var(--text-muted);
 }
 
+.combined,
+.question,
+.earlier {
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+
+.combinedTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--type-body-size);
+  font-weight: var(--type-body-strong-weight);
+}
+
+.combined > p,
+.earlier > p {
+  margin: var(--space-1) 0;
+}
+
+.findings {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.findingHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.raised {
+  margin-top: var(--space-1);
+}
+
+.question > p {
+  margin: 0 0 var(--space-2);
+}
+
+.earlier > summary {
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
 .footer {
   flex-wrap: wrap;
   border-top: 1px solid var(--border-subtle);

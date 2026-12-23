@@ -23,6 +23,15 @@ export function stopWorkflowRun(runId: string): Promise<WorkflowRunDetail> {
   return invoke("stop_workflow_run", { runId });
 }
 
+/** Answer the question a run asks: `retry` or `stop`. */
+export function answerWorkflowRun(
+  runId: string,
+  actionId: string,
+  answer: string,
+): Promise<WorkflowRunDetail> {
+  return invoke("answer_workflow_run", { runId, actionId, answer });
+}
+
 export function getWorkflowRun(runId: string): Promise<WorkflowRunDetail> {
   return invoke("get_workflow_run", { runId });
 }

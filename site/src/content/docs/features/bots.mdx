@@ -27,12 +27,29 @@ One message makes one card, also when you ask several bots. The card is still th
 |---|---|
 | Waiting | The bot edits files and waits for its turn. The card says what it waits for. **Stop** ends the wait. |
 | Working | The bot is starting or running. **Stop** ends every bot in the card. |
-| Needs you | The bot asked a question. **Answer** opens its tab, where the question is waiting. |
+| Needs you | The bot asked a question. **Answer** opens its tab, where the question is waiting. With several bots, it can also mean that [the card itself asks you](#ask-several-bots-at-once). |
 | Done | The answer is in the card. |
 | Failed | The bot gave no answer. The card says why, for example because it ran out of time. |
 | Stopped | It was stopped before it answered. |
 
 **Open session** shows everything the bot did, for as long as its tab is open.
+
+## Ask several bots at once
+
+Bots called by one message work side by side. They can use different models and backends, such as Claude, Codex and Antigravity. Each gets the same message, commit and changes, and none sees another's answer. The card is done when every bot has answered.
+
+**When a bot fails** or runs out of time, it is tried once more in a new tab. If it fails again, the card names it and asks you:
+
+- **Try again** asks every bot again, also those that had answered.
+- **Stop** ends it. The answers already in stay in the card, and you can still send them to the chat.
+
+You also get the notification you get for an agent's question.
+
+**When the branch gets a new commit** while the bots work, their answers would be about different code. Claudette then starts all of them again on the new commit. After three restarts it asks you instead. Answers from before a restart stay in the card under **Earlier answers**, to read only. Changes you have not committed do not cause a restart.
+
+**When every bot is a reviewer**, the card ends with **Combined findings**. Findings with the same file, line and category are shown once, with who raised them and what each wrote. The list appears only when every reviewer answered about the same commit, so a missing review never looks like a clean one. Findings with priority P0 or P1, or with none, count as blocking.
+
+A bot you call on its own is not tried again, and keeps its answer when the branch gets a new commit.
 
 ## Bots that edit files
 

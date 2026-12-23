@@ -1334,6 +1334,7 @@ fn main() {
             commands::bots::revoke_repository_bot_approval,
             commands::workflow::start_bot_run,
             commands::workflow::stop_workflow_run,
+            commands::workflow::answer_workflow_run,
             commands::workflow::get_workflow_run,
             commands::workflow::list_workflow_runs,
             commands::workflow::turn::get_workspace_turn,
