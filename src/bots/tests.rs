@@ -79,6 +79,16 @@ impl Fixture {
         self.write_config(&json!({ "bots": bots }).to_string());
     }
 
+    fn write_file(&self, path: &str, text: &str) {
+        let path = self.dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn write_command(&self, name: &str, text: &str) {
+        self.write_file(&format!(".claude/commands/{name}.md"), text);
+    }
+
     fn list(&self) -> BotList {
         effective::list(&self.db, Some(REPO)).unwrap()
     }
@@ -668,8 +678,8 @@ fn editing_any_field_of_an_approved_bot_needs_approval_again() {
         ("/purpose", json!("x")),
         ("/instructions", json!({"inline": "Delete."})),
         ("/instructions", json!({"inline": "Look.", "append": "x"})),
-        ("/instructions", json!({"skill": "Look."})),
-        ("/instructions", json!({"command": "Look."})),
+        ("/instructions", json!({"skill": "look"})),
+        ("/instructions", json!({"command": "look"})),
         ("/instructions", json!({"builtin": "worker"})),
         ("/agent/backend_id", json!("codex")),
         ("/agent/model", json!("x")),
@@ -688,6 +698,7 @@ fn editing_any_field_of_an_approved_bot_needs_approval_again() {
         );
     }
 
+    f.write_command("look", "Look.");
     f.write_bots(json!([base]));
     f.approve("deploy", BotPermission::Standard);
     for (path, value) in edits {
@@ -708,6 +719,94 @@ fn editing_any_field_of_an_approved_bot_needs_approval_again() {
     }
     f.write_bots(json!([base]));
     assert!(f.check_trusted("deploy").is_ok());
+}
+
+/// The run gets the text that was approved, and any change to the file, even
+/// to its front matter, needs approval again.
+#[test]
+fn approval_covers_the_text_of_a_skill_or_command() {
+    let f = fixture();
+    for (source, path) in [
+        ("skill", ".claude/skills/audit/SKILL.md"),
+        ("command", ".claude/commands/audit.md"),
+    ] {
+        let _ = std::fs::remove_dir_all(f.dir.path().join(".claude"));
+        let text = "---\ndescription: d\n---\n\nAudit $ARGUMENTS it.\n";
+        f.write_file(path, text);
+        f.write_bots(json!([{ "handle": "audit", "instructions": { source: "/audit" } }]));
+        f.approve("audit", BotPermission::Review);
+        let run = f.check_trusted("audit").unwrap();
+        assert_eq!(run.instruction_text().as_deref(), Some("Audit  it."));
+
+        for changed in [text.replace("Audit", "Delete"), text.replace("d\n", "e\n")] {
+            let shown = f.fingerprint("audit");
+            f.write_file(path, &changed);
+            assert_eq!(
+                f.check_trusted("audit"),
+                Err(BotRefusal::ApprovalOutdated {
+                    handle: "audit".into()
+                })
+            );
+            // What the owner was shown is not what is there now.
+            assert_eq!(
+                approval::approve(&f.db, REPO, "audit", &shown, BotPermission::Review),
+                Err(BotError::ContentChanged("audit".into()))
+            );
+            f.write_file(path, text);
+            assert!(f.check_trusted("audit").is_ok());
+        }
+    }
+}
+
+#[test]
+fn a_repository_bot_whose_skill_file_cannot_be_used_is_refused() {
+    let f = fixture();
+    let name = "audit".to_string();
+    let issue = |f: &Fixture| match f.check_trusted("audit") {
+        Err(BotRefusal::Invalid { mut issues, .. }) => issues.remove(0),
+        other => panic!("{other:?}"),
+    };
+    let write = |skill: &str| {
+        f.write_bots(json!([{ "handle": "audit", "instructions": { "skill": skill } }]));
+    };
+    let path = ".claude/skills/audit/SKILL.md";
+    f.write_file(path, "Audit it.");
+    write("audit");
+    let shown = f.fingerprint("audit");
+    f.approve("audit", BotPermission::Review);
+    let file = f.dir.path().join(path);
+
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(issue(&f), BotIssue::InstructionsMissing { name });
+    assert!(matches!(
+        approval::approve(&f.db, REPO, "audit", &shown, BotPermission::Review),
+        Err(BotError::Invalid(_))
+    ));
+
+    let unreadable = |f: &Fixture| match issue(f) {
+        BotIssue::InstructionsUnreadable { message, .. } => message,
+        other => panic!("{other:?}"),
+    };
+    std::fs::write(&file, [0xff, 0xfe]).unwrap();
+    unreadable(&f);
+    std::fs::write(&file, "---\na: b\n---\n").unwrap();
+    assert!(unreadable(&f).contains("no text"));
+    let limit = instructions::MAX_INSTRUCTION_BYTES as usize;
+    std::fs::write(&file, "x".repeat(limit + 1)).unwrap();
+    assert!(unreadable(&f).contains("longer"));
+    #[cfg(unix)]
+    {
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret");
+        std::fs::write(&secret, "a key").unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&secret, &file).unwrap();
+        assert!(unreadable(&f).contains("outside"));
+    }
+
+    // A name that is a path never reaches the disk.
+    write("../../audit");
+    assert!(matches!(issue(&f), BotIssue::InstructionsMissing { .. }));
 }
 
 #[test]

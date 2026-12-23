@@ -827,6 +827,8 @@
   "bots_issue_format_version": "形式バージョン {{version}} を使っており、このバージョンの Claudette では読み込めません。",
   "bots_issue_duplicate_handle": "同じ一覧の前のボットがハンドル「{{handle}}」をすでに使っています。",
   "bots_issue_prompt_on_agent": "エージェントの 1 つが独自のプロンプトを持っています。ボットのプロンプトは指示に書いてください。",
+  "bots_issue_instructions_missing": "リポジトリに {{name}} というスキルまたはコマンドがありません。",
+  "bots_issue_instructions_unreadable": "{{name}} のファイルを使用できません: {{message}}",
   "bots_issue_unknown": "問題があります: {{issue}}",
   "bots_part_inline": "テキスト",
   "bots_part_skill": "スキル",
@@ -837,7 +839,7 @@
   "bots_review_intro": "このボットは {{repository}} のものです。そのリポジトリを変更できる人なら誰でも指示を書けます。承認する前に読んでください。",
   "bots_review_outdated": "承認後にこのボットが変更されたため、再承認するまで実行できません。",
   "bots_review_changed_now": "読んでいる間にこのボットが変更されたため、何も承認されていません。これは新しい版です。",
-  "bots_review_by_name": "承認されるのはスキルまたはコマンドの名前だけです。本文は実行時に読み込まれ、変更されても再承認は求められません。",
+  "bots_review_by_name": "承認の対象は、スキルまたはコマンドの現在の本文です。リポジトリ内のファイルも読んでください。ファイルが変更されると、ボットには再承認が必要です。",
   "bots_approve": "承認",
   "bots_approve_update": "承認を更新",
   "bots_approve_failed": "ボットを承認できませんでした: {{message}}"

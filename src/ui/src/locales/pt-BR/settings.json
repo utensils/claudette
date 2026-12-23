@@ -827,6 +827,8 @@
   "bots_issue_format_version": "Usa a versão de formato {{version}}, que esta versão do Claudette não consegue ler.",
   "bots_issue_duplicate_handle": "Um bot anterior da mesma lista já tem o identificador \"{{handle}}\".",
   "bots_issue_prompt_on_agent": "Um dos agentes tem o próprio prompt. O prompt de um bot fica nas instruções.",
+  "bots_issue_instructions_missing": "O repositório não tem skill ou comando chamado {{name}}.",
+  "bots_issue_instructions_unreadable": "O arquivo de {{name}} não pode ser usado: {{message}}",
   "bots_issue_unknown": "Há um problema: {{issue}}",
   "bots_part_inline": "Texto",
   "bots_part_skill": "Skill",
@@ -837,7 +839,7 @@
   "bots_review_intro": "Este bot vem de {{repository}}, então qualquer pessoa que possa alterar esse repositório pode escrever as instruções dele. Leia-as antes de aprovar.",
   "bots_review_outdated": "Este bot mudou depois que você o aprovou, então não pode ser executado até você aprová-lo de novo.",
   "bots_review_changed_now": "Este bot mudou enquanto você o lia, então nada foi aprovado. Esta é a nova versão.",
-  "bots_review_by_name": "Você aprova apenas o nome do skill ou comando. O texto é lido quando o bot é executado, e uma mudança nele não pede a sua aprovação de novo.",
+  "bots_review_by_name": "Você aprova o texto atual do skill ou comando, então leia também o arquivo no repositório. Se o arquivo mudar, o bot precisa da sua aprovação de novo.",
   "bots_approve": "Aprovar",
   "bots_approve_update": "Atualizar aprovação",
   "bots_approve_failed": "Não foi possível aprovar o bot: {{message}}"

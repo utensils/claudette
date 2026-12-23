@@ -291,7 +291,7 @@ A bot is one configured agent with a handle. The `bots` key defines bots for eve
 | `timeout_minutes` | Time limit (default 20). Must be at least 1. |
 | `format_version` | `1`, the default |
 
-A repository's bot needs your approval before it can run, and any edit to its entry needs approval again. `permission` is only a request: the bot gets the access you grant, which is read-only review unless you choose otherwise, and never more than it asks for. A repository's bots are off in a workspace that is not known to be trusted. Approval covers the entry in this file, not the contents of a skill or command it names.
+A repository's bot needs your approval before it can run, and any edit to its entry needs approval again. `permission` is only a request: the bot gets the access you grant, which is read-only review unless you choose otherwise, and never more than it asks for. A repository's bots are off in a workspace that is not known to be trusted. When `instructions` names a skill or command, it has to be one of the repository's own, in `.claude/skills/<name>/SKILL.md` or `.claude/commands/<name>.md` of the main checkout. Approval covers that file's text too: if the file changes, the bot needs approval again, and if it is missing or cannot be read, the bot does not run. Approval does not cover other files a skill points to.
 
 Your own bots and the built-in ones (`reviewer`, `security-reviewer`, `planner`) come first when handles clash: your bot wins, then the built-in, then the repository's. A mistake in one bot ignores only that bot and writes a warning to the Claudette log.
 
