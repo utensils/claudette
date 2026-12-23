@@ -41,6 +41,9 @@ import { ADD_DIR_COMMAND_NAME, matchesAddDirMention } from "./addDirCommand";
 import { FileMentionPicker, matchFiles } from "./FileMentionPicker";
 import { PinnedPromptsBar } from "./PinnedPromptsBar";
 import { ComposerDocRefStrip, useComposerDocRefs } from "./documents/ComposerDocRefStrip";
+import { ComposerBotStrip } from "./bots/ComposerBotStrip";
+import { useBotComposer } from "./bots/useBotComposer";
+import { useBotMentionPicker } from "./bots/useBotMentionPicker";
 import { useDocumentMentionPicker } from "./documents/useDocumentMentionPicker";
 import { SlashCommandPicker } from "./SlashCommandPicker";
 import { useSlashPicker } from "../../hooks/useSlashPicker";
@@ -237,6 +240,7 @@ export function ChatInputArea({
     commands: slashCommands,
   });
   const restoreDocRefs = docRefs.restore;
+  const bots = useBotComposer({ sessionId, isRunning, setChatInput, historyRef, historyIndexRef });
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
   const meterRef = useRef<HTMLButtonElement>(null);
@@ -429,7 +433,8 @@ export function ChatInputArea({
   );
 
   const slashPicker = useSlashPicker({
-    chatInput,
+    // Text for a bot is never a command to the chat's agent.
+    chatInput: bots.count > 0 ? "" : chatInput,
     composerMode,
     slashCommands,
     onSelectCommand: handleSlashSelect,
@@ -457,7 +462,7 @@ export function ChatInputArea({
   const mentionQuery =
     composerMode === "prompt" ? extractMentionQuery(chatInput, cursorPos) : null;
   const showAddDirMention =
-    mentionQuery !== null && matchesAddDirMention(mentionQuery);
+    mentionQuery !== null && bots.count === 0 && matchesAddDirMention(mentionQuery);
   const mentionResults = useMemo(
     () => (mentionQuery === null ? [] : matchFiles(workspaceFiles, mentionQuery)),
     [workspaceFiles, mentionQuery],
@@ -474,7 +479,23 @@ export function ChatInputArea({
   });
   const firstDocMention =
     (filesLoaded ? mentionResults.length : 0) + (showAddDirMention ? 1 : 0);
-  const totalMentionItems = firstDocMention + docMentions.count;
+  const botMentions = useBotMentionPicker({
+    sessionId,
+    workspaceId: selectedWorkspaceId,
+    repoId,
+    mentionQuery,
+    isRemote,
+    chatInput,
+    cursorPos,
+    setChatInput,
+    setCursorPos,
+    textareaRef,
+  });
+  const firstBotMention = firstDocMention + docMentions.count;
+  const totalMentionItems = firstBotMention + botMentions.count;
+  const selectExtraMention = (index: number) => {
+    if (!docMentions.selectAt(index)) botMentions.selectAt(index - docMentions.count);
+  };
   const showFilePicker =
     mentionQuery !== null && totalMentionItems > 0 && !filePickerDismissed;
 
@@ -607,6 +628,13 @@ export function ChatInputArea({
 
   const pendingStop = usePendingStop(sessionId, onStop, isRunning);
 
+  // True when the message is for bots, and so not for the chat's agent.
+  const sendToBots = (now: boolean) => {
+    if (bots.count === 0) return false;
+    voice.cancel();
+    return bots.send(chatInput, pendingAttachments.length, now);
+  };
+
   const handleSend = () => {
     if (workspaceEnvironmentPreparing) return;
     if (composerMode === "shell") {
@@ -620,6 +648,7 @@ export function ChatInputArea({
       void onRunShellCommand(command);
       return;
     }
+    if (sendToBots(false)) return;
     const { content, files, attachmentPayload } = consumeComposer();
     onSend(content, files, attachmentPayload);
   };
@@ -635,6 +664,7 @@ export function ChatInputArea({
       handleSend();
       return;
     }
+    if (sendToBots(true)) return;
     if (shouldSteerQueuedTopOnImmediateSend({
       isRunning,
       isRemote,
@@ -666,6 +696,11 @@ export function ChatInputArea({
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // The message stays as it is until its bots have started.
+    if (bots.starting) {
+      if (e.key === "Enter") e.preventDefault();
+      return;
+    }
     if (e.key === "Escape" && voice.state === "recording") {
       e.preventDefault();
       voice.cancel();
@@ -716,7 +751,7 @@ export function ChatInputArea({
         const fileIdx = showAddDirMention ? filePickerIndex - 1 : filePickerIndex;
         const result = mentionResults[fileIdx];
         if (result) insertFileMention(result.file);
-        else docMentions.selectAt(fileIdx - mentionResults.length);
+        else selectExtraMention(fileIdx - mentionResults.length);
         return;
       }
       if (e.key === "Tab" && !e.shiftKey) {
@@ -728,7 +763,7 @@ export function ChatInputArea({
         const fileIdx = showAddDirMention ? filePickerIndex - 1 : filePickerIndex;
         const result = mentionResults[fileIdx];
         if (result) insertFileMention(result.file);
-        else docMentions.selectAt(fileIdx - mentionResults.length);
+        else selectExtraMention(fileIdx - mentionResults.length);
         return;
       }
       if (e.key === "Escape") {
@@ -782,7 +817,7 @@ export function ChatInputArea({
       } else if (historyIndexRef.current > 0) {
         historyIndexRef.current -= 1;
       }
-      const next = parseComposerDraft(docRefs.recall(history[historyIndexRef.current]));
+      const next = parseComposerDraft(docRefs.recall(bots.recall(history[historyIndexRef.current])));
       setComposerMode(next.mode);
       setChatInput(next.text);
     } else if (e.key === "ArrowDown" && e.shiftKey) {
@@ -790,12 +825,12 @@ export function ChatInputArea({
       if (historyIndexRef.current === -1) return;
       if (historyIndexRef.current < history.length - 1) {
         historyIndexRef.current += 1;
-        const next = parseComposerDraft(docRefs.recall(history[historyIndexRef.current]));
+        const next = parseComposerDraft(docRefs.recall(bots.recall(history[historyIndexRef.current])));
         setComposerMode(next.mode);
         setChatInput(next.text);
       } else {
         historyIndexRef.current = -1;
-        const next = parseComposerDraft(docRefs.returnToDraft(draftRef.current));
+        const next = parseComposerDraft(docRefs.returnToDraft(bots.returnToDraft(draftRef.current)));
         setComposerMode(next.mode);
         setChatInput(next.text);
       }
@@ -834,11 +869,12 @@ export function ChatInputArea({
           onHover={setFilePickerIndex}
           showAddDirAction={showAddDirMention}
           onSelectAddDir={() => handleSelectAddDirMention("execute")}
-          extraOptions={docMentions.renderOptions(
-            firstDocMention,
-            filePickerIndex,
-            setFilePickerIndex,
-          )}
+          extraOptions={
+            <>
+              {docMentions.renderOptions(firstDocMention, filePickerIndex, setFilePickerIndex)}
+              {botMentions.renderOptions(firstBotMention, filePickerIndex, setFilePickerIndex)}
+            </>
+          }
         />
       )}
       {slashPicker.showSlashPicker && (
@@ -850,6 +886,7 @@ export function ChatInputArea({
         />
       )}
       <SessionDirsStrip sessionId={sessionId} />
+      <ComposerBotStrip sessionId={sessionId} />
       <ComposerDocRefStrip sessionId={sessionId} heldBack={docRefs.heldBack} />
       <ComposerAttachmentStrip
         attachments={pendingAttachments}
@@ -917,7 +954,8 @@ export function ChatInputArea({
             setInputScrollTop((e.target as HTMLTextAreaElement).scrollTop);
           }}
           onKeyDown={handleKeyDown}
-          onPaste={pastedText.handlePaste}
+          onPaste={bots.starting ? undefined : pastedText.handlePaste}
+          readOnly={bots.starting}
           placeholder={
             docRefs.count > 0 && composerMode === "prompt" && !isRunning
               ? t("composer_placeholder_with_refs")
@@ -979,7 +1017,7 @@ export function ChatInputArea({
             isRunning={isRunning}
             workspaceEnvironmentPreparing={workspaceEnvironmentPreparing}
             hasContent={
-              !!chatInput.trim() || pendingAttachments.length > 0 || docRefs.count > 0
+              !!chatInput.trim() || pendingAttachments.length > 0 || docRefs.count > 0 || bots.count > 0
             }
             onSend={handleSend}
             onStop={pendingStop.run}

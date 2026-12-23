@@ -10,6 +10,7 @@ import {
   forkWorkspaceAtCheckpoint,
 } from "../../services/tauri";
 import { addPersistedUserMessageToStore } from "./chatTurnLifecycle";
+import { routeBotMessage, sendQueuedBotMessage } from "./bots/sendToBots";
 import { dispatchChatMessage } from "./chatMessageDispatch";
 import { shouldRecordSendFailureInChat } from "./chatSendFailure";
 import type { AttachmentInput } from "../../types/chat";
@@ -305,6 +306,7 @@ export function ChatPanel() {
   ) => {
     const trimmed = content.trim();
     if ((!trimmed && !attachments?.length) || !activeSessionId) return;
+    if (await routeBotMessage(activeSessionId, content, { now: true })) return;
     if (ws?.remote_connection_id || !supportsMidTurnSteer) {
       // Mid-turn steering isn't supported over the remote transport or ACP
       // harnesses yet, so fall back to the normal send path and queue the
@@ -333,6 +335,7 @@ export function ChatPanel() {
 
   const handleSteerQueuedMessage = async (queuedMessageId: string) => {
     if (!activeSessionId || isSteeringQueued) return;
+    if (await sendQueuedBotMessage(activeSessionId, queuedMessageId)) return;
     const queuedMessage = queuedMessages.find((message) => message.id === queuedMessageId);
     if (!queuedMessage) return;
     if (ws?.remote_connection_id) {
@@ -400,6 +403,7 @@ export function ChatPanel() {
     )
       return;
     const sessionId = activeSessionId;
+    if (await routeBotMessage(sessionId, trimmed)) return;
 
     // Convert mentioned files set to array for the backend.
     const mentionedFilesArray = mentionedFiles?.size

@@ -2,6 +2,8 @@ import { sendChatMessage, sendRemoteCommand } from "../../services/tauri";
 import { useAppStore } from "../../stores/useAppStore";
 import type { PermissionLevel } from "../../stores/useAppStore";
 import type { AttachmentInput } from "../../types/chat";
+import { parseBotMessage } from "./bots/botMessage";
+import { startBots } from "./bots/sendToBots";
 import { shouldDisable1mContext } from "./chatHelpers";
 import {
   buildSendFailureSystemMessage,
@@ -52,6 +54,9 @@ export async function dispatchChatMessage({
   if (!resolved) throw new Error(`Chat session ${sessionId} is not attached to a workspace`);
 
   const { workspaceId, workspace } = resolved;
+  // A message with bots never goes further: below is the chat's own agent.
+  const forBots = parseBotMessage(trimmed);
+  if (forBots) return { workspaceId, messageId: await startBots(sessionId, forBots) };
   let state = useAppStore.getState();
   const permissionLevel: PermissionLevel = state.permissionLevel[sessionId] ?? "full";
 

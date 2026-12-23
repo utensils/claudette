@@ -34,6 +34,8 @@ import { ProcessingIndicator } from "./ProcessingIndicator";
 import { extractMentionPaths } from "./queuedMessageEditing";
 import { DocRefCountChip } from "./documents/DocRefPill";
 import { countQueuedChoices, splitQueuedContent } from "./documents/queuedDocRefs";
+import { BotRunsLoadError } from "./bots/BotRunEntry";
+import { useBotRuns } from "./bots/useBotRuns";
 import { usePendingChatPrompt } from "./usePendingChatPrompt";
 import styles from "./ChatPanel.module.css";
 import type { useChatPanelStore } from "./useChatPanelStore";
@@ -182,6 +184,7 @@ export function ChatPanelSessionView({
   ws,
 }: ChatPanelSessionViewProps) {
   const { t } = useTranslation("chat");
+  const botRuns = useBotRuns(selectedWorkspaceId, activeSessionId, isRemote);
   const cliInvocation = activeChatSessionRecord?.cli_invocation ?? null;
   // Steering text may carry document blocks: show typed text plus a chip.
   const steerShown =
@@ -282,7 +285,8 @@ export function ChatPanelSessionView({
                 </button>
               </div>
             )}
-            {messages.length === 0 && !hasStreaming && !runningSetupScriptSource ? (
+            {selectedWorkspaceId && <BotRunsLoadError workspaceId={selectedWorkspaceId} />}
+            {messages.length === 0 && botRuns.length === 0 && !hasStreaming && !runningSetupScriptSource ? (
               <ChatEmptyState
                 key={activeSessionId ?? "no-active-session"}
                 workspaceEnvironmentPreparing={workspaceEnvironmentPreparing}
@@ -299,6 +303,7 @@ export function ChatPanelSessionView({
                   <MessagesWithTurns
                     key={activeSessionId}
                     messages={messages}
+                    botRuns={botRuns}
                     workspaceId={selectedWorkspaceId}
                     sessionId={activeSessionId}
                     isRunning={isRunning}

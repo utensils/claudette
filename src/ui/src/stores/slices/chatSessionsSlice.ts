@@ -137,6 +137,8 @@ export const createChatSessionsSlice: StateCreator<
       delete nextAttachments[sessionId];
       const nextDocRefs = { ...s.composerDocRefs };
       delete nextDocRefs[sessionId];
+      const nextBots = { ...s.composerBots };
+      delete nextBots[sessionId];
       const nextPastedTexts = { ...s.composerPastedTextBySession };
       delete nextPastedTexts[sessionId];
       const nextQueuedMessages = { ...s.queuedMessages };
@@ -164,6 +166,7 @@ export const createChatSessionsSlice: StateCreator<
         pendingChatPrompts: nextPendingPrompts,
         pendingAttachmentsBySession: nextAttachments,
         composerDocRefs: nextDocRefs,
+        composerBots: nextBots,
         composerPastedTextBySession: nextPastedTexts,
         queuedMessages: nextQueuedMessages,
         queuedMessageAutoDispatchPaused: nextQueuedPaused,
