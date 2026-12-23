@@ -763,7 +763,7 @@
   "bot_starting": "Starting…",
   "bot_error_dismiss": "Dismiss",
   "bot_error_unknown": "This bot no longer exists. Remove it and pick another.",
-  "bot_error_not_trusted": "This bot comes from the repository, and repository bots are off for now.",
+  "bot_error_not_trusted": "This bot comes from the repository, and a repository's bots run only in a workspace whose code you allow to run.",
   "bot_error_needs_approval": "This bot needs your approval in Settings first.",
   "bot_error_review_workspace": "This bot edits files, and this workspace is for reviewing a pull request.",
   "bot_error_edits_alone": "A bot that edits files works alone. Remove the other bots, or this one.",

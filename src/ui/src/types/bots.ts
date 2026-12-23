@@ -59,10 +59,15 @@ export interface ListedBot {
   fingerprint: string | null;
 }
 
+/** Whether the workspace's code may run; `unknown` when that cannot be read. */
+export type WorkspaceTrust = "trusted" | "untrusted" | "unknown";
+
 export interface BotList {
   bots: ListedBot[];
   /** Why the repository's bots could not be read. The others still list. */
   repository_problem: string | null;
+  /** Null, or absent, when the list is for no workspace. */
+  workspace_trust?: WorkspaceTrust | null;
 }
 
 export interface SavedBot {

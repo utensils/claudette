@@ -12,7 +12,7 @@ use std::time::Duration;
 use claudette::agent_host::turn::TurnEnd;
 use claudette::agent_host::{AgentHost, SendSpec};
 use claudette::agent_mcp::protocol::{BridgePayload, BridgeResponse};
-use claudette::bots::{BotPermission, WorkspaceTrust};
+use claudette::bots::BotPermission;
 use claudette::db::Database;
 use claudette::model::RecipeAgent;
 use claudette::model::workflow::{WorkflowRun, WorkflowRunAgent};
@@ -190,8 +190,6 @@ pub async fn start_bot_run(input: StartBotRunInput, app: AppHandle) -> CmdResult
         message: input.message,
         quote: input.quote,
         handles: input.handles,
-        // Nothing records trust yet, so a repository's bots stay off.
-        trust: WorkspaceTrust::Unknown,
     };
     let started = executor.start_bots(start).await;
     let run_id = started.map_err(|e| CommandError::new(e.code(), e.to_string()))?;

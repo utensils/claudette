@@ -20,6 +20,7 @@ describe("bot commands", () => {
   it("sends the names and arguments `commands/bots.rs` declares", async () => {
     const bot = newBot();
     await listBots(null);
+    await listBots("r1", "w1");
     await getBot("sec", "r1");
     await createBot(bot);
     await updateBot("sec", bot);
@@ -27,7 +28,8 @@ describe("bot commands", () => {
     await approveRepositoryBot("r1", "sec", "f00", "review");
     await revokeRepositoryBotApproval("r1", "sec");
     expect(invoke.mock.calls).toEqual([
-      ["list_bots", { repositoryId: null }],
+      ["list_bots", { repositoryId: null, workspaceId: null }],
+      ["list_bots", { repositoryId: "r1", workspaceId: "w1" }],
       ["get_bot", { handle: "sec", repositoryId: "r1" }],
       ["create_bot", { bot }],
       ["update_bot", { handle: "sec", bot }],

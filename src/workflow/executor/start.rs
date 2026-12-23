@@ -12,7 +12,7 @@ use super::bot::BotCopy;
 use super::{Executor, Place, report};
 use crate::agent_host::BackendCheck;
 use crate::bots::model::handle_key;
-use crate::bots::{self, BotRefusal, BotSource, RunnableBot, WorkspaceTrust};
+use crate::bots::{self, BotRefusal, BotSource, RunnableBot};
 use crate::factory::briefs::builtin_brief;
 use crate::factory::command_prompts::command_name;
 use crate::factory::recipe::{APPEND_BUILTIN_PREFIX, SkillLookup, non_empty};
@@ -33,8 +33,6 @@ pub struct StartBots {
     pub message: Option<String>,
     pub quote: Option<String>,
     pub handles: Vec<String>,
-    /// Never assumed: a caller that does not know says so.
-    pub trust: WorkspaceTrust,
 }
 
 /// Why bots were not started. Nothing was saved.
@@ -218,6 +216,8 @@ impl Executor {
         if start.handles.is_empty() {
             return Err(StartError::NoBots);
         }
+        // Read here, so that no caller can claim it.
+        let trust = bots::trust::of_workspace(&db, &place.workspace.id);
         let mut seen = HashSet::new();
         let mut runnable = Vec::new();
         for handle in &start.handles {
@@ -226,7 +226,7 @@ impl Executor {
                     handle: handle.clone(),
                 });
             }
-            let bot = bots::check_run(&db, &place.workspace, handle, start.trust)
+            let bot = bots::check_run(&db, &place.workspace, handle, trust)
                 .map_err(StartError::Refused)?;
             if bot.permission().edits_files() {
                 let handle = bot.bot().handle.clone();

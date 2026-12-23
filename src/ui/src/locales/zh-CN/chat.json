@@ -299,7 +299,7 @@
   "bot_starting": "正在启动…",
   "bot_error_dismiss": "关闭",
   "bot_error_unknown": "此机器人已不存在。请移除它并选择其他机器人。",
-  "bot_error_not_trusted": "此机器人来自仓库，仓库机器人目前处于关闭状态。",
+  "bot_error_not_trusted": "此机器人来自仓库，仓库机器人只能在您允许运行代码的工作区中运行。",
   "bot_error_needs_approval": "此机器人需要先在设置中获得你的批准。",
   "bot_error_review_workspace": "此机器人会编辑文件，而此工作区用于审查拉取请求。",
   "bot_error_edits_alone": "会编辑文件的机器人需要单独工作。请移除其他机器人或此机器人。",

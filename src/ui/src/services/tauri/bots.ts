@@ -4,9 +4,15 @@ import type { Bot, BotList, BotPermission, ListedBot, SavedBot } from "../../typ
 // Bots live on this machine and only its owner approves them, so none of
 // these are routed to a paired server. All reject with `{ code, message }`.
 
-/** The bots in effect for a repository, or only the app's and built-in ones without one. */
-export function listBots(repositoryId: string | null): Promise<BotList> {
-  return invoke("list_bots", { repositoryId });
+/**
+ * The bots in effect for a repository, or only the app's and built-in ones
+ * without one. With a workspace, the list also says whether that is trusted.
+ */
+export function listBots(
+  repositoryId: string | null,
+  workspaceId: string | null = null,
+): Promise<BotList> {
+  return invoke("list_bots", { repositoryId, workspaceId });
 }
 
 export function getBot(handle: string, repositoryId: string | null): Promise<ListedBot> {

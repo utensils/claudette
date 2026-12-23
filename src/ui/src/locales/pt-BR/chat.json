@@ -305,7 +305,7 @@
   "bot_starting": "Iniciando…",
   "bot_error_dismiss": "Fechar",
   "bot_error_unknown": "Este bot não existe mais. Remova-o e escolha outro.",
-  "bot_error_not_trusted": "Este bot vem do repositório, e os bots de repositório estão desativados por enquanto.",
+  "bot_error_not_trusted": "Este bot vem do repositório, e os bots de repositório só são executados em um workspace cujo código você permite.",
   "bot_error_needs_approval": "Este bot precisa antes da sua aprovação nas Configurações.",
   "bot_error_review_workspace": "Este bot edita arquivos, e este workspace é para revisar um pull request.",
   "bot_error_edits_alone": "Um bot que edita arquivos trabalha sozinho. Remova os outros bots ou este.",

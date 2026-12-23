@@ -11,9 +11,9 @@ use super::model::{self, Bot, BotIssue, BotPermission, DEFAULT_TIMEOUT_MINUTES};
 use crate::db::Database;
 use crate::model::Workspace;
 
-/// Whether the owner lets the workspace's files run code. There is no
-/// default: a caller that does not know says [`Unknown`](Self::Unknown),
-/// which counts as untrusted.
+/// Whether the owner lets the workspace's files run code, as
+/// [`super::trust::of_workspace`] reads it. [`Unknown`](Self::Unknown) counts
+/// as untrusted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceTrust {
@@ -125,8 +125,10 @@ impl RunnableBot {
 }
 
 /// Whether the bot `handle` names may run in `workspace`, and with what
-/// access. Only repository bots depend on `trust` and on approval.
-pub fn check_run(
+/// access. Only repository bots depend on `trust` and on approval. `trust` comes
+/// from [`super::trust::of_workspace`]; only this crate can ask, so the app
+/// cannot claim it.
+pub(crate) fn check_run(
     db: &Database,
     workspace: &Workspace,
     handle: &str,

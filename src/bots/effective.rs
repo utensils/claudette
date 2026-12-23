@@ -9,7 +9,7 @@ use super::approval::{self, ApprovalStatus};
 use super::entry::{BotEntry, RepoBots};
 use super::instructions::{self, InstructionFile};
 use super::model::{BotPermission, handle_key};
-use super::{BotError, builtin, settings_error, store};
+use super::{BotError, WorkspaceTrust, builtin, settings_error, store};
 use crate::db::Database;
 
 /// Where a bot comes from.
@@ -45,6 +45,9 @@ pub struct BotList {
     pub bots: Vec<ListedBot>,
     /// Why the repository's bots could not be read. The others still list.
     pub repository_problem: Option<String>,
+    /// The trust of the workspace the list is for, which a repository's bot
+    /// needs to run; `None` when it is for no workspace.
+    pub workspace_trust: Option<WorkspaceTrust>,
 }
 
 impl BotList {
@@ -131,6 +134,19 @@ pub fn list(db: &Database, repository_id: Option<&str>) -> Result<BotList, BotEr
     Ok(BotList {
         bots,
         repository_problem: repo.problem,
+        workspace_trust: None,
+    })
+}
+
+/// [`list`] for one of the repository's workspaces, with its trust.
+pub fn list_for_workspace(
+    db: &Database,
+    repository_id: Option<&str>,
+    workspace_id: &str,
+) -> Result<BotList, BotError> {
+    Ok(BotList {
+        workspace_trust: Some(super::trust::of_workspace(db, workspace_id)),
+        ..list(db, repository_id)?
     })
 }
 
