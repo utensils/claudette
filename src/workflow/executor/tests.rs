@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::*;
+use crate::agent_host::BackendCheck;
 use crate::agent_host::fake::{Call, FakeAgentHost, Op};
 use crate::bots::test_support::{add_app_bot, approve};
 use crate::bots::{AnswerFormat, Bot, BotPicture, BotRefusal, WorkspaceTrust};
@@ -902,6 +903,42 @@ async fn bots_called_together_share_one_run() {
 }
 
 // ----- refusals -----
+
+#[tokio::test]
+async fn a_bot_whose_agent_is_unavailable_is_refused() {
+    let f = Fixture::new();
+    let down = |why: &str| BackendCheck::Unavailable(why.into());
+    let set = |id: &str, check| f.host.backends.lock().unwrap().insert(id.into(), check);
+    // The default agent, which is all `talker` has.
+    set("", down("not signed in"));
+    let error = f.refused(&["talker"]).await;
+    assert_eq!(error.code(), "bot_agent_unavailable");
+    let message = error.to_string();
+    assert!(
+        message.contains("talker") && message.contains("not signed in"),
+        "{message}"
+    );
+
+    let bot = Bot {
+        fallback: vec![RecipeAgent {
+            backend_id: Some("other".into()),
+            ..RecipeAgent::default()
+        }],
+        ..text_bot("backed", AnswerFormat::Text)
+    };
+    add_app_bot(&f.db(), bot);
+    set("other", down("gone"));
+    assert_eq!(f.refused(&["backed"]).await.code(), "bot_agent_unavailable");
+    // Not knowing whether the first agent works is no reason to change models.
+    set("other", BackendCheck::Usable);
+    set("", BackendCheck::Error("no answer".into()));
+    assert_eq!(f.refused(&["backed"]).await.code(), "bot_agent_unavailable");
+    assert_eq!(f.host.calls(), []);
+
+    set("", down("not signed in"));
+    f.running(&["backed"]).await;
+    assert_eq!(f.sends()[0].2.backend_id.as_deref(), Some("other"));
+}
 
 /// An error from a start says that nothing was saved.
 #[tokio::test]
