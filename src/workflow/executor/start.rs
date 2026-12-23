@@ -17,7 +17,7 @@ use crate::bots::{self, BotRefusal, BotSource, RunnableBot};
 use crate::factory::briefs::builtin_brief;
 use crate::factory::command_prompts::command_name;
 use crate::factory::recipe::{APPEND_BUILTIN_PREFIX, SkillLookup, non_empty};
-use crate::model::{RecipeAgent, SessionStatus};
+use crate::model::{PromptSource, RecipeAgent, SessionStatus};
 
 /// Goes before a repository bot's instructions. An agent runs a slash command
 /// only at the very start of a message, so text the owner approved cannot turn
@@ -254,7 +254,7 @@ impl Executor {
                 message,
             })?;
         let instructions = match runnable.source() {
-            BotSource::Repository => format!("{REPOSITORY_LINE}\n\n{instructions}"),
+            BotSource::Repository => from_repository(&instructions),
             BotSource::App | BotSource::Builtin => instructions,
         };
         Ok(BotCopy {
@@ -300,11 +300,6 @@ impl Executor {
             true => Ok(()),
             false => Err(format!("there is no skill or command {name:?}")),
         };
-        let brief = |name: &str| {
-            builtin_brief(name)
-                .map(|text| text.trim_end().to_string())
-                .ok_or_else(|| format!("there is no built-in brief {name:?}"))
-        };
         // The order `recipe::render` picks a source in.
         let main = if let Some(text) = runnable.instruction_text() {
             text
@@ -329,16 +324,40 @@ impl Executor {
         } else {
             brief(non_empty(&source.builtin).unwrap_or_default())?
         };
-        let append = match non_empty(&source.append) {
-            None => return Ok(main),
-            Some(text) => match text.strip_prefix(APPEND_BUILTIN_PREFIX).map(str::trim) {
-                Some("") => return Ok(main),
-                Some(name) => brief(name)?,
-                None => text.to_string(),
-            },
-        };
-        Ok(format!("{main}\n\n{append}"))
+        with_append(main, source)
     }
+}
+
+fn brief(name: &str) -> Result<String, String> {
+    builtin_brief(name)
+        .map(|text| text.trim_end().to_string())
+        .ok_or_else(|| format!("there is no built-in brief {name:?}"))
+}
+
+fn with_append(main: String, source: &PromptSource) -> Result<String, String> {
+    let append = match non_empty(&source.append) {
+        None => return Ok(main),
+        Some(text) => match text.strip_prefix(APPEND_BUILTIN_PREFIX).map(str::trim) {
+            Some("") => return Ok(main),
+            Some(name) => brief(name)?,
+            None => text.to_string(),
+        },
+    };
+    Ok(format!("{main}\n\n{append}"))
+}
+
+fn from_repository(instructions: &str) -> String {
+    format!("{REPOSITORY_LINE}\n\n{instructions}")
+}
+
+/// Whether `copy` has the text of the skill or command file that `now` was
+/// approved with. True for a bot that names no file: its text is in the bot.
+pub(in crate::workflow) fn has_text_of(copy: &BotCopy, now: &RunnableBot) -> bool {
+    let Some(text) = now.instruction_text() else {
+        return true;
+    };
+    let expected = with_append(text, &now.bot().instructions);
+    expected.is_ok_and(|text| copy.instructions == from_repository(&text))
 }
 
 /// A workflow with one step that runs the bots together, and ends whatever

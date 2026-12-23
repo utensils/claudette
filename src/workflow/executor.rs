@@ -66,6 +66,7 @@ mod trust;
 pub use detail::{Question, RunDetail, run_detail};
 use runtime::Busy;
 pub use runtime::WorkflowRuntime;
+pub(super) use start::has_text_of;
 pub use start::{StartBots, StartError};
 
 /// Why an agent gave no result. The `error` of its row.
@@ -483,7 +484,7 @@ impl Executor {
         }
 
         let mut prompt = self.first_prompt(&run, &row, &copy, &place).await?;
-        if self.commit_moved(run_id, action, &place).await? {
+        if self.commit_moved(run_id, action, &row, &place).await? {
             return Ok(());
         }
         let session = match &row.chat_session_id {
@@ -776,8 +777,8 @@ impl Executor {
             .ok_or(ReportError::NotWorking)?;
         let (run_id, action) = (&row.run_id, &row.action_id);
         let copy = BotCopy::read(&row.bot_config).map_err(ReportError::Failed)?;
-        let workflow = store::load(&db, run_id).map_err(failed)?.workflow;
-        let step = match workflow.definition().steps.get(&row.step) {
+        let run = store::load(&db, run_id).map_err(failed)?;
+        let step = match run.workflow.definition().steps.get(&row.step) {
             Some(super::format::Step::Agents(step)) => step.report(),
             _ => return Err(ReportError::NotWorking),
         };
@@ -794,10 +795,15 @@ impl Executor {
                 return Err(ReportError::Invalid { message, again });
             }
         };
-        let event = Event::Finished {
-            action: action.clone(),
-            outcome: outcome.into(),
-            commit,
+        let event = match step::moved(&run, commit.clone()) {
+            // The engine takes a commit that comes with an answer for the
+            // step's own, and this bot only reads.
+            again @ Event::ChooseAgain { .. } if commit != row.commit => again,
+            _ => Event::Finished {
+                action: action.clone(),
+                outcome: outcome.into(),
+                commit,
+            },
         };
         match self.apply(run_id, &event, Some(report)).map_err(failed)? {
             Applied::Changed(_) => Ok(()),

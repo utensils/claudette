@@ -94,10 +94,13 @@ impl<'a> Run<'a> {
                 Ok(())
             }
             _ if !started => Err(Ignored::NotStarted),
-            Event::CommitChanged { commit } if *commit == self.state.commit => {
+            Event::CommitChanged { commit } | Event::ChooseAgain { commit }
+                if *commit == self.state.commit =>
+            {
                 Err(Ignored::SameCommit)
             }
             Event::CommitChanged { commit } => self.commit_changed(commit.clone()),
+            Event::ChooseAgain { commit } => self.choose_again(commit.clone()),
             Event::AgentsChosen { action, agents, .. } => self.agents_chosen(action, agents),
             Event::Finished {
                 action,
@@ -328,6 +331,17 @@ impl<'a> Run<'a> {
             }
             _ => Ok(()),
         }
+    }
+
+    fn choose_again(&mut self, commit: Option<String>) -> Handled {
+        if let Position::Working { step, .. } = self.state.position.clone()
+            && matches!(self.step(&step)?, Step::Agents(agents) if agents.choose.is_some())
+        {
+            self.state.commit = commit;
+            self.outdate();
+            return self.begin_again(&step);
+        }
+        self.commit_changed(commit)
     }
 
     /// The commit moved under a step that is not the one moving it.

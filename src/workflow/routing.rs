@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::executor::BotCopy;
+use super::executor::{BotCopy, has_text_of};
 use super::format::{Access, AgentsStep, LUA_PREFIX, Report};
 use super::store::Bots;
 use super::validate::check_roster;
@@ -130,7 +130,9 @@ pub fn check(
         if copy.source != now.source() || copy.bot.permission > now.permission() {
             return Err(format!("the bot {handle:?} changed since the run began"));
         }
-        if copy.source == BotSource::Repository && copy.bot != *now.bot() {
+        if copy.source == BotSource::Repository
+            && (copy.bot != *now.bot() || !has_text_of(&copy, &now))
+        {
             return Err(format!("the bot {handle:?} changed since the run began"));
         }
         if copy.edits_files() {

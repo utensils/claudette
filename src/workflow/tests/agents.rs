@@ -177,3 +177,45 @@ fn a_plugin_cannot_choose_several_agents_that_write() {
     sim.finish("completed", "c1");
     sim.expect("done");
 }
+
+/// A step that writes keeps going when the commit moves, unless the executor
+/// says that the chosen agent has no part in it.
+#[test]
+fn a_chosen_step_that_writes_begins_again_only_on_request() {
+    let definition = |step: Value| {
+        let mut fix = json!({"type": "agents", "stage": "in_flight", "access": "write",
+            "on": {"completed": "done"}});
+        for (key, value) in step.as_object().unwrap() {
+            fix[key] = value.clone();
+        }
+        json!({"version": 1, "id": "w", "start": "fix",
+            "steps": {"fix": fix, "done": {"type": "end", "stage": "done"}}})
+    };
+    let again = |to: &str| Event::ChooseAgain { commit: commit(to) };
+    let choosing = |sim: &Sim| matches!(sim.state.position, Position::Choosing { .. });
+
+    let mut sim = Sim::new(definition(json!({"choose": "lua:router"})));
+    sim.choose(&["fixer"]);
+    sim.send(Event::CommitChanged {
+        commit: commit("own"),
+    });
+    assert!(!choosing(&sim));
+    for n in 0..crate::workflow::engine::MAX_RECHECKS {
+        sim.send(again(&format!("c{n}-new")));
+        assert!(choosing(&sim));
+        assert_eq!(sim.state.commit, commit(&format!("c{n}-new")));
+        assert!(matches!(sim.last[0].kind, ActionKind::Cancel { .. }));
+        sim.choose(&["fixer"]);
+    }
+    sim.send(again("last"));
+    assert_eq!(assert_asking(&sim), Why::CommitKeptMoving);
+
+    // No plugin chose here, so it is an ordinary commit of the step's own.
+    let mut sim = Sim::new(definition(json!({"use": ["fixer"]})));
+    sim.send(again("c1"));
+    assert_eq!(
+        (sim.last.len(), sim.state.commit.clone()),
+        (0, commit("c1"))
+    );
+    assert!(matches!(sim.state.position, Position::Working { .. }));
+}

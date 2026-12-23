@@ -386,6 +386,38 @@ async fn an_unapproved_repository_bot_is_not_chosen() {
     })
     .await;
     f.assert_no_choice(&run, "changed since the run began");
+    // The same for the text of a file it names, which is not in the bot itself.
+    let name = |f: &Fixture, instructions: Value| {
+        let path = f.dir.path().join("repo/.claudette.json");
+        let mut config: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        config["bots"][0]["instructions"] = instructions;
+        std::fs::write(&path, config.to_string()).unwrap();
+    };
+    for (instructions, file) in [
+        (
+            json!({"command": "look", "append": "Be brief."}),
+            "commands/look.md",
+        ),
+        (json!({"skill": "look"}), "skills/look/SKILL.md"),
+    ] {
+        let prepare = |f: &Fixture| {
+            let path = f.dir.path().join("repo/.claude").join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "Look closely.").unwrap();
+            name(f, instructions.clone());
+            approve_looker(f);
+        };
+        let (f, run) = repository_bot(prepare, |_| ()).await;
+        assert_eq!(f.chosen(&run).0, ["looker"], "{file}");
+        assert!(f.sends()[0].1.contains("Look closely."));
+        let (f, run) = repository_bot(prepare, |f| {
+            f.write(&format!(".claude/{file}"), "Look away.");
+            approve_looker(f);
+        })
+        .await;
+        f.assert_no_choice(&run, "changed since the run began");
+    }
     // The workspace is no longer trusted.
     let (f, run) = repository_bot(approve_looker, |f| {
         let untrusted = crate::model::CodeTrust::Untrusted;
@@ -473,6 +505,140 @@ async fn one_chosen_bot_is_chosen_again_for_a_new_commit() {
         .unwrap();
     f.executor.drive(Some(&run)).await;
     assert_eq!(f.chosen(&run).0, ["reviewer", "security-reviewer"]);
+}
+
+const WRITES: &str = r#"{"access": "write", "report": "text", "on": {"answered": "done"}}"#;
+
+/// Chooses `fixer`, which edits files, until the change has an `auth.rs`.
+const FIX_OR_LOOK: &str = "for _, file in args.files do if file.path == 'auth.rs' then\n\
+    return { use = { 'talker' }, reason = 'look' } end end\n\
+    return { use = { 'fixer' }, reason = 'fix' }";
+
+impl Fixture {
+    /// In a step that writes, with `fixer` chosen for c1.
+    async fn with_fixer(chat_works: bool) -> (Self, String) {
+        let f = Self::with_change(&[("a.rs", "x\n")]);
+        add_writer(&f.db(), "fixer");
+        f.plugin("judge", FIX_OR_LOOK);
+        if chat_works {
+            let busy = crate::agent_host::SessionLiveness {
+                busy: true,
+                ..Default::default()
+            };
+            f.host.set_live(&f.chat, busy);
+        }
+        let run = f
+            .run_routed("judge", serde_json::from_str(WRITES).unwrap())
+            .await;
+        assert_eq!(f.chosen(&run).1.unwrap().bots, ["fixer"]);
+        (f, run)
+    }
+
+    fn commit_auth(&self) {
+        self.write("auth.rs", "x\n");
+        self.host.shas.lock().unwrap().0 = Some("c2".into());
+    }
+
+    fn waits(&self, run: &str) -> bool {
+        let run = self.db().get_workflow_run(run).unwrap().unwrap();
+        run.waiting_for.is_some()
+    }
+}
+
+/// The chat's agent commits while the chosen bot waits for it.
+#[tokio::test]
+async fn a_bot_that_waited_while_the_commit_moved_is_chosen_again() {
+    for restart in [false, true] {
+        let (mut f, run) = Fixture::with_fixer(true).await;
+        assert!(f.waits(&run));
+        assert_eq!(f.sends(), []);
+        f.commit_auth();
+        if restart {
+            f.restart();
+            f.open_app().await;
+        } else {
+            f.host.set_idle(&f.chat);
+            f.executor.settle_turns(Utc::now()).await;
+        }
+        let (at_work, choice) = f.chosen(&run);
+        assert_eq!(at_work, ["talker"]);
+        assert_eq!(choice.unwrap().commit.as_deref(), Some("c2"));
+        assert!(!f.waits(&run), "the new bot has nothing to wait for");
+        let sends = f.sends();
+        assert_eq!(sends.len(), 1);
+        assert!(sends[0].1.contains("`c2`"));
+        f.executor
+            .submit_report(&sends[0].0, &answer())
+            .await
+            .unwrap();
+        assert_eq!(f.status(&run), R::Done);
+    }
+
+    // Without a new commit the choice stands.
+    let (f, run) = Fixture::with_fixer(true).await;
+    f.host.set_idle(&f.chat);
+    f.executor.settle_turns(Utc::now()).await;
+    assert_eq!(
+        (f.chosen(&run).0, f.choices(&run)),
+        (vec!["fixer".into()], 1)
+    );
+}
+
+/// Once it works, the commits of a bot that edits files are its own, also for
+/// its second try and after a restart.
+#[tokio::test]
+async fn a_chosen_bot_that_edits_files_may_commit() {
+    let (mut f, run) = Fixture::with_fixer(false).await;
+    f.commit_auth();
+    let agent = f.agent(&run);
+    f.host.set_idle(session(&agent));
+    let broken = TurnEnd {
+        completed_ok: false,
+        ..OK
+    };
+    f.executor.on_turn_end(session(&agent), broken).await;
+    let retried = f.agents(&run).pop().unwrap();
+    assert_eq!((retried.bot.as_str(), retried.attempt), ("fixer", 2));
+    assert_eq!(retried.status, A::Running);
+
+    // The fake host keeps no messages, and the real one does.
+    let mut sent = make_chat_msg(&f.db(), "sent", "w1", ChatRole::User, "the task");
+    sent.chat_session_id = session(&retried).into();
+    f.db().insert_chat_message(&sent).unwrap();
+    f.host.shas.lock().unwrap().0 = Some("c3".into());
+    f.restart();
+    f.open_app().await;
+    assert_eq!(f.sends().len(), 1);
+    f.executor
+        .submit_report(session(&retried), &answer())
+        .await
+        .unwrap();
+    assert_eq!((f.status(&run), f.choices(&run)), (R::Done, 1));
+}
+
+/// A bot that only reads has no commits of its own, whatever the step allows.
+#[tokio::test]
+async fn a_reading_bot_in_a_step_that_writes_is_chosen_again() {
+    let f = Fixture::with_change(&[("a.rs", "x\n")]);
+    f.plugin("judge", "return { use = { 'talker' }, reason = 'r' }");
+    let run = f
+        .run_routed("judge", serde_json::from_str(WRITES).unwrap())
+        .await;
+    let first = f.agent(&run);
+    f.commit_auth();
+    f.executor
+        .submit_report(session(&first), &answer())
+        .await
+        .unwrap();
+    f.executor.drive(Some(&run)).await;
+    assert_eq!((f.status(&run), f.choices(&run)), (R::Running, 2));
+    let second = f.agents(&run).pop().unwrap();
+    assert_eq!(second.commit.as_deref(), Some("c2"));
+    f.executor
+        .submit_report(session(&second), &answer())
+        .await
+        .unwrap();
+    assert_eq!(f.status(&run), R::Done);
 }
 
 /// The app quit after the action was claimed and before the answer was saved.

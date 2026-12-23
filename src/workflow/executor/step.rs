@@ -14,7 +14,7 @@
 //! its answer is about the commit it was asked about, whatever happens since.
 
 use super::super::event::{Action, Event};
-use super::super::format::{Access, Step};
+use super::super::format::{Access, AgentsStep, Step};
 use super::super::state::Position;
 use super::super::store::{self, LoadedRun};
 use super::bot::{self, BotCopy};
@@ -22,18 +22,53 @@ use super::{Done, Executor, Place, ReportError, reason};
 use crate::db::Database;
 use crate::model::workflow::WorkflowRunAgent;
 
+/// The present step, when a plugin chose its agents.
+fn chosen_step(run: &LoadedRun) -> Option<&AgentsStep> {
+    let Position::Working { step, .. } = &run.state.position else {
+        return None;
+    };
+    match run.workflow.definition().steps.get(step) {
+        Some(Step::Agents(step)) if step.choose.is_some() => Some(step),
+        _ => None,
+    }
+}
+
 /// Whether the agents of the present step answer for one commit: there are
 /// several, or a plugin chose the one from that commit's change. Not an agent
-/// that edits files, whose own commits move the branch.
+/// that edits files, whose own commits move the branch. The step's access does
+/// not say which it is: one that writes may run a bot that only reads.
 fn is_shared(run: &LoadedRun) -> bool {
-    let Position::Working { step, work } = &run.state.position else {
+    let Position::Working { work, .. } = &run.state.position else {
         return false;
     };
-    let chosen = match run.workflow.definition().steps.get(step) {
-        Some(Step::Agents(step)) => step.choose.is_some() && step.access == Access::Read,
-        _ => false,
+    let only_reads = || {
+        let mut copies = work.iter().filter_map(|w| run.bots.get(w.agent.as_ref()?));
+        copies.all(|copy| BotCopy::read(copy).is_ok_and(|copy| !copy.edits_files()))
     };
-    work.len() > 1 || chosen
+    work.len() > 1 || (chosen_step(run).is_some() && only_reads())
+}
+
+/// How to tell the run that the branch is at `commit`, which none of the
+/// present step's agents did.
+pub(super) fn moved(run: &LoadedRun, commit: Option<String>) -> Event {
+    match chosen_step(run) {
+        Some(step) if step.access == Access::Write => Event::ChooseAgain { commit },
+        _ => Event::CommitChanged { commit },
+    }
+}
+
+/// Whether an agent of `row`'s visit may have been given the task. A session is
+/// recorded just before that, so for `row` itself the chat has to say.
+fn has_begun(db: &Database, row: &WorkflowRunAgent) -> Done<bool> {
+    let tries = db.list_workflow_run_agents(&row.run_id)?;
+    let earlier = |t: &WorkflowRunAgent| t.visit == row.visit && t.action_id != row.action_id;
+    if tries.iter().any(|t| earlier(t) && t.started_at.is_some()) {
+        return Ok(true);
+    }
+    match &row.chat_session_id {
+        Some(session) => Ok(db.count_chat_messages_for_session(session)? > 0),
+        None => Ok(false),
+    }
 }
 
 impl Executor {
@@ -107,21 +142,32 @@ impl Executor {
     /// Whether the branch moved on from the commit `action` is about. If so
     /// the step was told, and begins again or asks the owner. Ask after the
     /// prompt is made, so that everything in it is from before.
+    ///
+    /// A chosen agent that edits files is asked about too, until it has its
+    /// task: it may have waited for its turn while somebody else committed.
     pub(super) async fn commit_moved(
         &self,
         run_id: &str,
         action: &Action,
+        row: &WorkflowRunAgent,
         place: &Place,
     ) -> Done<bool> {
-        if !is_shared(&store::load(&self.open()?, run_id)?) {
-            return Ok(false);
-        }
+        let run = {
+            let db = self.open()?;
+            let run = store::load(&db, run_id)?;
+            if !is_shared(&run) && (chosen_step(&run).is_none() || has_begun(&db, row)?) {
+                return Ok(false);
+            }
+            run
+        };
         let commit = self.head(place).await;
         // Unknown now says nothing. Its answer is looked at again.
         if commit.is_none() || commit == action.commit {
             return Ok(false);
         }
-        self.apply(run_id, &Event::CommitChanged { commit }, None)?;
+        // Whoever is chosen next may have nothing to wait for.
+        self.open()?.set_workflow_run_waiting(run_id, None)?;
+        self.apply(run_id, &moved(&run, commit), None)?;
         Ok(true)
     }
 

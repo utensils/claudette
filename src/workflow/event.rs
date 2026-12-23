@@ -21,6 +21,14 @@ pub enum Event {
     CommitChanged {
         commit: Option<String>,
     },
+    /// The branch's head moved, and the agents a plugin chose for the old one
+    /// have no part in that: none has begun, or they only read. Their step
+    /// begins again with a new choice, also when it writes, where
+    /// [`Event::CommitChanged`] would take the commit for the step's own. The
+    /// same as that event for any other step.
+    ChooseAgain {
+        commit: Option<String>,
+    },
     /// The plugin's answer to [`ActionKind::ChooseAgents`]. Checked here: an
     /// empty or repeated list, or several agents for a step that writes,
     /// stops the step.
