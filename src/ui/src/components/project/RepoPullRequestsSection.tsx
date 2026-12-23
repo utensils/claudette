@@ -2,6 +2,7 @@ import { memo, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import { useRepoOpenPullRequests } from "../../hooks/useRepoOpenPullRequests";
+import { useReviewChanges } from "../../hooks/useReviewChanges";
 import type { PullRequest, PullRequestScope } from "../../types/plugin";
 import { LoadingLabel, Surface } from "../ui";
 import { FetchErrorNotice, Notice } from "./PullRequestNotices";
@@ -84,6 +85,16 @@ export const RepoPullRequestsSection = memo(function RepoPullRequestsSection({
               }) !== null,
           ),
     [filtered, showAll, workspaceScmLinks, workspaces, repoId],
+  );
+
+  const fetched = useMemo(
+    () => [...openRows, ...(review.payload?.pull_requests ?? []), ...myRows],
+    [openRows, review.payload, myRows],
+  );
+  const changes = useReviewChanges(
+    repoId,
+    fetched,
+    `${open.payload?.fetched_at ?? ""}|${review.payload?.fetched_at ?? ""}`,
   );
 
   const countOf = (from: typeof open.payload, n: number) =>
@@ -198,6 +209,7 @@ export const RepoPullRequestsSection = memo(function RepoPullRequestsSection({
                     pr={pr}
                     currentUser={currentUser}
                     inReviewQueue={reviewNumbers.has(pr.number)}
+                    changes={changes}
                   />
                 ))}
               </tbody>
