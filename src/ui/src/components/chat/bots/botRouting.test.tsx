@@ -109,6 +109,8 @@ describe("where a chat message goes", () => {
           return run();
         case "load_chat_history_page":
           return { messages: [], attachments: [], has_more: false, total_count: 0 };
+        case "list_pinned_prompts_in_scope":
+          return (args as Args).repoId === null ? [PIN] : [];
         case "list_slash_commands":
           return [
             { name: "config", description: "", source: "builtin", aliases: [], kind: "settings_route" },
@@ -136,7 +138,6 @@ describe("where a chat message goes", () => {
       pendingAttachmentsBySession: {},
       botsStarting: {},
       composerHistory: {},
-      globalPinnedPrompts: [PIN],
       botAnswersSent: {},
       botSendErrors: {},
       workflowRuns: {},
