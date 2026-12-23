@@ -183,12 +183,13 @@ impl<'a> Index<'a> {
         let empty = self.git(&["hash-object", "-t", "tree", "--stdin"], b"");
         let empty = text(empty.await?.trim_ascii_end())?;
         let attributes = format!("{ATTRIBUTES}={empty}");
+        let stored = self.git(&["write-tree", "--missing-ok"], b"").await?;
+        let stored = text(stored.trim_ascii_end())?;
         // Every option that the repository's or the user's config could change
         // is given.
         let diff = [
             &attributes,
             "diff",
-            "--cached",
             "--raw",
             "--no-abbrev",
             "--numstat",
@@ -201,9 +202,14 @@ impl<'a> Index<'a> {
             "--no-textconv",
             "--ignore-submodules=none",
             base,
+            &stored,
             "--",
         ];
-        let mut tracked = parse_tracked(&self.git(&diff, b"").await?)?;
+        // Not with an index: git would read a file on disk instead of what it
+        // stores when the index says that the two are the same.
+        let none = self.dir.path().join("none");
+        let diff = run(self.worktree, Some(&none), &diff, b"").await?;
+        let mut tracked = parse_tracked(&diff)?;
         self.drop_converted(&mut tracked).await?;
         self.drop_unordinary(&mut tracked).await?;
         Ok(tracked.into_iter().map(|t| t.file).collect())

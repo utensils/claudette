@@ -324,7 +324,14 @@ async fn line_ends_of_the_checkout_are_no_change() {
     write(d, "a.rs", LONG.replace('\n', "\r\n"));
     write(d, "b.rs", format!("{LONG}10\n").replace('\n', "\r\n"));
     let expected = [file("b.rs", S::Modified, Some((1, 0)))];
-    assert_eq!(read(d).await, expected);
+    // Git trusts its record of a file that is older than the index, and could
+    // then count the lines on disk for those it stores.
+    for age in [0, 3600] {
+        let b = std::fs::File::options().write(true).open(d.join("b.rs"));
+        let changed = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+        b.unwrap().set_modified(changed).unwrap();
+        assert_eq!(read(d).await, expected, "{age}");
+    }
 }
 
 #[cfg(unix)]
