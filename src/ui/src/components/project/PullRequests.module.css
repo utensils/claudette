@@ -135,7 +135,7 @@
 /* The last column stays pinned at the right edge, so the workspace (and its
    actions) is visible however narrow the table gets. */
 .scroll {
-  --pin-width: 184px;
+  --pin-width: 240px;
   container-type: inline-size;
   overflow-x: auto;
   /* Scrolls a focused element clear of the pinned column. */

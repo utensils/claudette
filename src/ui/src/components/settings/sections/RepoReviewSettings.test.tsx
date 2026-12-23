@@ -51,6 +51,7 @@ vi.mock("../../chat/useModelRegistry", () => ({
   ],
 }));
 
+import { useAppStore } from "../../../stores/useAppStore";
 import { RepoReviewSettings } from "./RepoReviewSettings";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
@@ -373,5 +374,14 @@ describe("RepoReviewSettings", () => {
     expect(container.textContent).toContain("repo_review_permission_review");
     expect(container.querySelector("details pre")!.textContent).toBe("RULES");
     expect(container.querySelector("select")).toBeNull();
+  });
+});
+
+describe("opened from the project page", () => {
+  it("focuses the prompt once it loaded, and uses the request up", async () => {
+    useAppStore.setState({ settingsFocus: "review" });
+    await render();
+    expect(document.activeElement).toBe(textarea());
+    expect(useAppStore.getState().settingsFocus).toBeNull();
   });
 });

@@ -85,6 +85,16 @@ function ReviewSettingsForm({ repoId }: { repoId: string }) {
   }, [repoId]);
   useEffect(load, [load]);
 
+  // "Edit project prompt" on the project page opens settings here.
+  const focused = useAppStore((s) => s.settingsFocus === "review");
+  const loaded = settings !== null;
+  useEffect(() => {
+    if (!focused || !loaded) return;
+    textarea.current?.scrollIntoView({ block: "center" });
+    textarea.current?.focus();
+    useAppStore.getState().clearSettingsFocus();
+  }, [focused, loaded]);
+
   const write = (
     call: () => Promise<ReviewSettingsInfo>,
     onError: (message: string) => void,
