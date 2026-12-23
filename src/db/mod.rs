@@ -129,6 +129,7 @@ mod usage;
 mod documents;
 
 mod claude_account;
+mod read_only;
 
 #[cfg(test)]
 pub(crate) mod test_support;
