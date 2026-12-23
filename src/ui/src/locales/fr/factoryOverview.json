@@ -119,6 +119,8 @@
     "stalled": "Le lead semble bloqué.",
     "no_decisions": "Aucune décision pour l'instant.",
     "decision_no": "D-{{seq}}",
+    "decisions_aria": "Décisions du lead",
+    "decision_reason": "Raison : {{reason}}",
     "ask_placeholder": "Demandez ou dites quelque chose au lead…",
     "ask_aria": "Écrire au lead",
     "no_session": "Le lead n'a pas encore de session à qui écrire.",

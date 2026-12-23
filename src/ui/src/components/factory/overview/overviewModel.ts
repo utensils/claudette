@@ -3,6 +3,7 @@
 // translation keys plus parameters. Nothing here formats a word.
 import type {
   AcceptanceProgress,
+  DecisionItem,
   DeliveryMode,
   FactoryOverview,
   FactoryStatusSnapshot,
@@ -264,6 +265,32 @@ export function overviewLeadState(o: FactoryOverview): LeadState | "idle" {
   if (state !== "waiting_for_run") return state;
   const queued = o.up_next.some((n) => n.waits_on.kind === "slot");
   return o.workers_busy === 0 && o.lanes_busy === 0 && !queued ? "idle" : state;
+}
+
+/**
+ * Lead decisions for the Overview panel, newest first. Prefers the full
+ * `overview.decisions` list; falls back to the compact `snapshot.recent_decisions`
+ * (sorted newest-first) for older backends that omit `overview.decisions`.
+ */
+export function leadDecisions(
+  overview: Pick<FactoryOverview, "decisions">,
+  snapshot: Pick<FactoryStatusSnapshot, "recent_decisions"> | undefined,
+): DecisionItem[] {
+  if (overview.decisions && overview.decisions.length > 0) {
+    return overview.decisions;
+  }
+  const fallback = snapshot?.recent_decisions ?? [];
+  if (fallback.length === 0) return [];
+  return [...fallback]
+    .sort((a, b) => (b.seq ?? b.event_id) - (a.seq ?? a.event_id))
+    .map((d) => ({
+      event_id: d.event_id,
+      seq: d.seq,
+      task_id: d.task_id,
+      text: d.summary,
+      reason: null,
+      created_at: d.created_at,
+    }));
 }
 
 export function leadAgentGlyph(state: LeadLineKey | null): FactoryAgentState {

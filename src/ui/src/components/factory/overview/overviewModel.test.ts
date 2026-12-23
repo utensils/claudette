@@ -5,6 +5,7 @@ import {
   approveKey,
   blockedOutside,
   laneView,
+  leadDecisions,
   leadLine,
   needView,
   notRunning,
@@ -16,7 +17,7 @@ import {
   tilesFor,
   waitsView,
 } from "./overviewModel";
-import { makeHealth, makeLaneRun, makeLanes, makeNeed, makeNext, makeOverview, makeStall } from "./overviewFixtures";
+import { makeDecision, makeHealth, makeLaneRun, makeLanes, makeNeed, makeNext, makeOverview, makeStall } from "./overviewFixtures";
 
 const pulse = (over: Partial<FactoryOverview>) => pulseFor(makeOverview(over));
 
@@ -336,5 +337,35 @@ describe("blockedOutside", () => {
     expect(
       blockedOutside([makeNext("a", { kind: "blocked", reason: "x" }), makeNext("b", { kind: "blocked", reason: "y" })]),
     ).toEqual({ count: 2, reason: "x" });
+  });
+});
+
+describe("leadDecisions", () => {
+  it("prefers full overview decisions when present", () => {
+    const full = [makeDecision(5, { text: "Full text", reason: "Because" }), makeDecision(4)];
+    const snap = makeSnapshot({}, { recent_decisions: [{ event_id: 1, seq: 1, task_id: null, summary: "Old", created_at: "2026-12-07T08:00:00Z" }] });
+    expect(leadDecisions(makeOverview({ decisions: full }), snap)).toEqual(full);
+  });
+
+  it("falls back to snapshot recent_decisions sorted newest first for older backends", () => {
+    const snap = makeSnapshot(
+      {},
+      {
+        recent_decisions: [
+          { event_id: 2, seq: 2, task_id: null, summary: "Second", created_at: "2026-12-07T08:00:00Z" },
+          { event_id: 5, seq: 5, task_id: null, summary: "Fifth", created_at: "2026-12-07T10:00:00Z" },
+          { event_id: 3, seq: 3, task_id: null, summary: "Third", created_at: "2026-12-07T09:00:00Z" },
+        ],
+      },
+    );
+    expect(leadDecisions(makeOverview(), snap).map((d) => [d.seq, d.text, d.reason])).toEqual([
+      [5, "Fifth", null],
+      [3, "Third", null],
+      [2, "Second", null],
+    ]);
+  });
+
+  it("returns empty when neither overview nor snapshot has decisions", () => {
+    expect(leadDecisions(makeOverview({ decisions: [] }), makeSnapshot())).toEqual([]);
   });
 });

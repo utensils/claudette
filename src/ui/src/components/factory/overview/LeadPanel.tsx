@@ -6,7 +6,7 @@ import { factoryErrorMessage } from "../../../utils/factoryError";
 import type { FactoryOverview, FactoryStatusSnapshot } from "../../../types/factory";
 import { agentLabel, formatAge } from "../factoryModel";
 import { Panel } from "../shared/Panel";
-import { leadAgentGlyph, leadLine, overviewLeadState } from "./overviewModel";
+import { leadAgentGlyph, leadDecisions, leadLine, overviewLeadState } from "./overviewModel";
 import { StallControls } from "./StallControls";
 import { useOverviewFormat } from "./useOverviewFormat";
 import styles from "./FactoryOverview.module.css";
@@ -19,11 +19,8 @@ interface LeadPanelProps {
   onChanged: () => void;
 }
 
-/** How many of the lead's latest decisions to show. */
-const DECISIONS = 4;
-
 /**
- * The lead: its state, its last decisions and a box to steer it. The box
+ * The lead: its state, its scrollable full decisions and a box to steer it. The box
  * sends through the same path as the Lead chat tab, so a held lead is woken
  * by the message exactly as it is there.
  */
@@ -39,7 +36,7 @@ export function LeadPanel({ factoryId, overview, snapshot, now, onChanged }: Lea
   const line = snapshot ? leadLine(snapshot, overviewLeadState(overview)) : overviewLeadState(overview);
   const sessionId = lead.chat_session_id ?? snapshot?.lead_session_id ?? null;
   const agent = agentLabel(lead.backend_id, lead.model, backends, "");
-  const decisions = (snapshot?.recent_decisions ?? []).slice(0, DECISIONS);
+  const decisions = leadDecisions(overview, snapshot);
 
   const send = async (e: FormEvent) => {
     e.preventDefault();
@@ -97,12 +94,19 @@ export function LeadPanel({ factoryId, overview, snapshot, now, onChanged }: Lea
       {decisions.length === 0 ? (
         <p className={styles.empty}>{t("lead.no_decisions")}</p>
       ) : (
-        <ul className={styles.decisions}>
+        <ul className={styles.decisions} tabIndex={0} aria-label={t("lead.decisions_aria")}>
           {decisions.map((d) => (
-            <li key={d.event_id} className={styles.decision}>
-              <span className={`${styles.mono} ${styles.dim}`}>{d.seq != null ? t("lead.decision_no", { seq: d.seq }) : ""}</span>
-              <span>{d.summary}</span>
-              <span className={`${styles.mono} ${styles.faint}`}>{formatAge(d.created_at, now, locale) ?? ""}</span>
+            <li key={d.event_id} className={styles.decision} data-decision-seq={d.seq ?? undefined}>
+              <span className={`${styles.mono} ${styles.dim} ${styles.decisionSeq}`}>
+                {d.seq != null ? t("lead.decision_no", { seq: d.seq }) : ""}
+              </span>
+              <div className={styles.decisionBody}>
+                <div className={styles.decisionText}>{d.text}</div>
+                {d.reason && <p className={styles.decisionReason}>{t("lead.decision_reason", { reason: d.reason })}</p>}
+              </div>
+              <span className={`${styles.mono} ${styles.faint} ${styles.decisionAge}`}>
+                {formatAge(d.created_at, now, locale) ?? ""}
+              </span>
             </li>
           ))}
         </ul>

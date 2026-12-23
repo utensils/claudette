@@ -1192,6 +1192,17 @@ export interface FinishedItem {
   changes_requested: boolean;
 }
 
+export interface DecisionItem {
+  event_id: number;
+  seq: number | null;
+  task_id: string | null;
+  /** Full decision text (without the appended `\n\nReason: …` suffix). */
+  text: string;
+  /** The `Reason:` the lead gave, when it gave one. */
+  reason: string | null;
+  created_at: string;
+}
+
 export interface FactoryOverview {
   factory_id: string;
   name: string;
@@ -1218,6 +1229,8 @@ export interface FactoryOverview {
   /** One per slot; at least max_workers. */
   lanes: Lane[];
   lead: LeadLane;
+  /** The lead's newest decisions (up to 200), newest first, with full text and optional reason. Absent from older backends. */
+  decisions?: DecisionItem[];
   up_next: NextItem[];
   /** Awaiting approval first, then up to 50 done, newest first. */
   finished: FinishedItem[];
