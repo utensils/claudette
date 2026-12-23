@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type RefObject } from "react
 import { useTranslation } from "react-i18next";
 import { listBots } from "../../../services/tauri/bots";
 import { useAppStore } from "../../../stores/useAppStore";
-import type { Bot, ListedBot } from "../../../types/bots";
+import type { Bot, BotList } from "../../../types/bots";
 import { Icon } from "../../ui";
 import { revealInvisible } from "../documents/docRefBlock";
 import { removeMentionToken } from "../documents/useDocumentMentionPicker";
@@ -15,14 +15,15 @@ const NONE: Bot[] = [];
 /**
  * The bots that would start if called now. Mirrors `bots::check_run`: one with
  * problems or behind another of the same handle never runs, and a repository's
- * are off while nothing says the workspace is trusted.
+ * needs the owner's approval (`access` is null without it) and a trusted
+ * workspace.
  */
-export function runnableBots(listed: readonly ListedBot[]): Bot[] {
-  return listed.flatMap((entry) =>
+export function runnableBots({ bots, workspace_trust }: BotList): Bot[] {
+  return bots.flatMap((entry) =>
     entry.bot !== null &&
     entry.issues.length === 0 &&
     entry.shadowed_by === null &&
-    entry.source !== "repository" &&
+    (entry.source !== "repository" || workspace_trust === "trusted") &&
     entry.access !== null
       ? [entry.bot]
       : [],
@@ -75,17 +76,19 @@ export function useBotMentionPicker({
   const added = useAppStore((s) => s.composerBots[sessionId] ?? NO_BOTS);
   const ownTab = useAppStore((s) => isBotSession(s.workflowRuns[workspaceId], sessionId));
   const enabled = mentionQuery !== null && !isRemote && !ownTab;
+  const codeTrust = useAppStore((s) => s.workspaces.find((w) => w.id === workspaceId)?.code_trust);
   const [bots, setBots] = useState<Bot[]>(NONE);
   const [failed, setFailed] = useState(false);
 
-  // Read again each time the picker opens: Settings may have changed them.
+  // Read again each time the picker opens: Settings may have changed them. Also
+  // when the owner allows the workspace's code, or new code closes it again.
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    listBots(repoId ?? null)
+    listBots(repoId ?? null, workspaceId)
       .then((list) => {
         if (cancelled) return;
-        setBots(runnableBots(list.bots));
+        setBots(runnableBots(list));
         setFailed(false);
       })
       .catch((err: unknown) => {
@@ -97,7 +100,7 @@ export function useBotMentionPicker({
     return () => {
       cancelled = true;
     };
-  }, [enabled, repoId]);
+  }, [enabled, repoId, workspaceId, codeTrust]);
 
   const matches = useMemo(
     () => (enabled ? matchBots(bots, mentionQuery ?? "", added) : NONE),

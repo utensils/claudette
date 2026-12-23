@@ -40,13 +40,20 @@ fn update_in(db: &Database, handle: &str, bot: Bot) -> CmdResult<SavedBot> {
     bots::store::update(db, handle, bot, &lacks_commands(db)).map_err(command_error)
 }
 
-/// The bots in effect for a repository, or the app's without one.
+/// The bots in effect for a repository, or the app's without one. With a
+/// workspace, the list also says whether that is trusted.
 #[tauri::command]
 pub async fn list_bots(
     repository_id: Option<String>,
+    workspace_id: Option<String>,
     state: State<'_, AppState>,
 ) -> CmdResult<BotList> {
-    bots::effective::list(&open_db(&state)?, repository_id.as_deref()).map_err(command_error)
+    let (db, repository_id) = (open_db(&state)?, repository_id.as_deref());
+    match workspace_id {
+        Some(id) => bots::effective::list_for_workspace(&db, repository_id, &id),
+        None => bots::effective::list(&db, repository_id),
+    }
+    .map_err(command_error)
 }
 
 #[tauri::command]

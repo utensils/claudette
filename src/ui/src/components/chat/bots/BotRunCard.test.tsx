@@ -84,6 +84,12 @@ describe("the card of a bot run", () => {
     if (state === "failed") expect(card().textContent).toContain(t("bot_failed_time_limit"));
   });
 
+  it("says when a repository's bot failed because the workspace is not trusted", async () => {
+    const failed = runAgent("reviewer", { status: "failed", error: "workspace_not_trusted" });
+    await show(run({ status: "done", ended_at: END, agents: [failed] }));
+    expect(card().textContent).toContain(t("bot_error_not_trusted"));
+  });
+
   it("says what an editing bot waits for, and can stop it", async () => {
     useAppStore.setState({
       sessionsByWorkspace: { [WS]: [session(CHAT), { ...session("chat-2"), name: "Other chat" }] },

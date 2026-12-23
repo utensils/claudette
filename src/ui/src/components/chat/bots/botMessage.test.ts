@@ -33,7 +33,7 @@ describe("bot messages", () => {
 
 describe("the bots the picker offers", () => {
   it("leaves out every bot that would not start", () => {
-    const offered = runnableBots([
+    const bots = [
       listed("ok", "Ok"),
       listed("review", "Review", { source: "app", access: "review" }),
       listed("broken", "Broken", { issues: [{ issue: "no_instructions" }] }),
@@ -42,8 +42,12 @@ describe("the bots the picker offers", () => {
       listed("editor", "Editor", { access: "standard" }),
       listed("off", "Off", { access: null }),
       listed("unread", "Unread", { bot: null }),
-    ]);
+    ];
+    const list = { bots, repository_problem: null };
+    const offered = runnableBots(list);
     expect(offered.map((b) => b.handle)).toEqual(["ok", "review", "editor"]);
+    const trusted = runnableBots({ ...list, workspace_trust: "trusted" });
+    expect(trusted.map((b) => b.handle)).toEqual(["ok", "review", "repo", "editor"]);
     expect(matchBots(offered, "K", [{ handle: "OK", name: "Ok" }])).toEqual([]);
     expect(matchBots(offered, "rev", []).map((b) => b.handle)).toEqual(["review"]);
   });

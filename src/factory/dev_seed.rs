@@ -1384,8 +1384,14 @@ mod tests {
         assert_eq!((o.done, o.total), (3, 14));
         assert!(o.acceptance.values().any(|a| a.met > 0));
         assert!(!o.up_next.is_empty() && !o.finished.is_empty());
-        let rows =
-            crate::factory::insights::factories_overview(&db, now - Duration::hours(6)).unwrap();
+        // At the same `now`: the health counts seconds.
+        let rows = crate::factory::insights::factories_overview_with(
+            &db,
+            now - Duration::hours(6),
+            now,
+            &crate::factory::stall::StallInputs::from_settings(&db).unwrap(),
+        )
+        .unwrap();
         let row = rows.iter().find(|r| r.factory_id == f.id).unwrap();
         assert_eq!(row.health.as_ref(), Some(&o.health));
         assert_eq!(

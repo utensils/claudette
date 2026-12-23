@@ -979,6 +979,64 @@ describe("where a chat message goes", () => {
     warn.mockRestore();
   });
 
+  describe("a repository's bots", () => {
+    const offered = () =>
+      [...document.querySelectorAll('[data-testid="bot-mention-option"]')].map((o) => o.textContent);
+    const approved = { source: "repository", approval: "approved", access: "review" } as const;
+    let trust: string | null | undefined;
+    beforeEach(() => {
+      const answer = mocks.invoke.getMockImplementation()!;
+      mocks.invoke.mockImplementation(async (cmd, args) => {
+        if (cmd !== "list_bots") return answer(cmd, args);
+        const { workspaceId } = args as Args;
+        return {
+          bots: [
+            listed("own-look", "Own look"),
+            listed("look", "Look", approved),
+            listed("new-look", "New look", { ...approved, approval: "needed", access: null }),
+            listed("old-look", "Old look", { ...approved, approval: "outdated", access: null }),
+          ],
+          repository_problem: null,
+          workspace_trust: workspaceId === WS ? trust : null,
+        };
+      });
+    });
+
+    it("are offered when approved and the workspace is trusted", async () => {
+      trust = "trusted";
+      await open();
+      await type("@look");
+      await settle();
+      expect(offered()).toHaveLength(2);
+      expect(offered()[1]).toContain("Look");
+    });
+
+    it.each(["untrusted", "unknown", null, undefined])(
+      "are left out when the workspace's trust is %s",
+      async (value) => {
+        trust = value;
+        await open();
+        await type("@look");
+        await settle();
+        expect(offered()).toHaveLength(1);
+        expect(offered()[0]).toContain("Own look");
+      },
+    );
+
+    it("appear once the owner allows the workspace's code", async () => {
+      trust = "untrusted";
+      useAppStore.setState({ workspaces: [workspace({ code_trust: "untrusted" })] });
+      await open();
+      await type("@look");
+      await settle();
+      expect(offered()).toHaveLength(1);
+      trust = "trusted";
+      await act(async () => useAppStore.getState().updateWorkspace(WS, { code_trust: "trusted" }));
+      await settle();
+      expect(offered()).toHaveLength(2);
+    });
+  });
+
   it("offers no bots in a remote workspace", async () => {
     useAppStore.setState({ workspaces: [workspace({ remote_connection_id: "remote-1" })] });
     await open();
