@@ -245,6 +245,14 @@ async fn what_git_stores_in_another_form_has_no_count() {
     write(d, "list.rs", lines(5000));
     assert_eq!(count_of(d, "list.rs").await, None);
 
+    // Too short for its one stored line to be a long one.
+    let dir = repository(&[]);
+    let d = dir.path();
+    write(d, ".gitattributes", "*.rs working-tree-encoding=UTF-16LE");
+    write(d, "list.rs", "a;\n\n".repeat(100));
+    git(d, &["add", "."]);
+    assert_eq!(count_of(d, "list.rs").await, None);
+
     let dir = repository(&[]);
     let d = dir.path();
     let inner = d.join("inner");
@@ -347,4 +355,77 @@ async fn an_older_git_is_an_error() {
     let other = change::run(path, None, &["rev-parse", "--verify", "nothing"], b"").await;
     let other = other.unwrap_err();
     assert!(!other.contains("2.41"), "{other}");
+}
+
+/// A count is given only when the lines are lines, for files git tracks and for
+/// those it does not.
+#[tokio::test]
+async fn only_ordinary_text_has_a_count() {
+    let longest = "x".repeat(4096);
+    let cases = [
+        ("ordinary", lines(600), Some(600)),
+        ("no last end", "a\nb".into(), Some(2)),
+        ("windows", lines(600).replace('\n', "\r\n"), Some(600)),
+        // Longer than what is read at a time.
+        ("large", lines(50_000), Some(50_000)),
+        (
+            "large windows",
+            lines(50_000).replace('\n', "\r\n"),
+            Some(50_000),
+        ),
+        ("longest", format!("a\n{longest}\nb\n"), Some(3)),
+        ("too long", format!("a\n{longest}x\nb\n"), None),
+        ("too long at the end", format!("a\n{longest}x"), None),
+        ("one line", "x();".repeat(25_000), None),
+        ("old mac", lines(600).replace('\n', "\r"), None),
+        ("one lone return", "a\r\nb\rc\r\n".into(), None),
+        ("doubled return", "a\r\r\nb\n".into(), None),
+        ("return at the end", "a\nb\r".into(), None),
+    ];
+    let dir = repository(&[]);
+    let d = dir.path();
+    let mut expected = Vec::new();
+    for (name, text, count) in &cases {
+        write(d, name, text);
+        expected.push(file(name, S::Added, count.map(|n| (n, 0))));
+    }
+    expected.sort_by(|a, b| a.path.cmp(&b.path));
+    assert_eq!(read(d).await, expected, "untracked");
+    git(d, &["config", "core.autocrlf", "false"]);
+    git(d, &["add", "."]);
+    assert_eq!(read(d).await, expected, "tracked");
+}
+
+/// Nothing new is in a file that only moved or went away.
+#[tokio::test]
+async fn an_unchanged_or_deleted_long_line_needs_no_look() {
+    let long = "x".repeat(100_000);
+    let dir = repository(&[("gone.js", &long), ("old.js", &long.replace('x', "y"))]);
+    let d = dir.path();
+    git(d, &["mv", "old.js", "new.js"]);
+    std::fs::remove_file(d.join("gone.js")).unwrap();
+    let moved = ChangedFile {
+        previous_path: Some("old.js".into()),
+        ..file("new.js", S::Renamed, Some((0, 0)))
+    };
+    assert_eq!(
+        read(d).await,
+        [file("gone.js", S::Deleted, Some((0, 1))), moved]
+    );
+}
+
+#[tokio::test]
+async fn more_text_than_can_be_looked_at_is_an_error() {
+    let line = "x".repeat(1023) + "\n";
+    let half = line.repeat(130 * 1024);
+    let dir = repository(&[]);
+    let d = dir.path();
+    let path = d.to_str().unwrap();
+    write(d, "a", &half);
+    write(d, "b", &half);
+    let untracked = change::read(path, "main").await.unwrap_err();
+    assert!(untracked.contains("larger than 256 MB"), "{untracked}");
+    git(d, &["-c", "core.compression=0", "add", "."]);
+    let tracked = change::read(path, "main").await.unwrap_err();
+    assert!(tracked.contains("changed files are larger"), "{tracked}");
 }

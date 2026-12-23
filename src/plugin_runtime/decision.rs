@@ -169,9 +169,10 @@ pub struct ChangedFile {
     pub status: ChangeStatus,
     /// Set for renames; `nil` in Lua otherwise.
     pub previous_path: Option<String>,
-    /// `nil` in Lua when nobody could count the lines: binary content, a
-    /// submodule, a file git stores in another form (LFS). It can hold any
-    /// amount of code, so a plugin must not read it as zero.
+    /// `nil` in Lua when there are no lines to count: binary content, a very
+    /// long line (minified and many generated files), lone carriage returns, a
+    /// submodule, a file git stores in another form (LFS, another encoding). It
+    /// can hold any amount of code, so a plugin must not read it as zero.
     pub lines_added: Option<u32>,
     /// See [`Self::lines_added`].
     pub lines_removed: Option<u32>,

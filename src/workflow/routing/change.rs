@@ -2,7 +2,14 @@
 //!
 //! The change comes from the code under review, which may try to look smaller
 //! than it is. Nothing is left out in silence: what cannot be told in full is an
-//! error, and a file whose lines nobody can count has no count.
+//! error.
+//!
+//! **The promise about line counts:** a file has one only if what git stores is
+//! ordinary text with lines of ordinary length: no line over [`MAX_LINE`], no
+//! carriage return that does not end a line together with a line feed, nothing
+//! binary. Minified and many generated files have no count either. A count is a
+//! hint about size for the plugin and no proof that a change is harmless. The
+//! card shows the owner which bots were chosen and why.
 //!
 //! "The change" is what git would commit if everything were added now. It is
 //! collected in a copy of the index, which leaves the real one alone, and then
@@ -14,16 +21,18 @@
 //! - **`.gitattributes`**, in any folder, can call a file binary (`-diff`,
 //!   `binary`) or give it a diff driver, and its lines are then not counted. The
 //!   comparison reads attributes from the empty tree instead ([`ATTRIBUTES`]).
-//! - **`eol`, `text`, `working-tree-encoding` and `ident`** still apply when the
-//!   files are collected, or a checkout with other line ends would look changed.
-//!   They hide only what a commit would not hold either: line ends, the
-//!   encoding, and the text git itself puts inside `$Id$`.
-//! - **`filter`** makes git store something else than the file, such as an LFS
-//!   pointer of three lines. A tracked file with a filter has no count.
+//! - **`eol`, `text` and `ident`** still apply when the files are collected, or
+//!   a checkout with other line ends would look changed. They hide only what a
+//!   commit would not hold either: line ends, and the text git itself puts
+//!   inside `$Id$`.
+//! - **`filter` and `working-tree-encoding`** make git store something else than
+//!   the file: an LFS pointer of three lines, or text read in another encoding.
+//!   A tracked file with either has no count.
 //! - **A NUL** in a file makes git call it binary. It has no count.
-//! - **`.gitignore`** hides untracked files, and that is right: they are no part
-//!   of what would be committed, and build output would drown the rest. The
-//!   changed `.gitignore` is itself listed, and a tracked file always is.
+//! - **`.gitignore`** hides untracked files, also from the plugin: a file the
+//!   branch ignores is on disk, can be run, and is not listed. It is no part of
+//!   what would be committed, and build output would drown the rest. The changed
+//!   `.gitignore` is itself listed, and a tracked file always is.
 //! - **Submodules** are listed when they point to another commit, whatever
 //!   `.gitmodules` says to ignore. What that brings is not in this repository,
 //!   so there is no count. Neither has a repository inside this one that is not
@@ -45,7 +54,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin};
 
 use crate::code_trust::git_guard;
 use crate::diff;
@@ -54,8 +64,13 @@ use crate::plugin_runtime::decision::{ChangeStatus, ChangedFile};
 /// Most changed files a plugin is given. Their tables take 6 MB of the
 /// plugin's memory.
 pub const MAX_FILES: usize = 10_000;
-/// Most bytes read to count the lines of files git does not track.
-const MAX_UNTRACKED_BYTES: u64 = 256 * 1024 * 1024;
+/// Most bytes read to look at the lines of the files git tracks, and again of
+/// those it does not.
+const MAX_BYTES: u64 = 256 * 1024 * 1024;
+/// Longest line, in bytes, of a file whose lines are counted. Code written by
+/// people stays far below it. Whatever keeps git from seeing the line ends of a
+/// large file leaves a longer one.
+const MAX_LINE: usize = 4_096;
 /// Where git looks for a NUL to call a file binary.
 const BINARY_PROBE: usize = 8_000;
 /// The option that says where attributes come from. Since git 2.41. An older
@@ -175,6 +190,7 @@ impl<'a> Index<'a> {
             "diff",
             "--cached",
             "--raw",
+            "--no-abbrev",
             "--numstat",
             "-z",
             "-M",
@@ -187,28 +203,101 @@ impl<'a> Index<'a> {
             base,
             "--",
         ];
-        let mut files = parse_tracked(&self.git(&diff, b"").await?)?;
+        let mut tracked = parse_tracked(&self.git(&diff, b"").await?)?;
+        self.drop_converted(&mut tracked).await?;
+        self.drop_unordinary(&mut tracked).await?;
+        Ok(tracked.into_iter().map(|t| t.file).collect())
+    }
+
+    /// Take the count from files that git stores in another form.
+    async fn drop_converted(&self, tracked: &mut [Tracked]) -> Result<(), String> {
+        const CONVERT: [&str; 2] = ["filter", "working-tree-encoding"];
         let mut paths = Vec::new();
-        for file in &files {
+        for Tracked { file, .. } in &*tracked {
             paths.extend_from_slice(file.path.as_bytes());
             paths.push(0);
         }
-        // `<path> <attribute> <value>` for each, in the same order.
-        let filters = ["check-attr", "-z", "--stdin", "filter"];
-        let filters = self.git(&filters, &paths).await?;
-        let filters: Vec<&[u8]> = filters.split(|b| *b == 0).collect();
-        let mut filters = filters.as_chunks::<3>().0.iter();
-        for file in &mut files {
-            match filters.next() {
-                Some([path, _, value]) if *path == file.path.as_bytes() => {
-                    if !matches!(*value, b"unspecified" | b"unset") {
-                        (file.lines_added, file.lines_removed) = (None, None);
+        // `<path> <attribute> <value>` for each path and attribute, in order.
+        let mut check = vec!["check-attr", "-z", "--stdin"];
+        check.extend(CONVERT);
+        let answers = self.git(&check, &paths).await?;
+        let answers: Vec<&[u8]> = answers.split(|b| *b == 0).collect();
+        let mut answers = answers.as_chunks::<3>().0.iter();
+        for Tracked { file, .. } in tracked {
+            for attribute in CONVERT {
+                match answers.next() {
+                    Some([path, name, value])
+                        if *path == file.path.as_bytes() && *name == attribute.as_bytes() =>
+                    {
+                        if !matches!(*value, b"unspecified" | b"unset") {
+                            uncount(file);
+                        }
                     }
+                    _ => return Err("git did not say which files it converts".into()),
                 }
-                _ => return Err("git did not say which files have a filter".into()),
             }
         }
-        Ok(files)
+        Ok(())
+    }
+
+    /// Take the count from files whose stored new content is not ordinary text.
+    async fn drop_unordinary(&self, tracked: &mut [Tracked]) -> Result<(), String> {
+        let counted = |t: &&mut Tracked| {
+            t.file.status != ChangeStatus::Deleted
+                // The same content under another name or mode.
+                && !matches!((t.file.lines_added, t.file.lines_removed), (None, _) | (Some(0), Some(0)))
+        };
+        let mut tracked: Vec<&mut Tracked> = tracked.iter_mut().filter(counted).collect();
+        let mut wanted = Vec::new();
+        for t in &tracked {
+            wanted.extend_from_slice(&t.blob);
+            wanted.push(b'\n');
+        }
+        let index = self.dir.path().join("index");
+        let args = ["cat-file", "--batch"];
+        let mut child = start(self.worktree, Some(&index), &args, Stdio::null()).await?;
+        let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+        let failed = |e: std::io::Error| format!("the change could not be read: {e}");
+        let read = async {
+            let mut output = BufReader::new(stdout.ok_or("git has no output")?);
+            let mut left = MAX_BYTES;
+            for t in &mut tracked {
+                // `<hash> blob <size>`, the content, and a line feed.
+                let mut header = String::new();
+                output.read_line(&mut header).await.map_err(failed)?;
+                let size = header.trim_end().rsplit_once(" blob ");
+                let size = size.and_then(|(_, size)| size.parse::<u64>().ok());
+                let path = &t.file.path;
+                let size = size.ok_or_else(|| format!("git could not read the new {path:?}"))?;
+                left = left
+                    .checked_sub(size)
+                    .ok_or_else(|| too_much("changed files"))?;
+                let mut lines = Lines::default();
+                let mut content = (&mut output).take(size);
+                loop {
+                    let bytes = content.fill_buf().await.map_err(failed)?;
+                    if bytes.is_empty() {
+                        break;
+                    }
+                    lines.add(bytes);
+                    let read = bytes.len();
+                    content.consume(read);
+                }
+                if content.limit() > 0 || output.read_u8().await.map_err(failed)? != b'\n' {
+                    return Err(format!("git could not read the new {path:?}"));
+                }
+                if lines.count().is_none() {
+                    uncount(&mut t.file);
+                }
+            }
+            Ok(())
+        };
+        // When reading ends early, so does writing.
+        let write = async {
+            feed(stdin, &wanted).await;
+            Ok(())
+        };
+        tokio::try_join!(write, read).map(drop)
     }
 
     async fn git(&self, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
@@ -241,12 +330,27 @@ fn entries(output: &[u8]) -> impl Iterator<Item = &[u8]> {
     output.split(|b| *b == 0).filter(|entry| !entry.is_empty())
 }
 
-pub(super) async fn run(
+/// A tracked file, and the hash of its new content.
+struct Tracked {
+    file: ChangedFile,
+    blob: Vec<u8>,
+}
+
+fn uncount(file: &mut ChangedFile) {
+    (file.lines_added, file.lines_removed) = (None, None);
+}
+
+fn too_much(what: &str) -> String {
+    let limit = MAX_BYTES / (1024 * 1024);
+    format!("the {what} are larger than {limit} MB together")
+}
+
+async fn start(
     worktree: &str,
     index: Option<&Path>,
     args: &[&str],
-    input: &[u8],
-) -> Result<Vec<u8>, String> {
+    stderr: Stdio,
+) -> Result<Child, String> {
     let failed = |e: std::io::Error| format!("the change could not be read: {e}");
     let mut command = git_guard::command_in(worktree).await.map_err(failed)?;
     if let Some(index) = index {
@@ -258,17 +362,28 @@ pub(super) async fn run(
     }
     command.args(args).kill_on_drop(true);
     command.stdin(Stdio::piped());
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(failed)?;
+    command.stdout(Stdio::piped()).stderr(stderr);
+    command.spawn().map_err(failed)
+}
+
+async fn feed(stdin: Option<ChildStdin>, input: &[u8]) {
+    if let Some(mut stdin) = stdin {
+        // Git may end early, and then its own message says why.
+        let _ = stdin.write_all(input).await;
+    }
+}
+
+pub(super) async fn run(
+    worktree: &str,
+    index: Option<&Path>,
+    args: &[&str],
+    input: &[u8],
+) -> Result<Vec<u8>, String> {
+    let failed = |e: std::io::Error| format!("the change could not be read: {e}");
+    let mut child = start(worktree, index, args, Stdio::piped()).await?;
     let stdin = child.stdin.take();
     // At the same time, or both could wait for the other with a full pipe.
-    let write = async {
-        if let Some(mut stdin) = stdin {
-            // Git may end early, and then its own message says why.
-            let _ = stdin.write_all(input).await;
-        }
-    };
-    let ((), output) = tokio::join!(write, child.wait_with_output());
+    let ((), output) = tokio::join!(feed(stdin, input), child.wait_with_output());
     let output = output.map_err(failed)?;
     if output.status.success() {
         return Ok(output.stdout);
@@ -295,10 +410,10 @@ fn text(path: &[u8]) -> Result<String, String> {
 /// Read `git diff --raw --numstat -z`: first a record for each file, which
 /// begins with a colon, and then the line counts of each. A submodule gets
 /// none: git counts the line that names its commit.
-fn parse_tracked(output: &[u8]) -> Result<Vec<ChangedFile>, String> {
+fn parse_tracked(output: &[u8]) -> Result<Vec<Tracked>, String> {
     let unreadable = || "git described the change in a form that cannot be read".to_string();
     let mut fields = output.split(|b| *b == 0);
-    let mut files: Vec<ChangedFile> = Vec::new();
+    let mut files: Vec<Tracked> = Vec::new();
     // Where each is in `files`, and whether its lines can be counted.
     let mut by_path: HashMap<String, (usize, bool)> = HashMap::new();
     while let Some(field) = fields.next() {
@@ -313,6 +428,8 @@ fn parse_tracked(output: &[u8]) -> Result<Vec<ChangedFile>, String> {
         if field[0] == b':' {
             // `:<mode> <mode> <hash> <hash> <status>`
             let status = field.rsplit(|b| *b == b' ').next().unwrap_or_default();
+            let blob = field.split(|b| *b == b' ').nth(3);
+            let blob = blob.ok_or_else(unreadable)?.to_vec();
             let modes = field[1..].split(|b| *b == b' ').take(2);
             let countable = { modes }.all(|mode| mode != SUBMODULE);
             let first = path().ok_or_else(unreadable)??;
@@ -332,13 +449,14 @@ fn parse_tracked(output: &[u8]) -> Result<Vec<ChangedFile>, String> {
                 continue;
             }
             by_path.insert(path.clone(), (files.len(), countable));
-            files.push(ChangedFile {
+            let file = ChangedFile {
                 path,
                 status,
                 previous_path,
                 lines_added: None,
                 lines_removed: None,
-            });
+            };
+            files.push(Tracked { file, blob });
         } else {
             // `<added>\t<removed>\t<path>`. For a rename the path is empty, and
             // the old and the new one follow.
@@ -362,7 +480,8 @@ fn parse_tracked(output: &[u8]) -> Result<Vec<ChangedFile>, String> {
             };
             let (added, removed) = (count(added)?, count(removed)?);
             if countable {
-                (files[at].lines_added, files[at].lines_removed) = (added, removed);
+                let file = &mut files[at].file;
+                (file.lines_added, file.lines_removed) = (added, removed);
             }
         }
     }
@@ -370,7 +489,7 @@ fn parse_tracked(output: &[u8]) -> Result<Vec<ChangedFile>, String> {
 }
 
 fn read_untracked(root: &Path, paths: Vec<String>) -> Result<Vec<ChangedFile>, String> {
-    let mut left = MAX_UNTRACKED_BYTES;
+    let mut left = MAX_BYTES;
     let mut files = Vec::with_capacity(paths.len());
     for path in paths {
         let lines = count_lines(&root.join(&path), &mut left)
@@ -386,8 +505,48 @@ fn read_untracked(root: &Path, paths: Vec<String>) -> Result<Vec<ChangedFile>, S
     Ok(files)
 }
 
-/// The lines git would count if the file were added. `None` for a binary file
-/// and for a repository inside this one. Spends `left`.
+/// The lines of a file, read piece by piece.
+#[derive(Default)]
+struct Lines {
+    ended: u32,
+    /// Bytes in the line that has not ended.
+    open: usize,
+    size: usize,
+    /// The last byte was a carriage return.
+    returned: bool,
+    /// Something in it is not ordinary text. See the module's promise.
+    unordinary: bool,
+}
+
+impl Lines {
+    fn add(&mut self, bytes: &[u8]) {
+        let probe = BINARY_PROBE.saturating_sub(self.size).min(bytes.len());
+        self.unordinary |= bytes[..probe].contains(&0);
+        self.size = self.size.saturating_add(bytes.len());
+        for byte in bytes {
+            if self.unordinary {
+                return;
+            }
+            if *byte == b'\n' {
+                self.ended = self.ended.saturating_add(1);
+                self.open = 0;
+            } else {
+                self.open += 1;
+                self.unordinary = self.returned || self.open > MAX_LINE;
+            }
+            self.returned = *byte == b'\r';
+        }
+    }
+
+    /// The lines git counts. A last line without an end counts too.
+    fn count(&self) -> Option<u32> {
+        let ordinary = !self.unordinary && !self.returned;
+        ordinary.then(|| self.ended.saturating_add(u32::from(self.open > 0)))
+    }
+}
+
+/// The lines git would count if the file were added. `None` when it is not
+/// ordinary text, and for a repository inside this one. Spends `left`.
 fn count_lines(path: &Path, left: &mut u64) -> std::io::Result<Option<u32>> {
     let kind = std::fs::symlink_metadata(path)?.file_type();
     if kind.is_symlink() {
@@ -397,28 +556,18 @@ fn count_lines(path: &Path, left: &mut u64) -> std::io::Result<Option<u32>> {
     if !kind.is_file() {
         return Ok(None);
     }
-    let mut file = File::open(path)?.take(*left + 1);
+    let mut file = Read::take(File::open(path)?, *left + 1);
     let mut buffer = vec![0; 64 * 1024];
-    let (mut lines, mut size, mut last) = (0u32, 0usize, b'\n');
-    loop {
+    let mut lines = Lines::default();
+    while !lines.unordinary {
         let read = file.read(&mut buffer)?;
         if read == 0 {
             break;
         }
-        let bytes = &buffer[..read];
-        let probe = BINARY_PROBE.saturating_sub(size).min(read);
-        if bytes[..probe].contains(&0) {
-            return Ok(None);
-        }
-        size += read;
-        *left = left.checked_sub(read as u64).ok_or_else(|| {
-            let limit = MAX_UNTRACKED_BYTES / (1024 * 1024);
-            std::io::Error::other(format!("files git does not track exceed {limit} MB"))
-        })?;
-        let ends = bytes.iter().filter(|b| **b == b'\n').count();
-        lines = lines.saturating_add(ends as u32);
-        last = bytes[read - 1];
+        *left = left
+            .checked_sub(read as u64)
+            .ok_or_else(|| std::io::Error::other(too_much("files git does not track")))?;
+        lines.add(&buffer[..read]);
     }
-    // A last line without an end counts too.
-    Ok(Some(lines.saturating_add(u32::from(last != b'\n'))))
+    Ok(lines.count())
 }

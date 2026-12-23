@@ -4,9 +4,12 @@
 --   args.files  list of { path, status, previous_path, lines_added, lines_removed }
 --               status is "added", "modified", "deleted" or "renamed";
 --               previous_path is nil unless renamed; lines_added and lines_removed are
---               nil when nobody could count them: a file with binary content, a
---               submodule, or one that git stores in another form (LFS). It can hold
---               any amount of code, so never read nil as zero
+--               nil when the file has no lines to count: binary content, a line of
+--               over 4,096 bytes (minified and many generated files), lone carriage
+--               returns, a submodule, or a file that git stores in another form
+--               (LFS, another encoding). It can hold any amount of code, so never
+--               read nil as zero. A count is a hint about size and no proof that a
+--               change is harmless
 --   args.task   { title, description }
 -- and expects { use = { "bot-handle", ... }, reason = "..." }.
 --

@@ -24,7 +24,7 @@
       "type": "text",
       "key": "risky_bots",
       "label": "Bots for risky changes",
-      "description": "Bot handles, separated by commas. Used when a change touches sensitive code, is large, or has a file whose lines cannot be counted, such as an image.",
+      "description": "Bot handles, separated by commas. Used when a change touches sensitive code, is large, or has a file whose lines cannot be counted, such as an image or a minified file.",
       "default": "reviewer, security-reviewer"
     },
     {

@@ -211,11 +211,16 @@ async fn docs_and_risky_changes_get_different_reviewers() {
 async fn a_change_cannot_look_smaller_than_it_is() {
     let large = "text\n".repeat(5000);
     let hidden = format!("\0{large}");
+    let uncounted = "list.rs cannot be counted";
+    let utf16 = "*.rs working-tree-encoding=UTF-16LE";
+    let returns = large.replace('\n', "\r");
+    let one_line = "f();".repeat(25_000);
     for (files, why) in [
-        (
-            &[("list.rs", hidden.as_str())][..],
-            "list.rs cannot be counted",
-        ),
+        (&[("list.rs", hidden.as_str())][..], uncounted),
+        // 25,000 bytes, a whole number of UTF-16 units.
+        (&[("list.rs", &large), (".gitattributes", utf16)], uncounted),
+        (&[("list.rs", &returns)], uncounted),
+        (&[("list.rs", &one_line)], uncounted),
         (
             &[("README.md", hidden.as_str())],
             "README.md cannot be counted",
@@ -233,6 +238,24 @@ async fn a_change_cannot_look_smaller_than_it_is() {
         assert_eq!(at_work, ["reviewer", "security-reviewer"], "{why}");
         let reason = choice.unwrap().reason;
         assert!(reason.contains(why), "{reason}");
+    }
+
+    // Ordinary text keeps its count, whatever its line ends.
+    for end in ["\n", "\r\n"] {
+        for (lines, bots, why) in [
+            (499, &["reviewer"][..], "Ordinary"),
+            (500, &["reviewer", "security-reviewer"], "(500 lines)"),
+        ] {
+            let f = Fixture::with_change(&[("list.rs", &format!("text{end}").repeat(lines))]);
+            let repo = f.dir.path().join("repo");
+            git(&repo, &["config", "core.autocrlf", "false"]);
+            git(&repo, &["add", "."]);
+            let run = f.run_routed(ROUTER, json!({})).await;
+            let (at_work, choice) = f.chosen(&run);
+            assert_eq!(at_work, bots, "{end:?}");
+            let reason = choice.unwrap().reason;
+            assert!(reason.contains(why), "{reason}");
+        }
     }
 }
 
