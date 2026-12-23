@@ -162,6 +162,7 @@ pub async fn archive_chat_session(
         .map_err(|e| e.to_string())?
         .ok_or("Session not found")?;
     let workspace_id = session.workspace_id.clone();
+    crate::commands::workflow::on_session_closed(&app, &session_id).await;
 
     // Stop and remove the live agent for this session. Capture the PID under
     // the lock, then drop the lock before the async stop.

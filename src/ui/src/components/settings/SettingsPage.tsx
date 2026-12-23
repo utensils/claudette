@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { leaveSettingsSection } from "../../hooks/useSettingsLeaveGuard";
 import { useAppStore } from "../../stores/useAppStore";
 import { SettingsSidebar } from "./SettingsSidebar";
 import { SettingsToolbar, type SettingsScope } from "./SettingsToolbar";
@@ -60,6 +61,9 @@ const GitSettings = lazy(() =>
 );
 const FactoriesSettings = lazy(() =>
   import("./sections/FactoriesSettings").then((m) => ({ default: m.FactoriesSettings })),
+);
+const BotsSettings = lazy(() =>
+  import("./sections/BotsSettings").then((m) => ({ default: m.BotsSettings })),
 );
 const RepoSettings = lazy(() =>
   import("./sections/RepoSettings").then((m) => ({ default: m.RepoSettings })),
@@ -131,6 +135,7 @@ function SectionContent({
   if (section === "storage") return <StorageSettings />;
   if (section === "git") return <GitSettings />;
   if (section === "factories") return <FactoriesSettings />;
+  if (section === "bots") return <BotsSettings />;
   if (section === "keyboard") return <KeyboardSettings />;
   if (section === "cli") return <CliSettings />;
   if (section === "claude-flags")
@@ -278,9 +283,15 @@ export function SettingsPage() {
           <div className={wide ? pageStyles.pageWide : pageStyles.page}>
             <SettingsToolbar
               query={query}
-              onQueryChange={setQuery}
+              onQueryChange={(next) => {
+                // Results take the section's place.
+                if (next.trim() === "") setQuery(next);
+                else leaveSettingsSection(() => setQuery(next));
+              }}
               modifiedOnly={modifiedOnly}
-              onModifiedOnlyChange={setModifiedOnly}
+              onModifiedOnlyChange={(next) => {
+                leaveSettingsSection(() => setModifiedOnly(next));
+              }}
               modifiedTotal={modifiedTotal}
               scope={scopeProp}
               autoFocusSearch={settingsFocus === null}

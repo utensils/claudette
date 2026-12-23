@@ -1,0 +1,95 @@
+-- Review router: an example decision plugin.
+--
+-- Claudette calls `M.agents(args)` with
+--   args.files  list of { path, status, previous_path, lines_added, lines_removed }
+--               status is "added", "modified", "deleted" or "renamed";
+--               previous_path is nil unless renamed; line counts are nil for binary files
+--   args.task   { title, description }
+-- and expects { use = { "bot-handle", ... }, reason = "..." }.
+--
+-- A decision plugin can only decide. `host` has json_decode, json_encode,
+-- config and log, and there are no random numbers or clock.
+
+local M = {}
+
+local DOC_EXTENSIONS = { md = true, mdx = true, txt = true, rst = true, adoc = true }
+
+-- Whole words in a path that mark sensitive code.
+local RISKY_WORDS = {
+  auth = true, authentication = true, authorization = true, oauth = true,
+  login = true, password = true, passwords = true, session = true, sessions = true,
+  secret = true, secrets = true, token = true, tokens = true,
+  credential = true, credentials = true, crypto = true, encryption = true,
+  permission = true, permissions = true, sandbox = true, security = true,
+  migration = true, migrations = true, payment = true, payments = true, billing = true,
+  workflows = true, deploy = true,
+}
+
+local function is_doc(path)
+  local extension = path:match("%.(%w+)$")
+  return extension ~= nil and DOC_EXTENSIONS[extension:lower()] == true
+end
+
+local function risky_word(path)
+  -- Split camelCase, so "authToken.ts" reads as "auth Token ts".
+  local spaced = path:gsub("(%l)(%u)", "%1 %2")
+  for word in spaced:gmatch("%a+") do
+    if RISKY_WORDS[word:lower()] then
+      return word:lower()
+    end
+  end
+  return nil
+end
+
+-- A rename counts for both of its paths.
+local function paths_of(file)
+  return { file.path, file.previous_path }
+end
+
+local function bots(key)
+  local handles = {}
+  for _, part in ipairs((host.config(key) or ""):split(",")) do
+    local handle = part:match("^%s*@?(.-)%s*$")
+    if handle ~= "" then
+      table.insert(handles, handle)
+    end
+  end
+  return handles
+end
+
+function M.agents(args)
+  if #args.files == 0 then
+    error("there are no changed files to choose reviewers for")
+  end
+
+  local docs_only = true
+  local lines = 0
+  local risk = nil
+  for _, file in ipairs(args.files) do
+    lines += (file.lines_added or 0) + (file.lines_removed or 0)
+    for _, path in ipairs(paths_of(file)) do
+      if not is_doc(path) then
+        docs_only = false
+        local word = risky_word(path)
+        if word and not risk then
+          risk = `{file.path} touches sensitive code ({word})`
+        end
+      end
+    end
+  end
+
+  if docs_only then
+    return { use = bots("docs_bots"), reason = "Only documentation changed." }
+  end
+
+  if not risk and lines >= (host.config("risky_lines") or 500) then
+    risk = `the change is large ({lines} lines)`
+  end
+  if risk then
+    return { use = bots("risky_bots"), reason = `Risky change: {risk}.` }
+  end
+
+  return { use = bots("ordinary_bots"), reason = "Ordinary code change." }
+end
+
+return M

@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { withoutComposerState } from "./composerDraftSlice";
 import { leaveTerminalViewPatch } from "./terminalSlice";
 import type { ChatSession } from "../../types";
 import type { AppState } from "../useAppStore";
@@ -131,14 +132,8 @@ export const createChatSessionsSlice: StateCreator<
           break;
         }
       }
-      const nextDrafts = { ...s.chatDrafts };
-      delete nextDrafts[sessionId];
       const nextAttachments = { ...s.pendingAttachmentsBySession };
       delete nextAttachments[sessionId];
-      const nextDocRefs = { ...s.composerDocRefs };
-      delete nextDocRefs[sessionId];
-      const nextPastedTexts = { ...s.composerPastedTextBySession };
-      delete nextPastedTexts[sessionId];
       const nextQueuedMessages = { ...s.queuedMessages };
       delete nextQueuedMessages[sessionId];
       const nextQueuedPaused = { ...s.queuedMessageAutoDispatchPaused };
@@ -160,11 +155,9 @@ export const createChatSessionsSlice: StateCreator<
       return {
         sessionsByWorkspace: next,
         selectedSessionIdByWorkspaceId: nextSelected,
-        chatDrafts: nextDrafts,
+        ...withoutComposerState(s, [sessionId]),
         pendingChatPrompts: nextPendingPrompts,
         pendingAttachmentsBySession: nextAttachments,
-        composerDocRefs: nextDocRefs,
-        composerPastedTextBySession: nextPastedTexts,
         queuedMessages: nextQueuedMessages,
         queuedMessageAutoDispatchPaused: nextQueuedPaused,
         queuedMessageEditing: nextQueuedEditing,

@@ -80,6 +80,24 @@ async fn run_git(path: &str, args: &[&str]) -> Result<String, DiffError> {
     }
 }
 
+/// The text of `git diff <commit>`: what the worktree's tracked files, saved
+/// but uncommitted edits included, change since `commit`. External diff and
+/// text conversion programs a repository configures are not run.
+pub async fn unified_diff_from(worktree_path: &str, commit: &str) -> Result<String, DiffError> {
+    run_git(
+        worktree_path,
+        &[
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            commit,
+            "--",
+        ],
+    )
+    .await
+}
+
 /// The lines each file gained between two commits, as `(first, count)`
 /// ranges in the new file, from `git diff -U0` hunk headers. A pure
 /// deletion (count 0) is left out. Paths are the new side's, renames off.

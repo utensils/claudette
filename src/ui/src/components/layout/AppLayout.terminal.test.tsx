@@ -83,6 +83,7 @@ vi.mock("../documents/library/DocumentsLibrary", () => ({
   DocumentsLibrary: () => <div data-testid="documents-library" />,
 }));
 vi.mock("../../hooks/useDocumentsSync", () => ({ useDocumentsSync: vi.fn() }));
+vi.mock("../chat/bots/workspaceTurn", () => ({ useWorkspaceTurns: vi.fn() }));
 vi.mock("../../hooks/useQueuedMessageAutoDispatch", () => ({
   useQueuedMessageAutoDispatch: vi.fn(),
 }));

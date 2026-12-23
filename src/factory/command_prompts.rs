@@ -78,7 +78,7 @@ pub fn read_command_text(project: Option<&Path>, name: &str) -> Option<String> {
     command_file_text(project, claude_dir.as_deref(), name)
 }
 
-fn strip_front_matter(text: &str) -> &str {
+pub(crate) fn strip_front_matter(text: &str) -> &str {
     let Some(rest) = text
         .strip_prefix("---\n")
         .or_else(|| text.strip_prefix("---\r\n"))

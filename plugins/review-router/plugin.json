@@ -1,0 +1,41 @@
+{
+  "name": "review-router",
+  "display_name": "Review router",
+  "version": "1.0.0",
+  "description": "Choose which bots review a change: one set for docs, one for ordinary code, and one for risky code",
+  "kind": "decision",
+  "operations": ["agents"],
+  "settings": [
+    {
+      "type": "text",
+      "key": "docs_bots",
+      "label": "Bots for docs-only changes",
+      "description": "Bot handles, separated by commas.",
+      "default": "docs-reviewer"
+    },
+    {
+      "type": "text",
+      "key": "ordinary_bots",
+      "label": "Bots for ordinary changes",
+      "description": "Bot handles, separated by commas.",
+      "default": "reviewer"
+    },
+    {
+      "type": "text",
+      "key": "risky_bots",
+      "label": "Bots for risky changes",
+      "description": "Bot handles, separated by commas. Used when a change touches sensitive code or is large.",
+      "default": "reviewer, security-reviewer"
+    },
+    {
+      "type": "number",
+      "key": "risky_lines",
+      "label": "Large change",
+      "description": "A change with at least this many added and removed lines counts as risky.",
+      "default": 500,
+      "min": 1,
+      "step": 50,
+      "unit": "lines"
+    }
+  ]
+}

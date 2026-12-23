@@ -8,6 +8,7 @@ use claudette::model::{ChatMessage, ChatRole, EndReason};
 
 use crate::state::{AgentSessionState, AppState};
 
+use super::background_stop;
 use super::interaction::{DrainedPermissions, deny_drained_permissions, drain_pending_permissions};
 use super::now_iso;
 
@@ -108,13 +109,23 @@ pub async fn stop_agent(
     // A factory send that is starting this session's agent finishes first.
     crate::commands::factory::orchestrator::wait_for_send(&app, &chat_session_id).await;
 
+    // The commands of a bot that edits files must not go on once the workspace
+    // is given back, so it is stopped with everything it started.
+    let whole_tree = background_stop::is_editing_bot(&db, &chat_session_id);
+
     // Drain pending permissions and snapshot the cleanup state synchronously
     // under the lock; deny sends, the kill, and the DB session-end happen
     // after we release it.
     let (to_deny_stop, interrupt_session, pid_to_kill, ended_sid) = {
         let mut agents = state.agents.write().await;
         match agents.get_mut(&chat_session_id) {
-            Some(session) => take_stop_snapshot(session),
+            Some(session) => {
+                let snapshot = take_stop_snapshot(session);
+                if whole_tree && snapshot.2.is_some() {
+                    background_stop::mark_ending(session);
+                }
+                snapshot
+            }
             None => (None, None, None, None),
         }
     };
@@ -123,14 +134,22 @@ pub async fn stop_agent(
     crate::commands::review_workspace::on_user_stop(&chat_session_id);
     // Settle a factory run `stopped` before the interrupt ends its turn.
     crate::commands::factory::orchestrator::on_user_stop(&app, &chat_session_id).await;
+    crate::commands::workflow::on_user_stop(&app, &chat_session_id).await;
     if let Some(drained) = to_deny_stop {
         deny_drained_permissions(state.inner(), drained, "Session stopped by user.").await;
     }
     // Belt-and-suspenders sweep for any orphaned MCP reply channels for this session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
     let killed = halt_turn_then_end(
-        interrupt_session.as_ref().map(|ps| ps.interrupt_turn()),
-        pid_to_kill.map(agent::stop_agent),
+        // An interrupt leaves the commands of the turn running.
+        interrupt_session
+            .as_ref()
+            .filter(|_| !whole_tree)
+            .map(|ps| ps.interrupt_turn()),
+        pid_to_kill.map(async |pid| match whole_tree {
+            true => background_stop::kill_trees(vec![pid]).await,
+            false => agent::stop_agent(pid).await,
+        }),
         || {
             // Stop aborts an in-flight turn but deliberately preserves the
             // persisted Claude resume UUID and turn count so the next turn can
@@ -151,6 +170,9 @@ pub async fn stop_agent(
     // won't recognise the process to forget them itself.
     if killed && let Some(session) = state.agents.write().await.get_mut(&chat_session_id) {
         session.forget_background_tasks();
+        if whole_tree && session.active_pid.is_none() {
+            background_stop::drop_process(session);
+        }
     }
 
     crate::tray::rebuild_tray(&app);
@@ -463,14 +485,18 @@ pub(crate) async fn migrate_session_harness(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{apply_migration_to_session, halt_turn_then_end, take_stop_snapshot};
     use crate::state::AgentSessionState;
     use claudette::agent::{AgentHarnessKind, AgentSession, CodexAppServerSession};
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    fn fresh_session(session_id: &str, turn_count: u32, pid: Option<u32>) -> AgentSessionState {
+    pub(in crate::commands::chat) fn fresh_session(
+        session_id: &str,
+        turn_count: u32,
+        pid: Option<u32>,
+    ) -> AgentSessionState {
         AgentSessionState {
             workspace_id: String::new(),
             session_id: session_id.to_string(),

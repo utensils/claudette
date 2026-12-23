@@ -38,6 +38,7 @@ import { useAutoUpdater } from "../../hooks/useAutoUpdater";
 import { useWorkspaceFileWatcher } from "../../hooks/useWorkspaceFileWatcher";
 import { useWorkspaceEnvironmentPreparation } from "../../hooks/useWorkspaceEnvironmentPreparation";
 import { useQueuedMessageAutoDispatch } from "../../hooks/useQueuedMessageAutoDispatch";
+import { useWorkspaceTurns } from "../chat/bots/workspaceTurn";
 import { useDocumentsSync } from "../../hooks/useDocumentsSync";
 import styles from "./AppLayout.module.css";
 
@@ -72,6 +73,7 @@ export function AppLayout() {
   useAutoUpdater();
   useWorkspaceFileWatcher();
   useWorkspaceEnvironmentPreparation();
+  useWorkspaceTurns();
   useQueuedMessageAutoDispatch();
   useDocumentsSync();
 

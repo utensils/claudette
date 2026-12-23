@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { PinnedPrompt } from "../../../services/tauri";
 import type { AttachmentInput, PendingAttachment } from "../../../types/chat";
+import type { ComposerDraft } from "./composerDraft";
 import { extractMentionPaths } from "../queuedMessageEditing";
 import {
   handOffPinnedPromptToNewSession,
@@ -20,6 +21,7 @@ export function usePinnedPromptLaunch({
   setPendingAttachmentsBoth,
   setComposerMode,
   setChatInput,
+  replaceDraft,
   textareaRef,
   mentionedFilesRef,
   t,
@@ -39,6 +41,7 @@ export function usePinnedPromptLaunch({
   ) => void;
   setComposerMode: (mode: "prompt") => void;
   setChatInput: React.Dispatch<React.SetStateAction<string>>;
+  replaceDraft: (draft: ComposerDraft) => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   mentionedFilesRef: React.MutableRefObject<Set<string>>;
   t: TFunction<"chat">;
@@ -147,9 +150,9 @@ export function usePinnedPromptLaunch({
             if (a.preview_url.startsWith("blob:"))
               URL.revokeObjectURL(a.preview_url);
           }
+          // Of the clicked session, on screen or not.
+          replaceDraft({ mode: "prompt", text: "", bots: [] });
           if (stillOnClickedSession) {
-            setComposerMode("prompt");
-            setChatInput("");
             // `setPendingAttachmentsBoth` writes component-local state as
             // well as the slice, so it's only safe while this composer is
             // still showing the clicked session.
@@ -158,7 +161,6 @@ export function usePinnedPromptLaunch({
             mentionedFilesRef.current = new Set();
           } else {
             const store = useAppStore.getState();
-            store.setChatDraft(sessionId, "");
             store.setPendingAttachmentsForSession(sessionId, []);
             store.clearComposerPastedTexts(sessionId);
           }
@@ -188,6 +190,7 @@ export function usePinnedPromptLaunch({
       setPendingAttachmentsBoth,
       setComposerMode,
       setChatInput,
+      replaceDraft,
       textareaRef,
       mentionedFilesRef,
       t,

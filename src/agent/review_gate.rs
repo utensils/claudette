@@ -13,6 +13,8 @@
 //!   `tools_for_level("review")`: file reads and searches (`Read`, `Grep`),
 //!   and of the MCP tools only `mcp__claudette__report_submit`, matched by
 //!   exact name. No web tools (`fetch`, `search_web`, `read_url_content`).
+//!   Antigravity sends an MCP call as its generic `call_mcp_tool`; that is
+//!   judged by the server and tool in its input, never by its title.
 //!   An allowed read-only command such as `gh pr view` may still reach the
 //!   network: the gate keeps a reviewer from changing files, not offline.
 //! - Everything else is refused. The refusal is logged and sent to the
@@ -458,6 +460,11 @@ fn acp_review_decision(tool_call: &Value, worktree: &Path) -> (bool, String) {
     if matches!(kind, "edit" | "delete" | "move") {
         return (false, format!("{kind} ({shown})"));
     }
+    // Before the kinds below: this is an MCP call whatever its kind says, so
+    // it is never judged as a shell command or a file read.
+    if text("name") == Some(CALL_MCP_TOOL) {
+        return acp_call_mcp_tool_decision(tool_call, kind);
+    }
     let names_mcp = label.is_some_and(names_mcp_tool);
     match kind {
         // A plain tool call that names an MCP tool is judged as that tool.
@@ -488,6 +495,42 @@ fn acp_review_decision(tool_call: &Value, worktree: &Path) -> (bool, String) {
             ),
         ),
     }
+}
+
+/// Antigravity's generic MCP tool: the server and tool are in its input.
+const CALL_MCP_TOOL: &str = "call_mcp_tool";
+
+/// Whether a review session may make this `call_mcp_tool` call, and what it
+/// is. Seen live (agy 1.5.28): `kind="execute"`, `title="MCP Tool <tool>"`
+/// and `rawInput: { ServerName, ToolName, Arguments }`. The title carries no
+/// server, so another server's tool of the same name looks identical there:
+/// only `ServerName` and `ToolName` decide, both matched exactly against the
+/// review list, and the call is refused when either is missing. A kind other
+/// than `execute`, `other` or none is refused.
+fn acp_call_mcp_tool_decision(tool_call: &Value, kind: &str) -> (bool, String) {
+    let field = |key: &str| {
+        tool_call
+            .get("rawInput")
+            .and_then(|raw| raw.get(key))
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(server), Some(tool)) = (field("ServerName"), field("ToolName")) else {
+        return (
+            false,
+            format!("an MCP call without a server and tool name ({CALL_MCP_TOOL})"),
+        );
+    };
+    let allowed = matches!(kind, "execute" | "other" | "")
+        && crate::permissions::tools_for_level("review")
+            .iter()
+            .any(|listed| split_mcp_tool(listed) == Some((server, tool)));
+    (allowed, format!("MCP tool `mcp__{server}__{tool}`"))
+}
+
+/// The server and tool of a `mcp__<server>__<tool>` name.
+fn split_mcp_tool(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix("mcp__")?.split_once("__")
 }
 
 /// Whether a review session may run the command of an ACP `execute` call.
@@ -583,10 +626,7 @@ fn acp_review_mcp_tool(label: &str) -> Option<String> {
         .into_iter()
         .filter(|tool| review_allows_mcp_tool(tool))
         .find(|tool| {
-            let Some((server, name)) = tool
-                .strip_prefix("mcp__")
-                .and_then(|rest| rest.split_once("__"))
-            else {
+            let Some((server, name)) = split_mcp_tool(tool) else {
                 return false;
             };
             let single = format!("mcp_{server}_{name}");

@@ -23,26 +23,7 @@ use claudette::model::{
 
 use super::host::Host;
 use crate::state::AppState;
-
-/// One pending interactive prompt held on a live chat session.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SessionPendingPrompt {
-    pub request_id: String,
-    pub tool_name: String,
-    pub input: Value,
-}
-
-/// The lead's reply to a pending subagent prompt.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PromptReply {
-    Answer {
-        answers: HashMap<String, String>,
-    },
-    Approval {
-        approved: bool,
-        reason: Option<String>,
-    },
-}
+pub(crate) use claudette::agent_host::{PromptReply, SessionPendingPrompt};
 
 /// Parsed input for [`respond_with`].
 #[derive(Debug, Clone)]

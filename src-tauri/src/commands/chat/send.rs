@@ -1050,6 +1050,7 @@ pub async fn steer_queued_chat_message(
     attachments: Option<Vec<AttachmentInput>>,
     state: State<'_, AppState>,
 ) -> Result<Option<claudette::model::ConversationCheckpoint>, String> {
+    let _begun = crate::commands::workflow::turn::begin_turn(&state, &session_id).await?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
 
     let chat_session_id = session_id;
@@ -1187,6 +1188,9 @@ pub async fn send_chat_message(
 ) -> Result<(), String> {
     let quiet_completion = quiet_completion.unwrap_or(false);
     let startup = state.session_startup.acquire(&session_id).await;
+    // Before anything is saved: a refused message leaves no trace. Held until
+    // `active_pid` says that the turn runs.
+    let begun = crate::commands::workflow::turn::begin_turn(&state, &session_id).await?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
 
     let chat_session_id = session_id;
@@ -1314,7 +1318,8 @@ pub async fn send_chat_message(
         );
     }
     let allowed_tools = tools_for_level(level);
-    let codex_permission_level = CodexPermissionLevel::from_claudette_level(level);
+    let codex_permission_level =
+        factory_session.gated_level(CodexPermissionLevel::from_claudette_level(level));
     let review_post_url = factory_session.post_url().map(str::to_string);
 
     // Resolve custom instructions: .claudette.json > repo settings > none.
@@ -2789,6 +2794,7 @@ pub async fn send_chat_message(
         );
     }
 
+    drop(begun);
     drop(startup);
 
     // Capture rename context before the bridge spawn.

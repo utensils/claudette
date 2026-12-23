@@ -51,10 +51,15 @@ import {
   EMPTY_CONCLUSIONS,
   type RollbackModalData,
 } from "./chatConstants";
+import { BotRunEntry } from "./bots/BotRunEntry";
+import { placeBotRuns } from "./bots/botRunModel";
+import type { WorkflowRunDetail } from "../../types/workflowRuns";
 import { ConclusionCard } from "./ConclusionCard";
 import { FactoryProposalCard } from "./FactoryProposalCard";
 import { placeProposals } from "./proposalPlacement";
 import { useFactoryProposals } from "./useFactoryProposals";
+
+const NO_BOT_RUNS: readonly WorkflowRunDetail[] = [];
 
 /**
  * Renders all messages interleaved with completed turn summaries at the correct
@@ -63,6 +68,7 @@ import { useFactoryProposals } from "./useFactoryProposals";
  */
 export const MessagesWithTurns = memo(function MessagesWithTurns({
   messages,
+  botRuns = NO_BOT_RUNS,
   workspaceId,
   sessionId,
   isRunning,
@@ -78,6 +84,8 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
   onOpenFileLink,
 }: {
   messages: ChatMessage[];
+  /** Bots called from this chat. Their messages are not in `messages`. */
+  botRuns?: readonly WorkflowRunDetail[];
   /** The enclosing workspace id — forwarded into rollback data so the modal
    *  can target the correct workspace (distinct from the session id after
    *  the multi-session refactor). */
@@ -144,6 +152,11 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
   );
   const chatConclusions = useAppStore(
     (s) => s.chatConclusions[sessionId] ?? EMPTY_CONCLUSIONS,
+  );
+  const hasOlderMessages = useAppStore((s) => s.chatPagination[sessionId]?.hasMore === true);
+  const botRunPlacement = useMemo(
+    () => placeBotRuns(messages, botRuns, hasOlderMessages),
+    [messages, botRuns, hasOlderMessages],
   );
   const factoryProposals = useAppStore((s) => s.factoryProposals[sessionId]);
   useFactoryProposals(sessionId);
@@ -720,8 +733,21 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
     );
   };
 
+  const renderBotRuns = (runs: readonly WorkflowRunDetail[] | undefined) =>
+    runs?.map((run) => (
+      <BotRunEntry
+        key={run.id}
+        run={run}
+        toolDisplayMode={toolDisplayMode}
+        searchQuery={searchQuery}
+        resolveFilePath={fileIndex.resolve}
+        openFile={openFileInMonaco}
+      />
+    ));
+
   return (
     <>
+      {renderBotRuns(botRunPlacement.head)}
       {messages.map((msg, idx) => {
         // Sentinel dispatch for System messages — must precede the generic
         // message bubble so compaction/synthetic-summary messages render
@@ -740,6 +766,7 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
                     afterMessageIndex: globalOffset + idx,
                   }}
                 />
+                {renderBotRuns(botRunPlacement.byMessage.get(msg.id))}
               </React.Fragment>
             );
           }
@@ -750,6 +777,7 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
                 {renderTurns(globalOffset + idx)}
                 {renderLiveToolActivity(globalOffset + idx)}
                 <SyntheticContinuationMessage body={syntheticBody} />
+                {renderBotRuns(botRunPlacement.byMessage.get(msg.id))}
               </React.Fragment>
             );
           }
@@ -760,6 +788,7 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
                 {renderTurns(globalOffset + idx)}
                 {renderLiveToolActivity(globalOffset + idx)}
                 <SetupScriptBanner outcome={setupOutcome} messageId={msg.id} />
+                {renderBotRuns(botRunPlacement.byMessage.get(msg.id))}
               </React.Fragment>
             );
           }
@@ -801,6 +830,7 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
               <FactoryProposalCard key={p.id} proposal={p} />
             ))}
             {renderPlainTurnFooter(idx + 1)}
+            {renderBotRuns(botRunPlacement.byMessage.get(msg.id))}
           </React.Fragment>
         );
       })}
