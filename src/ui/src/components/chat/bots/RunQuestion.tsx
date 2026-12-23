@@ -29,6 +29,8 @@ export function RunQuestion({
     text = t("bot_question_agents_failed", { names: names.join(", ") });
   } else if (problem?.why === "commit_kept_moving") {
     text = t("bot_question_commit_moved");
+  } else if (problem?.why === "choice_failed") {
+    text = t("bot_question_choice_failed", { reason: problem.reason ?? "" });
   }
 
   const retry = async () => {

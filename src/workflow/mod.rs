@@ -16,6 +16,7 @@
 //! - [`store`] keeps runs in the database and applies events to them there.
 //! - [`executor`] starts runs, carries out their actions through an
 //!   `AgentHost`, and brings the results back as events.
+//! - [`routing`] lets a plugin choose a step's bots from the change.
 //! - [`workspace_turn`] decides who may work in a workspace now: a bot that
 //!   edits files works there alone. Every turn start asks it.
 //!
@@ -30,6 +31,7 @@ pub mod executor;
 mod factory_pipeline;
 pub mod format;
 mod graph;
+pub mod routing;
 pub mod shadow;
 pub mod state;
 pub mod store;

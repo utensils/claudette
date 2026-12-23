@@ -37,6 +37,7 @@ import { makeFactory, makeRunSummary, makeSnapshot, makeSummary, makeTask } from
 import { FactoryOverview } from "./FactoryOverview";
 import { resetOverviewCache } from "./useFactoryOverview";
 import {
+  makeDecision,
   makeFinished,
   makeHealth,
   makeLaneRun,
@@ -863,6 +864,29 @@ describe("FactoryOverview", () => {
       expect(lead).toContain("D-14");
       expect(lead).toContain("Sent Gift card to Codex");
       expect(lead).toContain("D-13");
+    });
+
+    it("renders all full overview decisions newest first with untruncated text and reason in a scrollable list", async () => {
+      const longText = `Owner confirmed both: ${"details ".repeat(35).trim()}\nSecond line stays intact.`;
+      const decisions = [6, 5, 4, 3, 2, 1].map((seq) =>
+        makeDecision(seq, {
+          text: seq === 6 ? longText : `Decision body ${seq}`,
+          reason: seq === 6 ? "Avoids single-model blind spots." : null,
+          created_at: `2026-12-07T0${seq}:00:00Z`,
+        }),
+      );
+      await render({ ...leadOverview(), decisions }, snapshot());
+      const lead = panel("Lead");
+      const list = lead.querySelector<HTMLUListElement>("ul[aria-label='Lead decisions']");
+      expect(list).not.toBeNull();
+      expect(list!.tabIndex).toBe(0);
+      const rows = [...list!.querySelectorAll("li")];
+      // Not capped at 4: every decision is rendered so the user can scroll through all of them.
+      expect(rows.map((r) => r.getAttribute("data-decision-seq"))).toEqual(["6", "5", "4", "3", "2", "1"]);
+      expect(rows[0].textContent).toContain(longText);
+      expect(rows[0].textContent).toContain("Reason: Avoids single-model blind spots.");
+      expect(rows[5].textContent).toContain("D-1");
+      expect(rows[5].textContent).toContain("Decision body 1");
     });
 
     it("sends what you type to the lead's session and clears the box", async () => {

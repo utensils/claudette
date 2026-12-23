@@ -20,12 +20,13 @@ use crate::factory::orchestration::{
 use crate::model::workflow::{WorkflowAgentStatus as A, WorkflowRunStatus as R};
 use crate::model::{ChatRole, PromptSource};
 
+mod routing;
 mod step;
 mod trust;
 mod turns;
 
-#[derive(Default)]
 struct TestEnv {
+    plugins: Mutex<Arc<PluginRegistry>>,
     updated: Mutex<Vec<String>>,
     /// Runs once, at the next update of a run.
     on_update: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -34,6 +35,21 @@ struct TestEnv {
     asked: Mutex<Vec<String>>,
 }
 
+impl Default for TestEnv {
+    fn default() -> Self {
+        Self {
+            // No plugins: the folder does not exist.
+            plugins: Mutex::new(Arc::new(PluginRegistry::discover(Path::new("")))),
+            updated: Mutex::default(),
+            on_update: Mutex::default(),
+            closing: AtomicBool::default(),
+            turns: Mutex::default(),
+            asked: Mutex::default(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
 impl WorkflowEnv for TestEnv {
     fn run_updated(&self, run_id: &str) {
         self.updated.lock().unwrap().push(run_id.into());
@@ -54,6 +70,9 @@ impl WorkflowEnv for TestEnv {
     }
     fn closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
+    }
+    async fn plugins(&self) -> Arc<PluginRegistry> {
+        self.plugins.lock().unwrap().clone()
     }
 }
 

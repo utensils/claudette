@@ -228,9 +228,20 @@
   gap: var(--space-2);
 }
 
+.decisions {
+  max-height: 300px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.decisions:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 .decision {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(44px, auto) minmax(0, 1fr) auto;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-4);
   border-top: 1px solid var(--border-subtle);
@@ -242,6 +253,25 @@
 
 .decision:first-child {
   border-top: 0;
+}
+
+.decisionSeq,
+.decisionAge {
+  white-space: nowrap;
+}
+
+.decisionBody {
+  min-width: 0;
+}
+
+.decisionText {
+  white-space: pre-wrap;
+}
+
+.decisionReason {
+  margin: var(--space-1) 0 0;
+  color: var(--text-dim);
+  white-space: pre-wrap;
 }
 
 .ask {

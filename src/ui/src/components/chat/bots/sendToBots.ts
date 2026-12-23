@@ -92,6 +92,7 @@ function startedRun(
     agents: bots.map((b) => agent(b.handle)),
     question: null,
     combined: null,
+    choice: null,
   };
 }
 

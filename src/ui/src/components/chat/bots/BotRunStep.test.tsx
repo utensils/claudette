@@ -6,6 +6,7 @@ import i18n from "../../../i18n";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { BotCopy, WorkflowRunDetail } from "../../../types/workflowRuns";
 import { cleanupUi, renderUi } from "../../ui/test-render";
+import { answerForChat } from "./botAnswer";
 import { BotRunCard } from "./BotRunCard";
 import { bot, run, runAgent, WS } from "./fixtures";
 
@@ -129,6 +130,69 @@ describe("a card with several bots in one step", () => {
     });
     expect(card().dataset.state).toBe("working");
     expect(button("bot_question_retry")).toBeUndefined();
+  });
+
+  it("shows who chose the bots and why, and only the bots chosen for the present commit", async () => {
+    const choice = {
+      plugin: "review-router",
+      version: "1.0.0",
+      bots: ["codex"],
+      reason: "Only <b>documentation</b> changed.",
+      commit: "c2",
+    };
+    const old = runAgent("claude", { ...claude, status: "finished", report: { text: "About c1" } });
+    const now = runAgent("codex", { ...codex, action_id: "b", visit: 2, round: 2 });
+    await show(run({ agents: [old, now], choice }));
+    const text = card().textContent!;
+    expect(text).toContain(t("bot_choice", { plugin: "review-router 1.0.0" }));
+    expect(text).toContain("Only <b>documentation</b> changed.");
+    expect(document.querySelector('[data-bot="codex"]')).not.toBeNull();
+    expect(document.querySelector('[data-bot="claude"]')).toBeNull();
+    expect(document.querySelector('[data-earlier="claude"]')).not.toBeNull();
+    // The plugin is asked about a new commit: nobody works, and it goes on.
+    await cleanupUi();
+    await show(run({ agents: [old], choice: null }));
+    expect(card().dataset.state).toBe("working");
+  });
+
+  it("says why no bots were chosen", async () => {
+    const reason = "review-router: The answer names no bots";
+    await show(
+      run({
+        status: "needs_owner",
+        agents: [],
+        question: {
+          action_id: "2/ask/ask_owner",
+          answers: ["retry", "stop"],
+          problem: { step: "ask", why: "choice_failed", reason },
+        },
+      }),
+    );
+    expect(card().dataset.state).toBe("needs_you");
+    expect(card().textContent).toContain(t("bot_question_choice_failed", { reason }));
+    expect(button("bot_question_retry")).toBeDefined();
+  });
+
+  it("names the bot that can edit files under every bot", async () => {
+    const failed = { status: "failed", error: "not_read_only: codex" } as const;
+    await show(
+      run({ agents: [runAgent("claude", { ...claude, ...failed }), runAgent("codex", { ...codex, ...failed })] }),
+    );
+    for (const handle of ["claude", "codex"]) {
+      const text = document.querySelector(`[data-bot="${handle}"]`)!.textContent;
+      expect(text).toContain(t("bot_failed_not_read_only", { name: "Codex reviewer" }));
+    }
+  });
+
+  it("tells the chat's agent when the answers may be about different commits", () => {
+    const answered = (handle: string, asked: string, at: string) =>
+      runAgent(handle, { status: "finished", report: { text: "Fine" }, commit: asked, result_commit: at });
+    const sent = (agents: WorkflowRunDetail["agents"]) =>
+      answerForChat(run({ status: "stopped", ended_at: END, agents }), i18n.getFixedT(null, "chat"));
+    const note = "may be about different commits";
+    expect(sent([answered("claude", "c1", "c1"), answered("codex", "c1", "c1")])).not.toContain(note);
+    expect(sent([answered("claude", "c1", "c1"), answered("codex", "c1", "c2")])).toContain(note);
+    expect(sent([answered("codex", "c1", "c2")])).toContain(note);
   });
 
   it("says when the commit kept moving, and when a retry could not be sent", async () => {

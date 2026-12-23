@@ -119,6 +119,8 @@
     "stalled": "El lead parece atascado.",
     "no_decisions": "Aún no hay decisiones.",
     "decision_no": "D-{{seq}}",
+    "decisions_aria": "Decisiones del lead",
+    "decision_reason": "Motivo: {{reason}}",
     "ask_placeholder": "Pregunta o indica algo al lead…",
     "ask_aria": "Escribir al lead",
     "no_session": "El lead aún no tiene una sesión a la que escribir.",

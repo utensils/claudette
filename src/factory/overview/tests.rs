@@ -1312,6 +1312,7 @@ fn an_overview_row_from_before_the_health_fields_still_parses() {
     assert_eq!(o.health.kind, HealthKind::Paused);
     assert_eq!(o.health.detail, HealthDetail::default());
     assert!(o.lanes.is_empty());
+    assert!(o.decisions.is_empty());
     assert_eq!((o.lanes_busy, o.capacity_left, o.full_since), (0, 0, None));
     assert!(o.task_cost_usd.is_empty());
     // A need item and a story from before the round-two fields.
@@ -1750,4 +1751,37 @@ fn an_overdue_member_prompt_is_listed_once_while_the_lead_is_live() {
     // Cleared by anyone: gone.
     set_attention(&db, &worker.id, false).unwrap().unwrap();
     assert_eq!(waiting(&at(late).unwrap()), 0);
+}
+
+#[test]
+fn overview_decisions_are_newest_first_untruncated_and_split_reason() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "Auth");
+    let long_text = format!(
+        "First paragraph: {}\nSecond line kept in full.",
+        "a".repeat(220)
+    );
+    let long_with_reason = format!("{long_text}\n\nReason: {}", "because ".repeat(30).trim());
+
+    for i in 1..=12 {
+        let body = if i == 12 {
+            long_with_reason.as_str()
+        } else {
+            "short decision"
+        };
+        let task_id = (i == 12).then_some(t.id.as_str());
+        record_decision(&db, &f.id, task_id, body).unwrap();
+    }
+
+    let o = overview(&db, &f);
+    // All 12 decisions are returned (not capped at SNAPSHOT_DECISIONS = 10), newest first.
+    let seqs: Vec<i64> = o.decisions.iter().map(|d| d.seq.unwrap()).collect();
+    assert_eq!(seqs, (1..=12).rev().collect::<Vec<_>>());
+
+    let newest = &o.decisions[0];
+    assert_eq!(newest.task_id.as_deref(), Some(t.id.as_str()));
+    assert_eq!(newest.text, long_text);
+    assert_eq!(newest.reason.as_deref(), Some("because ".repeat(30).trim()));
+    assert_eq!(o.decisions[1].reason, None);
+    assert_eq!(o.decisions[1].text, "short decision");
 }

@@ -3,7 +3,13 @@
 -- Claudette calls `M.agents(args)` with
 --   args.files  list of { path, status, previous_path, lines_added, lines_removed }
 --               status is "added", "modified", "deleted" or "renamed";
---               previous_path is nil unless renamed; line counts are nil for binary files
+--               previous_path is nil unless renamed; lines_added and lines_removed are
+--               nil when the file has no lines to count: binary content, a line of
+--               over 4,096 bytes (minified and many generated files), lone carriage
+--               returns, a submodule, or a file that git stores in another form
+--               (LFS, another encoding). It can hold any amount of code, so never
+--               read nil as zero. A count is a hint about size and no proof that a
+--               change is harmless
 --   args.task   { title, description }
 -- and expects { use = { "bot-handle", ... }, reason = "..." }.
 --
@@ -65,8 +71,13 @@ function M.agents(args)
   local docs_only = true
   local lines = 0
   local risk = nil
+  local uncounted = nil
   for _, file in ipairs(args.files) do
-    lines += (file.lines_added or 0) + (file.lines_removed or 0)
+    if file.lines_added and file.lines_removed then
+      lines += file.lines_added + file.lines_removed
+    else
+      uncounted = uncounted or file.path
+    end
     for _, path in ipairs(paths_of(file)) do
       if not is_doc(path) then
         docs_only = false
@@ -78,7 +89,10 @@ function M.agents(args)
     end
   end
 
-  if docs_only then
+  -- Also for a document: its name says nothing about what is in it.
+  if uncounted then
+    risk = risk or `the lines of {uncounted} cannot be counted`
+  elseif docs_only then
     return { use = bots("docs_bots"), reason = "Only documentation changed." }
   end
 

@@ -83,7 +83,9 @@ impl Walk {
         event: Event,
     ) -> Result<(), String> {
         match &event {
-            Event::CommitChanged { commit } | Event::Finished { commit, .. } => {
+            Event::CommitChanged { commit }
+            | Event::ChooseAgain { commit, .. }
+            | Event::Finished { commit, .. } => {
                 if self.head != *commit || commit.is_none() {
                     self.head.clone_from(commit);
                     self.over("moved");

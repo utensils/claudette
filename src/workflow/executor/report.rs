@@ -9,6 +9,17 @@ use crate::bots::AnswerFormat;
 use crate::factory::runs::{self, MAX_REPORT_BYTES};
 use crate::model::{ReviewVerdict, ReviewerReport, RoleKind, WorkerReport, WorkerReportStatus};
 
+impl From<AnswerFormat> for Report {
+    fn from(format: AnswerFormat) -> Self {
+        match format {
+            AnswerFormat::Findings => Self::Findings,
+            AnswerFormat::Worker => Self::Worker,
+            AnswerFormat::Plan => Self::Plan,
+            AnswerFormat::Text => Self::Text,
+        }
+    }
+}
+
 /// A step report that fits every one of `formats`. Bots with different formats
 /// share only "answered"; each report still follows its own bot's format.
 pub(super) fn step_report(formats: impl IntoIterator<Item = AnswerFormat>) -> Report {
@@ -17,12 +28,7 @@ pub(super) fn step_report(formats: impl IntoIterator<Item = AnswerFormat>) -> Re
     if formats.any(|f| f != first) {
         return Report::Text;
     }
-    match first {
-        AnswerFormat::Findings => Report::Findings,
-        AnswerFormat::Worker => Report::Worker,
-        AnswerFormat::Plan => Report::Plan,
-        AnswerFormat::Text => Report::Text,
-    }
+    first.into()
 }
 
 #[derive(Deserialize)]

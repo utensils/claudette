@@ -1,0 +1,162 @@
+//! A step whose agents a plugin chooses: `choose: "lua:<plugin>"`.
+//!
+//! [`ask`] gives the plugin the workspace's change and gets the names of bots
+//! back; [`check`] says whether the step may run them. Neither has a default
+//! answer. Every way to have no usable choice is an `Err` with the reason, and
+//! the run then asks the owner.
+//!
+//! The plugin only names bots. [`check`] sends each name through
+//! [`bots::check_run`] with the workspace's trust, as for a bot the owner
+//! calls, and holds it to the step's own limits. The bot then runs as the run
+//! stored it, so a plugin has no way to change what a bot may do.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use super::executor::{BotCopy, has_text_of};
+use super::format::{Access, AgentsStep, LUA_PREFIX, Report};
+use super::store::Bots;
+use super::validate::check_roster;
+use crate::bots::{self, BotSource, effective};
+use crate::db::Database;
+use crate::model::Workspace;
+use crate::model::workflow::WorkflowRun;
+use crate::plugin_runtime::PluginRegistry;
+use crate::plugin_runtime::decision::{AgentsQuestion, DecisionTask};
+
+pub mod change;
+#[cfg(test)]
+pub(super) mod tests;
+
+/// The plugin that was asked. Kept with a choice, and with a failure to make
+/// one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chooser {
+    pub plugin: String,
+    /// `None` when the plugin is missing.
+    pub version: Option<String>,
+}
+
+impl Chooser {
+    /// `choose` is a step's, checked by the validator.
+    pub fn of(registry: &PluginRegistry, choose: &str) -> Self {
+        let plugin = choose.strip_prefix(LUA_PREFIX).unwrap_or(choose).trim();
+        let known = registry.plugins.get(plugin);
+        Self {
+            plugin: plugin.to_string(),
+            version: known.map(|p| p.manifest.version.clone()),
+        }
+    }
+}
+
+/// A choice as the run keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    #[serde(flatten)]
+    pub chooser: Chooser,
+    pub bots: Vec<String>,
+    /// The plugin's own words.
+    pub reason: String,
+    /// The commit it is about.
+    pub commit: Option<String>,
+}
+
+/// Where the question comes from.
+pub struct Asking<'a> {
+    pub worktree: &'a str,
+    pub base_branch: &'a str,
+    pub workspace: &'a Workspace,
+    pub run: &'a WorkflowRun,
+    /// The names an answer may hold, from [`names`].
+    pub known: BTreeSet<String>,
+}
+
+/// Every bot a plugin may name: those the run has a copy of, and those that
+/// exist here. [`check`] refuses one that is only in the second group, and
+/// can say why.
+pub fn names(db: &Database, workspace: &Workspace, bots: &Bots) -> BTreeSet<String> {
+    // If the list cannot be read, `check` refuses every bot with the reason.
+    let listed = effective::list(db, Some(&workspace.repository_id));
+    let listed = listed.map(|list| list.bots).unwrap_or_default();
+    let listed = listed.into_iter().map(|bot| bot.entry.handle);
+    bots.keys().cloned().chain(listed).collect()
+}
+
+/// Ask the plugin which bots to run: their names and its reason.
+pub async fn ask(
+    registry: &PluginRegistry,
+    chooser: &Chooser,
+    asking: Asking<'_>,
+) -> Result<(Vec<String>, String), String> {
+    let files = change::read(asking.worktree, asking.base_branch).await?;
+    let question = AgentsQuestion {
+        files,
+        task: DecisionTask {
+            title: asking.workspace.name.clone(),
+            description: asking.run.message.clone().unwrap_or_default(),
+        },
+    };
+    let repo = Some(asking.workspace.repository_id.as_str());
+    let answer = registry
+        .decide_agents(&chooser.plugin, question, &asking.known, repo)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok((answer.bots, answer.reason))
+}
+
+/// Whether `step` may run the bots a plugin chose, or why not.
+pub fn check(
+    db: &Database,
+    workspace: &Workspace,
+    run: &WorkflowRun,
+    (name, step): (&str, &AgentsStep),
+    copies: &Bots,
+    chosen: &[String],
+) -> Result<(), String> {
+    // The engine looks at this again. Here it keeps a list it would refuse
+    // from being saved as the choice.
+    check_roster(name, step, chosen).map_err(|e| e.to_string())?;
+    // Read here, so that no caller can claim it.
+    let trust = bots::trust::of_workspace(db, &workspace.id);
+    for handle in chosen {
+        let now =
+            bots::check_run(db, workspace, handle, trust).map_err(|refusal| refusal.to_string())?;
+        let copy = copies
+            .get(handle)
+            .ok_or_else(|| format!("the run began without the bot {handle:?}"))?;
+        let copy = BotCopy::read(copy)?;
+        // What was checked just now has to be what runs.
+        if copy.source != now.source() || copy.bot.permission > now.permission() {
+            return Err(format!("the bot {handle:?} changed since the run began"));
+        }
+        if copy.source == BotSource::Repository
+            && (copy.bot != *now.bot() || !has_text_of(&copy, &now))
+        {
+            return Err(format!("the bot {handle:?} changed since the run began"));
+        }
+        if copy.edits_files() {
+            if step.access == Access::Read {
+                return Err(format!(
+                    "the bot {handle:?} can edit files, and this step only reads"
+                ));
+            }
+            let chat = run.origin_session_id.as_deref().unwrap_or_default();
+            let reviewed = db.reviewed_pr_for_session(chat);
+            if reviewed.map_err(|e| e.to_string())?.is_some() {
+                return Err(format!(
+                    "the bot {handle:?} edits files, and this workspace is for reviewing a pull \
+                     request"
+                ));
+            }
+        }
+        // Its report would have an outcome the step does not know.
+        let report = step.report();
+        if report != Report::Text && report != copy.bot.answer_format.into() {
+            return Err(format!(
+                "the bot {handle:?} does not answer in the form this step needs"
+            ));
+        }
+    }
+    Ok(())
+}

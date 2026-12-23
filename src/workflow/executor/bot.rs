@@ -30,7 +30,7 @@ pub struct BotCopy {
 }
 
 impl BotCopy {
-    pub(super) fn read(stored: &Value) -> Result<Self, String> {
+    pub(in crate::workflow) fn read(stored: &Value) -> Result<Self, String> {
         Self::deserialize(stored).map_err(|e| format!("the run's bot cannot be read: {e}"))
     }
 
@@ -48,7 +48,7 @@ impl BotCopy {
     }
 
     /// Whether it works alone in the workspace.
-    pub(super) fn edits_files(&self) -> bool {
+    pub(in crate::workflow) fn edits_files(&self) -> bool {
         self.bot.permission.edits_files()
     }
 

@@ -21,7 +21,8 @@
 //! [`Executor::settle_turns`] tries again.
 //!
 //! **A step with several agents** ends when each has an answer or is out of
-//! tries. [`step`] has what they need beyond that. A run that asks the owner
+//! tries. [`step`] has what they need beyond that, and [`choose`] lets a plugin
+//! name them. A run that asks the owner
 //! waits for [`Executor::answer_run_question`]; its question is nobody's to claim.
 //!
 //! What a quit leaves behind, [`Executor::tick`] and [`Executor::drive`] pick
@@ -36,8 +37,8 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use self::bot::BotCopy;
-use super::event::{Action, ActionKind, Event, Ignored};
+pub(super) use self::bot::BotCopy;
+use super::event::{Action, ActionKind, Event, Ignored, LateAnswer};
 use super::state::Position;
 use super::store::{self, Applied, OpenAction, StoreError};
 use super::workspace_turn::{Blocker, Editor, Taking, WorkspaceTurns};
@@ -49,8 +50,10 @@ use crate::bots::model::DEFAULT_TIMEOUT_MINUTES;
 use crate::db::Database;
 use crate::model::workflow::{WorkflowRun, WorkflowRunAgent};
 use crate::model::{RecipeAgent, Workspace, WorkspaceStatus};
+use crate::plugin_runtime::PluginRegistry;
 
 mod bot;
+mod choose;
 mod detail;
 mod report;
 mod runtime;
@@ -63,6 +66,7 @@ mod trust;
 pub use detail::{Question, RunDetail, run_detail};
 use runtime::Busy;
 pub use runtime::WorkflowRuntime;
+pub(super) use start::has_text_of;
 pub use start::{StartBots, StartError};
 
 /// Why an agent gave no result. The `error` of its row.
@@ -85,6 +89,9 @@ const REMINDED: &str = "reminded";
 const REPORT_RETURNED: &str = "report_returned";
 
 /// What the app does around a run.
+// `async_trait` marks the boxed futures `#[must_use]` again.
+#[allow(clippy::double_must_use)]
+#[async_trait::async_trait]
 pub trait WorkflowEnv: Send + Sync + 'static {
     /// The run changed: a screen that shows it should read it again.
     fn run_updated(&self, run_id: &str);
@@ -99,6 +106,8 @@ pub trait WorkflowEnv: Send + Sync + 'static {
     /// Whether the app is quitting. That kills the agents, so from then on a
     /// failure says nothing about a bot, and the next launch goes on with it.
     fn closing(&self) -> bool;
+    /// The plugins as they are now, for a step whose agents one chooses.
+    async fn plugins(&self) -> Arc<PluginRegistry>;
 }
 
 type Done<T = ()> = Result<T, StoreError>;
@@ -408,6 +417,9 @@ impl Executor {
             ActionKind::RunAgent { agent, .. } => {
                 self.launch(&open.run_id, &action, agent, &busy).await
             }
+            ActionKind::ChooseAgents { choose } => {
+                self.choose_agents(&open.run_id, &action, choose).await
+            }
             ActionKind::Cancel { target } => {
                 let agent = self.open()?.get_workflow_run_agent(&open.run_id, target)?;
                 if let Some(session) = agent.and_then(|a| a.chat_session_id)
@@ -472,7 +484,7 @@ impl Executor {
         }
 
         let mut prompt = self.first_prompt(&run, &row, &copy, &place).await?;
-        if self.commit_moved(run_id, action, &place).await? {
+        if self.commit_moved(run_id, action, &row, &place).await? {
             return Ok(());
         }
         let session = match &row.chat_session_id {
@@ -765,8 +777,8 @@ impl Executor {
             .ok_or(ReportError::NotWorking)?;
         let (run_id, action) = (&row.run_id, &row.action_id);
         let copy = BotCopy::read(&row.bot_config).map_err(ReportError::Failed)?;
-        let workflow = store::load(&db, run_id).map_err(failed)?.workflow;
-        let step = match workflow.definition().steps.get(&row.step) {
+        let run = store::load(&db, run_id).map_err(failed)?;
+        let step = match run.workflow.definition().steps.get(&row.step) {
             Some(super::format::Step::Agents(step)) => step.report(),
             _ => return Err(ReportError::NotWorking),
         };
@@ -783,10 +795,21 @@ impl Executor {
                 return Err(ReportError::Invalid { message, again });
             }
         };
-        let event = Event::Finished {
-            action: action.clone(),
-            outcome: outcome.into(),
-            commit,
+        let event = match step::moved(&run, commit.clone()) {
+            // The engine takes a commit that comes with an answer for the
+            // step's own, and this bot only reads.
+            Event::ChooseAgain { commit, .. } if commit != row.commit => Event::ChooseAgain {
+                commit,
+                answer: Some(LateAnswer {
+                    action: action.clone(),
+                    outcome: outcome.into(),
+                }),
+            },
+            _ => Event::Finished {
+                action: action.clone(),
+                outcome: outcome.into(),
+                commit,
+            },
         };
         match self.apply(run_id, &event, Some(report)).map_err(failed)? {
             Applied::Changed(_) => Ok(()),
