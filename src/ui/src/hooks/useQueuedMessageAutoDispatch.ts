@@ -47,14 +47,14 @@ export function useQueuedMessageAutoDispatch() {
         continue;
       }
 
-      const { id, content, mentionedFiles, attachments } = nextQueuedMessage;
+      const { id, content, mentionedFiles, attachments, answersRun } = nextQueuedMessage;
       autoDispatchQueuedIdsRef.current[sessionId] = id;
       removeQueuedMessage(sessionId, id);
       const forBots = isBotMessage(content);
       queueMicrotask(() => {
         const sending = forBots
           ? sendTakenBotMessage(sessionId, nextQueuedMessage)
-          : dispatchChatMessage({ sessionId, content, mentionedFiles, attachments });
+          : dispatchChatMessage({ sessionId, content, mentionedFiles, attachments, answersRun });
         sending.catch((err) => {
           console.error("Queued message auto-dispatch failed:", err);
         }).finally(() => {

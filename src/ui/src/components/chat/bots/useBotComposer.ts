@@ -71,9 +71,13 @@ export function useBotComposer({
       store.setBotSendError(sessionId, null);
       store.setBotsStarting(sessionId, true);
       void startBots(sessionId, message)
-        .then(clear, (err: unknown) =>
-          useAppStore.getState().setBotSendError(sessionId, factoryErrorMessage(err)),
-        )
+        .then(clear, (err: unknown) => {
+          const s = useAppStore.getState();
+          // Without its pills the message is gone, and the reason must not
+          // stand above the draft that took its place.
+          if (s.composerBots[sessionId]) s.setBotSendError(sessionId, factoryErrorMessage(err));
+          else s.addToast(factoryErrorMessage(err));
+        })
         .finally(() => useAppStore.getState().setBotsStarting(sessionId, false));
       return true;
     },

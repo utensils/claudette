@@ -19,7 +19,7 @@ import {
   sessionAsks,
   type BotRunState,
 } from "./botRunModel";
-import { sendAnswerToChat } from "./sendAnswerToChat";
+import { botAnswerUsed, sendAnswerToChat } from "./sendAnswerToChat";
 import { applyWorkflowRun } from "./workflowRunsLoader";
 import styles from "./Bots.module.css";
 
@@ -67,8 +67,8 @@ export function BotRunCard({
 }) {
   const { t } = useTranslation("chat");
   const [stopping, setStopping] = useState(false);
-  // In the store, so that coming back to the chat does not offer it again.
-  const sent = useAppStore((s) => s.botAnswersSent[run.origin_session_id ?? ""]?.[run.id]);
+  const chat = run.origin_session_id;
+  const used = useAppStore((s) => chat !== null && botAnswerUsed(s, chat, run.id));
   const [error, setError] = useState<string | null>(null);
   const agents = useMemo(() => currentAgents(run), [run]);
   const askingIds = useAppStore(
@@ -104,16 +104,11 @@ export function BotRunCard({
   };
 
   const sendToChat = async () => {
-    const chat = run.origin_session_id;
-    const { botAnswersSent, setBotAnswerSent } = useAppStore.getState();
-    if (!chat || botAnswersSent[chat]?.[run.id]) return;
-    setBotAnswerSent(chat, run.id, "sending");
+    if (!chat || botAnswerUsed(useAppStore.getState(), chat, run.id)) return;
     setError(null);
     try {
-      await sendAnswerToChat(chat, answerForChat(run, t));
-      setBotAnswerSent(chat, run.id, "sent");
+      await sendAnswerToChat(chat, run.id, answerForChat(run, t));
     } catch (err) {
-      setBotAnswerSent(chat, run.id, null);
       setError(t("bot_send_failed", { message: factoryErrorMessage(err) }));
     }
   };
@@ -163,8 +158,8 @@ export function BotRunCard({
       )}
       {answered && run.ended_at !== null && (
         <footer className={styles.footer}>
-          <Button size="sm" onClick={() => void sendToChat()} disabled={sent !== undefined}>
-            {t(sent === "sent" ? "bot_sent_to_chat" : "bot_send_to_chat")}
+          <Button size="sm" onClick={() => void sendToChat()} disabled={used}>
+            {t(used ? "bot_sent_to_chat" : "bot_send_to_chat")}
           </Button>
           <span className={styles.note}>{t("bot_send_to_chat_note")}</span>
         </footer>

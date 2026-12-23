@@ -3,6 +3,7 @@ import type { BotRef } from "../../components/chat/bots/botMessage";
 import {
   serializeComposerDraft,
   type ComposerDraft,
+  type ComposerMode,
 } from "../../components/chat/composer/composerDraft";
 import type { MessageRef } from "../../components/chat/documents/composerRefs";
 import type { AppState } from "../useAppStore";
@@ -15,9 +16,12 @@ export interface ComposerHistoryPosition {
 }
 
 export interface ComposerDraftSlice {
-  /** Goes up each time a session's whole draft is replaced. The composer that
-   *  shows the session then takes the text from `chatDrafts`. */
+  /** A new number each time a session's whole draft is replaced. The composer
+   *  that shows the session then takes the text from `chatDrafts`. A session on
+   *  screen without one was removed, so its composer saves nothing. */
   composerDraftRevision: Record<string, number>;
+  /** Tells text that starts with `!` from a shell command in `chatDrafts`. */
+  composerDraftMode: Record<string, ComposerMode>;
   /** Only sessions whose composer shows a message from the prompt history. */
   composerHistory: Record<string, ComposerHistoryPosition>;
   /**
@@ -43,13 +47,48 @@ function put<T>(record: Record<string, T>, key: string, value: T | undefined): R
 }
 
 const NONE: readonly BotRef[] = [];
+let lastRevision = 0;
+
+const PER_SESSION = [
+  "chatDrafts",
+  "composerDraftMode",
+  "composerDraftRevision",
+  "composerHistory",
+  "composerBots",
+  "composerDocRefs",
+  "composerPastedTextBySession",
+  "botSendErrors",
+  "botAnswersSent",
+] as const satisfies readonly (keyof AppState)[];
+
+/**
+ * What the store holds of the composers and bots of sessions that are being
+ * removed, without them. For the `set` that removes the sessions: dropping the
+ * revision there is what keeps a composer still on screen from saving its
+ * draft again as it closes.
+ */
+export function withoutComposerState(
+  s: AppState,
+  sessionIds: readonly string[],
+): Pick<AppState, (typeof PER_SESSION)[number]> {
+  const gone = new Set(sessionIds);
+  const drop = <T>(record: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(record).filter(([id]) => !gone.has(id)));
+  return Object.fromEntries(PER_SESSION.map((key) => [key, drop<unknown>(s[key])])) as Pick<
+    AppState,
+    (typeof PER_SESSION)[number]
+  >;
+}
 
 export const createComposerDraftSlice: StateCreator<AppState, [], [], ComposerDraftSlice> = (
   set,
 ) => ({
   composerDraftRevision: {},
+  composerDraftMode: {},
   composerHistory: {},
-  replaceComposerDraft: (sessionId, draft, history) =>
+  replaceComposerDraft: (sessionId, draft, history) => {
+    // Never used twice, also not after the session was removed and came back.
+    const revision = (lastRevision += 1);
     set((s) => {
       const before = s.composerBots[sessionId] ?? NONE;
       const sameBots = before === draft.bots || (before.length === 0 && draft.bots.length === 0);
@@ -62,8 +101,10 @@ export const createComposerDraftSlice: StateCreator<AppState, [], [], ComposerDr
         composerHistory: put(s.composerHistory, sessionId, history),
         composerDraftRevision: {
           ...s.composerDraftRevision,
-          [sessionId]: (s.composerDraftRevision[sessionId] ?? 0) + 1,
+          [sessionId]: revision,
         },
+        composerDraftMode: { ...s.composerDraftMode, [sessionId]: draft.mode },
       };
-    }),
+    });
+  },
 });

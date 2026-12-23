@@ -15,7 +15,11 @@ export function composerText(sessionId: string): string {
 
 function savedDraft(sessionId: string): ComposerDraft {
   const s = useAppStore.getState();
-  return parseComposerDraft(s.chatDrafts[sessionId] ?? "", s.composerBots[sessionId] ?? NO_BOTS);
+  return parseComposerDraft(
+    s.chatDrafts[sessionId] ?? "",
+    s.composerBots[sessionId] ?? NO_BOTS,
+    s.composerDraftMode[sessionId],
+  );
 }
 
 /**
@@ -28,7 +32,7 @@ function savedDraft(sessionId: string): ComposerDraft {
 export function useComposerDraft(sessionId: string) {
   const [chatInput, setChatInput] = useState(() => savedDraft(sessionId).text);
   const [composerMode, setComposerMode] = useState(() => savedDraft(sessionId).mode);
-  const revision = useAppStore((s) => s.composerDraftRevision[sessionId] ?? 0);
+  const revision = useAppStore((s) => s.composerDraftRevision[sessionId]);
 
   const shown = useRef({ mode: composerMode, text: chatInput });
   useLayoutEffect(() => {
@@ -40,11 +44,18 @@ export function useComposerDraft(sessionId: string) {
   useLayoutEffect(() => {
     const read = () => shown.current.text;
     onScreen.set(sessionId, read);
+    const store = useAppStore.getState();
+    if (store.composerDraftRevision[sessionId] === undefined) {
+      store.replaceComposerDraft(sessionId, savedDraft(sessionId));
+    }
     return () => {
       if (onScreen.get(sessionId) === read) onScreen.delete(sessionId);
       const s = useAppStore.getState();
+      const saved = s.composerDraftRevision[sessionId];
+      // The session was removed, and its draft with it.
+      if (saved === undefined) return;
       // Replaced, but not yet on screen: the saved draft is the newer one.
-      if ((s.composerDraftRevision[sessionId] ?? 0) !== takenOver.current) return;
+      if (saved !== takenOver.current) return;
       s.replaceComposerDraft(sessionId, {
         ...shown.current,
         bots: s.composerBots[sessionId] ?? NO_BOTS,

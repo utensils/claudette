@@ -872,7 +872,13 @@ export function ChatInputArea({
           onChange={(e) => {
             const nextValue = e.target.value;
             const nextCursor = e.target.selectionStart ?? 0;
-            if (composerMode === "prompt" && bots.count === 0 && nextValue.startsWith("!")) {
+            if (
+              composerMode === "prompt" &&
+              bots.count === 0 &&
+              nextValue.startsWith("!") &&
+              // Text that lost its pill stays text.
+              !chatInput.startsWith("!")
+            ) {
               setComposerMode("shell");
               setChatInput(nextValue.slice(1));
               setCursorPos(Math.max(0, nextCursor - 1));

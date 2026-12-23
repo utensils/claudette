@@ -27,7 +27,8 @@ export interface BotsSlice {
    *  hold the queue so that it does not try again by itself. */
   returnQueuedMessage: (sessionId: string, message: QueuedMessage) => void;
 
-  /** Runs whose answer the owner gave to the chat's agent, per chat. In
+  /** Runs whose answer went to the chat's agent, or is on its way, per chat.
+   *  An answer that waits in the queue is not here: see `botAnswerUsed`. In
    *  memory; rolling the chat back forgets them, as it may remove the answer. */
   botAnswersSent: Record<string, Record<string, "sending" | "sent">>;
   setBotAnswerSent: (sessionId: string, runId: string, state: "sending" | "sent" | null) => void;
@@ -103,7 +104,10 @@ export const createBotsSlice: StateCreator<AppState, [], [], BotsSlice> = (set, 
   botAnswersSent: {},
   setBotAnswerSent: (sessionId, runId, state) =>
     set((s) => {
-      const chat = without(s.botAnswersSent[sessionId] ?? {}, runId);
+      const known = s.botAnswersSent[sessionId] ?? {};
+      // The chat was closed or rolled back while the answer was on its way.
+      if (state !== "sending" && !known[runId]) return s;
+      const chat = without(known, runId);
       if (state !== null) chat[runId] = state;
       return { botAnswersSent: { ...s.botAnswersSent, [sessionId]: chat } };
     }),

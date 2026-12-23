@@ -13,7 +13,7 @@ import { useAppStore } from "../../../stores/useAppStore";
 import { cleanupUi, renderUi } from "../../ui/test-render";
 import { ChatPanel } from "../ChatPanel";
 import { BOTS_OPEN, composeBotMessage, parseBotMessage } from "./botMessage";
-import { CHAT, listed, run, session, workspace, WS } from "./fixtures";
+import { CHAT, listed, run, runAgent, session, workspace, WS } from "./fixtures";
 
 type Args = Record<string, unknown>;
 const mocks = vi.hoisted(() => ({
@@ -138,6 +138,9 @@ describe("where a chat message goes", () => {
       pendingAttachmentsBySession: {},
       botsStarting: {},
       composerHistory: {},
+      composerDraftRevision: {},
+      composerDraftMode: {},
+      toasts: [],
       botAnswersSent: {},
       botSendErrors: {},
       workflowRuns: {},
@@ -648,6 +651,182 @@ describe("where a chat message goes", () => {
       expect(box().value).toBe("for the agent");
       await enter();
       expect(received()).toEqual(["bot: draft", "agent: for the agent"]);
+    });
+  });
+
+  it.each([
+    ["the chat", () => useAppStore.getState().removeChatSession(CHAT)],
+    ["its workspace", () => useAppStore.getState().removeWorkspace(WS)],
+    ["its repository", () => useAppStore.getState().removeRepository("repo-1")],
+  ])("saves no draft while it closes for the removal of %s, so none comes back", async (_, remove) => {
+    await open();
+    await type("message for the agent");
+    await press("Enter");
+    await settle();
+    await status("Idle");
+    await mention();
+    await type("!important: check this");
+    await press("ArrowUp", { shiftKey: true });
+    await press("ArrowDown", { shiftKey: true });
+    await act(async () => {
+      useAppStore.getState().setBotAnswerSent(CHAT, "run-1", "sending");
+      useAppStore.getState().setBotSendError(CHAT, "old error");
+      remove();
+    });
+    await settle();
+    const s = useAppStore.getState();
+    for (const key of [
+      "chatDrafts",
+      "composerDraftMode",
+      "composerDraftRevision",
+      "composerHistory",
+      "composerBots",
+      "botSendErrors",
+      "botAnswersSent",
+    ] as const) {
+      expect(s[key], key).not.toHaveProperty(CHAT);
+    }
+
+    await act(async () =>
+      useAppStore.setState({
+        workspaces: [workspace()],
+        selectedWorkspaceId: WS,
+        sessionsByWorkspace: { [WS]: [session(CHAT), session("chat-2")] },
+        sessionsLoadedByWorkspace: { [WS]: true },
+        selectedSessionIdByWorkspaceId: { [WS]: CHAT },
+      }),
+    );
+    await settle();
+    expect(box().value).toBe("");
+    expect(document.querySelector('[data-testid="bot-pill"]')).toBeNull();
+    // The composer of the resumed chat keeps drafts as before.
+    await mention();
+    await type("again");
+    await act(async () => useAppStore.getState().selectSession(WS, "chat-2"));
+    await act(async () => useAppStore.getState().selectSession(WS, CHAT));
+    await settle();
+    expect(box().value).toBe("again");
+    expect(useAppStore.getState().composerBots[CHAT]).toEqual([REVIEWER]);
+  });
+
+  it("keeps text that starts with ! as text after its pill was removed", async () => {
+    await open();
+    await mention();
+    await type("!important");
+    await act(async () => useAppStore.getState().removeComposerBot(CHAT, "reviewer"));
+    await type("!important: this");
+    await act(async () => useAppStore.getState().selectSession(WS, "chat-2"));
+    await act(async () => useAppStore.getState().selectSession(WS, CHAT));
+    await settle();
+    expect(box().value).toBe("!important: this");
+    await press("Enter");
+    await settle();
+    expect(toAgent()).toMatchObject([{ content: "!important: this" }]);
+  });
+
+  it("does not show a failed start above the draft that replaced the message", async () => {
+    let fail = (_: unknown) => {};
+    startBot = () => new Promise((_, reject) => (fail = reject));
+    await open();
+    await mention();
+    await type("draft");
+    await press("Enter");
+    await act(async () => useAppStore.getState().setChatInputPrefill("for the agent"));
+    await act(async () => fail({ code: "bot_unknown", message: "raw" }));
+    await settle();
+    const { botSendErrors, toasts } = useAppStore.getState();
+    expect(botSendErrors[CHAT]).toBeUndefined();
+    expect(toasts.map((x) => x.message)).toContain(i18n.t("chat:bot_error_unknown"));
+    expect(box().value).toBe("for the agent");
+  });
+
+  describe("Send to chat while the agent works", () => {
+    const sendButton = () =>
+      [...document.querySelectorAll("button")].find((b) =>
+        [i18n.t("chat:bot_send_to_chat"), i18n.t("chat:bot_sent_to_chat")].includes(b.textContent ?? ""),
+      )!;
+    async function queueAnswer() {
+      useAppStore.setState({
+        workflowRuns: {
+          [WS]: [
+            run({
+              status: "done",
+              ended_at: "2026-12-22T10:05:00.000Z",
+              agents: [runAgent("reviewer", { status: "finished", report: { text: "All good" } })],
+            }),
+          ],
+        },
+      });
+      await open("Running");
+      await click(i18n.t("chat:bot_send_to_chat"));
+      expect(queue()).toHaveLength(1);
+      expect(sendButton().disabled).toBe(true);
+    }
+
+    it.each([
+      ["removed from", () => useAppStore.getState().removeQueuedMessage(CHAT, queue()[0]!.id)],
+      ["cleared with", () => useAppStore.getState().clearQueuedMessage(CHAT)],
+    ])("offers it again when the answer is %s the queue", async (_, take) => {
+      await queueAnswer();
+      await act(async () => take());
+      expect(sendButton().disabled).toBe(false);
+      await act(async () => sendButton().click());
+      expect(queue()).toHaveLength(1);
+      expect(toAgent()).toEqual([]);
+    });
+
+    it("stays used once the queue has sent the answer, also when it was edited", async () => {
+      await queueAnswer();
+      await act(async () =>
+        useAppStore.getState().updateQueuedMessage(CHAT, queue()[0]!.id, { content: "shorter" }),
+      );
+      expect(sendButton().disabled).toBe(true);
+      await status("Idle");
+      await settle();
+      expect(toAgent()).toMatchObject([{ content: "shorter" }]);
+      expect(queue()).toEqual([]);
+      expect(sendButton().disabled).toBe(true);
+    });
+
+    it("stays used once the answer was sent into the running turn", async () => {
+      await queueAnswer();
+      await click(i18n.t("chat:steer_queued"));
+      await settle();
+      expect(calls("steer_queued_chat_message")).toHaveLength(1);
+      expect(queue()).toEqual([]);
+      expect(sendButton().disabled).toBe(true);
+    });
+
+    it("goes back to the queue, and can be taken off it, when that fails", async () => {
+      const answer = mocks.invoke.getMockImplementation()!;
+      mocks.invoke.mockImplementation(async (cmd, args) => {
+        if (cmd === "steer_queued_chat_message") throw "too late";
+        return answer(cmd, args);
+      });
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      await queueAnswer();
+      await click(i18n.t("chat:steer_queued"));
+      await settle();
+      expect(queue()).toHaveLength(1);
+      expect(sendButton().disabled).toBe(true);
+      await act(async () => useAppStore.getState().clearQueuedMessage(CHAT));
+      expect(sendButton().disabled).toBe(false);
+      error.mockRestore();
+    });
+
+    it("offers it again when the queue could not send the answer", async () => {
+      const answer = mocks.invoke.getMockImplementation()!;
+      mocks.invoke.mockImplementation(async (cmd, args) => {
+        if (cmd === "send_chat_message") throw "offline";
+        return answer(cmd, args);
+      });
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+      await queueAnswer();
+      await status("Idle");
+      await settle();
+      expect(queue()).toEqual([]);
+      expect(sendButton().disabled).toBe(false);
+      error.mockRestore();
     });
   });
 

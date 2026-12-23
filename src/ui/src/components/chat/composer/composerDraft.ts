@@ -15,9 +15,14 @@ export function serializeComposerDraft({ mode, text }: Pick<ComposerDraft, "mode
   return mode === "shell" ? `!${text}` : text;
 }
 
-/** The draft of a saved string. Text for bots is never a shell command. */
-export function parseComposerDraft(value: string, bots: readonly BotRef[]): ComposerDraft {
-  return bots.length === 0 && value.startsWith("!")
+/** The draft of a saved string. Text for bots is never a shell command, nor is
+ *  text saved as a prompt, such as `!…` whose bot pill was removed. */
+export function parseComposerDraft(
+  value: string,
+  bots: readonly BotRef[],
+  savedAs?: ComposerMode,
+): ComposerDraft {
+  return bots.length === 0 && savedAs !== "prompt" && value.startsWith("!")
     ? { mode: "shell", text: value.slice(1), bots }
     : { mode: "prompt", text: value, bots };
 }

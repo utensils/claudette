@@ -255,8 +255,11 @@ export function ChatPanel() {
     mentionedFiles: string[] | undefined,
     attachments: AttachmentInput[] | undefined,
     logLabel: string,
+    answersRun?: string,
   ) => {
     const messageId = crypto.randomUUID();
+    const { setBotAnswerSent } = useAppStore.getState();
+    if (answersRun) setBotAnswerSent(sessionId, answersRun, "sending");
     setQueuedMessageSteering(sessionId, true, content);
     try {
       const checkpoint = await steerQueuedChatMessage(
@@ -266,6 +269,7 @@ export function ChatPanel() {
         attachments,
         messageId,
       );
+      if (answersRun) setBotAnswerSent(sessionId, answersRun, "sent");
       if (checkpoint) {
         addCheckpoint(sessionId, checkpoint);
       }
@@ -281,7 +285,8 @@ export function ChatPanel() {
     } catch (e) {
       const errMsg = String(e);
       console.error(`${logLabel} failed:`, errMsg);
-      setQueuedMessage(sessionId, content, mentionedFiles, attachments);
+      setQueuedMessage(sessionId, content, mentionedFiles, attachments, answersRun);
+      if (answersRun) setBotAnswerSent(sessionId, answersRun, null);
       setError(errMsg);
     } finally {
       setQueuedMessageSteering(sessionId, false);
@@ -338,13 +343,13 @@ export function ChatPanel() {
     }
 
     const sessionId = activeSessionId;
-    const { content, mentionedFiles, attachments } = queuedMessage;
+    const { content, mentionedFiles, attachments, answersRun } = queuedMessage;
     setError(null);
 
     if (!isRunning) {
       const filesSet = mentionedFiles?.length ? new Set(mentionedFiles) : undefined;
       removeQueuedMessage(sessionId, queuedMessage.id);
-      await handleSend(content, filesSet, attachments);
+      await handleSend(content, filesSet, attachments, answersRun);
       return;
     }
 
@@ -359,6 +364,7 @@ export function ChatPanel() {
       mentionedFiles,
       attachments,
       "steerQueuedChatMessage",
+      answersRun,
     );
   };
 
@@ -388,6 +394,7 @@ export function ChatPanel() {
     content: string,
     mentionedFiles?: Set<string>,
     attachments?: AttachmentInput[],
+    answersRun?: string,
   ) => {
     let trimmed = content.trim();
     if (
@@ -433,6 +440,7 @@ export function ChatPanel() {
         trimmed,
         mentionedFilesArray,
         attachments,
+        answersRun,
       );
       return;
     }
@@ -449,6 +457,7 @@ export function ChatPanel() {
         content: trimmed,
         mentionedFiles: mentionedFilesArray,
         attachments,
+        answersRun,
       });
     } catch (e) {
       const errMsg = String(e);

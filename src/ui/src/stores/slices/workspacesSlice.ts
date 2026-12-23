@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { withoutComposerState } from "./composerDraftSlice";
 import { notifyWorkspaceSelected, wakeWorkspace } from "../../services/tauri";
 import type { Workspace } from "../../types";
 import { prewarmWorkspaceFiles } from "../../utils/workspaceFileCache";
@@ -581,16 +582,6 @@ export const createWorkspacesSlice: StateCreator<
       delete newDiffTabs[id];
       const newDiffSelection = { ...s.diffSelectionByWorkspace };
       delete newDiffSelection[id];
-      const newChatDrafts = { ...s.chatDrafts };
-      const newDocRefs = { ...s.composerDocRefs };
-      const newBots = { ...s.composerBots };
-      const newPastedTexts = { ...s.composerPastedTextBySession };
-      for (const session of s.sessionsByWorkspace[id] ?? []) {
-        delete newChatDrafts[session.id];
-        delete newDocRefs[session.id];
-        delete newBots[session.id];
-        delete newPastedTexts[session.id];
-      }
       // Drop the unified workspace-tab order so a workspace id reused
       // later (e.g. restore-from-archive collision) starts from default
       // sessions→diffs→files layout instead of dredging up old entries.
@@ -625,10 +616,10 @@ export const createWorkspacesSlice: StateCreator<
         activeTerminalPaneId: newActivePane,
         diffTabsByWorkspace: newDiffTabs,
         diffSelectionByWorkspace: newDiffSelection,
-        chatDrafts: newChatDrafts,
-        composerDocRefs: newDocRefs,
-        composerBots: newBots,
-        composerPastedTextBySession: newPastedTexts,
+        ...withoutComposerState(
+          s,
+          (s.sessionsByWorkspace[id] ?? []).map((session) => session.id),
+        ),
         tabOrderByWorkspace: newTabOrder,
         workspaceEnvironment: newWorkspaceEnvironment,
         scmSummary: newScmSummary,
