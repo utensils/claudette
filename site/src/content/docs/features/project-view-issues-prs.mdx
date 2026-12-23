@@ -1,150 +1,125 @@
 ---
 title: Project page — pull requests & issues
-description: The page behind a project in the sidebar, with its active workspaces, open pull requests and archived workspaces.
+description: The page behind a project in the sidebar, with its active workspaces, open pull requests, one-click reviews and archived workspaces.
 ---
 
-Click a project in the sidebar to open its page:
+Click a project in the sidebar to open its page. From top to bottom it has:
 
-- **Header**: the project's name and icon, its path and base branch, and buttons to open the repository on its provider, open the project's settings, and create a **New workspace**.
-- **Active workspaces**: cards for workspaces that need you (including a plan waiting for approval) come first, then running ones, then others, up to four unless more need you or are running. Each card shows the status glyph, the pending question or latest message, lines changed and the pull request. **Show all** expands the strip. A project with no active workspaces shows the "Start a workspace" card instead.
-- **Tabs**: **Pull requests** (with the open count) and **Archived workspaces**, where you can restore or clean up. Use the arrow keys to move between tabs.
+- **Header**: the project's name, path and base branch, with buttons to open the repository on GitHub or GitLab, open the project's settings, and create a **New workspace**.
+- **Active workspaces**: those that need you come first (a plan waiting for approval counts), then running ones, then the rest. Four show, or more if more need you or are running; **Show all** shows every one. A card shows the status, the pending question or latest message, lines changed and the pull request. With no active workspaces you get a **Start a workspace** card instead.
+- **Issues**: only if you [turn them on](#issues).
+- **Tabs**: **Pull requests** and **Archived workspaces**. The second lets you restore a workspace or clean up old ones.
 
-Pull requests come through the same SCM provider plugin (`scm-github`, `scm-gitlab`) that powers Claudette's per-workspace PR badges. Projects with no matching provider, and projects on a remote server, show a short note in that tab instead.
-
-Turn on **Show open issues in project view** to also list open issues, above the tabs.
-
-## The lists
-
-- **Issues** (optional) — open issues with their label chips (max 2 visible per row, "+N" overflow), comment count, and relative age. The section header carries a scope selector:
-  - **Open** — every open issue on the repo
-  - **Mine** — open issues you opened (`--author @me` via `gh` / `glab`)
-  - **Assigned** — open issues assigned to you (`--assignee @me`)
-
-  Mine and Assigned are kept separate because the workflows differ — "what did I file?" vs. "what's on my plate?". There's no **Review** option (GitHub issues have no review-requested concept).
-
-  Click a row to open the issue in your browser; right-click for Open / Copy URL.
-- **Pull requests** — a table of the open PRs, described under [The pull request table](#the-pull-request-table).
+Pull requests come from your `gh` or `glab` CLI through the project's [SCM provider](/claudette/features/scm-providers/). Projects without a provider, and projects on a remote server, show a short note instead.
 
 ## The pull request table
 
 | Column | Shows |
 | --- | --- |
-| **Pull request** | Open or draft icon, the title (opens the PR in your browser; hover for `base ← branch`), number, lines added and removed, check results with the number failing, **From a fork**, and labels. |
-| **People** | The author, then reviewers and assignees. A small icon marks approved, changes requested, review requested or commented, and each badge is named for screen readers and on hover. You appear as **you**. |
-| **Review** | Where the PR stands: your review requested, changes requested (and by whom), approved, waiting on review, review required, who only commented, or draft. A provider that doesn't report reviews (GitLab) shows you or others as reviewers, without saying whether the review is still owed. |
-| **Updated** | How long ago the PR last changed. |
-| **Your workspace** | Where you stand with this PR, and **Review**; see [Reviewing from the table](#reviewing-from-the-table). |
+| **Pull request** | Open or draft, the title (opens it in your browser; hover for the branches), number, lines changed, checks, **From a fork**, and labels. |
+| **People** | The author, then reviewers and assignees, marked approved, changes requested, review requested or commented. You appear as **you**. |
+| **Review** | Where it stands, such as **Your review requested**, **Changes requested**, **Approved** or **Waiting on review**. |
+| **Updated** | How long ago it last changed. |
+| **Your workspace** | Where you stand with it, and the [**Review**](#review-a-pull-request) button. |
 
-Cells stay blank when the provider, or a list cached by an earlier version, doesn't have the information.
+A cell stays blank when your provider doesn't report that information.
 
 Above the table:
 
-- **All open**, **Needs my review** and **Mine**, each with a count. **Needs my review** asks the provider, so requests made to your teams count.
+- **All open**, **Needs my review** and **Mine**, each with a count. **Needs my review** asks the provider, so requests to your teams count.
 - **Label** and **Person** filters, and a search over title, number and branch.
-- **Updated … ago** and a refresh button. If a refresh fails, the earlier rows stay on screen and the page says how old they are, when that is known. **Mine** keeps using your last known login, also after a restart. If the `gh` or `glab` CLI isn't signed in, it says which command to run.
+- **Updated … ago** and a refresh button. The list also refreshes every minute while you are looking at it.
 
-The provider is asked for at most 50 pull requests. When the list is full, the page says **Showing the 50 most recently opened** and counts read **50+**; the filters and search apply to those 50.
+Claudette asks for at most 50 pull requests. When there may be more, the page says **Showing the 50 most recently opened** and the count reads **50+**. Filters and search cover those 50 only. Ten rows show at first, plus any that have a workspace; **Show all** shows the rest.
 
-The first 10 rows show, plus any that have a workspace; **Show all** expands the rest. At narrow widths the table scrolls sideways inside its box, with **Your workspace** pinned on the right.
+If a refresh fails, the earlier rows stay on screen under **Couldn't refresh**, with their age when it is known, and a retry button. If `gh` or `glab` isn't signed in, the page tells you which command to run.
 
-## Reviewing from the table
+## Review a pull request
 
-**Review** starts a [review workspace](#review-workspaces) with the project's prompt and model. You stay on the page, so you can start several. The arrow beside it changes one review only: the model, the effort where the model takes one, and a note added to the prompt. It says whose prompt will run, and links to the project's review settings. If the project declares [required inputs](/claudette/features/required-inputs/), Claudette asks for them before it makes a new review workspace.
+**Review** starts an agent on the pull request in the background. You stay on the page, so you can start several. If the project has [required inputs](/claudette/features/required-inputs/), Claudette asks for them before it makes a new review workspace, one prompt at a time. Cancelling starts nothing. Reviewing again in an existing workspace doesn't ask.
 
-| The row shows | Meaning |
-| --- | --- |
-| **Review** | You haven't reviewed it. |
-| **Starting review…** | You just clicked. |
-| **Reviewing · 4m** | A review is running. Click the workspace to open it. |
-| **Has a question for you**, **Has a plan for you to approve**, **Waiting for your approval**, **Waiting for you** | The review waits on you. The workspace opens at it. It reads **Waiting for you** when Claudette can't tell what kind of request it is. |
-| **Reviewed yesterday, nothing new** | Nothing was pushed since. If your provider doesn't say what the latest commit is, only the date shows. |
-| **Review 3 new commits** | Reviews what changed since, in the same workspace. It reads **Review new changes** when the commits can't be counted, such as after a force push. |
-| **Review again**, **You reviewed this Dec 18** | The review workspace is archived, or you reviewed it on the provider. |
-| **Review was stopped**, **Review didn't finish** | No reviewed commit was recorded. This also shows for a review that was waiting on you when Claudette quit. |
-| **Your workspace** | A workspace of yours is on the PR's branch. |
+The arrow beside it changes this one review: the model, the effort (if the model has one), and a note added to the prompt. It also says whose prompt will run and links to the project's review settings.
 
-If a review can't be started, the row says why and offers **Try again**. That includes a review workspace that is busy with something else, such as a message you sent in it. For a PR from a fork, the row says that its code won't run until you allow it. **Setup script not run** shows for a workspace you started from this page, until Claudette restarts.
+The prompt and model come from [your project settings, then `.claudette.json`, then the defaults](/claudette/features/per-repo-settings/#pull-request-reviews).
 
-## Row actions
+| The row shows | Meaning | What you can do |
+| --- | --- | --- |
+| **Review** | No review of yours is known. | Start one. |
+| **Starting review…** | You just clicked. | Wait. |
+| **Reviewing · 4m** | A review is running. | Open the workspace. |
+| **Has a question for you**, **Has a plan for you to approve**, **Waiting for your approval**, **Waiting for you** | The review is waiting for you. **Waiting for you** means Claudette can't tell what kind of request it is. | Open the workspace to answer. |
+| **Reviewed yesterday, nothing new** | Nothing was pushed since. Without a latest commit from the provider, only the date shows. | Open the workspace. |
+| **Review 3 new commits** | The pull request moved on since the review. | Review what's new. |
+| **Review new changes** | It moved on, but the commits can't be counted, for example after a force push. | Review again. |
+| **Review was stopped**, **Review didn't finish** | The last review ended early. | **Review again**, or open the workspace. |
+| **Review workspace** | There is a review workspace, but no record of how its review went. | **Review again**, or open it. |
+| **You reviewed this Dec 18** | You reviewed it on the provider, or in a workspace that is now archived. | **Review again**. |
+| **Your workspace** | You have a workspace on its branch, or one you sent it to. There is no **Review** button then. | Open it. |
+| **Couldn't start the review** | The reason is shown. | **Try again** with the same options and inputs. |
+| **This review's workspace is busy with another task** | Something else is running there, such as a message you sent. Nothing started. | **Try again** when it finishes. Your options and inputs are kept. |
 
-Right-click any issue or PR row for:
-
-- **Open in browser** — opens the row's URL in your default browser.
-- **Copy URL** — copies the URL to the clipboard.
-- **New workspace in this repo** (PR rows only) — creates a workspace on the repo's default base branch (**not** the PR head) and surfaces the PR head branch in a toast.
-- **Go to workspace “&lt;name&gt;”** — shown only when a workspace has already been sent this issue/PR. Jumps straight to that workspace. It sits *above* "Send to new workspace", not in place of it, so spinning up a second workspace on the same item stays one deliberate click away.
-- **Send to new workspace ▶ &lt;model&gt;** — opens a submenu of available models. Pick one to (1) create a fresh workspace in the repo, (2) apply the chosen model to the new session so the toolbar reflects it and any cross-harness setup runs, and (3) auto-send a templated starter prompt as the first turn so the agent begins working immediately.
-
-  The starter prompts link back to the source:
-
-  - Issues: `Please investigate and address issue #<N>: <title>\n\nSource: <URL>`
-  - Pull requests: `Please review PR #<N> and continue or refactor as needed: <title>\n\nSource: <URL>\nBranch: <branch>`
-
-  The submenu lists the same models the chat panel's model picker would show, with the same alternative-backends and OAuth gating. If you have no models available (alt-backends off and no Claude auth), the submenu shows a single disabled "No models available" row instead of silently swallowing the click.
-
-  You can pick models for several issue/PR rows in quick succession. Claudette queues the workspace creates so each distinct row still gets its own workspace and starter prompt, while an accidental repeat click on the same row is collapsed instead of creating a duplicate.
-
-## Issue / PR ↔ workspace association
-
-When you send an issue or PR to a workspace, Claudette records the link — which workspace was spun up for which upstream item — and surfaces it on both sides:
-
-- **In the project view**, a dispatched issue carries an accent-tinted **badge** with its workspace's name, and a PR's workspace is linked in the **Your workspace** column; click it, or the right-click **Go to workspace** item, to jump straight to it. Dispatched issues are also lifted into a collapsible **"In progress"** group above the **"Open"** group. Both stay visible even if they'd otherwise sit past the row cap. No more sending the same issue to two workspaces by accident.
-- **On the workspace**, the chat header breadcrumb gains a `#<N> — <title>` pill (click it to open the issue/PR in your browser), and the sidebar workspace row gains a small accent dot whose tooltip names the item. Both make it obvious what each workspace is for.
-
-The link is keyed on the workspace — one workspace owns at most one item. It survives an **archive → restore** round-trip: archiving a workspace only hides its badge, it doesn't drop the link. Hard-deleting the workspace drops the link for good.
-
-Pull request links are always on. Issue links belong to the optional Issues list: with **Show open issues in project view** turned off, no issue links are written and their badges, breadcrumbs, and sidebar dots are hidden.
-
-The lists poll every 60 seconds while they are on screen: not while the window is hidden or another view, Settings or the other tab is open, so Claudette doesn't burn your `gh` / `glab` rate-limit budget for a tab you walked away from. The Refresh button forces an immediate fresh fetch, and keeps the rows you already have if that fetch fails.
+Rows from a fork also say **Its code won't run until you allow it**. **Setup script not run** marks a review you started from this page whose setup script was skipped; the note goes away when you restart Claudette.
 
 ## Review workspaces
 
-A review workspace is a workspace an agent uses to review one pull request. It's named `review-<N>` and has its own local branch at the pull request's head commit, so the pull request's own branch is never checked out or moved. Start one with **Review** on the project page, or with [`claudette rpc create_review_workspace`](/claudette/features/cli-client/#escape-hatch-raw-rpc).
+A review runs in its own workspace, named `review-<N>` (or `review-<N>-2` and so on if that is taken), on a new local branch at the pull request's latest commit. The pull request's own branch is never checked out or moved. You can also start one with [`claudette rpc create_review_workspace`](/claudette/features/cli-client/#escape-hatch-raw-rpc).
 
-- **One per pull request.** Starting a review again reuses the workspace: Claudette fetches the latest head, moves the workspace to it, and runs a new review. It won't move the workspace while the agent or one of its subagents is still working, or if that would lose changes or commits made there. That includes files git ignores, such as a local `.env` that the pull request now adds.
-- **Read-only.** Every session in the workspace runs at the `review` permission level. The agent can read files and run a fixed set of read-only commands. It can't edit files, commit or push, and you can't raise the level. One exception is yours to control: rules in your own `~/.codex/rules` stay in force, so a rule that allows `git push` or `gh pr edit` lets a Codex reviewer run it without asking.
-- **Posting needs your approval.** `gh pr review` and `gh pr comment` show an approval card with the full command, exactly as it will be posted. The command must name the pull request by its full URL, for example `gh pr comment https://github.com/owner/repo/pull/42 --body "…"`. A bare number, no pull request at all, `-R`, another pull request, or other shell commands in the same call are refused. With a paired remote server, posting isn't available and is refused.
-- **GitHub settings.** `GH_REPO`, `GH_HOST` and `GH_CONFIG_DIR` from a `.env` file or another [environment provider](/claudette/features/scm-providers/#environment-provider-plugins) are ignored in a review workspace. The values from your own shell apply. This doesn't cover a `nix develop` shell or the `env` section of the project's `.claude/settings.json`.
-- **Setup script.** It runs in a new review workspace only if you set it to run automatically, and never in one with code from a fork. Otherwise it's skipped, and the review starts without it.
-- **Agents.** Claude Code and Codex can run reviews. Agents that connect over ACP can't, because Claudette can't enforce read-only on them.
-- **Forks.** A pull request from a fork is reviewed in an [untrusted workspace](/claudette/features/untrusted-code/): its scripts, environment, git hooks, MCP servers and agent config stay off until you allow them. When its author pushes and you review again, Claudette stops what runs in the workspace, checks the new commit out, and turns everything off again. If your provider can't say whether a pull request comes from a fork, it's treated as one.
-- **Reviewed commit.** Claudette records the commit a review covered only when the review finishes successfully, including any subagents that keep working in the background. A failed or stopped review doesn't count. One that ends with a plan or question waiting for you counts once you've answered and the agent has finished.
-- **Forking and restoring.** You can't fork a review workspace, because the fork wouldn't be read-only. You can't restore an archived one while another workspace reviews the same pull request. Archive that one first.
+- **One per pull request.** Reviewing again reuses the workspace and moves it to the latest commit. Nothing moves while an agent is still working there, or if it would lose changes or commits made there, including ignored files the pull request now adds.
+- **Only what's new.** After new commits, the agent is asked to review just those since the last finished review. After a force push it reviews the whole pull request. The count on the button follows the branch itself, so merging `main` into it counts as one commit.
+- **Finished means reviewed.** A commit counts as reviewed only when the review ends successfully, including work its subagents do afterwards. A stopped or failed review doesn't count.
+- **Setup script.** It runs only if you set it to run automatically, and never on code from a fork.
+- **Forks.** A fork's code is [untrusted](/claudette/features/untrusted-code/): its scripts, environment, git hooks, MCP servers and agent settings stay off until you choose **Allow for this workspace**. Reviewing again after new commits turns them off again. If the provider can't say whether a pull request is from a fork, Claudette treats it as one.
+- **Limits.** You can't fork a review workspace. You can't restore an archived one while another workspace reviews the same pull request. [Archive on merge](/claudette/features/scm-providers/#auto-archive-on-merge) applies to them too.
 
-[Archive on merge](/claudette/features/scm-providers/#auto-archive-on-merge) works for review workspaces too.
+## What a reviewer can and can't do
 
-## How to enable issues
+A review is **read-only**, with [the exceptions below](#exceptions). The agent can read files and run a few read-only shell commands, such as `gh pr view`, `gh pr diff` and `git log`. Claude reviewers can also search and read the web. It isn't allowed to edit files, commit or push, and you can't raise its permission level. Your extra CLI flags are left out.
 
-The project page and its pull requests need no setting. For issues, open **Settings → Git → Project view** and flip **Show open issues in project view** on. It is off by default (persisted as `project_view_issues_prs_enabled` in `app_settings`), and with it off the backend returns no issues without invoking the SCM plugin.
+**Posting with `gh` needs your approval.** Ask the agent to post, or say so in your prompt. Each `gh pr comment` or `gh pr review` shows an approval card with the exact command. It must name this pull request by its full URL. A shell command that posts any other way is refused. Posting works for GitHub pull requests only, and not from a paired remote server.
 
-Both lists need a resolved SCM provider: if the repository's remote URL doesn't match any installed plugin's `remote_patterns`, there is nothing to list — the same gate the sidebar PR badge uses.
+### Exceptions
 
-## Supported providers
+:::caution
+Your own agent settings stay in force.
 
-Bundled plugins:
+- **Codex rules** (`~/.codex/rules`): a rule that allows a command lets a Codex reviewer run it without asking. A rule that allows `git push` lets it push. One that allows `gh pr comment` lets it post without the approval card.
+- **Claude allow rules for MCP tools**: the approval and the refusals above cover shell commands and Claude's own file tools. If your settings allow an MCP tool, such as a GitHub server's comment or merge tool, a Claude reviewer can use it with no approval card. This applies to forks too, where your settings and MCP servers reached by URL stay on.
+:::
 
-- **`scm-github`** — wraps `gh issue list` and `gh pr list`. Available out of the box if you have the GitHub CLI installed and authenticated (`gh auth login`).
-- **`scm-gitlab`** — wraps `glab issue list` and `glab mr list`. Available out of the box if you have the GitLab CLI installed and authenticated (`glab auth login`).
+**Pull requests from the same repository are trusted**, because their authors can already push to the repository. Their project agent settings and `.env` load for the reviewer. So the pull request's own hooks run as ordinary commands, outside the review limits. Its `.claude/` settings can allow MCP tools, and Codex can load its `.codex/`, including its rules. Claudette can't guarantee read-only or approval before posting against what such a pull request contains.
 
-User-authored SCM plugins can implement `list_issues` to participate. Plugins that don't implement the operation degrade gracefully: the Issues section renders an "Issues are not supported by this provider" muted hint while the Pull requests section continues to work normally.
+`GH_REPO`, `GH_HOST` and `GH_CONFIG_DIR` from environment files such as `.env` are ignored for the reviewer. That doesn't cover a `nix develop` shell or the `env` section of `.claude/settings.json`.
 
-## Privacy
+Claude Code and Codex can run reviews. [ACP agents can't](/claudette/features/per-repo-settings/#pull-request-reviews).
 
-All data is fetched on your machine using the credentials in your own `gh` / `glab` CLI. Claudette does not phone home, does not store an OAuth token, and does not proxy through any third-party server.
+## Right-click actions
 
-A small SQLite cache (`repo_scm_lists_cache`) keeps the most recent response per `(repo_id, list_kind)` so the project view paints instantly on app launch instead of waiting for the first poll. Entries are anchored 60 seconds in the past on boot so the first visible visit always triggers a fresh fetch.
+Right-click a pull request or issue row for:
 
-Issue/PR ↔ workspace associations live in a separate local table (`workspace_scm_links`) — just the item number, URL, and title alongside the workspace id. Like everything else here it never leaves your machine.
+- **Open in browser** and **Copy URL**.
+- **New workspace in this repo** (pull requests only): a normal workspace on the default base branch, not the pull request's. A message names the pull request's branch.
+- **Go to workspace**, if you already sent this item to one.
+- **Send to new workspace**: pick a model, and Claudette creates a workspace and sends a starter prompt asking the agent to work on the issue or pull request. This is a normal workspace, not a read-only review.
 
-## Limits
+A workspace you send an item to stays linked to it: its chat header shows the number and title, its sidebar row gets a link icon, and the project page points back to it. The link survives archive and restore. Deleting the workspace removes it.
 
-- Default 10 visible rows; click **Show all (N)** to expand to 50. Beyond 50, use the provider's web UI.
-- Rows keep the order `gh` / `glab` return them in. No client-side resort.
-- Avatars are not rendered in v1 to keep the GitHub rate-limit footprint flat. A separate setting may add them later behind a per-plugin URL allowlist.
-- "New workspace in this repo" (PR row right-click) creates a workspace on the repo's default base branch and surfaces the PR head branch in a toast. Threading the PR branch through the create flow lands as a follow-up — see the issue tracker.
+## Issues
+
+Turn on **Settings > Git and branches > Show open issues in project view** to list open issues above the tabs. It is off by default.
+
+Choose **Open**, **Mine** (issues you opened) or **Assigned** (issues assigned to you). Click an issue to open it in your browser. Issues you have sent to a workspace are grouped under **In progress** and show the workspace's name. Ten rows show at first; **Show all** shows up to 50. Turning the setting off also hides issue links on workspaces.
+
+## Known limits
+
+- After you restart Claudette, a review that was still running or waiting for you shows as **Review didn't finish**.
+- GitLab doesn't report approvals or whether a reviewer has reviewed, so rows only say who the reviewers are. A GitLab reviewer can't post; you read the review in chat.
+- A custom SCM plugin must report a pull request's [`head_sha`](/claudette/features/scm-providers/#optional-pull-request-data), or it can't be reviewed. Without `is_fork`, Claudette treats it as a fork.
 
 ## Troubleshooting
 
-- **No pull requests or issues**: confirm that the repo's git remote matches an installed SCM plugin (for issues, also that the toggle is on). The Settings → Plugins page shows which providers are loaded and which CLIs (`gh` / `glab`) are detected.
-- **Rate-limit errors**: GitHub's anonymous rate limit is 60 req/hr; authenticated is 5000 req/hr. If you see persistent retry banners, `gh auth status` will confirm authentication; the polling cadence is 60 seconds so a single repo's footprint is tiny — most rate-limit pressure comes from other tooling on the same token.
-- **"Issues are not supported by this provider"**: the resolved plugin doesn't declare `list_issues` in its `plugin.json` `operations` list. Open the plugin's manifest to add it, or use a provider that does (`scm-github`, `scm-gitlab`).
+- **No pull requests or issues**: check that the repository's remote matches an SCM plugin under **Settings > Plugins**, and that `gh` or `glab` is installed and signed in.
+- **Issues are not supported by this provider**: the plugin doesn't offer `list_issues`. Pull requests still work.
+
+## Privacy
+
+Claudette reads lists with your own `gh` or `glab` sign-in and doesn't store a token or send the data through its own servers. It keeps the latest lists in its local database so the page opens quickly, and may fetch new commits into your repository to count them.

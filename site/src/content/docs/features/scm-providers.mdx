@@ -64,8 +64,6 @@ This matters most when [**Settings > Git and branches > Auto-delete branch on ar
 
 Custom SCM plugins should return `merged_at` (RFC 3339) on merged pull requests so the timestamp check applies. Plugins that omit it still work — they just fall back to the observed-transition check.
 
-Plugins should also return `head_sha` (the full commit ID of the pull request's head) and `is_fork` from `get_pull_request`. [Review workspaces](/claudette/features/project-view-issues-prs/#review-workspaces) need both: without `is_fork` Claudette treats the pull request as coming from a fork, and without `head_sha` it can't check what it fetched. GitHub also returns `head_owner`. `ci_status` receives a `number` argument when Claudette knows the pull request number; use it in preference to `branch`. Plugins that ignore these keep working everywhere else.
-
 ## Auto-Fix on CI Failure
 
 Enable [**Settings > Git and branches > Auto-fix CI failures**](/claudette/features/settings/#git-and-branches) to automatically create a new agent session when a workspace's CI changes from passing or running to failed. Claudette waits until checks have finished, applies the per-workspace cooldown, then opens a session with a prompt containing failed check names, links, branch and PR context, and failed log output when the provider supports it.
@@ -96,6 +94,8 @@ When Claudette lists a project's pull requests, it calls `list_pull_requests` wi
 | `head_sha`, `head_owner` | The head commit, and the owner of the repository it lives in |
 | `is_fork` | `true` when the head is in another repository |
 | `failing_checks` | Number of failing checks |
+
+Plugins should also return `head_sha` (the full commit ID of the pull request's head) and `is_fork` from `get_pull_request`. [Review workspaces](/claudette/features/project-view-issues-prs/#review-workspaces) need both: without `is_fork` Claudette treats the pull request as coming from a fork, and without `head_sha` it can't check what it fetched. GitHub also returns `head_owner`. `ci_status` receives a `number` argument when Claudette knows the pull request number; use it in preference to `branch`. Plugins that ignore these keep working everywhere else.
 
 An empty Lua table is not a valid empty list, so omit a list field instead of returning `{}`.
 
