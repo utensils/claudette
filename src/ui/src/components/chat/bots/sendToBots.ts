@@ -162,13 +162,21 @@ export async function routeBotMessage(
   return true;
 }
 
-/** "Send now" on a queued message. False when it is for the chat's agent. */
-export async function sendQueuedBotMessage(sessionId: string, queuedId: string): Promise<boolean> {
+/**
+ * "Send now" on a queued message. False when it is for the chat's agent. The
+ * clicked message decides that, not the queue: one that has just been sent is
+ * no longer there, and must not go to the chat's agent instead.
+ */
+export async function sendQueuedBotMessage(
+  sessionId: string,
+  clicked: QueuedMessage,
+): Promise<boolean> {
+  if (!isBotMessage(clicked.content)) return false;
   const store = useAppStore.getState();
-  const message = store.queuedMessages[sessionId]?.find((m) => m.id === queuedId);
-  if (!message || !isBotMessage(message.content)) return false;
+  const message = store.queuedMessages[sessionId]?.find((m) => m.id === clicked.id);
+  if (!message) return true;
   // Taken off first, so neither a second click nor the idle drain sends it too.
-  store.removeQueuedMessage(sessionId, queuedId);
+  store.removeQueuedMessage(sessionId, message.id);
   await sendTakenBotMessage(sessionId, message);
   return true;
 }

@@ -153,9 +153,10 @@ export const MessagesWithTurns = memo(function MessagesWithTurns({
   const chatConclusions = useAppStore(
     (s) => s.chatConclusions[sessionId] ?? EMPTY_CONCLUSIONS,
   );
+  const hasOlderMessages = useAppStore((s) => s.chatPagination[sessionId]?.hasMore === true);
   const botRunPlacement = useMemo(
-    () => placeBotRuns(messages, botRuns, globalOffset > 0),
-    [messages, botRuns, globalOffset],
+    () => placeBotRuns(messages, botRuns, hasOlderMessages),
+    [messages, botRuns, hasOlderMessages],
   );
   const factoryProposals = useAppStore((s) => s.factoryProposals[sessionId]);
   useFactoryProposals(sessionId);

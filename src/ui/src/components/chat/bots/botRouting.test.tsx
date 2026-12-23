@@ -1,0 +1,384 @@
+// @vitest-environment happy-dom
+
+// Every way a message leaves the chat panel: a message with a bot pill starts
+// bots and never reaches the chat's agent, and any other message never starts
+// a bot. The composer, the queue and its drain are real; only the Tauri IPC
+// and the parts of the panel around them are replaced.
+
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n from "../../../i18n";
+import { useQueuedMessageAutoDispatch } from "../../../hooks/useQueuedMessageAutoDispatch";
+import { useAppStore } from "../../../stores/useAppStore";
+import { cleanupUi, renderUi } from "../../ui/test-render";
+import { ChatPanel } from "../ChatPanel";
+import { BOTS_OPEN, composeBotMessage, parseBotMessage } from "./botMessage";
+import { CHAT, listed, run, session, workspace, WS } from "./fixtures";
+
+type Args = Record<string, unknown>;
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
+}));
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<object>()),
+  invoke: mocks.invoke,
+}));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
+vi.mock("../../shared/WorkspacePanelHeader", () => ({ WorkspacePanelHeader: () => null }));
+vi.mock("../SessionTabs", () => ({ SessionTabs: () => null }));
+vi.mock("../ChatSearchBar", () => ({ ChatSearchBar: () => null }));
+vi.mock("../OverlayScrollbar", () => ({ OverlayScrollbar: () => null }));
+
+const REVIEWER = { handle: "reviewer", name: "Reviewer" };
+let startBot: (args: Args) => Promise<unknown>;
+
+function App() {
+  useQueuedMessageAutoDispatch();
+  return <ChatPanel />;
+}
+
+const calls = (cmd: string) =>
+  mocks.invoke.mock.calls.filter(([c]) => c === cmd).map(([, args]) => args as Args);
+/** What reached the chat's agent, by any command. */
+const toAgent = () => [...calls("send_chat_message"), ...calls("steer_queued_chat_message")];
+const toBots = () => calls("start_bot_run").map((a) => a.input as { message: string; handles: string[] });
+const queue = () => useAppStore.getState().queuedMessages[CHAT] ?? [];
+const status = (agent_status: "Idle" | "Running", id = CHAT) =>
+  act(async () => useAppStore.getState().updateChatSession(id, { agent_status }));
+
+async function settle() {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+}
+const box = () => document.querySelector("textarea[data-chat-input]") as HTMLTextAreaElement;
+async function type(value: string, el = box()) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, value);
+    el.selectionStart = el.selectionEnd = value.length;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+async function press(key: string, init: KeyboardEventInit = {}) {
+  await act(async () => {
+    box().dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
+    );
+  });
+}
+async function click(label: string) {
+  const button = [...document.querySelectorAll("button")].find(
+    (b) => b.getAttribute("aria-label") === label || b.textContent === label,
+  );
+  if (!button) throw new Error(`no button "${label}"`);
+  await act(async () => button.click());
+}
+async function mention(query = "@reviewer") {
+  await type(query);
+  await settle();
+  await press("Enter");
+}
+async function open(agent: "Idle" | "Running" = "Idle") {
+  await status(agent);
+  await renderUi(<App />);
+  await settle();
+}
+
+describe("where a chat message goes", () => {
+  beforeEach(() => {
+    startBot = async () => ({ run_id: "run-1" });
+    mocks.invoke.mockReset().mockImplementation(async (cmd, args) => {
+      switch (cmd) {
+        case "list_bots":
+          return {
+            bots: [listed("reviewer", "Reviewer"), listed("planner", "Planner")],
+            repository_problem: null,
+          };
+        case "start_bot_run":
+          return startBot(args as Args);
+        case "get_workflow_run":
+          return run();
+        case "load_chat_history_page":
+          return { messages: [], attachments: [], has_more: false, total_count: 0 };
+        case "get_app_setting":
+        case "send_chat_message":
+        case "steer_queued_chat_message":
+          return null;
+        default:
+          return [];
+      }
+    });
+    useAppStore.setState({
+      workspaces: [workspace()],
+      selectedWorkspaceId: WS,
+      sessionsByWorkspace: { [WS]: [session(CHAT), session("chat-2")] },
+      selectedSessionIdByWorkspaceId: { [WS]: CHAT },
+      sessionsLoadedByWorkspace: { [WS]: true },
+      chatMessages: { [CHAT]: [], "chat-2": [] },
+      chatDrafts: {},
+      composerBots: {},
+      composerDocRefs: {},
+      pendingAttachmentsBySession: {},
+      botsStarting: {},
+      botMessageSent: {},
+      botSendErrors: {},
+      workflowRuns: {},
+      workflowRunsFailed: {},
+      queuedMessages: {},
+      queuedMessageAutoDispatchPaused: {},
+      queuedMessageEditing: {},
+      queuedMessageSteering: {},
+    });
+  });
+  afterEach(cleanupUi);
+
+  it("sends a message with a bot pill to the bot and keeps it in the chat", async () => {
+    await open();
+    await mention();
+    expect(document.querySelector('[data-testid="bot-mention-option"]')).toBeNull();
+    await type("Is this safe?");
+    await press("Enter");
+    await settle();
+    expect(toBots()).toMatchObject([
+      { workspace_id: WS, chat_session_id: CHAT, message: "Is this safe?", handles: ["reviewer"] },
+    ]);
+    expect(toAgent()).toEqual([]);
+    expect(box().value).toBe("");
+    expect(useAppStore.getState().composerBots[CHAT]).toBeUndefined();
+    expect(document.body.textContent).toContain("Is this safe?");
+    expect(document.querySelector('section[data-state="working"]')).not.toBeNull();
+    expect(useAppStore.getState().sessionsByWorkspace[WS]![0]!.agent_status).toBe("Idle");
+  });
+
+  it("sends a message without a pill to the chat's agent, as before", async () => {
+    await open();
+    await type("hello @reviewer there");
+    await press("Enter");
+    await settle();
+    expect(toAgent()).toMatchObject([{ content: "hello @reviewer there" }]);
+    expect(toBots()).toEqual([]);
+  });
+
+  it("sends text that starts with a slash to the bot when it has a pill", async () => {
+    await open();
+    await mention();
+    await type("/clear is what I ask about");
+    await press("Enter");
+    await settle();
+    expect(toBots()).toMatchObject([{ message: "/clear is what I ask about" }]);
+    expect(toAgent()).toEqual([]);
+  });
+
+  it("starts the bots once for a double Enter", async () => {
+    let finish = (_: unknown) => {};
+    startBot = () => new Promise((resolve) => (finish = resolve));
+    await open();
+    await mention();
+    await type("once");
+    await act(async () => {
+      for (let i = 0; i < 2; i += 1) {
+        box().dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+        );
+      }
+    });
+    await press("Enter", { ctrlKey: true });
+    expect(box().readOnly).toBe(true);
+    await act(async () => finish({ run_id: "run-1" }));
+    await settle();
+    expect(toBots()).toHaveLength(1);
+    expect(toAgent()).toEqual([]);
+  });
+
+  it("does not start the bots again when the run cannot be read", async () => {
+    const answer = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation(async (cmd, args) => {
+      if (cmd === "get_workflow_run") throw { code: "internal", message: "locked" };
+      return answer(cmd, args);
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await open();
+    await mention();
+    await type("once");
+    await press("Enter");
+    await settle();
+    expect(toBots()).toHaveLength(1);
+    expect(box().value).toBe("");
+    expect(document.querySelector('section[data-state="working"]')).not.toBeNull();
+    warn.mockRestore();
+  });
+
+  it("keeps the message and its pill and says why when the bot does not start", async () => {
+    startBot = () => Promise.reject({ code: "bot_edits_files", message: "raw" });
+    await open();
+    await mention();
+    await type("try this");
+    await press("Enter");
+    await settle();
+    expect(box().value).toBe("try this");
+    expect(useAppStore.getState().composerBots[CHAT]).toEqual([REVIEWER]);
+    expect(document.body.textContent).toContain(i18n.t("chat:bot_error_edits_files"));
+    expect(toAgent()).toEqual([]);
+    expect(queue()).toEqual([]);
+  });
+
+  it("does not send attachments to a bot, nor the message without them", async () => {
+    useAppStore.setState({
+      pendingAttachmentsBySession: {
+        [CHAT]: [
+          { id: "f", filename: "a.txt", media_type: "text/plain", data_base64: "YQ==", size_bytes: 1 },
+        ] as never,
+      },
+    });
+    await open();
+    await mention();
+    await type("see the file");
+    await press("Enter");
+    await settle();
+    expect(toBots()).toEqual([]);
+    expect(toAgent()).toEqual([]);
+    expect(box().value).toBe("see the file");
+    expect(document.body.textContent).toContain(i18n.t("chat:bot_error_attachments"));
+  });
+
+  it("queues a bot message while the agent works and then sends it to the bot", async () => {
+    await open("Running");
+    await mention();
+    await type("later");
+    await press("Enter");
+    await settle();
+    expect(toBots()).toEqual([]);
+    expect(parseBotMessage(queue()[0]!.content)).toEqual({ body: "later", bots: [REVIEWER] });
+    expect(document.body.textContent).not.toContain(BOTS_OPEN);
+    await status("Idle");
+    await settle();
+    expect(toBots()).toMatchObject([{ message: "later", handles: ["reviewer"] }]);
+    expect(toAgent()).toEqual([]);
+    expect(queue()).toEqual([]);
+  });
+
+  it("sends the queue on in order, each message to whom it is for", async () => {
+    await open("Running");
+    await act(async () => {
+      useAppStore.getState().setQueuedMessage(CHAT, composeBotMessage("to the bot", [REVIEWER]));
+      useAppStore.getState().setQueuedMessage(CHAT, "to the agent");
+    });
+    await status("Idle");
+    await settle();
+    expect(toBots().map((b) => b.message)).toEqual(["to the bot"]);
+    expect(toAgent()).toMatchObject([{ content: "to the agent" }]);
+  });
+
+  it("sends a queued bot message of a chat in the background to the bot", async () => {
+    await open();
+    await status("Running", "chat-2");
+    await act(async () =>
+      useAppStore.getState().setQueuedMessage("chat-2", composeBotMessage("behind", [REVIEWER])),
+    );
+    await status("Idle", "chat-2");
+    await settle();
+    expect(toBots()).toMatchObject([{ chat_session_id: "chat-2", message: "behind" }]);
+    expect(toAgent()).toEqual([]);
+  });
+
+  it("holds a queued message whose bot does not start, with its pill", async () => {
+    startBot = () => Promise.reject({ code: "bot_unknown", message: "raw" });
+    await open("Running");
+    const content = composeBotMessage("later", [REVIEWER]);
+    await act(async () => useAppStore.getState().setQueuedMessage(CHAT, content));
+    await status("Idle");
+    await settle();
+    await settle();
+    expect(toBots()).toHaveLength(1);
+    expect(toAgent()).toEqual([]);
+    expect(queue().map((m) => m.content)).toEqual([content]);
+    expect(useAppStore.getState().queuedMessageAutoDispatchPaused[CHAT]).toBe(true);
+    expect(document.body.textContent).toContain(i18n.t("chat:bot_error_unknown"));
+  });
+
+  it("still sends a queued bot message to the bot after it is edited", async () => {
+    await open("Running");
+    await act(async () =>
+      useAppStore.getState().setQueuedMessage(CHAT, composeBotMessage("first", [REVIEWER])),
+    );
+    await click(i18n.t("chat:edit_queued"));
+    const edit = [...document.querySelectorAll("textarea")].find((el) => el !== box())!;
+    expect(edit.value).toBe("first");
+    await type("second", edit);
+    await click(i18n.t("chat:save_queued_edit"));
+    await status("Idle");
+    await settle();
+    expect(toBots()).toMatchObject([{ message: "second", handles: ["reviewer"] }]);
+    expect(toAgent()).toEqual([]);
+  });
+
+  it("does not steer the agent with a queued bot message sent now", async () => {
+    await open("Running");
+    await act(async () =>
+      useAppStore.getState().setQueuedMessage(CHAT, composeBotMessage("now", [REVIEWER])),
+    );
+    await click(i18n.t("chat:send_message"));
+    await settle();
+    expect(toBots()).toMatchObject([{ message: "now" }]);
+    expect(toAgent()).toEqual([]);
+    expect(queue()).toEqual([]);
+  });
+
+  it("sends a queued bot message once when it is sent as the agent finishes", async () => {
+    await open("Running");
+    await act(async () =>
+      useAppStore.getState().setQueuedMessage(CHAT, composeBotMessage("now", [REVIEWER])),
+    );
+    const send = [...document.querySelectorAll("button")].find(
+      (b) => b.getAttribute("aria-label") === i18n.t("chat:send_message"),
+    )!;
+    await act(async () => {
+      send.click();
+      send.click();
+      useAppStore.getState().updateChatSession(CHAT, { agent_status: "Idle" });
+    });
+    await settle();
+    expect(toBots()).toHaveLength(1);
+    expect(toAgent()).toEqual([]);
+  });
+
+  it("starts the bot at once on Cmd+Enter, without steering the agent", async () => {
+    await open("Running");
+    await mention();
+    await type("right now");
+    await press("Enter", { ctrlKey: true });
+    await settle();
+    expect(toBots()).toMatchObject([{ message: "right now" }]);
+    expect(toAgent()).toEqual([]);
+    expect(queue()).toEqual([]);
+  });
+
+  it("keeps the pill with the draft, and brings it back from the prompt history", async () => {
+    await open();
+    await mention();
+    await type("draft for the bot");
+    await act(async () => useAppStore.getState().selectSession(WS, "chat-2"));
+    await settle();
+    expect(document.querySelector('[data-testid="bot-pill"]')).toBeNull();
+    await act(async () => useAppStore.getState().selectSession(WS, CHAT));
+    await settle();
+    expect(box().value).toBe("draft for the bot");
+    expect(useAppStore.getState().composerBots[CHAT]).toEqual([REVIEWER]);
+    await press("Enter");
+    await settle();
+    await press("ArrowUp", { shiftKey: true });
+    expect(box().value).toBe("draft for the bot");
+    expect(useAppStore.getState().composerBots[CHAT]).toEqual([REVIEWER]);
+    await press("ArrowDown", { shiftKey: true });
+    expect(useAppStore.getState().composerBots[CHAT]).toBeUndefined();
+  });
+
+  it("offers no bots in a remote workspace", async () => {
+    useAppStore.setState({ workspaces: [workspace({ remote_connection_id: "remote-1" })] });
+    await open();
+    await type("@rev");
+    await settle();
+    expect(document.querySelector('[data-testid="bot-mention-option"]')).toBeNull();
+    expect(calls("list_bots")).toEqual([]);
+  });
+});

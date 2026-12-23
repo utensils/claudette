@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useShallow } from "zustand/react/shallow";
@@ -112,33 +112,39 @@ export function BotRunCard({
     }
   };
 
+  // One bot needs no line for the whole card above its own.
+  const single = agents.length === 1;
+  const stopButton = run.ended_at === null && (
+    <Button
+      size="sm"
+      icon={<Icon name="stop" size={14} />}
+      onClick={() => void stop()}
+      disabled={stopping}
+    >
+      {t("bot_stop")}
+    </Button>
+  );
+
   return (
     <section className={styles.card} aria-label={t("bot_card_label")} data-state={state}>
-      <header className={styles.header}>
-        <AgentStatus state={GLYPH[state]} decorative />
-        <bdi className={styles.title}>{names}</bdi>
-        <span className={styles.state} role="status">
-          {t(STATE_KEY[state])}
-        </span>
-        {run.ended_at === null && (
-          <span className={styles.end}>
-            <Button
-              size="sm"
-              icon={<Icon name="stop" size={14} />}
-              onClick={() => void stop()}
-              disabled={stopping}
-            >
-              {t("bot_stop")}
-            </Button>
+      {!single && (
+        <header className={styles.header}>
+          <AgentStatus state={GLYPH[state]} decorative />
+          <bdi className={styles.title}>{names}</bdi>
+          <span className={styles.state} role="status">
+            {t(STATE_KEY[state])}
           </span>
-        )}
-      </header>
+          {stopButton && <span className={styles.end}>{stopButton}</span>}
+        </header>
+      )}
       {agents.map((agent) => (
         <BotResult
           key={agent.bot}
           agent={agent}
           state={agentRunState(agent, run, asking)}
           workspaceId={run.workspace_id}
+          single={single}
+          stopButton={single && stopButton}
           openFile={openFile}
           resolveFilePath={resolveFilePath}
         />
@@ -165,12 +171,16 @@ function BotResult({
   agent,
   state,
   workspaceId,
+  single,
+  stopButton,
   openFile,
   resolveFilePath,
 }: {
   agent: WorkflowRunAgent;
   state: BotRunState;
   workspaceId: string;
+  single: boolean;
+  stopButton: ReactNode;
   openFile?: (path: string) => boolean;
   resolveFilePath?: (path: string) => string | null;
 }) {
@@ -188,12 +198,15 @@ function BotResult({
   return (
     <div className={styles.bot} data-bot={agent.bot} data-state={state}>
       <div className={styles.botHeader}>
+        {single && <AgentStatus state={GLYPH[state]} decorative />}
         <BotPictureView picture={botPicture(agent)} />
         <bdi className={styles.title}>{botName(agent)}</bdi>
-        <span className={styles.state}>{t(STATE_KEY[state])}</span>
-        {canOpen && (
-          <span className={styles.end}>
-            {state === "needs_you" ? (
+        <span className={styles.state} role={single ? "status" : undefined}>
+          {t(STATE_KEY[state])}
+        </span>
+        <span className={styles.end}>
+          {canOpen &&
+            (state === "needs_you" ? (
               <Button size="sm" variant="primary" onClick={open}>
                 {t("bot_answer_question")}
               </Button>
@@ -201,9 +214,9 @@ function BotResult({
               <Button size="sm" variant="ghost" onClick={open}>
                 {t("bot_open_session")}
               </Button>
-            )}
-          </span>
-        )}
+            ))}
+          {stopButton}
+        </span>
       </div>
       {state === "done" && (
         <div className={styles.answer}>

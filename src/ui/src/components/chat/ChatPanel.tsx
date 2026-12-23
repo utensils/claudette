@@ -335,9 +335,9 @@ export function ChatPanel() {
 
   const handleSteerQueuedMessage = async (queuedMessageId: string) => {
     if (!activeSessionId || isSteeringQueued) return;
-    if (await sendQueuedBotMessage(activeSessionId, queuedMessageId)) return;
     const queuedMessage = queuedMessages.find((message) => message.id === queuedMessageId);
     if (!queuedMessage) return;
+    if (await sendQueuedBotMessage(activeSessionId, queuedMessage)) return;
     if (ws?.remote_connection_id) {
       setError(t("steer_remote_unsupported"));
       return;
