@@ -919,7 +919,7 @@ mod tests {
         make_bot_session(&state, &chat);
         let mut session = test_session(&chat);
         session.needs_attention = true;
-        for tool in ["codexCommandApproval", "codexFileChangeApproval"] {
+        for tool in ["CodexCommandApproval", "CodexFileChangeApproval"] {
             session.pending_permissions.insert(
                 tool.to_string(),
                 PendingPermission {
@@ -931,7 +931,7 @@ mod tests {
             );
         }
         state.agents.write().await.insert(chat.clone(), session);
-        for tool in ["codexCommandApproval", "codexFileChangeApproval"] {
+        for tool in ["CodexCommandApproval", "CodexFileChangeApproval"] {
             let approved =
                 submit_approval_response_core(None, &state, &chat, tool, true, None, None, true);
             let err = approved.await.unwrap_err();
