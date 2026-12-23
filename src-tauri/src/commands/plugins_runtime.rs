@@ -97,6 +97,7 @@ fn kind_sort_key(kind: PluginKind) -> u8 {
         PluginKind::Scm => 0,
         PluginKind::EnvProvider => 1,
         PluginKind::LanguageGrammar => 2,
+        PluginKind::Decision => 3,
     }
 }
 

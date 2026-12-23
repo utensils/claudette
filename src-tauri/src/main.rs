@@ -990,6 +990,7 @@ fn main() {
             // the same chat-send path as user-entered prompts.
             commands::scheduling::start_scheduler(app.handle().clone());
             commands::factory::supervisor::start(app.handle());
+            commands::workflow::start_supervisor(app.handle());
 
             // Build the env-provider fs watcher now that the AppHandle
             // exists. On a change: invalidate the matching cache entry
@@ -1324,6 +1325,19 @@ fn main() {
             commands::scheduling::pause_scheduled_routine,
             commands::scheduling::resume_scheduled_routine,
             commands::scheduling::list_scheduled_task_runs,
+            commands::bots::list_bots,
+            commands::bots::get_bot,
+            commands::bots::create_bot,
+            commands::bots::update_bot,
+            commands::bots::delete_bot,
+            commands::bots::approve_repository_bot,
+            commands::bots::revoke_repository_bot_approval,
+            commands::workflow::start_bot_run,
+            commands::workflow::stop_workflow_run,
+            commands::workflow::answer_workflow_run,
+            commands::workflow::get_workflow_run,
+            commands::workflow::list_workflow_runs,
+            commands::workflow::turn::get_workspace_turn,
             commands::factory::list_factories,
             commands::factory::get_factory,
             commands::factory::list_factory_tasks,

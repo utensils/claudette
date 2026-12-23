@@ -31,6 +31,15 @@ Every time you open the Community section of Settings or click Install, Claudett
 
 If any step fails — missing signature, signature signed by a key Claudette doesn't trust, content hash mismatch — the install is refused with a user-visible error and nothing is written to disk.
 
+## Decision plugins
+
+A [decision plugin](/claudette/features/decision-plugins/) is offered as one that can only answer a question, so Claudette checks that its files say the same. After the content hash matches, the install is also refused when:
+
+- the registry entry asks for permission to run commands
+- the plugin's own `plugin.json` declares another kind, or names commands (`required_clis`) or source control hosts (`remote_patterns`)
+
+Without this check, a plugin listed as a decision plugin could run as another kind, with that kind's access to commands and files.
+
 ## What this protects against
 
 | Attack | Mitigation |

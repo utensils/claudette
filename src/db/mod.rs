@@ -132,6 +132,10 @@ mod usage;
 mod documents;
 
 mod claude_account;
+mod read_only;
+
+mod workflow;
+pub(crate) use workflow::{AgentEnd, NewAgentRow, NewRunRow, StoredRun, StoredText, WorkflowTx};
 
 #[cfg(test)]
 pub(crate) mod test_support;

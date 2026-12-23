@@ -22,6 +22,7 @@
  *    consistency and restart durability.)
  */
 
+import { parseComposerDraft } from "./composer/composerDraft";
 import {
   createChatSession,
   renameChatSession,
@@ -281,7 +282,7 @@ export function handOffPinnedPromptToNewSession(
   if (pin.auto_send) {
     store.enqueueChatPrompt(sessionId, pin.prompt);
   } else {
-    store.setChatDraft(sessionId, pin.prompt);
+    store.replaceComposerDraft(sessionId, parseComposerDraft(pin.prompt, []));
   }
 }
 

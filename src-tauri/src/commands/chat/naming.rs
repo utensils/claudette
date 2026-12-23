@@ -3,7 +3,33 @@ use tauri::{AppHandle, Emitter};
 use claudette::agent::{self, NamingTarget};
 use claudette::db::Database;
 use claudette::env::WorkspaceEnv;
+use claudette::factory::orchestration::SessionFactoryInfo;
 use claudette::git;
+
+/// Whether the message being sent names the workspace and its branch, which
+/// only one message ever does. A message into a bot's session does not, and
+/// leaves that to the chat's first own one: a bot's first message is mostly its
+/// instructions. The tab of a bot needs no such rule, because it gets the
+/// bot's name when it is made, and that counts as edited.
+pub(crate) fn claim_auto_rename(
+    db: &Database,
+    workspace_id: &str,
+    session: &SessionFactoryInfo,
+) -> bool {
+    if session.bot.is_some() {
+        return false;
+    }
+    db.claim_branch_auto_rename(workspace_id)
+        .unwrap_or_else(|e| {
+            tracing::warn!(
+                target: "claudette::chat",
+                workspace_id = %workspace_id,
+                error = %e,
+                "claim_branch_auto_rename failed"
+            );
+            false
+        })
+}
 
 /// Background task: generate a descriptive branch name via the active model
 /// group's naming model and rename the workspace's branch + DB record. All

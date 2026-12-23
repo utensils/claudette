@@ -10,7 +10,7 @@ import styles from "./DocRefPill.module.css";
 
 const NONE: ComposerDocRef[] = [];
 
-const plainRefs = (refs: readonly ComposerDocRef[]): MessageRef[] =>
+export const plainRefs = (refs: readonly ComposerDocRef[]): MessageRef[] =>
   refs.map(({ key, ...ref }) => {
     void key;
     return ref;
@@ -19,7 +19,7 @@ const plainRefs = (refs: readonly ComposerDocRef[]): MessageRef[] =>
 /**
  * The session's document pills and what the composer does with them: append
  * them on send, keep them back for commands, bring them back from a
- * rolled-back or recalled message.
+ * rolled-back message. (`useComposerHistory` does so for a recalled one.)
  */
 export function useComposerDocRefs(
   sessionId: string,
@@ -35,13 +35,6 @@ export function useComposerDocRefs(
   useEffect(() => {
     inputRef.current = input;
   });
-  // Prompt history (Shift+Up/Down): a recalled message shows its own pills;
-  // the draft's pills come back when the user returns to the draft.
-  const historyStash = useRef<MessageRef[] | null>(null);
-  useEffect(() => {
-    historyStash.current = null;
-  }, [sessionId]);
-
   /** The message to send. A prompt gets one block per pill and the pills are
    *  cleared; a command (or shell command) is sent as typed and the pills
    *  stay for the next message. */
@@ -55,7 +48,6 @@ export function useComposerDocRefs(
         return text;
       }
       setHeldPills(null);
-      historyStash.current = null;
       return composeMessageWithRefs(text, store.takeComposerDocRefs(sessionId));
     },
     [sessionId],
@@ -74,34 +66,10 @@ export function useComposerDocRefs(
     [sessionId],
   );
 
-  const recall = useCallback(
-    (content: string) => {
-      const store = useAppStore.getState();
-      if (historyStash.current === null) {
-        historyStash.current = plainRefs(store.composerDocRefs[sessionId] ?? []);
-      }
-      const parsed = parseMessageRefs(content);
-      store.setComposerDocRefs(sessionId, parsed.refs);
-      return parsed.text;
-    },
-    [sessionId],
-  );
-  const returnToDraft = useCallback(
-    (draft: string) => {
-      if (historyStash.current !== null) {
-        useAppStore.getState().setComposerDocRefs(sessionId, historyStash.current);
-        historyStash.current = null;
-      }
-      return draft;
-    },
-    [sessionId],
-  );
   return {
     count: refs.length,
     consume,
     restore,
-    recall,
-    returnToDraft,
     heldBack: holdNow || (refs.length > 0 && heldPills === refs),
   };
 }

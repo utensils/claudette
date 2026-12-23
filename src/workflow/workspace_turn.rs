@@ -1,0 +1,469 @@
+//! Whose turn it is in a workspace.
+//!
+//! Chats of one workspace may work side by side, as they always could. A bot
+//! that edits files works alone: it waits until every agent of the workspace
+//! is idle, and nothing else starts until it is done. [`WorkspaceTurns`] is
+//! the one place that decides this. Every turn start asks it:
+//!
+//! - [`WorkspaceTurns::begin`] for any turn of a chat. The app calls it in
+//!   `send_chat_message` and the few places that reach an agent without it.
+//! - [`WorkspaceTurns::take`] for a bot that edits files, from the executor's
+//!   only send.
+//!
+//! **One atomic step.** Both hold the workspace's door while they look and
+//! write down the result. A chat turn counts from [`WorkspaceTurns::begin`]
+//! until its [`StartedTurn`] is dropped, which its caller does once the live
+//! session shows the turn. So there is no moment at which a turn is on its way
+//! and a bot sees an idle workspace. Between processes the database's write
+//! lock does the same for two bots, in [`Taking::record`].
+//!
+//! **Nobody has to release the turn.** It is read from what is so: a bot has
+//! it while its agent row is unfinished, its run does not wait and the process
+//! that claimed it is alive, and after that for as long as its session still
+//! does something. Whatever ends the row (a report, Stop, the time limit, a
+//! failed send, a closed tab, an archived workspace) or the process therefore
+//! gives the turn back.
+//!
+//! **Bots start in the order they were called.** Many tries can run at once,
+//! above all after a restart, so the order in which they come does not matter:
+//! [`WorkspaceTurns::take`] refuses a bot while one whose run is older has not
+//! finished. The database knows the order, so a restart or another try does
+//! not change it.
+//!
+//! **Read-only bots** are left out: they never wait, and nobody waits for
+//! them. Their sessions cannot edit whoever sends into them.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::future::Future;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use chrono::{DateTime, Duration, Utc};
+use serde::Serialize;
+use tokio::sync::OwnedMutexGuard;
+
+use super::executor::{claudette_is_running, session_bot, stored_access};
+use super::store::{ClaimOwner, StoreError};
+use crate::agent_host::SessionLiveness;
+use crate::db::Database;
+
+/// How soon a bot that a stop did not end is stopped again.
+const STOP_AGAIN: Duration = Duration::seconds(30);
+
+/// Every session with a live agent, by chat session id.
+pub type Live = HashMap<String, SessionLiveness>;
+
+/// Starts the text of [`TurnRefused::Busy`]. Clients match on it.
+pub const WORKSPACE_BUSY: &str = "workspace_busy:";
+
+/// Whether an error text says that a bot has the workspace's turn, so that
+/// nothing was sent and the same send can work later.
+pub fn is_workspace_busy(error: &str) -> bool {
+    error.contains(WORKSPACE_BUSY)
+}
+
+/// Why a turn may not start. Nothing was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TurnRefused {
+    /// A bot is editing files.
+    Busy { bot: String },
+    /// It could not be found out, which must not count as a yes.
+    Failed(String),
+}
+
+impl fmt::Display for TurnRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Busy { bot } => write!(
+                f,
+                "{WORKSPACE_BUSY} the bot {bot:?} is editing files in this workspace, so nothing \
+                 was sent. Send it again when the bot is done, or stop the bot."
+            ),
+            Self::Failed(e) => write!(f, "could not check whose turn it is: {e}"),
+        }
+    }
+}
+
+impl From<TurnRefused> for String {
+    fn from(e: TurnRefused) -> Self {
+        e.to_string()
+    }
+}
+
+/// What a bot waits for. Stored as the run's `waiting_for`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Blocker {
+    /// The agent of this chat works, or is about to, or asks something.
+    Chat(String),
+    /// Claude Remote Control is on in this chat. Its turns begin outside
+    /// Claudette, where nobody can hold them back.
+    RemoteControl(String),
+    /// Another bot that edits files, in this session. Empty for one that is
+    /// next and has no session yet.
+    Bot(String),
+}
+
+impl fmt::Display for Blocker {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Chat(session) => write!(f, "chat:{session}"),
+            Self::RemoteControl(session) => write!(f, "remote_control:{session}"),
+            Self::Bot(session) => write!(f, "bot:{session}"),
+        }
+    }
+}
+
+/// The bot that has a workspace's turn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Editor {
+    pub run_id: String,
+    #[serde(skip)]
+    pub action_id: String,
+    pub session_id: String,
+    /// Its name, for people.
+    pub bot: String,
+}
+
+impl Editor {
+    fn is(&self, run_id: &str, action_id: &str) -> bool {
+        self.run_id == run_id && self.action_id == action_id
+    }
+}
+
+/// One per app process.
+#[derive(Default)]
+pub struct WorkspaceTurns {
+    workspaces: Mutex<HashMap<String, Arc<WorkspaceTurn>>>,
+    /// Runs that found the workspace busy.
+    waiting: Mutex<HashSet<String>>,
+}
+
+#[derive(Default)]
+struct WorkspaceTurn {
+    /// Held while somebody finds out whether a turn may start.
+    door: Arc<tokio::sync::Mutex<()>>,
+    seen: Mutex<Seen>,
+}
+
+#[derive(Default)]
+struct Seen {
+    /// Chat turns that may start and are not live yet, per session.
+    starting: HashMap<String, usize>,
+    /// The bot this process gave the turn to. Kept past the end of its row,
+    /// until its session is idle.
+    editor: Option<Editor>,
+    /// It was found to be done, and [`WorkspaceTurns::released`] has not said
+    /// so yet.
+    released: bool,
+    /// When the editor's session was last stopped for what it still did after
+    /// its report.
+    stopped_at: Option<DateTime<Utc>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A chat turn on its way. Keep it until the live session shows the turn, or
+/// the send failed.
+#[must_use = "the turn no longer counts once this is dropped"]
+pub struct StartedTurn(Option<(Arc<WorkspaceTurn>, String)>);
+
+impl Drop for StartedTurn {
+    fn drop(&mut self) {
+        let Some((turn, session)) = self.0.take() else {
+            return;
+        };
+        let mut seen = lock(&turn.seen);
+        if let Some(count) = seen.starting.get_mut(&session) {
+            *count -= 1;
+            if *count == 0 {
+                seen.starting.remove(&session);
+            }
+        }
+    }
+}
+
+/// The turn is free, and stays so until this is dropped or recorded.
+pub(super) struct Taking {
+    _door: OwnedMutexGuard<()>,
+    turn: Arc<WorkspaceTurn>,
+    workspace_id: String,
+}
+
+impl Taking {
+    /// Give the turn to `editor` if `write` says so, which saves the session
+    /// in the agent's row. The bot of another
+    /// process may have been faster.
+    pub(super) fn record(
+        self,
+        db: &Database,
+        editor: Editor,
+        write: impl FnOnce(&Database) -> Result<bool, StoreError>,
+    ) -> Result<Result<bool, Blocker>, StoreError> {
+        // Held on `db`'s own connection, so `write` writes inside it.
+        let tx = db.workflow_tx()?;
+        if let Some(other) = recorded_editor(db, &self.workspace_id)?
+            && !other.is(&editor.run_id, &editor.action_id)
+        {
+            return Ok(Err(Blocker::Bot(other.session_id)));
+        }
+        let written = write(db)?;
+        if written {
+            db.set_workflow_run_waiting(&editor.run_id, None)?;
+            tx.commit()?;
+            let mut seen = lock(&self.turn.seen);
+            seen.editor = Some(editor);
+            seen.stopped_at = None;
+        }
+        Ok(Ok(written))
+    }
+}
+
+impl WorkspaceTurns {
+    fn of(&self, workspace_id: &str) -> Arc<WorkspaceTurn> {
+        lock(&self.workspaces)
+            .entry(workspace_id.to_string())
+            .or_default()
+            .clone()
+    }
+
+    /// Ask for a turn in `session`. Every start of one goes through here,
+    /// before anything is saved or sent for it. `live` is only awaited when it
+    /// matters.
+    pub async fn begin(
+        &self,
+        db_path: &Path,
+        session: &str,
+        live: impl Future<Output = Live> + Send,
+    ) -> Result<StartedTurn, TurnRefused> {
+        let failed = |e: rusqlite::Error| TurnRefused::Failed(e.to_string());
+        let workspace_id = {
+            let db = Database::open(db_path).map_err(failed)?;
+            let Some(chat) = db.get_chat_session(session).map_err(failed)? else {
+                // The caller says what is wrong.
+                return Ok(StartedTurn(None));
+            };
+            if reads_only(&db, session).map_err(failed)? {
+                return Ok(StartedTurn(None));
+            }
+            chat.workspace_id
+        };
+        let turn = self.of(&workspace_id);
+        let _door = turn.door.lock().await;
+        let editor = editor_of(&turn, db_path, &workspace_id, live).await;
+        if let Some(editor) = editor.map_err(failed)?
+            && editor.session_id != session
+        {
+            return Err(TurnRefused::Busy { bot: editor.bot });
+        }
+        *lock(&turn.seen)
+            .starting
+            .entry(session.to_string())
+            .or_default() += 1;
+        Ok(StartedTurn(Some((turn.clone(), session.to_string()))))
+    }
+
+    /// The bot that has the workspace's turn, if one has.
+    pub async fn editor(
+        &self,
+        db_path: &Path,
+        workspace_id: &str,
+        live: impl Future<Output = Live> + Send,
+    ) -> rusqlite::Result<Option<Editor>> {
+        editor_of(&self.of(workspace_id), db_path, workspace_id, live).await
+    }
+
+    /// The turn for the bot of `run_id` and `action_id`, or what it has to
+    /// wait for: any agent that works here, its own session included, and any
+    /// editing bot that was called before it.
+    pub(super) async fn take(
+        &self,
+        db_path: &Path,
+        workspace_id: &str,
+        run_id: &str,
+        action_id: &str,
+        live: impl Future<Output = Live> + Send,
+    ) -> rusqlite::Result<Result<Taking, Blocker>> {
+        let turn = self.of(workspace_id);
+        let door = turn.door.clone().lock_owned().await;
+        let starting = lock(&turn.seen).starting.keys().next().cloned();
+        if let Some(session) = starting {
+            return Ok(Err(Blocker::Chat(session)));
+        }
+        let live = live.await;
+        let editor = editor_of(&turn, db_path, workspace_id, async { live.clone() }).await?;
+        let has_turn = match editor {
+            Some(editor) if !editor.is(run_id, action_id) => {
+                return Ok(Err(Blocker::Bot(editor.session_id)));
+            }
+            editor => editor.is_some(),
+        };
+        let db = Database::open(db_path)?;
+        let mut working: Vec<_> = live
+            .iter()
+            .filter(|(_, l)| !l.idle() || l.remote_control)
+            .collect();
+        // The same answer each time, so the card does not flicker.
+        working.sort_by_key(|(session, l)| (l.idle(), *session));
+        for (session, l) in working {
+            let here = db
+                .get_chat_session(session)?
+                .is_some_and(|c| c.workspace_id == workspace_id);
+            if !here || reads_only(&db, session)? {
+                continue;
+            }
+            return Ok(Err(match l.idle() {
+                false => Blocker::Chat(session.clone()),
+                true => Blocker::RemoteControl(session.clone()),
+            }));
+        }
+        // One that has the turn already, and gets another message, is not
+        // waiting in line.
+        if !has_turn && let Some(session) = next_in_line(&db, workspace_id, run_id)? {
+            return Ok(Err(Blocker::Bot(session)));
+        }
+        Ok(Ok(Taking {
+            _door: door,
+            turn,
+            workspace_id: workspace_id.to_string(),
+        }))
+    }
+
+    /// The bots this process gave a turn to, by workspace.
+    pub(super) fn editors(&self) -> Vec<(String, Editor)> {
+        let workspaces = lock(&self.workspaces);
+        let editors = workspaces.iter().filter_map(|(id, turn)| {
+            let editor = lock(&turn.seen).editor.clone()?;
+            Some((id.clone(), editor))
+        });
+        editors.collect()
+    }
+
+    /// Whether to stop what the workspace's editor still does after its report.
+    /// A stop that did not help is only tried again after [`STOP_AGAIN`].
+    pub(super) fn may_stop(&self, workspace_id: &str, now: DateTime<Utc>) -> bool {
+        let turn = self.of(workspace_id);
+        let mut seen = lock(&turn.seen);
+        let wait = seen.stopped_at.is_some_and(|at| now - at < STOP_AGAIN);
+        if !wait {
+            seen.stopped_at = Some(now);
+        }
+        !wait
+    }
+
+    /// The workspaces whose turn came free since the last call.
+    pub(super) fn released(&self) -> Vec<String> {
+        let workspaces = lock(&self.workspaces);
+        let released = workspaces
+            .iter()
+            .filter(|(_, turn)| std::mem::take(&mut lock(&turn.seen).released));
+        released.map(|(id, _)| id.clone()).collect()
+    }
+
+    pub(super) fn wait(&self, run_id: &str) {
+        lock(&self.waiting).insert(run_id.to_string());
+    }
+
+    /// The runs that waited, in no order: [`Self::take`] keeps that. They call
+    /// [`Self::wait`] again if they still do.
+    pub(super) fn take_waiting(&self) -> Vec<String> {
+        lock(&self.waiting).drain().collect()
+    }
+
+    /// Whether a bot has or waits for a turn, so that somebody should look.
+    pub fn in_use(&self) -> bool {
+        !lock(&self.waiting).is_empty()
+            || lock(&self.workspaces).values().any(|turn| {
+                let seen = lock(&turn.seen);
+                seen.editor.is_some() || seen.released
+            })
+    }
+}
+
+/// The session of the first editing bot that was called before `run_id` and is
+/// not done, or an empty text if it has none yet.
+fn next_in_line(
+    db: &Database,
+    workspace_id: &str,
+    run_id: &str,
+) -> rusqlite::Result<Option<String>> {
+    let before = db.workflow_agents_called_before(workspace_id, run_id)?;
+    let next = before
+        .into_iter()
+        .find(|(_, bot)| stored_access(bot.clone()).edits_files());
+    Ok(next.map(|(session, _)| session.unwrap_or_default()))
+}
+
+/// Whether `session` belongs to a bot that cannot edit.
+fn reads_only(db: &Database, session: &str) -> rusqlite::Result<bool> {
+    Ok(session_bot(db, session)?.is_some_and(|access| !access.edits_files()))
+}
+
+async fn editor_of(
+    turn: &WorkspaceTurn,
+    db_path: &Path,
+    workspace_id: &str,
+    live: impl Future<Output = Live> + Send,
+) -> rusqlite::Result<Option<Editor>> {
+    // The memory first: a row that ends in between is still found there.
+    let known = lock(&turn.seen).editor.clone();
+    let recorded = recorded_editor(&Database::open(db_path)?, workspace_id)?;
+    if recorded.is_some() {
+        return Ok(recorded);
+    }
+    let Some(known) = known else { return Ok(None) };
+    if live.await.get(&known.session_id).is_some_and(|l| !l.idle()) {
+        return Ok(Some(known));
+    }
+    let mut seen = lock(&turn.seen);
+    if seen.editor.as_ref() == Some(&known) {
+        seen.editor = None;
+        seen.released = true;
+    }
+    Ok(None)
+}
+
+/// The bot that has the turn by what is saved, also one of another process.
+/// This is all a process without bots, such as the standalone server, needs.
+pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Option<Editor>> {
+    for row in db.workflow_agents_at_work(workspace_id)? {
+        let alive = |owner: ClaimOwner| {
+            owner.pid() == std::process::id() || claudette_is_running(owner.pid())
+        };
+        if !session_bot(db, &row.session_id)?.is_some_and(|access| access.edits_files())
+            || !row
+                .claimed_by
+                .as_deref()
+                .and_then(ClaimOwner::parse)
+                .is_some_and(alive)
+        {
+            continue;
+        }
+        return Ok(Some(Editor {
+            run_id: row.run_id,
+            action_id: row.action_id,
+            session_id: row.session_id,
+            bot: row.bot,
+        }));
+    }
+    Ok(None)
+}
+
+/// [`TurnRefused::Busy`] when a bot other than `session`'s own has the turn,
+/// from the database alone: for a process that runs no bots.
+pub fn check_recorded(db: &Database, session: &str) -> Result<(), TurnRefused> {
+    let failed = |e: rusqlite::Error| TurnRefused::Failed(e.to_string());
+    let Some(chat) = db.get_chat_session(session).map_err(failed)? else {
+        return Ok(());
+    };
+    match recorded_editor(db, &chat.workspace_id).map_err(failed)? {
+        Some(editor)
+            if editor.session_id != session && !reads_only(db, session).map_err(failed)? =>
+        {
+            Err(TurnRefused::Busy { bot: editor.bot })
+        }
+        _ => Ok(()),
+    }
+}

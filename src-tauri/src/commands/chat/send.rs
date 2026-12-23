@@ -33,7 +33,7 @@ use crate::state::{
 };
 
 use super::interaction::{deny_drained_permissions, drain_pending_permissions};
-use super::naming::{try_auto_rename, try_generate_session_name};
+use super::naming::{claim_auto_rename, try_auto_rename, try_generate_session_name};
 use super::{
     ATTENTION_NOTIFY_DELAY_MS, AgentStreamPayload, AttachmentInput, AttachmentResponse,
     ChatHistoryPage, build_agent_hook_bridge, fire_completion_notification, now_iso,
@@ -1050,6 +1050,7 @@ pub async fn steer_queued_chat_message(
     attachments: Option<Vec<AttachmentInput>>,
     state: State<'_, AppState>,
 ) -> Result<Option<claudette::model::ConversationCheckpoint>, String> {
+    let _begun = crate::commands::workflow::turn::begin_turn(&state, &session_id).await?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
 
     let chat_session_id = session_id;
@@ -1187,6 +1188,9 @@ pub async fn send_chat_message(
 ) -> Result<(), String> {
     let quiet_completion = quiet_completion.unwrap_or(false);
     let startup = state.session_startup.acquire(&session_id).await;
+    // Before anything is saved: a refused message leaves no trace. Held until
+    // `active_pid` says that the turn runs.
+    let begun = crate::commands::workflow::turn::begin_turn(&state, &session_id).await?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
 
     let chat_session_id = session_id;
@@ -1314,7 +1318,8 @@ pub async fn send_chat_message(
         );
     }
     let allowed_tools = tools_for_level(level);
-    let codex_permission_level = CodexPermissionLevel::from_claudette_level(level);
+    let codex_permission_level =
+        factory_session.gated_level(CodexPermissionLevel::from_claudette_level(level));
     let review_post_url = factory_session.post_url().map(str::to_string);
 
     // Resolve custom instructions: .claudette.json > repo settings > none.
@@ -2789,6 +2794,7 @@ pub async fn send_chat_message(
         );
     }
 
+    drop(begun);
     drop(startup);
 
     // Capture rename context before the bridge spawn.
@@ -2827,22 +2833,10 @@ pub async fn send_chat_message(
     // early exit) can't re-trigger a rename on a later prompt because the
     // claim has already been taken. The flag tracks the claim, not the
     // outcome: a Haiku/git failure below intentionally does not release it.
-    let claimed_rename = if has_repo && should_run_auto_naming(remote_control_active_for_turn) {
-        match db.claim_branch_auto_rename(&workspace_id) {
-            Ok(claimed) => claimed,
-            Err(e) => {
-                tracing::warn!(
-                    target: "claudette::chat",
-                    workspace_id = %workspace_id,
-                    error = %e,
-                    "claim_branch_auto_rename failed"
-                );
-                false
-            }
-        }
-    } else {
-        false
-    };
+    // A bot's session never takes it: see `claim_auto_rename`.
+    let claimed_rename = has_repo
+        && should_run_auto_naming(remote_control_active_for_turn)
+        && claim_auto_rename(&db, &workspace_id, &factory_session);
 
     crate::tray::rebuild_tray(&app);
 

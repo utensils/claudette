@@ -18,6 +18,10 @@ pub enum PluginKind {
     /// diff viewer, and the file editor. Purely declarative — no
     /// `init.lua` is required and no Lua VM is spawned for this kind.
     LanguageGrammar,
+    /// Decision plugins answer a question (for example, which bots should
+    /// review this diff?) and can do nothing else. They run in their own
+    /// reduced VM, see [`crate::plugin_runtime::decision`].
+    Decision,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -208,11 +212,43 @@ pub struct SelectOption {
     pub label: String,
 }
 
-/// Parse a plugin manifest from a `plugin.json` file.
+impl PluginManifest {
+    /// Rules that depend on the plugin kind. Only decision plugins have any:
+    /// they get no commands, and must never be picked as a source control
+    /// provider, so asking for either is a mistake or an attempt to get more
+    /// than the kind allows.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.kind != PluginKind::Decision {
+            return Ok(());
+        }
+        if !self.required_clis.is_empty() {
+            return Err(format!(
+                "decision plugin '{}' must not declare required_clis: it cannot run commands",
+                self.name
+            ));
+        }
+        if !self.remote_patterns.is_empty() {
+            return Err(format!(
+                "decision plugin '{}' must not declare remote_patterns: \
+                 it cannot be a source control provider",
+                self.name
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Parse a plugin manifest from a `plugin.json` file and check the rules of
+/// its kind.
 pub fn parse_manifest(path: &Path) -> Result<PluginManifest, String> {
     let content = std::fs::read_to_string(path)
         .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
-    serde_json::from_str(&content).map_err(|e| format!("Failed to parse {}: {e}", path.display()))
+    let manifest: PluginManifest = serde_json::from_str(&content)
+        .map_err(|e| format!("Failed to parse {}: {e}", path.display()))?;
+    manifest
+        .validate()
+        .map_err(|e| format!("Invalid manifest {}: {e}", path.display()))?;
+    Ok(manifest)
 }
 
 #[cfg(test)]
@@ -307,6 +343,52 @@ mod tests {
         }"#;
         let manifest: PluginManifest = serde_json::from_str(json).unwrap();
         assert_eq!(manifest.kind, PluginKind::EnvProvider);
+    }
+
+    fn parse_kind(kind: &str, extra: &str) -> Result<PluginManifest, String> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plugin.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"name": "p", "display_name": "P", "version": "1.0.0",
+                    "description": "d", "kind": "{kind}", "operations": ["agents"]{extra}}}"#
+            ),
+        )
+        .unwrap();
+        parse_manifest(&path)
+    }
+
+    #[test]
+    fn decision_manifest_parses_and_serializes_as_decision() {
+        let manifest = parse_kind("decision", "").unwrap();
+        assert_eq!(manifest.kind, PluginKind::Decision);
+        assert!(
+            serde_json::to_string(&manifest)
+                .unwrap()
+                .contains(r#""kind":"decision""#)
+        );
+    }
+
+    #[test]
+    fn decision_manifest_with_required_clis_is_refused() {
+        let err = parse_kind("decision", r#", "required_clis": ["gh"]"#).unwrap_err();
+        assert!(err.contains("required_clis"), "{err}");
+    }
+
+    #[test]
+    fn decision_manifest_with_remote_patterns_is_refused() {
+        let err = parse_kind("decision", r#", "remote_patterns": ["github.com"]"#).unwrap_err();
+        assert!(err.contains("remote_patterns"), "{err}");
+    }
+
+    #[test]
+    fn other_kinds_may_still_declare_clis_and_remotes() {
+        for kind in ["scm", "env-provider", "language-grammar"] {
+            let extra = r#", "required_clis": ["gh"], "remote_patterns": ["github.com"]"#;
+            let manifest = parse_kind(kind, extra).unwrap();
+            assert_eq!(manifest.required_clis, vec!["gh"], "{kind}");
+        }
     }
 
     #[test]

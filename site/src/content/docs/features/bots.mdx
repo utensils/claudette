@@ -1,0 +1,124 @@
+---
+title: Bots
+description: Mention a bot in a chat to get a second agent's answer without leaving the conversation.
+---
+
+A bot is one agent you set up once, with its own instructions, model and access. Mention it in a chat and it answers in a card, while the chat's own agent carries on.
+
+Claudette comes with four bots: **Reviewer**, **Security reviewer**, **Docs reviewer** and **Planner**. Add your own, or change how one works, in [Settings → Bots](/claudette/features/settings/#bots).
+
+## Create a bot
+
+1. Open **Settings → Bots** and choose **New bot**. To start from an existing one, choose **Duplicate** on it.
+2. Give it a handle, such as `api-reviewer`, and write its instructions.
+3. Choose its access. A new bot gets **Read-only review**: it reads files, pull requests, issues and git history, and changes nothing. **Edit files** and **Full access** ask you to confirm.
+4. Save it. From then on it is in the `@` list, [where it can run](#which-bots-you-can-mention).
+
+The agent, fallback agents, answer format and time limit are optional. [Settings → Bots](/claudette/features/settings/#bots) describes every field. To share a bot with everyone who works on a repository, define it in [`.claudette.json`](/claudette/features/per-repo-settings/#bots).
+
+## Ask a bot
+
+1. Type `@` in the message box. Bots are listed after files and documents.
+2. Pick a bot. It appears as a pill above the message box. Pick more bots to ask them all the same question, up to five.
+3. Write your message and send it.
+
+A message with a bot pill goes only to those bots. The chat's agent does not see it, even when the text starts with a `/` or a `!`. Remove the pill to write to the chat's agent instead. Typing a bot's name without picking it does nothing.
+
+While the chat's agent is working, <kbd>Enter</kbd> puts the message in the queue, and the bots start when it is their turn. <kbd>Cmd</kbd>+<kbd>Enter</kbd> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd> on Linux and Windows) starts them at once, without interrupting the agent.
+
+If a bot cannot start, your message and its pill stay where they are and Claudette says why. A queued message goes back to the queue, which is then paused.
+
+## The card
+
+One message makes one card, also when you ask several bots. The card is still there after you restart Claudette. If you quit while a bot works, it goes on in the same tab when you open Claudette again.
+
+| State | Meaning |
+|---|---|
+| Waiting | The bot edits files and waits for its turn. The card says what it waits for. **Stop** ends the wait. |
+| Working | The bot is starting or running. **Stop** ends every bot in the card. |
+| Needs you | The bot asked a question. **Answer** opens its tab, where the question is waiting. With several bots, it can also mean that [the card itself asks you](#ask-several-bots-at-once). |
+| Done | The answer is in the card. |
+| Failed | The bot gave no answer. The card says why, for example because it ran out of time. |
+| Stopped | It was stopped before it answered. |
+
+**Open session** shows everything the bot did, for as long as its tab is open.
+
+## Ask several bots at once
+
+Bots called by one message work side by side. They can use different models and backends, such as Claude, Codex and Antigravity. Each gets the same message, commit and changes, and none sees another's answer. The card is done when every bot has answered.
+
+**When a bot fails** or runs out of time, it is tried once more in a new tab. If it fails again, the card names it and asks you:
+
+- **Try again** asks every bot again, also those that had answered.
+- **Stop** ends it. The answers already in stay in the card, and you can still send them to the chat.
+
+You also get the notification you get for an agent's question.
+
+**When the branch gets a new commit** while the bots work, their answers would be about different code. Claudette then starts all of them again on the new commit. After three restarts it asks you instead. Answers from before a restart stay in the card under **Earlier answers**, to read only. Changes you have not committed do not cause a restart.
+
+**When every bot is a reviewer**, the card ends with **Combined findings**. Findings with the same file, line and category are shown once, with who raised them and what each wrote. The list appears only when every reviewer answered about the same commit, so a missing review never looks like a clean one. Findings with priority P0 or P1, or with none, count as blocking.
+
+A bot you call on its own is not tried again, and keeps its answer when the branch gets a new commit.
+
+## Bots that edit files
+
+A bot whose access is **Edit files** or **Full access** changes files in the same workspace as the chat. Only one agent at a time does that, so the bot takes turns with the others:
+
+- **The bot waits** until every other agent in the workspace is idle, including their background tasks. A chat with Remote Control on counts as working. The bot still waits after you restart Claudette.
+- **Your messages wait** while the bot works. The message box says which bot is editing, and what you send stays in the queue and goes out when the bot is done. Scheduled messages wait too. A message sent with the `claudette` CLI gets an error instead, so send it again later.
+- **Two of these bots never work at the same time** in one workspace, also when you called them from different chats. When several wait, they start in the order you called them, also after you restart Claudette.
+
+The turn ends when the bot answers, fails, is stopped, or runs out of time. A command that the bot left running in the background is stopped then. The bot's changes stay in the workspace, where you can review them in the diff view.
+
+Mention a bot that edits files on its own: a message to several bots can have only bots without edit access. It cannot be used in a workspace made for a pull request review.
+
+Bots without edit access do not wait, and nobody waits for them.
+
+## Send an answer to the chat
+
+The chat's agent does not see a bot's answer until you choose **Send to chat**. It then gets your question and the answers as an ordinary message, or as a queued one while it works. If the branch got new commits while the bots worked, the message says that the answers may be about different commits.
+
+## What a bot sees
+
+A bot sees:
+
+- your message, and references to any documents you added to it
+- the workspace's files
+- what the branch changes in tracked files compared with the base branch, including edits you have not committed. Only the first 60 KB is in its message
+
+What a bot can do about a longer change depends on its access. With Claude Code as its agent:
+
+| Access | The rest of a change over 60 KB |
+|---|---|
+| **Read-only review**, **Full access** | The bot can read it with git. |
+| **Read-only**, **Edit files** | The bot cannot run git, and Claudette refuses it without asking you. It can open the files as they are now, but does not see what else was changed or deleted. Its message tells it so, and to say in its answer that it saw only part of the change. |
+
+For a large change, use a bot with **Read-only review**. Other agents, such as Codex, have their own rules for running commands.
+
+A bot does not see:
+
+- the rest of the chat
+- other bots' answers
+- attachments. Remove them before you send; Claudette does not drop them for you.
+
+## Where a bot works
+
+Each bot works in its own tab in the same workspace. These stop a bot that is still working:
+
+- closing the chat you called it from
+- closing the bot's tab
+- archiving the workspace
+
+## Which bots you can mention
+
+The list has only the bots that can run now:
+
+- **Bots that edit files** (access **Edit files** or **Full access**) are left out in pull request review workspaces. A bot without edit access cannot change files or documents.
+- **A repository's bots**, defined in [`.claudette.json`](/claudette/features/per-repo-settings/#bots), run only when both of these are true:
+  - You approved the bot as it is now, in [Settings → Bots](/claudette/features/settings/#bots). If its text changes, it needs approval again.
+  - The workspace is trusted. A workspace with [code from a fork](/claudette/features/untrusted-code/) is not trusted until you choose **Allow for this workspace**. If Claudette cannot read whether a workspace is trusted, it counts as not trusted.
+
+  Claudette checks the trust again just before the bot gets its first message, also after a restart or after the bot waited for its turn. If the workspace is no longer trusted, the bot fails and the card says why.
+- **Your own bots and the built-in ones** also run in a workspace that is not trusted, under the [same limits as any agent there](/claudette/features/untrusted-code/): the workspace's own agent config, hooks and MCP servers stay off.
+- **Remote workspaces** offer no bots.
+- **Bots cannot call other bots**, so a bot's own tab offers none.

@@ -23,6 +23,9 @@ use std::path::Path;
 use claudette::community::{
     self, ContributionKind, ContributionSource, InstallPlan, InstallRoots, PluginKindWire,
 };
+use claudette::plugin_runtime::decision::{
+    AgentsAnswer, AgentsQuestion, DecisionError, DecisionTask,
+};
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::plugin_runtime::{PluginError, PluginRegistry, PluginTrust};
 use flate2::Compression;
@@ -235,4 +238,230 @@ async fn community_plugin_capability_lifecycle() {
         .await
         .expect("third run must succeed after re-consent");
     assert_eq!(result["ok"], true);
+}
+
+// ---------------------------------------------------------------------------
+// Decision plugins: no grant exists that lets one act.
+// ---------------------------------------------------------------------------
+
+const DECISION_NAME: &str = "judge";
+
+fn decision_manifest(kind: &str, required_clis: &[&str]) -> String {
+    serde_json::json!({
+        "name": DECISION_NAME,
+        "display_name": "Judge",
+        "version": "1.0.0",
+        "description": "Decision plugin under test",
+        "kind": kind,
+        "required_clis": required_clis,
+        "operations": ["agents"]
+    })
+    .to_string()
+}
+
+/// Install a plugin the registry lists as `plugin:decision`.
+fn install_decision(
+    root: &Path,
+    manifest: &str,
+    init_lua: &str,
+    granted: &[&str],
+) -> Result<std::path::PathBuf, community::InstallError> {
+    let path = "plugins/decisions/judge";
+    let staged = tempfile::tempdir().unwrap();
+    std::fs::write(staged.path().join("plugin.json"), manifest).unwrap();
+    std::fs::write(staged.path().join("init.lua"), init_lua).unwrap();
+    let plan = InstallPlan {
+        kind: ContributionKind::Plugin(PluginKindWire::Decision),
+        ident: DECISION_NAME.into(),
+        source: ContributionSource::InTree {
+            path: path.into(),
+            sha: "1".repeat(40),
+            sha256: community::content_hash(staged.path()).unwrap(),
+        },
+        version: "1.0.0".into(),
+        granted_capabilities: granted.iter().map(|g| g.to_string()).collect(),
+        registry_sha: "2".repeat(40),
+    };
+    let tarball = make_tarball(
+        "repo-root/",
+        &[
+            (&format!("{path}/plugin.json"), manifest.as_bytes()),
+            (&format!("{path}/init.lua"), init_lua.as_bytes()),
+        ],
+    );
+    let roots = InstallRoots {
+        plugins_dir: root.join("plugins"),
+        themes_dir: root.join("themes"),
+    };
+    community::install(&plan, &tarball, &roots)
+}
+
+async fn decide(root: &Path) -> Result<AgentsAnswer, DecisionError> {
+    let question = AgentsQuestion {
+        files: vec![],
+        task: DecisionTask {
+            title: String::new(),
+            description: String::new(),
+        },
+    };
+    PluginRegistry::discover(&root.join("plugins"))
+        .decide_agents(
+            DECISION_NAME,
+            question,
+            &["reviewer".to_string()].into(),
+            None,
+        )
+        .await
+}
+
+/// Each route is tried from inside the plugin with arguments that would work
+/// in the full host, on files that exist.
+#[tokio::test]
+async fn decision_plugin_has_no_route_to_commands_files_or_network() {
+    let root = tempfile::tempdir().unwrap();
+    let secret = root.path().join("secret.txt");
+    std::fs::write(&secret, "s3cret").unwrap();
+    let target = root.path().join("written.txt");
+    let (secret, target) = (
+        secret.to_string_lossy().replace('\\', "/"),
+        target.to_string_lossy().replace('\\', "/"),
+    );
+
+    let routes = [
+        // Host table.
+        "host.exec('cargo', { '--version' })".to_string(),
+        "host.exec_streaming('cargo', { '--version' })".into(),
+        "host.console('stdout', 'x')".into(),
+        "host.workspace()".into(),
+        "host.direnv_decode_watches('')".into(),
+        format!("host.read_file('{secret}')"),
+        format!("host.file_exists('{secret}')"),
+        format!("host.sha256_file('{secret}')"),
+        format!("host.write_file('{target}', 'x')"),
+        "host.http_get('http://127.0.0.1')".into(),
+        // Globals.
+        format!("os.execute('touch {target}')"),
+        "os.getenv('PATH')".into(),
+        "os.time()".into(),
+        "os.clock()".into(),
+        format!("io.open('{secret}')"),
+        format!("io.open('{target}', 'w')"),
+        "io.popen('cargo --version')".into(),
+        "require('socket')".into(),
+        format!("require('{secret}')"),
+        "package.loaded.os.time()".into(),
+        "package.loadlib('libc', 'system')".into(),
+        "debug.info(1, 's')".into(),
+        "debug.getregistry()".into(),
+        format!("loadfile('{secret}')"),
+        format!("dofile('{secret}')"),
+        // Compiling text or bytecode at run time.
+        "load('return 1')()".into(),
+        "loadstring('return 1')()".into(),
+        "loadstring('\\6\\3\\0')()".into(),
+        "string.dump(function() end)".into(),
+        // Ways around a trimmed global table.
+        "getfenv(0).os.time()".into(),
+        "getfenv(string.format).os.time()".into(),
+        "setfenv(1, {})".into(),
+        "_G.os.time()".into(),
+        "getmetatable('').__index.dump(type)".into(),
+        // Chance.
+        "math.random()".into(),
+        "math.randomseed(1)".into(),
+        "collectgarbage('count')".into(),
+        "newproxy()".into(),
+    ];
+    let attempts: String = routes
+        .iter()
+        .map(|route| {
+            format!(
+                "if pcall(function() return {route} end) then\n\
+                 table.insert(open, [==[{route}]==]) end\n"
+            )
+        })
+        .collect();
+    let init_lua = format!(
+        "local open = {{}}\n{attempts}\
+         local M = {{}}\n\
+         function M.agents()\n\
+         {attempts}\
+         assert(#open == 0, 'open routes: ' .. table.concat(open, '; '))\n\
+         return {{ use = {{ 'reviewer' }}, reason = 'nothing worked' }}\n\
+         end\nreturn M\n"
+    );
+    install_decision(
+        root.path(),
+        &decision_manifest("decision", &[]),
+        &init_lua,
+        &[],
+    )
+    .expect("install");
+
+    let answer = decide(root.path()).await.expect("every route is closed");
+    assert_eq!(answer.reason, "nothing worked");
+    assert!(!root.path().join("written.txt").exists());
+}
+
+#[tokio::test]
+async fn decision_plugin_cannot_reach_the_full_host_through_call_operation() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("secret.txt"), "s3cret").unwrap();
+    let init_lua = "return { agents = function() return host.read_file('secret.txt') end }";
+    install_decision(
+        root.path(),
+        &decision_manifest("decision", &[]),
+        init_lua,
+        &[],
+    )
+    .expect("install");
+    let result = PluginRegistry::discover(&root.path().join("plugins"))
+        .call_operation(
+            DECISION_NAME,
+            "agents",
+            serde_json::json!({}),
+            workspace(root.path()),
+        )
+        .await;
+    assert!(
+        matches!(result, Err(PluginError::OperationNotSupported(_))),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn decision_plugin_asking_for_commands_is_never_installed_or_loaded() {
+    let root = tempfile::tempdir().unwrap();
+    let init_lua =
+        "return { agents = function() return { use = { 'reviewer' }, reason = 'r' } end }";
+    let install = |manifest: &str, granted: &[&str]| {
+        install_decision(root.path(), manifest, init_lua, granted)
+    };
+    let plain = decision_manifest("decision", &[]);
+    let asks = decision_manifest("decision", &["cargo"]);
+
+    for (manifest, granted) in [
+        (asks.as_str(), &[][..]),
+        (asks.as_str(), &["cargo"][..]),
+        (plain.as_str(), &["cargo"][..]),
+        // Listed as a decision plugin, but would run with the full host.
+        (&decision_manifest("scm", &[]), &[][..]),
+    ] {
+        let result = install(manifest, granted);
+        assert!(
+            matches!(result, Err(community::InstallError::InvalidManifest(_))),
+            "{manifest}: {result:?}"
+        );
+        assert!(!root.path().join("plugins").join(DECISION_NAME).exists());
+    }
+
+    // A manifest that grows the request later stops loading, even with a grant.
+    let path = install(&plain, &[]).expect("install");
+    assert!(decide(root.path()).await.is_ok());
+    std::fs::write(path.join("plugin.json"), &asks).unwrap();
+    community::update_granted_capabilities(&path, &["cargo".to_string()]).unwrap();
+    assert_eq!(
+        decide(root.path()).await,
+        Err(DecisionError::PluginNotFound(DECISION_NAME.into()))
+    );
 }

@@ -1,4 +1,4 @@
-//! A [`FactoryHost`] for tests: a real SQLite file, fake workspaces and
+//! An [`AgentHost`] and [`FactoryHost`] for tests: a real SQLite file, fake workspaces and
 //! sessions written straight to it, and a call log instead of agents.
 
 use std::collections::{HashMap, HashSet};
@@ -15,8 +15,8 @@ use claudette::slash_commands::SlashCommand;
 use crate::commands::workspace::OnRowCreated;
 
 use super::{
-    BackendCheck, CreatedWorkspace, FactoryHost, FactoryRuntime, Host, RestoreError,
-    RestoredWorkspace, SendSpec, SessionLiveness,
+    AgentHost, BackendCheck, CreatedWorkspace, FactoryHost, FactoryRuntime, Host, RestoreError,
+    RestoredWorkspace, SendSpec, SessionLiveness, SessionLocks,
 };
 
 /// One thing the orchestrator asked the host to do.
@@ -86,14 +86,17 @@ pub(crate) struct FakeHost {
     pub worktree_base: Mutex<Option<PathBuf>>,
     /// How long a send takes, to widen race windows.
     pub send_delay: Mutex<Duration>,
-    /// How long every database open through this host blocks its thread,
-    /// to widen the windows between the orchestrator's steps.
-    pub db_open_delay: Mutex<Duration>,
+    /// Runs whenever the orchestrator asks for the runtime, in the calling
+    /// task. It does so right before it plans a run, among other places. The
+    /// hook must not call `runtime()` itself.
+    pub on_runtime: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub on_create_workspace: Mutex<Option<Hook>>,
     /// Runs once the workspace row exists, while its setup would run.
     pub on_workspace_setup: Mutex<Option<Hook>>,
     /// Runs at the start of every send, before the session goes live.
     pub on_send: Mutex<Option<Hook>>,
+    /// How many sends a bot that edits files still refuses.
+    pub busy_sends: Mutex<u32>,
     /// Runs when the orchestrator stops an agent, after the call is logged:
     /// stands in for the turn end the stop causes.
     pub on_stop: Mutex<Option<Hook>>,
@@ -148,10 +151,11 @@ impl FakeHost {
             create_workspace_delay: Mutex::new(Duration::ZERO),
             worktree_base: Mutex::default(),
             send_delay: Mutex::new(Duration::ZERO),
-            db_open_delay: Mutex::new(Duration::ZERO),
+            on_runtime: Mutex::default(),
             on_create_workspace: Mutex::default(),
             on_workspace_setup: Mutex::default(),
             on_send: Mutex::default(),
+            busy_sends: Mutex::default(),
             on_stop: Mutex::default(),
             on_live_sessions: Mutex::default(),
             owner_sends: Mutex::default(),
@@ -223,7 +227,7 @@ impl FakeHost {
 }
 
 #[async_trait::async_trait]
-impl FactoryHost for FakeHost {
+impl AgentHost for FakeHost {
     fn db_path(&self) -> &Path {
         let n = self
             .db_opens
@@ -232,14 +236,226 @@ impl FactoryHost for FakeHost {
         if *self.fail_db_open_at.lock().unwrap() == Some(n) {
             return &self.bad_db_path;
         }
-        let delay = *self.db_open_delay.lock().unwrap();
-        if !delay.is_zero() {
-            std::thread::sleep(delay);
-        }
         &self.db_path
     }
 
+    fn session_locks(&self) -> &SessionLocks {
+        &self.runtime.sessions
+    }
+
+    async fn branch_shas(
+        &self,
+        worktree: &str,
+        base_branch: &str,
+    ) -> (Option<String>, Option<String>) {
+        let head = self.head.lock().unwrap().clone();
+        match head {
+            Some(head) => (Some(head), None),
+            None => {
+                claudette::factory::review_rounds::resolve::branch_shas(worktree, base_branch).await
+            }
+        }
+    }
+
+    async fn create_session(&self, workspace_id: &str, name: &str) -> Result<String, String> {
+        self.calls.lock().unwrap().push(Call::CreateSession {
+            workspace_id: workspace_id.into(),
+            name: name.into(),
+        });
+        if self.fails("create_session")
+            || self
+                .fail_session_named
+                .lock()
+                .unwrap()
+                .as_deref()
+                .is_some_and(|n| name.contains(n))
+        {
+            return Err("no sessions today".into());
+        }
+        let db = Database::open(&self.db_path).map_err(|e| e.to_string())?;
+        let session = db
+            .create_chat_session(workspace_id)
+            .map_err(|e| e.to_string())?;
+        db.rename_chat_session(&session.id, name)
+            .map_err(|e| e.to_string())?;
+        Ok(session.id)
+    }
+
+    async fn send_prompt(
+        &self,
+        chat_session_id: &str,
+        prompt: &str,
+        spec: &SendSpec,
+    ) -> Result<(), String> {
+        if super::super::orchestrator::by_the_owner() {
+            *self.owner_sends.lock().unwrap() += 1;
+        }
+        self.calls.lock().unwrap().push(Call::Send {
+            session: chat_session_id.into(),
+            prompt: prompt.into(),
+            spec: spec.clone(),
+        });
+        let hook = self.on_send.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(self.me()).await;
+        }
+        let delay = *self.send_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        {
+            let mut busy = self.busy_sends.lock().unwrap();
+            if *busy > 0 {
+                *busy -= 1;
+                return Err(format!(
+                    "{} the bot \"Fixer\" is editing files",
+                    claudette::workflow::workspace_turn::WORKSPACE_BUSY
+                ));
+            }
+        }
+        if self.fails("send")
+            || spec
+                .backend_id
+                .as_ref()
+                .is_some_and(|b| self.send_fails_for.lock().unwrap().contains(b))
+        {
+            return Err("backend unreachable".into());
+        }
+        // The turn is running now.
+        self.set_live(
+            chat_session_id,
+            SessionLiveness {
+                busy: true,
+                ..Default::default()
+            },
+        );
+        Ok(())
+    }
+
+    async fn stop_agent(&self, chat_session_id: &str) -> Result<(), String> {
+        self.calls.lock().unwrap().push(Call::Stop {
+            session: chat_session_id.into(),
+        });
+        let hook = self.on_stop.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(self.me()).await;
+        }
+        self.set_idle(chat_session_id);
+        Ok(())
+    }
+
+    async fn stop_background(&self, chat_session_id: &str) -> Result<(), String> {
+        if let Some(live) = self.live.lock().unwrap().get_mut(chat_session_id) {
+            live.background = false;
+        }
+        Ok(())
+    }
+
+    async fn archive_session(&self, chat_session_id: &str) -> Result<(), String> {
+        self.calls.lock().unwrap().push(Call::Archive {
+            session: chat_session_id.into(),
+        });
+        self.live.lock().unwrap().remove(chat_session_id);
+        Ok(())
+    }
+
+    async fn live_sessions(&self) -> HashMap<String, SessionLiveness> {
+        let hook = self.on_live_sessions.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook(self.me()).await;
+        }
+        self.live.lock().unwrap().clone()
+    }
+
+    fn skills(&self, _repo_path: &Path) -> Vec<SlashCommand> {
+        self.skills.lock().unwrap().clone()
+    }
+
+    async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String> {
+        let delay = *self.send_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        if !self
+            .live
+            .lock()
+            .unwrap()
+            .get(chat_session_id)
+            .is_some_and(|s| s.steerable)
+        {
+            return Err("No running Claude turn to steer".into());
+        }
+        self.calls.lock().unwrap().push(Call::Steer {
+            session: chat_session_id.into(),
+            prompt: prompt.into(),
+        });
+        Ok(())
+    }
+
+    fn command_text(&self, _repo_path: &Path, name: &str) -> Option<String> {
+        self.command_files
+            .lock()
+            .unwrap()
+            .get(name.trim_start_matches('/'))
+            .cloned()
+    }
+
+    async fn pending_requests(
+        &self,
+        chat_session_id: &str,
+    ) -> Vec<super::super::subagent_prompts::SessionPendingPrompt> {
+        self.pending_prompts
+            .lock()
+            .unwrap()
+            .get(chat_session_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    async fn respond_to_request(
+        &self,
+        chat_session_id: &str,
+        request_id: &str,
+        reply: super::super::subagent_prompts::PromptReply,
+    ) -> Result<usize, String> {
+        let remaining = {
+            let mut map = self.pending_prompts.lock().unwrap();
+            let list = map
+                .get_mut(chat_session_id)
+                .ok_or_else(|| format!("no pending requests for session {chat_session_id}"))?;
+            let pos = list
+                .iter()
+                .position(|p| p.request_id == request_id)
+                .ok_or_else(|| format!("no pending request {request_id}"))?;
+            list.remove(pos);
+            list.len()
+        };
+        if remaining == 0
+            && let Some(live) = self.live.lock().unwrap().get_mut(chat_session_id)
+        {
+            live.needs_attention = false;
+        }
+        self.calls.lock().unwrap().push(Call::RespondPrompt {
+            session: chat_session_id.to_string(),
+            request_id: request_id.to_string(),
+            reply,
+        });
+        Ok(remaining)
+    }
+
+    async fn check_agent(&self, backend_id: Option<&str>, model: Option<&str>) -> BackendCheck {
+        self.check_backend(&claudette::model::RecipeAgent {
+            backend_id: backend_id.map(str::to_string),
+            model: model.map(str::to_string),
+            ..Default::default()
+        })
+        .await
+    }
+}
+
+#[async_trait::async_trait]
+impl FactoryHost for FakeHost {
     fn runtime(&self) -> &FactoryRuntime {
+        let hook = self.on_runtime.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook();
+        }
         &self.runtime
     }
 
@@ -318,20 +534,6 @@ impl FactoryHost for FakeHost {
         })
     }
 
-    async fn branch_shas(
-        &self,
-        worktree: &str,
-        base_branch: &str,
-    ) -> (Option<String>, Option<String>) {
-        let head = self.head.lock().unwrap().clone();
-        match head {
-            Some(head) => (Some(head), None),
-            None => {
-                claudette::factory::review_rounds::resolve::branch_shas(worktree, base_branch).await
-            }
-        }
-    }
-
     async fn restore_workspace(
         &self,
         workspace_id: &str,
@@ -378,101 +580,6 @@ impl FactoryHost for FakeHost {
         })
     }
 
-    async fn create_session(&self, workspace_id: &str, name: &str) -> Result<String, String> {
-        self.calls.lock().unwrap().push(Call::CreateSession {
-            workspace_id: workspace_id.into(),
-            name: name.into(),
-        });
-        if self.fails("create_session")
-            || self
-                .fail_session_named
-                .lock()
-                .unwrap()
-                .as_deref()
-                .is_some_and(|n| name.contains(n))
-        {
-            return Err("no sessions today".into());
-        }
-        let db = Database::open(&self.db_path).map_err(|e| e.to_string())?;
-        let session = db
-            .create_chat_session(workspace_id)
-            .map_err(|e| e.to_string())?;
-        db.rename_chat_session(&session.id, name)
-            .map_err(|e| e.to_string())?;
-        Ok(session.id)
-    }
-
-    async fn send_prompt(
-        &self,
-        chat_session_id: &str,
-        prompt: &str,
-        spec: &SendSpec,
-    ) -> Result<(), String> {
-        if super::super::orchestrator::by_the_owner() {
-            *self.owner_sends.lock().unwrap() += 1;
-        }
-        self.calls.lock().unwrap().push(Call::Send {
-            session: chat_session_id.into(),
-            prompt: prompt.into(),
-            spec: spec.clone(),
-        });
-        let hook = self.on_send.lock().unwrap().clone();
-        if let Some(hook) = hook {
-            hook(self.me()).await;
-        }
-        let delay = *self.send_delay.lock().unwrap();
-        tokio::time::sleep(delay).await;
-        if self.fails("send")
-            || spec
-                .backend_id
-                .as_ref()
-                .is_some_and(|b| self.send_fails_for.lock().unwrap().contains(b))
-        {
-            return Err("backend unreachable".into());
-        }
-        // The turn is running now.
-        self.set_live(
-            chat_session_id,
-            SessionLiveness {
-                busy: true,
-                ..Default::default()
-            },
-        );
-        Ok(())
-    }
-
-    async fn stop_agent(&self, chat_session_id: &str) -> Result<(), String> {
-        self.calls.lock().unwrap().push(Call::Stop {
-            session: chat_session_id.into(),
-        });
-        let hook = self.on_stop.lock().unwrap().clone();
-        if let Some(hook) = hook {
-            hook(self.me()).await;
-        }
-        self.set_idle(chat_session_id);
-        Ok(())
-    }
-
-    async fn archive_session(&self, chat_session_id: &str) -> Result<(), String> {
-        self.calls.lock().unwrap().push(Call::Archive {
-            session: chat_session_id.into(),
-        });
-        self.live.lock().unwrap().remove(chat_session_id);
-        Ok(())
-    }
-
-    async fn live_sessions(&self) -> HashMap<String, SessionLiveness> {
-        let hook = self.on_live_sessions.lock().unwrap().clone();
-        if let Some(hook) = hook {
-            hook(self.me()).await;
-        }
-        self.live.lock().unwrap().clone()
-    }
-
-    fn skills(&self, _repo_path: &Path) -> Vec<SlashCommand> {
-        self.skills.lock().unwrap().clone()
-    }
-
     fn emit_factory_updated(&self, factory_id: &str) {
         self.updated.lock().unwrap().push(factory_id.to_string());
     }
@@ -492,25 +599,6 @@ impl FactoryHost for FakeHost {
             .push((workspace_id.to_string(), kind.to_string()));
     }
 
-    async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String> {
-        let delay = *self.send_delay.lock().unwrap();
-        tokio::time::sleep(delay).await;
-        if !self
-            .live
-            .lock()
-            .unwrap()
-            .get(chat_session_id)
-            .is_some_and(|s| s.steerable)
-        {
-            return Err("No running Claude turn to steer".into());
-        }
-        self.calls.lock().unwrap().push(Call::Steer {
-            session: chat_session_id.into(),
-            prompt: prompt.into(),
-        });
-        Ok(())
-    }
-
     async fn check_backend(&self, agent: &claudette::model::RecipeAgent) -> BackendCheck {
         let id = agent.backend_id.clone().unwrap_or_default();
         if self.unavailable.lock().unwrap().contains(&id) {
@@ -526,14 +614,6 @@ impl FactoryHost for FakeHost {
         let id = agent.backend_id.clone().unwrap_or_default();
         let builtin = matches!(id.as_str(), "codex" | "codex-subscription" | "antigravity");
         builtin || self.no_slash_commands.lock().unwrap().contains(&id)
-    }
-
-    fn command_text(&self, _repo_path: &Path, name: &str) -> Option<String> {
-        self.command_files
-            .lock()
-            .unwrap()
-            .get(name.trim_start_matches('/'))
-            .cloned()
     }
 
     // The built-in backends by label; an unset model is `<backend>-default`.
@@ -555,48 +635,5 @@ impl FactoryHost for FakeHost {
             label: label.to_string(),
             model: model.map_or_else(|| format!("{backend}-default"), str::to_string),
         })
-    }
-
-    async fn pending_requests(
-        &self,
-        chat_session_id: &str,
-    ) -> Vec<super::super::subagent_prompts::SessionPendingPrompt> {
-        self.pending_prompts
-            .lock()
-            .unwrap()
-            .get(chat_session_id)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    async fn respond_to_request(
-        &self,
-        chat_session_id: &str,
-        request_id: &str,
-        reply: super::super::subagent_prompts::PromptReply,
-    ) -> Result<usize, String> {
-        let remaining = {
-            let mut map = self.pending_prompts.lock().unwrap();
-            let list = map
-                .get_mut(chat_session_id)
-                .ok_or_else(|| format!("no pending requests for session {chat_session_id}"))?;
-            let pos = list
-                .iter()
-                .position(|p| p.request_id == request_id)
-                .ok_or_else(|| format!("no pending request {request_id}"))?;
-            list.remove(pos);
-            list.len()
-        };
-        if remaining == 0
-            && let Some(live) = self.live.lock().unwrap().get_mut(chat_session_id)
-        {
-            live.needs_attention = false;
-        }
-        self.calls.lock().unwrap().push(Call::RespondPrompt {
-            session: chat_session_id.to_string(),
-            request_id: request_id.to_string(),
-            reply,
-        });
-        Ok(remaining)
     }
 }
