@@ -625,6 +625,40 @@ async fn a_failure_while_quitting_settles_nothing() {
     }
 }
 
+/// The host's stop calls `on_user_stop`, so stopping an agent whose run was left
+/// open for the next launch would end that run.
+#[tokio::test]
+async fn nothing_is_stopped_while_quitting() {
+    let mut f = Fixture::new();
+    let (run, agents) = f.running(&["talker"]).await;
+    let s = session(&agents[0]).to_string();
+    let busy = f.host.live.lock().unwrap()[&s];
+    assert!(busy.busy);
+    f.env.closing.store(true, Ordering::SeqCst);
+    let later = Utc::now() + chrono::Duration::days(1);
+    f.executor.tick(later).await.unwrap();
+    assert_eq!(f.stops(), [] as [String; 0]);
+    f.executor.on_user_stop(&s).await;
+    assert_eq!(f.status(&run), R::Running);
+
+    // The same for a send that fails while the session is live.
+    f.restart();
+    f.executor.startup().await.unwrap();
+    f.host.set_live(&s, busy);
+    f.host.fail.lock().unwrap().insert(Op::Send);
+    f.env.closing.store(true, Ordering::SeqCst);
+    f.executor.tick(Utc::now()).await.unwrap();
+    f.executor.drive(None).await;
+    assert_eq!((f.sends().len(), f.stops().len()), (1, 0));
+    assert_eq!(f.agent(&run).status, A::Running);
+
+    f.restart();
+    f.open_app().await;
+    assert_eq!(f.sends().len(), 1);
+    f.executor.submit_report(&s, &answer()).await.unwrap();
+    assert_eq!(f.status(&run), R::Done);
+}
+
 #[tokio::test]
 async fn quitting_after_the_answer_repeats_nothing() {
     let mut f = Fixture::new();

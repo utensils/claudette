@@ -518,8 +518,13 @@ impl Executor {
         self.apply(run_id, &event, None).map(drop)
     }
 
-    /// Stop a session's agent, if it is doing anything.
+    /// Stop a session's agent, if it is doing anything. Not while the app is
+    /// quitting: that kills every agent anyway, and the host's stop also calls
+    /// [`Self::on_user_stop`], for a run [`Self::fail`] left open.
     async fn stop_session(&self, session: &str) {
+        if self.env.closing() {
+            return;
+        }
         self.host.session_locks().wait_for_send(session).await;
         let live = self.host.session(session).await;
         if live.is_none_or(SessionLiveness::idle) {
@@ -677,9 +682,10 @@ impl Executor {
     }
 
     /// The owner pressed Stop in `session`, and the caller stops its agent.
-    /// Call it before that, so that the run is over when the turn ends.
+    /// Call it before that, so that the run is over when the turn ends. While
+    /// the app is quitting it does nothing, and the next launch goes on.
     pub async fn on_user_stop(&self, session: &str) {
-        if !self.runtime.may_be_bot(session) {
+        if self.env.closing() || !self.runtime.may_be_bot(session) {
             return;
         }
         let stopped = async {
