@@ -764,6 +764,13 @@ pub(crate) async fn archive_workspace_inner(
 ) -> Result<ArchiveWorkspaceOutput, String> {
     let mut db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     ops_workspace::check_removable(&db, id).map_err(|e| e.to_string())?;
+    // Before the archive's own steps, although some of those can still fail:
+    // the next one kills every agent of the workspace, because the archive
+    // script and the worktree's removal must not race them. A bot's run cannot
+    // go on without its agent, so stopping it later would only record it as
+    // failed instead of stopped. Database writes after the worktree is gone can
+    // fail too, so there is no point where the archive is both certain and
+    // still has its worktree.
     crate::commands::workflow::on_workspace_archived(app, id).await;
 
     // The user-visible "delete branch on archive" setting lives in app
