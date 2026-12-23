@@ -444,8 +444,10 @@ fn can_finish(def: &Definition) -> bool {
             _ => Some(def.defaults.failed.then.as_str()),
         };
         let targets = step.on().values().map(String::as_str);
-        let targets = targets.chain(reachable_exhausted(def, name, step));
-        next.extend(targets.chain(failed).map(|target| (target, answered)));
+        // Whatever uses the limit up: a failure's target may lead back too.
+        let exhausted = step.limit().map(|(_, exhausted)| exhausted);
+        let targets = targets.chain(exhausted).chain(failed);
+        next.extend(targets.map(|target| (target, answered)));
     }
     false
 }

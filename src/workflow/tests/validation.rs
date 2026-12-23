@@ -1,6 +1,7 @@
 use super::*;
 use crate::workflow::DefinitionError as E;
 use crate::workflow::format::Definition;
+use crate::workflow::state::Position;
 
 pub(super) fn errors(definition: Value) -> Vec<E> {
     match Workflow::from_value(definition) {
@@ -419,9 +420,36 @@ fn a_workflow_that_can_never_finish() {
         "needs_approval": false, "on": { "passed": "confirm" } });
     second_gate["steps"]["confirm"] = json!({ "type": "gate", "stage": "awaiting_approval",
         "requires": ["check"], "on": { "approve": "merge" } });
-    for def in [answer, free, stop, failing, second_gate] {
+    let rescued = failures_use_up_a_limit();
+    for def in [answer, free, stop, failing, second_gate, rescued] {
         assert_eq!(errors(def.clone()), [], "{def:#}");
     }
+}
+
+/// Only failures lead to `rescue`, and only its limit leads to `done`.
+fn failures_use_up_a_limit() -> Value {
+    let mut def = merge_only_after_a_fix();
+    def["defaults"] = json!({ "failed": { "retry": 0, "then": "rescue" } });
+    def["steps"]["rescue"] = json!({ "type": "agents", "use": ["a"], "access": "write",
+        "stage": "in_flight", "max_rounds": 1, "exhausted": "done",
+        "on": { "completed": "review" } });
+    def
+}
+
+#[test]
+fn the_engine_finishes_once_failures_use_up_a_limit() {
+    let mut sim = Sim::new(failures_use_up_a_limit());
+    sim.fail();
+    sim.expect("rescue");
+    sim.finish("completed", "c1");
+    sim.expect("review");
+    sim.fail();
+    assert_eq!(
+        sim.state.position,
+        Position::Ended {
+            step: "done".into()
+        }
+    );
 }
 
 /// The run the check refuses, driven past it: it only goes round.
