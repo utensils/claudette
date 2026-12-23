@@ -10,7 +10,7 @@ where
 }
 
 /// A run that meets every kind of event, action and position.
-fn eventful() -> Sim {
+pub(super) fn eventful() -> Sim {
     let mut sim = Sim::at_review();
     sim.choose(&["one", "two"]);
     let ids: Vec<String> = sim.last.iter().map(|a| a.id.clone()).collect();
