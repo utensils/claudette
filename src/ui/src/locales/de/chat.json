@@ -377,7 +377,7 @@
   "bot_starting": "Wird gestartet…",
   "bot_error_dismiss": "Schließen",
   "bot_error_unknown": "Diesen Bot gibt es nicht mehr. Entferne ihn und wähle einen anderen.",
-  "bot_error_not_trusted": "Dieser Bot stammt aus dem Repository, und Repository-Bots sind vorerst deaktiviert.",
+  "bot_error_not_trusted": "Dieser Bot stammt aus dem Repository, und Repository-Bots laufen nur in einem Workspace, dessen Code du die Ausführung erlaubst.",
   "bot_error_needs_approval": "Dieser Bot braucht zuerst deine Freigabe in den Einstellungen.",
   "bot_error_review_workspace": "Dieser Bot bearbeitet Dateien, und dieser Workspace dient der Prüfung eines Pull Requests.",
   "bot_error_edits_alone": "Ein Bot, der Dateien bearbeitet, arbeitet allein. Entferne die anderen Bots oder diesen.",

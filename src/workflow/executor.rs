@@ -58,6 +58,7 @@ mod start;
 mod step;
 #[cfg(test)]
 mod tests;
+mod trust;
 
 pub use detail::{Question, RunDetail, run_detail};
 use runtime::Busy;
@@ -75,6 +76,8 @@ pub mod reason {
     pub const NOT_READ_ONLY: &str = "not_read_only";
     /// An earlier try of the same bot could not be stopped.
     pub const STILL_RUNNING: &str = "still_running";
+    /// A repository's bot, in a workspace that is not (or no longer) trusted.
+    pub const WORKSPACE_NOT_TRUSTED: &str = "workspace_not_trusted";
 }
 
 /// Things an agent is told at most once, kept with its row.
@@ -439,15 +442,17 @@ impl Executor {
             self.stop_run_later(run_id)?;
             return Ok(());
         };
-        let ready = copy
-            .unwrap_or_else(|| Err("the run has no copy of its bot".into()))
-            .map(|copy| (copy.send_spec(), copy));
-        let (spec, copy) = match ready {
-            Ok(ready) => ready,
+        let copy = match copy.unwrap_or_else(|| Err("the run has no copy of its bot".into())) {
+            Ok(copy) => copy,
             Err(e) => return self.fail(run_id, &action.id, &e),
         };
         if out_of_time(&row, Utc::now()) {
             return self.fail(run_id, &action.id, reason::TIME_LIMIT);
+        }
+        // Looked at before the bot waits or gets a tab, and again when it is
+        // sent to.
+        if let Some(why) = trust::refusal(&self.open()?, &copy, &run.workspace_id) {
+            return self.fail(run_id, &action.id, why);
         }
         if !self.may_begin(run_id, &row).await? {
             return Ok(());
@@ -498,7 +503,7 @@ impl Executor {
             store::set_agent_session(db, run_id, &action.id, me, &session, deadline)
         };
         let turn = turn.as_ref();
-        let sent = self.send_if(&session, &prompt, &spec, turn, record).await;
+        let sent = self.send_if(&session, &prompt, &copy, turn, record).await;
         if !matches!(sent, Ok(Sent::Yes)) && row.chat_session_id.is_none() {
             // Nothing is in the new tab unless the send itself was tried.
             if !matches!(sent, Ok(Sent::Failed(_)))
@@ -509,6 +514,7 @@ impl Executor {
         }
         match sent? {
             Sent::Refused => return Ok(()),
+            Sent::NotTrusted(why) => return self.fail(run_id, &action.id, why),
             Sent::Blocked(blocker) => {
                 return turn.map_or(Ok(()), |turn| self.wait_for(turn, &blocker));
             }
@@ -627,16 +633,27 @@ impl Executor {
     ///
     /// A bot that edits files comes with its `turn`, and `may_send` is only
     /// asked once the workspace is free.
+    ///
+    /// The trust a repository's bot needs is read last, so that the wait for
+    /// the lock or the turn cannot make it stale.
     async fn send_if(
         &self,
         session: &str,
         prompt: &str,
-        spec: &SendSpec,
+        copy: &BotCopy,
         turn: Option<&Turn>,
         may_send: impl FnOnce(&Database) -> Done<bool>,
     ) -> Done<Sent> {
         let lock = self.host.session_locks().send_lock(session);
         let _sending = lock.lock().await;
+        let mut not_trusted = None;
+        let may_send = |db: &Database| {
+            not_trusted = trust::refusal_in(db, copy, session);
+            if not_trusted.is_some() {
+                return Ok(false);
+            }
+            may_send(db)
+        };
         let may_send = match turn {
             None => may_send(&self.open()?)?,
             Some(turn) => {
@@ -657,13 +674,14 @@ impl Executor {
             }
         };
         if !may_send {
-            return Ok(Sent::Refused);
+            return Ok(not_trusted.map_or(Sent::Refused, Sent::NotTrusted));
         }
         if let Some(turn) = turn {
             self.env.turn_changed(&turn.workspace_id);
         }
-        self.env.bind_selection(session, spec);
-        Ok(match self.host.send_prompt(session, prompt, spec).await {
+        let spec = copy.send_spec();
+        self.env.bind_selection(session, &spec);
+        Ok(match self.host.send_prompt(session, prompt, &spec).await {
             Ok(()) => Sent::Yes,
             Err(e) => Sent::Failed(e),
         })
@@ -852,14 +870,14 @@ impl Executor {
             action_id: row.action_id.clone(),
             bot: copy.session_name(),
         });
-        let (spec, finish) = (copy.send_spec(), copy.finish());
+        let finish = copy.finish();
         let first_time = |db: &Database| {
             Ok(db.claim_workflow_agent_note(&row.run_id, &row.action_id, REMINDED)?)
         };
         let prompt = turn::report_reminder(&finish);
         Ok(
             match self
-                .send_if(session, &prompt, &spec, turn.as_ref(), first_time)
+                .send_if(session, &prompt, &copy, turn.as_ref(), first_time)
                 .await?
             {
                 Sent::Yes => None,
@@ -867,6 +885,7 @@ impl Executor {
                 // The end of what goes on there comes back here.
                 Sent::Blocked(_) => None,
                 Sent::Refused => Some(reason::MISSING_REPORT.into()),
+                Sent::NotTrusted(why) => Some(why.into()),
                 Sent::Failed(e) => Some(e),
             },
         )
@@ -968,6 +987,9 @@ enum Sent {
     Blocked(Blocker),
     /// The agent is over, or was told already. Nothing was sent.
     Refused,
+    /// A repository's bot, in a workspace that is not trusted now. Nothing was
+    /// sent. Comes with the [`reason`].
+    NotTrusted(&'static str),
     Failed(String),
 }
 

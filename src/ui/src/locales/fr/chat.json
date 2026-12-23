@@ -743,7 +743,7 @@
   "bot_starting": "Démarrage…",
   "bot_error_dismiss": "Fermer",
   "bot_error_unknown": "Ce bot n'existe plus. Retirez-le et choisissez-en un autre.",
-  "bot_error_not_trusted": "Ce bot vient du dépôt, et les bots de dépôt sont désactivés pour l'instant.",
+  "bot_error_not_trusted": "Ce bot vient du dépôt, et les bots de dépôt ne s'exécutent que dans un espace de travail dont vous autorisez le code.",
   "bot_error_needs_approval": "Ce bot a d'abord besoin de votre approbation dans les paramètres.",
   "bot_error_review_workspace": "Ce bot modifie des fichiers, et cet espace de travail sert à relire une pull request.",
   "bot_error_edits_alone": "Un bot qui modifie des fichiers travaille seul. Retirez les autres bots ou celui-ci.",

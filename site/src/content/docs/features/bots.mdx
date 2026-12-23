@@ -95,6 +95,11 @@ Each bot works in its own tab in the same workspace. These stop a bot that is st
 The list has only the bots that can run now:
 
 - **Bots that edit files** (access **Edit files** or **Full access**) are left out in pull request review workspaces. A bot without edit access cannot change files or documents.
-- **A repository's bots**, defined in [`.claudette.json`](/claudette/features/per-repo-settings/#bots), need your approval. They are also off for now, because Claudette cannot yet tell whether a workspace is trusted.
+- **A repository's bots**, defined in [`.claudette.json`](/claudette/features/per-repo-settings/#bots), run only when both of these are true:
+  - You approved the bot as it is now, in [Settings → Bots](/claudette/features/settings/#bots). If its text changes, it needs approval again.
+  - The workspace is trusted. A workspace with [code from a fork](/claudette/features/untrusted-code/) is not trusted until you choose **Allow for this workspace**. If Claudette cannot read whether a workspace is trusted, it counts as not trusted.
+
+  Claudette checks the trust again just before the bot gets its first message, also after a restart or after the bot waited for its turn. If the workspace is no longer trusted, the bot fails and the card says why.
+- **Your own bots and the built-in ones** also run in a workspace that is not trusted, under the [same limits as any agent there](/claudette/features/untrusted-code/): the workspace's own agent config, hooks and MCP servers stay off.
 - **Remote workspaces** offer no bots.
 - **Bots cannot call other bots**, so a bot's own tab offers none.

@@ -19,6 +19,7 @@ You can read the code, view diffs, chat with an agent about it, and open a termi
 | Codex | The project's `.codex/` doesn't load, including its config and rules, and plugins are off. Your own `~/.codex/rules` [still apply](#what-it-does-not-cover) |
 | Other agents | Antigravity and custom ACP agents don't start, because they have no way to ignore a project's config |
 | MCP servers | Servers that run a command don't start. For Claude Code, servers reached by URL keep working |
+| Bots | [Bots](/claudette/features/bots/) defined by the repository don't run. Your own and the built-in ones do, under the limits in this table |
 | Git | Hooks, `core.fsmonitor`, and filter, diff and merge drivers are off. Git LFS, difftastic and delta keep working |
 
 The git rules also apply to git commands that agents and terminals run in the workspace.

@@ -12,7 +12,7 @@ use super::*;
 use crate::agent_host::BackendCheck;
 use crate::agent_host::fake::{Call, FakeAgentHost, Op};
 use crate::bots::test_support::{add_app_bot, approve};
-use crate::bots::{AnswerFormat, Bot, BotPicture, BotRefusal, WorkspaceTrust};
+use crate::bots::{AnswerFormat, Bot, BotPicture};
 use crate::db::test_support::{make_chat_msg, make_repo, make_workspace};
 use crate::factory::orchestration::{
     BOT_APPROVAL_REFUSED, SessionFactoryInfo, review_approval_refusal, send_level,
@@ -21,6 +21,7 @@ use crate::model::workflow::{WorkflowAgentStatus as A, WorkflowRunStatus as R};
 use crate::model::{ChatRole, PromptSource};
 
 mod step;
+mod trust;
 mod turns;
 
 #[derive(Default)]
@@ -115,7 +116,6 @@ impl Fixture {
             message: Some("is this safe?".into()),
             quote: Some("the quoted part".into()),
             handles: handles.iter().map(|h| h.to_string()).collect(),
-            trust: WorkspaceTrust::Unknown,
         }
     }
 
@@ -1032,46 +1032,6 @@ async fn a_bot_that_may_not_run_is_refused_before_anything_is_saved() {
     assert_eq!(f.host.calls(), []);
 }
 
-#[tokio::test]
-async fn a_repository_bot_needs_a_trusted_workspace_and_its_approved_text() {
-    let f = Fixture::new();
-    let repo = f.dir.path().join("repo");
-    let command = repo.join(".claude/commands/look.md");
-    std::fs::create_dir_all(command.parent().unwrap()).unwrap();
-    std::fs::write(&command, "Look closely.").unwrap();
-    let config = json!({"bots": [{
-        "format_version": 1, "handle": "looker", "name": "Looker", "purpose": "Looks.",
-        "instructions": {"command": "look"}, "answer_format": "text"
-    }]});
-    std::fs::write(repo.join(".claudette.json"), config.to_string()).unwrap();
-    let refused = f.refused(&["looker"]).await;
-    let untrusted = BotRefusal::WorkspaceNotTrusted {
-        handle: "looker".into(),
-        trust: WorkspaceTrust::Unknown,
-    };
-    assert!(
-        matches!(&refused, StartError::Refused(r) if *r == untrusted),
-        "{refused:?}"
-    );
-
-    let mut trusted = f.request(&["looker"]);
-    trusted.trust = WorkspaceTrust::Trusted;
-    let code = |r: Result<String, StartError>| r.map_err(|e| e.code());
-    let start = || async { code(f.executor.start_bots(trusted.clone()).await) };
-    assert_eq!(start().await, Err("bot_needs_approval"));
-    approve(&f.db(), "r1", "looker", BotPermission::Readonly);
-    std::fs::write(&command, "Look away.").unwrap();
-    assert_eq!(start().await, Err("bot_approval_outdated"));
-    std::fs::write(&command, "Look closely.").unwrap();
-    start().await.unwrap();
-    // The bot is sent the text that was checked, whatever the file says now.
-    std::fs::write(&command, "Look away.").unwrap();
-    f.executor.drive(None).await;
-    let prompt = &f.sends()[0].1;
-    let start = format!("{}\n\nLook closely.\n", start::REPOSITORY_LINE);
-    assert!(prompt.starts_with(&start), "{prompt}");
-}
-
 /// The agent runs a slash command at the start of a message, from a file the
 /// branch can change.
 #[tokio::test]
@@ -1087,9 +1047,8 @@ async fn an_approved_text_that_starts_with_a_slash_is_not_sent_as_a_command() {
     }]});
     std::fs::write(repo.join(".claudette.json"), config.to_string()).unwrap();
     approve(&f.db(), "r1", "looker", BotPermission::Readonly);
-    let mut request = f.request(&["looker"]);
-    request.trust = WorkspaceTrust::Trusted;
-    f.executor.start_bots(request).await.unwrap();
+    std::fs::create_dir(repo.join(".git")).unwrap();
+    f.saved(&["looker"]).await;
     f.executor.drive(None).await;
     let prompt = &f.sends()[0].1;
     assert!(prompt.contains("/other now"));

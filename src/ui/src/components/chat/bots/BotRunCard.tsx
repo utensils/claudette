@@ -58,6 +58,8 @@ function failureText(reason: string | null, t: TFunction<"chat">): string {
       return t("bot_failed_still_running");
     case "turn_error":
       return t("bot_failed_turn_error");
+    case "workspace_not_trusted":
+      return t("bot_error_not_trusted");
     default:
       return t("bot_failed_reason", { reason });
   }
