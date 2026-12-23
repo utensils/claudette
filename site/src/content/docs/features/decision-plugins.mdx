@@ -1,0 +1,114 @@
+---
+title: Decision Plugins
+description: Small Lua plugins that choose which bots look at a change, and can do nothing else.
+---
+
+A decision plugin answers one question: which [bots](/claudette/features/bots/) should look at this change, and why? It gets a list of the changed files and returns the bots' handles with a reason. It cannot run commands, read files or use the network.
+
+:::note
+Nothing in the app asks a decision plugin yet. When you mention bots in a chat, you pick them yourself. You can already look at the bundled plugin, change its settings and write your own.
+:::
+
+Decision plugins are the third kind of Lua plugin, beside [SCM providers and environment providers](/claudette/features/scm-providers/). Turn one on or off and change its settings under **Settings > Plugins**, in the **Decisions** group.
+
+## The review router
+
+Claudette comes with one decision plugin, **Review router** (`review-router`). It sorts a change into one of three groups and names the bots for it:
+
+| Change | Setting | Default bots |
+|---|---|---|
+| Only documentation: every file ends in `.md`, `.mdx`, `.txt`, `.rst` or `.adoc` | Bots for docs-only changes (`docs_bots`) | `docs-reviewer` |
+| Risky | Bots for risky changes (`risky_bots`) | `reviewer, security-reviewer` |
+| Anything else | Bots for ordinary changes (`ordinary_bots`) | `reviewer` |
+
+A change is risky when one of these is true:
+
+- A file that is not documentation has a sensitive word in its path, such as `auth`, `token`, `migrations`, `billing` or `deploy`. A renamed file counts with both its names.
+- The lines of a file cannot be counted, as in an image or a minified file. This also applies to a file with a documentation extension.
+- It adds and removes at least as many lines as **Large change** (`risky_lines`, 500 by default) says. A documentation-only change is never risky for its size.
+
+## Write your own
+
+Put a `plugin.json` and an `init.lua` in `~/.claudette/plugins/<name>/`. Claudette finds the plugin at the next start.
+
+```json
+{
+  "name": "my-router",
+  "display_name": "My router",
+  "version": "1.0.0",
+  "description": "Ask the security reviewer about server code",
+  "kind": "decision",
+  "operations": ["agents"],
+  "settings": [
+    {
+      "type": "text",
+      "key": "folder",
+      "label": "Server folder",
+      "default": "server/"
+    }
+  ]
+}
+```
+
+```lua
+local M = {}
+
+function M.agents(args)
+  local folder = host.config("folder") or "server/"
+  for _, file in ipairs(args.files) do
+    if file.path:sub(1, #folder) == folder then
+      return { use = { "security-reviewer" }, reason = `{file.path} is server code.` }
+    end
+  end
+  return { use = { "reviewer" }, reason = "No server code changed." }
+end
+
+return M
+```
+
+A decision plugin must not declare `required_clis` or `remote_patterns`. Claudette refuses a manifest that does.
+
+### What it receives
+
+`args.task` has a `title` and a `description`. `args.files` is a list with one entry for each changed file:
+
+| Field | Value |
+|---|---|
+| `path` | The file's path |
+| `status` | `added`, `modified`, `deleted` or `renamed` |
+| `previous_path` | The old path of a renamed file, otherwise `nil` |
+| `lines_added`, `lines_removed` | Line counts, or `nil` when the lines cannot be counted |
+
+The list covers everything since the branch left its base branch, including uncommitted and untracked files. Files that git ignores are not in it.
+
+Never read a `nil` count as zero. A binary file, a line of more than 4,096 bytes, a submodule or a Git LFS file has no count, and can hold any amount of code.
+
+### What it returns
+
+A table with exactly two fields: `use`, a list of 1 to 32 bot handles without repeats, and `reason`, a text of at most 2,000 bytes.
+
+### What it can use
+
+`host` has four functions:
+
+| Function | What it does |
+|---|---|
+| `host.config(key)` | Reads one of the plugin's settings |
+| `host.json_decode(text)` | Turns JSON text into a Lua value |
+| `host.json_encode(value)` | Turns a Lua value into JSON text |
+| `host.log(level, message)` | Writes a line to the [Claudette log](/claudette/features/diagnostics/), at most 100 for each decision |
+
+The `string`, `table`, `math`, `utf8` and `bit32` libraries are there, without the few functions that are random or can run for too long. `os`, `io`, `require`, `debug` and `loadstring` are not, and neither is anything else from the host of the other plugin kinds, such as running a command or reading a file.
+
+| Limit | Value |
+|---|---|
+| Time for one decision | 2 seconds |
+| Memory | 16 MB |
+| Size of `init.lua` | 64 KB |
+| Changed files | 10,000 |
+
+### When it fails
+
+There is no default answer. An error, a timeout, an empty answer or the handle of a bot that does not exist all count as a failure. So does an answer that varies: Claudette asks each question twice and refuses two different answers.
+
+A plugin only names bots. It cannot give a bot more access, or get around the [approval a repository's bot needs](/claudette/features/bots/#which-bots-you-can-mention).
