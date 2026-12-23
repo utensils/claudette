@@ -47,7 +47,7 @@ use std::fmt;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use super::event::{Action, ActionKind, Event, Ignored};
+use super::event::{Action, ActionKind, Event, Ignored, LateAnswer};
 use super::format::Step;
 use super::state::{Position, RunState, Work};
 use super::{DefinitionError, Workflow, apply};
@@ -330,7 +330,11 @@ fn settle(
     event: &Event,
     result: Option<&Value>,
 ) -> Stored {
-    let (Event::Finished { action, .. }
+    let (Event::ChooseAgain {
+        answer: Some(LateAnswer { action, .. }),
+        ..
+    }
+    | Event::Finished { action, .. }
     | Event::Failed { action, .. }
     | Event::AgentsChosen { action, .. }
     | Event::Answered { action, .. }) = event
@@ -348,7 +352,11 @@ fn settle(
         });
     }
     let end = match event {
-        Event::Finished {
+        Event::ChooseAgain {
+            answer: Some(LateAnswer { outcome, .. }),
+            commit,
+        }
+        | Event::Finished {
             outcome, commit, ..
         } => AgentEnd {
             status: WorkflowAgentStatus::Finished,

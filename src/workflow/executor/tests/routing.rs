@@ -192,9 +192,48 @@ async fn docs_and_risky_changes_get_different_reviewers() {
                 .unwrap();
         }
         assert_eq!(f.status(&run), R::Done);
-        seen.push((at_work, f.chosen(&run).1.unwrap()));
+        // The run keeps saying who was chosen, and why.
+        assert_eq!(f.chosen(&run), (vec![], Some(choice)));
+        seen.push(at_work);
     }
-    assert_eq!(seen.len(), 3);
+    assert_eq!(
+        seen,
+        [
+            vec!["docs-reviewer"],
+            vec!["reviewer"],
+            vec!["reviewer", "security-reviewer"],
+        ]
+    );
+}
+
+/// The reviewed branch decides what its files hold and how git sees them.
+#[tokio::test]
+async fn a_change_cannot_look_smaller_than_it_is() {
+    let large = "text\n".repeat(5000);
+    let hidden = format!("\0{large}");
+    for (files, why) in [
+        (
+            &[("list.rs", hidden.as_str())][..],
+            "list.rs cannot be counted",
+        ),
+        (
+            &[("README.md", hidden.as_str())],
+            "README.md cannot be counted",
+        ),
+        (
+            &[("list.rs", &large), (".gitattributes", "*.rs -diff")],
+            "the change is large (5001 lines)",
+        ),
+    ] {
+        let f = Fixture::with_change(files);
+        // Attributes apply to files git tracks.
+        git(&f.dir.path().join("repo"), &["add", "."]);
+        let run = f.run_routed(ROUTER, json!({})).await;
+        let (at_work, choice) = f.chosen(&run);
+        assert_eq!(at_work, ["reviewer", "security-reviewer"], "{why}");
+        let reason = choice.unwrap().reason;
+        assert!(reason.contains(why), "{reason}");
+    }
 }
 
 /// Every reviewer by name, from a change that tries to name another.
@@ -239,7 +278,7 @@ async fn without_a_usable_choice_the_owner_is_asked() {
     let run = f.run_routed("judge", json!({})).await;
     f.assert_no_choice(&run, "'judge' is disabled");
 
-    // The router names a bot its owner took away from the settings.
+    // The router has nothing to go by.
     let f = Fixture::with_change(&[]);
     let run = f.run_routed(ROUTER, json!({})).await;
     f.assert_no_choice(&run, "no changed files");
@@ -632,10 +671,16 @@ async fn a_reading_bot_in_a_step_that_writes_is_chosen_again() {
         .unwrap();
     f.executor.drive(Some(&run)).await;
     assert_eq!((f.status(&run), f.choices(&run)), (R::Running, 2));
-    let second = f.agents(&run).pop().unwrap();
+    let agents = f.agents(&run);
+    // Its answer is kept as one about the earlier commit.
+    assert_eq!(agents[0].status, A::Finished);
+    assert_eq!(agents[0].report, Some(answer()));
+    assert_eq!(agents[0].commit.as_deref(), Some("c1"));
+    assert_eq!(agents[0].result_commit.as_deref(), Some("c2"));
+    let second = agents.last().unwrap();
     assert_eq!(second.commit.as_deref(), Some("c2"));
     f.executor
-        .submit_report(session(&second), &answer())
+        .submit_report(session(second), &answer())
         .await
         .unwrap();
     assert_eq!(f.status(&run), R::Done);

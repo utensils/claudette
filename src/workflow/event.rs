@@ -5,6 +5,13 @@ use serde::{Deserialize, Serialize};
 use super::format::{Access, Report};
 use super::state::Problem;
 
+/// See [`Event::ChooseAgain`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LateAnswer {
+    pub action: String,
+    pub outcome: String,
+}
+
 /// Something that happened, reported by the executor.
 ///
 /// Results name the [`Action::id`] they answer, so one that is late or sent
@@ -26,8 +33,13 @@ pub enum Event {
     /// begins again with a new choice, also when it writes, where
     /// [`Event::CommitChanged`] would take the commit for the step's own. The
     /// same as that event for any other step.
+    ///
+    /// `answer` is set when an agent's result brought the news. It is kept as
+    /// the result about an earlier commit that it is, and counts for nothing.
     ChooseAgain {
         commit: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answer: Option<LateAnswer>,
     },
     /// The plugin's answer to [`ActionKind::ChooseAgents`]. Checked here: an
     /// empty or repeated list, or several agents for a step that writes,

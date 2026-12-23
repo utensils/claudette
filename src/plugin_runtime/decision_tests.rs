@@ -937,7 +937,14 @@ async fn review_router_sends_each_kind_of_diff_to_different_bots() {
         previous_path: Some(from.into()),
         ..file(to, 0)
     };
+    let uncounted = |path: &str| ChangedFile {
+        lines_added: None,
+        lines_removed: None,
+        ..file(path, 0)
+    };
     for (files, expected) in [
+        (vec![uncounted("src/list.rs")], risky),
+        (vec![file("README.md", 1), uncounted("docs/a.md")], risky),
         (vec![file("README.md", 900), file("docs/auth.mdx", 4)], docs),
         (
             vec![file("src/list.rs", 20), file("README.md", 5)],

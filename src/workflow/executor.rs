@@ -38,7 +38,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 pub(super) use self::bot::BotCopy;
-use super::event::{Action, ActionKind, Event, Ignored};
+use super::event::{Action, ActionKind, Event, Ignored, LateAnswer};
 use super::state::Position;
 use super::store::{self, Applied, OpenAction, StoreError};
 use super::workspace_turn::{Blocker, Editor, Taking, WorkspaceTurns};
@@ -798,7 +798,13 @@ impl Executor {
         let event = match step::moved(&run, commit.clone()) {
             // The engine takes a commit that comes with an answer for the
             // step's own, and this bot only reads.
-            again @ Event::ChooseAgain { .. } if commit != row.commit => again,
+            Event::ChooseAgain { commit, .. } if commit != row.commit => Event::ChooseAgain {
+                commit,
+                answer: Some(LateAnswer {
+                    action: action.clone(),
+                    outcome: outcome.into(),
+                }),
+            },
             _ => Event::Finished {
                 action: action.clone(),
                 outcome: outcome.into(),

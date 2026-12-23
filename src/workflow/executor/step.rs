@@ -52,7 +52,10 @@ fn is_shared(run: &LoadedRun) -> bool {
 /// present step's agents did.
 pub(super) fn moved(run: &LoadedRun, commit: Option<String>) -> Event {
     match chosen_step(run) {
-        Some(step) if step.access == Access::Write => Event::ChooseAgain { commit },
+        Some(step) if step.access == Access::Write => Event::ChooseAgain {
+            commit,
+            answer: None,
+        },
         _ => Event::CommitChanged { commit },
     }
 }

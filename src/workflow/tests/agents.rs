@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
+use crate::workflow::event::LateAnswer;
 use crate::workflow::state::{Position, Why};
 
 const PANEL: [&str; 3] = ["reviewer", "security-reviewer", "codex-reviewer"];
@@ -191,7 +192,10 @@ fn a_chosen_step_that_writes_begins_again_only_on_request() {
         json!({"version": 1, "id": "w", "start": "fix",
             "steps": {"fix": fix, "done": {"type": "end", "stage": "done"}}})
     };
-    let again = |to: &str| Event::ChooseAgain { commit: commit(to) };
+    let again = |to: &str| Event::ChooseAgain {
+        commit: commit(to),
+        answer: None,
+    };
     let choosing = |sim: &Sim| matches!(sim.state.position, Position::Choosing { .. });
 
     let mut sim = Sim::new(definition(json!({"choose": "lua:router"})));
@@ -209,6 +213,24 @@ fn a_chosen_step_that_writes_begins_again_only_on_request() {
     }
     sim.send(again("last"));
     assert_eq!(assert_asking(&sim), Why::CommitKeptMoving);
+
+    // An answer that brings the news has to be one the step waits for.
+    let mut sim = Sim::new(definition(json!({"choose": "lua:router"})));
+    sim.choose(&["fixer"]);
+    let action = sim.last[0].id.clone();
+    let late = |action: &str, outcome: &str| Event::ChooseAgain {
+        commit: commit("new"),
+        answer: Some(LateAnswer {
+            action: action.into(),
+            outcome: outcome.into(),
+        }),
+    };
+    for refused in [late("other", "completed"), late(&action, "nonsense")] {
+        let next = crate::workflow::engine::apply(&sim.workflow, &sim.state, &refused);
+        assert!(next.ignored.is_some(), "{refused:?}");
+    }
+    sim.send(late(&action, "completed"));
+    assert!(choosing(&sim));
 
     // No plugin chose here, so it is an ordinary commit of the step's own.
     let mut sim = Sim::new(definition(json!({"use": ["fixer"]})));
