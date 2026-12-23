@@ -1,6 +1,7 @@
 use super::*;
 use crate::workflow::DefinitionError as E;
 use crate::workflow::format::Definition;
+use crate::workflow::state::Position;
 
 pub(super) fn errors(definition: Value) -> Vec<E> {
     match Workflow::from_value(definition) {
@@ -377,4 +378,92 @@ fn defaults_retry_once_then_ask_the_owner() {
     let workflow = Workflow::from_value(def).unwrap();
     let failed = &workflow.definition().defaults.failed;
     assert_eq!((failed.retry, failed.then.as_str()), (1, "ask_owner"));
+}
+
+/// The review's only way on is the gate, whose `approve` asks for the review
+/// again. `merge` follows `request_changes`, after `fix`.
+fn merge_only_after_a_fix() -> Value {
+    json!({
+        "version": 1, "id": "w", "start": "implement",
+        "steps": {
+            "implement": { "type": "agents", "use": ["a"], "access": "write",
+                "stage": "in_flight", "on": { "completed": "review" } },
+            "review": { "type": "agents", "use": ["b"], "report": "findings",
+                "stage": "in_review", "on": { "clean": "approve", "blocking": "approve" } },
+            "approve": { "type": "gate", "stage": "awaiting_approval",
+                "on": { "approve": "review", "request_changes": "fix" } },
+            "fix": { "type": "agents", "use": ["a"], "access": "write",
+                "stage": "in_flight", "on": { "completed": "merge" } },
+            "merge": { "type": "scm", "action": "merge", "stage": "awaiting_approval",
+                "on": { "merged": "done" } },
+            "done": { "type": "end", "stage": "done" }
+        }
+    })
+}
+
+#[test]
+fn a_workflow_that_can_never_finish() {
+    assert_eq!(errors(merge_only_after_a_fix()), [E::NeverFinishes]);
+
+    // One way to finish is enough, whichever it is.
+    let mut answer = merge_only_after_a_fix();
+    answer["steps"]["approve"]["on"]["merge"] = json!("merge");
+    let mut free = merge_only_after_a_fix();
+    free["steps"]["merge"]["needs_approval"] = json!(false);
+    let mut stop = merge_only_after_a_fix();
+    stop["steps"]["approve"]["on"]["stop"] = json!("done");
+    let mut failing = merge_only_after_a_fix();
+    failing["defaults"] = json!({ "failed": { "then": "done" } });
+    let mut second_gate = merge_only_after_a_fix();
+    second_gate["steps"]["fix"]["on"]["blocked"] = json!("check");
+    second_gate["steps"]["check"] = json!({ "type": "command", "run": ["make"], "stage": "in_flight",
+        "needs_approval": false, "on": { "passed": "confirm" } });
+    second_gate["steps"]["confirm"] = json!({ "type": "gate", "stage": "awaiting_approval",
+        "requires": ["check"], "on": { "approve": "merge" } });
+    let rescued = failures_use_up_a_limit();
+    for def in [answer, free, stop, failing, second_gate, rescued] {
+        assert_eq!(errors(def.clone()), [], "{def:#}");
+    }
+}
+
+/// Only failures lead to `rescue`, and only its limit leads to `done`.
+fn failures_use_up_a_limit() -> Value {
+    let mut def = merge_only_after_a_fix();
+    def["defaults"] = json!({ "failed": { "retry": 0, "then": "rescue" } });
+    def["steps"]["rescue"] = json!({ "type": "agents", "use": ["a"], "access": "write",
+        "stage": "in_flight", "max_rounds": 1, "exhausted": "done",
+        "on": { "completed": "review" } });
+    def
+}
+
+#[test]
+fn the_engine_finishes_once_failures_use_up_a_limit() {
+    let mut sim = Sim::new(failures_use_up_a_limit());
+    sim.fail();
+    sim.expect("rescue");
+    sim.finish("completed", "c1");
+    sim.expect("review");
+    sim.fail();
+    assert_eq!(
+        sim.state.position,
+        Position::Ended {
+            step: "done".into()
+        }
+    );
+}
+
+/// The run the check refuses, driven past it: it only goes round.
+#[test]
+fn the_engine_goes_round_in_a_workflow_that_can_never_finish() {
+    let mut def = merge_only_after_a_fix();
+    def["steps"]["approve"]["on"]["merge"] = json!("merge");
+    let mut sim = Sim::new(def);
+    sim.finish("completed", "c1");
+    for at in ["c2", "c3", "c4"] {
+        sim.finish("clean", &sim.state.commit.clone().unwrap());
+        sim.answer("request_changes");
+        sim.finish("completed", at);
+        // Not `merge`: nobody answered for what the fix wrote.
+        sim.expect("review");
+    }
 }

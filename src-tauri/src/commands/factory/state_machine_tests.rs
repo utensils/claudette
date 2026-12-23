@@ -2,13 +2,13 @@
 //! against [`FakeHost::new_auto`].
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use claudette::db::Database;
 use claudette::factory::journal;
 use claudette::factory::recipe::default_recipe;
-use claudette::factory::runs::{self, PlanRun};
+use claudette::factory::runs::{self, PlanRun, RunOutcome};
 use claudette::factory::state::{self as fstate, NewFactory, NewTask};
 use claudette::model::factory_review_loop::{LoopThen, ReviewLoop};
 use claudette::model::{
@@ -595,5 +595,79 @@ async fn a_commit_after_the_review_started_asks_the_owner_instead() {
             .contains("moved from the reviewed commit c1 to c2"),
         "{}",
         asks[0].body
+    );
+}
+
+/// What this thread logs until the guard is dropped, as lines of JSON.
+fn logged() -> (tracing::subscriber::DefaultGuard, Arc<Mutex<Vec<u8>>>) {
+    struct Lines(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Lines {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let writer = lines.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || Lines(writer.clone()))
+        .finish();
+    (tracing::subscriber::set_default(subscriber), lines)
+}
+
+/// The workflow engine is compared with what the factory really does: a
+/// routine fix goes to the owner, where the engine wants it reviewed.
+#[tokio::test]
+async fn a_plan_is_compared_with_the_workflow_engine() {
+    let (_guard, lines) = logged();
+    let f = auto_fx(
+        DeliveryMode::PerTaskPr,
+        FactoryPermissions::default(),
+        false,
+    );
+    let t = f.add_task("Compared", &[]);
+    advance_with(&f.host, &f.factory.id).await;
+    // Settled behind the app's back: a report would wake it on another
+    // thread, whose log is not read here.
+    let settle = |run: &str, summary: &str| {
+        let report = Some(worker_ok(summary));
+        runs::settle_run(&f.db(), run, RunOutcome::Completed { report }).unwrap();
+    };
+    let first = f.active_run_of(&t.id, RoleKind::Implement).unwrap();
+    settle(&first.id, "built");
+    let fix = PlanRun {
+        factory_id: f.factory.id.clone(),
+        task_id: Some(t.id.clone()),
+        role_kind: RoleKind::Fix,
+        role_id: "fix".into(),
+        agent: Default::default(),
+        permission: Some("full".into()),
+        deadline_at: None,
+        choice_reason: None,
+        parent_run_id: Some(first.id.clone()),
+        case_insensitive_paths: false,
+    };
+    let fix = runs::plan_run(&f.db(), fix).unwrap();
+    let workspace = first.workspace_id.as_deref().unwrap();
+    let session = first.chat_session_id.as_deref().unwrap();
+    runs::mark_running(&f.db(), &fix.id, workspace, session).unwrap();
+    settle(&fix.id, "fixed");
+    advance_with(&f.host, &f.factory.id).await;
+    // The factory did as planned all the same.
+    assert_eq!(f.task_now(&t.id).stage, TaskStage::AwaitingApproval);
+    let log = String::from_utf8(lines.lock().unwrap().clone()).unwrap();
+    let compared: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("claudette::workflow") && line.contains(&t.id))
+        .collect();
+    assert!(
+        compared.iter().any(|line| {
+            line.contains(r#""factory":"advance""#) && line.contains(r#""engine":"start_review""#)
+        }),
+        "{compared:?}"
     );
 }
