@@ -619,7 +619,7 @@ struct JsonBudget<'a> {
 
 impl JsonBudget<'_> {
     /// What `lua.from_value` gives. A table is a list when it has a first item,
-    /// or came from an empty JSON list.
+    /// or came from an empty JSON list, and a list ends at its first hole.
     fn convert(&mut self, value: Value, depth: usize) -> mlua::Result<serde_json::Value> {
         self.spend(&value)?;
         let Value::Table(table) = value else {
@@ -633,7 +633,11 @@ impl JsonBudget<'_> {
         if length > 0 || table.metatable() == Some(self.lua.array_metatable()) {
             let mut list = Vec::new();
             for index in 1..=length {
-                list.push(self.convert(table.raw_get(index)?, depth)?);
+                let item: Value = table.raw_get(index)?;
+                if item.is_nil() {
+                    break;
+                }
+                list.push(self.convert(item, depth)?);
             }
             return Ok(list.into());
         }

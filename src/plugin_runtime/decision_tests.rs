@@ -894,6 +894,7 @@ async fn json_encode_writes_lists_objects_and_plain_values() {
         ),
         // As before: the first item makes a list, and other keys are left out.
         ("{ 1, 2, extra = 3 }", "[1,2]"),
+        ("{ 1, nil, 3 }", "[1]"),
     ] {
         assert_eq!(eval(&format!("host.json_encode({value})")).await, expected);
     }
