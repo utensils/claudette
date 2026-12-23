@@ -4,6 +4,7 @@ use std::io::Write;
 use std::sync::{Arc, Barrier};
 
 use super::*;
+use crate::factory::state::{TaskPatch, update_task};
 
 /// A factory with one difference: a routine fix nobody reviewed.
 async fn differing() -> Fx {
@@ -180,6 +181,48 @@ async fn a_factory_is_compared_again_only_after_something_changed() {
     assert_ne!(print(&fx.f, false), first);
     // The one before is forgotten.
     assert!(shadow.changed(&fx.f.id, 1) && shadow.changed(&fx.f.id, first));
+}
+
+/// Editing a task writes no event, and the plan may stay the same.
+#[tokio::test]
+async fn a_factory_is_compared_again_after_a_task_was_edited() {
+    let fx = differing().await;
+    let plan = fx.plan();
+    let last_event = || fx.db.last_factory_event_id(&fx.f.id).unwrap();
+    let before = last_event();
+    let shadow = Shadow::default();
+    let changed = || {
+        let print = fingerprint(&fx.db, &fx.f, false, &plan).unwrap();
+        shadow.changed(&fx.f.id, print)
+    };
+    assert!(changed() && !changed());
+    let edits = [
+        TaskPatch {
+            risk: Some(TaskRisk::Risky),
+            ..Default::default()
+        },
+        TaskPatch {
+            hot_files: Some(vec!["a.rs".into()]),
+            ..Default::default()
+        },
+        TaskPatch {
+            review_role: Some(Some("review".into())),
+            ..Default::default()
+        },
+    ];
+    for edit in edits {
+        update_task(&fx.db, &fx.t.id, edit.clone()).unwrap();
+        assert!(changed(), "{edit:?}");
+        assert!(!changed(), "{edit:?}");
+    }
+    // What neither planner reads is no reason to compare.
+    let title = TaskPatch {
+        title: Some("new".into()),
+        ..Default::default()
+    };
+    update_task(&fx.db, &fx.t.id, title).unwrap();
+    assert!(!changed());
+    assert_eq!(last_event(), before);
 }
 
 /// Something happened between planning and comparing.

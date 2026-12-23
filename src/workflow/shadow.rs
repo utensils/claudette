@@ -260,8 +260,8 @@ fn guarded<T>(
 }
 
 /// Changes whenever a factory may compare differently: its settings, its
-/// event log (every settled run, round, answer and stage change writes there)
-/// or the plan.
+/// event log (every settled run, round, answer and stage change writes there),
+/// its tasks (editing one writes no event) or the plan.
 fn fingerprint(
     db: &Database,
     factory: &Factory,
@@ -271,6 +271,10 @@ fn fingerprint(
     let last_event = db.last_factory_event_id(&factory.id)?;
     let mut hasher = DefaultHasher::new();
     (last_event, lead_busy, format!("{factory:?}")).hash(&mut hasher);
+    for task in compared_tasks(db, &factory.id)? {
+        (&task.id, &task.workspace_id, &task.hot_files).hash(&mut hasher);
+        (task.stage.as_str(), task.risk.as_str(), &task.review_role).hash(&mut hasher);
+    }
     let mut moves: Vec<_> = planned_moves(plan).into_iter().collect();
     moves.sort_unstable_by_key(|(task, _)| *task);
     moves.hash(&mut hasher);
@@ -329,6 +333,17 @@ impl Facts {
     }
 }
 
+/// The tasks that may have a move of their own.
+fn compared_tasks(db: &Database, factory_id: &str) -> Result<Vec<FactoryTask>, Failure> {
+    let mut tasks = db.list_factory_tasks(factory_id)?;
+    tasks.retain(|t| {
+        !matches!(t.stage, TaskStage::Backlog | TaskStage::Done)
+            && t.blocked_reason.is_none()
+            && t.workspace_id.is_some()
+    });
+    Ok(tasks)
+}
+
 fn differences(
     db: &Database,
     factory: &Factory,
@@ -338,12 +353,7 @@ fn differences(
     if factory.status != FactoryStatus::Active || lead_hold::wakes_held(db, &factory.id)? {
         return Ok(Vec::new());
     }
-    let mut tasks = db.list_factory_tasks(&factory.id)?;
-    tasks.retain(|t| {
-        !matches!(t.stage, TaskStage::Backlog | TaskStage::Done)
-            && t.blocked_reason.is_none()
-            && t.workspace_id.is_some()
-    });
+    let tasks = compared_tasks(db, &factory.id)?;
     if tasks.is_empty() {
         return Ok(Vec::new());
     }
@@ -513,8 +523,10 @@ fn explain(
     };
     let approving = matches!(factory, Move::Advance | Move::Finish)
         || task.stage == TaskStage::AwaitingApproval;
+    // These two say what someone did, not that the review is missing.
+    let missing_review_first = [Reason::OutsidePipeline, Reason::ChangeRequest];
     match standing.doubt {
-        Some(reason) if reason != Reason::OutsidePipeline => reason,
+        Some(reason) if !missing_review_first.contains(&reason) => reason,
         _ if engine == Move::StartReview && approving => Reason::NotReviewed,
         Some(reason) => reason,
         None if (factory, engine) == (Move::Wait, Move::StartFix) && !state.is_on() && fixed() => {

@@ -60,6 +60,34 @@ async fn a_change_request_is_the_leads_to_start() {
     }
 }
 
+/// The lead's fix is not all that is missing: the engine wants the work it
+/// was asked about reviewed.
+#[tokio::test]
+async fn a_change_request_on_a_fix_nobody_reviewed() {
+    let mut fx = Fx::new(plain());
+    fx.implement();
+    fx.review(Verdict::Blocking).await;
+    fx.fix();
+    fx.advance();
+    fx.request_changes();
+    fx.differ(Move::Wait, Move::StartReview, Reason::NotReviewed);
+}
+
+/// Back in flight, the factory waits only for the fix the owner asked for.
+#[tokio::test]
+async fn a_change_request_on_work_the_lead_took_past_review() {
+    let mut fx = Fx::new(Settings {
+        lead_merges: true,
+        ..auto()
+    });
+    fx.implement();
+    fx.to_approval();
+    fx.request_changes();
+    fx.differ(Move::Wait, Move::StartReview, Reason::NotReviewed);
+    fx.to(TaskStage::InFlight);
+    fx.differ(Move::Wait, Move::StartReview, Reason::ChangeRequest);
+}
+
 /// Its newest reviewer approved, and hides the other's findings.
 #[tokio::test]
 async fn a_panel_that_nobody_merged() {
