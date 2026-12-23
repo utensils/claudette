@@ -1,0 +1,68 @@
+---
+title: Bots
+description: Mention a bot in a chat to get a second agent's answer without leaving the conversation.
+---
+
+A bot is one agent you set up once, with its own instructions, model and access. Mention it in a chat and it answers in a card, while the chat's own agent carries on.
+
+Claudette comes with three bots: **Reviewer**, **Security reviewer** and **Planner**. Add your own, or change how one works, in [Settings → Bots](/claudette/features/settings/#bots).
+
+## Ask a bot
+
+1. Type `@` in the message box. Bots are listed after files and documents.
+2. Pick a bot. It appears as a pill above the message box. Pick more bots to ask them all the same question, up to five.
+3. Write your message and send it.
+
+A message with a bot pill goes only to those bots. The chat's agent does not see it, even when the text starts with a `/`. Remove the pill to write to the chat's agent instead. Typing a bot's name without picking it does nothing.
+
+While the chat's agent is working, <kbd>Enter</kbd> puts the message in the queue, and the bots start when it is their turn. <kbd>Cmd</kbd>+<kbd>Enter</kbd> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd> on Linux and Windows) starts them at once, without interrupting the agent.
+
+If a bot cannot start, your message and its pill stay where they are and Claudette says why. A queued message goes back to the queue, which is then paused.
+
+## The card
+
+One message makes one card, also when you ask several bots. The card is still there after you restart Claudette.
+
+| State | Meaning |
+|---|---|
+| Working | The bot is starting or running. **Stop** ends every bot in the card. |
+| Needs you | The bot asked a question. **Answer** opens its tab, where the question is waiting. |
+| Done | The answer is in the card. |
+| Failed | The bot gave no answer. The card says why, for example because it ran out of time. |
+| Stopped | It was stopped before it answered. |
+
+**Open session** shows everything the bot did, for as long as its tab is open.
+
+## Send an answer to the chat
+
+The chat's agent does not see a bot's answer until you choose **Send to chat**. It then gets your question and the answers as an ordinary message, or as a queued one while it works.
+
+## What a bot sees
+
+A bot sees:
+
+- your message, and references to any documents you added to it
+- the workspace's files, and which files its branch changes compared with the base branch
+
+A bot does not see:
+
+- the rest of the chat
+- other bots' answers
+- attachments. Remove them before you send; Claudette does not drop them for you.
+
+## Where a bot works
+
+Each bot works in its own tab in the same workspace. These stop a bot that is still working:
+
+- closing the chat you called it from
+- closing the bot's tab
+- archiving the workspace
+
+## Which bots you can mention
+
+The list has only the bots that can run now:
+
+- **Bots that edit files** (access **Edit files** or **Full access**) cannot be mentioned yet. A bot without edit access cannot change files or documents.
+- **A repository's bots**, defined in [`.claudette.json`](/claudette/features/per-repo-settings/#bots), need your approval. They are also off for now, because Claudette cannot yet tell whether a workspace is trusted.
+- **Remote workspaces** offer no bots.
+- **Bots cannot call other bots**, so a bot's own tab offers none.
