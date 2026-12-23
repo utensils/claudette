@@ -330,5 +330,14 @@
   "bot_answer_fix": "修正案: {{fix}}",
   "bot_answer_decisions": "決定事項",
   "bot_answer_unverified": "未確認",
-  "bot_runs_load_failed": "このワークスペースのボットの回答を読み込めませんでした。"
+  "bot_runs_load_failed": "このワークスペースのボットの回答を読み込めませんでした。",
+  "untrusted_code_label": "フォークのコード",
+  "untrusted_code_message": "このワークスペースにはフォークのコードが含まれます。セットアップスクリプト、環境、git フック、MCP サーバー、エージェント設定は無効になっています。先に変更内容を確認してください。許可すると、環境がすぐに読み込まれます。",
+  "untrusted_code_commit": "コミット {{commit}}",
+  "untrusted_code_request_title": "フォークのコードを許可しますか?",
+  "untrusted_code_request_message": "claudette コマンドラインが、「{{name}}」のコミット {{commit}} にあるフォークのコードの許可を求めています。環境がすぐに読み込まれ、スクリプト、git フック、MCP サーバー、エージェント設定が実行可能になります。心当たりがない場合はキャンセルしてください。",
+  "untrusted_code_allow": "このワークスペースで許可",
+  "untrusted_code_allow_failed": "このワークスペースのコードを許可できませんでした: {{error}}",
+  "permission_level_review": "レビュー(読み取り専用)",
+  "slash_permissions_review_pinned": "権限モード: {{mode}}。このワークスペースはプルリクエストのレビュー用のため、モードは変更できません。"
 }

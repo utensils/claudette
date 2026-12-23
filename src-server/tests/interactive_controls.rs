@@ -518,3 +518,63 @@ async fn hosted_turn_and_post_turn_idle_requests_each_receive_exactly_one_respon
     );
     assert_no_extra_stdin_line(&mut stdin).await;
 }
+
+/// This server queues no post for approval: a reviewer's child agent that asks
+/// to post while the parent is idle is refused, its reads still run.
+#[tokio::test]
+async fn idle_review_posts_are_refused_without_a_prompt() {
+    use claudette::agent::{AgentEvent, PersistentSession, parse_stream_line};
+    use claudette_server::subagents::observe_process;
+
+    let state = make_state().await;
+    let (ps, stdin_reader, in_tx) = PersistentSession::new_in_memory_for_test(4250);
+    let (rx, replay) = (ps.subscribe(), ps.child_control_replay());
+    let mut session = session_empty("ws-1");
+    session.persistent_session = Some(Arc::new(ps));
+    session.session_allowed_tools = claudette::permissions::tools_for_level("review");
+    state.agents.write().await.insert("chat-r".into(), session);
+    observe_process(
+        Arc::clone(&state),
+        "ws-1".into(),
+        "chat-r".into(),
+        4250,
+        1,
+        rx,
+        replay,
+    );
+
+    let mut stdin = tokio::io::BufReader::new(stdin_reader);
+    for (command, behavior) in [
+        (
+            "gh pr comment https://github.com/o/r/pull/7 --body 'ok'",
+            "deny",
+        ),
+        ("git push", "deny"),
+        ("gh pr view 7", "allow"),
+    ] {
+        let line = serde_json::json!({
+            "type": "control_request",
+            "request_id": command,
+            "request": {
+                "subtype": "can_use_tool",
+                "tool_name": "Bash",
+                "tool_use_id": command,
+                "input": { "command": command },
+                "agent_id": "worker-1",
+            },
+        });
+        in_tx
+            .send(AgentEvent::Stream(
+                parse_stream_line(&line.to_string()).unwrap(),
+            ))
+            .unwrap();
+        let written = read_stdin_line(&mut stdin).await;
+        assert_eq!(written["response"]["request_id"], command);
+        assert_eq!(
+            written["response"]["response"]["behavior"], behavior,
+            "{command}"
+        );
+    }
+    let agents = state.agents.read().await;
+    assert!(agents["chat-r"].pending_permissions.is_empty());
+}

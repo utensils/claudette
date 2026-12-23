@@ -174,6 +174,59 @@ pub fn is_review_read_command(command: &str) -> bool {
     is_review_gh_read(command) || is_review_git_read(command)
 }
 
+/// How a reviewer has to write its shell commands. The one source of that text,
+/// for the refusal below and the rules of a pull request review. The
+/// subcommands come from the lists the gate reads; the `gh` ones are left out
+/// `with_gh` false (a pull request `gh` can't read).
+pub fn review_read_hint(with_gh: bool) -> String {
+    let mut reads: Vec<String> = REVIEW_GIT_READS
+        .iter()
+        .map(|(sub, _)| format!("`git {sub}`"))
+        .collect();
+    reads.push("`git branch --show-current`".to_string());
+    let mut number = "";
+    if with_gh {
+        reads.extend(
+            REVIEW_GH_READS
+                .iter()
+                .map(|(group, sub, _)| format!("`gh {group} {sub}`")),
+        );
+        number = " Give these `gh` commands a number, not a URL or a branch.";
+    }
+    format!(
+        "Run one plain read-only command per call, from the workspace's root folder: no `cd`, \
+         `;`, `&&`, pipes, redirects, quotes, `$`, `*`, `^` or braces. Split a chain into separate \
+         calls, and write `HEAD~1` for the parent commit. These work: {}.{number} Use only flags \
+         that print, such as `--stat`, `--name-only`, `--oneline`, `-n 20`, `--format=%H`{}.",
+        reads.join(", "),
+        if with_gh {
+            " or `--json title,body` (no `--jq`)"
+        } else {
+            ""
+        }
+    )
+}
+
+/// What a Claude reviewer, factory or project page, is told when its shell
+/// command is refused.
+pub fn review_read_refusal() -> String {
+    format!(
+        "This command was refused because it is not in a form reviewers can run. {} For example: \
+         `git diff --stat origin/main...HEAD` or `gh pr diff 12`. To read or search files, use \
+         Read, Grep and Glob instead of the shell.",
+        review_read_hint(true)
+    )
+}
+
+/// The command that shows what `HEAD` adds to `base`, a branch of `remote`.
+/// `None` when a reviewer may not run it: a branch name can hold characters
+/// the gate refuses, and is a stranger's text.
+pub fn base_diff_command(remote: &str, base: &str) -> Option<String> {
+    let command = format!("git diff {remote}/{base}...HEAD");
+    let one_word = !base.is_empty() && !command["git diff ".len()..].contains(' ');
+    (one_word && is_review_read_command(&command)).then_some(command)
+}
+
 /// A flag word's name: `--flag=value` is judged by `--flag`.
 fn flag_name(word: &str) -> &str {
     word.split_once('=').map_or(word, |(name, _)| name)
@@ -303,6 +356,56 @@ mod tests {
             .map(|(group, sub, _)| format!("Bash(gh {group} {sub}:*)"))
             .collect();
         assert_eq!(rules, reads);
+    }
+
+    /// Every command the texts name is one the gate accepts.
+    #[test]
+    fn the_hint_and_the_refusal_only_name_commands_that_work() {
+        for (text, gh) in [
+            (review_read_hint(true), true),
+            (review_read_hint(false), false),
+            (review_read_refusal(), true),
+        ] {
+            let commands: Vec<&str> = text
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .filter(|code| code.starts_with("git ") || code.starts_with("gh "))
+                .collect();
+            assert!(commands.len() > REVIEW_GIT_READS.len(), "{text}");
+            assert_eq!(text.contains("`gh "), gh, "{text}");
+            for command in commands {
+                assert!(is_review_read_command(command), "{command:?}");
+            }
+        }
+        // What a live reviewer got wrong: chains, quotes and a URL.
+        let refusal = review_read_refusal();
+        for said in [
+            "one plain read-only command per call",
+            "no `cd`, `;`, `&&`, pipes, redirects, quotes",
+            "a number, not a URL",
+            "For example: `git diff --stat origin/main...HEAD` or `gh pr diff 12`",
+        ] {
+            assert!(refusal.contains(said), "{said}");
+        }
+        for flags in ["--stat", "--name-only", "--oneline -n 20 --format=%H"] {
+            assert!(is_review_read_command(&format!("git log {flags}")));
+        }
+        assert!(is_review_read_command("gh pr view 12 --json title,body"));
+        assert!(is_review_read_command("git show HEAD~1"));
+    }
+
+    #[test]
+    fn the_base_diff_command_is_one_the_gate_accepts() {
+        for base in ["main", "feat/mobile", "release/1.2_x"] {
+            let command = base_diff_command("origin", base).unwrap();
+            assert_eq!(command, format!("git diff origin/{base}...HEAD"));
+            assert!(is_review_read_command(&command));
+        }
+        for base in ["", "a b", "main --stat", "x;id", "fix#1", "$(id)", "`id`"] {
+            assert_eq!(base_diff_command("origin", base), None, "{base:?}");
+        }
+        assert_eq!(base_diff_command("--output=x", "main"), None);
     }
 
     #[test]

@@ -68,7 +68,7 @@ Custom SCM plugins should return `merged_at` (RFC 3339) on merged pull requests 
 
 Enable [**Settings > Git and branches > Auto-fix CI failures**](/claudette/features/settings/#git-and-branches) to automatically create a new agent session when a workspace's CI changes from passing or running to failed. Claudette waits until checks have finished, applies the per-workspace cooldown, then opens a session with a prompt containing failed check names, links, branch and PR context, and failed log output when the provider supports it.
 
-Workspaces of an active or paused [factory](/claudette/features/factories/) are skipped; the factory's lead handles their failures.
+Workspaces of an active or paused [factory](/claudette/features/factories/) are skipped; the factory's lead handles their failures. [Review workspaces](/claudette/features/project-view-issues-prs/#review-workspaces) are skipped too, because they are read-only.
 
 The bundled GitHub provider uses `gh run view --log-failed`; the bundled GitLab provider uses `glab ci trace`. Custom SCM plugins can opt in by declaring and implementing the `ci_failure_logs` operation. If a provider does not support log fetching, the auto-fix session is still created with the check list and URLs.
 
@@ -77,6 +77,29 @@ The bundled GitHub provider uses `gh run view --log-failed`; the bundled GitLab 
 SCM providers are **Lua plugins** that live in `~/.claudette/plugins/<name>/`. Each plugin has a `plugin.json` manifest declaring which CLI it wraps, which hostnames it handles, and which operations it supports.
 
 GitHub and GitLab ship as bundled plugins — they're seeded to disk on first launch and kept up to date automatically. If you've customized a bundled plugin, your changes are preserved.
+
+### Optional pull request data
+
+When Claudette lists a project's pull requests, it calls `list_pull_requests` with a `scope` (`open`, `mine` or `review_requested`) and a `limit` of at most 50. Besides the basic fields, a plugin can return any of these for each pull request. Leave out what your provider doesn't report; an omitted field is treated as unknown.
+
+| Field | Value |
+|---|---|
+| `labels` | List of `{ name, color }`, with `color` in hex without `#` (or an empty string) |
+| `assignees` | List of logins |
+| `requested_reviewers` | List of `{ login, name, kind }`, where `kind` is `user` or `team` |
+| `latest_reviews` | One `{ login, state, submitted_at }` per person other than the author. `state` is their latest `APPROVED`, `CHANGES_REQUESTED` or `DISMISSED`, or `COMMENTED` if they gave no verdict |
+| `review_decision` | `APPROVED`, `CHANGES_REQUESTED` or `REVIEW_REQUIRED` |
+| `additions`, `deletions` | Number of changed lines |
+| `updated_at` | RFC 3339 time |
+| `head_sha`, `head_owner` | The head commit, and the owner of the repository it lives in |
+| `is_fork` | `true` when the head is in another repository |
+| `failing_checks` | Number of failing checks |
+
+Plugins should also return `head_sha` (the full commit ID of the pull request's head) and `is_fork` from `get_pull_request`. [Review workspaces](/claudette/features/project-view-issues-prs/#review-workspaces) need both: without `is_fork` Claudette treats the pull request as coming from a fork, and without `head_sha` it can't check what it fetched. GitHub also returns `head_owner`. `ci_status` receives a `number` argument when Claudette knows the pull request number; use it in preference to `branch`. Plugins that ignore these keep working everywhere else.
+
+An empty Lua table is not a valid empty list, so omit a list field instead of returning `{}`.
+
+A plugin can also declare and implement `current_user`, returning `{ login }` for the signed-in user on the repository's own host, or `{}` when it can't tell. The bundled GitHub and GitLab plugins do. The GitLab plugin fills only what `glab mr list` returns: labels, assignees, reviewers, the update time, the head commit and whether it is a fork.
 
 The plugin sandbox enforces strict security:
 

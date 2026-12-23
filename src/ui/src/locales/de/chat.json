@@ -408,5 +408,14 @@
   "bot_answer_fix": "Lösung: {{fix}}",
   "bot_answer_decisions": "Entscheidungen",
   "bot_answer_unverified": "Nicht geprüft",
-  "bot_runs_load_failed": "Die Bot-Antworten dieses Workspace konnten nicht geladen werden."
+  "bot_runs_load_failed": "Die Bot-Antworten dieses Workspace konnten nicht geladen werden.",
+  "untrusted_code_label": "Code aus einem Fork",
+  "untrusted_code_message": "Dieser Workspace enthält Code aus einem Fork. Setup-Skript, Umgebung, Git-Hooks, MCP-Server und Agent-Konfiguration sind ausgeschaltet. Lies zuerst die Änderungen: Beim Erlauben wird die Umgebung sofort geladen.",
+  "untrusted_code_commit": "Commit {{commit}}",
+  "untrusted_code_request_title": "Code aus einem Fork erlauben?",
+  "untrusted_code_request_message": "Die claudette-Befehlszeile möchte den Code des Forks in „{{name}}“ bei Commit {{commit}} erlauben. Die Umgebung wird sofort geladen; Skripte, Git-Hooks, MCP-Server und Agent-Konfiguration können laufen. Wenn du das nicht angefordert hast, brich ab.",
+  "untrusted_code_allow": "Für diesen Workspace erlauben",
+  "untrusted_code_allow_failed": "Der Code dieses Workspace konnte nicht erlaubt werden: {{error}}",
+  "permission_level_review": "Review (nur lesen)",
+  "slash_permissions_review_pinned": "Berechtigungsmodus: {{mode}}. In diesem Workspace wird ein Pull Request geprüft, daher lässt sich der Modus nicht ändern."
 }

@@ -395,6 +395,16 @@ pub const MIGRATIONS: &[Migration] = &[
         legacy_version: None,
     },
     Migration {
+        id: "20261222155503_workspace_review_links",
+        sql: include_str!("20261222155503_workspace_review_links.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261222174137_workspace_code_trust",
+        sql: include_str!("20261222174137_workspace_code_trust.sql"),
+        legacy_version: None,
+    },
+    Migration {
         id: "20261222232738_workflow_runs",
         sql: include_str!("20261222232738_workflow_runs.sql"),
         legacy_version: None,

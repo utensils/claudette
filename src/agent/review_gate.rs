@@ -21,6 +21,10 @@
 //!   session as a notice, and the agent's own tool call ends declined, so the
 //!   run continues without it.
 //!
+//! One exception, for a session in a workspace made to review a pull request
+//! from the project page (never a factory reviewer): the command approval of
+//! one post on that pull request goes to the user ([`is_codex_review_post`]).
+//!
 //! Questions (Codex `item/tool/requestUserInput`, ACP `interaction_*`
 //! permission requests and `elicitation/create` forms) are not approvals and
 //! still go to the owner.
@@ -213,9 +217,74 @@ pub fn codex_review_answer(
     })
 }
 
+/// Whether a Codex command approval is one post on the pull request at `url`, which a
+/// project-page reviewer may put to the user: the same plain request in the
+/// worktree that a review read needs, with a command the strict post parser
+/// accepts. The user's approval runs it once, and Codex may run it outside the
+/// sandbox, so the parser must know the whole command.
+fn is_codex_review_post(request: &JsonRpcRequest, worktree: &Path, url: &str) -> bool {
+    let params = request.params.as_ref().unwrap_or(&Value::Null);
+    request.method == "item/commandExecution/requestApproval"
+        && codex_command_refusal(params, worktree).is_none()
+        && codex_command_is_post(params, url)
+}
+
+fn codex_command_is_post(input: &Value, url: &str) -> bool {
+    input
+        .get("command")
+        .and_then(Value::as_str)
+        .is_some_and(|c| crate::permissions::is_wrapped_review_post_command(c, url))
+}
+
+/// Why an approval is refused in a project-page review session.
+pub const PROJECT_REVIEW_REFUSED: &str = "review_permission_ceiling: a pull request review stays \
+     read-only. Only one comment or review on its own pull request can be approved.";
+
+/// The refusal for approving this pending prompt in a workspace made to review
+/// a pull request, or `None` to allow it. The command is judged again here,
+/// when it is approved, so nothing that reached the queue another way is run.
+/// `post_url` is the pull request the session may post on
+/// ([`crate::factory::orchestration::SessionFactoryInfo::post_url`]).
+/// Approving a plan or answering a question grants nothing: the level is
+/// pinned.
+pub fn project_review_refusal(
+    post_url: Option<&str>,
+    tool_name: &str,
+    input: &Value,
+) -> Option<&'static str> {
+    let allowed = match tool_name {
+        "ExitPlanMode" | "AskUserQuestion" => true,
+        "Bash" => post_url.is_some_and(|url| {
+            input
+                .get("command")
+                .and_then(Value::as_str)
+                .is_some_and(|c| crate::permissions::is_review_post_command(c, url))
+        }),
+        super::codex_app_server::CODEX_COMMAND_APPROVAL_TOOL => {
+            post_url.is_some_and(|url| codex_command_is_post(input, url))
+        }
+        _ => false,
+    };
+    (!allowed).then_some(PROJECT_REVIEW_REFUSED)
+}
+
 /// Whether a review session may run the command of a Codex command approval,
 /// and what it is.
 fn codex_command_decision(params: &Value, worktree: &Path) -> (bool, String) {
+    if let Some(refused) = codex_command_refusal(params, worktree) {
+        return (false, refused);
+    }
+    let command = params.get("command").and_then(Value::as_str);
+    let subject = command.map_or_else(|| "a command".to_string(), |c| format!("`{c}`"));
+    let allowed = command
+        .and_then(unwrap_shell)
+        .is_some_and(crate::permissions::is_review_read_command);
+    (allowed, subject)
+}
+
+/// What rules out a Codex command approval whatever its command is: it is not
+/// a plain request to run one command in the worktree.
+fn codex_command_refusal(params: &Value, worktree: &Path) -> Option<String> {
     let command = params.get("command").and_then(Value::as_str);
     let subject = command.map_or_else(|| "a command".to_string(), |c| format!("`{c}`"));
     let kind = params
@@ -223,7 +292,7 @@ fn codex_command_decision(params: &Value, worktree: &Path) -> (bool, String) {
         .and_then(Value::as_str)
         .unwrap_or("command");
     if kind != "command" {
-        return (false, format!("{subject} ({kind})"));
+        return Some(format!("{subject} ({kind})"));
     }
     if let Some(reason) = params
         .get("reason")
@@ -231,21 +300,18 @@ fn codex_command_decision(params: &Value, worktree: &Path) -> (bool, String) {
         .map(str::trim)
         .filter(|r| !r.is_empty())
     {
-        return (false, format!("{subject} (asked for more: {reason})"));
+        return Some(format!("{subject} (asked for more: {reason})"));
     }
     if params
         .get("networkApprovalContext")
         .is_some_and(|c| !c.is_null())
     {
-        return (false, format!("{subject} (network access)"));
+        return Some(format!("{subject} (network access)"));
     }
     if !cwd_is_worktree(params.get("cwd").and_then(Value::as_str), worktree) {
-        return (false, format!("{subject} outside the worktree"));
+        return Some(format!("{subject} outside the worktree"));
     }
-    let allowed = command
-        .and_then(unwrap_shell)
-        .is_some_and(crate::permissions::is_review_read_command);
-    (allowed, subject)
+    None
 }
 
 /// The method, plus the fields the decision used: for a command approval
@@ -633,9 +699,11 @@ async fn deliver<W, R>(
 /// Answer `message` when it is an approval request of a Codex review session
 /// (`level` is [`CodexPermissionLevel::Review`]). Returns `true` when it was
 /// answered; `false` leaves it to the normal route. Other levels are never
-/// touched.
+/// touched. With `review_post_url` (a project-page review), a post on that pull
+/// request is left to the normal route too, which asks the user.
 pub(crate) async fn intercept_codex<W: AsyncWrite + Unpin>(
     level: CodexPermissionLevel,
+    review_post_url: Option<&str>,
     worktree: &Path,
     message: &JsonRpcMessage,
     pid: u32,
@@ -648,6 +716,9 @@ pub(crate) async fn intercept_codex<W: AsyncWrite + Unpin>(
     let JsonRpcMessage::Request(request) = message else {
         return false;
     };
+    if review_post_url.is_some_and(|url| is_codex_review_post(request, worktree, url)) {
+        return false;
+    }
     let Some(answer) = codex_review_answer(request, worktree) else {
         return false;
     };

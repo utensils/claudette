@@ -332,6 +332,30 @@ describe("createWorkspaceOrchestrated", () => {
     });
   });
 
+  it("neither runs nor offers the setup script for untrusted code", async () => {
+    for (const setup_script_auto_run of [true, false]) {
+      useAppStore.setState({
+        repositories: [makeRepo({ setup_script: "echo hi", setup_script_auto_run })],
+      });
+      mockGenerateWorkspaceName.mockResolvedValue({
+        slug: "calm-protea",
+        display: "calm protea",
+        message: null,
+      });
+      mockCreateWorkspace.mockResolvedValue({
+        workspace: { ...makeWorkspace("w1"), code_trust: "untrusted" },
+        default_session_id: "s1",
+        setup_result: null,
+      });
+      mockGetRepoConfig.mockResolvedValue({ setup_script: null });
+
+      await createWorkspaceOrchestrated("repo-1");
+
+      expect(mockRunWorkspaceSetup).not.toHaveBeenCalled();
+      expect(useAppStore.getState().activeModal).toBeNull();
+    }
+  });
+
   it("expands the parent repo group and selects the new workspace by default", async () => {
     useAppStore.setState({ repoCollapsed: { "repo-1": true } });
     mockGenerateWorkspaceName.mockResolvedValue({

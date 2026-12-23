@@ -794,5 +794,14 @@
   "bot_answer_fix": "Fix: {{fix}}",
   "bot_answer_decisions": "Decisions",
   "bot_answer_unverified": "Not verified",
-  "bot_runs_load_failed": "Could not load this workspace's bot answers."
+  "bot_runs_load_failed": "Could not load this workspace's bot answers.",
+  "untrusted_code_label": "Code from a fork",
+  "untrusted_code_message": "This workspace holds code from a fork. Its setup script, environment, git hooks, MCP servers and agent config are off. Read the changes first: allowing them loads the environment at once.",
+  "untrusted_code_commit": "Commit {{commit}}",
+  "untrusted_code_request_title": "Allow code from a fork?",
+  "untrusted_code_request_message": "The claudette command line asks to allow the fork's code in \"{{name}}\" at commit {{commit}}. Its environment loads at once, and its scripts, git hooks, MCP servers and agent config can run. If you didn't ask for this, cancel.",
+  "untrusted_code_allow": "Allow for this workspace",
+  "untrusted_code_allow_failed": "Couldn't allow this workspace's code: {{error}}",
+  "permission_level_review": "Review (read-only)",
+  "slash_permissions_review_pinned": "Permission mode: {{mode}}. This workspace reviews a pull request, so the mode can't be changed."
 }

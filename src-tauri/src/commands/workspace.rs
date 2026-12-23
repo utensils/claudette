@@ -158,6 +158,8 @@ pub(crate) async fn create_workspace_inner(
         input_values: input_values.as_ref(),
         base_branch_override,
         branch_name_override,
+        // Fork PRs come in through the review op, which passes `Untrusted`.
+        code_trust: claudette::model::CodeTrust::Trusted,
     };
     let out = if preserve_supplied_name {
         ops_workspace::create_preserving_supplied_name(
@@ -172,10 +174,54 @@ pub(crate) async fn create_workspace_inner(
     }
     .map_err(|e| e.to_string())?;
 
+    let repo = db
+        .get_repository(repo_id)
+        .map_err(|e| e.to_string())?
+        .ok_or("Repository not found")?;
+    // The caller links the row to whatever owns it (a factory task) before
+    // provisioning first shows it.
+    if let Some(on_row_created) = on_row_created {
+        on_row_created(&out.workspace.id);
+    }
+
+    let setup_result = provision_created_workspace(
+        &repo,
+        &out.workspace,
+        &out.worktree_path,
+        base_branch_override,
+        skip_setup,
+        suppress_session_start_sound,
+        app,
+        state,
+    )
+    .await;
+
+    Ok(CreateWorkspaceResult {
+        workspace: out.workspace,
+        default_session_id: out.default_session_id,
+        setup_result,
+    })
+}
+
+/// Everything after a new workspace's row and worktree exist: show it, run
+/// its setup script, warm its environment, and fire the `Created` hooks. The
+/// one path for every kind of create, so all entry points have the same side
+/// effects.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn provision_created_workspace(
+    repo: &claudette::model::Repository,
+    workspace: &Workspace,
+    worktree_path: &str,
+    base_branch_override: Option<&str>,
+    skip_setup: bool,
+    suppress_session_start_sound: bool,
+    app: &AppHandle,
+    state: &AppState,
+) -> Option<SetupResult> {
     // The op already persisted the coerced values and populated the
     // workspace struct. Re-borrow here so the setup-script env synth
     // below reads the canonical post-coercion form.
-    let validated_inputs = out.workspace.input_values.clone();
+    let validated_inputs = workspace.input_values.clone();
 
     // Run the setup script BEFORE resolving the env-provider stack.
     // Many `.claudette.json` setups exist precisely to prime that stack
@@ -195,11 +241,6 @@ pub(crate) async fn create_workspace_inner(
     // The WS server (`src-server/handler.rs`) has always run setup
     // with `resolved_env = None` (no plugin registry server-side), so
     // this swap also brings the GUI closer to that contract.
-    let repos = db.list_repositories().map_err(|e| e.to_string())?;
-    let repo = repos
-        .iter()
-        .find(|r| r.id == repo_id)
-        .ok_or("Repository not found")?;
 
     // Ensure the workspace's Claudette Terminal tab exists before any
     // env-provider or setup-script line is written — the tab points at
@@ -208,14 +249,8 @@ pub(crate) async fn create_workspace_inner(
     // starts so the user can open the panel and watch live.
     let _ = crate::commands::terminal::ensure_workspace_provisioning_terminal_tab(
         &state.db_path,
-        &out.workspace.id,
+        &workspace.id,
     );
-
-    // The caller links the row to whatever owns it (a factory task) before
-    // the emit below first shows it.
-    if let Some(on_row_created) = on_row_created {
-        on_row_created(&out.workspace.id);
-    }
 
     // Emit `workspaces-changed` *before* env-provider + setup-script
     // run so the frontend can hydrate the workspace row (and its
@@ -223,7 +258,7 @@ pub(crate) async fn create_workspace_inner(
     // provisioning emit at the end of this function re-stamps the row
     // — both emits are idempotent in the frontend's `addWorkspace`.
     let early_hooks = TauriHooks::new(app.clone());
-    early_hooks.workspace_changed(&out.workspace.id, WorkspaceChangeKind::Created);
+    early_hooks.workspace_changed(&workspace.id, WorkspaceChangeKind::Created);
 
     // Signal the start of the create-time warmup (setup script + env
     // resolve) via a synthetic `workspace_env_progress (started)`
@@ -238,7 +273,7 @@ pub(crate) async fn create_workspace_inner(
     let _ = app.emit(
         "workspace_env_progress",
         crate::commands::env::WorkspaceEnvProgressPayload {
-            workspace_id: out.workspace.id.clone(),
+            workspace_id: workspace.id.clone(),
             resolve_id: uuid::Uuid::new_v4().to_string(),
             plugin: "provisioning".to_string(),
             phase: crate::commands::env::EnvProgressPhase::Started,
@@ -254,7 +289,7 @@ pub(crate) async fn create_workspace_inner(
     // declared inputs — the streaming setup then runs with the inherited
     // PATH only, as before.
     let inputs_only_env = validated_inputs.as_ref().map(input_values_to_resolved_env);
-    let mut workspace_with_inputs = out.workspace.clone();
+    let mut workspace_with_inputs = workspace.clone();
     workspace_with_inputs.input_values = validated_inputs.clone();
 
     let setup_result = if skip_setup {
@@ -267,12 +302,12 @@ pub(crate) async fn create_workspace_inner(
         // SetupScriptBanner via the accumulated `SetupResult.output`
         // after the script returns.
         let sink: Option<std::sync::Arc<dyn ops_workspace::SetupOutputSink>> = Some(
-            crate::commands::env::make_workspace_terminal_sink(&out.workspace.id),
+            crate::commands::env::make_workspace_terminal_sink(&workspace.id),
         );
         ops_workspace::resolve_and_run_setup_streaming(
             &workspace_with_inputs,
             Path::new(&repo.path),
-            Path::new(&out.worktree_path),
+            Path::new(worktree_path),
             repo.setup_script.as_deref(),
             base_branch_override.or(repo.base_branch.as_deref()),
             repo.default_remote.as_deref(),
@@ -290,23 +325,19 @@ pub(crate) async fn create_workspace_inner(
     // env itself is intentionally discarded here: it lands in the
     // env-provider mtime cache during resolve, and every subsequent
     // spawn (terminal, agent, MCP) re-reads it from there.
-    let _ = resolve_env_for_workspace(state, &out.workspace, &repo.path, Some(app)).await;
+    let _ = resolve_env_for_workspace(state, workspace, &repo.path, Some(app)).await;
 
     // The shared op intentionally writes the DB row before env/setup can run,
     // but the GUI should not observe the row until the environment is ready.
     // Emit the lifecycle hook after the warmup/setup phase instead of using
     // TauriHooks inside the op.
     let hooks = TauriHooks::new(app.clone());
-    hooks.workspace_changed(&out.workspace.id, WorkspaceChangeKind::Created);
+    hooks.workspace_changed(&workspace.id, WorkspaceChangeKind::Created);
     if !suppress_session_start_sound {
         hooks.notification(NotificationEvent::SessionStart);
     }
 
-    Ok(CreateWorkspaceResult {
-        workspace: out.workspace,
-        default_session_id: out.default_session_id,
-        setup_result,
-    })
+    setup_result
 }
 
 /// Build a minimal [`ResolvedEnv`] from a workspace's input-value map so it
@@ -642,6 +673,10 @@ async fn resolve_env_for_workspace(
         worktree_path: worktree.to_string(),
         repo_path: repo_path.to_string(),
         repo_id: Some(ws.repository_id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            &state.db_path,
+            &ws.id,
+        )),
     };
     let disabled = Database::open(&state.db_path)
         .map(|db| crate::commands::env::load_disabled_providers(&db, &ws.repository_id))
@@ -970,6 +1005,7 @@ pub async fn restore_workspace(
     let branch_name = ws.branch_name.clone();
     let workspace_name = ws.name.clone();
     let repository_id = ws.repository_id.clone();
+    let code_trust = ws.code_trust;
 
     let repos = db.list_repositories().map_err(|e| e.to_string())?;
     let repo = repos
@@ -997,6 +1033,7 @@ pub async fn restore_workspace(
     // future component needs to distinguish "fully restored" from
     // "restore in flight", model a `Restoring` status; until then
     // `Active + worktree_path: None` is the contract.
+    claudette::ops::review_workspace::check_restorable(&db, &id).map_err(|e| e.to_string())?;
     let claimed = db
         .try_claim_archived_for_restore(&id)
         .map_err(|e| e.to_string())?;
@@ -1014,7 +1051,8 @@ pub async fn restore_workspace(
     // and the failure path matches the pre-fix behavior the user
     // expects.
     let actual_path =
-        match git::restore_worktree(&repo_path, &branch_name, &worktree_path_str).await {
+        match git::restore_worktree(&repo_path, &branch_name, &worktree_path_str, code_trust).await
+        {
             Ok(p) => p,
             Err(e) => {
                 // Roll the status back so a partial restore doesn't
@@ -1955,6 +1993,9 @@ pub async fn import_worktrees(
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            // A review worktree whose workspace row was removed stays
+            // untrusted when it is imported again.
+            code_trust: claudette::code_trust::trust_at(&canon),
         };
 
         created.push(ws);

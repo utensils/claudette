@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SubagentControlCards } from "./SubagentControlCards";
 import { useAppStore } from "../../stores/useAppStore";
 import { getPendingSubagentControls, type SubagentControl } from "../../services/tauri/subagentRuns";
-import { submitAgentAnswer } from "../../services/tauri";
+import { submitAgentAnswer, submitAgentApproval } from "../../services/tauri";
 import { subagentSessionKey } from "../../types/subagent";
 
 vi.mock("../../services/tauri", async (original) => ({ ...await original<typeof import("../../services/tauri")>(), submitAgentAnswer: vi.fn(), submitAgentApproval: vi.fn() }));
@@ -88,6 +88,22 @@ describe("child approval cards", () => {
     );
     expect(container.textContent).toContain("Audit auth middleware");
     expect(container.textContent).toContain("Allow rotation?");
+    await act(async () => root.unmount());
+  });
+
+  it("asks about a pull request reviewer's post with the whole command", async () => {
+    const command = "gh pr comment https://github.com/o/r/pull/7 --body 'Looks good'";
+    useAppStore.getState().updateSubagentControl("peer", "chat", "post", {
+      tool_use_id: "post", tool_name: "Bash", input: { subagent_run_id: "worker", command },
+    });
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    await act(async () => root.render(<SubagentControlCards sessionId="chat" connectionId="peer" setError={vi.fn()} />));
+    expect(container.textContent).toContain(command);
+    const [approve] = container.querySelectorAll("button");
+    await act(async () => { approve.click(); });
+    expect(submitAgentApproval).toHaveBeenCalledOnce();
+    expect(vi.mocked(submitAgentApproval).mock.calls[0].slice(0, 3)).toEqual(["chat", "post", true]);
     await act(async () => root.unmount());
   });
 });

@@ -330,5 +330,14 @@
   "bot_answer_fix": "修复：{{fix}}",
   "bot_answer_decisions": "决定",
   "bot_answer_unverified": "未验证",
-  "bot_runs_load_failed": "无法加载此工作区的机器人回答。"
+  "bot_runs_load_failed": "无法加载此工作区的机器人回答。",
+  "untrusted_code_label": "来自分叉的代码",
+  "untrusted_code_message": "此工作区包含来自分叉的代码。其设置脚本、环境、git 钩子、MCP 服务器和代理配置均已关闭。请先阅读更改:允许后会立即加载环境。",
+  "untrusted_code_commit": "提交 {{commit}}",
+  "untrusted_code_request_title": "允许来自分叉的代码?",
+  "untrusted_code_request_message": "claudette 命令行请求允许“{{name}}”中提交 {{commit}} 的分叉代码。其环境会立即加载,脚本、git 钩子、MCP 服务器和代理配置将可以运行。如果这不是你的请求,请取消。",
+  "untrusted_code_allow": "允许在此工作区运行",
+  "untrusted_code_allow_failed": "无法允许此工作区的代码:{{error}}",
+  "permission_level_review": "审查(只读)",
+  "slash_permissions_review_pinned": "权限模式:{{mode}}。此工作区用于审查拉取请求,因此无法更改模式。"
 }

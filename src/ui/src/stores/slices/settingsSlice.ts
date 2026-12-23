@@ -73,8 +73,8 @@ export interface SettingsSlice {
   setClaudetteTerminalEnabled: (enabled: boolean) => void;
 
   // Git / SCM
-  /// Surface open issues + pull requests on the repo overview screen via
-  /// the resolved SCM provider. Off by default. Persisted to app_settings
+  /// List open issues on the project page via the resolved SCM provider
+  /// (pull requests are always listed). Off by default. Persisted to app_settings
   /// as `project_view_issues_prs_enabled`; the backend Tauri commands
   /// short-circuit on the same key so a stale UI cannot trigger network
   /// calls. Hydrated in App.tsx at boot.

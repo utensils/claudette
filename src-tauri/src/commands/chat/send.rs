@@ -42,6 +42,7 @@ use super::{
 
 mod background_tasks;
 pub(super) mod detached_turns;
+mod env_restart;
 mod team_agents;
 pub(crate) mod turn_usage;
 
@@ -52,6 +53,7 @@ use self::background_tasks::{
     mirror_background_task_output, schedule_background_task_wake, should_defer_persistent_restart,
     terminal_text,
 };
+use self::env_restart::EnvChange;
 use self::team_agents::TeamAgentInputTracker;
 pub(super) use self::team_agents::team_agent_session_tabs_enabled;
 
@@ -153,10 +155,14 @@ fn route_control_request_session_state(
     tool_name: &str,
     tool_use_id: &str,
     input: &serde_json::Value,
+    // The URL of the pull request this session may ask the user to post on.
+    post_url: Option<&str>,
     child_owned: bool,
 ) -> ControlRequestSessionRoute {
+    let post = super::review_posts::judge(&session.session_allowed_tools, post_url, input);
     if matches!(tool_name, "AskUserQuestion" | "ExitPlanMode")
         || is_codex_approval_tool_name(tool_name)
+        || (tool_name == "Bash" && post == super::review_posts::Post::Ask)
     {
         let kind = queue_control_prompt(
             session,
@@ -165,7 +171,14 @@ fn route_control_request_session_state(
             tool_use_id.to_string(),
             input.clone(),
         );
+        if child_owned && let Some(ps) = &session.persistent_session {
+            ps.child_request_put_to_user(request_id);
+        }
         ControlRequestSessionRoute::Interactive { kind }
+    } else if tool_name == "Bash" && post == super::review_posts::Post::Malformed {
+        ControlRequestSessionRoute::PermissionResponse {
+            response: super::review_posts::malformed_response(post_url.unwrap_or_default()),
+        }
     } else {
         let cleaned_input = if child_owned {
             Some(claudette::agent::strip_subagent_run_id(input))
@@ -225,6 +238,8 @@ pub(super) async fn route_process_control_request(
     };
 
     let app_state = app.state::<AppState>();
+    // Read before the lock: no SQLite under the `agents` write lock.
+    let post_url = super::review_posts::post_url(&app_state.db_path, chat_session_id, tool_name);
     let mut agents = app_state.agents.write().await;
     if let Some(owner) = owner_pid
         && agents
@@ -250,6 +265,7 @@ pub(super) async fn route_process_control_request(
             tool_name,
             tool_use_id,
             input,
+            post_url.as_deref(),
             owner_pid.is_some(),
         ) {
             ControlRequestSessionRoute::Interactive { kind } => {
@@ -1266,6 +1282,14 @@ pub async fn send_chat_message(
         &factory_session,
         &chat_session_id,
     );
+    // Read before the message is saved: a failure must stop the send, not
+    // start a review without its rules.
+    let session_rules = claudette::pr_review::rules::session_rules(&db, &chat_session_id)
+        .map_err(|e| e.to_string())?;
+    if factory_session.project_review.is_some() {
+        claudette::ops::review_workspace::check_review_harness(backend_runtime.harness)
+            .map_err(|e| e.to_string())?;
+    }
     crate::commands::factory::orchestrator::on_owner_send(
         &app,
         &db,
@@ -1292,6 +1316,7 @@ pub async fn send_chat_message(
     let allowed_tools = tools_for_level(level);
     let codex_permission_level =
         factory_session.gated_level(CodexPermissionLevel::from_claudette_level(level));
+    let review_post_url = factory_session.post_url().map(str::to_string);
 
     // Resolve custom instructions: .claudette.json > repo settings > none.
     // Only resolved on the first turn — cached in the session for subsequent turns.
@@ -1678,6 +1703,7 @@ pub async fn send_chat_message(
         review_session: level == "review",
         additional_dirs,
         claude_artifact_opt_in: claudette::documents::settings::claude_artifact_opt_in(&db),
+        session_rules,
     };
 
     // Tell the frontend toolbar what this turn is actually using so the input
@@ -1911,6 +1937,10 @@ pub async fn send_chat_message(
         worktree_path: worktree_path.clone(),
         repo_path: repo_path.to_string(),
         repo_id: repo.as_ref().map(|r| r.id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            &state.db_path,
+            &ws.id,
+        )),
     };
     let disabled_env_providers = {
         let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
@@ -1933,6 +1963,9 @@ pub async fn send_chat_message(
             Some(output),
         )
         .await;
+        if factory_session.project_review.is_some() {
+            resolved.keep_users_gh_target();
+        }
         // Layer the workspace's declared input values over the env-provider
         // stack — the agent CLI subprocess sees them as plain env vars,
         // and the drift check below treats them like any other source.
@@ -1955,17 +1988,25 @@ pub async fn send_chat_message(
     // snapshot stored at spawn and teardown on any divergence. The
     // mtime-keyed cache makes this re-resolve nearly free on quiet
     // turns, so the check costs nothing in the common case.
-    let env_drifted = env_provider_drifted(session, &resolved_env);
-    if should_defer_persistent_restart(session) && env_drifted {
+    let env_change = env_restart::on_env_change(env_restart::RunningAgent {
+        has_process: session.persistent_session.is_some(),
+        env_drifted: env_provider_drifted(session, &resolved_env),
+        gate_moved: claudette::code_trust::gate_moved(
+            &session.session_resolved_env,
+            &resolved_env.vars,
+        ),
+        background_tasks: should_defer_persistent_restart(session),
+        remote_control_live: remote_control_should_defer_drift_teardown_for_turn(
+            &session.claude_remote_control,
+        ),
+    });
+    if env_change == EnvChange::WaitForBackgroundTasks {
         tracing::info!(
             target: "claudette::chat",
             workspace_id = %workspace_id,
             "env-provider output changed but background tasks are running — deferring persistent session restart"
         );
-    } else if remote_control_should_defer_drift_teardown_for_turn(&session.claude_remote_control)
-        && session.persistent_session.is_some()
-        && env_drifted
-    {
+    } else if env_change == EnvChange::WaitForRemoteControl {
         // Env-provider output can drift spuriously between turns when the
         // workspace files Claude touched bumped a watched mtime (e.g. a
         // direnv .envrc rerun returns the same vars in a different
@@ -1978,7 +2019,7 @@ pub async fn send_chat_message(
             workspace_id = %workspace_id,
             "env-provider output changed but Claude Remote Control is active — deferring persistent session restart"
         );
-    } else if session.persistent_session.is_some() && env_drifted {
+    } else if env_change == EnvChange::Restart {
         tracing::info!(
             target: "claudette::chat",
             workspace_id = %workspace_id,
@@ -2103,6 +2144,7 @@ pub async fn send_chat_message(
         let identity = agent_identity.clone();
         let resolved = resolved_env_for_persistent.clone();
         let app_handle_for_this_call = app_for_persistent.clone();
+        let review_post_url = review_post_url.clone();
         async move {
             // Note: do NOT route the error through `crate::missing_cli::handle_err`
             // here. The caller's resume-fallback arm needs to inspect the raw
@@ -2139,11 +2181,13 @@ pub async fn send_chat_message(
                         CodexAppServerOptions {
                             model: settings.model.clone(),
                             permission_level: codex_permission_level_for_persistent,
+                            review_post_url,
                             plan_mode: settings.plan_mode,
                             fast_mode: settings.fast_mode,
                             reasoning_effort: settings.effort.clone(),
                             resume_thread_id: is_resume.then(|| sid.clone()),
-                            custom_instructions: instructions.clone(),
+                            custom_instructions: settings
+                                .instructions(instructions.as_deref(), false),
                             additional_dirs: settings.additional_dirs.clone(),
                             mcp_config: settings.mcp_config.clone(),
                             workspace_env: Some(env.clone()),
@@ -3894,6 +3938,7 @@ mod tests {
             "AskUserQuestion",
             "tool-3",
             &serde_json::json!({"question": "Ship it?"}),
+            None,
             false,
         );
 
@@ -3936,6 +3981,7 @@ mod tests {
                 tool,
                 "tool-r",
                 &input,
+                None,
                 false,
             );
 
@@ -3943,13 +3989,144 @@ mod tests {
                 panic!("expected a permission response for {tool}");
             };
             assert_eq!(response["behavior"], "deny", "{tool} {input}");
-            assert_eq!(
-                response["message"],
-                format!("{tool} is not available to reviewers.")
-            );
+            let message = match tool {
+                "Bash" => claudette::permissions::review_read_refusal(),
+                _ => format!("{tool} is not available to reviewers."),
+            };
+            assert_eq!(response["message"], message);
             assert!(session.pending_permissions.is_empty());
             assert!(!session.needs_attention);
         }
+    }
+
+    /// A project-page reviewer's post on its own pull request waits for the
+    /// user; everything else it runs, and the same post from a factory
+    /// reviewer, is refused without asking. The same holds for a request that
+    /// comes from a child agent or between turns (`child_owned`).
+    #[test]
+    fn control_request_route_asks_only_for_a_post_on_the_reviewed_pr() {
+        for child_owned in [false, true] {
+            assert_asks_only_for_a_post_on_the_reviewed_pr(child_owned);
+        }
+    }
+
+    /// The run of a child agent whose post waits for the user says so.
+    #[tokio::test]
+    async fn a_child_agents_post_shows_its_run_as_needing_approval() {
+        use claudette::agent::{AgentEvent, AgentSession};
+        use std::sync::Arc;
+        const URL: &str = "https://github.com/o/r/pull/7";
+        let (ps, _stdin, events) = claudette::agent::PersistentSession::new_in_memory_for_test(1);
+        let mut rx = ps.subscribe();
+        let mut session = test_agent_session_state();
+        session.session_allowed_tools = claudette::permissions::tools_for_level("review");
+        session.persistent_session = Some(Arc::new(AgentSession::from_claude_code(ps)));
+
+        for (id, command, waits) in [
+            ("status", "git status", false),
+            (
+                "post",
+                "gh pr comment https://github.com/o/r/pull/7 --body 'x'",
+                true,
+            ),
+        ] {
+            let request = serde_json::json!({
+                "type": "control_request",
+                "request_id": id,
+                "request": {
+                    "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": id,
+                    "agent_id": "worker-1", "input": { "command": command },
+                },
+            });
+            events
+                .send(AgentEvent::Stream(serde_json::from_value(request).unwrap()))
+                .unwrap();
+            while !matches!(rx.recv().await.unwrap(), AgentEvent::SubagentControl(_)) {}
+            route_control_request_session_state(
+                &mut session,
+                id,
+                "Bash",
+                id,
+                &serde_json::json!({ "command": command }),
+                Some(URL),
+                true,
+            );
+            let shown = match rx.try_recv() {
+                Ok(AgentEvent::SubagentRun(run)) => run.status,
+                Err(_) => None,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(shown.as_deref(), waits.then_some("needs_approval"), "{id}");
+        }
+    }
+
+    fn assert_asks_only_for_a_post_on_the_reviewed_pr(child_owned: bool) {
+        const URL: &str = "https://github.com/o/r/pull/7";
+        let route = |level: &str, post_url: Option<&str>, tool: &str, command: &str| {
+            let mut session = test_agent_session_state();
+            session.session_allowed_tools = claudette::permissions::tools_for_level(level);
+            let mut input = serde_json::json!({ "command": command });
+            if child_owned {
+                input["subagent_run_id"] = "worker-1".into();
+            }
+            let route = route_control_request_session_state(
+                &mut session,
+                "request-p",
+                tool,
+                "tool-p",
+                &input,
+                post_url,
+                child_owned,
+            );
+            (route, session)
+        };
+        let post = "gh pr comment https://github.com/o/r/pull/7 --body 'Looks good'";
+
+        let (asked, session) = route("review", Some(URL), "Bash", post);
+        assert_eq!(
+            asked,
+            ControlRequestSessionRoute::Interactive {
+                kind: AttentionKind::Ask
+            }
+        );
+        assert!(session.needs_attention);
+        assert_eq!(
+            session.pending_permissions["tool-p"].original_input["command"],
+            post
+        );
+
+        for (post_url, tool, command) in [
+            // A factory reviewer has no pull request to post on.
+            (None, "Bash", post),
+            (Some("https://github.com/o/r/pull/8"), "Bash", post),
+            (
+                Some(URL),
+                "Bash",
+                "gh pr comment https://github.com/o/r/pull/7 --body 'x' && git push",
+            ),
+            (
+                Some(URL),
+                "Bash",
+                "gh pr comment https://github.com/o/r/pull/7 --body 'x' -R evil/repo",
+            ),
+            (Some(URL), "Bash", "gh pr comment 7 --body 'x'"),
+            (Some(URL), "Bash", "gh pr merge 7"),
+            (Some(URL), "Bash", "git push"),
+            (Some(URL), "Write", post),
+        ] {
+            let (route, session) = route("review", post_url, tool, command);
+            let ControlRequestSessionRoute::PermissionResponse { response } = route else {
+                panic!("{post_url:?} {tool} `{command}` was put to the user");
+            };
+            assert_eq!(response["behavior"], "deny", "{tool} `{command}`");
+            assert!(session.pending_permissions.is_empty());
+        }
+        // At any other level the request is answered as before.
+        let (full, _) = route("full", Some(URL), "Bash", post);
+        assert!(matches!(
+            full,
+            ControlRequestSessionRoute::PermissionResponse { .. }
+        ));
     }
 
     #[test]
@@ -3963,6 +4140,7 @@ mod tests {
             "Write",
             "tool-4",
             &serde_json::json!({"file_path": "README.md"}),
+            None,
             false,
         );
 
@@ -3986,6 +4164,7 @@ mod tests {
             "Bash",
             "subagent-approval-1-request-child-bash",
             &serde_json::json!({"command": "git status", "subagent_run_id": "sub-1"}),
+            None,
             true,
         );
 
@@ -4013,6 +4192,7 @@ mod tests {
             "Write",
             "tool-5",
             &serde_json::json!({"file_path": "README.md"}),
+            None,
             false,
         );
 

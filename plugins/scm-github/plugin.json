@@ -8,6 +8,7 @@
   "operations": [
     "list_pull_requests",
     "list_issues",
+    "current_user",
     "get_pull_request",
     "create_pull_request",
     "merge_pull_request",

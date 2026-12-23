@@ -1,6 +1,7 @@
 import { Icon } from "../ui";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
+import { isScmLinkShown } from "../project/workspaceScmLink";
 import styles from "./Sidebar.module.css";
 
 export interface WorkspaceScmLinkIconProps {
@@ -12,14 +13,13 @@ export interface WorkspaceScmLinkIconProps {
 /// workspace" gesture. Informational — the tooltip names the item;
 /// clicking the row already selects the workspace.
 ///
-/// Gated behind `projectViewIssuesPrsEnabled`: the association is part
-/// of the project-view issues/PRs feature, so it stays invisible
-/// whenever that feature is turned off.
+/// Issue links are gated behind `projectViewIssuesPrsEnabled` (they belong
+/// to the optional Issues list); PR links always show.
 export function WorkspaceScmLinkIcon({ workspaceId }: WorkspaceScmLinkIconProps) {
   const { t } = useTranslation();
   const enabled = useAppStore((s) => s.projectViewIssuesPrsEnabled);
   const link = useAppStore((s) => s.workspaceScmLinks[workspaceId]);
-  if (!enabled || !link) return null;
+  if (!link || !isScmLinkShown(link.kind, enabled)) return null;
   const prefix =
     link.kind === "pr"
       ? t("workspace_header_kind_pr")

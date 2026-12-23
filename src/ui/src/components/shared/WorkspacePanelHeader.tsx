@@ -11,6 +11,7 @@ import {
   useOuterOwnsRightSidebarToggle,
 } from "./PanelToggles";
 import { PanelHeader } from "./PanelHeader";
+import { isScmLinkShown } from "../project/workspaceScmLink";
 import styles from "./WorkspacePanelHeader.module.css";
 import { Icon } from "../ui";
 
@@ -51,7 +52,7 @@ export function WorkspacePanelHeader() {
   // "What is this workspace for" — the issue/PR it was spun up against.
   // Clicking opens the source in the browser.
   const scmLinkEl =
-    projectViewEnabled && scmLink ? (
+    scmLink && isScmLinkShown(scmLink.kind, projectViewEnabled) ? (
       <button
         type="button"
         className={styles.scmLink}

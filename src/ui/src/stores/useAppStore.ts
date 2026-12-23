@@ -1,6 +1,10 @@
 import { createSubagentControlsSlice, type SubagentControlsSlice } from "./slices/subagentControlsSlice";
 import { createSubagentRunsSlice, type SubagentRunsSlice } from "./slices/subagentRunsSlice";
 import { createLiveAgentTasksSlice, type LiveAgentTasksSlice } from "./slices/liveAgentTasksSlice";
+import {
+  createReviewLaunchSlice,
+  type ReviewLaunchSlice,
+} from "./slices/reviewLaunchSlice";
 import { createChildProcessesSlice, type ChildProcessesSlice } from "./slices/childProcessesSlice";
 import { createChildRunsSlice, type ChildRunsSlice } from "./slices/childRunsSlice";
 import { createDocumentsSlice, type DocumentsSlice } from "./slices/documentsSlice";
@@ -157,7 +161,8 @@ export type AppState = RepositoriesSlice &
   RemoteSlice &
   SystemSlice &
   TabOrderSlice &
-  WorkspaceClaudeFlagsSlice;
+  WorkspaceClaudeFlagsSlice &
+  ReviewLaunchSlice;
 
 export const useAppStore = create<AppState>()((...a) => ({
   ...createRepositoriesSlice(...a),
@@ -194,6 +199,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createSystemSlice(...a),
   ...createTabOrderSlice(...a),
   ...createWorkspaceClaudeFlagsSlice(...a),
+  ...createReviewLaunchSlice(...a),
 }));
 
 /**
