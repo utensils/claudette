@@ -613,6 +613,38 @@ fn a_dead_owners_claim_passes_to_one_caller() {
     assert_eq!(recover_claims(&db, &live, |_| false).unwrap().len(), 0);
 }
 
+/// Moved but not returned, a claim would be lost: its new owner is alive and
+/// does not know of it.
+#[test]
+fn a_failed_recovery_moves_no_claim() {
+    let disk = Disk::new();
+    let run = disk.create(two_reviewers());
+    let db = disk.open();
+    let actions = changed(&db, &run, &Event::Start).actions;
+    let dead = [owner(1), owner(2)];
+    for (action, owner) in actions.iter().zip(&dead) {
+        claim_action(&db, &run, &action.id, owner).unwrap().unwrap();
+    }
+    let before = dump(&db);
+    let me = owner(3);
+    // Owners are taken in order, so the first has moved when this one fails.
+    db.execute_batch(&format!(
+        "CREATE TEMP TRIGGER broken BEFORE UPDATE ON workflow_actions
+         WHEN OLD.claimed_by = '{}'
+         BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        dead[1]
+    ))
+    .unwrap();
+    let error = recover_claims(&db, &me, |_| false).unwrap_err();
+    assert!(matches!(error, StoreError::Database(_)), "{error}");
+    assert_eq!(dump(&disk.open()), before);
+
+    db.execute_batch("DROP TRIGGER broken").unwrap();
+    let got = recover_claims(&db, &me, |_| false).unwrap();
+    let got: Vec<Action> = got.into_iter().map(|r| r.action.unwrap()).collect();
+    assert_eq!(got, actions);
+}
+
 // ----- copies -----
 
 #[test]

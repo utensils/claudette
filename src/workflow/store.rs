@@ -518,12 +518,14 @@ pub struct Recovered {
 ///
 /// `is_alive` says whether a process id is a running Claudette, not just any
 /// process.
+///
+/// On an error no claim has moved, so calling again finds them all.
 pub fn recover_claims(
     db: &Database,
     me: &ClaimOwner,
     is_alive: impl Fn(u32) -> bool,
 ) -> Stored<Vec<Recovered>> {
-    let mut recovered = Vec::new();
+    let mut dead = Vec::new();
     for name in db.workflow_claim_owners()? {
         let Some(owner) = ClaimOwner::parse(&name) else {
             tracing::warn!(
@@ -534,22 +536,30 @@ pub fn recover_claims(
             continue;
         };
         // An earlier start with this process's own id is gone too.
-        if owner == *me || (owner.pid != me.pid && is_alive(owner.pid)) {
-            continue;
-        }
-        let tx = db.workflow_tx()?;
-        let claims = tx.move_claims(&name, &me.to_string())?;
-        tx.commit()?;
-        for (run_id, action_id, json) in claims {
-            let action = read_action(db, &run_id, &json);
-            recovered.push(Recovered {
-                run_id,
-                action_id,
-                action,
-            });
+        if owner != *me && (owner.pid == me.pid || !is_alive(owner.pid)) {
+            dead.push(name);
         }
     }
-    Ok(recovered)
+    if dead.is_empty() {
+        return Ok(Vec::new());
+    }
+    // All or none: a claim moved before an error would be the caller's without
+    // the caller knowing, and nobody would look for it again.
+    let tx = db.workflow_tx()?;
+    let mut claims = Vec::new();
+    for name in &dead {
+        claims.extend(tx.move_claims(name, &me.to_string())?);
+    }
+    tx.commit()?;
+    // From here on an error belongs to one action, and is returned with it.
+    let recovered = claims
+        .into_iter()
+        .map(|(run_id, action_id, json)| Recovered {
+            action: read_action(db, &run_id, &json),
+            run_id,
+            action_id,
+        });
+    Ok(recovered.collect())
 }
 
 /// The events that changed a run, in order.
