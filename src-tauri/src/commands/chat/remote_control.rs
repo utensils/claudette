@@ -523,7 +523,12 @@ async fn ensure_persistent_session_for_remote_control(
         &chat_session_id,
         launch_options.permission_level.as_deref(),
     )?;
-    let level = level.as_str();
+    let bot_level = crate::commands::workflow::bot_level(
+        db_path,
+        &chat_session_id,
+        launch_options.permission_level.as_deref(),
+    )?;
+    let level = bot_level.unwrap_or(level.as_str());
     if !claudette::permissions::is_known_level(level) {
         tracing::warn!(
             target: "claudette::remote",

@@ -1679,6 +1679,7 @@ impl TurnObserver {
     /// Report the turn end in the background; never blocks the stream. A
     /// session in no factory spawns nothing.
     pub(crate) fn finish(self, app: &AppHandle, chat_session_id: &str) {
+        crate::commands::workflow::on_turn_end(app, chat_session_id, &self);
         if !is_member(super::host::app_runtime(), chat_session_id) {
             return;
         }

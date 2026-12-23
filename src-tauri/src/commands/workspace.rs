@@ -764,6 +764,7 @@ pub(crate) async fn archive_workspace_inner(
 ) -> Result<ArchiveWorkspaceOutput, String> {
     let mut db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     ops_workspace::check_removable(&db, id).map_err(|e| e.to_string())?;
+    crate::commands::workflow::on_workspace_archived(app, id).await;
 
     // The user-visible "delete branch on archive" setting lives in app
     // settings; we read it sync before the op so we can pass the boolean
