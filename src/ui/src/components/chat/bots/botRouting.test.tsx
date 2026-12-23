@@ -31,6 +31,13 @@ vi.mock("../OverlayScrollbar", () => ({ OverlayScrollbar: () => null }));
 
 const REVIEWER = { handle: "reviewer", name: "Reviewer" };
 let startBot: (args: Args) => Promise<unknown>;
+/** Holds the settings a pinned prompt writes before it is sent. */
+let savePin: () => Promise<void>;
+const PIN = {
+  id: 1, repo_id: null, display_name: "Ship", prompt: "pinned text", auto_send: true,
+  plan_mode: null, fast_mode: true, thinking_enabled: null, chrome_enabled: null,
+  new_session: false, model: null, model_provider: null, sort_order: 0, created_at: "",
+};
 
 function App() {
   useQueuedMessageAutoDispatch();
@@ -80,13 +87,15 @@ async function mention(query = "@reviewer") {
 }
 async function open(agent: "Idle" | "Running" = "Idle") {
   await status(agent);
-  await renderUi(<App />);
+  const view = await renderUi(<App />);
   await settle();
+  return view;
 }
 
 describe("where a chat message goes", () => {
   beforeEach(() => {
     startBot = async () => ({ run_id: "run-1" });
+    savePin = async () => {};
     mocks.invoke.mockReset().mockImplementation(async (cmd, args) => {
       switch (cmd) {
         case "list_bots":
@@ -100,6 +109,12 @@ describe("where a chat message goes", () => {
           return run();
         case "load_chat_history_page":
           return { messages: [], attachments: [], has_more: false, total_count: 0 };
+        case "list_slash_commands":
+          return [
+            { name: "config", description: "", source: "builtin", aliases: [], kind: "settings_route" },
+          ];
+        case "set_app_setting":
+          return savePin();
         case "get_app_setting":
         case "send_chat_message":
         case "steer_queued_chat_message":
@@ -120,7 +135,9 @@ describe("where a chat message goes", () => {
       composerDocRefs: {},
       pendingAttachmentsBySession: {},
       botsStarting: {},
-      botMessageSent: {},
+      composerHistory: {},
+      globalPinnedPrompts: [PIN],
+      botAnswersSent: {},
       botSendErrors: {},
       workflowRuns: {},
       workflowRunsFailed: {},
@@ -296,21 +313,24 @@ describe("where a chat message goes", () => {
     expect(document.body.textContent).toContain(i18n.t("chat:bot_error_unknown"));
   });
 
-  it("still sends a queued bot message to the bot after it is edited", async () => {
-    await open("Running");
-    await act(async () =>
-      useAppStore.getState().setQueuedMessage(CHAT, composeBotMessage("first", [REVIEWER])),
-    );
-    await click(i18n.t("chat:edit_queued"));
-    const edit = [...document.querySelectorAll("textarea")].find((el) => el !== box())!;
-    expect(edit.value).toBe("first");
-    await type("second", edit);
-    await click(i18n.t("chat:save_queued_edit"));
-    await status("Idle");
-    await settle();
-    expect(toBots()).toMatchObject([{ message: "second", handles: ["reviewer"] }]);
-    expect(toAgent()).toEqual([]);
-  });
+  it.each([{ pill: true }, { pill: false }])(
+    "still sends a queued message to whom it is for after it is edited (pill: $pill)",
+    async ({ pill }) => {
+      await open("Running");
+      await act(async () =>
+        useAppStore.getState().setQueuedMessage(CHAT, composeBotMessage("first", pill ? [REVIEWER] : [])),
+      );
+      await click(i18n.t("chat:edit_queued"));
+      const edit = [...document.querySelectorAll("textarea")].find((el) => el !== box())!;
+      expect(edit.value).toBe("first");
+      await type("second", edit);
+      await click(i18n.t("chat:save_queued_edit"));
+      await status("Idle");
+      await settle();
+      expect(toBots().map((b) => b.message)).toEqual(pill ? ["second"] : []);
+      expect(toAgent().map((a) => a.content)).toEqual(pill ? [] : ["second"]);
+    },
+  );
 
   it("does not steer the agent with a queued bot message sent now", async () => {
     await open("Running");
@@ -432,11 +452,11 @@ describe("where a chat message goes", () => {
       expect(toBots()).toEqual([]);
     });
 
-    it("never puts a new pill on an older draft when the recalled message was queued", async () => {
+    it("brings the new draft back, not an older one, when the recalled message was queued", async () => {
       await open();
       await sendToAgent("for the agent");
       await status("Running");
-      await type("also for the agent");
+      await type("older draft");
       await resendLast();
       expect(queue().map((m) => m.content)).toEqual(["for the agent"]);
 
@@ -444,15 +464,221 @@ describe("where a chat message goes", () => {
       await type("check this");
       await up();
       await down();
+      expect(box().value).toBe("check this");
       await press("Enter");
       await settle();
-      expect(toBots()).toEqual([]);
-      for (const { content } of queue()) {
-        const message = parseBotMessage(content);
-        if (message) expect(message.body).toBe("check this");
-        else expect(content).not.toBe("check this");
-      }
+      expect(parseBotMessage(queue()[1]!.content)).toEqual({ body: "check this", bots: [REVIEWER] });
     });
+  });
+
+  describe("after the whole draft is replaced", () => {
+    const older = () => press("ArrowUp", { shiftKey: true });
+    const newer = () => press("ArrowDown", { shiftKey: true });
+    const go = async (id: string) => {
+      await act(async () => useAppStore.getState().selectSession(WS, id));
+      await settle();
+    };
+    const enter = async () => {
+      await press("Enter");
+      await settle();
+      await status("Idle");
+    };
+    const received = () => [
+      ...toBots().map((b) => `bot: ${b.message}`),
+      ...toAgent().map((a) => `agent: ${a.content}`),
+    ];
+    const pinned = async () => {
+      await click("Ship");
+      await settle();
+      await status("Idle");
+    };
+    type View = Awaited<ReturnType<typeof open>>;
+    interface Way {
+      name: string;
+      /** Replaces the draft "draft"; a row starts with and without a pill. */
+      replace: (view: View) => Promise<void>;
+      /** Typed after it, when the way leaves an empty composer. */
+      next?: string;
+      /** Who gets what the composer then holds. "same": whoever the draft was for. */
+      to: "agent" | "bot" | "same";
+      text: string;
+    }
+    const WAYS: Way[] = [
+      {
+        name: "a rollback",
+        replace: async () => {
+          await act(async () => useAppStore.getState().setChatInputPrefill("for the agent"));
+          await settle();
+        },
+        to: "agent",
+        text: "for the agent",
+      },
+      { name: "recalling an agent message", replace: older, to: "agent", text: "old agent message" },
+      {
+        name: "recalling a bot message",
+        replace: async () => {
+          await older();
+          await older();
+        },
+        to: "bot",
+        text: "!old bot message",
+      },
+      {
+        name: "returning from the prompt history",
+        replace: async () => {
+          await older();
+          await older();
+          await newer();
+          await newer();
+        },
+        to: "same",
+        text: "draft",
+      },
+      { name: "a send", replace: enter, next: "next", to: "agent", text: "next" },
+      {
+        name: "a send while the agent works, which queues it",
+        replace: async () => {
+          await status("Running");
+          await enter();
+          await settle();
+          await status("Idle");
+        },
+        next: "next",
+        to: "agent",
+        text: "next",
+      },
+      { name: "a pinned prompt that sends itself", replace: pinned, next: "next", to: "agent", text: "next" },
+      {
+        name: "a pinned prompt that sends itself once another chat is shown",
+        replace: async () => {
+          let saved = () => {};
+          savePin = () => new Promise((resolve) => (saved = resolve));
+          await click("Ship");
+          await go("chat-2");
+          await act(async () => saved());
+          await settle();
+          expect(toAgent().at(-1)).toMatchObject({ content: "pinned text" });
+          await go(CHAT);
+          await status("Idle");
+        },
+        next: "next",
+        to: "agent",
+        text: "next",
+      },
+      {
+        name: "a native slash command",
+        replace: async () => {
+          await type("/config");
+          await enter();
+        },
+        next: "next",
+        to: "agent",
+        text: "next",
+      },
+      {
+        name: "a shell command",
+        replace: async () => {
+          await type("!ls");
+          await enter();
+        },
+        next: "next",
+        to: "agent",
+        text: "next",
+      },
+      {
+        name: "going to another chat and back",
+        replace: async () => {
+          await go("chat-2");
+          expect(box().value).toBe("");
+          await go(CHAT);
+        },
+        to: "same",
+        text: "draft",
+      },
+      {
+        name: "closing the composer and opening it again",
+        replace: async (view) => {
+          await view.rerender(<></>);
+          await view.rerender(<App />);
+          await settle();
+        },
+        to: "same",
+        text: "draft",
+      },
+    ];
+
+    it.each(WAYS.flatMap((way) => [{ ...way, pill: true }, { ...way, pill: false }]))(
+      "by $name, sends the new one to whom it is for (pill before: $pill)",
+      async ({ replace, next, to, text, pill }) => {
+        const view = await open();
+        await mention();
+        await type("!old bot message");
+        await enter();
+        await type("old agent message");
+        await enter();
+        expect(received()).toEqual(["bot: !old bot message", "agent: old agent message"]);
+
+        if (pill) await mention();
+        await type("draft");
+        await replace(view);
+        if (next !== undefined) {
+          expect(box().value).toBe("");
+          await type(next);
+        }
+        expect(box().value).toBe(text);
+
+        mocks.invoke.mockClear();
+        await enter();
+        const bot = to === "bot" || (to === "same" && pill);
+        expect(received()).toEqual([`${bot ? "bot" : "agent"}: ${text}`]);
+      },
+    );
+
+    it("does not lose a rolled-back message when the bots of the last draft start after it", async () => {
+      let finish = (_: unknown) => {};
+      startBot = () => new Promise((resolve) => (finish = resolve));
+      await open();
+      await mention();
+      await type("draft");
+      await press("Enter");
+      await act(async () => useAppStore.getState().setChatInputPrefill("for the agent"));
+      await act(async () => finish({ run_id: "run-1" }));
+      await settle();
+      expect(box().value).toBe("for the agent");
+      await enter();
+      expect(received()).toEqual(["bot: draft", "agent: for the agent"]);
+    });
+  });
+
+  it("does not turn text that starts with ! into a shell command when it has a pill", async () => {
+    await open();
+    await mention();
+    await type("!important: look at this");
+    expect(box().value).toBe("!important: look at this");
+    await act(async () => useAppStore.getState().selectSession(WS, "chat-2"));
+    await act(async () => useAppStore.getState().selectSession(WS, CHAT));
+    await settle();
+    await press("Enter");
+    await settle();
+    expect(toBots()).toMatchObject([{ message: "!important: look at this" }]);
+    expect(toAgent()).toEqual([]);
+  });
+
+  it("says so in the picker when the bots cannot be listed, and Enter still sends", async () => {
+    const answer = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation(async (cmd, args) => {
+      if (cmd === "list_bots") throw { code: "internal", message: "locked" };
+      return answer(cmd, args);
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await open();
+    await type("ask @rev");
+    await settle();
+    expect(document.body.textContent).toContain(i18n.t("chat:bot_mention_failed"));
+    await press("Enter");
+    await settle();
+    expect(toAgent()).toMatchObject([{ content: "ask @rev" }]);
+    warn.mockRestore();
   });
 
   it("offers no bots in a remote workspace", async () => {

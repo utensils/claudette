@@ -172,8 +172,6 @@ async function mountHarness(sessionId: string): Promise<Harness> {
   const messagesContainerRef = { current: scrollEl };
   const historyRef = { current: {} as Record<string, string[]> };
   const restoringRef = { current: new Set<string>() };
-  const draftRef = { current: "draft" };
-  const historyIndexRef = { current: 3 };
   const setError = vi.fn();
   let latest: LifecycleResult | null = null;
 
@@ -186,10 +184,8 @@ async function mountHarness(sessionId: string): Promise<Harness> {
       activeSessionIdsKey: [SESSION_A, SESSION_B].join("\0"),
       activitiesCount: 0,
       completedTurnsCount: 0,
-      draftRef,
       hasMore: pagination?.hasMore ?? false,
       hasStreaming: false,
-      historyIndexRef,
       historyRef,
       hydrateCompletedTurns: store.hydrateCompletedTurns,
       isLoadingMore: pagination?.isLoadingMore ?? false,

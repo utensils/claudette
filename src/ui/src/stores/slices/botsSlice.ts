@@ -15,22 +15,22 @@ export interface BotsSlice {
   composerBots: Record<string, BotRef[]>;
   addComposerBot: (sessionId: string, bot: BotRef) => AddComposerBotResult;
   removeComposerBot: (sessionId: string, handle: string) => void;
-  setComposerBots: (sessionId: string, bots: readonly BotRef[]) => void;
 
   /** Sessions whose composer is starting bots. Set before anything is
    *  awaited, so one message cannot start them twice. */
   botsStarting: Record<string, boolean>;
   setBotsStarting: (sessionId: string, starting: boolean) => void;
-  /** The composer text a bot message was sent from. A mounted composer that
-   *  still shows it clears it. */
-  botMessageSent: Record<string, { count: number; text: string }>;
-  noteBotMessageSent: (sessionId: string, text: string) => void;
   /** Why the last bot message of a session did not start its bots. */
   botSendErrors: Record<string, string>;
   setBotSendError: (sessionId: string, error: string | null) => void;
   /** Put a queued message whose bots did not start back at the front, and
    *  hold the queue so that it does not try again by itself. */
   returnQueuedMessage: (sessionId: string, message: QueuedMessage) => void;
+
+  /** Runs whose answer the owner gave to the chat's agent, per chat. In
+   *  memory; rolling the chat back forgets them, as it may remove the answer. */
+  botAnswersSent: Record<string, Record<string, "sending" | "sent">>;
+  setBotAnswerSent: (sessionId: string, runId: string, state: "sending" | "sent" | null) => void;
 
   /** Bot runs per workspace, oldest first. */
   workflowRuns: Record<string, WorkflowRunDetail[]>;
@@ -46,31 +46,32 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+/** The pills after the owner added or removed one. Another draft comes with
+ *  its own pills: `replaceComposerDraft`. */
+const withBots = (sessionId: string, bots: readonly BotRef[]) => (s: AppState) => ({
+  composerBots:
+    bots.length === 0
+      ? without(s.composerBots, sessionId)
+      : { ...s.composerBots, [sessionId]: [...bots] },
+  botSendErrors: without(s.botSendErrors, sessionId),
+});
+
 export const createBotsSlice: StateCreator<AppState, [], [], BotsSlice> = (set, get) => ({
   composerBots: {},
   addComposerBot: (sessionId, bot) => {
     const existing = get().composerBots[sessionId] ?? [];
     if (existing.some((b) => sameBot(b.handle, bot.handle))) return "duplicate";
     if (existing.length >= MAX_BOTS_PER_MESSAGE) return "full";
-    get().setComposerBots(sessionId, [...existing, bot]);
+    set(withBots(sessionId, [...existing, bot]));
     return "added";
   },
   removeComposerBot: (sessionId, handle) =>
-    get().setComposerBots(
-      sessionId,
-      (get().composerBots[sessionId] ?? []).filter((b) => !sameBot(b.handle, handle)),
+    set(
+      withBots(
+        sessionId,
+        (get().composerBots[sessionId] ?? []).filter((b) => !sameBot(b.handle, handle)),
+      ),
     ),
-  setComposerBots: (sessionId, bots) =>
-    set((s) => {
-      if (bots.length === 0 && !s.composerBots[sessionId]) return s;
-      return {
-        composerBots:
-          bots.length === 0
-            ? without(s.composerBots, sessionId)
-            : { ...s.composerBots, [sessionId]: [...bots] },
-        botSendErrors: without(s.botSendErrors, sessionId),
-      };
-    }),
 
   botsStarting: {},
   setBotsStarting: (sessionId, starting) =>
@@ -78,14 +79,6 @@ export const createBotsSlice: StateCreator<AppState, [], [], BotsSlice> = (set, 
       botsStarting: starting
         ? { ...s.botsStarting, [sessionId]: true }
         : without(s.botsStarting, sessionId),
-    })),
-  botMessageSent: {},
-  noteBotMessageSent: (sessionId, text) =>
-    set((s) => ({
-      botMessageSent: {
-        ...s.botMessageSent,
-        [sessionId]: { count: (s.botMessageSent[sessionId]?.count ?? 0) + 1, text },
-      },
     })),
   botSendErrors: {},
   setBotSendError: (sessionId, error) =>
@@ -106,6 +99,14 @@ export const createBotsSlice: StateCreator<AppState, [], [], BotsSlice> = (set, 
         [sessionId]: true,
       },
     })),
+
+  botAnswersSent: {},
+  setBotAnswerSent: (sessionId, runId, state) =>
+    set((s) => {
+      const chat = without(s.botAnswersSent[sessionId] ?? {}, runId);
+      if (state !== null) chat[runId] = state;
+      return { botAnswersSent: { ...s.botAnswersSent, [sessionId]: chat } };
+    }),
 
   workflowRuns: {},
   upsertWorkflowRuns: (workspaceId, runs) =>

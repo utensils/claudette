@@ -114,8 +114,6 @@ export function ChatPanel() {
 
   // Prompt history: stores past user inputs per session.
   const historyRef = useRef<Record<string, string[]>>({});
-  const historyIndexRef = useRef(-1);
-  const draftRef = useRef("");
 
   const clearQueuedMessagesAndCancelEdit = (sessionId: string) => {
     clearQueuedMessage(sessionId);
@@ -221,10 +219,8 @@ export function ChatPanel() {
     activeSessionIdsKey,
     activitiesCount,
     completedTurnsCount,
-    draftRef,
     hasMore,
     hasStreaming,
-    historyIndexRef,
     historyRef,
     hydrateCompletedTurns,
     isLoadingMore,
@@ -275,8 +271,6 @@ export function ChatPanel() {
       }
       const history = (historyRef.current[sessionId] ??= []);
       history.push(content);
-      historyIndexRef.current = -1;
-      draftRef.current = "";
       addPersistedUserMessageToStore(
         sessionId,
         ws.id,
@@ -448,8 +442,6 @@ export function ChatPanel() {
     // Push to prompt history.
     const history = (historyRef.current[sessionId] ??= []);
     history.push(trimmed);
-    historyIndexRef.current = -1;
-    draftRef.current = "";
 
     try {
       await dispatchChatMessage({
@@ -566,13 +558,11 @@ export function ChatPanel() {
           clearAgentQuestion={clearAgentQuestion}
           clearPlanApproval={clearPlanApproval}
           clearQueuedMessagesAndCancelEdit={clearQueuedMessagesAndCancelEdit}
-          draftRef={draftRef}
           error={error}
           globalOffset={globalOffset}
           hasPendingTypewriter={hasPendingTypewriter}
           hasStreaming={hasStreaming}
           hasThinking={hasThinking}
-          historyIndexRef={historyIndexRef}
           historyRef={historyRef}
           isAtBottom={isAtBottom}
           isLoadingMore={isLoadingMore}

@@ -77,6 +77,7 @@ export function useBotMentionPicker({
   const ownTab = useAppStore((s) => isBotSession(s.workflowRuns[workspaceId], sessionId));
   const enabled = mentionQuery !== null && !isRemote && !ownTab;
   const [bots, setBots] = useState<Bot[]>(NONE);
+  const [failed, setFailed] = useState(false);
 
   // Read again each time the picker opens: Settings may have changed them.
   useEffect(() => {
@@ -84,11 +85,15 @@ export function useBotMentionPicker({
     let cancelled = false;
     listBots(repoId ?? null)
       .then((list) => {
-        if (!cancelled) setBots(runnableBots(list.bots));
+        if (cancelled) return;
+        setBots(runnableBots(list.bots));
+        setFailed(false);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setBots(NONE);
         console.warn("Could not list bots:", err);
+        if (cancelled) return;
+        setBots(NONE);
+        setFailed(true);
       });
     return () => {
       cancelled = true;
@@ -127,8 +132,16 @@ export function useBotMentionPicker({
     return true;
   };
 
-  const renderOptions = (firstIndex: number, selectedIndex: number, onHover: (i: number) => void) =>
-    matches.map((bot, i) => {
+  const showFailed = enabled && failed;
+  const renderOptions = (firstIndex: number, selectedIndex: number, onHover: (i: number) => void) => {
+    if (showFailed) {
+      return (
+        <div className={pickerStyles.item} role="status" data-testid="bot-mention-failed">
+          <span className={pickerStyles.actionDesc}>{t("bot_mention_failed")}</span>
+        </div>
+      );
+    }
+    return matches.map((bot, i) => {
       const index = firstIndex + i;
       const selected = index === selectedIndex;
       return (
@@ -150,6 +163,13 @@ export function useBotMentionPicker({
         </div>
       );
     });
+  };
 
-  return { count: matches.length, selectAt, renderOptions };
+  return {
+    count: matches.length,
+    /** The bots could not be read, and `renderOptions` says so. */
+    failed: showFailed,
+    selectAt,
+    renderOptions,
+  };
 }

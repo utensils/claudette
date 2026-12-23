@@ -49,20 +49,11 @@ import { SlashCommandPicker } from "./SlashCommandPicker";
 import { useSlashPicker } from "../../hooks/useSlashPicker";
 import { formatEnvProviderName } from "../../utils/workspaceEnvironment";
 import { hasUltrathink } from "./ultrathink";
+import { parseComposerDraft, serializeComposerDraft } from "./composer/composerDraft";
+import { useComposerDraft } from "./composer/useComposerDraft";
+import { useComposerHistory } from "./composer/useComposerHistory";
 import { setPlanModeAndPersist } from "./planModePersistence";
 import styles from "./ChatPanel.module.css";
-
-type ComposerMode = "prompt" | "shell";
-
-function parseComposerDraft(value: string): { mode: ComposerMode; text: string } {
-  return value.startsWith("!")
-    ? { mode: "shell", text: value.slice(1) }
-    : { mode: "prompt", text: value };
-}
-
-function serializeComposerDraft(mode: ComposerMode, text: string): string {
-  return mode === "shell" ? `!${text}` : text;
-}
 
 function normalizeShellCommand(value: string): string {
   const trimmed = value.trim();
@@ -121,8 +112,6 @@ export function ChatInputArea({
   repoId,
   projectPath,
   historyRef,
-  historyIndexRef,
-  draftRef,
   onAttachmentContextMenu,
   onAttachmentClick,
 }: {
@@ -154,8 +143,6 @@ export function ChatInputArea({
   repoId: string | undefined;
   projectPath: string | undefined;
   historyRef: React.MutableRefObject<Record<string, string[]>>;
-  historyIndexRef: React.MutableRefObject<number>;
-  draftRef: React.MutableRefObject<string>;
   onAttachmentContextMenu?: (
     e: React.MouseEvent,
     attachment: DownloadableAttachment,
@@ -165,15 +152,9 @@ export function ChatInputArea({
     attachment: DownloadableAttachment,
   ) => void;
 }) {
-  // Lazy-init from the store so a saved draft is restored on mount (e.g. when
-  // returning to a session after the component unmounted via workspace switch).
-  const initialDraft = parseComposerDraft(
-    useAppStore.getState().chatDrafts[sessionId] ?? "",
-  );
-  const [composerMode, setComposerMode] = useState<ComposerMode>(
-    initialDraft.mode,
-  );
-  const [chatInput, setChatInput] = useState(initialDraft.text);
+  const { composerMode, setComposerMode, chatInput, setChatInput, replaceDraft } =
+    useComposerDraft(sessionId);
+  const browseHistory = useComposerHistory(sessionId, historyRef, composerMode, chatInput);
   const [cursorPos, setCursorPos] = useState(0);
   const [inputScrollTop, setInputScrollTop] = useState(0);
   const [slashCommands, setSlashCommandsLocal] = useState<SlashCommand[]>([]);
@@ -240,7 +221,7 @@ export function ChatInputArea({
     commands: slashCommands,
   });
   const restoreDocRefs = docRefs.restore;
-  const bots = useBotComposer({ sessionId, isRunning, setChatInput, historyRef, historyIndexRef });
+  const bots = useBotComposer({ sessionId, isRunning, historyRef });
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
   const meterRef = useRef<HTMLButtonElement>(null);
@@ -291,31 +272,17 @@ export function ChatInputArea({
     setPendingAttachmentsBoth,
     setComposerMode,
     setChatInput,
+    replaceDraft,
     textareaRef,
     mentionedFilesRef,
     t,
   });
 
-  // Don't subscribe to chatDrafts — drafts are read inside the session-switch
-  // effect (one-shot) and via getState() in the lazy initializer above. A
-  // selector subscription would re-render this component on every keystroke
-  // in *any* session.
-  const setChatDraft = useAppStore((s) => s.setChatDraft);
-  const draftSnapshotRef = useRef(serializeComposerDraft(composerMode, chatInput));
-  useEffect(() => {
-    draftSnapshotRef.current = serializeComposerDraft(composerMode, chatInput);
-  }, [composerMode, chatInput]);
-
+  // The draft itself switches in `useComposerDraft`.
   const prevSessionRef = useRef(sessionId);
   useEffect(() => {
     const prev = prevSessionRef.current;
     if (prev !== sessionId) {
-      setChatDraft(prev, serializeComposerDraft(composerMode, chatInput));
-      const nextDraft = parseComposerDraft(
-        useAppStore.getState().chatDrafts[sessionId] ?? "",
-      );
-      setComposerMode(nextDraft.mode);
-      setChatInput(nextDraft.text);
       prevSessionRef.current = sessionId;
       setFilesLoaded(false);
       setWorkspaceFiles([]);
@@ -335,12 +302,6 @@ export function ChatInputArea({
     }
   }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    return () => {
-      setChatDraft(sessionId, draftSnapshotRef.current);
-    };
-  }, [sessionId, setChatDraft]);
-
   // Auto-focus the textarea when switching or creating sessions.
   useEffect(() => {
     requestAnimationFrame(() => textareaRef.current?.focus());
@@ -352,22 +313,19 @@ export function ChatInputArea({
   useEffect(() => {
     if (chatInputPrefill) {
       clearPastedText();
-      const next = parseComposerDraft(restoreDocRefs(chatInputPrefill));
+      // The message was for the chat's agent, so any bot pills go.
+      replaceDraft(parseComposerDraft(restoreDocRefs(chatInputPrefill), []));
       setChatInputPrefill(null);
       // Focus and move cursor to end after React re-renders.
       requestAnimationFrame(() => {
-        setComposerMode(next.mode);
-        setChatInput(next.text);
-        requestAnimationFrame(() => {
-          const ta = textareaRef.current;
-          if (ta) {
-            ta.focus();
-            ta.selectionStart = ta.selectionEnd = ta.value.length;
-          }
-        });
+        const ta = textareaRef.current;
+        if (ta) {
+          ta.focus();
+          ta.selectionStart = ta.selectionEnd = ta.value.length;
+        }
       });
     }
-  }, [chatInputPrefill, setChatInputPrefill, restoreDocRefs, clearPastedText]);
+  }, [chatInputPrefill, setChatInputPrefill, restoreDocRefs, clearPastedText, replaceDraft]);
 
   // "Commit…" in the right rail adds to the draft instead of replacing it.
   useComposerAppend(setChatInput, setComposerMode, textareaRef);
@@ -414,7 +372,7 @@ export function ChatInputArea({
     (cmd: SlashCommand, send: string) => {
       clearPastedText();
       onSend(send);
-      setChatInput("");
+      replaceDraft({ mode: "prompt", text: "", bots: [] });
       // Native commands record their canonical name from inside the
       // handleSend dispatcher; record here only for file-based commands
       // that go straight to the agent.
@@ -424,12 +382,12 @@ export function ChatInputArea({
           .catch((e) => console.error("Failed to record slash command usage:", e));
       }
     },
-    [onSend, selectedWorkspaceId, refreshSlashCommands, clearPastedText],
+    [onSend, selectedWorkspaceId, refreshSlashCommands, clearPastedText, replaceDraft],
   );
 
   const handleSlashAutocomplete = useCallback(
     (replacement: string) => setChatInput(replacement),
-    [],
+    [setChatInput],
   );
 
   const slashPicker = useSlashPicker({
@@ -497,7 +455,9 @@ export function ChatInputArea({
     if (!docMentions.selectAt(index)) botMentions.selectAt(index - docMentions.count);
   };
   const showFilePicker =
-    mentionQuery !== null && totalMentionItems > 0 && !filePickerDismissed;
+    mentionQuery !== null &&
+    (totalMentionItems > 0 || botMentions.failed) &&
+    !filePickerDismissed;
 
   // Lazy-load file list on first @ trigger.
   useEffect(() => {
@@ -536,7 +496,7 @@ export function ChatInputArea({
         }
       });
     },
-    [chatInput, cursorPos],
+    [chatInput, cursorPos, setChatInput],
   );
 
   const handleSelectAddDirMention = useCallback(
@@ -550,7 +510,7 @@ export function ChatInputArea({
         before.slice(0, atIndex).trim() === "" &&
         after.trim() === "";
       if (isStandaloneToken) {
-        setChatInput("");
+        replaceDraft({ mode: "prompt", text: "", bots: [] });
         setCursorPos(0);
         void onSend(`@${ADD_DIR_COMMAND_NAME}`);
         return;
@@ -572,7 +532,7 @@ export function ChatInputArea({
         }
       });
     },
-    [chatInput, cursorPos, onSend],
+    [chatInput, cursorPos, onSend, setChatInput, replaceDraft],
   );
 
   // Auto-resize textarea based on content
@@ -615,8 +575,7 @@ export function ChatInputArea({
         : undefined;
     // Document pills become blocks; commands leave them for the next message.
     const content = docRefs.consume(expandedInput);
-    setComposerMode("prompt");
-    setChatInput("");
+    replaceDraft({ mode: "prompt", text: "", bots: [] });
     // Revoke blob URLs to free memory (data: URLs don't need cleanup).
     for (const a of pendingAttachments) {
       if (a.preview_url.startsWith("blob:")) URL.revokeObjectURL(a.preview_url);
@@ -642,9 +601,7 @@ export function ChatInputArea({
       if (!command) return;
       consumeComposer();
       const history = (historyRef.current[sessionId] ??= []);
-      history.push(serializeComposerDraft("shell", command));
-      historyIndexRef.current = -1;
-      draftRef.current = "";
+      history.push(serializeComposerDraft({ mode: "shell", text: command }));
       void onRunShellCommand(command);
       return;
     }
@@ -731,7 +688,7 @@ export function ChatInputArea({
     }
 
     // File mention picker navigation (takes priority over slash picker)
-    if (showFilePicker) {
+    if (showFilePicker && (totalMentionItems > 0 || e.key === "Escape")) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
         setFilePickerIndex((i) => Math.min(i + 1, totalMentionItems - 1));
@@ -809,32 +766,9 @@ export function ChatInputArea({
     const history = historyRef.current[sessionId] ?? [];
     if (history.length === 0) return;
 
-    if (e.key === "ArrowUp" && e.shiftKey) {
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && e.shiftKey) {
       e.preventDefault();
-      if (historyIndexRef.current === -1) {
-        draftRef.current = serializeComposerDraft(composerMode, chatInput);
-        bots.keepDraft();
-        historyIndexRef.current = history.length - 1;
-      } else if (historyIndexRef.current > 0) {
-        historyIndexRef.current -= 1;
-      }
-      const next = parseComposerDraft(docRefs.recall(bots.recall(history[historyIndexRef.current])));
-      setComposerMode(next.mode);
-      setChatInput(next.text);
-    } else if (e.key === "ArrowDown" && e.shiftKey) {
-      e.preventDefault();
-      if (historyIndexRef.current === -1) return;
-      if (historyIndexRef.current < history.length - 1) {
-        historyIndexRef.current += 1;
-        const next = parseComposerDraft(docRefs.recall(bots.recall(history[historyIndexRef.current])));
-        setComposerMode(next.mode);
-        setChatInput(next.text);
-      } else {
-        historyIndexRef.current = -1;
-        const next = parseComposerDraft(docRefs.returnToDraft(bots.returnToDraft(draftRef.current)));
-        setComposerMode(next.mode);
-        setChatInput(next.text);
-      }
+      browseHistory(e.key === "ArrowUp" ? "older" : "newer");
     }
   };
 
@@ -938,7 +872,7 @@ export function ChatInputArea({
           onChange={(e) => {
             const nextValue = e.target.value;
             const nextCursor = e.target.selectionStart ?? 0;
-            if (composerMode === "prompt" && nextValue.startsWith("!")) {
+            if (composerMode === "prompt" && bots.count === 0 && nextValue.startsWith("!")) {
               setComposerMode("shell");
               setChatInput(nextValue.slice(1));
               setCursorPos(Math.max(0, nextCursor - 1));

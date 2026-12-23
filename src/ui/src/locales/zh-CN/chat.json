@@ -292,6 +292,7 @@
   "claude_account_switch_failed": "无法切换 Claude 账号。",
   "claude_account_lookup_failed": "无法确定此工作区使用的 Claude 账号,因此未开始登录。请重试。",
   "bot_mention_badge": "机器人",
+  "bot_mention_failed": "无法加载机器人。",
   "bot_pills_label": "此消息发送给的机器人",
   "bot_pill_remove": "移除 {{name}}",
   "bot_too_many": "一条消息最多可以调用 {{count}} 个机器人。",

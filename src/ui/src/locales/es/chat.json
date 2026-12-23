@@ -298,6 +298,7 @@
   "claude_account_switch_failed": "No se pudo cambiar la cuenta de Claude.",
   "claude_account_lookup_failed": "No se pudo saber qué cuenta de Claude usa este espacio de trabajo, así que no se inició sesión. Inténtalo de nuevo.",
   "bot_mention_badge": "bot",
+  "bot_mention_failed": "No se pudieron cargar los bots.",
   "bot_pills_label": "Bots a los que va este mensaje",
   "bot_pill_remove": "Quitar {{name}}",
   "bot_too_many": "Un mensaje puede llamar como máximo a {{count}} bots.",

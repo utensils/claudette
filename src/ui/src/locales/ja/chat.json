@@ -292,6 +292,7 @@
   "claude_account_switch_failed": "Claude アカウントを切り替えられませんでした。",
   "claude_account_lookup_failed": "このワークスペースが使う Claude アカウントを特定できなかったため、サインインを開始しませんでした。もう一度お試しください。",
   "bot_mention_badge": "ボット",
+  "bot_mention_failed": "ボットを読み込めませんでした。",
   "bot_pills_label": "このメッセージの宛先のボット",
   "bot_pill_remove": "{{name}} を削除",
   "bot_too_many": "1 つのメッセージで呼び出せるボットは {{count}} 個までです。",

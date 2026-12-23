@@ -52,6 +52,7 @@ describe("the card of a bot run", () => {
       agentApprovals: {},
       queuedMessages: {},
       chatMessages: {},
+      botAnswersSent: {},
     });
   });
   afterEach(cleanupUi);
@@ -158,6 +159,34 @@ describe("the card of a bot run", () => {
     expect(content).toContain("end");
     expect(parseBotMessage(content)).toBeNull();
     expect(mocks.invoke.mock.calls.some(([c]) => c === "start_bot_run")).toBe(false);
+  });
+
+  it("does not offer Send to chat again after the chat was left, until it is rolled back", async () => {
+    await show(
+      run({ status: "done", ended_at: END, agents: [runAgent("reviewer", { status: "finished", report: { text: "Fine" } })] }),
+    );
+    await act(async () => button("bot_send_to_chat")!.click());
+    await cleanupUi();
+    await renderUi(<Card />);
+    expect(button("bot_sent_to_chat")!.disabled).toBe(true);
+    await act(async () => useAppStore.getState().rollbackConversation(CHAT, WS, "cp", []));
+    expect(button("bot_send_to_chat")!.disabled).toBe(false);
+  });
+
+  it("offers Send to chat again when it failed", async () => {
+    await show(
+      run({ status: "done", ended_at: END, agents: [runAgent("reviewer", { status: "finished", report: { text: "Fine" } })] }),
+    );
+    mocks.invoke.mockRejectedValue("offline");
+    await act(async () => button("bot_send_to_chat")!.click());
+    expect(button("bot_send_to_chat")!.disabled).toBe(false);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("offline");
+  });
+
+  it("shows why the run failed when its bot did not finish", async () => {
+    await show(run({ status: "failed", ended_at: END, error: "The worktree is gone" }));
+    expect(card().dataset.state).toBe("failed");
+    expect(card().textContent).toContain("The worktree is gone");
   });
 
   it("queues Send to chat while the chat's agent works", async () => {

@@ -67,8 +67,8 @@ export function BotRunCard({
 }) {
   const { t } = useTranslation("chat");
   const [stopping, setStopping] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
+  // In the store, so that coming back to the chat does not offer it again.
+  const sent = useAppStore((s) => s.botAnswersSent[run.origin_session_id ?? ""]?.[run.id]);
   const [error, setError] = useState<string | null>(null);
   const agents = useMemo(() => currentAgents(run), [run]);
   const askingIds = useAppStore(
@@ -85,6 +85,12 @@ export function BotRunCard({
   const names = agents.map(botName).join(", ") || t("bot_card_label");
   const answered = agents.some((a) => a.status === "finished");
 
+  // Why the run itself failed, unless every bot answered or a bot says it.
+  const runProblem =
+    agents.every((a) => a.status === "finished" || a.error === run.error) && agents.length > 0
+      ? null
+      : run.error;
+
   const stop = async () => {
     setStopping(true);
     setError(null);
@@ -99,16 +105,16 @@ export function BotRunCard({
 
   const sendToChat = async () => {
     const chat = run.origin_session_id;
-    if (!chat || sending) return;
-    setSending(true);
+    const { botAnswersSent, setBotAnswerSent } = useAppStore.getState();
+    if (!chat || botAnswersSent[chat]?.[run.id]) return;
+    setBotAnswerSent(chat, run.id, "sending");
     setError(null);
     try {
       await sendAnswerToChat(chat, answerForChat(run, t));
-      setSent(true);
+      setBotAnswerSent(chat, run.id, "sent");
     } catch (err) {
+      setBotAnswerSent(chat, run.id, null);
       setError(t("bot_send_failed", { message: factoryErrorMessage(err) }));
-    } finally {
-      setSending(false);
     }
   };
 
@@ -149,7 +155,7 @@ export function BotRunCard({
           resolveFilePath={resolveFilePath}
         />
       ))}
-      {agents.length === 0 && run.error && <p className={styles.problem}>{run.error}</p>}
+      {runProblem && <p className={styles.problem}>{runProblem}</p>}
       {error && (
         <p className={styles.error} role="alert">
           {error}
@@ -157,8 +163,8 @@ export function BotRunCard({
       )}
       {answered && run.ended_at !== null && (
         <footer className={styles.footer}>
-          <Button size="sm" onClick={() => void sendToChat()} disabled={sending || sent}>
-            {t(sent ? "bot_sent_to_chat" : "bot_send_to_chat")}
+          <Button size="sm" onClick={() => void sendToChat()} disabled={sent !== undefined}>
+            {t(sent === "sent" ? "bot_sent_to_chat" : "bot_send_to_chat")}
           </Button>
           <span className={styles.note}>{t("bot_send_to_chat_note")}</span>
         </footer>

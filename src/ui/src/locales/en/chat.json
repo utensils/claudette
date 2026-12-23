@@ -756,6 +756,7 @@
   "claude_account_switch_failed": "Couldn't switch the Claude account.",
   "claude_account_lookup_failed": "Couldn't tell which Claude account this workspace uses, so sign-in didn't start. Try again.",
   "bot_mention_badge": "bot",
+  "bot_mention_failed": "Could not load the bots.",
   "bot_pills_label": "Bots this message is for",
   "bot_pill_remove": "Remove {{name}}",
   "bot_too_many": "A message can call at most {{count}} bots.",

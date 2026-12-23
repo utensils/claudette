@@ -83,9 +83,7 @@ type ChatPanelSessionViewProps = Pick<
   | "ws"
 > & {
   clearQueuedMessagesAndCancelEdit: (sessionId: string) => void;
-  draftRef: MutableRefObject<string>;
   error: string | null;
-  historyIndexRef: MutableRefObject<number>;
   historyRef: MutableRefObject<Record<string, string[]>>;
   isAtBottom: boolean;
   isRemote: boolean;
@@ -130,13 +128,11 @@ export function ChatPanelSessionView({
   clearAgentQuestion,
   clearPlanApproval,
   clearQueuedMessagesAndCancelEdit,
-  draftRef,
   error,
   globalOffset,
   hasPendingTypewriter,
   hasStreaming,
   hasThinking,
-  historyIndexRef,
   historyRef,
   isAtBottom,
   isLoadingMore,
@@ -451,8 +447,6 @@ export function ChatPanelSessionView({
           repoId={repo?.id}
           projectPath={repo?.path}
           historyRef={historyRef}
-          historyIndexRef={historyIndexRef}
-          draftRef={draftRef}
           onAttachmentContextMenu={onAttachmentContextMenu}
           onAttachmentClick={onAttachmentClick}
         />

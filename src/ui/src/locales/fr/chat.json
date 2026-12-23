@@ -736,6 +736,7 @@
   "claude_account_switch_failed": "Impossible de changer de compte Claude.",
   "claude_account_lookup_failed": "Impossible de savoir quel compte Claude utilise cet espace de travail ; la connexion n'a pas démarré. Réessayez.",
   "bot_mention_badge": "bot",
+  "bot_mention_failed": "Impossible de charger les bots.",
   "bot_pills_label": "Bots destinataires de ce message",
   "bot_pill_remove": "Retirer {{name}}",
   "bot_too_many": "Un message peut appeler au plus {{count}} bots.",

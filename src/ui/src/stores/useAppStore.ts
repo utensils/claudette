@@ -13,6 +13,7 @@ import {
   type ComposerDocRefsSlice,
 } from "./slices/composerDocRefsSlice";
 import { createBotsSlice, type BotsSlice } from "./slices/botsSlice";
+import { createComposerDraftSlice, type ComposerDraftSlice } from "./slices/composerDraftSlice";
 import {
   createComposerPastedTextSlice,
   type ComposerPastedTextSlice,
@@ -140,6 +141,7 @@ export type AppState = RepositoriesSlice &
   DocumentsSlice &
   ComposerDocRefsSlice &
   BotsSlice &
+  ComposerDraftSlice &
   ComposerPastedTextSlice &
   AgentInteractionSlice &
   CheckpointsSlice &
@@ -177,6 +179,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createDocumentsSlice(...a),
   ...createComposerDocRefsSlice(...a),
   ...createBotsSlice(...a),
+  ...createComposerDraftSlice(...a),
   ...createComposerPastedTextSlice(...a),
   ...createAgentInteractionSlice(...a),
   ...createCheckpointsSlice(...a),
