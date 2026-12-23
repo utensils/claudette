@@ -133,3 +133,5 @@ When Claudette **creates** a new workspace, the [repo setup script](/claudette/f
 The merged environment is cached per worktree and invalidated when watched files such as `.envrc`, `mise.toml`, `.env`, or `flake.lock` change. New terminals spawn with the refreshed env. Persistent agent subprocesses re-check the env before each turn and restart when provider output or provider evaluation metadata changes, so the next agent turn sees the updated shell environment. Already-running terminal shells keep their original process environment.
 
 Drop your own env-provider into `~/.claudette/plugins/<name>/` (one `plugin.json` + one `init.lua`) and Claudette discovers it at startup.
+
+A third kind, the [decision plugin](/claudette/features/decision-plugins/), chooses bots for a change and has none of the host functions that run commands or read files.
