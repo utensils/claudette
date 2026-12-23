@@ -9,16 +9,19 @@ import { factoryErrorMessage } from "../../../utils/factoryError";
 import { BotPictureView } from "../../settings/bots/BotPictureView";
 import { AgentStatus, Button, Icon, type AgentStatusState } from "../../ui";
 import { MessageMarkdown } from "../MessageMarkdown";
-import { answerForChat, answerMarkdown } from "./botAnswer";
+import { answerForChat, answerMarkdown, answerWithoutFindings } from "./botAnswer";
 import {
   agentRunState,
   botName,
   botPicture,
   botRunState,
   currentAgents,
+  earlierAnswers,
   sessionAsks,
   type BotRunState,
 } from "./botRunModel";
+import { CombinedFindings } from "./CombinedFindings";
+import { RunQuestion } from "./RunQuestion";
 import { botAnswerUsed, sendAnswerToChat } from "./sendAnswerToChat";
 import { applyWorkflowRun } from "./workflowRunsLoader";
 import styles from "./Bots.module.css";
@@ -43,6 +46,7 @@ const STATE_KEY = {
 
 /** Why a bot gave no answer. Unknown reasons show as they are. */
 function failureText(reason: string | null, t: TFunction<"chat">): string {
+  if (reason?.startsWith("not_read_only:")) return t("bot_failed_not_read_only");
   switch (reason) {
     case null:
       return t("bot_failed_unknown");
@@ -50,6 +54,8 @@ function failureText(reason: string | null, t: TFunction<"chat">): string {
       return t("bot_failed_time_limit");
     case "missing_report":
       return t("bot_failed_missing_report");
+    case "still_running":
+      return t("bot_failed_still_running");
     case "turn_error":
       return t("bot_failed_turn_error");
     default:
@@ -90,6 +96,11 @@ export function BotRunCard({
   const used = useAppStore((s) => chat !== null && botAnswerUsed(s, chat, run.id));
   const [error, setError] = useState<string | null>(null);
   const agents = useMemo(() => currentAgents(run), [run]);
+  const earlier = useMemo(() => earlierAnswers(run), [run]);
+  const nameOf = (handle: string) => {
+    const agent = agents.find((a) => a.bot === handle);
+    return agent ? botName(agent) : handle;
+  };
   const askingIds = useAppStore(
     useShallow((s) =>
       agents.flatMap((a) =>
@@ -164,11 +175,44 @@ export function BotRunCard({
           state={agentRunState(agent, run, asking)}
           workspaceId={run.workspace_id}
           single={single}
+          combined={run.combined !== null}
           stopButton={single && stopButton}
           openFile={openFile}
           resolveFilePath={resolveFilePath}
         />
       ))}
+      {run.combined && (
+        <CombinedFindings
+          combined={run.combined}
+          nameOf={nameOf}
+          openFile={openFile}
+          resolveFilePath={resolveFilePath}
+        />
+      )}
+      {run.question && (
+        <RunQuestion
+          key={run.question.action_id}
+          runId={run.id}
+          question={run.question}
+          nameOf={nameOf}
+        />
+      )}
+      {earlier.length > 0 && (
+        <details className={styles.earlier}>
+          <summary>{t("bot_earlier_answers", { count: earlier.length })}</summary>
+          <p className={styles.note}>{t("bot_earlier_answers_note")}</p>
+          {earlier.map((agent) => (
+            <div key={agent.action_id} data-earlier={agent.bot}>
+              <bdi className={styles.title}>{botName(agent)}</bdi>
+              <MessageMarkdown
+                content={answerMarkdown(agent.report, t)}
+                onOpenFile={openFile}
+                resolveFilePath={resolveFilePath}
+              />
+            </div>
+          ))}
+        </details>
+      )}
       {state === "waiting" && <WaitingFor run={run} />}
       {runProblem && <p className={styles.problem}>{runProblem}</p>}
       {error && (
@@ -193,6 +237,7 @@ function BotResult({
   state,
   workspaceId,
   single,
+  combined,
   stopButton,
   openFile,
   resolveFilePath,
@@ -201,6 +246,8 @@ function BotResult({
   state: BotRunState;
   workspaceId: string;
   single: boolean;
+  /** Its findings are shown together with the others'. */
+  combined: boolean;
   stopButton: ReactNode;
   openFile?: (path: string) => boolean;
   resolveFilePath?: (path: string) => string | null;
@@ -225,6 +272,9 @@ function BotResult({
         <span className={styles.state} role={single ? "status" : undefined}>
           {t(STATE_KEY[state])}
         </span>
+        {agent.attempt > 1 && (
+          <span className={styles.state}>{t("bot_attempt", { count: agent.attempt })}</span>
+        )}
         <span className={styles.end}>
           {canOpen &&
             (state === "needs_you" ? (
@@ -242,7 +292,7 @@ function BotResult({
       {state === "done" && (
         <div className={styles.answer}>
           <MessageMarkdown
-            content={answerMarkdown(agent.report, t)}
+            content={combined ? answerWithoutFindings(agent.report, t) : answerMarkdown(agent.report, t)}
             onOpenFile={openFile}
             resolveFilePath={resolveFilePath}
           />

@@ -15,10 +15,12 @@ use claudette::agent_mcp::protocol::{BridgePayload, BridgeResponse};
 use claudette::bots::{BotPermission, WorkspaceTrust};
 use claudette::db::Database;
 use claudette::model::RecipeAgent;
-use claudette::model::workflow::{WorkflowRun, WorkflowRunAgent};
+use claudette::model::workflow::WorkflowRun;
+use claudette::workflow::event::Ignored;
 use claudette::workflow::executor::{
-    Executor, ReportError, StartBots, WorkflowEnv, WorkflowRuntime,
+    Executor, ReportError, RunDetail, StartBots, WorkflowEnv, WorkflowRuntime, run_detail,
 };
+use claudette::workflow::store::Applied;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -27,7 +29,7 @@ use crate::commands::agent_backends;
 use crate::commands::factory::host::TauriHost;
 use crate::commands::factory::manage::{CmdResult, CommandError};
 use crate::commands::factory::orchestrator::TurnObserver;
-use crate::state::{APP_SHUTTING_DOWN, AppState};
+use crate::state::{APP_SHUTTING_DOWN, AppState, AttentionKind};
 
 pub(crate) mod turn;
 
@@ -68,6 +70,18 @@ impl WorkflowEnv for AppEnv {
             workspace_id: run.map(|r| r.workspace_id),
         };
         let _ = self.app.emit(WORKFLOW_RUN_UPDATED_EVENT, &payload);
+    }
+
+    fn needs_owner(&self, run_id: &str) {
+        let run = self.open().ok().and_then(|db| {
+            let run = db.get_workflow_run(run_id);
+            run.ok().flatten()
+        });
+        if let Some(run) = run {
+            // From Rust, because a hidden window's own code does not run. The
+            // sound and the banner are those of an agent's question.
+            crate::tray::notify_attention(&self.app, &run.workspace_id, AttentionKind::Ask);
+        }
     }
 
     fn bind_selection(&self, chat_session_id: &str, spec: &SendSpec) {
@@ -146,24 +160,15 @@ pub struct StartBotRunInput {
     pub handles: Vec<String>,
 }
 
-/// A run and its agents.
-#[derive(Debug, Serialize)]
-pub struct WorkflowRunDetail {
-    #[serde(flatten)]
-    pub run: WorkflowRun,
-    pub agents: Vec<WorkflowRunAgent>,
-}
-
 fn internal(e: impl std::fmt::Display) -> CommandError {
     CommandError::new("internal", e.to_string())
 }
 
-fn detail(db: &Database, run: WorkflowRun) -> CmdResult<WorkflowRunDetail> {
-    let agents = db.list_workflow_run_agents(&run.id).map_err(internal)?;
-    Ok(WorkflowRunDetail { run, agents })
+fn detail(db: &Database, run: WorkflowRun) -> CmdResult<RunDetail> {
+    run_detail(db, run).map_err(|e| CommandError::new(e.code(), e.to_string()))
 }
 
-fn read_run(state: &AppState, run_id: &str) -> CmdResult<WorkflowRunDetail> {
+fn read_run(state: &AppState, run_id: &str) -> CmdResult<RunDetail> {
     let db = Database::open(&state.db_path).map_err(internal)?;
     let run = db.get_workflow_run(run_id).map_err(internal)?;
     let run = run.ok_or_else(|| CommandError::new("not_found", "the run does not exist"))?;
@@ -206,18 +211,36 @@ pub async fn stop_workflow_run(
     run_id: String,
     app: AppHandle,
     state: State<'_, AppState>,
-) -> CmdResult<WorkflowRunDetail> {
+) -> CmdResult<RunDetail> {
     read_run(&state, &run_id)?;
     let stopped = executor(&app).stop_run(&run_id).await;
     stopped.map_err(|e| CommandError::new(e.code(), e.to_string()))?;
     read_run(&state, &run_id)
 }
 
+/// The owner answers a run's question. One that is no longer open changes
+/// nothing, and the run comes back as it is now.
 #[tauri::command]
-pub async fn get_workflow_run(
+pub async fn answer_workflow_run(
     run_id: String,
+    action_id: String,
+    answer: String,
+    app: AppHandle,
     state: State<'_, AppState>,
-) -> CmdResult<WorkflowRunDetail> {
+) -> CmdResult<RunDetail> {
+    let executor = executor(&app);
+    let answered = executor.answer_owner(&run_id, &action_id, &answer);
+    let answered = answered.map_err(|e| CommandError::new(e.code(), e.to_string()))?;
+    if let Applied::Ignored(why @ Ignored::UnknownOutcome { .. }) = answered {
+        return Err(CommandError::new("invalid", why.to_string()));
+    }
+    let run = run_id.clone();
+    tauri::async_runtime::spawn(async move { executor.drive(Some(&run)).await });
+    read_run(&state, &run_id)
+}
+
+#[tauri::command]
+pub async fn get_workflow_run(run_id: String, state: State<'_, AppState>) -> CmdResult<RunDetail> {
     read_run(&state, &run_id)
 }
 
@@ -225,7 +248,7 @@ pub async fn get_workflow_run(
 pub async fn list_workflow_runs(
     workspace_id: String,
     state: State<'_, AppState>,
-) -> CmdResult<Vec<WorkflowRunDetail>> {
+) -> CmdResult<Vec<RunDetail>> {
     let db = Database::open(&state.db_path).map_err(internal)?;
     let runs = db.list_workflow_runs(&workspace_id).map_err(internal)?;
     runs.into_iter().map(|run| detail(&db, run)).collect()

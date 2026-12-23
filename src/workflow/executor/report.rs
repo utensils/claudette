@@ -3,6 +3,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::super::combine::{CombineOptions, CombinedOutcome, ReviewerResult, combine};
 use super::super::format::{Report, outcome};
 use crate::bots::AnswerFormat;
 use crate::factory::runs::{self, MAX_REPORT_BYTES};
@@ -36,6 +37,24 @@ struct PlanReport {
     plan: String,
 }
 
+/// What a review counts as. [`combine`] has the rule, so the worst of several
+/// is what combining them gives.
+fn review_outcome(report: ReviewerReport) -> &'static str {
+    let result = ReviewerResult {
+        reviewer: String::new(),
+        report: Some(report),
+    };
+    let options = CombineOptions {
+        round: 1,
+        blocking: None,
+        previous: &[],
+    };
+    match combine(&[result], &options).outcome {
+        CombinedOutcome::Clean => outcome::CLEAN,
+        _ => outcome::BLOCKING,
+    }
+}
+
 /// The outcome `report` has in a step of kind `step`, or what is wrong with it.
 pub(super) fn check(
     format: AnswerFormat,
@@ -56,17 +75,13 @@ pub(super) fn check(
     let own = match format {
         AnswerFormat::Findings => {
             runs::validate_report(RoleKind::Review, report).map_err(|e| e.to_string())?;
-            match ReviewerReport::deserialize(report).map_err(shape)? {
-                r if r.verdict == ReviewVerdict::Approve && r.blocking.is_empty() => outcome::CLEAN,
-                r if r.verdict == ReviewVerdict::ChangesRequested && !r.blocking.is_empty() => {
-                    outcome::BLOCKING
-                }
-                _ => {
-                    return Err("`verdict` is `approve` when `blocking` is empty, and \
-                                `changes_requested` otherwise"
-                        .into());
-                }
+            let report = ReviewerReport::deserialize(report).map_err(shape)?;
+            if (report.verdict == ReviewVerdict::Approve) != report.blocking.is_empty() {
+                return Err("`verdict` is `approve` when `blocking` is empty, and \
+                            `changes_requested` otherwise"
+                    .into());
             }
+            review_outcome(report)
         }
         AnswerFormat::Worker => match WorkerReport::deserialize(report).map_err(shape)?.status {
             WorkerReportStatus::Completed => outcome::COMPLETED,

@@ -90,6 +90,8 @@ function startedRun(
     updated_at: now,
     ended_at: null,
     agents: bots.map((b) => agent(b.handle)),
+    question: null,
+    combined: null,
   };
 }
 

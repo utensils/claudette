@@ -20,6 +20,10 @@
 //! else works, its action stays claimed and its run says what it waits for.
 //! [`Executor::settle_turns`] tries again.
 //!
+//! **A step with several agents** ends when each has an answer or is out of
+//! tries. [`step`] has what they need beyond that. A run that asks the owner
+//! waits for [`Executor::answer`]; its question is nobody's to claim.
+//!
 //! What a quit leaves behind, [`Executor::tick`] and [`Executor::drive`] pick
 //! up: runs that never started, claims, agents out of time, `cancel` actions,
 //! and runs whose chat or workspace was archived. The one thing nobody cleans
@@ -47,12 +51,15 @@ use crate::model::workflow::{WorkflowRun, WorkflowRunAgent};
 use crate::model::{RecipeAgent, Workspace, WorkspaceStatus};
 
 mod bot;
+mod detail;
 mod report;
 mod runtime;
 mod start;
+mod step;
 #[cfg(test)]
 mod tests;
 
+pub use detail::{Question, RunDetail, run_detail};
 use runtime::Busy;
 pub use runtime::WorkflowRuntime;
 pub use start::{StartBots, StartError};
@@ -64,6 +71,10 @@ pub mod reason {
     pub const MISSING_REPORT: &str = "missing_report";
     /// Followed by what was wrong with the last one.
     pub const INVALID_REPORT: &str = "invalid_report";
+    /// Followed by the bot of its step that may edit files.
+    pub const NOT_READ_ONLY: &str = "not_read_only";
+    /// An earlier try of the same bot could not be stopped.
+    pub const STILL_RUNNING: &str = "still_running";
 }
 
 /// Things an agent is told at most once, kept with its row.
@@ -74,6 +85,8 @@ const REPORT_RETURNED: &str = "report_returned";
 pub trait WorkflowEnv: Send + Sync + 'static {
     /// The run changed: a screen that shows it should read it again.
     fn run_updated(&self, run_id: &str);
+    /// The run asks the owner something and waits. Called once per question.
+    fn needs_owner(&self, run_id: &str);
     /// Make `spec`'s backend and model the ones the session's tab shows.
     fn bind_selection(&self, chat_session_id: &str, spec: &SendSpec);
     /// Whether `agent` would only see a slash command as text.
@@ -117,7 +130,7 @@ impl std::fmt::Display for ReportError {
             Self::Invalid { message, again } => {
                 let next = match again {
                     true => "Correct it and call report_submit once more.",
-                    false => "The run is over; do not call report_submit again.",
+                    false => "Your try is over; do not call report_submit again.",
                 };
                 write!(f, "the report is not valid: {message}. {next}")
             }
@@ -201,6 +214,11 @@ impl Executor {
         }
         if changed {
             self.env.run_updated(run_id);
+        }
+        if let Ok(Applied::Changed(change)) = &applied
+            && change.actions.iter().any(asks_owner)
+        {
+            self.env.needs_owner(run_id);
         }
         applied
     }
@@ -338,8 +356,15 @@ impl Executor {
             if open.is_empty() {
                 return;
             }
-            let work = open.into_iter().map(|a| self.carry_out(a, stopping));
-            futures::future::join_all(work).await;
+            // What a step no longer needs ends before what replaces it begins.
+            let (cancels, work): (Vec<_>, Vec<_>) = open.into_iter().partition(|a| {
+                let kind = a.action.as_ref().map(|a| &a.kind);
+                matches!(kind, Ok(ActionKind::Cancel { .. }))
+            });
+            for actions in [cancels, work] {
+                let actions = actions.into_iter().map(|a| self.carry_out(a, stopping));
+                futures::future::join_all(actions).await;
+            }
         }
     }
 
@@ -353,6 +378,9 @@ impl Executor {
 
     async fn try_carry_out(&self, open: OpenAction, stopping: Option<&str>) -> Done {
         let action = open.action?;
+        if asks_owner(&action) {
+            return Ok(());
+        }
         let me = self.runtime.owner();
         // Another running Claudette has the agent; only that one can stop it.
         if let Some(holder) = &open.holder
@@ -421,6 +449,9 @@ impl Executor {
         if out_of_time(&row, Utc::now()) {
             return self.fail(run_id, &action.id, reason::TIME_LIMIT);
         }
+        if !self.may_begin(run_id, &row).await? {
+            return Ok(());
+        }
 
         let turn = copy.edits_files().then(|| Turn {
             workspace_id: run.workspace_id.clone(),
@@ -435,7 +466,10 @@ impl Executor {
             return self.wait_for(turn, &blocker);
         }
 
-        let mut prompt = self.first_prompt(&run, action, &copy, &place).await;
+        let mut prompt = self.first_prompt(&run, &row, &copy, &place).await?;
+        if self.commit_moved(run_id, action, &place).await? {
+            return Ok(());
+        }
         let session = match &row.chat_session_id {
             Some(session) => {
                 if self.open()?.count_chat_messages_for_session(session)? > 0 {
@@ -500,20 +534,20 @@ impl Executor {
     async fn first_prompt(
         &self,
         run: &WorkflowRun,
-        action: &Action,
+        row: &WorkflowRunAgent,
         copy: &BotCopy,
         place: &Place,
-    ) -> String {
+    ) -> Done<String> {
         let base_branch = place.base_branch().await;
         let request = bot::Request {
             message: run.message.clone(),
             quote: run.quote.clone(),
             branch: place.workspace.branch_name.clone(),
-            commit: action.commit.clone(),
-            diff: bot::read_diff(&place.worktree, &base_branch).await,
+            commit: row.commit.clone(),
+            diff: self.step_change(row, place, &base_branch).await?,
             base_branch,
         };
-        bot::first_prompt(copy, &request)
+        Ok(bot::first_prompt(copy, &request))
     }
 
     /// The turn, for a bot that edits files, or what it has to wait for.
@@ -694,10 +728,17 @@ impl Executor {
         }
         let lock = self.host.session_locks().turn_end_lock(session);
         let _acting = lock.lock().await;
-        self.take_report(session, report)
+        let commit = self.answered_commit(session).await?;
+        self.take_report(session, report, commit)
     }
 
-    fn take_report(&self, session: &str, report: &Value) -> Result<(), ReportError> {
+    /// `commit` is the one the report is about.
+    fn take_report(
+        &self,
+        session: &str,
+        report: &Value,
+        commit: Option<String>,
+    ) -> Result<(), ReportError> {
         let failed = |e: StoreError| ReportError::Failed(e.to_string());
         let db = self.open().map_err(|e| failed(e.into()))?;
         let row = db.working_workflow_agent(session);
@@ -727,9 +768,7 @@ impl Executor {
         let event = Event::Finished {
             action: action.clone(),
             outcome: outcome.into(),
-            // The commit it was asked about. With a newer one the engine would
-            // drop the answer and ask again, in a chat that is waiting for it.
-            commit: row.commit.clone(),
+            commit,
         };
         match self.apply(run_id, &event, Some(report)).map_err(failed)? {
             Applied::Changed(_) => Ok(()),
@@ -833,6 +872,21 @@ impl Executor {
         )
     }
 
+    // ----- what the owner says -----
+
+    /// The owner answers the question `action` of a run: `retry` runs the step
+    /// again with every agent, and `stop` ends the run. An answer to a question
+    /// that is no longer open changes nothing. Follow it with [`Self::drive`].
+    ///
+    /// Only the owner, in the app, like [`Self::start_bots`].
+    pub fn answer_owner(&self, run_id: &str, action: &str, answer: &str) -> Done<Applied> {
+        let event = Event::Answered {
+            action: action.into(),
+            answer: answer.into(),
+        };
+        self.apply(run_id, &event, None)
+    }
+
     // ----- stopping -----
 
     /// Stop a run and the agents it has at work. Does nothing to one that is
@@ -915,6 +969,10 @@ enum Sent {
     /// The agent is over, or was told already. Nothing was sent.
     Refused,
     Failed(String),
+}
+
+fn asks_owner(action: &Action) -> bool {
+    matches!(action.kind, ActionKind::AskOwner { .. })
 }
 
 fn out_of_time(agent: &WorkflowRunAgent, now: DateTime<Utc>) -> bool {

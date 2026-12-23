@@ -78,6 +78,8 @@ export function run(over: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
     updated_at: AT,
     ended_at: null,
     agents: [runAgent("reviewer")],
+    question: null,
+    combined: null,
     ...over,
   };
 }

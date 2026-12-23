@@ -20,6 +20,13 @@ export function currentAgents(run: WorkflowRunDetail): WorkflowRunAgent[] {
   return [...newest.values()];
 }
 
+/** Answers from rounds before the present one. They are kept to read: the step
+ *  ran again, so they count for nothing. */
+export function earlierAnswers(run: WorkflowRunDetail): WorkflowRunAgent[] {
+  const round = Math.max(0, ...run.agents.map((a) => a.round));
+  return run.agents.filter((a) => a.round < round && a.status === "finished");
+}
+
 /**
  * What one bot is doing. The run itself does not know about a bot's question:
  * the bot's own session waits for the answer, so `asking` says it. A run whose
@@ -48,6 +55,8 @@ export function agentRunState(
 
 /** One state for the whole card: what needs the owner first, then what goes on. */
 export function botRunState(run: WorkflowRunDetail, asking: ReadonlySet<string>): BotRunState {
+  // The run itself asks, whatever its bots did.
+  if (run.ended_at === null && run.status === "needs_owner") return "needs_you";
   const states = currentAgents(run).map((agent) => agentRunState(agent, run, asking));
   if (states.length === 0) {
     if (run.ended_at === null) return "working";

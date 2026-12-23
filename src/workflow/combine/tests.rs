@@ -368,7 +368,11 @@ fn a_priority_the_ledger_leaves_out_is_kept_as_dissent() {
     ]);
     let entry = &combined.ledger[0];
     assert_eq!(entry.priority, None);
-    let dissent: Vec<_> = entry.dissent.iter().map(|d| (&*d.reviewer, d.priority)).collect();
+    let dissent: Vec<_> = entry
+        .dissent
+        .iter()
+        .map(|d| (&*d.reviewer, d.priority))
+        .collect();
     assert_eq!(dissent, [("b", Some(P2))]);
 }
 
