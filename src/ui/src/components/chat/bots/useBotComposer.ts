@@ -105,12 +105,16 @@ export function useBotComposer({
     [sessionId, isRunning, historyRef, historyIndexRef, t],
   );
 
+  /** The owner starts to look through the prompt history. Call it where the
+   *  draft's text is kept, so that text and pills always come back together. */
+  const keepDraft = useCallback(() => {
+    draftBots.current = useAppStore.getState().composerBots[sessionId] ?? NONE;
+  }, [sessionId]);
   /** A message from the prompt history: its bots become the pills, and the
    *  rest is returned. */
   const recall = useCallback(
     (content: string) => {
       const store = useAppStore.getState();
-      draftBots.current ??= store.composerBots[sessionId] ?? NONE;
       const message = parseBotMessage(content);
       store.setComposerBots(sessionId, message?.bots ?? NONE);
       return message ? message.body : content;
@@ -128,5 +132,5 @@ export function useBotComposer({
     [sessionId],
   );
 
-  return { count: bots.length, starting, send, recall, returnToDraft };
+  return { count: bots.length, starting, send, keepDraft, recall, returnToDraft };
 }

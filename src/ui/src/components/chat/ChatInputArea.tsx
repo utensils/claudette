@@ -813,6 +813,7 @@ export function ChatInputArea({
       e.preventDefault();
       if (historyIndexRef.current === -1) {
         draftRef.current = serializeComposerDraft(composerMode, chatInput);
+        bots.keepDraft();
         historyIndexRef.current = history.length - 1;
       } else if (historyIndexRef.current > 0) {
         historyIndexRef.current -= 1;

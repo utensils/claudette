@@ -373,6 +373,88 @@ describe("where a chat message goes", () => {
     expect(useAppStore.getState().composerBots[CHAT]).toBeUndefined();
   });
 
+  describe("after an agent message was recalled from the prompt history and sent", () => {
+    const up = () => press("ArrowUp", { shiftKey: true });
+    const down = () => press("ArrowDown", { shiftKey: true });
+    async function sendToAgent(text: string) {
+      await type(text);
+      await press("Enter");
+      await settle();
+      await status("Idle");
+    }
+    async function resendLast() {
+      await up();
+      expect(box().value).toBe("for the agent");
+      await press("Enter");
+      await settle();
+    }
+
+    it("brings a new draft back with its pill, and sends it to the bot", async () => {
+      await open();
+      await sendToAgent("for the agent");
+      await resendLast();
+      await status("Idle");
+      expect(toAgent()).toHaveLength(2);
+
+      await mention();
+      await type("check this");
+      await up();
+      expect(useAppStore.getState().composerBots[CHAT]).toBeUndefined();
+      await down();
+      expect(box().value).toBe("check this");
+      expect(useAppStore.getState().composerBots[CHAT]).toEqual([REVIEWER]);
+      await press("Enter");
+      await settle();
+      expect(toBots()).toMatchObject([{ message: "check this", handles: ["reviewer"] }]);
+      expect(toAgent()).toHaveLength(2);
+    });
+
+    it("brings a new draft back without the old draft's pill, and sends it to the agent", async () => {
+      await open();
+      await sendToAgent("for the agent");
+      await mention();
+      await type("old draft for the bot");
+      await resendLast();
+      await status("Idle");
+
+      await type("plain draft");
+      await up();
+      await down();
+      expect(box().value).toBe("plain draft");
+      expect(useAppStore.getState().composerBots[CHAT]).toBeUndefined();
+      await press("Enter");
+      await settle();
+      expect(toAgent().map((a) => a.content)).toEqual([
+        "for the agent",
+        "for the agent",
+        "plain draft",
+      ]);
+      expect(toBots()).toEqual([]);
+    });
+
+    it("never puts a new pill on an older draft when the recalled message was queued", async () => {
+      await open();
+      await sendToAgent("for the agent");
+      await status("Running");
+      await type("also for the agent");
+      await resendLast();
+      expect(queue().map((m) => m.content)).toEqual(["for the agent"]);
+
+      await mention();
+      await type("check this");
+      await up();
+      await down();
+      await press("Enter");
+      await settle();
+      expect(toBots()).toEqual([]);
+      for (const { content } of queue()) {
+        const message = parseBotMessage(content);
+        if (message) expect(message.body).toBe("check this");
+        else expect(content).not.toBe("check this");
+      }
+    });
+  });
+
   it("offers no bots in a remote workspace", async () => {
     useAppStore.setState({ workspaces: [workspace({ remote_connection_id: "remote-1" })] });
     await open();
