@@ -274,7 +274,13 @@ async fn what_git_stores_in_another_form_has_no_count() {
     git(d, &["checkout", "work"]);
     assert_eq!(read(d).await, []);
     git(&inner, &["commit", "--allow-empty", "-m", "2"]);
+    // Taking it in brings no file that git ignores.
+    write(d, ".git/info/exclude", "ignored\n");
+    write(d, "ignored", "a\n");
+    let before = std::fs::read(d.join(".git/index")).unwrap();
     assert_eq!(read(d).await, [file("inner", S::Modified, None)]);
+    let after = std::fs::read(d.join(".git/index")).unwrap();
+    assert!(after == before, "the real index is left alone");
 }
 
 #[tokio::test]

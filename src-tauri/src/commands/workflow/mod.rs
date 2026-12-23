@@ -622,6 +622,10 @@ mod tests {
         assert_eq!(count(ceiling, "commands::workflow::note_bot_session("), 1);
         assert_eq!(count(ceiling, "return"), 0);
         let send = include_str!("../chat/send.rs");
+        // The workspace's name is only claimed by the function that knows bots.
+        let claim = "claim_auto_rename(&db, &workspace_id, &factory_session)";
+        assert_eq!(count(send, claim), 1);
+        assert_eq!(count(send, "claim_branch_auto_rename("), 0);
         let gated =
             "factory_session.gated_level(CodexPermissionLevel::from_claudette_level(level))";
         assert_eq!(count(send, gated), 1);

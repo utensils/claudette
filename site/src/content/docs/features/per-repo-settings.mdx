@@ -326,7 +326,7 @@ A bot is one configured agent with a handle. The `bots` key defines bots for eve
 | `picture` | `{ "icon": "name" }` or `{ "emoji": "🔒" }` |
 | `agent` | `backend_id`, `model` and `effort`. Leave a field out for the app default. |
 | `fallback` | Agents to use, in order, if `agent` is unavailable |
-| `permission` | The access the bot asks for: `readonly`, `review` (default: read-only, plus reads through `gh`), `standard`, or `full` |
+| `permission` | The access the bot asks for: `readonly`, `review` (default: read-only, plus reads through `git` and `gh`), `standard`, or `full` |
 | `answer_format` | `findings`, `worker`, `plan`, or `text` (default) |
 | `timeout_minutes` | Time limit (default 20). Must be at least 1. |
 | `format_version` | `1`, the default |

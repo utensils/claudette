@@ -966,6 +966,31 @@ mod tests {
         assert_eq!(agents[&chat].pending_permissions.len(), 2);
     }
 
+    /// The bot is asked before the chat has any message of its own.
+    #[tokio::test]
+    async fn a_bots_message_leaves_the_workspaces_name_to_the_chat() {
+        use crate::commands::chat::naming::claim_auto_rename;
+        use crate::commands::factory::orchestrator::factory_session;
+
+        let (_dir, state) = review_session_state();
+        let db = claudette::db::Database::open(&state.db_path).unwrap();
+        let bot = db.create_chat_session("rev-ws").unwrap().id;
+        // What the host does with a bot's new tab.
+        db.rename_chat_session(&bot, "Writer").unwrap();
+        make_bot_session(&state, &bot);
+        let info = factory_session(&db, &bot).unwrap();
+        for _ in 0..2 {
+            assert!(!claim_auto_rename(&db, "rev-ws", &info));
+        }
+        assert!(!db.is_branch_auto_rename_claimed("rev-ws").unwrap());
+        assert!(!db.set_session_name_from_haiku(&bot, "Look at it").unwrap());
+
+        let chat = db.create_chat_session("rev-ws").unwrap().id;
+        let info = factory_session(&db, &chat).unwrap();
+        assert!(claim_auto_rename(&db, "rev-ws", &info));
+        assert!(!claim_auto_rename(&db, "rev-ws", &info), "only once");
+    }
+
     /// Two apps on one database: this one loaded its sessions before the other
     /// started a read-only bot. Each limit is checked on a session of its own,
     /// because the first check that finds a bot remembers it.

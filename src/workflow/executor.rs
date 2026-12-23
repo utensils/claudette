@@ -47,7 +47,7 @@ use crate::agent_host::turn::{self, RunPhase, TurnAction, TurnEnd};
 use crate::agent_host::{AgentHost, SendSpec};
 use crate::bots::BotPermission;
 use crate::bots::model::DEFAULT_TIMEOUT_MINUTES;
-use crate::db::Database;
+use crate::db::{Database, StoredText};
 use crate::model::workflow::{WorkflowRun, WorkflowRunAgent};
 use crate::model::{RecipeAgent, Workspace, WorkspaceStatus};
 use crate::plugin_runtime::PluginRegistry;
@@ -1044,14 +1044,14 @@ pub(super) fn claudette_is_running(pid: u32) -> bool {
 /// other session. The ceiling of every send into it. One whose bot cannot be
 /// read has the lowest.
 pub fn session_bot(db: &Database, session: &str) -> rusqlite::Result<Option<BotPermission>> {
-    let Some(stored) = db.workflow_session_bot(session)? else {
-        return Ok(None);
-    };
+    Ok(db.workflow_session_bot(session)?.map(stored_access))
+}
+
+/// The access in a bot's stored copy: the lowest if it cannot be read.
+pub(super) fn stored_access(stored: StoredText) -> BotPermission {
     let copy = stored
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| BotCopy::read(&value).ok());
-    Ok(Some(copy.map_or(BotPermission::Readonly, |copy| {
-        copy.bot.permission
-    })))
+    copy.map_or(BotPermission::Readonly, |copy| copy.bot.permission)
 }
