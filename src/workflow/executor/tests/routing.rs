@@ -401,6 +401,17 @@ async fn an_unapproved_repository_bot_is_not_chosen() {
     f.assert_no_choice(&run, "changed since the run began");
 }
 
+/// The run has a copy of your own bot, and the name is now the built-in one's.
+#[tokio::test]
+async fn a_name_that_means_another_bot_now_is_refused() {
+    let f = Fixture::with_change(&[("a.rs", "x\n")]);
+    add_app_bot(&f.db(), text_bot("reviewer", AnswerFormat::Findings));
+    let run = f.save_routed(&routed(ROUTER, json!({}))).await;
+    bots::store::delete(&f.db(), "reviewer").unwrap();
+    f.executor.drive(Some(&run)).await;
+    f.assert_no_choice(&run, "changed since the run began");
+}
+
 // ----- one commit, one choice -----
 
 #[tokio::test]
