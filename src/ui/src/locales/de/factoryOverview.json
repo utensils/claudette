@@ -119,6 +119,8 @@
     "stalled": "Der Lead scheint festzuhängen.",
     "no_decisions": "Noch keine Entscheidungen.",
     "decision_no": "D-{{seq}}",
+    "decisions_aria": "Entscheidungen des Leads",
+    "decision_reason": "Grund: {{reason}}",
     "ask_placeholder": "Den Lead fragen oder anweisen …",
     "ask_aria": "Nachricht an den Lead",
     "no_session": "Der Lead hat noch keine Sitzung für Nachrichten.",

@@ -20,10 +20,11 @@ use chrono::{DateTime, Duration, Utc};
 
 use crate::db::Database;
 use crate::model::factory_overview::{
-    AcceptanceItem, AcceptanceProgress, CostLine, FINISHED_DONE_LIMIT, FactoryHealth,
+    AcceptanceItem, AcceptanceProgress, CostLine, DecisionItem, FINISHED_DONE_LIMIT, FactoryHealth,
     FactoryOverview, FinishedItem, HealthDetail, HealthKind, Lane, LaneRun, LeadLane, LeadState,
-    NeedItem, NeedKind, NextItem, NextStep, NextStepKind, Pace, RoundTally, STORY_ENTRY_LIMIT,
-    SpendProjection, StoryEntry, StoryFinding, TaskRef, TaskStory, WaitsOn,
+    NeedItem, NeedKind, NextItem, NextStep, NextStepKind, OVERVIEW_DECISIONS_LIMIT, Pace,
+    RoundTally, STORY_ENTRY_LIMIT, SpendProjection, StoryEntry, StoryFinding, TaskRef, TaskStory,
+    WaitsOn,
 };
 use crate::model::{
     Factory, FactoryEvent, FactoryEventKind, FactoryRun, FactoryStatus, FactoryStatusSnapshot,
@@ -60,6 +61,8 @@ pub(crate) struct Facts {
     /// Stage changes, owner actions and their completions, attention,
     /// status-change and change-request notes, oldest first.
     pub events: Vec<FactoryEvent>,
+    /// The newest lead decisions (up to [`OVERVIEW_DECISIONS_LIMIT`]), oldest first.
+    pub decisions: Vec<FactoryEvent>,
     pub groups: GroupIndex,
     /// Known cost per run id.
     pub run_cost: HashMap<String, f64>,
@@ -98,6 +101,7 @@ pub(crate) fn load(
             OWNER_CHANGES_REQUESTED,
         ],
     )?;
+    let decisions = db.list_recent_factory_decisions(factory_id, OVERVIEW_DECISIONS_LIMIT)?;
     let groups = GroupIndex::load(db, factory_id)?;
     let loops = factory_loops(db, &factory.recipe, &tasks, &open)?;
     let (run_cost, _) = super::usage::run_costs(db, &factory, &runs)?;
@@ -130,6 +134,7 @@ pub(crate) fn load(
         runs,
         open,
         events,
+        decisions,
         groups,
         run_cost,
         busy_sessions: inputs.busy_sessions.clone(),
@@ -704,6 +709,22 @@ pub(crate) fn build(f: &Facts, since: DateTime<Utc>, now: DateTime<Utc>) -> Fact
         needs_you: needs,
         lanes,
         lead: lead_lane(f),
+        decisions: f
+            .decisions
+            .iter()
+            .rev()
+            .map(|e| {
+                let (text, reason) = story::split_reason(&e.body);
+                DecisionItem {
+                    event_id: e.id,
+                    seq: e.seq,
+                    task_id: e.task_id.clone(),
+                    text: text.to_string(),
+                    reason: reason.map(str::to_string),
+                    created_at: e.created_at.clone(),
+                }
+            })
+            .collect(),
         up_next: next,
         finished: finished(f, &times, &starts, &task_cost),
         acceptance: progress
