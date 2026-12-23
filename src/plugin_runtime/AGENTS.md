@@ -2,7 +2,7 @@
 
 One sandboxed Lua runtime (mlua) serves the Lua plugin kinds. The kind comes from the `kind` field in `plugin.json` (`scm` | `env-provider` | `language-grammar` | `decision`, defaulting to `scm`; see `PluginKind` in `manifest.rs`). Each Lua kind has a domain consumer that dispatches operations on top of this runtime: `src/scm/` and `src/env_provider/`. `language-grammar` plugins are declarative: they ship TextMate grammars and language metadata (consumed by `src/grammar_provider/`), need no `init.lua`, and never start a Lua VM.
 
-`decision` plugins answer a question and can do nothing else (`decision.rs`, example in `plugins/review-router/`). They never use the VM or host in `host_api.rs`: `call_operation` refuses them, and `decide_agents` runs them in a VM built from allowlists.
+`decision` plugins answer a question and can do nothing else (`decision.rs`, example in `plugins/review-router/`). They never use the VM or host in `host_api.rs`: `call_operation` refuses them, and `decide_agents` runs them in a VM built from allowlists. Its caller is `src/workflow/routing.rs`, which reads the change for the plugin and checks the bots it names.
 
 ## Where plugins come from
 

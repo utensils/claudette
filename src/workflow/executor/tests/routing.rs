@@ -330,20 +330,13 @@ async fn a_bot_that_edits_files_is_not_chosen_where_a_pull_request_is_reviewed()
     let f = Fixture::with_change(&[("a.rs", "x\n")]);
     add_writer(&f.db(), "fixer");
     f.plugin("judge", "return { use = { 'fixer' }, reason = 'r' }");
-    let link = crate::db::WorkspaceScmLinkRow {
-        workspace_id: "w1".into(),
-        repo_id: "r1".into(),
-        kind: "pr".into(),
-        number: 7,
-        url: "https://example.test/pull/7".into(),
-        title: "t".into(),
-        created_at: "2026-12-23T00:00:00Z".into(),
-        purpose: "review".into(),
-        reviewed_sha: None,
-        review_head_sha: None,
-        reviewed_at: None,
-    };
-    f.db().upsert_workspace_scm_link(&link).unwrap();
+    f.db()
+        .execute_batch(
+            "INSERT INTO workspace_scm_links
+                 (workspace_id, repo_id, kind, number, url, title, created_at, purpose)
+             VALUES ('w1', 'r1', 'pr', 7, 'https://example.test/pull/7', 't', '', 'review')",
+        )
+        .unwrap();
     let step = json!({"access": "write", "report": "text", "on": {"answered": "done"}});
     let run = f.run_routed("judge", step).await;
     f.assert_no_choice(&run, "reviewing a pull request");

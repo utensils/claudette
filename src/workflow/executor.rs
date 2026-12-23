@@ -88,6 +88,8 @@ const REMINDED: &str = "reminded";
 const REPORT_RETURNED: &str = "report_returned";
 
 /// What the app does around a run.
+// `async_trait` marks the boxed futures `#[must_use]` again.
+#[allow(clippy::double_must_use)]
 #[async_trait::async_trait]
 pub trait WorkflowEnv: Send + Sync + 'static {
     /// The run changed: a screen that shows it should read it again.
