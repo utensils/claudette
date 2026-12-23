@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A finished-work conclusion the agent presented via the `present_conclusion`
 /// MCP tool. Persisted in `agent_conclusions` so it survives reload/export and
@@ -7,7 +7,7 @@ use serde::Serialize;
 /// Serialized snake_case to match the rest of the chat domain (`ChatMessage`,
 /// `Attachment`) so the frontend `AgentConclusion` type and the
 /// `agent-conclusion-created` event payload share one field convention.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentConclusion {
     pub id: String,
     pub chat_session_id: String,

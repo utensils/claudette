@@ -5,10 +5,10 @@
 //! program not found") is useless to a new user. This module provides:
 //!
 //! 1. A sentinel error format ([`format_err`] / [`parse_err`]) that spawn sites
-//!    return so the Tauri layer can detect the failure and surface a structured
+//!    return so the app can detect the failure and surface a structured
 //!    dialog instead of leaking the subprocess error.
 //! 2. Per-tool × per-OS install guidance ([`guidance_for`]) rendered by the
-//!    `MissingCliModal` on the frontend.
+//!    missing-CLI dialog in the UI.
 //!
 //! ## A note on `ErrorKind::NotFound`
 //!
@@ -124,7 +124,7 @@ pub fn is_sentinel(err: &str) -> bool {
 
 /// Pre-spawn check that the `current_dir` we're about to hand to
 /// `Command::current_dir()` actually exists. Returns the [`MISSING_CWD_PREFIX`]
-/// sentinel when it doesn't, so the Tauri layer can surface a "worktree
+/// sentinel when it doesn't, so the app can surface a "worktree
 /// missing" UX instead of mistakenly blaming the executable.
 ///
 /// This **must** be called before spawning any subprocess that uses
@@ -206,7 +206,7 @@ impl InstallOption {
     }
 }
 
-/// Structured payload for the `missing-dependency` Tauri event.
+/// Structured payload for the `missing-dependency` event.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct MissingCli {
     /// Raw executable token — `"claude"`, `"git"`, `"gh"`.

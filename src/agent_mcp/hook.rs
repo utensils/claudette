@@ -2,7 +2,7 @@
 //!
 //! The parent process injects this binary as a command hook. Claude Code sends
 //! each hook input as JSON on stdin; this helper forwards that payload to the
-//! already-running per-session bridge so the Tauri UI can show nested
+//! already-running per-session bridge so the desktop UI can show nested
 //! subagent tool activity without scraping DEBUG logs.
 
 use std::io::{self, BufRead, Read, Seek, SeekFrom};

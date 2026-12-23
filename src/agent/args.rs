@@ -144,7 +144,7 @@ pub fn build_claude_args(
     // there's nobody to answer a `can_use_tool` control_request — advertising
     // the protocol would let the CLI hang waiting for AskUserQuestion /
     // ExitPlanMode approval that no consumer is listening for. The flag is
-    // added in `build_persistent_args` instead, where the Tauri bridge owns
+    // added in `build_persistent_args` instead, where the persistent session owns
     // the stdin and handles control_request → control_response.
 
     let review_session = is_review_session(settings, allowed_tools);

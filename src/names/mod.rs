@@ -69,9 +69,9 @@ impl NameGenerator {
 
     /// Generate a random name.
     pub fn generate(&self) -> GeneratedName {
-        let mut rng = rand::thread_rng();
-        let adj = ADJECTIVES[rng.gen_range(0..ADJECTIVES.len())];
-        let plant = PLANTS[rng.gen_range(0..PLANTS.len())];
+        let mut rng = rand::rng();
+        let adj = ADJECTIVES[rng.random_range(0..ADJECTIVES.len())];
+        let plant = PLANTS[rng.random_range(0..PLANTS.len())];
         self.build_name(adj, plant)
     }
 

@@ -3,7 +3,7 @@
 //!
 //! This module owns only the *policy* layer (validation) and metadata. The
 //! IPC plumbing that actually persists the file into `attachments` and emits
-//! the Tauri event lives in `agent_mcp::bridge` (slice 5).
+//! the event lives in `agent_mcp::bridge` (slice 5).
 
 /// Hard upper bound a tool argument's `media_type` string is allowed to take
 /// before validation rejects it as malformed input. Mirrors a defensive check
@@ -13,11 +13,8 @@ pub const MAX_MEDIA_TYPE_LEN: usize = 128;
 /// Hard upper bound on filename length to keep DB rows and UI labels sane.
 pub const MAX_FILENAME_LEN: usize = 255;
 
-/// Allowed image MIME types. Mirrors `SUPPORTED_IMAGE_TYPES` in
-/// `src/ui/src/utils/attachmentValidation.ts` plus `image/svg+xml` — SVG is
-/// rendered via `<img src="data:image/svg+xml;base64,…">` in
-/// `AttachmentLightbox.tsx`, which the browser sandboxes (no script execution,
-/// no external loads) so it's safe to accept from the agent.
+/// Allowed image MIME types. The image types a user can attach, plus `image/svg+xml`: SVG is
+/// only rasterized, never executed, so it's safe to accept from the agent.
 pub const ALLOWED_IMAGE_TYPES: &[&str] = &[
     "image/png",
     "image/jpeg",
@@ -33,7 +30,7 @@ pub const ALLOWED_DOCUMENT_TYPES: &[&str] = &["application/pdf"];
 /// paired with their per-type size caps. Both `policy()` and the JSON-Schema
 /// `enum` advertised to the model derive from this table — keep them
 /// consistent by editing only here. Each entry must also have a matching
-/// preview component in `src/ui/src/components/chat/MessageAttachment.tsx`.
+/// preview in the chat's attachment view.
 pub const TEXT_TYPE_RULES: &[(&str, u64)] = &[
     ("text/plain", 1024 * 1024),
     ("text/csv", 2 * 1024 * 1024),
@@ -47,8 +44,7 @@ pub fn allowed_text_types() -> impl Iterator<Item = &'static str> {
     TEXT_TYPE_RULES.iter().map(|(m, _)| *m)
 }
 
-/// Per-type size caps (raw bytes, pre-base64). Mirrors the constants in
-/// `src/ui/src/utils/attachmentValidation.ts`.
+/// Per-type size caps (raw bytes, pre-base64). Matches the user-side attachment caps.
 pub const MAX_IMAGE_BYTES: u64 = 3_932_160; // 3.75 MiB
 pub const MAX_PDF_BYTES: u64 = 20 * 1024 * 1024;
 // The `MAX_*_BYTES` text-type aliases were folded into `TEXT_TYPE_RULES`.
@@ -66,8 +62,8 @@ pub const MAX_PDF_BYTES: u64 = 20 * 1024 * 1024;
 /// - `filename` — basename of the file (no directory components — the bridge
 ///   strips path before calling this).
 ///
-/// Symmetry with the inbound user-side rules in
-/// `src/ui/src/utils/attachmentValidation.ts` is the default. Loosening this
+/// Symmetry with the inbound user-side attachment rules
+/// is the default. Loosening this
 /// would let the agent deliver content the user can't compose; tightening it
 /// would limit the feature.
 ///

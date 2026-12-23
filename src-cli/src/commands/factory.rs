@@ -2,7 +2,7 @@
 //! through worker and reviewer agents) in the running app.
 //!
 //! Each command turns into one `factory_*` IPC call (see
-//! `src-tauri/src/commands/factory/ipc.rs`), after resolving `<factory>`
+//! `src-egui/src/os/ipc_factory.rs`), after resolving `<factory>`
 //! (an id or an unambiguous name) with `factory_list` and `--repo` with
 //! `list_repositories`. `list`, `show`, `run list`, `events` and
 //! `owner-action list` print a table unless `--json` is set; every other

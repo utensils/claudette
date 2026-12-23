@@ -26,7 +26,7 @@ pub struct TokenUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_context_window: Option<u64>,
     // `skip_serializing_if` keeps absent iterations out of the re-emitted
-    // Tauri payload entirely — important because `TokenUsage` rides every
+    // serialized payload entirely — important because `TokenUsage` rides every
     // `message_delta` event (many per turn) where `iterations` is never
     // present, and we don't want to emit `"iterations": null` on each one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -223,7 +223,7 @@ pub enum StreamEvent {
         /// snapshot of the run's phase/agent tree. Absent on the throttled
         /// no-transition ticks, where it means "unchanged" — see
         /// [`WorkflowProgressEntry`]. `skip_serializing_if` keeps it off the
-        /// re-emitted Tauri payload for the many system events that never
+        /// re-emitted payload for the many system events that never
         /// carry it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         workflow_progress: Option<Vec<WorkflowProgressEntry>>,
@@ -257,7 +257,7 @@ pub enum StreamEvent {
         /// messages: the `Agent`/`Task` tool_use id when the message was
         /// produced inside a sub-agent, `null` for the main session. Other
         /// harnesses never set it. Skipped when `None` so the re-emitted
-        /// Tauri payload is unchanged for main-session messages.
+        /// payload is unchanged for main-session messages.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_tool_use_id: Option<String>,
     },
@@ -516,7 +516,7 @@ pub enum StartContentBlock {
 /// or an error.
 ///
 /// The encrypted payload is deliberately not captured: nothing can read
-/// it, and dropping it keeps a large opaque blob off the Tauri event bus
+/// it, and dropping it keeps a large opaque blob off the app event stream
 /// and the remote transport.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -911,7 +911,7 @@ mod tests {
             }
             other => panic!("Expected AdvisorToolResult, got {other:?}"),
         }
-        // Re-serialized for the webview: the encrypted blob must not ride along.
+        // Re-serialized for consumers: the encrypted blob must not ride along.
         let json = serde_json::to_string(&block).unwrap();
         assert!(!json.contains("EscXCjYIFhgC"), "{json}");
         assert!(

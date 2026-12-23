@@ -1,7 +1,7 @@
 //! `get_chat_snapshot` RPC: a single read that returns enough state for a
 //! WSS client to rebuild a chat session view after a disconnect or a
 //! broadcast-lag event-loss. Mirrors the desktop IPC `ChatSnapshot` shape
-//! in `src-tauri/src/ipc.rs` so the mobile client can share a response
+//! in `src-egui/src/os/ipc.rs` so the mobile client can share a response
 //! decoder across the two transports.
 //!
 //! Lives in its own module so `handler.rs` (already past 1800 lines) only
@@ -163,7 +163,7 @@ pub async fn build(
 }
 
 /// Overlay live agent state (status + attention) onto a session loaded from
-/// the DB, mirroring the desktop's `hydrate_session` in `src-tauri/src/ipc.rs`.
+/// the DB, mirroring the desktop's `hydrate_session` in `src-egui/src/os/ipc.rs`.
 /// `ChatSession::agent_status` / `needs_attention` / `attention_kind` are
 /// runtime-only fields the DB always returns as `Idle` / `false` / `None`;
 /// without this overlay the snapshot would report an actively-running

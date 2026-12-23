@@ -11,8 +11,8 @@
 //! 1. Callers build an `EnvWatcher` once at app startup, passing a
 //!    [`OnChange`] callback that owns the logic for invalidating the
 //!    cache and notifying the UI (typically: call
-//!    `EnvCache::invalidate` and emit a Tauri event).
-//! 2. After every successful resolve, the Tauri layer hands the fresh
+//!    `EnvCache::invalidate` and notify the UI).
+//! 2. After every successful resolve, the app hands the fresh
 //!    watched-path list to [`EnvWatcher::register`] keyed on
 //!    `(worktree, plugin)`.
 //! 3. When any watched file changes, the `notify` backend pushes an
@@ -67,7 +67,7 @@ pub type OnChange = Arc<dyn Fn(&Path, &str) + Send + Sync + 'static>;
 /// Filesystem watcher for env-provider cache invalidation.
 ///
 /// Cloning via `Arc` is the intended shared-ownership pattern — each
-/// Tauri command that wants to (de)register paths holds an
+/// caller that wants to (de)register paths holds an
 /// `Arc<EnvWatcher>`.
 pub struct EnvWatcher {
     /// Routing state shared with the background notify task.

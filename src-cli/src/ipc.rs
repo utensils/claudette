@@ -1,7 +1,7 @@
 //! IPC client that dials the local socket the GUI advertises in its
 //! discovery file.
 //!
-//! Wire format mirrors `src-tauri/src/ipc.rs`: line-delimited JSON,
+//! Wire format mirrors `src-egui/src/os/ipc.rs`: line-delimited JSON,
 //! each request prefixed with `{"token": "...", "id": ..., "method":
 //! "...", "params": ...}`. Each [`call`] is a single request/response
 //! round trip — we don't keep the connection alive across calls
@@ -18,7 +18,7 @@ use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 /// Per-response line-length ceiling. Mirrors the server-side cap in
-/// `src-tauri/src/ipc.rs`: a malformed or malicious peer can't drive
+/// `src-egui/src/os/ipc.rs`: a malformed or malicious peer can't drive
 /// unbounded memory growth by streaming bytes without a `\n`.
 const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
 

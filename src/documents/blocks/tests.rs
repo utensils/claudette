@@ -169,6 +169,47 @@ fn missing_and_broken_json_are_faults() {
     assert_eq!(x.blocks[3].line, 4);
 }
 
+/// The typed cause is for a reader in this process. What is serialized, and
+/// the English an agent or an older client reads, stay as they were.
+#[test]
+fn a_missing_json_fault_is_typed_and_reads_as_before() {
+    let x = extract(
+        r##"<cd-chart></cd-chart><cd-chart src=" c1 "></cd-chart><cd-chart src="#nope"></cd-chart>
+<cd-chart data="{}"></cd-chart>"##,
+    );
+    let script = r#"<script type="application/json">"#;
+    let want = [
+        (
+            Some(MissingJson::NoData),
+            "",
+            format!("has no JSON: give src=\"#id\" naming a {script}, or a data attribute"),
+        ),
+        (
+            Some(MissingJson::BadSrc { src: " c1 ".into() }),
+            "src",
+            format!("must be \"#\" followed by the id of a {script}"),
+        ),
+        (
+            Some(MissingJson::NoScript { id: "nope".into() }),
+            "src",
+            format!("names no {script} with that id in the document"),
+        ),
+    ];
+    for (b, (missing, field, message)) in x.blocks.iter().zip(want) {
+        let fault = b.result.as_ref().unwrap_err();
+        assert_eq!(fault.missing, missing);
+        let start = if field.is_empty() { "the block" } else { field };
+        assert_eq!(fault.to_string(), format!("{start} {message}"));
+        assert_eq!(
+            serde_json::to_value(fault).unwrap(),
+            json!({"field": field, "message": message})
+        );
+    }
+    // JSON that fails its schema is not missing.
+    let schema = x.blocks[3].result.as_ref().unwrap_err();
+    assert_eq!(schema.missing, None);
+}
+
 #[test]
 fn unknown_cd_tags_are_listed_separately() {
     let x = extract("<cd-widget></cd-widget>\n<cd-></cd->\n<cd-metrics data='[]'></cd-metrics>");

@@ -54,14 +54,14 @@ single-owner actor, or nothing.
 
 ## Table 3: every event, its emitter, and every listener
 
-For each Tauri event, IPC response, or remote-mirrored event the PR emits or changes: list the
-emitter, every listener (React hooks, the tray, notifications, the remote host's mirror, the CLI),
-and what happens when the listener isn't there yet (the webview is reloading, macOS has suspended
-JS while hidden, the remote client is disconnected).
+For each backend `Event`, IPC response, or remote-mirrored event the PR emits or changes: list the
+emitter, every listener (the app's event handlers, the tray, notifications, the remote host's mirror, the CLI),
+and what happens when the listener isn't there yet (the window is hidden, the app is still
+starting, the remote client is disconnected).
 
-- **Notification and sound work runs on the Rust side** (`src-tauri/AGENTS.md` "Notification architecture")
-  because webview JS is suspended when the window is hidden. A new attention signal that only the
-  webview handles never fires in the background.
+- **Notifications and sounds must not depend on a painted frame** (`src-egui/AGENTS.md`
+  "Notifications"). A new attention signal that only a view handles never fires while the window is
+  hidden.
 - **Ordering.** Does the listener assume events arrive in an order the emitter does not guarantee
   (two streams, a retry, a reconnect replay)?
 - **State derived from a stream** must be recoverable from a snapshot after a missed event, or the

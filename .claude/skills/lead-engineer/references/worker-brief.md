@@ -19,7 +19,7 @@ you. Never pick up another issue.
 - Read, in full: the issue (every acceptance bullet is required) and its comments, `AGENTS.md`, the
   `.github/instructions/*.instructions.md` files for the languages you touch, and the modules the
   lead named. Read the existing code you build on before writing new code. Business logic goes in
-  the `claudette` crate; Tauri commands stay thin wrappers.
+  the `claudette` crate; the app in `src-egui/` calls it.
 - For a bug, confirm it before fixing it: read the code path, reproduce it (a test, or the dev app
   via `make dev` and the `claudette-debug` skill), and prove it with a test that fails
   first. If the evidence contradicts the issue, stop and report to the lead instead of fixing a
@@ -57,7 +57,7 @@ you. Never pick up another issue.
   owner.
 - Do not start load generators to reproduce a flake. Anything you start in the background, stop by
   PID before you report, and check it is gone. Never stop processes by name: other workers run the
-  same names (`cargo`, `bun`, `claudette-app`, `vite`).
+  same names (`cargo`, `bun`, `claudette-app`, `claudette-egui`).
 - The machine is shared. A timeout in a test you did not touch is load: rerun that test once. If it
   fails again, report the exact failure.
 - Never bypass commit hooks or disable signing. If a commit fails on signing, leave the work staged
@@ -70,16 +70,14 @@ you. Never pick up another issue.
    only what applies to what you changed:
    - Rust: `make fmt lint-rust` (clippy with warnings denied), then `make test-rust T=<filter>` for
      your change, or plain `make test-rust` if you changed shared code.
-   - `src-tauri/`: `make check-tauri`. CI neither lints this crate nor runs its tests, so do it here.
-     Its clippy step reports existing warnings without failing; add no new ones in files you touch.
-     A test failing on code you didn't touch: check it on plain `origin/main` and report it as
-     pre-existing rather than fixing it in your PR.
-   - Frontend: `make typecheck lint-ui test-ui` (vitest does not type-check, so `typecheck` is
-     mandatory; ESLint is not in CI). Commit nothing to `bun.lock` you didn't intend.
+   - `src-egui/`: `make lint-egui test-egui` (`T=<filter>` works), and keep the size cap
+     (`src-egui/AGENTS.md`).
+   - `kit/`: `make typecheck test-kit kit` (vitest does not type-check). Commit nothing to
+     `bun.lock` you didn't intend.
    - Afterwards `git status --porcelain` must be empty (commit anything the formatter changed).
 
    If you changed or removed a command name, event name, settings key, translation key, CLI flag,
-   or visible text, search the Rust crates, `src/ui/src/`, `src-mobile/`, `plugins/`, and
+   or visible text, search the Rust crates, `assets/ui/`, `kit/`, `src/ui-mobile/`, `plugins/`, and
    `site/src/content/docs/` for it, then update and run every test that asserts on it.
 2. Update the user-facing docs if behavior changed (`AGENTS.md` "Documentation discipline":
    `site/src/content/docs/features/`, settings rows in `settings.mdx`, new pages registered in

@@ -1,0 +1,44 @@
+# Frozen from src-tauri/src/commands/factory/ipc.rs.
+# This is the contract for older CLIs, paired servers and phones.
+# Never regenerate it from egui's own lists.
+factory_list
+factory_get
+factory_status
+factory_create
+factory_update_settings
+factory_pause
+factory_resume
+factory_complete
+factory_archive
+factory_task_create
+factory_task_update
+factory_task_move
+factory_task_block
+factory_task_restart
+factory_task_link
+factory_backlog_reorder
+factory_run_spawn
+factory_run_resume
+factory_run_stop
+factory_review_spawn
+factory_run_report
+factory_runs
+factory_roles
+factory_decision_record
+factory_owner_action_add
+factory_owner_action_complete
+factory_lesson_record
+factory_events
+factory_usage
+factory_task_request_changes
+factory_insights
+factory_overview
+factory_run_nudge
+factory_describe_review_loop
+factory_review_loop_answer
+factory_review_loop_override
+factory_task_review_rounds
+factory_get_overview
+factory_task_story
+factory_portfolio
+factory_link_pr

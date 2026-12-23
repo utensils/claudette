@@ -1,11 +1,23 @@
 local M = {}
 
-local function gh(args)
+local function run_gh(args)
     local result = host.exec("gh", args)
     if result.code ~= 0 then
+        -- Checks can return valid JSON alongside a failing (1) or pending
+        -- (8) exit status. Keep normal CLI errors distinct from those rows.
+        if args[1] == "pr" and args[2] == "checks"
+            and (result.code == 1 or result.code == 8)
+            and result.stdout:match("^%s*%[")
+        then
+            return result.stdout
+        end
         error("gh failed: " .. result.stderr)
     end
-    return host.json_decode(result.stdout)
+    return result.stdout
+end
+
+local function gh(args)
+    return host.json_decode(run_gh(args))
 end
 
 -- A decoded JSON null is not nil, so every optional field is checked by type
@@ -360,45 +372,42 @@ function M.get_pull_request(args)
 end
 
 function M.create_pull_request(args)
+    -- Unlike list/view, gh pr create prints the URL and has no --json flag.
     local gh_args = {
         "pr", "create",
         "--title", args.title,
         "--body", args.body,
         "--base", args.base,
-        "--json", "number,title,state,url,headRefName,baseRefName",
     }
     if args.draft then
         table.insert(gh_args, "--draft")
     end
-    local data = gh(gh_args)
+    local output = run_gh(gh_args)
+    local url, number = output:match("(https?://%S-/pull/(%d+))/?%s*$")
+    if not number then
+        error("GitHub accepted the create command but returned no pull request URL. Refresh before trying again.")
+    end
     return {
-        number = data.number,
-        title = data.title,
+        number = tonumber(number),
+        title = args.title,
         state = args.draft and "draft" or "open",
-        url = data.url,
+        url = url,
         author = "",
-        branch = data.headRefName,
-        base = data.baseRefName,
+        branch = args.branch or "",
+        base = args.base,
         draft = args.draft or false,
     }
 end
 
 function M.merge_pull_request(args)
-    local data = gh({
-        "pr", "merge", tostring(args.number),
-        "--merge",
-        "--json", "number,title,state,url",
-    })
-    return {
-        number = data.number,
-        title = data.title,
-        state = "merged",
-        url = data.url,
-        author = "",
-        branch = "",
-        base = "",
-        draft = false,
-    }
+    -- Successful writes can have empty stdout. A merge queue may leave
+    -- the PR open, so use the provider's status instead of guessing.
+    run_gh({ "pr", "merge", tostring(args.number), "--merge" })
+    local ok, pr = pcall(M.get_pull_request, args)
+    if ok then return pr end
+    -- The write succeeded. Keep its receipt if the follow-up read failed.
+    -- The desktop refreshes the workspace independently after a merge.
+    return { number = args.number }
 end
 
 -- Normalize GitHub check state to canonical CiCheckStatus values.

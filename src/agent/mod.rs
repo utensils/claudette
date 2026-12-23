@@ -51,15 +51,16 @@ pub use codex_app_server::{
     build_codex_user_input_response_payload, is_codex_approval_tool_name,
     normalize_codex_reasoning_effort,
 };
+pub use environment::{APP_INFO_ENV, set_app_info};
 pub use harness::{
     AgentHarnessCapabilities, AgentHarnessKind, AgentSession, ClaudeCodeHarness,
     PersistentSessionStart,
 };
 pub use naming::{
     DEFAULT_CLAUDE_NAMING_MODEL, NamingTarget, WORKSPACE_NAMING_MODEL_SETTING_PREFIX,
-    default_auto_naming_model, generate_branch_name, generate_branch_name_with_target,
-    generate_session_name, generate_session_name_with_target, persist_claude_custom_title,
-    resolve_naming_model, sanitize_branch_name, workspace_naming_model_setting_key,
+    default_auto_naming_model, generate_branch_name_with_target, generate_session_name_with_target,
+    persist_claude_custom_title, persist_claude_custom_title_in, resolve_naming_model,
+    sanitize_branch_name, workspace_naming_model_setting_key,
 };
 pub use process::{AgentEvent, TurnHandle, run_turn, stop_agent, stop_agent_graceful};
 pub use provider_subagents::{

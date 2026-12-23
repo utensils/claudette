@@ -5,8 +5,8 @@
 //! Models live in `crate::model::factory` and `crate::model::factory_status`;
 //! raw and guarded table access in `crate::db::factory`. Every all-or-none
 //! write is one `Database` method with one transaction. The submodules below
-//! validate input and decide policy on top of those methods, and the Tauri
-//! commands, the CLI IPC handler and the agent MCP tools all call them, so
+//! validate input and decide policy on top of those methods, and the desktop
+//! app, the CLI IPC handler and the agent MCP tools all call them, so
 //! the three entry points stay in step.
 //!
 //! - [`state`]: factory lifecycle, tasks and the stage machine.

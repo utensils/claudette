@@ -27,22 +27,15 @@ impl OutputStream {
 }
 
 /// Callback for streaming subprocess output during a `host.exec_streaming`
-/// call. The Tauri-side implementation is [`WorkspaceTerminalFileSink`]
-/// (in `src-tauri/src/commands/env.rs`), which appends each line to the
-/// workspace-scoped output file at
-/// `$TMPDIR/claudette-workspace-terminal/<workspace_id>/terminal.output`.
-/// The Claudette Terminal tab tails that file, so xterm.js renders
-/// the live nix/direnv/mise output directly. The previous
-/// per-line `workspace_env_output` Tauri event and the
-/// `EnvProvisioningConsole` React component are gone — see the
-/// "promote Claudette Terminal" change.
+/// call. The desktop implementation is in
+/// `src-egui/src/terminal/transcript.rs`, which feeds the Claudette
+/// Terminal tab the live nix/direnv/mise output.
 ///
 /// Implementations should be cheap and non-blocking — the line is
 /// produced from the spawn task's reader loop, which is on the hot path
 /// of a 100k-line `nix print-dev-env -L`. Heavy work (rate-limit
 /// batching, file rotation) belongs in the implementor, not on the
-/// reader task. The bundled file sink caches an append-mode handle in a
-/// `Mutex<Option<File>>` so per-line cost is one `write_all` syscall.
+/// reader task.
 pub trait StreamingSink: Send + Sync {
     fn line(&self, plugin: &str, stream: OutputStream, line: String);
 }
@@ -644,7 +637,7 @@ async fn host_exec_streaming(
             // like env-direnv pipe `result.stdout` into
             // `host.json_decode`, and were relying on `host.exec`'s
             // exact-bytes contract. The sink view trims the line ending
-            // so xterm renderers don't get duplicate CRs.
+            // so terminal renderers don't get duplicate CRs.
             loop {
                 let prev_len = buf.len();
                 match reader.read_line(&mut buf).await {
@@ -805,7 +798,7 @@ async fn host_exec(
     command.stderr(std::process::Stdio::piped());
 
     let child = command.spawn().map_err(|e| {
-        // Preserve `NotFound` via the missing-CLI sentinel so a Tauri-layer
+        // Preserve `NotFound` via the missing-CLI sentinel so an app-layer
         // interceptor (e.g. around scm/env-provider commands) can surface
         // the MissingCli dialog instead of the raw subprocess error when a
         // plugin's declared CLI (like `gh`) isn't installed.
@@ -813,7 +806,7 @@ async fn host_exec(
         // Normalize `cmd` to its basename sans extension before emitting the
         // sentinel — a plugin that declares a full path (`C:\Tools\gh.exe`)
         // would otherwise produce `MISSING_CLI:C:\Tools\gh.exe`, which the
-        // Tauri-side `guidance_for` lookup can't match to the `gh` entry
+        // app-side `guidance_for` lookup can't match to the `gh` entry
         // (and whose drive-letter colon would also confuse a naive parser).
         let tool = normalize_cli_name(cmd);
         let msg = crate::missing_cli::map_spawn_err(&e, tool, || {

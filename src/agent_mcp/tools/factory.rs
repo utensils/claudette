@@ -11,7 +11,7 @@
 //!   derives the factory from the caller, and checks that every task and run
 //!   id named belongs to that factory. An id of another factory is reported
 //!   exactly like a missing one (`not_found`).
-//! - The result, a [`FactoryCall`], is executed by the app (Tauri side),
+//! - The result, a [`FactoryCall`], is executed by the app,
 //!   which calls one existing factory function per call and maps the result.
 //!
 //! [`tools_for`] is what `tools/list` shows a session: the lead tools to the

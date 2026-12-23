@@ -1,6 +1,6 @@
 //! Shared command core used by every public surface of Claudette.
 //!
-//! Tauri commands (GUI), the WebSocket JSON-RPC handler (`claudette-server`),
+//! The desktop app (GUI), the WebSocket JSON-RPC handler (`claudette-server`),
 //! the upcoming local-IPC handler used by the `claudette` CLI, and the CLI
 //! itself in remote-driven scenarios all dispatch into this module so a single
 //! implementation owns each operation.
@@ -18,6 +18,7 @@ pub mod review_changes;
 pub mod review_runs;
 pub mod review_turns;
 pub mod review_workspace;
+pub mod stray_worktree;
 pub mod workspace;
 pub mod workspace_sleep;
 
@@ -25,7 +26,7 @@ use std::fmt;
 
 /// Errors returned by ops. Each variant carries enough context for the caller
 /// to render a useful message — callers convert to their own error shape
-/// (`String` for Tauri commands and JSON-RPC, `anyhow::Error` for tests).
+/// (`String` for app commands and JSON-RPC, `anyhow::Error` for tests).
 #[derive(Debug)]
 pub enum OpsError {
     /// A required entity (repository, workspace, chat session) was not found.
@@ -93,7 +94,7 @@ pub enum WorkspaceChangeKind {
 
 /// Notification events that ops fire through [`OpsHooks::notification`].
 /// Mirrors the GUI's own `tray::NotificationEvent` so the lib stays free of
-/// any tauri-specific types.
+/// any UI-specific types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotificationEvent {
     Ask,

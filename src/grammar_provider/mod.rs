@@ -1,7 +1,7 @@
 //! Grammar provider — backend dispatcher for the `language-grammar`
 //! plugin kind. Surfaces TextMate grammars contributed by user and
 //! bundled plugins to the frontend so Shiki (chat + diffs) and
-//! Monaco (file editor) can register them.
+//! the file editor can use them.
 //!
 //! Unlike `scm` and `env-provider`, this dispatcher never invokes the
 //! Lua VM. Grammar plugins are purely declarative: the manifest names
@@ -23,7 +23,7 @@ use crate::plugin_runtime::manifest::PluginKind;
 const MAX_GRAMMAR_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Metadata about a single grammar contribution. Frontend consumes
-/// this to know which Shiki worker / Monaco language to register the
+/// this to know which language to register the
 /// grammar under, then issues a follow-up `read_language_grammar`
 /// call to fetch the actual JSON body.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -66,7 +66,7 @@ pub struct GrammarRegistry {
     pub grammars: Vec<GrammarInfo>,
 }
 
-/// Errors that the grammar provider exposes to Tauri commands and the
+/// Errors that the grammar provider exposes to app commands and the
 /// frontend. Strings are user-facing; keep them brief.
 #[derive(Debug, Clone, PartialEq)]
 pub enum GrammarError {
@@ -217,7 +217,7 @@ pub fn read_grammar(
     }
 
     // Path must be one the manifest declared. Without this check, a
-    // compromised webview could read any file inside the plugin dir.
+    // compromised caller could read any file inside the plugin dir.
     let declared = plugin
         .manifest
         .grammars
@@ -428,7 +428,7 @@ mod tests {
     fn read_grammar_rejects_path_not_declared_in_manifest() {
         // Even files that exist inside the plugin directory must be
         // refused unless the manifest declared them. Defends against
-        // a compromised webview reading arbitrary plugin files. The
+        // a compromised caller reading arbitrary plugin files. The
         // distinct `PathNotDeclared` variant lets logs/UI distinguish
         // an undeclared internal file from a directory-escape attempt.
         let dir = tempfile::tempdir().unwrap();

@@ -11,7 +11,11 @@ Claudette surfaces three related but distinct views:
 
 ## Composer usage meter
 
-The composer indicator picks a data source per backend:
+Click the small vertical bar to see the active provider and its usage windows. The readout uses the highest percentage used across those windows. If there’s no plan limit, it shows recorded tokens for this chat or the last 24 hours. The segmented meter beside it shows how much of the model’s context window you’re using.
+
+A narrow composer shows the bar alone or moves **Usage** into **More**. A restored tab first shows cached limits or local totals. Opening the meter or completing a turn enables live readings for that selection. Refreshes pause when the window loses focus. With `--no-background`, the meter uses local data, cached readings and updates from any agent you start.
+
+The provider determines which figures appear.
 
 | Backend kind | Data source |
 |---|---|
@@ -21,9 +25,11 @@ The composer indicator picks a data source per backend:
 | OpenAI API / Custom OpenAI / OpenRouter | Local-aggregate tokens + OpenRouter `/credits` balance when the active endpoint is OpenRouter |
 | Ollama | Local-aggregate tokens |
 
-Local-aggregate data comes from the `chat_messages.input_tokens` / `output_tokens` / `cost_usd` columns Claudette already writes for every turn. Nothing leaves your machine for those backends.
+Local-aggregate data comes from the `chat_messages.input_tokens` / `output_tokens` / `cost_usd` columns Claudette already writes for every turn. The local calculation runs on your machine. OpenRouter credits come from a separate provider request.
 
 ## Usage panel
+
+Type `/usage` or `/config usage` to open the panel over the current view. **Refresh** updates the provider cards. Scroll to **Usage by model** for the selected period. Press **Escape** or click outside the panel to return to the same view.
 
 The Usage panel lists a card per provider you use:
 
@@ -97,17 +103,23 @@ Press **Escape** or the close button to return to the tile you opened it from. A
 
 **Sessions** shows sessions started per day, split by **Repository**, **Backend** or **Model**, and lists them newest first with their turn counts. Split by backend or model, each session counts once, under the backend or model its turns used most. Sessions Claudette can't tie to their turns appear as **Unattributed**: sessions from before per-turn usage was recorded, sessions from deleted workspaces, and sessions whose chat has since moved to a new agent session (cleared, rolled back or switched harness).
 
-**Commits** shows commits per day and **Churn** shows lines changed per day, each split by **Repository** or **Workspace**. Unsplit, Churn stacks lines added over lines removed. Both list the sessions that made the commits, one row per session and day, with its commits and lines added and removed. Commits lists the newest first and Churn the largest first.
+**Commits** shows commits per day and **Churn** shows lines changed per day, each split by **Repository** or **Workspace**. With **None**, Churn stacks lines added over lines removed. Both list the sessions that made the commits, one row per session and day, with its commits and lines added and removed. Commits lists the newest first and Churn the largest first.
 
-In these three views, when a split has more than five parts, the four largest keep their own color and the rest are counted together as **Other**.
+Choose **None** in any of the three to see the total alone. When a split has more than five parts, the four largest keep their own color and the rest are counted together as **Other**.
 
-The Tokens detail view still shows the tile's number with an empty chart and list.
+The Tokens detail view still shows the tile's number with an empty chart and list. See **Usage by model** for recorded token counts.
 
-**New workspace** creates a workspace in the project you used most recently.
+On a narrow screen, Claudette moves the range and export controls below the figure and gives the plan usage controls a separate row. Use **Tab** and **Shift + Tab** to reach chart days and linked rows, then press **Space** or **Enter** to select one. Closing a report returns focus to its tile. The next report starts at the top.
+
+**New workspace** creates a workspace in the project you used most recently. **Shift-click** it to choose a different project or enter a name. Leave the name blank to generate one.
+
+If you reopen the sidebar at a large text size, the dashboard puts the range selector and **New workspace** on separate lines when needed. The metrics switch to a single column when two full tiles no longer fit.
 
 ### Needs you
 
-When an agent asks a question, waits for a tool approval (its own or one of its sub-agents') or finishes a plan, the workspace appears in the **Needs you** list with the question or the first line of the plan. **Answer** or **Review plan** opens that session. The list is hidden when nothing is waiting.
+When an agent asks a question, waits for a tool approval (its own or one of its sub-agents') or finishes a plan, the workspace appears in the **Needs you** list with the question or the first line of the plan. **Answer** or **Review plan** opens that session. The list is hidden when nothing is waiting. A tool approval and a worker approval in the same chat share one link. Opening it leaves both decisions for you to review.
+
+In a short native chat window, the pending request takes priority so you can read it and see the available responses together. Choose **Composer** to edit your draft or queue a message, then **Review request** to return. Switching between the two keeps the draft and queue intact.
 
 ### Active workspaces
 
@@ -136,6 +148,8 @@ Each workspace card's footer shows:
 Parts with nothing to show are left out.
 
 ### Analytics
+
+Workspace cards show the target branch when it is configured or already resolved. Scroll past the active workspace cards and select **Analytics** to expand or collapse the charts. The dashboard range also applies to costs on workspace cards and group totals. **Usage by model** has its own range. Archived workspaces remain available below Analytics.
 
 The collapsible analytics section exposes:
 

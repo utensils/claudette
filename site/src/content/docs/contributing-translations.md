@@ -11,42 +11,36 @@ If you're looking to *use* Claudette in another language rather than contribute 
 
 ## What's localized today
 
-The app ships with five complete translations:
+The app ships seven languages: English (`en`, the baseline), Spanish (`es`), Brazilian Portuguese (`pt-BR`), Japanese (`ja`), Simplified Chinese (`zh-CN`), German (`de`), and French (`fr`).
 
-- **English (`en`)** is the baseline: the full UI (buttons, tooltips, settings, modals, chat, sidebar) plus the system tray menu, native notifications, and the quit-confirm dialog.
-- **Spanish (`es`)** — complete.
-- **Brazilian Portuguese (`pt-BR`)** — complete.
-- **Japanese (`ja`)** — complete.
-- **Simplified Chinese (`zh-CN`)** — complete.
+Coverage varies. French is nearly complete. The others have the factory, dashboard, and scheduler strings, but large parts of chat, settings, and dialogs are still untranslated, which makes them a good place to help.
 
-Each translation covers the full UI plus the system tray menu, native notifications, and the quit-confirm dialog.
-
-Missing translation keys fall back to English at runtime, so a partially translated language is safe to ship — anything not yet translated simply shows in English until someone fills it in.
+Missing translation keys fall back to English at runtime, so a partially translated language is safe to ship.
 
 ## How it works
 
-Translations live in the [Claudette repository](https://github.com/utensils/Claudette) as plain JSON files. Each language gets its own folder, and translating is mostly a matter of editing key/value pairs:
+Translations live in the [Claudette repository](https://github.com/utensils/Claudette) as plain JSON files, one folder per language:
 
-- **Frontend strings** live in `src/ui/src/locales/<lang>/` and are split across five files by area (`common`, `chat`, `modals`, `settings`, `sidebar`).
+- **App strings** live in `assets/ui/locales/<lang>/`, split into files by area (`common`, `chat`, `modals`, `settings`, `sidebar`, and others). The build packs every folder there into the app.
 - **Tray, notification, and quit-dialog strings** live in `src/locales/<lang>/tray.json`.
 
-Both sides use the same `{{name}}` placeholder syntax for inserting dynamic values, so you only need to learn one convention.
+Both use the same `{{name}}` placeholder syntax for dynamic values.
 
 ## How to contribute a translation
 
-1. **Open an issue** on GitHub to claim the language you want to translate. This stops two contributors from duplicating effort.
+1. **Open an issue** on GitHub to claim the language, so two people don't duplicate effort.
 2. **Fork the repository** and create a feature branch.
-3. **Copy the English locale folders** to a new folder named with your language code (`fr`, `de`, `pt`, `pt-BR`, etc.) and translate the values. Keep the keys exactly as they are.
-4. **Register your language** so the app knows it exists — this is a small change to two files (one TypeScript, one Rust). The exact steps are in the [Contributing Guide on GitHub](https://github.com/utensils/Claudette/blob/main/CONTRIBUTING.md#translating-claudette).
-5. **Open a pull request.** CI runs a key-parity check on the backend (`src/locales/<lang>/tray.json`) that fails if any of the locales it knows about disagree on which keys exist — note that adding a brand-new backend locale also means extending that test to include your locale. The frontend doesn't enforce parity; partial translations are fine and rely on English fallback for any keys you haven't filled in yet.
+3. **Edit or add the files.** For a new language, copy the English folders to a folder named with your language code and translate the values. Keep the keys exactly as they are.
+4. **Register a new language** with a few lines of Rust. The steps are in the [Contributing Guide](https://github.com/utensils/Claudette/blob/main/CONTRIBUTING.md#translating-claudette).
+5. **Open a pull request.** CI checks that `tray.json` has the same keys in every language, that the factory files are complete, and that no translation uses a placeholder English doesn't have.
 
-If you only want to fix a typo or polish wording in an existing language, the process is even simpler — edit the relevant JSON file and open a PR. No registration step is required.
+To fix a typo or polish wording, edit the JSON file and open a PR. No registration step is needed.
 
 ## A few translator tips
 
 - **Don't translate `{{placeholder}}` tokens.** They're swapped in at runtime; translating them will break the rendered string.
 - **Watch for tight UI space.** Some labels (especially in the sidebar and tray menu) have limited room. Prefer concise wording where the language allows.
-- **Plural forms** use i18next's `_one` / `_other` key convention. If English provides both, please provide both in your language too — i18next will pick the right one based on the count.
+- **Plural forms** use the `_one` / `_other` key convention. If English provides both, please provide both in your language too; the app picks one based on the count.
 
 ## Questions?
 

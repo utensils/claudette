@@ -2,7 +2,7 @@
 //! verifies the GUI's PID is still alive, and returns the IPC socket
 //! address + auth token.
 //!
-//! Mirrors `claudette-tauri/src/app_info.rs` — both files target the
+//! Mirrors `src-egui/src/os/ipc.rs` — both files target the
 //! same on-disk location with the same JSON shape. Stale records (PID
 //! gone, e.g. GUI crashed without unlinking) are reported as "GUI not
 //! running" rather than blindly dialed.
@@ -16,9 +16,9 @@ const STATE_SUBDIR: &str = "Claudette";
 
 /// Discovery record persisted by the running GUI.
 ///
-/// Mirrors `claudette_tauri::app_info::AppInfo`. We re-declare the type
+/// Mirrors the desktop app's `os::ipc::AppInfo`. We re-declare the type
 /// here rather than depending on the GUI crate so the CLI doesn't pull
-/// `tauri` (and a webview) into its build.
+/// the GUI toolkit into its build.
 #[derive(Debug, Clone, Deserialize)]
 pub struct AppInfo {
     pub pid: u32,
@@ -109,7 +109,7 @@ fn pid_alive(pid: u32) -> bool {
 
 #[cfg(windows)]
 fn pid_alive(pid: u32) -> bool {
-    // Mirrors `claudette-tauri::boot_probation::is_pid_alive`: open the
+    // Mirrors the desktop app's `os::boot_probation::is_pid_alive`: open the
     // process with the most narrowly scoped right that lets us call
     // `GetExitCodeProcess`, then treat `STILL_ACTIVE` (259) as "alive"
     // and any other exit code (or `OpenProcess` returning NULL because

@@ -1,0 +1,68 @@
+{
+  "general": { "positionEncodings": ["utf-16", "utf-8", "utf-32"] },
+  "window": { "workDoneProgress": true },
+  "workspace": {
+    "applyEdit": true,
+    "configuration": true,
+    "workspaceFolders": true,
+    "workspaceEdit": { "documentChanges": true },
+    "didChangeConfiguration": {},
+    "executeCommand": {},
+    "diagnostics": { "refreshSupport": true }
+  },
+  "textDocument": {
+    "synchronization": { "didSave": true },
+    "completion": {
+      "contextSupport": true,
+      "completionItem": {
+        "snippetSupport": true,
+        "documentationFormat": ["markdown", "plaintext"],
+        "deprecatedSupport": true,
+        "preselectSupport": true,
+        "tagSupport": { "valueSet": [1] },
+        "insertReplaceSupport": true,
+        "labelDetailsSupport": true,
+        "insertTextModeSupport": { "valueSet": [1, 2] },
+        "resolveSupport": {
+          "properties": ["documentation", "detail", "additionalTextEdits"]
+        }
+      },
+      "completionItemKind": {
+        "valueSet": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+      },
+      "completionList": { "itemDefaults": ["editRange", "insertTextFormat", "data"] }
+    },
+    "hover": { "contentFormat": ["markdown", "plaintext"] },
+    "signatureHelp": {
+      "contextSupport": true,
+      "signatureInformation": {
+        "documentationFormat": ["markdown", "plaintext"],
+        "activeParameterSupport": true,
+        "parameterInformation": { "labelOffsetSupport": true }
+      }
+    },
+    "definition": { "linkSupport": true },
+    "references": {},
+    "rename": { "prepareSupport": true },
+    "formatting": {},
+    "codeAction": {
+      "isPreferredSupport": true,
+      "disabledSupport": true,
+      "dataSupport": true,
+      "resolveSupport": { "properties": ["edit"] },
+      "codeActionLiteralSupport": {
+        "codeActionKind": {
+          "valueSet": ["", "quickfix", "refactor", "refactor.extract", "refactor.inline", "refactor.rewrite", "source", "source.organizeImports", "source.fixAll"]
+        }
+      }
+    },
+    "diagnostic": {},
+    "publishDiagnostics": {
+      "versionSupport": true,
+      "dataSupport": true,
+      "codeDescriptionSupport": true,
+      "tagSupport": { "valueSet": [1, 2] }
+    }
+  },
+  "experimental": { "serverStatusNotification": true }
+}

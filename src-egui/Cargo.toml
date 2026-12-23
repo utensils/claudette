@@ -1,0 +1,279 @@
+[package]
+name = "claudette-egui"
+version = "0.30.0"
+edition = "2024"
+default-run = "claudette-egui"
+description = "Native egui desktop shell for Claudette"
+license = "MIT"
+
+[[bin]]
+name = "claudette-egui"
+path = "src/main.rs"
+
+[[bin]]
+name = "claudette-voice"
+path = "src/bin/claudette-voice/main.rs"
+required-features = ["voice-worker"]
+
+[features]
+default = []
+# Opt-in localhost automation server for UAT and debugging.
+# Always available in debug builds; disabled in release builds unless enabled.
+debug-server = []
+# Built separately from the GUI. Never link Candle, or an audio library, into it.
+# `cpal` and `windows` are target dependencies: macOS captures in the Swift bridge.
+voice-worker = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tokenizers", "dep:cpal", "dep:windows"]
+
+[dependencies]
+# Match the original desktop's Distil-Whisper backend and model format.
+candle-core = { version = "=0.9.2", optional = true }
+candle-nn = { version = "=0.9.2", optional = true }
+candle-transformers = { version = "=0.9.2", optional = true }
+tokenizers = { version = "0.22", default-features = false, features = ["onig"], optional = true }
+claudette = { path = ".." }
+# The renderer is per platform: native Metal through `wgpu` on macOS, OpenGL
+# (`glow`) on Linux and Windows. See the target sections below.
+#
+# No `clipboard`, `links` or `default_fonts`: `clipboard` drags in
+# `arboard`'s `image-data` (the `image` / `tiff` / `zune-jpeg` codecs), and
+# `links` pulls `webbrowser`. `os/clipboard.rs` handles copy, paste and
+# `OpenUrl` itself (text-only `arboard`, the `open` crate), and
+# `theme/fonts.rs` embeds egui's default faces deflated (`build.rs`).
+# `accesskit` is what screen readers talk to.
+eframe = { version = "0.38", default-features = false, features = ["accesskit"] }
+# `experimental` only makes the widget style types public (`theme/fields.rs`).
+egui = { version = "0.38", features = ["experimental"] }
+# Markdown in chats and previews (`ui/markdown/parse.rs`), without its HTML
+# writer or command line.
+pulldown-cmark = { version = "0.13", default-features = false }
+# Same DFA feature set as tracing's filters, also used for TextMate plugin rules.
+regex-automata = { version = "0.4", default-features = false, features = ["std", "dfa-build", "dfa-search", "nfa-pikevm", "syntax"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "fs", "net", "io-util"] }
+# Upstream calls from the translating gateway (`backend/gateway.rs`) and the
+# Settings network actions (backend Test / Refresh, the OpenPeon and
+# Community registries); the core links the same version and features, so
+# no new crate is compiled.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+uuid = { version = "1", features = ["v4"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+open = { version = "5", features = ["shellexecute-on-windows"] }
+raw-window-handle = "0.6"
+rusqlite = { version = "0.34", features = ["bundled"] }
+libghostty-vt = "0.2"
+portable-pty = "0.8"
+png = "0.18"
+# Cell measurements for the large-file viewport (same version as the CLI).
+unicode-width = "0.2"
+# The order of Arabic and Hebrew text (`ui/bidi.rs`); egui has none.
+unicode-bidi = "0.3"
+percent-encoding = "2"
+# Line/word diffs for the git gutter and diff viewer: slice API only (no
+# `text` feature), the same zero-dependency build the core crate uses.
+similar = { version = "2", default-features = false }
+# Inflates the embedded locale bundles (`i18n.rs`); already linked by the core.
+flate2 = "1"
+# The CLI IPC socket and its discovery file (`os/ipc.rs`); both already
+# linked by the core.
+interprocess = { version = "2", features = ["tokio"] }
+dirs = "6"
+# Text-only system clipboard (`os/clipboard.rs`): no `image-data`, so no
+# image codecs.
+arboard = { version = "3", default-features = false }
+# "Share this machine" (`backend/remote/host.rs`): the WSS transport,
+# pairing and TLS from the server crate, serving this shell's own sessions
+# in-process. `async-trait` implements its `RpcHost`; `gethostname` names
+# this device when pairing. All are already in the workspace tree at the same
+# versions. mDNS is per platform: Bonjour (`dns_sd`, part of libSystem) on
+# macOS, `mdns-sd` elsewhere (see the target sections below).
+claudette-server = { path = "../src-server", default-features = false }
+async-trait = "0.1"
+gethostname = "1"
+# The Share modal's pairing QR code (`views/remote/qr.rs`): Nayuki's
+# reference encoder, pure Rust with no dependencies; egui paints the
+# modules as rectangles.
+qrcodegen = "1.8"
+# The share's self-signed certificate (`backend/remote/cert.rs`): the
+# version and features rustls already links, so nothing new compiles.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+# The signed updater (`backend/updater/`): minisign verification of release
+# artifacts, their sha256, and the base64 key / signature encoding Tauri's
+# updater uses (the staged `.app.tar.gz` is unpacked with the system `tar`). All linked by the core at
+# these versions, so no new crate is compiled.
+minisign-verify = "0.2"
+sha2 = "0.10"
+hex = "0.4"
+base64 = "0.22"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+# Private startup directory for interactive zsh prompt integration.
+tempfile = "3"
+
+# Wayland's data-control clipboard, which `egui-winit` enabled before the
+# clipboard moved into the shell (X11 needs nothing extra).
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wayland", "x11"] }
+# Emoji from the system's colour font (`theme/script_fonts.rs`).
+epaint = { version = "0.38", default-features = false, features = ["color_fonts"] }
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+# Plain window pixels where there is no GPU (`repaint/soft.rs`).
+softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen", "x11", "x11-dlopen"] }
+# GNOME draws no title bar for a Wayland app; winit draws one there.
+winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita"] }
+# The tray as a StatusNotifierItem (`os/tray_sni.rs`): pure Rust over D-Bus.
+# Not on Tokio: `eframe`'s screen reader bridge shares its `zbus` and is not.
+ksni = { version = "0.3", default-features = false, features = ["async-io"] }
+
+# System tray and (macOS) menu bar (`os/tray.rs`, `os/menu.rs`): the same
+# `tray-icon` / `muda` versions, AppKit / Win32 only.
+# Linux uses `ksni` (above) so as not to pull in GTK and libappindicator.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+tray-icon = { version = "0.21", default-features = false }
+
+# Native window chrome (traffic-light inset); same versions winit already uses.
+# Metal renderer: `wgpu` with only the Metal backend and the WGSL front end
+# (no Vulkan, DX12, GL or WebGL), drawing straight into a `CAMetalLayer`
+# instead of going through Apple's OpenGL-on-Metal layer.
+[target.'cfg(target_os = "macos")'.dependencies]
+candle-core = { version = "=0.9.2", features = ["metal"], optional = true }
+candle-nn = { version = "=0.9.2", features = ["metal"], optional = true }
+candle-transformers = { version = "=0.9.2", features = ["metal"], optional = true }
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features"] }
+egui-wgpu = { version = "0.38", default-features = false, features = ["macos-window-resize-jitter-fix"] }
+wgpu = { version = "30", default-features = false, features = ["metal", "wgsl", "std", "parking_lot"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSAccessibility",
+    "NSAppearance",
+    "NSApplication",
+    "NSBitmapImageRep",
+    "NSButton",
+    "NSControl",
+    "NSEvent",
+    "NSFontManager",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSPasteboard",
+    "NSResponder",
+    "NSScreen",
+    "NSSharingService",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "NSArray",
+    "NSData",
+    "NSDictionary",
+    "NSError",
+    "NSFileManager",
+    "NSGeometry",
+    "NSObject",
+    "NSProcessInfo",
+    "NSString",
+    "NSURL",
+    "NSURLRequest",
+    "NSURLResponse",
+    "NSValue",
+] }
+block2 = "0.6"
+# Notification banners whose click opens the workspace (`os/toast.rs`).
+objc2-user-notifications = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "bitflags",
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationResponse",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+] }
+# Documents as written (`webview/`): bindings only, WebKit is in the OS.
+objc2-web-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-app-kit",
+    "objc2-core-foundation",
+    "WKContentRuleList",
+    "WKContentRuleListStore",
+    "WKFrameInfo",
+    "WKNavigation",
+    "WKNavigationAction",
+    "WKNavigationDelegate",
+    "WKPreferences",
+    "WKScriptMessage",
+    "WKScriptMessageHandler",
+    "WKSnapshotConfiguration",
+    "WKURLSchemeHandler",
+    "WKURLSchemeTask",
+    "WKUserContentController",
+    "WKUserScript",
+    "WKWebView",
+    "WKWebViewConfiguration",
+    "WKWebsiteDataStore",
+] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+# Native recycle bin support on Windows and the FreeDesktop Trash on Linux.
+trash = "5"
+# The Apple build uses ImageIO. Other desktops reuse the workspace image
+# library without its default (rayon, AV1, EXR, TIFF, ...) codec set.
+image = { version = "0.25", default-features = false, features = ["jpeg", "bmp", "gif", "webp", "ico", "png"] }
+eframe = { version = "0.38", default-features = false, features = ["glow"] }
+# Nearby browse and the share's advertisement off macOS
+# (`backend/remote/mdns.rs`): the server crate's own `mdns-sd` advertiser.
+claudette-server = { path = "../src-server", default-features = false, features = ["mdns"] }
+mdns-sd = "0.12"
+# The voice worker's microphone capture (ALSA / WASAPI).
+cpal = { version = "0.17", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# The voice worker's SAPI recognizer.
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_Media_Audio",
+    "Win32_Media_Speech",
+], optional = true }
+# The recording handed to SAPI, and verified model downloads.
+tempfile = "3"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+# The Windows `.exe` icon.
+tauri-winres = "0.3"
+# Flatten and deflate `assets/ui/locales` into per-language bundles.
+serde_json = "1"
+flate2 = "1"
+# egui's default faces (Ubuntu Light, Hack, egui-icons), deflated into the
+# binary instead of linked raw (`theme/fonts.rs`); the version egui uses.
+epaint_default_fonts = "0.38"
+
+[dev-dependencies]
+# Exercise the portable file preview decoder on Apple test runners too.
+image = { version = "0.25", default-features = false, features = ["jpeg", "bmp", "gif", "webp", "ico", "png"] }
+tempfile = "3"
+# Builds `.app.tar.gz` fixtures for the updater's unpack test (the shell
+# itself unpacks with the system `tar`).
+tar = "0.4"
+# Tests that lay out text without `fonts::definitions()` keep egui's
+# built-in faces (dev-dependency features stay out of the release build).
+egui = { version = "0.38", features = ["default_fonts"] }

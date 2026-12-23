@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build + deploy claudette-app.exe to a Windows target.
+# Build + deploy the desktop app (as claudette-app.exe) to a Windows target.
 # Usage: deploy-win.sh {arm64|x64}
 #
 # - arm64: defaults to James's local test VM at 172.16.52.129, OneDrive
@@ -56,6 +56,6 @@ ssh -o StrictHostKeyChecking=accept-new "$HOST" \
   'Stop-Process -Name claudette-app -Force -ErrorAction SilentlyContinue' || true
 echo "Copying to $HOST:$REMOTE_PATH ..."
 scp -o StrictHostKeyChecking=accept-new \
-  "target/$TRIPLE/release/claudette-app.exe" "$HOST:$REMOTE_PATH"
+  "target/$TRIPLE/release-egui/claudette-egui.exe" "$HOST:$REMOTE_PATH"
 echo
 echo "Deployed. Double-click claudette-app.exe on the remote Desktop to run."

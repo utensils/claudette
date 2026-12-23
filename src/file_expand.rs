@@ -115,23 +115,58 @@ pub async fn write_worktree_file(
         return Err("path escapes worktree".to_string());
     }
 
-    // Reject the file path itself if it's a symlink pointing outside the
-    // worktree (canonicalize follows links). When the file already exists,
-    // verify its canonical path is still inside the worktree.
-    if let Ok(file_canonical) = tokio::fs::canonicalize(&joined).await
-        && !file_canonical.starts_with(&worktree_canonical)
-    {
-        return Err("path escapes worktree".to_string());
-    }
-
     let final_path = parent_canonical.join(
         joined
             .file_name()
             .ok_or_else(|| "no file name".to_string())?,
     );
+
+    // Reject dangling symlinks/reparse points and targets outside the worktree,
+    // while allowing valid symlinks whose target stays inside the worktree
+    // (e.g. `CLAUDE.md -> AGENTS.md`).
+    if let Ok(meta) = tokio::fs::symlink_metadata(&final_path).await
+        && is_symlink_or_reparse(&meta)
+    {
+        let target_canonical = tokio::fs::canonicalize(&final_path)
+            .await
+            .map_err(|_| "dangling symlink cannot be written".to_string())?;
+        if !target_canonical.starts_with(&worktree_canonical) {
+            return Err("path escapes worktree".to_string());
+        }
+    } else if let Ok(file_canonical) = tokio::fs::canonicalize(&final_path).await
+        && !file_canonical.starts_with(&worktree_canonical)
+    {
+        return Err("path escapes worktree".to_string());
+    }
+
     tokio::fs::write(&final_path, content)
         .await
         .map_err(|e| format!("write: {e}"))
+}
+
+/// A fingerprint of a file's content, to notice that it changed: the UI makes
+/// one of what it read or wrote, and whoever writes compares it with the file.
+/// Not to be stored.
+pub fn fingerprint(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
+
+/// True when `meta` is a symlink or (on Windows) a reparse point / junction.
+fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
 }
 
 /// Read a file at an already-authorized absolute path, with binary

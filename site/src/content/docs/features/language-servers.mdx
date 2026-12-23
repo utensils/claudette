@@ -1,0 +1,84 @@
+---
+title: Language Servers
+description: Completions, errors, definitions, renames and formatting in the file editor, from the language servers on your computer.
+---
+
+The [file editor](/claudette/features/file-editor/) can use the language servers you have installed, such as rust-analyzer, gopls or Pyright. They add completions with documentation, errors as you type, Go to Definition, references, renames, quick fixes and formatting.
+
+Claudette never downloads or installs a server. Without one, the editor suggests words from the file, as before.
+
+## Set up a language
+
+Install the server for your language and open a file. Claudette looks for it on the workspace's `PATH`, so a server that direnv, mise or a Nix dev shell provides for one project is found too.
+
+| Language | Servers, in order of preference |
+|---|---|
+| Rust | `rust-analyzer` |
+| TypeScript, JavaScript | `typescript-language-server`, `vtsls`, TypeScript 7's `tsc` |
+| Python | `basedpyright-langserver`, `pyright-langserver`, `ty`, `pylsp`, `jedi-language-server`, `ruff` |
+| Go | `gopls` |
+| C, C++, Objective-C | `clangd` |
+| Lua | `lua-language-server`, `emmylua_ls` |
+| Nix | `nixd`, `nil` |
+| Zig | `zls` |
+| Swift | `sourcekit-lsp` |
+| Java | `jdtls` |
+| Kotlin | `kotlin-lsp`, `kotlin-language-server` |
+| C# | `csharp-ls`, `OmniSharp` |
+| Ruby | `ruby-lsp`, `solargraph` |
+| PHP | `intelephense`, `phpactor` |
+| Elixir | `elixir-ls`, `expert`, `nextls` |
+| Haskell | `haskell-language-server-wrapper`, `haskell-language-server` |
+| OCaml | `ocamllsp` |
+| Scala | `metals` |
+| Dart | `dart` |
+| Shell script | `bash-language-server` |
+| Terraform | `terraform-ls`, `tofu-ls` |
+| CSS, HTML, JSON | `vscode-langservers-extracted` |
+| YAML | `yaml-language-server` |
+| TOML | `taplo`, `tombi` |
+| Svelte | `svelteserver` |
+
+**Settings → Editor** lists the languages, whether a server was found or is running, and how to install the missing ones. Under **Configure** you can set another command and its arguments, restart a server, or turn one language off. The command is a path or a name on your `PATH`. Quotes keep spaces in an argument together.
+
+## In the editor
+
+| Action | macOS | Linux / Windows |
+|---|---|---|
+| Show completions | `⌃Space` | `Ctrl+Space` |
+| Accept a completion | `Enter` or `Tab` | `Enter` or `Tab` |
+| Show the parameters of a call | `⇧⌘Space` | `Ctrl+Shift+Space` |
+| Go to Definition | `F12` or `⌘`-click | `F12` or `Ctrl`-click |
+| Find References | `⇧F12` | `Shift+F12` |
+| Go Back | `⌃-` | `Alt+←` |
+| Rename Symbol | `F2` | `F2` |
+| Quick Fix | `⌘.` | `Ctrl+.` |
+| Next / Previous Problem | `F8` / `⇧F8` | `F8` / `Shift+F8` |
+| Format Document | `⇧⌥F` | `Ctrl+Shift+I` (Linux), `Shift+Alt+F` (Windows) |
+
+All but the completion and parameter keys can be changed under **Settings → Keyboard**. The commands are also in the **Edit** and **Go** menus, the right-click menu and the command palette. A command that the server doesn't offer is disabled or left out.
+
+- **Completions** appear as you type. Imports they need are added at the top of the file. In a snippet, `Tab` and `Shift+Tab` move between the places to fill in, and `Escape` ends it.
+- **Problems** are underlined, tint their line number and are counted beside the path. Click the count to visit them. Point at one to read it.
+- **Hover** over a name to see its type and documentation.
+- **Go to Definition** opens files of libraries outside the workspace read-only.
+- **Renames** can change many files. Open files with unsaved edits stay unsaved; the others are written to disk. Either every file is changed or none: if you or an agent edits one of them meanwhile, or a file can't be written, Claudette puts the others back and tells you which file it was. It never overwrites an edit that someone else made in the meantime, and names any file it had to leave changed. Undo takes back the change in the file you are in; for files that were not open, use git.
+- **Format Document** uses the server when it can format, and the editor's own formatter otherwise.
+
+The row with the path also shows the server, and what it is busy with.
+
+## When servers run
+
+A server starts with the first file of its language and is shared by the files of a project in one workspace. It stops ten minutes after the last use, two minutes after you go to another workspace or close its last file, and at once when the workspace sleeps, is archived or deleted, or Claudette quits. At most four run at a time; the one unused for longest makes room, starting with workspaces that are not on screen. A server that crashes is started again. After three crashes in a row, each less than ten minutes after its start, it stays off until you restart it under **Settings → Editor**.
+
+Servers use memory of their own, and large projects can take gigabytes. When all of them together use more than a quarter of the computer's memory, Claudette stops those of workspaces that are not on screen, the one unused for longest first. They start again when you go back. The workspace you are looking at keeps its servers; set another command or turn the language off if that is too much. rust-analyzer builds into its own folder under `target`, so it doesn't block your `cargo` commands.
+
+## Untrusted code
+
+A language server runs code from the project: build scripts, macros and plugins. In a workspace with [code from a fork](/claudette/features/untrusted-code/) no server starts until you allow the code. Until then the editor suggests words from the file.
+
+## Limits
+
+- Workspaces on a [paired device](/claudette/features/remote-workspaces/) have word suggestions only.
+- Files over 2 MB are not sent to a server.
+- Each language has one server. A linter can't run beside it.

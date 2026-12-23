@@ -1,9 +1,37 @@
 ---
 title: Integrated Terminal
-description: Multi-tab terminal with xterm.js, running inside each workspace's worktree.
+description: Use terminal tabs and split panes inside each workspace’s worktree.
 ---
 
-Claudette includes a full-featured terminal emulator built with **xterm.js** and **portable-pty**, running natively alongside your agent sessions.
+Claudette runs shells alongside your agent sessions through **portable-pty**, with Ghostty’s **libghostty-vt** terminal engine.
+
+Use **Show Claudette terminal** from the command palette to see workspace setup, environment provider output and Bash commands. This tab is read-only. Closing it hides the transcript and leaves running jobs alone. Use **+ → New terminal** to run your own commands.
+
+On light themes, Claudette darkens hard-to-read standard ANSI text on the terminal’s default background. Colors set by the program through truecolor, a custom palette or an explicit background stay as specified.
+
+### Following a background command
+
+When Claude Code starts a background Bash command, open **Agents → Processes** and click the command to follow its output. The Claudette terminal combines output from the workspace’s chats. Output continues after a reply finishes and while you work in another tab.
+
+When Claude responds to a completed task, the reply appears in the chat that started it. You can answer a question, approve or deny a command, or stop the reply there. Queued messages wait for the reply to finish. If you press **Stop**, the queue stays paused until you resume it or send a message.
+
+Hover over the Claudette terminal tab and click the stop icon to stop its current job. When several jobs are running, you can right-click a specific job in **Processes** instead. Check the command in the confirmation dialog, then choose **Stop** or **Cancel**. The other jobs keep running.
+
+Use **Shift + Page Up** and **Shift + Page Down** to page through shell history, or drag the scrollbar. On macOS, **⌘↑** and **⌘↓** jump to the top and bottom. **⌘K** clears scrollback. **⌘←**, **⌘→** and **⌘Backspace** send the shell’s beginning-of-line, end-of-line and erase-to-start shortcuts.
+
+### Selecting text and using terminal apps
+
+Drag to select text, double-click a word or triple-click a line. Right-click a selection for **Copy**. The shell menu also has **Paste** and **Clear terminal**. Read-only output tabs omit Paste.
+
+Copy clears the selection. After you choose a menu action or dismiss the menu with Escape, you can type or paste immediately. On macOS use **⌘C** to copy, **⌘V** to paste and **Ctrl+C** to interrupt the running program. The menu shows your current shortcut bindings.
+
+When a terminal program handles mouse input, clicks, drags and wheel events go to that program. Hold **Shift** while selecting to use the native selection controls. Drag a divider to resize the shells on either side. Each program receives its updated terminal size.
+
+### Viewing images
+
+Programs that support the Kitty graphics protocol can show images inline. For example, if you have `viu` installed, try `viu -t -w 32 logo.png` in a directory containing an image named `logo.png`. The viewer reads your file and sends the pixels through the terminal.
+
+If a viewer asks which output mode to use, choose Kitty graphics with direct transmission. Claudette accepts PNG, RGB and RGBA data, including images placed with Unicode placeholders. It disables requests to read files, temporary files and shared memory on behalf of terminal programs. Ordinary text copy and paste still use the text clipboard.
 
 ## Opening the Terminal
 
@@ -13,7 +41,7 @@ Terminals are tabs in the workspace tab strip, beside your chats, diffs and open
 
 A workspace starts with no terminal tab. The exception is a workspace with a [setup script](/claudette/features/per-repo-settings/): when the script starts, its **Claudette Terminal** tab joins the strip so you can watch the output live. The chat stays selected.
 
-Terminal tabs you open stay in the strip across restarts. Terminal tabs from earlier versions, which opened a **Terminal 1** in every workspace, stay hidden. Open a new terminal from **+** when you want one.
+Drag a terminal tab to move it among your chats and files. Claudette remembers the tab order across restarts. Opening a restored shell starts a new process. Terminal tabs from earlier versions, which opened a **Terminal 1** in every workspace, stay hidden. Open a new terminal from **+** when you want one.
 
 ## Multi-Tab Support
 
@@ -37,7 +65,7 @@ Every terminal tab can be split into multiple panes side-by-side or stacked, so 
 - **Split side-by-side** (vertical divider): `⌘D` on macOS, `Ctrl+Shift+D` on Linux/Windows.
 - **Split stacked** (horizontal divider): `⌘⇧D` on macOS, `Ctrl+Shift+Alt+D` on Linux/Windows.
 - **Close the focused pane**: `⌘W` on macOS, `Ctrl+Shift+W` on Linux/Windows. When only one pane is left, this closes the enclosing tab.
-- **Move focus between panes**: `⌘⌥←/→/↑/↓` on macOS, `Ctrl+Alt+←/→/↑/↓` on Linux. You can also click any pane to focus it.
+- **Move focus between panes** with `Option + arrow` on macOS or `Alt + arrow` on Linux and Windows. You can also click a pane to focus it.
 - **Resize**: drag the divider between two panes.
 - **Zoom terminal text only**: `⌘/Ctrl + Shift + =` to increase terminal font size, `⌘/Ctrl + Shift + -` to decrease it.
 
@@ -52,6 +80,8 @@ Each PTY launches your platform's interactive shell, with that shell's normal pr
 ### macOS / Linux
 
 `$SHELL` is honoured if set; otherwise `/bin/zsh` (macOS) or `/bin/bash` (Linux). The shell's regular profile (`~/.zshrc`, `~/.bashrc`, etc.) loads as it would in any other terminal.
+
+When Claudette starts an interactive zsh shell directly, it uses a temporary startup file to mark the prompt and typed input for Ghostty. This lets zsh redraw long commands when the window or a split pane changes size. Claudette restores your usual `ZDOTDIR` before loading your configuration and leaves your startup files untouched. If your prompt already has shell integration, you can disable Claudette’s hooks by setting `CLAUDETTE_SHELL_INTEGRATION=0` in the shell environment or in your `.zshrc`.
 
 ### Windows
 
@@ -94,6 +124,8 @@ Every terminal session has [workspace environment variables](/claudette/features
 
 ## Command Indicator
 
-The sidebar shows the foreground command running in each workspace's terminal. Detection is automatic — Claudette polls the PTY's foreground process group, so any shell works (zsh, bash, fish, anything else) with no configuration required and no changes to your shell rc files.
+Turn on **Running commands** under **Row display** in the sidebar filter menu to see foreground commands by workspace. Expand the command list to see individual shells, including split panes. The count appears below the branch name. Hover over a command and click **×** to interrupt its foreground process group. This works even when a terminal program handles `Ctrl+C` itself. You can interrupt a command from another workspace and keep both shells open.
+
+Claudette detects commands by polling each terminal's foreground process group. You can use your usual shell without changing its startup files.
 
 The indicator is **macOS and Linux only** — Windows has no equivalent of process-group ownership on PTYs, so the sidebar simply omits the indicator there. The polling path also only observes start/stop transitions, not exit codes, so there's no separate "succeeded vs. failed" colorization.

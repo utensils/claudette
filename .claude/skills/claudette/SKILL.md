@@ -13,7 +13,7 @@ Drive the running Claudette desktop app over a per-user local socket. Every comm
 ## Prerequisites
 
 - The Claudette desktop app must be **open and running**. Every command discovers it via `Claudette/app.json` under the platform's local data dir (`dirs::data_local_dir()`, e.g. `~/Library/Application Support` on macOS; the temp dir as a fallback). If it isn't running, commands exit with a clear error — do not try to start the app yourself; ask the user to launch it.
-- The `claudette` CLI must be on `PATH`. The cleanest install path: open the desktop app and use the **Install `claudette` on PATH** button in the **Command-line interface** section of Settings (symlink on macOS/Linux, copy on Windows). Standalone `claudette-cli-<platform>` release assets are also published per release for headless / CI consumers.
+- The `claudette` CLI must be on `PATH`. The cleanest install path: open the desktop app and use **Install `claudette` on PATH** under Settings > **Command line** (symlink on macOS/Linux, copy on Windows). Standalone `claudette-cli-<platform>` release assets are also published per release for headless / CI consumers.
 
 ## Quick start
 
@@ -320,6 +320,6 @@ Inside a Claudette workspace shell it is already set, so `claudette pr list` "ju
 
 ## When to NOT use this skill
 
-- For Claudette **development** debugging (state inspection, monitor logs, screenshots) — use the `claudette-debug` skill instead. It targets the dev-build TCP debug server, not the IPC socket.
+- For Claudette **development** debugging (state inspection, monitor logs, screenshots) — use the `claudette-debug` skill instead. It targets the dev build's localhost automation server, not the IPC socket.
 - For starting / stopping the Claudette app — the CLI requires the GUI to already be running.
 - When the user clearly wants a GUI action (e.g. "click this button") — describe the GUI flow rather than substituting CLI operations that may not match.

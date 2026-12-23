@@ -29,65 +29,57 @@ Full documentation lives at **[utensils.github.io/claudette](https://utensils.gi
 
 ## About
 
-Claudette is a cross-platform desktop application built with [Tauri 2](https://tauri.app) (Rust backend) and React/TypeScript (frontend). It provides a lightweight interface for managing and orchestrating Claude Code sessions, similar in spirit to [Conductor.build](https://conductor.build) but with a focused feature set. Unlike most similar tools, Claudette runs natively on **macOS** (Apple Silicon + Intel), **Linux** (x86_64 + aarch64, Wayland + X11), and **Windows** (x86_64 + ARM64).
+Claudette is a cross-platform desktop application written in Rust, with a native [egui](https://github.com/emilk/egui) interface. It provides a lightweight interface for managing and orchestrating Claude Code sessions, similar in spirit to [Conductor.build](https://conductor.build) but with a focused feature set. Unlike most similar tools, Claudette runs natively on **macOS** (Apple Silicon + Intel), **Linux** (x86_64 + aarch64, Wayland + X11), and **Windows** (x86_64 + ARM64).
 
 ## Prerequisites
 
-- [Rust](https://rustup.rs/) (stable toolchain, edition 2024)
-- [Bun](https://bun.sh/) (JavaScript runtime and package manager)
-- [Tauri CLI](https://tauri.app/start/): `cargo install tauri-cli --version "^2"`
-- Platform dependencies for Tauri:
-  - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
-  - **Linux**: System libraries for WebKitGTK and (when building with the default `voice` feature) ALSA. On Debian/Ubuntu:
+- [Rust](https://rustup.rs/) (edition 2024; CI builds with 1.99.1, pinned in `mise.toml`)
+- [Zig](https://ziglang.org/) 0.15.2, which builds the terminal library (libghostty-vt)
+- [Bun](https://bun.sh/), which builds the block kit for agent documents
+- Platform dependencies:
+  - **macOS**: Xcode Command Line Tools (`xcode-select --install`). Zig 0.15.2 cannot link against the macOS 27 SDK; on macOS 27, point `DEVELOPER_DIR` at a macOS 15 SDK (the Nix devshell does this for you).
+  - **Linux**: X11, Wayland, GL, and ALSA development libraries. On Debian/Ubuntu:
 
     ```sh
-    sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
-      libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-      libasound2-dev
+    sudo apt install build-essential git pkg-config libxkbcommon-dev libwayland-dev \
+      libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libasound2-dev
     ```
 
-    Equivalents on other distros: `alsa-lib-devel` (Fedora/RHEL), `alsa-lib` (Arch). Nix users get this automatically via `flake.nix`.
+    ALSA (`libasound2-dev`) is only needed for the voice worker. Nix users get all of this from `flake.nix`.
+  - **Windows**: [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the **Desktop development with C++** workload (or full Visual Studio 2022). ARM64 also needs Clang/LLVM on PATH (`scoop install llvm`).
 
-    Headless or sandboxed Linux environments that lack ALSA can build without voice support:
-
-    ```sh
-    cargo tauri build --no-default-features --features tauri/custom-protocol,server
-    ```
-  - **Windows**: [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the **Desktop development with C++** workload (or full Visual Studio 2022). Building `ring` on ARM64 also requires Clang/LLVM on PATH — `scoop install llvm` is the easiest path. WebView2 ships with Windows 11 and recent Windows 10. Voice support is off by default on Windows; see [Run in development mode](#run-in-development-mode) for the opt-in.
+The mobile app is built separately and needs the Tauri CLI; see [`src-mobile/README.md`](src-mobile/README.md).
 
 ## Getting started
 
 Common tasks are `make` targets that mirror CI; run `make` to list them. They work inside the Nix devshell (`nix develop`), and with [mise](https://mise.jdx.dev/), where they run through `mise exec` so `mise.toml`'s pinned toolchain applies. On Windows without `make`, run the commands the `Makefile` shows directly.
 
 ```sh
-make setup                       # install the mise toolchain (if you use mise) and fetch Rust + frontend deps
+make setup                       # install the mise toolchain (if you use mise) and fetch Rust + block kit deps
 make dev                         # run the app (see below)
-make check                       # what CI checks on a PR: fmt, clippy, CSS tokens, ESLint, tsc, tests
+make check                       # what CI checks on a PR: fmt, clippy, block kit typecheck, tests
 ```
 
 ### Run in development mode
 
-Pick the launcher that matches your platform — `--new`, `--clean`, and `-h`/`--help` work on both. `--clone` (rsync mirror of your real setup into a stable sandbox dir; re-runs sync incrementally) is macOS/Linux only for now; on Windows the PowerShell launcher silently treats it as an unknown passthrough to `cargo run`.
+`--new`, `--clean`, and `-h`/`--help` work on both launchers. `--clone` (an rsync copy of your real setup in a stable sandbox directory) is macOS/Linux only.
 
 ```sh
-# macOS / Linux — shell launcher
-make dev                         # full-feature dev via scripts/dev.sh (required for macOS voice)
+# macOS / Linux
+make dev                         # scripts/dev.sh
 make dev ARGS=--new              # fresh-user sandbox under TMPDIR
-make dev ARGS=--clone            # rsync mirror of your real setup; incremental on re-run
-make dev ARGS=--clean            # nuke /tmp/claudette-dev/ and exit
-./scripts/dev.sh --help          # the launcher itself; same flags
-cargo tauri dev                  # quick path; no voice, no port probing
+make dev ARGS=--clone            # copy of your real setup; incremental on re-run
+make dev ARGS=--clean            # delete dev sandboxes and exit
 ```
 
 ```powershell
-# Windows — PowerShell launcher
-.\scripts\dev.ps1                # equivalent of dev.sh, ARM64 + x64
+# Windows
+.\scripts\dev.ps1
 .\scripts\dev.ps1 --new          # fresh-user sandbox under $env:TEMP
-.\scripts\dev.ps1 --clean        # nuke $env:TEMP\claudette-dev\ and exit
-.\scripts\dev.ps1 --help         # full flag/env reference
+.\scripts\dev.ps1 --clean        # delete dev sandboxes and exit
 ```
 
-To get the bare `dev` command (matching the Nix devshell), add this to your PowerShell profile (`$PROFILE`):
+To get a bare `dev` command, add this to your PowerShell profile (`$PROFILE`):
 
 ```powershell
 function dev {
@@ -96,78 +88,37 @@ function dev {
 }
 ```
 
-Both launchers do a few things `cargo tauri dev` doesn't:
-
-- **macOS only**: wraps the binary in a signed `Claudette Dev.app` bundle (with the right `Info.plist` usage strings and `Entitlements.plist`) and launches it via Launch Services. This is required because macOS's privacy system (TCC) refuses to grant Microphone or Speech Recognition permissions to a bare Mach-O binary and aborts the process when the prompt appears.
-- Probes free Vite + debug-eval ports and exports them so multiple dev instances can run side by side.
-- Stages the `claudette-cli` sidecar binary so the in-app CLI install path works in dev.
-- Writes a per-PID discovery file at `${TMPDIR:-/tmp}/claudette-dev/<pid>.json` (or `$env:TEMP\claudette-dev\<pid>.json` on Windows) consumed by the `/claudette-debug` skill.
-
-**Windows-only details** the `dev.ps1` launcher takes care of so you don't have to:
-
-- Forces Vite's bind to `127.0.0.1` (IPv4). Vite's default `localhost` resolves to `::1` on Windows, but WebView2 navigates IPv4-first — mismatch surfaces as a blank webview with `HRESULT 0x80070057`.
-- Defaults to the same feature set as `scripts/dev.sh` — `devtools,server,voice,alternative-backends`. On `aarch64-pc-windows-msvc` the launcher appends `-C target-feature=+fullfp16` to `$env:RUSTFLAGS` so the `gemm-f16` ARMv8.2 inline asm in the `voice` feature compiles. Existing `RUSTFLAGS` are kept (rustc concatenates `-C target-feature` directives), so any flags you already set continue to apply. Override the feature set with `$env:CARGO_TAURI_FEATURES` to drop voice or add other features.
-- Skips `tauri/custom-protocol`. With it on, `import.meta.env.DEV` is false in the webview, which leaves `window.__CLAUDETTE_INVOKE__` unset and breaks the `/claudette-debug` TCP eval server.
-- Stages the `claudette-cli` sidecar at the path Tauri's `bundle.externalBin` expects — necessary because `tauri.conf.json`'s `beforeDevCommand` shell script can't run on Windows.
+Both launchers build the app, the CLI, and the voice worker in debug, start the app's automation server on a free localhost port, and write a discovery file under `claudette-dev/` in the temp directory for the `/claudette-debug` skill. On macOS, `dev.sh` runs the app from a signed `Claudette Dev.app` bundle, which macOS requires before it grants Microphone or Speech Recognition permission.
 
 ### Build, test, lint
 
 ```sh
-make build                       # optimized release build (cargo tauri build)
-make check                       # everything below, in the order CI runs it
-make fmt                         # cargo fmt + ESLint autofix
-make lint                        # clippy on the core crates (warnings denied) + CSS tokens + ESLint
-make typecheck                   # bunx tsc -b (vitest does not type-check)
-make test                        # Rust core tests + vitest
-make test-rust T=migrations      # filter Rust tests by name
-make check-tauri                 # clippy + tests for claudette-tauri, which CI does not run
+make build                       # optimized build: target/release-egui/claudette-egui
+make package                     # macOS .app and .dmg (also: package-linux, package-windows)
+make check                       # fmt-check, lint, typecheck, test
+make fmt                         # cargo fmt
+make lint                        # clippy on the core crates and the app (warnings denied)
+make test                        # Rust core tests, app tests, block kit tests
+make test-rust T=migrations      # filter core tests by name
+make test-egui                   # app tests only
+make kit                         # rebuild the block kit
 make coverage                    # Rust coverage report like CI (lcov.info + HTML)
 ```
 
 ## Project structure
 
 ```
-Cargo.toml              # Workspace root + claudette lib crate
-src/
-  lib.rs                # Backend library entry point
-  db/                   # SQLite database (rusqlite)
-  git.rs                # Async git operations
-  diff.rs               # Diff parsing
-  agent/                # Claude CLI subprocess + streaming, alternative backends
-  model/                # Data types
-  names/                # Random workspace name generator
-  ui/                   # React/Vite frontend
-    src/
-      components/       # UI components (sidebar, chat, diff, terminal, modals)
-      hooks/            # Tauri event listeners
-      stores/           # Zustand state management
-      services/         # Typed Tauri IPC wrappers
-      types/            # TypeScript types matching Rust models
-src-tauri/
-  Cargo.toml            # Tauri binary crate
-  tauri.conf.json       # Tauri configuration
-  src/
-    main.rs             # Tauri entry point
-    commands/           # #[tauri::command] handlers
-    state.rs            # Managed application state
-    pty.rs              # Terminal PTY management
-    transport/          # Remote transport trait + WebSocket client
-    remote.rs           # Remote connection manager
-    mdns.rs             # mDNS service browser
-src-server/
-  Cargo.toml            # Server library + standalone binary crate
-  src/
-    lib.rs              # Server library (shared by Tauri binary and standalone CLI)
-    main.rs             # Standalone CLI entry point (clap)
-    ws.rs               # WebSocket accept loop + per-connection handler
-    handler.rs          # JSON-RPC command dispatcher
-    tls.rs              # Self-signed TLS certificate management
-    auth.rs             # Pairing token + session token auth
-    mdns.rs             # mDNS service advertisement
-src-cli/
-  Cargo.toml            # Command-line client crate (`claudette` binary)
-src-mobile/
-  Cargo.toml            # Tauri iOS / Android remote-control client crate
+Cargo.toml              # Workspace root + claudette core library crate
+src/                    # Core: database, git, diff, agents, plugins, models
+src-egui/               # The desktop app (egui)
+src-server/             # Remote access server (library + standalone binary)
+src-cli/                # Command-line client (`claudette` binary)
+src-mobile/             # iOS / Android remote-control client (Tauri 2)
+src/ui-mobile/          # Mobile client's React frontend
+kit/                    # Block kit for agent-written documents
+assets/ui/              # Shared strings, theme tokens, glyphs
+plugins/                # Bundled Lua plugins
+site/                   # Documentation site
 ```
 
 ## Command-line client
@@ -224,7 +175,7 @@ workspaces:
     model: opus
 ```
 
-Most CLI operations require the desktop app to be running — IPC-backed commands flow through the GUI's own command core, so tray icons, notifications, and the workspace list update live as the CLI works. Two exceptions: `claudette completion <shell>` is purely local (clap_complete output, no IPC) and `claudette version` prints the CLI version unconditionally and only notes if the GUI isn't reachable. Run `claudette --help` for the full subcommand list. The full reference (with every flag) lives at [docs/features/cli-client](https://utensils.github.io/claudette/features/cli-client/).
+Most CLI operations require the desktop app to be running — IPC-backed commands flow through the app's own command core, so tray icons, notifications, and the workspace list update live as the CLI works. Two exceptions: `claudette completion <shell>` is purely local (clap_complete output, no IPC) and `claudette version` prints the CLI version unconditionally and only notes if the GUI isn't reachable. Run `claudette --help` for the full subcommand list. The full reference (with every flag) lives at [docs/features/cli-client](https://utensils.github.io/claudette/features/cli-client/).
 
 Main-agent orchestration uses the same IPC surface: `claudette chat show` returns session metadata, recent transcript messages, completed tool activity, attachment metadata, and pending AskUserQuestion / ExitPlanMode controls. Use `claudette chat answer <session-id> <tool-use-id> --answers-json '{"Question?":"Answer"}'`, `claudette chat approve-plan`, or `claudette chat deny-plan` to resolve pending controls from a terminal or another agent.
 
@@ -238,7 +189,7 @@ Claudette can connect to workspaces on another machine over an encrypted WebSock
 
 ### Sharing from the desktop app
 
-Click **Share this machine** in the sidebar. The server starts automatically as a subprocess and displays a connection string to share. No separate installation required — the server is embedded in the Claudette binary (gated behind the default-enabled `server` feature).
+Click **Share this machine** in the sidebar. The app starts its built-in server and displays a connection string to share. No separate installation required.
 
 On startup the server prints a connection string:
 
@@ -296,12 +247,12 @@ Contributions are welcome! Please read our [Contributing Guide](CONTRIBUTING.md)
 
 ### Translations
 
-Claudette currently ships in English and Spanish, and we'd love help adding more languages. Translations live as JSON files under `src/ui/src/locales/<lang>/` (frontend) and `src/locales/<lang>/` (tray menu, notifications, and quit dialog) — most of the work is editing key/value pairs and requires no Rust or TypeScript experience. See [Translating Claudette](CONTRIBUTING.md#translating-claudette) in the Contributing Guide for the step-by-step recipe.
+Claudette ships in English, Spanish, Brazilian Portuguese, Japanese, Simplified Chinese, German, and French, and most of these still need help. Translations are JSON files under `assets/ui/locales/<lang>/` (app) and `src/locales/<lang>/` (tray menu, notifications, and quit dialog). See [Translating Claudette](CONTRIBUTING.md#translating-claudette).
 
 ## Development notes
 
-- The project uses Rust edition 2024 and Bun as the frontend package manager.
-- The backend (`src/`) is a library crate consumed by the Tauri binary (`src-tauri/`).
+- The project uses Rust edition 2024; Bun is used for the block kit, mobile frontend, and docs site.
+- The core (`src/`) is a library crate used by the desktop app, CLI, and server.
 - See `AGENTS.md` (and the nested `AGENTS.md` files it lists) for architecture and contribution guidelines.
 
 ## Relationship to Anthropic

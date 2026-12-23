@@ -661,13 +661,10 @@ mod tests {
         );
     }
 
-    /// Single source of truth for the per-kind harness matrix. Both
-    /// Rust (this file) and TypeScript (`src/ui/.../modelRegistry.ts`,
-    /// `services/tauri/agentBackends.ts`) mirror the same data, and
-    /// drift between them silently lets the UI claim a dispatch path
-    /// the resolver doesn't actually take. The fixture is checked at
-    /// test time from both sides — see `harnessMatrix.test.ts` on the
-    /// TS side.
+    /// Single source of truth for the per-kind harness matrix. Drift
+    /// silently lets the UI claim a dispatch path
+    /// the resolver doesn't actually take, so the fixture is checked at
+    /// test time.
     const MATRIX_FIXTURE: &str = include_str!("agent_backend_matrix.json");
 
     fn harness_serde_name(harness: AgentBackendRuntimeHarness) -> &'static str {

@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, broadcast, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{ServerEvent, Transport};
+use super::{CONNECTION_CLOSED_CODE, ServerEvent, Transport};
 
 /// Deadlines that keep a silently broken link from looking connected.
 #[derive(Debug, Clone, Copy)]
@@ -193,7 +193,7 @@ impl WebSocketTransport {
             for (_, tx) in pending.drain() {
                 let _ = tx.send(serde_json::json!({
                     "error": {
-                        "code": -3,
+                        "code": CONNECTION_CLOSED_CODE,
                         "message": "Connection closed before the server responded; \
                                     the request may still have completed"
                     }

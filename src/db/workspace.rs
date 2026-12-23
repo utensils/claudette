@@ -1442,7 +1442,7 @@ mod tests {
 
     #[test]
     fn test_end_agent_session_concurrent_ends_leave_one_consistent_triple() {
-        // Two teardown paths race on separate connections (as the Tauri
+        // Two teardown paths race on separate connections (as the app
         // commands do). Exactly one end wins; its reason and completed_ok
         // must come from the same call.
         let dir = tempfile::tempdir().unwrap();

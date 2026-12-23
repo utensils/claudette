@@ -1,6 +1,6 @@
 //! The lead run lives as long as its factory (D22): it is created with the
 //! factory (D26) and settled only by ending the factory. These are the
-//! calls every entry point (Tauri, CLI, MCP) uses to create, complete or
+//! calls every entry point (desktop, CLI, MCP) uses to create, complete or
 //! archive a factory.
 
 use crate::db::Database;

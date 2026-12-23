@@ -28,7 +28,7 @@ pub enum EndReason {
 /// Lowercased substrings that mark a failed turn's message as a limit
 /// rather than a generic error. The context-window entries mirror
 /// `upstream_message_is_permanent_failure` (gateway) and the UI's
-/// `contextOverflowDetection.ts`; the rest cover usage and rate limits
+/// the chat's context-overflow detection; the rest cover usage and rate limits
 /// (Codex reports "Rate limit reached: …").
 const LIMIT_NEEDLES: &[&str] = &[
     "context length",

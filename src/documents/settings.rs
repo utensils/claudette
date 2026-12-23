@@ -403,32 +403,13 @@ mod tests {
         assert!(claude_artifact_opt_in(&db));
     }
 
-    /// Every spawn site must read the stored mode. A hard-coded `true` would
-    /// silently ignore `artifacts_off` there.
+    /// The spawn site must read the stored mode. A hard-coded `true` would
+    /// silently ignore `artifacts_off` there. The desktop app pins its own in
+    /// `src-egui/src/webview/guard_tests.rs`.
     #[test]
-    fn spawn_sites_derive_claude_artifact_opt_in_from_settings() {
-        for (name, src) in [
-            (
-                "send.rs",
-                include_str!("../../src-tauri/src/commands/chat/send.rs"),
-            ),
-            (
-                "remote_control.rs",
-                include_str!("../../src-tauri/src/commands/chat/remote_control.rs"),
-            ),
-            (
-                "handler.rs",
-                include_str!("../../src-server/src/handler.rs"),
-            ),
-        ] {
-            assert!(
-                src.contains("documents::settings::claude_artifact_opt_in("),
-                "{name} must compute claude_artifact_opt_in from settings"
-            );
-            assert!(
-                !src.contains("claude_artifact_opt_in: true"),
-                "{name} hard-codes claude_artifact_opt_in"
-            );
-        }
+    fn server_spawn_derives_claude_artifact_opt_in_from_settings() {
+        let src = include_str!("../../src-server/src/handler.rs");
+        assert!(src.contains("documents::settings::claude_artifact_opt_in("));
+        assert!(!src.contains("claude_artifact_opt_in: true"));
     }
 }

@@ -62,6 +62,11 @@ do
   jq -e --arg key "$key" '.platforms[$key].url and .platforms[$key].signature' <<<"$manifest" >/dev/null
 done
 
+# The egui preview builds read only the `-egui` keys: same file, same signature.
+for key in linux-x86_64 linux-aarch64 darwin-x86_64 darwin-aarch64 windows-x86_64 windows-aarch64; do
+  jq -e --arg key "$key" '.platforms[$key + "-egui"] == .platforms[$key]' <<<"$manifest" >/dev/null
+done
+
 # The generic key must now fall back to the .deb URL.
 url="$(jq -r '.platforms["linux-x86_64"].url' <<<"$manifest")"
 case "$url" in

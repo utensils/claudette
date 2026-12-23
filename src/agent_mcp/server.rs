@@ -1,5 +1,5 @@
-//! Stdio MCP server. Runs as a grandchild of the Tauri parent: the parent
-//! tells the Claude CLI (via `--mcp-config`) to spawn `claudette-tauri
+//! Stdio MCP server. Runs as a grandchild of the app: the parent
+//! tells the Claude CLI (via `--mcp-config`) to spawn `claudette-app
 //! --agent-mcp`, and the CLI hands stdin/stdout to that grandchild as the
 //! MCP transport. The grandchild authenticates back to the parent over a
 //! local socket whose address + token come in via env vars.

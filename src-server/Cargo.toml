@@ -12,31 +12,59 @@ path = "src/lib.rs"
 [[bin]]
 name = "claudette-server"
 path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+default = ["cli", "mdns", "selfsigned", "toml"]
+# Command-line argument parsing for the standalone `claudette-server` binary.
+# Disabled when embedded as a library in `claudette-egui`.
+cli = ["dep:clap"]
+# Advertise the server over mDNS with `mdns-sd` (`ServerOptions::no_mdns`
+# still turns it off at runtime).
+mdns = ["dep:mdns-sd"]
+# Create the self-signed certificate with `rcgen` when none exists. Without
+# it, `tls::load_or_generate_tls` needs `cert.pem` / `key.pem` already in
+# place (the egui shell writes them itself).
+selfsigned = ["dep:rcgen"]
+# Read and write `server.toml` with the `toml` crate. Without it, the small
+# fixed-shape codec in `config_toml.rs` does (tested against `toml`).
+toml = ["dep:toml"]
 
 [dependencies]
 claudette = { path = ".." }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["full"] }
+# What the server uses, rather than `full` (no `signal` / `parking_lot` /
+# `io-std` in the binaries embedding it).
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process", "fs"] }
 tokio-tungstenite = "0.26"
 uuid = { version = "1", features = ["v4"] }
 dirs = "6"
 portable-pty = "0.8"
-rcgen = "0.13"
+# Self-signed cert generation on the `aws-lc-rs` backend rustls already
+# uses, rather than rcgen's default `ring` (a second crypto library; ~400 KB
+# in the egui shell, which embeds this crate for "Share this machine").
+rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "pem"], optional = true }
 rustls = { version = "0.23", features = ["aws-lc-rs"] }
 tokio-rustls = "0.26"
 rustls-pemfile = "2"
-mdns-sd = "0.12"
-rand = "0.8"
+# LAN advertisement (`mdns.rs`), behind the default `mdns` feature: the egui
+# shell embeds this crate and advertises through the OS (Bonjour on macOS)
+# instead, so it builds without it.
+mdns-sd = { version = "0.12", optional = true }
+rand = "0.9"
 base64 = "0.22"
-toml = "0.8"
+# 0.9 parses and writes through `toml_parser` / `toml_writer` instead of
+# `toml_edit` (already in the lockfile; smaller in every binary embedding
+# this crate). `server.toml` reads and writes the same.
+toml = { version = "0.9", optional = true }
 sha2 = "0.10"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive"], optional = true }
 futures-util = "0.3"
 gethostname = "1"
 hex = "0.4"
 # Structured logging. We re-emit through the Rust `tracing` registry
-# so when the server is embedded inside the Tauri binary (the default
+# so when the server is embedded inside the desktop binary (the default
 # `server` feature path), every event lands in the same daily log
 # file as the GUI side. The standalone `claudette-server` binary
 # installs its own subscriber via `claudette::logging::init` in
@@ -46,3 +74,5 @@ async-trait = "0.1"
 
 [dev-dependencies]
 tempfile = "3"
+# The TLS integration tests make their own certificates in every feature set.
+rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "pem"] }

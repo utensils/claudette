@@ -47,10 +47,10 @@ Claudette currently defaults to **English** on first launch and asks you to pick
 
 Translations are split across two locations in the codebase:
 
-- **Frontend strings** (the React UI) live in `src/ui/src/locales/<lang>/` and are split across five namespaces: `common`, `chat`, `modals`, `settings`, `sidebar`.
-- **Tray, notification, and quit-dialog strings** live in `src/locales/<lang>/tray.json` (Rust side).
+- **App strings** live in `assets/ui/locales/<lang>/`, split into one JSON file per namespace (`common`, `chat`, `modals`, `settings`, `sidebar`, `dashboard`, `documents`, `scheduler` and the `factory` files).
+- **Tray, notification, and quit-dialog strings** live in `src/locales/<lang>/tray.json` (core library).
 
-Both sides use the same `{{name}}` placeholder syntax for dynamic values.
+Both sets use the same `{{name}}` placeholder syntax for dynamic values.
 
 ## Want to Add or Improve a Translation?
 

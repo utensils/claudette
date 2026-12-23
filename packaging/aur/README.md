@@ -114,7 +114,7 @@ reachable. The container boundary is the only auth — fine for a
 local dev image, never expose port 6080 on a host you don't own.
 
 The script picks `docker` or `podman` based on which is on
-`$PATH`. First build downloads ~2 GB (Arch base + Tauri toolchain
+`$PATH`. First build downloads ~2 GB (Arch base + build toolchain
 + XFCE), takes 2–3 minutes on a decent connection. Subsequent
 runs reuse the cached image instantly; entrypoint-only changes
 (the COPY layer) rebuild in seconds.
@@ -146,13 +146,8 @@ If you don't have `makepkg`, just edit the PKGBUILD — CI will refresh
 `.SRCINFO` for you and the AUR will reject the push if anything is
 malformed, so mistakes surface quickly.
 
-## Tauri updater interaction
+## In-app updater
 
-Claudette ships a Tauri auto-updater that pulls signed builds from the
-GitHub release feed. On Linux the updater only activates when the
-running binary lives inside an `.AppImage` (currently unshipped — see
-[#825](https://github.com/utensils/Claudette/issues/825)). A
-pacman-installed binary at `/usr/bin/claudette-app` cannot self-update
-either way (the filesystem is root-owned), so the updater silently
-no-ops on AUR installs. This is intentional — pacman manages updates
-for AUR users.
+Claudette updates itself on Linux by installing the release `.deb`, which needs
+`dpkg`. A pacman-installed `/usr/bin/claudette-app` is updated by pacman.
+

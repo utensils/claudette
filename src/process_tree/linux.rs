@@ -37,6 +37,25 @@ pub(super) fn start_time_ms(pid: u32) -> Option<u64> {
     parse_stat(pid, &stat, Clock::read())?.started_at_ms
 }
 
+/// When the process started, in clock ticks since boot.
+pub(super) fn start_ticks(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let clock = Clock {
+        boot_ms: Some(0),
+        ticks_per_sec: 1000,
+    };
+    parse_stat(pid, &stat, clock)?.started_at_ms
+}
+
+/// Whether the process is dead and only waits to be reaped.
+pub(super) fn exited(pid: u32) -> bool {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let state = stat
+        .rsplit_once(')')
+        .and_then(|(_, rest)| rest.split_whitespace().next());
+    matches!(state, Some("Z" | "X"))
+}
+
 /// `/proc/<pid>/cmdline` split on NUL; empty when unreadable.
 pub(super) fn read_argv(pid: u32) -> Vec<String> {
     let Ok(raw) = fs::read(format!("/proc/{pid}/cmdline")) else {
@@ -113,6 +132,20 @@ mod tests {
         assert_eq!(p.name, "we ird) name");
         assert_eq!(p.ppid, 77);
         assert_eq!(p.started_at_ms, Some(1_000_000 + 2_500));
+    }
+
+    /// Setting the clock moves `btime`, and with it every start time.
+    #[test]
+    fn what_tells_processes_apart_does_not_follow_the_clock() {
+        let pid = std::process::id();
+        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let ticks: u64 = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().nth(19)?.parse().ok())
+            .unwrap();
+        assert_eq!(start_ticks(pid), Some(ticks));
+        assert_eq!(super::super::birth(pid), Some(ticks));
+        assert_ne!(start_time_ms(pid), Some(ticks));
     }
 
     #[test]

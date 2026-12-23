@@ -176,7 +176,7 @@ pub enum GitError {
     NotAGitRepo,
     CommandFailed(String),
     /// The `git` executable could not be located on PATH. The `Display` form
-    /// uses the shared [`crate::missing_cli::format_err`] sentinel so Tauri
+    /// uses the shared [`crate::missing_cli::format_err`] sentinel so app
     /// wrappers can detect it via [`crate::missing_cli::parse_err`].
     CliNotFound,
 }
@@ -205,6 +205,9 @@ impl fmt::Display for GitError {
 }
 
 impl std::error::Error for GitError {}
+
+mod initialize;
+pub use initialize::{NewProject, initialize_project};
 
 mod worktree_delete;
 pub use worktree_delete::{
@@ -239,7 +242,23 @@ async fn run_git_with(
         .output()
         .await
         .map_err(GitError::from_spawn_io)?;
+    stdout_of(output)
+}
 
+/// [`run_git`] for a command that only reads: git ends when the caller stops
+/// waiting for it.
+async fn read_git(repo_path: &str, args: &[&str]) -> Result<String, GitError> {
+    let output = git_in(repo_path)
+        .await?
+        .args(args)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(GitError::from_spawn_io)?;
+    stdout_of(output)
+}
+
+fn stdout_of(output: std::process::Output) -> Result<String, GitError> {
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     } else {
@@ -763,6 +782,16 @@ pub async fn create_worktree(
         .await
         .is_err()
     {
+        // A stale remote or an incorrect base override can also fail
+        // verification. Never silently branch from a different commit.
+        if !run_git(repo_path, &["rev-list", "-1", "--all"])
+            .await?
+            .is_empty()
+        {
+            return Err(GitError::CommandFailed(format!(
+                "Base branch '{base}' was not found. Check the repository's base branch and remote."
+            )));
+        }
         return Err(GitError::CommandFailed(
             "Repository has no commits — create at least one commit before creating a workspace"
                 .into(),
@@ -908,6 +937,7 @@ pub async fn remove_worktree(
     worktree_path: &str,
     force: bool,
 ) -> Result<(), GitError> {
+    crate::lsp::stop_at(Path::new(worktree_path));
     let args = if force {
         vec!["worktree", "remove", "--force", worktree_path]
     } else {
@@ -1014,13 +1044,15 @@ pub async fn get_remote_url(
 
 /// List all configured remotes for a repository.
 pub async fn list_remotes(repo_path: &str) -> Result<Vec<String>, GitError> {
-    let output = run_git(repo_path, &["remote"]).await?;
+    let output = read_git(repo_path, &["remote"]).await?;
     Ok(output.lines().map(|l| l.to_string()).collect())
 }
 
 /// List all remote-tracking branches (e.g. "origin/main", "upstream/develop").
 pub async fn list_remote_tracking_branches(repo_path: &str) -> Result<Vec<String>, GitError> {
-    let output = run_git(repo_path, &["branch", "-r", "--format=%(refname:short)"]).await?;
+    // :short can collapse origin/HEAD to just "origin". Strip only the
+    // refs/remotes/ prefix so the HEAD filter sees every symbolic alias.
+    let output = read_git(repo_path, &["branch", "-r", "--format=%(refname:strip=2)"]).await?;
     Ok(output
         .lines()
         .filter(|l| !l.ends_with("/HEAD"))
@@ -1572,6 +1604,27 @@ mod tests {
         let dir = setup_temp_repo().await;
         let path = dir.path().to_str().unwrap();
         fetch_remote(path, None).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_create_worktree_missing_base_in_initialized_repo() {
+        let dir = setup_temp_repo().await;
+        let path = dir.path().to_str().unwrap();
+        let wt = dir.path().join("worktree");
+        let err = create_worktree(
+            path,
+            "test-branch",
+            wt.to_str().unwrap(),
+            Some("origin/missing"),
+            None,
+            CodeTrust::Trusted,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("origin/missing"), "{err}");
+        assert!(!err.to_string().contains("no commits"), "{err}");
+        assert!(!wt.exists());
+        assert!(!local_branch_exists(path, "test-branch").await.unwrap());
     }
 
     #[tokio::test]

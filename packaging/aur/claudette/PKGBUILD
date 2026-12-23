@@ -4,30 +4,38 @@
 pkgname=claudette
 pkgver=0.24.0
 pkgrel=1
-pkgdesc="Desktop orchestrator for parallel Claude Code agents (Tauri 2 + React) — built from source"
+pkgdesc="Desktop orchestrator for parallel Claude Code agents — built from source"
 arch=('x86_64' 'aarch64')
 url="https://github.com/utensils/Claudette"
 license=('MIT')
 
-# Hard runtime deps match the `claudette-bin` set — same payload,
-# same dependency surface. Keep this list aligned with that PKGBUILD.
+# Keep aligned with claudette-bin: the same payload.
 depends=(
-  'webkit2gtk-4.1'
-  'gtk3'
-  'libsoup3'
-  'libayatana-appindicator'
-  'librsvg'
   'alsa-lib'
-  'openssl'
+  'fontconfig'    # fc-match finds faces for other scripts
+  'gcc-libs'
+  'glibc'
+  # winit and glow load these at run time.
+  'libglvnd'
+  'libx11'
+  'libxcursor'
+  'libxi'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'libxrandr'
+  'wayland'
   'git'
 )
 
 optdepends=(
   'claude-code: drive Claude Code sessions (the primary use case)'
-  'xdg-desktop-portal-gtk: native file dialogs (GTK-based DEs: XFCE, MATE, Cinnamon)'
-  'xdg-desktop-portal-gnome: native file dialogs (GNOME)'
-  'xdg-desktop-portal-kde: native file dialogs (KDE Plasma)'
-  'xdg-desktop-portal-hyprland: native file dialogs (Hyprland)'
+  'zenity: native file dialogs (GTK desktops)'
+  'kdialog: native file dialogs (KDE Plasma)'
+  'xdg-utils: open links and files'
+  'libnotify: desktop notifications'
+  'ttf-dejavu: check marks and other symbols'
+  'noto-fonts-cjk: Chinese, Japanese and Korean text'
+  'noto-fonts-emoji: emoji'
   'github-cli: GitHub PR / issue / CI integration via scm-github plugin'
   'glab: GitLab PR / pipeline integration via scm-gitlab plugin'
   'direnv: per-workspace env activation via env-direnv plugin'
@@ -37,86 +45,64 @@ optdepends=(
 )
 
 makedepends=(
-  'rust>=1.94'    # workspace pins 1.94 via mise.toml
+  'rust>=1.99'
   'cargo'
-  'bun'           # extra/bun ships frontend tooling (Vite + tsc)
+  'bun'           # builds the documents' block kit
+  'cmake'         # aws-lc-sys build
+  'perl'          # aws-lc-sys build
   'pkgconf'
-  'webkit2gtk-4.1'
-  'gtk3'
-  'libsoup3'
-  'libayatana-appindicator'
-  'librsvg'
   'alsa-lib'
-  'openssl'
-  'patchelf'      # tauri-bundler uses patchelf for the .deb payload
+  'libx11'
+  'libxcursor'
+  'libxi'
+  'libxkbcommon'
+  'libxrandr'
+  'wayland'
+  'libglvnd'
   'git'
 )
 
 provides=("${pkgname}=${pkgver}" "claudette-cli=${pkgver}")
 conflicts=('claudette-bin' 'claudette-git' 'claudette-cli')
 
-# Tauri produces a fully-formed .deb — re-extracting and re-stripping
-# would just discard the work it already did.
+# The .deb payload is already stripped.
 options=(!strip !debug !lto)
 
 source=("${url}/archive/refs/tags/v${pkgver}.tar.gz")
 sha256sums=('e52f832458b668e1f84714caa32878b2d626352d20cbe4073173507f2e082f0b')
 
+# libghostty-vt (the terminal) builds with Zig 0.15 only, and Arch's `zig`
+# is newer, so use the official build of the version upstream pins.
+_zigver=0.15.2
+source_x86_64=("https://ziglang.org/download/${_zigver}/zig-x86_64-linux-${_zigver}.tar.xz")
+source_aarch64=("https://ziglang.org/download/${_zigver}/zig-aarch64-linux-${_zigver}.tar.xz")
+sha256sums_x86_64=('02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239')
+sha256sums_aarch64=('958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f')
+
 prepare() {
   cd "Claudette-${pkgver}"
-
-  # Frontend deps — `--frozen-lockfile` matches CI; bun.lock is
-  # checked in upstream so this resolves deterministically.
-  cd src/ui
-  bun install --frozen-lockfile
-  cd ../..
+  (cd kit && bun install --frozen-lockfile)
 }
 
 build() {
   cd "Claudette-${pkgver}"
 
-  # Pin tauri-cli locally so the build is reproducible against an
-  # explicit Tauri version even if `cargo install`'s global cache
-  # has something newer.
   export CARGO_HOME="${srcdir}/cargo-home"
-  cargo install \
-    --locked \
-    --root "${srcdir}/cargo-bin" \
-    --version "^2" \
-    tauri-cli
-  export PATH="${srcdir}/cargo-bin/bin:${PATH}"
-
-  # Stage the `claudette` CLI sidecar at the path Tauri's
-  # `bundle.externalBin` expects — `target/<triple>/release/claudette`
-  # then copied into `src-tauri/binaries/claudette-<triple>`.
-  local target
-  case "$CARCH" in
-    x86_64)  target="x86_64-unknown-linux-gnu"  ;;
-    aarch64) target="aarch64-unknown-linux-gnu" ;;
-  esac
-  scripts/stage-cli-sidecar.sh "${target}"
-
-  cargo tauri build \
-    --target "${target}" \
-    --bundles deb \
-    --no-default-features \
-    --features tauri/custom-protocol,server,voice,alternative-backends \
-    --verbose
+  export PATH="${srcdir}/zig-${CARCH}-linux-${_zigver}:${PATH}"
+  scripts/package-egui-linux.sh
 }
 
 package() {
   cd "Claudette-${pkgver}"
 
-  local target debfile
+  local debfile
   case "$CARCH" in
-    x86_64)  target="x86_64-unknown-linux-gnu"; debfile="Claudette_${pkgver}_amd64.deb"  ;;
-    aarch64) target="aarch64-unknown-linux-gnu"; debfile="Claudette_${pkgver}_arm64.deb" ;;
+    x86_64)  debfile="Claudette_${pkgver}_amd64.deb" ;;
+    aarch64) debfile="Claudette_${pkgver}_arm64.deb" ;;
   esac
 
-  # The bundler writes the .deb here. Reuse the same extract pattern
-  # as claudette-bin so the on-disk layout is identical regardless
-  # of which AUR package the user installed.
-  bsdtar -xf "target/${target}/release/bundle/deb/${debfile}" -C "${srcdir}"
+  # The same .deb as the release builds, so the layout matches claudette-bin.
+  bsdtar -xf "target/release-egui/bundle/deb/${debfile}" -C "${srcdir}"
   bsdtar -xpf "${srcdir}/data.tar."* -C "${pkgdir}/"
 
   install -d "${pkgdir}/usr/share/licenses/${pkgname}"

@@ -66,8 +66,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The frontend's `CodeExcerpt` type in `services/tauri/files.ts` mirrors
-    /// this shape: optional fields are absent, not null, and kinds are
+    /// Readers of this shape expect: optional fields are absent, not null, and kinds are
     /// lowercase.
     #[test]
     fn wire_shape_matches_the_typescript_type() {

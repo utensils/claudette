@@ -16,7 +16,7 @@ current and catches combinations early.
 ## The check worktree
 
 Keep one worktree that only the lead uses, on a scratch branch (for example `lead/verify`), set up
-once with `cd src/ui && bun install`. Workers and reviewers never check out branches or run anything
+once with `make setup`. Workers and reviewers never check out branches or run anything
 there. Never push its branch.
 
 ## Checking a batch together
@@ -38,13 +38,13 @@ git merge --no-edit origin/<branch-b>
 git merge-base --is-ancestor origin/<branch-a> HEAD   # every branch is in
 git merge-base --is-ancestor origin/<branch-b> HEAD
 git status --short                                     # nothing unmerged or left over
-(cd src/ui && bun install --frozen-lockfile)           # if a lockfile changed
+(cd kit && bun install --frozen-lockfile)              # if its lockfile changed
 make fmt-check
 make lint
 make typecheck
 make test-rust T=<filter for the changed areas>
-make test-ui
-make check-tauri                                       # if the batch touched src-tauri/
+make test-egui                                         # if the batch touched src-egui/ or the core
+make test-kit                                          # if the batch touched kit/
 ```
 
 Do not chain these with `;` or `&&` across the merges: a chained command once checked a tree with
@@ -60,7 +60,7 @@ building; otherwise CI's `Test` job is the full run.
 Required checks are not strict, so a PR's green run reflects `main` as it was when the run started.
 Before handing a PR over for approval, compare its last run with what has landed since:
 
-- Nothing landed on `main` that touches the same modules, shared types, store slices, test support,
+- Nothing landed on `main` that touches the same modules, shared types, `AppState`, test support,
   or migrations: the run is current enough.
 - Something did: update the branch (`gh pr update-branch <n>`, or merge `origin/main` on the
   worker's branch) and wait for the new run. Do not rerun the old run; it would test the old merge
@@ -111,7 +111,7 @@ signing off.
   many test files lands first and alone, with other merges held until it is in.
 - Workers update their branch once, when you call their PR for a batch, not after every merge.
 - Files several PRs keep editing (the god files in `AGENTS.md`, `src/migrations/mod.rs`,
-  `src/ui/src/services/tauri/`, the Tauri command registration in `src-tauri/src/main.rs`, locale JSON files,
+  `src-egui/src/state.rs`, the IPC method list in `src-egui/src/os/ipc.rs`, locale JSON files,
   `site/astro.config.mjs`, `AGENTS.md`) go to one PR per batch, or the second is updated and re-run
   after the first merges.
 - Two migrations in one batch: check their timestamps sort in the order they must run.

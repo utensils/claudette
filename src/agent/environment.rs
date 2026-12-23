@@ -9,13 +9,27 @@ const CLAUDE_CODE_TEAMMATE_COMMAND: &str = "CLAUDE_CODE_TEAMMATE_COMMAND";
 
 /// Point Claude Code agent-team teammate launches back at the current
 /// Claudette executable. Claude Code invokes this command with its teammate
-/// identity flags (`--agent-id`, `--agent-name`, `--team-name`); the Tauri
+/// identity flags (`--agent-id`, `--agent-name`, `--team-name`); the app
 /// binary recognizes that argv shape and redirects the teammate into a
 /// Claudette workspace/session instead of spawning another Claude Code process.
 pub(crate) fn apply_teammate_command_override(cmd: &mut Command, enabled: bool) {
     if enabled && let Ok(exe) = std::env::current_exe() {
         cmd.env(CLAUDE_CODE_TEAMMATE_COMMAND, exe);
+        if let Some(path) = APP_INFO.get() {
+            cmd.env(APP_INFO_ENV, path);
+        }
     }
+}
+
+/// Names the discovery file of the window that started an agent, so a
+/// teammate launch reaches that window and no other.
+pub const APP_INFO_ENV: &str = "CLAUDETTE_APP_INFO";
+
+static APP_INFO: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Call once this process serves the CLI on `path`.
+pub fn set_app_info(path: std::path::PathBuf) {
+    let _ = APP_INFO.set(path);
 }
 
 const CLAUDE_CODE_ARTIFACT: &str = "CLAUDE_CODE_ARTIFACT";

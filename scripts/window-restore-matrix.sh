@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(os.environ.get("PRJ_ROOT", Path.cwd()))
 DEFAULT_APP = ROOT / "target/debug/Claudette Dev.app"
-DEFAULT_BINARY = ROOT / "target/debug/claudette-app"
+DEFAULT_BINARY = ROOT / "target/debug/claudette-egui"
 DEFAULT_DB = Path.home() / "Library/Application Support/claudette/claudette.db"
 
 
@@ -41,12 +41,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--build",
         action="store_true",
-        help="Build claudette-app and refresh the dev .app bundle before testing",
-    )
-    parser.add_argument(
-        "--features",
-        default="devtools,server,alternative-backends",
-        help="Features for --build (default: devtools,server,alternative-backends)",
+        help="Build claudette-egui and refresh the dev .app bundle before testing",
     )
     parser.add_argument(
         "--settle",
@@ -156,7 +151,7 @@ def generated_cases(screens):
 
 
 def executable_path(app: Path) -> Path:
-    return app / "Contents/MacOS/claudette-app"
+    return app / "Contents/MacOS/claudette-egui"
 
 
 def app_pids(app: Path):
@@ -197,9 +192,7 @@ def wait_app_running(app: Path, timeout=20.0):
 def launch_app(app: Path):
     env_args = [
         "--env",
-        f"VITE_PORT={os.environ.get('VITE_PORT', '14253')}",
-        "--env",
-        f"CLAUDETTE_DEBUG_PORT={os.environ.get('CLAUDETTE_DEBUG_PORT', '19432')}",
+        f"CLAUDETTE_EGUI_DEBUG_PORT={os.environ.get('CLAUDETTE_EGUI_DEBUG_PORT', '19432')}",
     ]
     run(["open", "-n", "-a", str(app), *env_args])
     wait_app_running(app)
@@ -224,7 +217,7 @@ def wait_ax_ready(timeout=20.0):
 
 def ax_get_script():
     return (
-        'tell application "System Events" to tell process "claudette-app" '
+        'tell application "System Events" to tell process "claudette-egui" '
         'to tell front window to get {position, size, value of attribute "AXFullScreen"}'
     )
 
@@ -243,7 +236,7 @@ def ax_bounds():
 def set_ax_bounds(case):
     script = f'''
 tell application "System Events"
-  tell process "claudette-app"
+  tell process "claudette-egui"
     set position of front window to {{{case["x"]}, {case["y"]}}}
     set size of front window to {{{case["w"]}, {case["h"]}}}
   end tell
@@ -316,17 +309,7 @@ def close_enough(actual, expected, tolerance: int):
 
 
 def build_and_prepare_bundle(args):
-    run(
-        [
-            "cargo",
-            "build",
-            "--manifest-path",
-            ROOT / "src-tauri/Cargo.toml",
-            "--no-default-features",
-            "--features",
-            args.features,
-        ]
-    )
+    run(["cargo", "build", "-p", "claudette-egui"])
     runner = ROOT / "scripts/macos-dev-app-runner.sh"
     proc = subprocess.Popen(
         [str(runner), str(DEFAULT_BINARY)],

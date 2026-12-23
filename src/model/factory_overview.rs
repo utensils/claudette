@@ -254,7 +254,7 @@ pub struct LaneRun {
     /// The run's stall when it is silent.
     #[serde(default)]
     pub stall: Option<StallInfo>,
-    /// Joins the webview's live "last action" (core has none).
+    /// Joins the UI's live "last action" (core has none).
     #[serde(default)]
     pub chat_session_id: Option<String>,
     #[serde(default)]

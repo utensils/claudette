@@ -28,7 +28,7 @@ Closes #<!-- issue number -->
 
 ## Checklist
 
-- [ ] CI passes (tests, clippy, fmt, tsc -b)
+- [ ] CI passes (fmt, clippy, tests; for `kit/`, `bun run typecheck` and `bun run test`)
 - [ ] New or updated tests cover the changed behaviour
 - [ ] Documentation updated if public behaviour changed
 - [ ] PR title follows [conventional commit](../CONTRIBUTING.md#commit-conventions) format

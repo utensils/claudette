@@ -41,6 +41,10 @@ When the agent finishes drafting, the chat surfaces a **plan card** with:
 
 While the card is unresolved, the session sits in **attention** state — the workspace tab gets a pulsing dot, the system tray badge updates, and (if enabled in settings) a notification fires. This is the same attention pathway used for [AskUserQuestion](#asking-questions-mid-turn) prompts.
 
+**View plan** opens the full proposal and the copy icon copies its Markdown. Scroll through the proposal and its requested permissions while keeping the approval buttons in reach. Choose **Approve plan** to proceed with the current permissions. **Approve (accept edits)** also allows edits without another prompt. In a short window, use **Revise** to open the feedback field. **Enter** sends your request and **Shift + Enter** adds a line.
+
+A separate command or file approval can show the working directory, the proposed replacement, the agent’s reason, and any warning it provided. **Allow once** applies to that request. Read the scope before selecting **Always allow**. An agent’s persistent rule applies through that agent, while the standard Claude tool prompt can remember a tool for the whole repository.
+
 ### Approving
 
 Click **Approve** and the agent re-enters tool-use mode immediately, executing the plan it drafted. No re-prompting needed. For Codex Native, approval sends the follow-up `Implement the plan.` turn outside plan mode.

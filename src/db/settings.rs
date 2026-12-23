@@ -138,15 +138,6 @@ impl Database {
         tx.commit()
     }
 
-    /// Delete a single MCP server by ID.
-    pub fn delete_repository_mcp_server(&self, id: &str) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
-            "DELETE FROM repository_mcp_servers WHERE id = ?1",
-            params![id],
-        )?;
-        Ok(())
-    }
-
     /// Update the enabled state of a single MCP server.
     pub fn set_mcp_server_enabled(&self, id: &str, enabled: bool) -> Result<(), rusqlite::Error> {
         self.conn.execute(
@@ -277,21 +268,6 @@ mod tests {
         let result = db.list_repository_mcp_servers("r1").unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].name, "server-c");
-    }
-
-    #[test]
-    fn test_delete_mcp_server() {
-        let db = setup_db_with_workspace();
-        let servers = vec![
-            make_mcp_server("mcp1", "r1", "server-a"),
-            make_mcp_server("mcp2", "r1", "server-b"),
-        ];
-        db.replace_repository_mcp_servers("r1", &servers).unwrap();
-
-        db.delete_repository_mcp_server("mcp1").unwrap();
-        let result = db.list_repository_mcp_servers("r1").unwrap();
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].name, "server-b");
     }
 
     #[test]

@@ -5,13 +5,19 @@
 //! are idiomatic Rust; the public method paths resolve identically to a
 //! single-block layout.
 
-use rusqlite::params;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use rusqlite::{Transaction, TransactionBehavior, params};
 
 use crate::model::{TerminalTab, TerminalTabKind};
 
 use super::Database;
 
 pub const CLAUDETTE_TERMINAL_TITLE: &str = "Claudette terminal";
+
+/// The highest id given to a tab that could not be stored. Its terminal is
+/// still open, so no other tab may get the id while this process runs.
+static UNSTORED: AtomicI64 = AtomicI64::new(0);
 
 impl Database {
     // --- Terminal Tabs ---
@@ -42,12 +48,38 @@ impl Database {
         Ok(())
     }
 
+    /// Insert the row `make` builds from the next id and the workspace's
+    /// rows, and call `placed` with it before the commit waits for the disk.
+    /// The id is the tab's from then on: the transaction keeps other writers
+    /// out, and if the commit fails no later tab gets it.
+    pub fn insert_next_terminal_tab(
+        &self,
+        workspace_id: &str,
+        make: impl FnOnce(i64, &[TerminalTab]) -> TerminalTab,
+        placed: impl FnOnce(TerminalTab),
+    ) -> Result<(), rusqlite::Error> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let id = self.max_terminal_tab_id()? + 1;
+        let tab = make(id, &self.list_terminal_tabs_by_workspace(workspace_id)?);
+        self.insert_terminal_tab(&tab)?;
+        placed(tab);
+        // Not `tx.commit()`: the id is taken before a rollback lets go of it.
+        let stored = self.conn.execute_batch("COMMIT");
+        if stored.is_err() {
+            UNSTORED.fetch_max(id, Ordering::SeqCst);
+        }
+        drop(tx);
+        stored
+    }
+
+    /// The highest id in use; a new tab takes the next one.
     pub fn max_terminal_tab_id(&self) -> Result<i64, rusqlite::Error> {
-        self.conn.query_row(
+        let max: i64 = self.conn.query_row(
             "SELECT COALESCE(MAX(id), 0) FROM terminal_tabs",
             [],
             |row| row.get(0),
-        )
+        )?;
+        Ok(max.max(UNSTORED.load(Ordering::SeqCst)))
     }
 
     pub fn list_terminal_tabs_by_workspace(
@@ -337,9 +369,12 @@ impl Database {
         Ok(())
     }
 
-    pub fn delete_terminal_tab(&self, id: i64) -> Result<(), rusqlite::Error> {
-        self.conn
-            .execute("DELETE FROM terminal_tabs WHERE id = ?1", params![id])?;
+    /// Delete tab `id` of a workspace. One of another workspace stays.
+    pub fn delete_terminal_tab(&self, workspace_id: &str, id: i64) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "DELETE FROM terminal_tabs WHERE id = ?1 AND workspace_id = ?2",
+            params![id, workspace_id],
+        )?;
         Ok(())
     }
 
@@ -433,6 +468,65 @@ mod tests {
             agent_chat_session_id: Some(chat_session_id.into()),
             ..make_terminal_tab(id, ws_id, title)
         }
+    }
+
+    #[test]
+    fn the_next_tab_is_known_before_it_is_committed() {
+        let db = setup_db_with_workspace();
+        db.insert_terminal_tab(&make_terminal_tab(4, "w1", "Terminal 1"))
+            .unwrap();
+        let mut placed = None;
+        db.insert_next_terminal_tab(
+            "w1",
+            |id, rows| make_terminal_tab(id, "w1", &format!("after {}", rows.len())),
+            |tab| {
+                assert!(!db.conn.is_autocommit(), "not committed yet");
+                placed = Some(tab);
+            },
+        )
+        .unwrap();
+        let placed = placed.unwrap();
+        assert!(placed.id >= 5, "{}", placed.id);
+        assert_eq!(placed.title, "after 1");
+        assert!(db.conn.is_autocommit());
+        assert_eq!(db.list_terminal_tabs_by_workspace("w1").unwrap().len(), 2);
+        // Nothing is announced for a row that cannot be stored.
+        let refused = db.insert_next_terminal_tab(
+            "w1",
+            |_, _| make_terminal_tab(4, "w1", "taken"),
+            |_| panic!("announced"),
+        );
+        assert!(refused.is_err());
+        assert!(db.conn.is_autocommit(), "rolled back");
+    }
+
+    #[test]
+    fn a_tab_that_was_not_stored_keeps_its_id() {
+        let db = setup_db_with_workspace();
+        // A missing workspace is found out at the commit, like a full disk.
+        let mut shown = 0;
+        let stored = db.insert_next_terminal_tab(
+            "missing",
+            |id, _| {
+                db.conn
+                    .execute_batch("PRAGMA defer_foreign_keys=ON")
+                    .unwrap();
+                make_terminal_tab(id, "missing", "Terminal 1")
+            },
+            |tab| shown = tab.id,
+        );
+        assert!(stored.is_err());
+        assert!(shown > 0 && db.conn.is_autocommit());
+        let mut next = 0;
+        db.insert_next_terminal_tab(
+            "w1",
+            |id, _| make_terminal_tab(id, "w1", "Terminal 1"),
+            |tab| next = tab.id,
+        )
+        .unwrap();
+        assert!(next > shown, "{next} is still {shown}'s");
+        db.delete_terminal_tab("missing", shown).unwrap();
+        assert_eq!(db.list_terminal_tabs_by_workspace("w1").unwrap().len(), 1);
     }
 
     #[test]
@@ -579,7 +673,10 @@ mod tests {
         let db = setup_db_with_workspace();
         db.insert_terminal_tab(&make_terminal_tab(1, "w1", "Terminal 1"))
             .unwrap();
-        db.delete_terminal_tab(1).unwrap();
+        db.delete_terminal_tab("w2", 1).unwrap();
+        let left = db.list_terminal_tabs_by_workspace("w1").unwrap();
+        assert_eq!(left.len(), 1, "another workspace's tab stays");
+        db.delete_terminal_tab("w1", 1).unwrap();
         let tabs = db.list_terminal_tabs_by_workspace("w1").unwrap();
         assert!(tabs.is_empty());
     }

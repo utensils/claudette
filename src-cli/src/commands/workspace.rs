@@ -309,10 +309,8 @@ fn resolve_purge_ids(
     Ok(out)
 }
 
-/// Parse a `workspace.created_at` value into Unix seconds. Mirrors the
-/// frontend's `parseCreatedAt` in
-/// `src/ui/src/components/modals/BulkCleanupArchivedModal.helpers.ts`
-/// — see that file for the format rationale.
+/// Parse a `workspace.created_at` value into Unix seconds. The formats are
+/// every shape the column has been written in.
 ///
 /// Accepts:
 /// - All-digits → Unix-seconds-as-string.

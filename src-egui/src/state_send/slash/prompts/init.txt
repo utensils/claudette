@@ -1,0 +1,27 @@
+Bootstrap project guidance for this repository.
+
+Goal: produce or update a repo-level `CLAUDE.md` at the repo root that is useful to a future agent (or engineer) who has never seen this codebase. If `CLAUDE.md` already exists, MERGE new findings into it — preserve existing guidance, only add or refine.
+
+Inspection pass (do this first):
+- Identify the project type, primary languages, and frameworks.
+- Find the build, test, lint, and format commands (look at package.json, Cargo.toml, Makefile, flake.nix, pyproject.toml, etc.).
+- Map the top-level directory structure and what each area is for.
+- Note the commit convention (scan `git log --oneline -20`).
+- Note any code-style config (rustfmt, prettier, ruff, .editorconfig) and the stance it encodes.
+- Detect any existing `.claudette.json` or similar instruction files — cross-reference so CLAUDE.md doesn't contradict them.
+
+CLAUDE.md should include, in this order:
+1. One-paragraph project summary.
+2. Build & test commands as copy-paste shell snippets.
+3. Code style conventions the repo actually uses.
+4. Commit conventions (e.g. Conventional Commits, PR title rules).
+5. Architecture overview: crates/modules/packages and their responsibilities.
+6. Project structure tree (pruned — skip node_modules, target, dist, etc.).
+7. Guidelines for new code (where data types live, where commands live, state conventions).
+8. Debugging / dev loop notes if the repo has non-trivial dev tooling.
+
+Rules:
+- Write the file via the normal file-write tool flow.
+- Do not commit or push.
+- If a `CLAUDE.md` already exists, read it first and preserve sections the user has clearly authored (custom conventions, team rules). Only update sections that are stale or missing.
+- Keep the file concise and high-signal; this is agent instruction material, not marketing copy.

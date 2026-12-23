@@ -16,7 +16,7 @@
 //!   7. Run the operation a third time — succeeds.
 //!
 //! This is the acceptance criteria #580 calls out, exercised
-//! through the same plumbing the live Tauri commands use.
+//! through the same plumbing the live app uses.
 
 use std::path::Path;
 
@@ -213,9 +213,8 @@ async fn community_plugin_capability_lifecycle() {
         .unwrap();
     assert_eq!(after_grant.granted_capabilities, vec!["cargo".to_string()]);
 
-    // Re-discover to pick up the new grants. (The Tauri command
-    // `community_grant_capabilities` does this via
-    // `rehydrate_plugin_registry`.)
+    // Re-discover to pick up the new grants. (The app does this after
+    // a capability grant.)
     let registry = PluginRegistry::discover(&roots.plugins_dir);
     match &registry.plugins[PLUGIN_NAME].trust {
         PluginTrust::Community { granted } => {

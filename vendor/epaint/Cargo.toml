@@ -1,0 +1,165 @@
+# epaint 0.38.1 from crates.io with one change, see CLAUDETTE.md.
+[package]
+edition = "2024"
+rust-version = "1.95"
+name = "epaint"
+version = "0.38.1"
+authors = ["Emil Ernerfeldt"]
+build = false
+publish = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Minimal 2D graphics library for GUI work"
+homepage = "https://github.com/emilk/egui/tree/main/crates/epaint"
+readme = "README.md"
+keywords = [
+    "graphics",
+    "gui",
+    "egui",
+]
+categories = [
+    "graphics",
+    "gui",
+]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/emilk/egui/tree/main/crates/epaint"
+resolver = "2"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--generate-link-to-definition"]
+
+[features]
+_override_unity = []
+bytemuck = [
+    "dep:bytemuck",
+    "emath/bytemuck",
+    "ecolor/bytemuck",
+]
+cint = ["ecolor/cint"]
+color-hex = ["ecolor/color-hex"]
+color_fonts = [
+    "vello_cpu/png",
+    "vello_cpu/text",
+]
+default = []
+default_fonts = ["epaint_default_fonts"]
+mint = ["emath/mint"]
+monochrome_emoji_fonts = [
+    "default_fonts",
+    "epaint_default_fonts/monochrome_emoji_fonts",
+]
+rayon = ["dep:rayon"]
+serde = [
+    "dep:serde",
+    "ahash/serde",
+    "ecolor/serde",
+    "emath/serde",
+    "font-types/serde",
+    "smallvec/serde",
+]
+unity = []
+
+[lib]
+name = "epaint"
+path = "src/lib.rs"
+
+[dependencies.ahash]
+version = "0.8.12"
+features = [
+    "no-rng",
+    "std",
+]
+default-features = false
+
+[dependencies.bytemuck]
+version = "1.25"
+features = ["derive"]
+optional = true
+
+[dependencies.document-features]
+version = "0.2.12"
+optional = true
+
+[dependencies.ecolor]
+version = "0.38.1"
+default-features = false
+
+[dependencies.emath]
+version = "0.38.1"
+default-features = false
+
+[dependencies.epaint_default_fonts]
+version = "0.38.1"
+optional = true
+
+[dependencies.font-types]
+version = "0.12.7"
+features = ["std"]
+default-features = false
+
+[dependencies.harfrust]
+version = "0.15.0"
+
+[dependencies.log]
+version = "0.4.35"
+features = ["std"]
+
+[dependencies.nohash-hasher]
+version = "0.2.0"
+
+[dependencies.parking_lot]
+version = "0.12.5"
+
+[dependencies.profiling]
+version = "1.0"
+default-features = false
+
+[dependencies.rayon]
+version = "1.12"
+optional = true
+
+[dependencies.self_cell]
+version = "1.3"
+
+[dependencies.serde]
+version = "1.0"
+features = [
+    "derive",
+    "derive",
+    "rc",
+]
+optional = true
+
+[dependencies.skrifa]
+version = "0.49.0"
+features = [
+    "std",
+    "autohint_shaping",
+]
+default-features = false
+
+[dependencies.smallvec]
+version = "1.16"
+
+[dependencies.unicode-general-category]
+version = "1.1"
+
+[dependencies.unicode-properties]
+version = "0.1.5"
+features = ["emoji"]
+default-features = false
+
+[dependencies.unicode-segmentation]
+version = "1.13"
+
+[dependencies.vello_cpu]
+version = "0.4.0"
+features = [
+    "std",
+    "u8_pipeline",
+]
+default-features = false

@@ -130,9 +130,8 @@ jobs:
         run: |
           rust="$(sed -nE 's/^rust[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' mise.toml | head -1)"
           tauri="$(sed -nE 's#^"npm:@tauri-apps/cli"[[:space:]]*=[[:space:]]*"([^"]+)".*#\1#p' mise.toml | head -1)"
-          for v in "$rust" "$tauri"; do
-            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::mise.toml has no exact rust or @tauri-apps/cli version (got \"$v\")"; exit 1; }
-          done
+          [[ "$rust" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::mise.toml has no exact rust version (got \"$rust\")"; exit 1; }
+          [[ "$tauri" =~ ^[0-9]+(\.[0-9]+(\.[0-9]+)?)?$ ]] || { echo "::error::mise.toml has no valid @tauri-apps/cli version (got \"$tauri\")"; exit 1; }
           echo "Rust $rust, Tauri CLI $tauri"
           { echo "rust=$rust"; echo "tauri=$tauri"; } >> "$GITHUB_OUTPUT"
 
@@ -292,9 +291,8 @@ jobs:
         run: |
           rust="$(sed -nE 's/^rust[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' mise.toml | head -1)"
           tauri="$(sed -nE 's#^"npm:@tauri-apps/cli"[[:space:]]*=[[:space:]]*"([^"]+)".*#\1#p' mise.toml | head -1)"
-          for v in "$rust" "$tauri"; do
-            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::mise.toml has no exact rust or @tauri-apps/cli version (got \"$v\")"; exit 1; }
-          done
+          [[ "$rust" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::mise.toml has no exact rust version (got \"$rust\")"; exit 1; }
+          [[ "$tauri" =~ ^[0-9]+(\.[0-9]+(\.[0-9]+)?)?$ ]] || { echo "::error::mise.toml has no valid @tauri-apps/cli version (got \"$tauri\")"; exit 1; }
           echo "Rust $rust, Tauri CLI $tauri"
           { echo "rust=$rust"; echo "tauri=$tauri"; } >> "$GITHUB_OUTPUT"
 

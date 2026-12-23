@@ -1,6 +1,6 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum FileStatus {
     Added,
     Modified,
@@ -23,7 +23,7 @@ pub struct GitStatusEntry {
     pub layer: GitFileLayer,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiffFile {
     pub path: String,
     pub status: FileStatus,
@@ -32,7 +32,7 @@ pub struct DiffFile {
 }
 
 /// Changed files grouped by git stage, mirroring `git status` output.
-#[derive(Debug, Clone, Serialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct StagedDiffFiles {
     /// Changes on this branch vs the merge-base (already committed).
     pub committed: Vec<DiffFile>,
@@ -50,7 +50,7 @@ pub enum DiffViewMode {
     SideBySide,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileDiff {
     #[allow(dead_code)]
     pub path: String,
@@ -58,7 +58,7 @@ pub struct FileDiff {
     pub is_binary: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiffHunk {
     #[allow(dead_code)]
     pub old_start: u32,
@@ -68,14 +68,14 @@ pub struct DiffHunk {
     pub lines: Vec<DiffLine>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum DiffLineType {
     Context,
     Added,
     Removed,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiffLine {
     pub line_type: DiffLineType,
     pub content: String,
@@ -83,7 +83,7 @@ pub struct DiffLine {
     pub new_line_number: Option<u32>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommitEntry {
     pub hash: String,
     pub short_hash: String,

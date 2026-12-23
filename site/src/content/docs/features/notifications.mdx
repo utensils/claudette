@@ -68,13 +68,13 @@ We maintain two community packs that pair well with Claudette's defaults — bot
 
 ## Tray and Native Notifications
 
-Notification sound and any optional command run on the **Rust side** of the app, not in the webview. That matters in practice because macOS suspends webview JavaScript when the window is hidden — running on the Rust side means notifications still fire reliably when Claudette is minimised, hidden behind another app, or backgrounded into the system tray.
+Banners, sounds and any optional command run off the UI thread, so notifications still fire when Claudette is minimised, hidden behind another app, or closed to the system tray. Banners appear only when the Claudette window is not focused.
 
-Native notifications are integrated with the system tray:
+Native notifications per platform:
 
-- macOS uses `mac-notification-sys` for click-to-navigate banners
-- Linux uses `tauri-plugin-notification`
-- Windows uses the platform-native notification surface
+- macOS uses the system notification center in the packaged app, and clicking a banner opens the workspace. Permission is requested with the first notification.
+- Linux uses `notify-send`
+- Windows shows a toast through PowerShell
 
 The tray icon and sidebar also reflect unattended workspaces, so even with sound muted you'll see a visual indicator when a workspace needs your attention.
 

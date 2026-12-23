@@ -1,11 +1,10 @@
 // Runs at document start in every frame of the app webview (see
-// `doc_protocol::isolation_plugin`). It is the second layer around the
-// documents sandbox; the first is that Tauri's IPC needs a key only the
-// app's own top-level page holds.
+// `src-egui/src/webview/macos.rs`). It is the second layer around the
+// documents sandbox.
 //
 // - In a child frame (a document, or anything a document creates), it
 //   removes `webkit.messageHandlers.ipc`, so the frame has no handle on the
-//   channel Tauri's IPC uses. The app never runs IPC from a child frame.
+//   script message channel. The app never runs IPC from a child frame.
 // - In the top-level frame, a document must never load: it would get the
 //   app's own init scripts. If one does, loading stops before any of its
 //   scripts run.

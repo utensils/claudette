@@ -8,7 +8,7 @@
 //! 3. **Monitors** the agent event stream for MCP tool failures
 //! 4. **Broadcasts** status changes via `tokio::sync::watch` for UI updates
 //!
-//! The supervisor lives in the `claudette` library crate so both `src-tauri`
+//! The supervisor lives in the `claudette` library crate so both `src-egui`
 //! (desktop) and `src-server` (headless) can share it.
 
 use std::collections::HashMap;

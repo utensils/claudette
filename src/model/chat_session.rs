@@ -1,8 +1,8 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::model::workspace::AgentStatus;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SessionStatus {
     Active,
     Archived,
@@ -44,9 +44,9 @@ impl std::str::FromStr for SessionStatus {
 }
 
 /// Kind of input the agent is waiting for. Mirrors `AttentionKind` in
-/// `src-tauri/src/state.rs` but as an owned string so the lib crate stays
-/// free of Tauri deps.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// the desktop app's session state, but as an owned string so the lib crate stays
+/// free of UI deps.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AttentionKind {
     Ask,
     Plan,
@@ -80,7 +80,7 @@ pub fn validate_session_name(name: &str) -> Result<String, &'static str> {
 /// A conversation within a workspace. Each session has its own Claude CLI
 /// subprocess, its own message history, and its own checkpoint timeline.
 /// A workspace always has at least one active session.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatSession {
     pub id: String,
     pub workspace_id: String,
@@ -94,17 +94,48 @@ pub struct ChatSession {
     pub sort_order: i32,
     pub status: SessionStatus,
     pub created_at: String,
+    #[serde(default)]
     pub archived_at: Option<String>,
     /// Redacted, shell-quoted `claude` invocation captured the first time
     /// the agent process spawns for this session. `None` for sessions that
     /// pre-date this feature, or whose first spawn raced with a write
     /// failure. UI renders a banner only when `Some`.
+    #[serde(default)]
     pub cli_invocation: Option<String>,
     /// Runtime agent status — defaults to `Idle` when loaded from DB; the
     /// command layer overlays the live `AppState.agents` view on top.
+    #[serde(default)]
     pub agent_status: AgentStatus,
     /// Runtime attention flag — defaults to `false` from DB.
+    #[serde(default)]
     pub needs_attention: bool,
     /// Runtime attention kind — defaults to `None` from DB.
+    #[serde(default)]
     pub attention_kind: Option<AttentionKind>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_session_deserializes_minimal_previous_release_json() {
+        let json = r#"{
+            "id": "s1",
+            "workspace_id": "ws1",
+            "session_id": null,
+            "name": "Main",
+            "name_edited": false,
+            "turn_count": 1,
+            "sort_order": 0,
+            "status": "Active",
+            "created_at": "2025-01-01T00:00:00Z"
+        }"#;
+        let s: ChatSession = serde_json::from_str(json).expect("older session JSON should decode");
+        assert!(s.archived_at.is_none());
+        assert!(s.cli_invocation.is_none());
+        assert_eq!(s.agent_status, AgentStatus::Idle);
+        assert!(!s.needs_attention);
+        assert!(s.attention_kind.is_none());
+    }
 }

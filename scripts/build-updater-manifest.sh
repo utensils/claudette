@@ -26,6 +26,9 @@ set -euo pipefail
 #   $3 - asset URL prefix (e.g.
 #        `https://github.com/owner/repo/releases/download/nightly`)
 #
+# Each platform's entry is also published as `<os>-<arch>-egui`, the only key
+# the egui preview builds read, so they update to the app that replaced them.
+#
 # Recognized .sig filename patterns and the manifest keys they populate
 # (mirrors what tauri-action emits — the "bare" platform key duplicates
 # the default-format variant for compatibility with both Tauri 1.x and
@@ -134,6 +137,11 @@ for key in "${REQUIRED[@]}"; do
     echo "::error::missing platform entry: $key (no matching .sig file in $SIG_DIR)" >&2
     exit 1
   fi
+done
+
+# Aliases for the egui preview builds (`EGUI_KEY_SUFFIX`, src-egui).
+for key in linux-x86_64 linux-aarch64 darwin-x86_64 darwin-aarch64 windows-x86_64 windows-aarch64; do
+  PLATFORMS[$key-egui]="${PLATFORMS[$key]}"
 done
 
 # Build the platforms object iteratively. `jq --rawfile` reads the .sig

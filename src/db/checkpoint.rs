@@ -233,36 +233,52 @@ impl Database {
 
     /// Return chat messages for `workspace_id` up to and including the row
     /// identified by `last_message_id`, ordered by (created_at, rowid). If
-    /// `last_message_id` is not found, returns an empty vec. Used by the fork
-    /// orchestrator to copy conversation history up to the fork point.
+    /// `last_message_id` is not found, returns an empty vec.
     pub fn list_messages_up_to(
         &self,
         workspace_id: &str,
         last_message_id: &str,
     ) -> Result<Vec<ChatMessage>, rusqlite::Error> {
-        let boundary: Option<(String, i64)> = self
+        self.messages_through(workspace_id, last_message_id, false)
+    }
+
+    /// A fork takes only the anchor message's chat, including when a legacy
+    /// checkpoint does not itself record a session id.
+    pub(crate) fn messages_through(
+        &self,
+        workspace_id: &str,
+        last_message_id: &str,
+        only_anchor_session: bool,
+    ) -> Result<Vec<ChatMessage>, rusqlite::Error> {
+        let boundary: Option<(String, i64, String)> = self
             .conn
             .query_row(
-                "SELECT created_at, rowid FROM chat_messages \
+                "SELECT created_at, rowid, chat_session_id FROM chat_messages \
                  WHERE id = ?1 AND workspace_id = ?2",
                 params![last_message_id, workspace_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let Some((created_at, rowid)) = boundary else {
+        let Some((created_at, rowid, chat)) = boundary else {
             return Ok(Vec::new());
         };
 
         let sql = format!(
             "SELECT {} FROM chat_messages
              WHERE workspace_id = ?1
+               AND (?4 IS NULL OR chat_session_id=?4)
                AND (created_at < ?2 OR (created_at = ?2 AND rowid <= ?3))
              ORDER BY created_at, rowid",
             Self::CHAT_MESSAGE_COLS
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(
-            params![workspace_id, created_at, rowid],
+            params![
+                workspace_id,
+                created_at,
+                rowid,
+                only_anchor_session.then_some(chat)
+            ],
             Self::parse_chat_message_row,
         )?;
         rows.collect()
@@ -297,7 +313,7 @@ impl Database {
     /// checkpoints survive so chat history stays intact. `has_file_state` is
     /// a derived `EXISTS(...)` column over `checkpoint_files`, so it
     /// auto-flips to `false` for pruned checkpoints and the restore path's
-    /// existing guard (`src-tauri/src/commands/chat/checkpoint.rs`)
+    /// existing guard
     /// short-circuits as a safe no-op.
     pub fn insert_checkpoint_files_and_prune(
         &self,
@@ -1029,7 +1045,7 @@ impl Database {
     /// activity is checkpointed with a running status and no result, and the
     /// `SubagentStop` hook (final result, thinking, terminal status) arrives
     /// minutes later. Without a targeted write that outcome only ever lived in
-    /// the webview store and vanished on reload.
+    /// the UI state and vanished on reload.
     ///
     /// Scoped to one chat session for the same reason as
     /// [`Database::finish_workflow_activity`]: forks copy `tool_use_id`
@@ -1138,14 +1154,14 @@ impl Database {
     /// row, reconciling the stored progress tree against it.
     ///
     /// This is the durable half of the fix for the status pill that never
-    /// cleared. The row used to be written only by the webview, from the
+    /// cleared. The row used to be written only by the UI, from the
     /// stream handler for a `task_notification` — but that notification
     /// arrives *between* turns for a backgrounded run, and the `agent-stream`
-    /// feed the webview listens on is torn down at each turn's `Result`
+    /// feed the UI listened on is torn down at each turn's `Result`
     /// (`src/agent/session.rs`). Nothing forwarded it, so the write never
     /// happened and the row sat at `"running"` forever. Persisting from the
     /// Rust side, where the notification actually lands, makes the outcome
-    /// independent of whether a webview was listening or the transcript
+    /// independent of whether a UI was listening or the transcript
     /// happened to be hydrated.
     ///
     /// The tree is reconciled in the same statement because status alone is
@@ -1163,13 +1179,13 @@ impl Database {
     /// the returned tree would stop describing one activity.
     ///
     /// Pass `incoming_tree_json` when the caller holds a fresher snapshot than
-    /// the row does — the webview does, since only it sees the `task_progress`
+    /// the row does — the UI does, since only it sees the `task_progress`
     /// ticks that arrive after the launching turn was checkpointed. Passing
     /// `None` reconciles whatever is already stored.
     ///
     /// Reconciling on *every* terminal write, not just the first, is what
     /// makes this safe against write ordering: Rust persists from the
-    /// notification path and the webview may persist the same run moments
+    /// notification path and the UI may persist the same run moments
     /// later from its own handler. Whichever lands last still leaves a
     /// reconciled tree, so the stale fraction cannot come back.
     ///
@@ -1359,8 +1375,8 @@ impl Database {
     /// The boot sweep can be unconditional because at process start the
     /// inference is free: no CLI process survived the app, so nothing can
     /// still be running. That reasoning is unavailable at any other moment,
-    /// and a wedged row is only *cleared* by a restart — a webview reload
-    /// leaves the pill exactly where it was. This exists so the caller can
+    /// and a wedged row is only *cleared* by a restart — reopening the
+    /// session leaves the pill exactly where it was. This exists so the caller can
     /// re-run the sweep for a session it has independently established has no
     /// live CLI process, which restores the same inference on a narrower
     /// scope.
@@ -1368,8 +1384,7 @@ impl Database {
     /// The liveness check is the caller's job and is not optional: sweeping a
     /// session whose process is alive would blank the pill of a run that is
     /// genuinely in flight, which is worse than the stale pill this fixes.
-    /// See `resolve_stale_workflow_activities` in the Tauri command layer for
-    /// the check itself.
+    /// The caller owns that check.
     ///
     /// Returns the number of rows resolved.
     pub fn resolve_orphaned_workflow_activities_for_session(
@@ -1531,16 +1546,23 @@ impl Database {
         chat_session_id: &str,
         after_message_id: &str,
     ) -> Result<usize, rusqlite::Error> {
-        let tx = self.conn.unchecked_transaction()?;
+        let standalone = self.conn.is_autocommit();
+        let tx = if standalone {
+            Some(self.conn.unchecked_transaction()?)
+        } else {
+            None
+        };
         self.retire_subagent_generation(chat_session_id)?;
-        let deleted = tx.execute(
+        let deleted = self.conn.execute(
             "DELETE FROM chat_messages
              WHERE chat_session_id = ?1
                AND rowid > (SELECT rowid FROM chat_messages WHERE id = ?2)",
             params![chat_session_id, after_message_id],
         )?;
-        tx.commit()?;
-        self.best_effort_incremental_vacuum_after_delete(deleted);
+        if let Some(tx) = tx {
+            tx.commit()?;
+            self.best_effort_incremental_vacuum_after_delete(deleted);
+        }
         Ok(deleted)
     }
 
@@ -2541,7 +2563,7 @@ mod tests {
     }
 
     /// The `.or(incoming_tree_json)` arm is load-bearing and easy to lose:
-    /// it is how the webview's fresher tree lands when reconciliation itself
+    /// it is how the caller's fresher tree lands when reconciliation itself
     /// found nothing to change. Without it a caller could hand over a
     /// complete, already-reconciled tree and have it silently dropped in
     /// favour of the older snapshot already on the row.
@@ -2560,7 +2582,7 @@ mod tests {
             r#"[{"type":"workflow_agent","index":1,"label":"probe-1","state":"progress"}]"#.into();
         db.insert_turn_tool_activities(&[activity]).unwrap();
 
-        // The webview's tree: three agents, all already terminal, so
+        // The caller's tree: three agents, all already terminal, so
         // reconciliation has nothing to stamp and returns `None`.
         let incoming = r#"[{"type":"workflow_agent","index":1,"label":"probe-1","state":"done"},
                            {"type":"workflow_agent","index":2,"label":"probe-2","state":"done"},
@@ -2687,7 +2709,7 @@ mod tests {
     }
 
     /// The hydrate-time sweep is the boot sweep narrowed to one session, so a
-    /// wedged pill clears on a webview reload instead of requiring a full app
+    /// wedged pill clears on session hydrate instead of requiring a full app
     /// restart. Scope is the whole point: a sibling session's rows must be
     /// left alone, because this runs while that session may have a live CLI
     /// process with a workflow genuinely in flight.

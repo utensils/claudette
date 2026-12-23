@@ -84,6 +84,7 @@ export default defineConfig({
             { slug: 'features/checkpoints-and-forking' },
             { slug: 'features/diff-viewer' },
             { slug: 'features/file-editor' },
+            { slug: 'features/language-servers' },
             { slug: 'features/integrated-terminal' },
             { slug: 'features/task-history' },
             { slug: 'features/nested-agents' },

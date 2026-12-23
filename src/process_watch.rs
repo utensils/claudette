@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::task::AbortHandle;
 
@@ -33,17 +33,18 @@ use crate::process_tree::{AgentCli, ProcessInfo, classify_agent};
 pub const SAMPLE_INTERVAL: Duration = Duration::from_secs(3);
 /// Longest [`ChildProcess::argv_summary`], in characters, ellipsis included.
 pub const ARGV_SUMMARY_MAX_CHARS: usize = 160;
-/// Tauri event name a snapshot is published under.
+/// Event name a snapshot is published under.
 pub const EVENT_NAME: &str = "chat-child-processes";
 
 /// One descendant of a chat's agent process.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChildProcess {
     pub pid: u32,
     pub ppid: u32,
     pub name: String,
     /// Space-joined argv, single line, at most [`ARGV_SUMMARY_MAX_CHARS`].
     /// Never sent to paired remote clients.
+    #[serde(default)]
     pub argv_summary: String,
     pub agent_cli: Option<AgentCli>,
     pub started_at_ms: Option<u64>,
@@ -63,7 +64,7 @@ impl ChildProcess {
 }
 
 /// The processes running under one chat's agent at `sampled_at`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChildProcessSnapshot {
     pub chat_session_id: String,
     /// Milliseconds since the Unix epoch.

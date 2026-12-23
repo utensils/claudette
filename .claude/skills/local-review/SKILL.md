@@ -14,7 +14,7 @@ verify every claim before making it, and keep comments short and casual.
 This skill covers _how_ to review. What to look for is set by the root `AGENTS.md` (sections "Regression
 discipline", "God files — keep diffs surgical", "Architecture", "Windows specifics",
 "macOS privacy-prompt contract", "Documentation discipline"), the nested `AGENTS.md` for each area
-the diff touches (`src/ui/`, `src-tauri/`, `src/migrations/`, `src/plugin_runtime/`, `scripts/`), and
+the diff touches (`src-egui/`, `kit/`, `src/migrations/`, `src/plugin_runtime/`, `scripts/`), and
 `.github/instructions/regression-review.instructions.md`. Read the sections that apply and cite them
 by heading in findings rather than restating them. Every review includes the **Regression impact**
 section described under `## Posting the review`; a review without it is incomplete, even when the
@@ -56,8 +56,8 @@ scripts it adds or modifies.
 
 ## What this repository is
 
-Claudette is a cross-platform desktop orchestrator for parallel Claude Code agents: a Tauri 2 Rust
-backend, a React/TypeScript webview, SQLite, git worktrees, PTYs, a Lua plugin runtime, a local CLI
+Claudette is a cross-platform desktop orchestrator for parallel Claude Code agents: a native Rust
+(`eframe`/`egui`) app, SQLite, git worktrees, PTYs, a Lua plugin runtime, a local CLI
 over IPC, and a WSS remote server. It ships to macOS, Linux, and Windows, and users upgrade in place
 with their existing databases, settings, plugins, and workspaces.
 
@@ -79,8 +79,8 @@ Before writing any finding:
 - **Read the code that already calls it.** When the PR adds a new way to run an existing operation,
   the existing callers show what else that operation involves (events emitted, tray rebuilds, store
   refreshes, notifications). See "A second entry point to the same operation" below.
-- **Check the blast radius of shared-code changes.** A changed type in `src/model/`, a Tauri command
-  signature, a store slice, a shared hook, or a `src/ui/src/services/tauri/` module has other callers. Find
+- **Check the blast radius of shared-code changes.** A changed type in `src/model/`, a core function
+  signature, a field on `AppState`, a shared widget, or an IPC or RPC payload has other callers. Find
   them. A field renamed for one screen breaks the CLI, the remote host, or the mobile client.
 - **Verify factual claims in the PR description and in code comments.** If a comment says "this is
   the only caller" or "Windows doesn't hit this path", grep and confirm. A verified claim is worth a
@@ -94,12 +94,12 @@ Before writing any finding:
 ## Contract paths
 
 A PR touches a contract path when it changes anything `AGENTS.md` "Regression discipline" lists:
-persisted DB fields and migrations (`src/db/`, `src/migrations/`), Tauri command names, arguments, or
-return shapes (`src-tauri/src/commands/`, `src/ui/src/services/tauri/`), CLI subcommands, flags, or
-output (`src-cli/`, `src-tauri/src/ipc.rs`), the remote RPC surface
-(`src-server/`, `src-tauri/src/remote_host.rs`, `src/transport/`), plugin manifests and the Lua host
-API (`src/plugin_runtime/`, `plugins/*/plugin.json`), settings keys in `app_settings`, localized
-strings (`src/ui/src/locales/`), and terminal, session, or worktree semantics.
+persisted DB fields and migrations (`src/db/`, `src/migrations/`), CLI subcommands, flags, or
+output (`src-cli/`, `src-egui/src/os/ipc*.rs`), the remote RPC surface and forwarded events
+(`src-server/`, `src-egui/src/backend/remote/`, `src/transport/`, `src-egui/src/contract_fixtures/`),
+plugin manifests and the Lua host API (`src/plugin_runtime/`, `plugins/*/plugin.json`), settings
+keys in `app_settings`, localized strings (`assets/ui/locales/`), the block kit's elements
+(`kit/`), the updater and packaged file names, and terminal, session, or worktree semantics.
 
 On those PRs, read `references/contract-paths.md` before writing anything, and trace each changed
 contract to every producer and consumer, including the ones in other crates and the mobile client.
@@ -127,27 +127,27 @@ The mechanical ones are a sweep over every added line, not only the files you re
 the added lines for them; reading for them is how they get missed:
 
 - every `Command::new` (std or tokio) — `AGENTS.md` "Windows specifics". `clippy.toml` enforces it
-  in the CI-linted crates but not in `claudette-tauri`, so read `src-tauri/` spawn sites by hand.
+  in the crates CI lints, but CI never compiles `cfg(windows)` code on PRs, so read those spawn sites by hand.
   Check that `.new_console_window()` appears only on deliberate user-facing terminal launches
 - every new spawn site that does not apply `crate::env::enriched_env()` — `AGENTS.md` "Architecture",
   shell environment
 - every edit to an existing file under `src/migrations/` (never allowed) and every new migration's
   registration in `src/migrations/mod.rs` — `src/migrations/AGENTS.md`
-- every raw hex / `rgb(` / `rgba(` color literal outside `styles/theme.css` — `src/ui/AGENTS.md`; `bun run lint:css` catches most, not all (inline styles in TSX)
+- every raw color literal (`Color32::from_rgb` and friends, hex or `rgb()` in the kit) outside theme tokens — `src-egui/AGENTS.md` "Visual rules"
 - every `any`, `as any`, `@ts-ignore`, or `@ts-expect-error` added to TypeScript
 - every `#[cfg(target_os = ...)]` / `cfg!(windows)` branch: does each platform get a behavior, and
   is the fallback deliberate?
-- every new `#[tauri::command]` with more than thin-wrapper logic — `AGENTS.md` "Architecture"
+- every new piece of logic in `src-egui/` that the CLI, a remote client or mobile also needs — `AGENTS.md` "Architecture"
 - every new hunk in a god file (`AGENTS.md` "God files — keep diffs surgical"): is it surgical, or
   did a new responsibility land there?
-- every launch-time call (the `.setup(...)` closure and anything it calls in `src-tauri/src/main.rs`) that touches CoreAudio, Speech, the
+- every launch-time call (`src-egui/src/main.rs`, app construction and startup sweeps, and anything they call) that touches CoreAudio, Speech, the
   microphone, or the network — `AGENTS.md` "macOS privacy-prompt contract", cold-start target in
   "Dependencies"
 - every new dependency in a `Cargo.toml` or `package.json` (binary size and cold start budgets,
   `AGENTS.md` "Dependencies"), and any `bun.lock` change the PR did not intend
 - every `.unwrap()` / `.expect()` on a value that comes from disk, a subprocess, the network, or the
   user, in non-test code
-- every user-visible string added in TSX without an i18n key, and every key added to `en` but used
+- every user-visible string added without a locale key, and every key added to `en` but used
   with no fallback path
 - every deleted or weakened test, assertion, setting, UI control, or translation key —
   `.github/instructions/regression-review.instructions.md`
@@ -177,7 +177,7 @@ are not.
 by the granted-capabilities flow, with a case in `tests/grants_enforcement.rs`.
 
 **Remote and IPC surfaces.** The WSS server and the local IPC socket accept requests from outside
-the webview. A new RPC method, a new event mirrored to paired clients, or a new field in an existing
+the app. A new RPC method, a new event mirrored to paired clients, or a new field in an existing
 one is reviewed for authentication (pairing), what it exposes (paths, env, tokens, transcripts), and
 whether the standalone host and the in-process host both implement it.
 
@@ -190,9 +190,9 @@ renders "no workspaces" when the load errored, a background task whose error goe
 only. The user cannot tell a failure from the legitimate empty case.
 
 **A second entry point to the same operation.** Most operations here are reachable from the GUI
-(Tauri command), the CLI (IPC dispatch), and remote clients (`remote_host.rs`, `src-server`). When a
+(`src-egui/src/backend/`), the CLI (IPC dispatch), and remote clients (`backend/remote/`, `src-server`). When a
 PR adds or changes one entry point, open the others and diff what each does around the core call:
-events emitted, tray rebuilds, notifications, store refreshes, persistence. "It calls the same
+events emitted, tray rebuilds, notifications, state refreshes, persistence. "It calls the same
 `claudette` function" is not parity if the side effects live in the wrapper. The finding is to move
 the side effect into the shared core, not to copy it into the new caller. Swapping one callee for
 another is the same check pointed the other way: list the old callee's side effects and confirm the
@@ -200,14 +200,12 @@ new one keeps them.
 
 **A failure result nobody reads.** A `Result` discarded with `let _ =`, a `.ok()` that swallows an
 error before something that records progress (a status flip, a "done" event, a cleanup), a
-`success: false` the frontend never branches on.
+`success: false` the caller never branches on.
 
 **Tests.** Rust tests use `tempfile::tempdir()` repos, not fixtures (`AGENTS.md` "Testing
-patterns"). Frontend tests reset Zustand via `useAppStore.setState()` in `beforeEach` and build
-fixtures from the real type definitions. A non-trivial fix needs the narrowest test that would have
-failed before it; if tests are impractical, the PR needs a concrete UAT checklist. Note that
-`claudette-tauri` tests are compiled in CI but not run, so a test placed there proves less than it
-appears to.
+patterns"). App tests use
+`egui::Context::default()` and kit tests use vitest. A non-trivial fix needs the narrowest test that
+would have failed before it; if tests are impractical, the PR needs a concrete UAT checklist.
 
 **Docs.** User-visible changes need a matching update under `site/src/content/docs/` in the same PR
 (`AGENTS.md` "Documentation discipline"). A missing docs change is a P2 convention finding unless
@@ -288,7 +286,7 @@ per review, the most expensive one, and fold its symptoms into it.
 Before judging the code, write down in one sentence the problem the PR solves (from the linked
 issue, not the title), and name the most obvious alternative: fix the cause instead of adding a
 retry, extend the existing module instead of adding one, a field on an existing type instead of a
-new table, put it in the `claudette` crate instead of the Tauri command.
+new table, put it in the `claudette` crate instead of the app.
 
 Then check whether the PR description or a TDD explains why it chose this over that. If it does and
 the reason holds against the code, say so in one line. If not, file a **Justify** finding: the

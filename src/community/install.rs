@@ -7,7 +7,7 @@
 //! result into place under `~/.claudette/{plugins,themes}/<ident>/`.
 //!
 //! The fetch step is intentionally not in this module — `reqwest`
-//! lives in `claudette-tauri` per the existing dep split. Callers
+//! lives in the app crates per the existing dep split. Callers
 //! download the tarball bytes and pass them in.
 //!
 //! Cross-platform safety:

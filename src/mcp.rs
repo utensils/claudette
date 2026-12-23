@@ -465,7 +465,8 @@ fn detect_repo_local_mcps(repo_path: &Path) -> Option<Vec<McpServer>> {
 /// Check if a file is explicitly gitignored (returns true if ignored).
 fn is_gitignored(repo_path: &Path, file: &str) -> bool {
     crate::process::std_command(crate::git::resolve_git_path_blocking())
-        .args(["check-ignore", "-q", file])
+        // It reads the index, which would start the user's fsmonitor hook.
+        .args(["-c", "core.fsmonitor=false", "check-ignore", "-q", file])
         .current_dir(repo_path)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

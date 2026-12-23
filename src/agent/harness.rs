@@ -21,7 +21,7 @@ pub enum AgentHarnessKind {
 }
 
 /// Capabilities that affect which chat/session features a harness can support
-/// without the Tauri command layer knowing provider-specific protocol details.
+/// without the app layer knowing provider-specific protocol details.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentHarnessCapabilities {
     pub persistent_sessions: bool,

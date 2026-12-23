@@ -1,3 +1,6 @@
+mod paths;
+use paths::{apply_numstat, parse_name_status, parse_untracked};
+
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
@@ -58,6 +61,9 @@ async fn git_in(dir: &str) -> Result<tokio::process::Command, DiffError> {
 
 async fn run_git(path: &str, args: &[&str]) -> Result<String, DiffError> {
     let mut cmd = git_in(path).await?;
+    // Every path here is a file selected by the user. The "--"
+    // separator alone still lets Git expand brackets and wildcards.
+    cmd.arg("--literal-pathspecs");
     // The parsers here need git's own format, not an external diff tool's.
     let args = match args.split_first() {
         Some((&"diff", rest)) => {
@@ -73,6 +79,10 @@ async fn run_git(path: &str, args: &[&str]) -> Result<String, DiffError> {
         .map_err(|e| DiffError::CommandFailed(e.to_string()))?;
 
     if output.status.success() {
+        if args.contains(&"-z") {
+            return String::from_utf8(output.stdout)
+                .map_err(|_| DiffError::CommandFailed("Git returned a non-UTF-8 path".into()));
+        }
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -143,7 +153,7 @@ pub async fn merge_base(repo_path: &str, branch: &str, base: &str) -> Result<Str
 /// Returned by the synchronous extraction step so the `&Database` reference is
 /// fully dropped before any `.await` — necessary because
 /// `rusqlite::Connection` is not `Sync`, so `&Database` is not `Send`, and
-/// Tauri requires command futures to be `Send`.
+/// app command futures must be `Send`.
 struct WorkspaceMergeBaseInputs {
     worktree_path: String,
     repo_path: String,
@@ -169,12 +179,12 @@ struct WorkspaceMergeBaseInputs {
 /// synchronous DB extraction first, then returns a `Future` that owns only the
 /// extracted data — so `&Database` is never held across an `.await` point.
 /// This is required because `rusqlite::Connection` is not `Sync` (it contains
-/// `RefCell`), which means `&Database` is not `Send`, and Tauri command futures
+/// `RefCell`), which means `&Database` is not `Send`, and app command futures
 /// must be `Send`.
 pub fn resolve_workspace_merge_base(
     db: &crate::db::Database,
     workspace_id: &str,
-) -> impl std::future::Future<Output = Result<(String, String), String>> + Send {
+) -> impl std::future::Future<Output = Result<(String, String), String>> + Send + use<> {
     // Perform all synchronous DB work here, before the async block.
     // After this point the &Database reference is no longer needed.
     let inputs_result: Result<WorkspaceMergeBaseInputs, String> = (|| {
@@ -233,14 +243,15 @@ pub async fn changed_files(
     worktree_path: &str,
     merge_base: &str,
 ) -> Result<Vec<DiffFile>, DiffError> {
-    let mut files =
-        parse_name_status(&run_git(worktree_path, &["diff", "--name-status", merge_base]).await?);
+    let mut files = parse_name_status(
+        &run_git(worktree_path, &["diff", "--name-status", "-z", merge_base]).await?,
+    );
 
     // Untracked files
     let untracked = parse_untracked(
         &run_git(
             worktree_path,
-            &["ls-files", "--others", "--exclude-standard"],
+            &["ls-files", "-z", "--others", "--exclude-standard"],
         )
         .await?,
     );
@@ -248,7 +259,7 @@ pub async fn changed_files(
 
     apply_numstat(
         &mut files,
-        &run_git(worktree_path, &["diff", "--numstat", merge_base]).await?,
+        &run_git(worktree_path, &["diff", "--numstat", "-z", merge_base]).await?,
     );
     sort_diff_files(&mut files);
 
@@ -263,8 +274,8 @@ pub async fn staged_changed_files(
     let range = format!("{merge_base}..HEAD");
 
     // Build arg arrays before the join so borrows live long enough
-    let committed_ns_args = ["diff", "--name-status", &range];
-    let committed_num_args = ["diff", "--numstat", &range];
+    let committed_ns_args = ["diff", "--name-status", "-z", &range];
+    let committed_num_args = ["diff", "--numstat", "-z", &range];
 
     // Run all git commands concurrently
     let (
@@ -278,13 +289,13 @@ pub async fn staged_changed_files(
     ) = tokio::join!(
         run_git(worktree_path, &committed_ns_args),
         run_git(worktree_path, &committed_num_args),
-        run_git(worktree_path, &["diff", "--cached", "--name-status"]),
-        run_git(worktree_path, &["diff", "--cached", "--numstat"]),
-        run_git(worktree_path, &["diff", "--name-status"]),
-        run_git(worktree_path, &["diff", "--numstat"]),
+        run_git(worktree_path, &["diff", "--cached", "--name-status", "-z"]),
+        run_git(worktree_path, &["diff", "--cached", "--numstat", "-z"]),
+        run_git(worktree_path, &["diff", "--name-status", "-z"]),
+        run_git(worktree_path, &["diff", "--numstat", "-z"]),
         run_git(
             worktree_path,
-            &["ls-files", "--others", "--exclude-standard"],
+            &["ls-files", "-z", "--others", "--exclude-standard"],
         ),
     );
 
@@ -556,51 +567,6 @@ fn status_from_xy(
     FileStatus::Modified
 }
 
-/// Parse `--name-status` output into a list of DiffFiles.
-fn parse_name_status(output: &str) -> Vec<DiffFile> {
-    output.lines().filter_map(parse_name_status_line).collect()
-}
-
-/// Parse `ls-files --others` output into untracked DiffFiles.
-fn parse_untracked(output: &str) -> Vec<DiffFile> {
-    output
-        .lines()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(|path| DiffFile {
-            path: path.to_string(),
-            status: FileStatus::Added,
-            additions: None,
-            deletions: None,
-        })
-        .collect()
-}
-
-/// Apply `--numstat` output to enrich DiffFiles with addition/deletion counts.
-fn apply_numstat(files: &mut [DiffFile], numstat_output: &str) {
-    let stats: std::collections::HashMap<String, (u32, u32)> = numstat_output
-        .lines()
-        .filter_map(|line| {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() >= 3 {
-                let adds = parts[0].parse::<u32>().ok()?;
-                let dels = parts[1].parse::<u32>().ok()?;
-                let path = parts[2..].join(" ");
-                Some((path, (adds, dels)))
-            } else {
-                None
-            }
-        })
-        .collect();
-
-    for file in files.iter_mut() {
-        if let Some((adds, dels)) = stats.get(&file.path) {
-            file.additions = Some(*adds);
-            file.deletions = Some(*dels);
-        }
-    }
-}
-
 /// Sort files: modified first, then added, renamed, deleted.
 fn sort_diff_files(files: &mut [DiffFile]) {
     files.sort_by_key(|f| match &f.status {
@@ -609,42 +575,6 @@ fn sort_diff_files(files: &mut [DiffFile]) {
         FileStatus::Renamed { .. } => 2,
         FileStatus::Deleted => 3,
     });
-}
-
-fn parse_name_status_line(line: &str) -> Option<DiffFile> {
-    let line = line.trim();
-    if line.is_empty() {
-        return None;
-    }
-
-    let mut parts = line.split('\t');
-    let status_str = parts.next()?;
-    let path = parts.next()?.to_string();
-
-    let status = match status_str.chars().next()? {
-        'A' => FileStatus::Added,
-        'M' => FileStatus::Modified,
-        'D' => FileStatus::Deleted,
-        'R' => {
-            let new_path = parts.next()?.to_string();
-            // For renames, the format is "R###\told_path\tnew_path"
-            // We want the DiffFile to represent the new path
-            return Some(DiffFile {
-                status: FileStatus::Renamed { from: path },
-                path: new_path,
-                additions: None,
-                deletions: None,
-            });
-        }
-        _ => return None,
-    };
-
-    Some(DiffFile {
-        path,
-        status,
-        additions: None,
-        deletions: None,
-    })
 }
 
 /// Get the unified diff for a specific file.
@@ -758,36 +688,10 @@ pub async fn file_diff_for_layer(
     }
 }
 
-/// Revert a file to its merge-base version.
-pub async fn revert_file(
-    worktree_path: &str,
-    merge_base: &str,
-    file_path: &str,
-    status: &FileStatus,
-) -> Result<(), DiffError> {
-    validate_file_path(file_path)?;
-
-    match status {
-        FileStatus::Added => {
-            // Delete the file
-            let full_path = Path::new(worktree_path).join(file_path);
-            tokio::fs::remove_file(&full_path)
-                .await
-                .map_err(|e| DiffError::CommandFailed(e.to_string()))?;
-        }
-        FileStatus::Modified | FileStatus::Deleted | FileStatus::Renamed { .. } => {
-            // Restore from merge base
-            run_git(worktree_path, &["checkout", merge_base, "--", file_path]).await?;
-        }
-    }
-    Ok(())
-}
-
 /// Stage a single file (`git add -A -- <file>`). `-A` ensures additions,
 /// modifications, and removals are all reflected — without it, staging an
 /// unstaged deletion (the file is gone from the worktree) errors with
-/// "pathspec did not match any files". Pathspec literal mode (`--`) prevents
-/// glob expansion.
+/// "pathspec did not match any files". The shared runner uses literal pathspecs.
 pub async fn stage_file(worktree_path: &str, file_path: &str) -> Result<(), DiffError> {
     validate_file_path(file_path)?;
     run_git(worktree_path, &["add", "-A", "--", file_path]).await?;
@@ -867,9 +771,6 @@ pub async fn discard_files(
 /// - `is_untracked = false`: runs `git restore -- <file>`, which restores the
 ///   worktree copy from the index. Any staged changes are preserved.
 /// - `is_untracked = true`: deletes the file from disk via `fs::remove_file`.
-///
-/// This is distinct from [`revert_file`], which restores all the way back to
-/// the merge base and so also discards staged changes.
 pub async fn discard_file(
     worktree_path: &str,
     file_path: &str,
@@ -920,14 +821,12 @@ pub async fn commits_in_range(
     merge_base: &str,
 ) -> Result<Vec<CommitEntry>, DiffError> {
     let range = format!("{merge_base}..HEAD");
-    // \x01 (SOH) as field separator; extremely unlikely in commit messages.
-    // "|||COMMIT|||" as commit separator within the log stream.
-    let commit_marker = "|||COMMIT|||";
-    let pretty_arg = format!("--pretty=format:{commit_marker}%H\x01%h\x01%s\x01%an\x01%cI",);
-
+    // Git emits a NUL between records. Prefix each header with another
+    // so a marker-like file name or subject cannot start a new commit.
+    let pretty_arg = "--pretty=format:%x00%H%x01%h%x01%s%x01%an%x01%cI";
     let output = run_git(
         worktree_path,
-        &["log", &pretty_arg, "--name-status", &range],
+        &["log", pretty_arg, "--name-status", "-z", &range],
     )
     .await?;
 
@@ -936,8 +835,8 @@ pub async fn commits_in_range(
     }
 
     let mut commits = Vec::new();
-    for chunk in output.split(commit_marker) {
-        let chunk = chunk.trim_start_matches('\n');
+    for chunk in output.split("\0\0") {
+        let chunk = chunk.trim_start_matches('\0');
         if chunk.is_empty() {
             continue;
         }
@@ -955,11 +854,7 @@ pub async fn commits_in_range(
             continue;
         }
 
-        let files = rest
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .filter_map(parse_name_status_line)
-            .collect();
+        let files = parse_name_status(rest);
 
         commits.push(CommitEntry {
             hash: parts[0].to_string(),
@@ -1162,28 +1057,30 @@ mod tests {
 
     #[test]
     fn test_parse_name_status_modified() {
-        let file = parse_name_status_line("M\tsrc/app.rs").unwrap();
+        let file = parse_name_status("M\0src/app.rs").pop().unwrap();
         assert_eq!(file.path, "src/app.rs");
         assert_eq!(file.status, FileStatus::Modified);
     }
 
     #[test]
     fn test_parse_name_status_added() {
-        let file = parse_name_status_line("A\tsrc/new_file.rs").unwrap();
+        let file = parse_name_status("A\0src/new_file.rs").pop().unwrap();
         assert_eq!(file.path, "src/new_file.rs");
         assert_eq!(file.status, FileStatus::Added);
     }
 
     #[test]
     fn test_parse_name_status_deleted() {
-        let file = parse_name_status_line("D\tsrc/old_file.rs").unwrap();
+        let file = parse_name_status("D\0src/old_file.rs").pop().unwrap();
         assert_eq!(file.path, "src/old_file.rs");
         assert_eq!(file.status, FileStatus::Deleted);
     }
 
     #[test]
     fn test_parse_name_status_renamed() {
-        let file = parse_name_status_line("R100\tsrc/old.rs\tsrc/new.rs").unwrap();
+        let file = parse_name_status("R100\0src/old.rs\0src/new.rs")
+            .pop()
+            .unwrap();
         assert_eq!(file.path, "src/new.rs");
         assert_eq!(
             file.status,
@@ -1195,8 +1092,8 @@ mod tests {
 
     #[test]
     fn test_parse_name_status_empty() {
-        assert!(parse_name_status_line("").is_none());
-        assert!(parse_name_status_line("   ").is_none());
+        assert!(parse_name_status("").pop().is_none());
+        assert!(parse_name_status("   ").pop().is_none());
     }
 
     #[test]
@@ -1628,46 +1525,104 @@ mod integration_tests {
     }
 
     #[tokio::test]
-    async fn test_revert_modified_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        setup_test_repo(tmp.path());
-
-        let base = merge_base(tmp.path().to_str().unwrap(), "feature", "main")
-            .await
-            .unwrap();
-
-        revert_file(
-            tmp.path().to_str().unwrap(),
-            &base,
-            "file.txt",
-            &FileStatus::Modified,
-        )
-        .await
-        .unwrap();
-
-        let content = std::fs::read_to_string(tmp.path().join("file.txt")).unwrap();
-        assert_eq!(content, "line 1\nline 2\nline 3\n");
+    async fn change_groups_and_history_preserve_literal_file_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        setup_test_repo(dir.path());
+        git_cmd(dir.path(), &["config", "core.quotePath", "true"]);
+        let base = git_cmd(dir.path(), &["rev-parse", "HEAD"]);
+        let names = [" leading.md", "leading.md", "改訂  [1].txt"];
+        for name in names {
+            std::fs::write(dir.path().join(name), "base\n").unwrap();
+        }
+        let groups = staged_changed_files(path, &base).await.unwrap();
+        for name in names {
+            assert!(
+                groups.untracked.iter().any(|f| f.path == name),
+                "{name:?} missing"
+            );
+        }
+        let files = names.map(String::from);
+        stage_files(path, &files).await.unwrap();
+        let staged = staged_changed_files(path, &base).await.unwrap();
+        assert!(
+            names
+                .iter()
+                .all(|name| staged.staged.iter().any(|f| f.path == *name))
+        );
+        git_cmd(
+            dir.path(),
+            &["commit", "-m", "test: preserve |||COMMIT||| in a subject"],
+        );
+        git_cmd(
+            dir.path(),
+            &["commit", "--allow-empty", "-m", "test: empty"],
+        );
+        for name in names {
+            std::fs::write(dir.path().join(name), "base\nedit\n").unwrap();
+        }
+        let groups = staged_changed_files(path, &base).await.unwrap();
+        let flat = changed_files(path, &base).await.unwrap();
+        let history = commits_in_range(path, &base).await.unwrap();
+        assert_eq!(history.len(), 2);
+        assert!(history[0].files.is_empty());
+        assert_eq!(
+            history[1].subject,
+            "test: preserve |||COMMIT||| in a subject"
+        );
+        for name in names {
+            assert!(
+                groups
+                    .unstaged
+                    .iter()
+                    .any(|f| f.path == name && f.additions == Some(1))
+            );
+            assert!(
+                flat.iter()
+                    .any(|f| f.path == name && f.additions == Some(2))
+            );
+            assert!(history[1].files.iter().any(|f| f.path == name));
+        }
+        discard_files(path, &files[..1], &[]).await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(names[1])).unwrap(),
+            "base\nedit\n"
+        );
     }
 
     #[tokio::test]
-    async fn test_revert_added_file() {
+    async fn selected_paths_are_literal_even_when_names_resemble_git_patterns() {
         let tmp = tempfile::tempdir().unwrap();
-        setup_test_repo(tmp.path());
-
-        let base = merge_base(tmp.path().to_str().unwrap(), "feature", "main")
+        let dir = tmp.path();
+        let path = dir.to_str().unwrap();
+        setup_test_repo(dir);
+        let target = "row[1].txt";
+        let peer = "row1.txt";
+        let paths = vec![target.to_string()];
+        for file in [target, peer] {
+            std::fs::write(dir.join(file), "base\n").unwrap();
+        }
+        git_cmd(dir, &["add", "."]);
+        git_cmd(dir, &["commit", "-m", "test: track similarly named files"]);
+        for file in [target, peer] {
+            std::fs::write(dir.join(file), format!("edit {file}\n")).unwrap();
+        }
+        stage_files(path, &paths).await.unwrap();
+        assert_eq!(git_cmd(dir, &["diff", "--cached", "--name-only"]), target);
+        stage_file(path, peer).await.unwrap();
+        unstage_files(path, &paths).await.unwrap();
+        assert_eq!(git_cmd(dir, &["diff", "--cached", "--name-only"]), peer);
+        unstage_file(path, peer).await.unwrap();
+        let patch = file_diff_for_layer(path, "HEAD", target, Some("unstaged"))
             .await
             .unwrap();
-
-        revert_file(
-            tmp.path().to_str().unwrap(),
-            &base,
-            "new_file.txt",
-            &FileStatus::Added,
-        )
-        .await
-        .unwrap();
-
-        assert!(!tmp.path().join("new_file.txt").exists());
+        assert!(!patch.contains("edit row1.txt"));
+        discard_files(path, &paths, &[]).await.unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join(target)).unwrap(), "base\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(peer)).unwrap(),
+            "edit row1.txt\n"
+        );
     }
 
     #[tokio::test]
@@ -1780,28 +1735,6 @@ mod integration_tests {
             .await
             .unwrap_err();
         assert!(matches!(err, DiffError::CommandFailed(_)));
-    }
-
-    #[tokio::test]
-    async fn test_revert_deleted_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        setup_test_repo(tmp.path());
-
-        let base = merge_base(tmp.path().to_str().unwrap(), "feature", "main")
-            .await
-            .unwrap();
-
-        revert_file(
-            tmp.path().to_str().unwrap(),
-            &base,
-            "keep.txt",
-            &FileStatus::Deleted,
-        )
-        .await
-        .unwrap();
-
-        let content = std::fs::read_to_string(tmp.path().join("keep.txt")).unwrap();
-        assert_eq!(content, "keep\n");
     }
 
     #[tokio::test]

@@ -10,15 +10,15 @@ Each row maps to a rule in `AGENTS.md`. Cite the section; don't restate it.
 
 | Shape | Tell in a diff | Ask | `AGENTS.md` section |
 | --- | --- | --- | --- |
-| Business logic in a Tauri command | a `#[tauri::command]` body that does more than parse, call into `claudette`, and map the result | "Can the CLI and remote host reach this without going through the webview?" | "Architecture" |
+| Core logic in the app | a view or `src-egui` backend function doing work the CLI or a remote client also needs | "Can the CLI and remote host reach this without going through the app?" | "Architecture" |
 | A god file gaining a responsibility | a new concern added to a file on the god-file list | "Is there a focused module, hook, slice, or child component this belongs in?" | "God files — keep diffs surgical" |
 | Launch-time work | new work in app setup or boot: enumeration, network, permission-gated APIs, heavy parsing | "What does this add to cold start, and does it trigger a macOS prompt the user didn't ask for?" | "macOS privacy-prompt contract", "Dependencies" |
 | A dependency for a small job | a new crate or npm package, especially one with a large transitive tree | "What does this add to binary size, and is there a std or existing-dep way?" | "Dependencies" |
-| UI state persisted, or session state in React | a DB column for a collapsed section or panel width; agent session data kept only in a component | "Who reads this after restart, and is that the right owner?" | "Architecture" |
+| Transient UI state persisted, or session data kept in a view | a DB column for a collapsed section or a menu; agent session data kept only in view state | "Who reads this after restart, and is that the right owner?" | "Architecture" |
 | A platform branch with a silent fallback | `#[cfg(not(...))]` returning `Ok(())` or an empty value | "What does a user on that OS see, and does the UI say the feature is unavailable?" | "Windows specifics" |
 | A symptom patched instead of its cause | a retry, a sleep, a `.ok()`, a `?? []`, or a reconcile pass added beside the code that produces the bad state | "What produces the bad state, and why isn't fixing that the change?" | "Regression discipline" |
 | A fix by weakening | a deleted test, a loosened assertion, a broadened type, a removed control | "What was the test protecting, and what is the real mismatch?" | "Regression discipline" |
-| A second copy of a shared operation | the CLI or remote host reimplementing what a Tauri command does | "Can both call one function in the `claudette` crate?" | "Architecture" |
+| A second copy of a shared operation | the CLI or remote host reimplementing what the app does | "Can both call one function in the `claudette` crate?" | "Architecture" |
 | A hand-maintained derived value | a cached or denormalized value updated beside the write that changes it | "How many places write this, and what reconciles it when one is missed?" | |
 | Blocking the async runtime | `std::fs`, `std::process` `.output()`, or SQLite on a Tokio worker; a sync mutex across `.await` | "What else stalls while this runs?" | "Architecture" |
 
@@ -41,7 +41,7 @@ Two corollaries:
 - **The Nth instance is not 1/N of the cost.** A pattern copied often is copy-attractive, which
   argues for stopping rather than continuing.
 - **Only correct when the corrected form is importable.** `claudette::process`, `enriched_env()`, a
-  theme token, an existing store slice are each one import. When correcting would mean inventing a
+  theme token, an existing shared widget are each one import. When correcting would mean inventing a
   local abstraction nobody else uses, you produce one more unique shape and a worse codebase.
 
 ## Where a challenge would be wrong
@@ -55,14 +55,14 @@ Read for the reason before objecting to something that looks like an oversight:
 - **A fresh SQLite connection per command** is the convention because `Connection` is not `Send`,
   not an inefficiency to pool away in passing.
 - **Shelling out to `git`** rather than a git library is the architecture choice for worktree ops.
-- **`rgba(var(--*-rgb), <alpha>)`** and the documented exceptions in
-  `src/ui/AGENTS.md` are allowed color forms, not lint escapes.
+- **`rgba(var(--*-rgb), <alpha>)`** in `theme.css` and the kit is an allowed color form, not a
+  literal.
 
 ## Earning a tier
 
 - **Reproduction.** The exact command and its output, on which OS. For UI behavior, the
-  `claudette-debug` skill can drive a dev build and read store state.
-- **Measurement.** Cold start, binary size (`cargo tauri build` artifact size before and after),
+  `claudette-debug` skill can drive a dev build and read app state.
+- **Measurement.** Cold start, binary size (the `--profile release-egui` binary before and after),
   memory, or event volume, with the method and the machine. A number with no method doesn't count.
 - **History.** A linked issue or PR in this repository where the same failure happened.
 

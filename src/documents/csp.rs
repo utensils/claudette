@@ -197,7 +197,7 @@ mod tests {
     use super::*;
     use crate::documents::settings::DEFAULT_CDN_ALLOWLIST;
 
-    const APP_ORIGINS: [&str; 2] = ["tauri://localhost", "http://tauri.localhost"];
+    const APP_ORIGINS: [&str; 2] = ["claudette-app://localhost", "http://localhost:14253"];
     const MAC: SchemeShape = SchemeShape::Custom;
 
     /// The header policy for the default allowlist before the block kit
@@ -208,7 +208,7 @@ mod tests {
          font-src data: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.gstatic.com; \
          img-src data: blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; \
          media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'; \
-         frame-ancestors tauri://localhost http://tauri.localhost; \
+         frame-ancestors claudette-app://localhost http://localhost:14253; \
          sandbox allow-scripts allow-popups";
 
     /// `policy` as (directive name, sources) pairs.
@@ -283,7 +283,7 @@ mod tests {
              font-src data: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.gstatic.com; \
              img-src data: blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; \
              media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'; \
-             frame-ancestors tauri://localhost http://tauri.localhost; \
+             frame-ancestors claudette-app://localhost http://localhost:14253; \
              sandbox allow-scripts allow-popups"
         );
     }
@@ -357,7 +357,7 @@ mod tests {
     fn malformed_frame_ancestors_are_dropped_and_empty_means_none() {
         let policy = header_policy(
             DEFAULT_CDN_ALLOWLIST,
-            &["*", "tauri://localhost; script-src *", "https:", ""],
+            &["*", "claudette-app://localhost; script-src *", "https:", ""],
             MAC,
         );
         assert!(policy.contains("frame-ancestors 'none'; "), "{policy}");

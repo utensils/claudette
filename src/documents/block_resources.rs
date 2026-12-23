@@ -5,7 +5,7 @@
 //! this module fixes the shape the block kit reads.
 //!
 //! The TypeScript side is `DocumentBlockResources` in
-//! `src/ui/src/components/blocks/elements/documentResources.ts`. Both are
+//! `kit/src/components/blocks/elements/documentResources.ts`. Both are
 //! pinned to `src/tests/fixtures/documents/block-resources.json`.
 //!
 //! Injection contract: one

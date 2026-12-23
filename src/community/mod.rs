@@ -3,7 +3,7 @@
 //!
 //! This module ships **only the pure logic** (types, content
 //! verification, tarball extraction, install metadata). Network I/O
-//! lives in `claudette-tauri` per the existing dep split — the lib
+//! lives in the app crates per the existing dep split — the lib
 //! crate stays free of `reqwest`. Callers download the tarball and
 //! pass bytes to [`install::install`].
 //!

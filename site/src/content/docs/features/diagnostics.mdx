@@ -1,6 +1,6 @@
 ---
 title: Diagnostics & Logging
-description: Where Claudette writes its logs, how to change verbosity, and how to capture frontend errors for bug reports.
+description: Where Claudette writes its logs, how to change verbosity, and what to attach to a bug report.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -13,11 +13,13 @@ The default log directory is `~/.claudette/logs/` (sibling to `~/.claudette/work
 
 You can override the location with the `CLAUDETTE_LOG_DIR` environment variable — handy when running multiple dev instances side-by-side and you want each one's logs in its own folder.
 
+When you launch Claudette with `--data-dir` or `CLAUDETTE_DATA_DIR` alone, logs go in the `logs` folder under that directory. An explicit `CLAUDETTE_HOME` supplies the home folder for logs, and `CLAUDETTE_LOG_DIR` takes precedence over both.
+
 Every log line carries the process PID, so even when two Claudette instances share the same daily file you can demux by `grep pid=NNN`.
 
 ## Settings → Diagnostics
 
-The Diagnostics section in Settings (between **Editor** and **Git**) gives you three controls without ever needing to touch an environment variable.
+The Diagnostics section in Settings (between **Editor** and **Git**) gives you these controls without ever needing to touch an environment variable.
 
 ### Log level
 
@@ -27,7 +29,7 @@ Restart-required filter applied to the file log when `RUST_LOG` is unset. Choose
 |-------|----------|
 | `default` | `info` overall plus `debug` for Claudette's own crates, with `mdns_sd` capped at `warn` — the shipping default |
 | `warn` | warnings and errors only |
-| `info` | startup, shutdown, every Tauri command lifecycle event |
+| `info` | startup, shutdown and other lifecycle events |
 | `debug` | the above plus Claudette debug events and span timings for slow ops (DB migrations, git fetches, diff parsing, agent spawns) |
 | `trace` | maximum Claudette detail; not recommended for normal use |
 
@@ -37,19 +39,17 @@ If `RUST_LOG` is set in the process's environment, this select is locked and a b
 
 ### Frontend log verbosity
 
-How much of the React side's `console.*` output is mirrored into the daily log. Takes effect immediately, no restart needed.
-
-| Verbosity | Mirrored sources |
-|-----------|------------------|
-| **Errors only** *(default)* | uncaught browser errors, promise rejections, React error-boundary catches, `console.error` |
-| **Errors + warnings** | the above plus `console.warn` |
-| **Everything** | the above plus `console.log` and `console.info` |
-
-Browser-side uncaught errors and unhandled promise rejections are always captured, regardless of verbosity — only the explicit `console.*` calls are gated. React's StrictMode warnings are forwarded under "Errors + warnings" if you need to see them in the file log.
+What the interface itself writes to the log. **Errors only** (the default) keeps its errors, **Errors + warnings** adds warnings and **Everything** adds information lines. It applies at once. Messages from agents, Git and the rest of the backend follow **Log level** instead.
 
 ### Open Logs Folder / Copy path
 
 Two buttons. The first reveals the log directory in your file manager (Finder on macOS, the system handler on Linux/Windows). The second copies the path to your clipboard — useful for pasting into a bug report.
+
+## Window inspector
+
+Choose **Help → Open dev tools** to see the window size in points and pixels, zoom level, renderer and CPU time for the previous frame. Turn on **Highlight hovered widget** and move the pointer over a control to measure its bounds.
+
+**Copy report** copies these measurements, the app version and frame number. It omits chat content, paths and input values. **Open logs** reveals the daily log folder. Close the inspector with its close button.
 
 ## Filtering verbosity by domain
 
@@ -57,13 +57,13 @@ When investigating a specific subsystem, use a per-domain `RUST_LOG` filter rath
 
 ```bash
 # Only chat lifecycle events
-RUST_LOG=claudette::chat=trace cargo tauri dev
+RUST_LOG=claudette::chat=trace make dev
 
 # Chat plus MCP supervision
-RUST_LOG=claudette::chat=trace,claudette::mcp=debug cargo tauri dev
+RUST_LOG=claudette::chat=trace,claudette::mcp=debug make dev
 
-# Everything from the React webview
-RUST_LOG=claudette::frontend=trace cargo tauri dev
+# The desktop UI itself
+RUST_LOG=claudette::egui=debug make dev
 ```
 
 Established domains:
@@ -81,29 +81,35 @@ Established domains:
 | `claudette::git` | git CLI shellouts |
 | `claudette::diff` | diff parsing |
 | `claudette::scm` | PR / CI provider plugin invocations |
-| `claudette::pty` | terminal spawn / exit |
-| `claudette::voice` | Whisper / Speech.framework |
+| `claudette::terminal` | terminal shells and output |
+| `claudette::voice` | dictation start timings and errors |
+| `claudette::env` | environment resolution |
+| `claudette::workspace` | workspace lifecycle |
+| `claudette::documents` | agent documents |
+| `claudette::factory` | factories |
+| `claudette::scheduling` | scheduled tasks |
 | `claudette::ws` | WebSocket server (remote workspaces) |
-| `claudette::ipc` | local CLI ↔ GUI socket |
-| `claudette::remote` | remote-control commands |
-| `claudette::ui` | theme load, settings persistence |
-| `claudette::frontend` | events forwarded from the React webview |
+| `claudette::remote` | remote connections |
+| `claudette::egui` | desktop UI |
 | `claudette::updater` | update checks, boot probation, and rollback |
 
-## Voice click→prompt latency
+## Voice click-to-record latency
 
-Every mic click logs a structured event on the `claudette::voice` target so the time between clicking the mic and the recorder opening is visible in the daily log. The event fires whether the start succeeded or not:
+Every dictation start, from the mic or a shortcut, logs one event on the `claudette::voice` target, so the time between the click and the microphone opening is visible in the daily log:
 
-- **Success** — info level, `provider_id`, `total_ms` (full command duration), and `stream_open_ms` (just the cpal input-stream open).
-- **Failure** — error level, with the propagated error string (permission denied, model missing, recorder open failure, already-active recording, etc.) on the same target.
+- **Success** (info): `provider_id`, `total_ms` (from the click, including any permission prompt) and `stream_open_ms` (opening the microphone only; on Linux and Windows this includes starting the voice worker).
+- **Failure** (error): `provider_id`, `total_ms` and `error`, such as a denied permission or a microphone that did not open.
+- **Cancelled** (info): you stopped before the microphone opened.
 
 ```
-2026-05-08T17:32:14.123Z  INFO  claudette::voice  voice_start_recording{provider_id=apple-speech total_ms=312 stream_open_ms=308}: voice start recording latency
+2026-05-08T17:32:14.123Z  INFO claudette::voice: voice start recording latency provider_id="voice-platform-system" total_ms=312 stream_open_ms=308
 ```
 
-To watch in real time, tail the daily log file (path under **Settings → Diagnostics → Open log directory**) or run with `RUST_LOG=claudette::voice=info cargo tauri dev`. Useful when filing a bug report about voice startup feeling slow — copy the matching line into the report and the relevant timings are right there.
+To watch in real time, tail the daily log file (path under **Settings → Diagnostics → Open log directory**) or run with `RUST_LOG=claudette::voice=info make dev`. When you report that voice input starts slowly, copy the matching line into the report.
 
-There is no cold/warm dimension on the event because Claudette intentionally does not prewarm voice subsystems at launch (this keeps macOS from showing an unprompted microphone permission dialog on boot). Treat every click as a cold start.
+There is no cold or warm field because Claudette does not prewarm voice at launch, which keeps macOS from showing a microphone prompt you did not ask for. Treat every click as a cold start.
+
+A click that cannot start, for example because the provider is turned off or its model is not downloaded, shows a message and logs nothing.
 
 ## File format
 
@@ -116,7 +122,7 @@ Logs default to a compact text format (one event per line, with a tab-separated 
 For machine-parseable output set `CLAUDETTE_LOG_FORMAT=json` before launching — every event becomes a JSON line, which is friendlier to `jq` post-mortems:
 
 ```bash
-CLAUDETTE_LOG_FORMAT=json cargo tauri dev
+CLAUDETTE_LOG_FORMAT=json make dev
 # Later:
 jq 'select(.target=="claudette::chat" and .level=="ERROR")' \
   ~/.claudette/logs/claudette.2026-05-08.log
@@ -130,19 +136,13 @@ Older builds left SQLite auto-vacuum disabled, so deleting checkpoint snapshots 
 
 After conversion, routine database opens only check that the compaction mode is in place. High-churn delete paths, such as checkpoint and workspace cleanup, run bounded incremental vacuum work after the delete commits. To inspect this lifecycle, filter logs for the `claudette::db` target.
 
-## Multiple dev instances
+## Multiple instances
 
-Claudette has no single-instance lock — running `./scripts/dev.sh` twice gives you two independent processes against the same SQLite database. Logs from both instances **interleave into the same daily file** by default, demuxable via the `pid=NNN` field on every line.
-
-If you'd rather isolate them, set `CLAUDETTE_LOG_DIR` to a per-instance path before launching. The dev launcher leaves this up to you so you can choose interleaved-in-one-file or separate-files based on what you're investigating.
-
-On startup, Claudette also scans `${TMPDIR}/claudette-dev/*.json` (the discovery files `scripts/dev.sh` writes) and emits a `WARN` if another live PID is already running against the same DB path. The warning fires once at boot and explains exactly why it can corrupt persisted state — useful when an old instance lingers and you didn't notice.
-
-Each discovery file records the effective `CLAUDETTE_DATA_DIR` for its launch, so an instance started with `--new` or `--clone` is recognised as isolated and neither warns nor blocks database maintenance the way a genuine co-tenant does. The launcher shell that wrote the file is excluded from the scan as well — it outlives the app it starts, and its PID is the one in the filename.
+One instance per data directory runs background automation (the scheduler, factory supervisor, SCM polling, remote auto-connect and startup sweeps). It holds `.claudette-desktop.lock` in that directory; a second instance on the same data runs with automation off and shows a banner. Logs from instances that share a log folder interleave into the same daily file, so filter by the `pid=NNN` field. Set `CLAUDETTE_LOG_DIR` to separate them.
 
 ## Update boot-health rollback
 
-After an in-app update, Claudette starts the new build on a short probation window (20 s by default). During that window Claudette records boot-stage breadcrumbs in the probation sentinel: process start, webview creation, React mount, initial workspace-data loading, and any initial-data load error. The React app sends the final boot heartbeat after the first commit past the loader (`viewStateHydrated` is true and `loadInitialData` resolved). If that heartbeat never arrives, Claudette treats the update as failed to start and tries to restore the previous self-contained install.
+After an in-app update, Claudette starts the new build on a short probation window (20 s by default). During that window Claudette records boot-stage breadcrumbs in the probation sentinel: process start, window creation, first painted frame, initial workspace-data loading, and any initial-data load error. The boot is acknowledged once the initial data has loaded. If that never happens, Claudette treats the update as failed to start and tries to restore the previous self-contained install.
 
 When rollback succeeds, the next launch shows a native dialog saying which version failed, which version was restored, and the last boot stage reached. Startup failures, initial workspace-load failures, and slow starts get different wording so the report starts from the right symptom. When rollback cannot be applied (for example, there was no usable previous-install backup or the install location could not be replaced), Claudette writes a no-loop failure report and shows a dialog with the failed version, the captured boot stage, and the release URL to download manually.
 
@@ -163,7 +163,7 @@ The OS data dir is `~/Library/Application Support/claudette/` on macOS, `$XDG_DA
 
 ### Tuning the probation window
 
-`CLAUDETTE_BOOT_PROBATION_SECS` overrides the default 20 s probation. Useful for slow first-launch scenarios (e.g. cold-cache Linux builds where libwebkit2gtk dynamic loading dominates startup time) and for shrinking the window while testing the rollback path locally. Values are clamped to the range 1–120 s; non-numeric values fall back to the default. Setting `CLAUDETTE_BOOT_PROBATION_SECS=2` plus an artificial pre-render hang in the React tree is the recommended way to exercise the rollback dialog from a dev build.
+`CLAUDETTE_BOOT_PROBATION_SECS` overrides the default 20 s probation. Useful for slow first-launch scenarios (e.g. a cold disk cache) and for shrinking the window while testing the rollback path locally. Values are clamped to the range 1–120 s; non-numeric values fall back to the default. 
 
 ## Sandboxed (fresh-user) sessions
 
@@ -244,4 +244,4 @@ You can also set any of these env vars manually for a longer-lived sandbox:
 4. If you want fuller detail, switch the **Log level** to `debug`, restart Claudette, reproduce, and the file log will include span timings + every command's entry/exit fields.
 5. Attach the relevant log file to the GitHub issue along with the reproduction steps.
 
-The frontend-bridge default catches React render crashes and uncaught browser errors automatically, so the file log usually has enough context to triage even if you can't reproduce on demand.
+Panics are logged with a backtrace under `claudette::panic`, so the file log usually has enough context to triage even if you can't reproduce on demand.

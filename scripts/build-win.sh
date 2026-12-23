@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Cross-compile claudette.exe for Windows via cargo-xwin.
+# Cross-compile the desktop app for Windows via cargo-xwin.
 # Usage: build-win.sh {arm64|x64}
 #
-# Shared backend for build-win-arm64 / build-win-x64 devshell commands.
-# See flake.nix devshell notes for why we invoke `cargo xwin` directly
-# (--features tauri/custom-protocol,alternative-backends, --release,
-# target triple).
+# Shared backend for build-win-arm64 / build-win-x64 devshell commands. For the
+# installer, see scripts/package-egui-windows/build.sh.
 
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,17 +16,14 @@ case "${1:-}" in
   *) echo "usage: $0 {arm64|x64}" >&2; exit 2 ;;
 esac
 
-(cd src/ui && bun install --frozen-lockfile && bun run build && bun run build:kit)
+(cd kit && bun install --frozen-lockfile && bun run build)
 
-# Regenerate platform icons from the PNG master. `icon.ico` / `icon.icns` are
-# listed in `tauri.conf.json` but gitignored — tauri-build requires the .ico
-# at link time on Windows to embed the PE resource, so it must exist before
-# we invoke `cargo xwin`. CI does the equivalent in ci.yml / nightly.yml /
-# release-please.yml via `npx @tauri-apps/cli icon`.
-cargo tauri icon assets/logo.png
+ZIG_LIBC="$("$SCRIPT_DIR/zig-libc-windows.sh" "$TRIPLE")"
+export ZIG_LIBC
 
-cargo xwin build --release \
-  --features tauri/custom-protocol,alternative-backends \
-  --target "$TRIPLE" -p claudette-tauri
+# As the installer builds it: no Visual C++ redistributable to install.
+export RUSTFLAGS="${RUSTFLAGS:-} -Ctarget-feature=+crt-static"
+CLAUDETTE_EGUI_REQUIRE_KIT=1 \
+  cargo xwin build --profile release-egui --target "$TRIPLE" -p claudette-egui
 echo
-echo "Built: $REPO_ROOT/target/$TRIPLE/release/claudette-app.exe"
+echo "Built: $REPO_ROOT/target/$TRIPLE/release-egui/claudette-egui.exe"

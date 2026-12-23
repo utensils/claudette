@@ -2,6 +2,10 @@
 //! transport the desktop and mobile apps use. Covers pairing, session-token
 //! reconnects, request/response, server-pushed events reaching every
 //! connected client, and certificate pinning.
+//!
+//! The server makes its own certificate here, so this needs `selfsigned`
+//! (the egui shell, built without it, covers its own certificate path).
+#![cfg(feature = "selfsigned")]
 
 use std::sync::Arc;
 use std::time::Duration;

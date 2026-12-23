@@ -17,7 +17,7 @@ const TRAY_ZH_CN: &str = include_str!("../locales/zh-CN/tray.json");
 const TRAY_DE: &str = include_str!("../locales/de/tray.json");
 const TRAY_FR: &str = include_str!("../locales/fr/tray.json");
 
-/// Supported locales. Mirrors `SUPPORTED_LANGUAGES` in `src/ui/src/i18n.ts`;
+/// Supported locales. Mirrors the language picker in `src-egui/src/i18n.rs`;
 /// keep both lists in sync. Unknown values from the DB fall back to `En`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Locale {

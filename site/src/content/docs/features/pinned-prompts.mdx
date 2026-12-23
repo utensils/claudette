@@ -14,7 +14,7 @@ Pinned prompts are named shortcuts that appear as clickable pills above the chat
 
 When at least one pinned prompt is configured, a row of pills appears above the chat input. Each pill shows the prompt's **display name** and an icon for what a click does: send it, open it in a new chat, or insert it into the composer. Clicking a pill either sends the prompt immediately or inserts it into the composer, depending on the prompt's **When clicked** setting.
 
-The first five prompts (repository prompts first, then global ones) show as pills. The rest are under a **+N** button at the end of the row, in the same order. Prompts that open their own chat are also listed under **Start from a pinned prompt** in the tab strip's `+` menu.
+Up to five prompts appear as pills, with repository prompts first. Narrowing the pane moves extra pills into **+N**. Choose a prompt from that menu to use it. Prompts that open their own chat also appear under **Start from a pinned prompt** in the tab strip's `+` menu.
 
 <Image src={composerPins} alt="Chat composer with a row of pinned prompt pills above the message input" loading="lazy" />
 
@@ -25,7 +25,7 @@ Each pinned prompt has a **When clicked** choice:
 | Mode | Behavior |
 |------|----------|
 | **Send right away** | Clicking the pill sends the prompt immediately, as if you had typed it and pressed Enter |
-| **Insert to edit** | Clicking the pill inserts the prompt text into the composer so you can review or edit before sending |
+| **Insert to edit** | The prompt goes before the text in your draft so you can edit both before sending |
 
 Use **Send right away** for prompts you always want to run as-is. Leave it on **Insert to edit** for templates you customize each time.
 
@@ -69,7 +69,7 @@ With **Runs in** set to **A new chat**, clicking the pill:
 3. Applies the prompt's toolbar overrides and model to it
 4. Switches to it and runs the prompt there
 
-The tab you clicked from is left untouched — its conversation, toolbar state, and any in-progress turn all continue undisturbed.
+Your draft and attachments stay in the original tab. A turn already running there continues.
 
 Because the tab is explicitly named after the prompt, Claudette's automatic session naming is skipped for it. You can still rename it by double-clicking the tab.
 
@@ -94,13 +94,13 @@ A common setup: a global **Review** prompt with the body `/code-review`, **Send 
 
 ## Using "/" in Prompt Bodies
 
-When creating or editing a pinned prompt, the **Prompt body** field supports the same **/** slash command picker as the main chat composer. Type `/` to open the picker and select a command to insert it.
+When creating or editing a pinned prompt, the **Prompt body** field supports the same **/** slash command picker as the main chat composer. Start a line with `/`, then use the arrow keys and Enter or Tab to insert a command. Escape closes the picker. Completing a command keeps the text on other lines intact.
 
 This lets you build prompts that combine slash commands with custom context — for example, a "Review changes" prompt that runs `/review` followed by project-specific instructions.
 
 ## The Pinned Prompts Page
 
-Manage prompts at **Settings → Pinned prompts**. The page has two panes.
+Manage prompts at **Settings → Pinned prompts**. In a wide window the editor sits beside the list. In a narrow native window, selecting a prompt brings its editor into view below the list.
 
 <Image src={globalPins} alt="Pinned prompts settings page with the prompt list on the left and the editor on the right" loading="lazy" />
 
@@ -115,7 +115,7 @@ Manage prompts at **Settings → Pinned prompts**. The page has two panes.
 5. **When clicked** is **Insert to edit** or **Send right away**.
 6. **Runs in** is **This chat** or **A new chat**.
 7. **Before it runs** holds the **Model** and the **Plan mode**, **Fast mode**, **Thinking**, and **Claude in Chrome** overrides, each `Inherit`, `On`, or `Off` (see [Toolbar Overrides](#toolbar-overrides) and [Launch Options](#launch-options)).
-8. **Duplicate** copies the prompt under a new name; **Delete** removes it after a confirmation.
+8. **Duplicate** creates a copy and selects it for editing. **Delete** asks for confirmation. Press Escape to keep the prompt.
 
 Click **New prompt** to start a draft. It is created as soon as it has a name and a prompt body. After that, changes save automatically: text fields save when you leave them (or press `⌘/Ctrl + Enter`), and the other controls save as soon as you change them. Press `Esc` to drop unsaved text. A prompt is never saved with an empty name or body.
 

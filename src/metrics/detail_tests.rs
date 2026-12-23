@@ -487,8 +487,12 @@ fn lists_are_capped_and_report_the_full_count() {
     insert_repo(&conn, "r");
     insert_workspace(&conn, "ws", "r");
     let n = LIST_LIMIT + 1;
+    // One moment for all rows: the clock can move on between two inserts.
+    let now: String = conn
+        .query_row("SELECT datetime('now')", [], |r| r.get(0))
+        .unwrap();
     for i in 0..n {
-        let ts = format!("datetime('now', '-{i} seconds')");
+        let ts = format!("datetime('{now}', '-{i} seconds')");
         session(&conn, &format!("s{i:03}"), "ws", "r", &ts, Some(false));
         commit(
             &conn,

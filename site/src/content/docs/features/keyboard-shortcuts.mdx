@@ -3,7 +3,9 @@ title: Keyboard Shortcuts
 description: Complete keyboard shortcut reference for Claudette.
 ---
 
-Claudette supports keyboard shortcuts for fast navigation and common actions. Hold `⌘` (macOS) or `Ctrl` (Linux) to reveal shortcut badges on UI elements. Tooltips and command-palette shortcut labels use your current **Settings → Keyboard** bindings, so disabled or rebound shortcuts are reflected in the UI.
+Claudette supports keyboard shortcuts for fast navigation and common actions. Tooltips and command-palette shortcut labels use your current **Settings → Keyboard** bindings, so disabled or rebound shortcuts are reflected in the UI.
+
+Press `⌘/` on macOS or `Ctrl+/` on Linux and Windows to search by action, group or key combination. Click **Clear search** to return to the first group and type another query. Long action names wrap beside the keys when the window is narrow.
 
 ## Shortcut Reference
 
@@ -15,11 +17,16 @@ Claudette supports keyboard shortcuts for fast navigation and common actions. Ho
 | `⌘/Ctrl + D` | Toggle diff panel (right sidebar). Terminal panes use terminal-only `D` bindings instead; see [Terminal Panes](#terminal-panes). |
 | `` ⌘/Ctrl + ` `` | Switch the main pane between the chat and the workspace's terminal tabs (opens a terminal if there is none) |
 | `⌘/Ctrl + ,` | Open/close settings |
-| `⌘⇧W` (macOS) | Close the window (hides to tray on macOS). `⌘W` is reserved for the terminal — see [Terminal Panes](#terminal-panes). |
+| `⌘⇧W` (macOS) | Close the window from the Window menu (hides to tray). `⌘W` closes the active tab or terminal pane. |
+| `⌘/Ctrl + Shift + B` | Toggle the right sidebar (alternate, fixed) |
+| `⌘/Ctrl + J` | Switch between chat and terminal (alternate, fixed) |
+| `⌘/Ctrl + Shift + T` | New terminal tab (alternate, fixed) |
 
 ### Tabs & Navigation
 
 The unified tab strip holds chat sessions, diff tabs, file tabs, and any other workspace tabs in one drag-reorderable row. The bracket shortcuts cycle the strip in order, with wrap-around.
+
+Scroll over the tab row or click an arrow at either end to see more tabs. The bracket shortcuts bring the selected tab into view, even after you resize the window.
 
 | Shortcut | Action |
 |----------|--------|
@@ -46,22 +53,34 @@ To switch between workspaces in the same project, click them in the sidebar or u
 | `⌘/Ctrl + /` | Show the keyboard-shortcuts reference |
 | `⌘/Ctrl + 0` | Toggle focus between the chat input and the active terminal pane |
 
+**Find in chat** searches the loaded conversation, including messages above and below the screen. Press **Enter** for the next result or **Shift + Enter** for the previous one. Matches in collapsed code open temporarily. **Esc** closes the bar and returns to your draft. Reopening search in the same workspace selects the previous query.
+
+Choose **Help → Keyboard shortcuts** in the sidebar footer or **Settings → Help → Show shortcuts** to search the same list. The footer also links to documentation, the release notes for your build, the issue tracker and local logs.
+
 Cmd/Ctrl+P and Cmd/Ctrl+Shift+P match VS Code's defaults. The bindings can be customised — or fully swapped back to the pre-1.x defaults — in **Settings → Keyboard**.
 
 ### File Editor
 
-These fire while a file is open in the editor pane. They mostly mirror Monaco's defaults, surfaced through the File / Edit / View / Go menubar above the editor — see [File Editor](/claudette/features/file-editor/) for the full reference.
+These fire while a file is open in the editor pane. The main ones are surfaced through the File / Edit / View / Go menubar above the editor — see [File Editor](/claudette/features/file-editor/) for the full reference.
 
 | Shortcut | Action |
 |----------|--------|
 | `⌘/Ctrl + S` | Save the active file |
 | `⌘/Ctrl + F` | Find in the current file |
 | `⌥⌘F` (macOS) / `Ctrl+H` (Linux/Windows) | Find and replace |
-| `⇧⌥F` (macOS) / `Ctrl+Shift+I` (Linux/Windows) | Format the current document |
 | `⌃G` (macOS) / `Ctrl+G` (Linux/Windows) | Go to line |
-| `⌘⇧O` (macOS) / `Ctrl+Shift+O` (Linux/Windows) | Go to symbol in the current file |
 | `⌘/Ctrl + Shift + V` | Toggle the Markdown preview for the active file |
-| `⌘/Ctrl + Z` | Undo the last file-tree operation (create / rename / move / delete) |
+| `⌘/Ctrl + Shift + O` | Go to a symbol in the active file |
+| `⇧⌥F` (macOS, Windows) / `Ctrl + Shift + I` (Linux) | Format the active file |
+| `F12` / `Shift + F12` | Go to the definition of the name at the cursor / find its references |
+| `⌃-` (macOS) / `Alt + ←` (Linux/Windows) | Go back to where you were before |
+| `F2` | Rename the symbol at the cursor |
+| `⌘/Ctrl + .` | Show quick fixes |
+| `F8` / `Shift + F8` | Go to the next / previous problem |
+| `⌘/Ctrl + Z` | Undo the last file-tree operation (create / rename / move / delete), with focus in the file tree |
+| `⌘/Ctrl + =` / `-` / `0` | Zoom the editor text, with focus in the editor |
+
+More editing keys are listed under [Editing](/claudette/features/file-editor/#editing). Definitions, references, renames and quick fixes need a [language server](/claudette/features/language-servers/).
 
 ### Zoom
 
@@ -69,8 +88,17 @@ These fire while a file is open in the editor pane. They mostly mirror Monaco's 
 |----------|--------|
 | `⌘/Ctrl + =` | Increase UI font size |
 | `⌘/Ctrl + -` | Decrease UI font size |
+| `⌘/Ctrl + Shift + 0` | Reset the UI font to 13 px |
 | `⌘/Ctrl + Shift + =` | Increase terminal font size only |
 | `⌘/Ctrl + Shift + -` | Decrease terminal font size only |
+
+### Searching from the keyboard
+
+Use `⌘/Ctrl + K` to search workspace names and branches. When a terminal has focus, the macOS shortcut clears the terminal. Switch to chat with `⌘/Ctrl + 0` before searching.
+
+Open **Change Theme** from the command palette and use the arrow keys to preview built-in and custom themes. Press Enter to save the selection for the active appearance or Escape to return to commands with the previous colors.
+
+Open **Open File** from the command palette to search files and return to commands with Escape. If you started with `⌘/Ctrl + P` or `⌘/Ctrl + O`, Escape closes the search.
 
 ### Agent
 
@@ -80,6 +108,8 @@ These fire while a file is open in the editor pane. They mostly mirror Monaco's 
 | `⌘/Ctrl + Enter` | Skip the queue — send the typed message immediately as a mid-turn steer instead of queuing it for after the current turn |
 | `⌘/Ctrl + Shift + V` | Paste large text verbatim into the chat composer instead of collapsing it into an inline `[Pasted text #1 +N lines]` token |
 | `Escape` | Dismiss current overlay, or stop running agent |
+
+**Change Model** in the command palette uses the same model list as the chat composer. Plan, Fast, Thinking and effort choices are saved for the selected chat. **Reset Agent Session** stops the agent and clears its resume state. Your previous messages remain visible.
 
 ### Voice Input
 
@@ -103,7 +133,7 @@ terminal is focused; Linux/Windows keep bare `Ctrl+D` for shell EOF and use
 | `⌘D` (macOS) / `Ctrl+Shift+D` (Linux) | Split pane side-by-side |
 | `⌘⇧D` (macOS) / `Ctrl+Shift+Alt+D` (Linux) | Split pane stacked |
 | `⌘W` (macOS) / `Ctrl+Shift+W` (Linux) | Close the focused pane (or the tab when it's the last pane) |
-| `⌘⌥←/→/↑/↓` (macOS) / `Ctrl+Alt+arrow` (Linux) | Move focus to the neighboring pane |
+| `⌥ + arrow` (macOS) / `Alt + arrow` (Linux and Windows) | Move focus to the neighboring pane |
 | `⌘T` (macOS) / `Ctrl+Shift+T` (Linux) | New terminal tab |
 | `⌘⇧[` / `⌘⇧]` | Previous / next tab in the workspace tab strip (chats, terminals, diffs and files) |
 | `⌘/Ctrl + F` | Search the active pane's scrollback — opens an in-panel bar with match counter and next/prev controls |
@@ -121,10 +151,10 @@ When multiple overlays are open, `Escape` dismisses them in this order:
 5. Diff panel
 6. Stop running agent
 
-Inside Settings, `Escape` peels off one layer at a time: open dropdowns (font picker, default-terminal picker, native `<select>`), rebind capture, and inline editors (pinned prompts) are dismissed first. Only when no inner overlay is active does `Escape` exit Settings and return to the app — `⌘/Ctrl + ,` and the "Back to app" control remain available as direct exits.
+Inside Settings, `Escape` peels off one layer at a time: open dropdowns (font picker, default-terminal picker), rebind capture, and inline editors (pinned prompts) are dismissed first. Only when no inner overlay is active does `Escape` exit Settings and return to the app — `⌘/Ctrl + ,` and the "Back to app" control remain available as direct exits.
 
 Stopping an agent with `Escape` preserves queued chat messages and pauses automatic queue delivery until you choose what to send next.
 
-## Keyboard Hint Badges
+## Jump Hints
 
-When you hold `⌘` (macOS) or `Ctrl` (Linux) without pressing another key, Claudette shows shortcut badges on relevant UI elements — sidebar toggle, diff panel, terminal, and settings buttons. Release the modifier key to hide them. Hover tooltips show the same current binding when the related shortcut is enabled.
+While you hold `⌘` (macOS) or `Ctrl` (Linux and Windows), the first nine projects or workspaces in the sidebar show the number that jumps to them, and the sidebar toggle buttons show their shortcuts. Badges appear after half a second and hide as soon as you press another key. Hover tooltips show the current binding when the related shortcut is enabled.

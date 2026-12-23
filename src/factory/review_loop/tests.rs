@@ -12,7 +12,7 @@ all 3 agents and run them again. Loop them 3 times without asking, after 3 ask m
 continue to iterate.";
 
 const BOARD_JSON: &str =
-    include_str!("../../ui/src/components/factory/recipe/claudetteJsonReview.fixture.json");
+    include_str!("../../tests/fixtures/factory/claudetteJsonReview.fixture.json");
 
 fn input(json: serde_json::Value) -> ReviewInput {
     serde_json::from_value(json).unwrap()
@@ -1250,8 +1250,7 @@ fn carry_forward_matches_by_id_or_location_and_keeps_history() {
 
 #[test]
 fn the_existing_fixture_parses_and_reserializes_unchanged() {
-    const FIXTURE: &str =
-        include_str!("../../ui/src/components/factory/recipe/claudetteJson.fixture.json");
+    const FIXTURE: &str = include_str!("../../tests/fixtures/factory/claudetteJson.fixture.json");
     let file: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
     let written = file["factory"]["recipe"].clone();
     let recipe: Recipe = serde_json::from_value(written.clone()).unwrap();

@@ -45,7 +45,7 @@ impl ChildRunStatus {
 /// A durable run registered by `claudette agent run` from inside a chat.
 /// `pid` is display-only: the host never signals or opens anything based on
 /// it. `log_path` is assigned by the host under its data directory.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChildRun {
     pub id: String,
     pub session_id: String,
@@ -56,6 +56,8 @@ pub struct ChildRun {
     pub status: ChildRunStatus,
     pub exit_code: Option<i32>,
     pub summary: Option<String>,
+    /// Empty on rows from a paired machine, which never sends its paths.
+    #[serde(default)]
     pub log_path: String,
     pub started_at: String,
     pub updated_at: String,

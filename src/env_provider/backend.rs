@@ -79,7 +79,7 @@ pub struct PluginRegistryBackend<'a> {
     /// invocation. When set, env-provider plugins that call
     /// `host.exec_streaming` (and `host.console`) emit their stdout
     /// and stderr lines through here — typically wired to the
-    /// `workspace_env_output` Tauri event in the GUI.
+    /// `workspace_env_output` event in the GUI.
     streaming_sink: Option<Arc<dyn StreamingSink>>,
 }
 

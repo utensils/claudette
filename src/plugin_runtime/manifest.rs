@@ -61,7 +61,7 @@ pub struct PluginManifest {
 pub struct LanguageContribution {
     /// Stable identifier (e.g. `"nix"`, `"toml"`). Used to bind a
     /// grammar (via `GrammarContribution::language`) and to register
-    /// the language with Monaco / Shiki on the frontend.
+    /// the language with the editor and highlighter.
     pub id: String,
     /// File extensions including the leading dot (e.g. `".nix"`).
     #[serde(default)]

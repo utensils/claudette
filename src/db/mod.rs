@@ -118,6 +118,8 @@ mod factory_proposal;
 pub(crate) use factory_proposal::{DraftStart, ProposalMove};
 mod subagent;
 mod turn_usage;
+mod worker_progress;
+pub use worker_progress::WorkerProgress;
 
 mod child_run;
 pub use child_run::{ChildRunWrite, NewChildRun};
@@ -169,7 +171,7 @@ impl PostDeleteHousekeeping {
 impl Database {
     /// Open (or create) the SQLite database at `path` and run any
     /// pending migrations. Wrapped in a `claudette::db` span at TRACE
-    /// because Tauri commands open a fresh `Connection` per call —
+    /// because app commands open a fresh `Connection` per call —
     /// at INFO/DEBUG this would dominate the file log. Migrations get
     /// their own DEBUG span ([`Database::migrate`]) since they only
     /// fire on first call.
@@ -191,6 +193,18 @@ impl Database {
     }
 
     #[allow(dead_code)]
+    /// The database's file. One in memory has none.
+    pub(crate) fn path(&self) -> Option<std::path::PathBuf> {
+        let path = self.conn.path().filter(|p| !p.is_empty())?;
+        Some(path.into())
+    }
+
+    /// The time as `created_at` columns have it.
+    pub(crate) fn now(&self) -> Result<String, rusqlite::Error> {
+        self.conn
+            .query_row("SELECT datetime('now')", [], |row| row.get(0))
+    }
+
     pub fn open_in_memory() -> Result<Self, rusqlite::Error> {
         let mut conn = Connection::open_in_memory()?;
         Self::configure_connection(&mut conn, true)?;
@@ -229,6 +243,18 @@ impl Database {
             conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;")?;
         }
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
+    }
+
+    /// Run `f` inside an `IMMEDIATE` SQLite transaction, rolling back
+    /// automatically on error or panic.
+    pub fn in_transaction<T, E>(&self, f: impl FnOnce(&Self) -> Result<T, E>) -> Result<T, E>
+    where
+        E: From<rusqlite::Error>,
+    {
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let val = f(self)?;
+        tx.commit()?;
+        Ok(val)
     }
 
     /// Execute raw SQL. Intended for test setup only.

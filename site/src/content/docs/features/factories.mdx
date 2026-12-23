@@ -29,6 +29,8 @@ The sheet has three steps. **Next** checks the step you are on, and a problem is
 2. **Plan.** The draft backlog. It is optional, because the lead plans from your goal after you start. Each task has a title, a **Risky** toggle, and what it waits for (other tasks in the list, by position; a task cannot wait for itself and the dependencies cannot form a cycle). Tasks can be added, reordered and removed. A task that came from a proposal keeps the spec, acceptance bullets and hot files the agent wrote. Under the list the sheet shows what the lead will still ask you before it acts (merging and marking pull requests ready, unless you grant them in the next step, and anything marked risky, always) and an **estimate** of cost and time. The estimate comes from finished tasks of factories in this project: the middle half of what they cost and took, scaled to the number of tasks in the plan, with the hours divided by the worker limit. With fewer than five finished tasks the sheet says there is no estimate yet.
 3. **Guardrails.** The **worker limit** and **budget** (optional). When spend reaches the budget, new work stops starting and the lead is no longer woken (see [When the budget is reached](#when-the-budget-is-reached)). The **delivery** mode: **Per-task pull requests** (the default, or `factory.delivery_mode` in `.claudette.json`), where each task opens its own branch and pull request, or **Integration branch (1 PR)**, where verified tasks land locally onto one shared integration branch so the factory delivers a single pull request. In **Integration branch** mode, an optional **Integration branch** field lets you supply a custom branch name (leave it blank to derive one from your branch prefix and the factory name). The **standing permissions**, all off by default: push branches, open pull requests, mark pull requests ready, and merge after approval. In **Integration branch** mode, these govern the shared integration branch and its single pull request rather than individual task branches. For anything left off, the lead asks you first. The **recipe**: where it came from (the project's `.claudette.json`, your recipe templates, or the built-in default) and how many roles it has. **Customize recipe** opens the [recipe editor](#editing-a-recipe) for this one factory. Problems in the recipe are listed and keep both buttons disabled until they are fixed. Notes that do not block, such as a repository review setting that replaces part of the recipe (see [Review loops](/claudette/features/factory-review-loops/)), are listed beside them.
 
+Press Enter in **Add a task** to keep adding rows. Use the arrows to reorder tasks. Dependencies follow the task even if you move it below a dependent task. Leaving a title blank removes that task and its links from the saved plan. In a narrow window, scroll below the list for the estimate and **Change in Guardrails**.
+
 The last step has two buttons:
 
 - **Start factory** creates the factory and sends the lead its brief.
@@ -90,6 +92,8 @@ Repositories that declare required workspace inputs cannot host a factory yet: c
 :::
 
 ## The board
+
+Open **More** to switch views when the tabs no longer fit. In a short **Lead chat** window, open **Factory** for status, usage, and actions. This keeps the composer within reach.
 
 A factory's view opens from a row of the all-factories page or from the needs-attention pill. The header has five tabs: **Overview** (the default), **Board**, **Tracks**, **Dashboard** and **Lead chat**, which is the ordinary chat with the lead. The Overview, Tracks and the glyphs are described on [Watching a factory](/claudette/features/factory-oversight/); this page covers the board and the rest. Use the Left and Right arrow keys to move between tabs. Switching tabs keeps the chat running, and a tab you have opened keeps its place (zoom, scroll, open panels) while you look at another; the choice is not remembered after a restart. A worker's workspace keeps its normal view, with a one-line breadcrumb above the chat (`factory › task`); the factory name takes you back to the board.
 
@@ -424,6 +428,8 @@ The **lead always runs with the `full` permission**. It drives the factory unatt
 ### Editing a recipe
 
 Click **Recipe** in the factory's header to open the recipe editor in a drawer. You can edit the recipe while the factory is active, paused or completed. An archived factory shows its recipe read-only. Changes apply to runs planned after you save; agents that are already running keep their settings. The same editor is behind **Customize recipe** in the Set up factory sheet.
+
+Choose **Prompt source** inside a role to use a built-in brief, a skill, a slash command, or inline text. Use **Append** for instructions that should stay in place when you switch sources. Click **Preview prompt** under the role or **Preview merge prompt** under a merge step to see a sample with your unsaved edits. You can also choose a role under **Prompt preview** at the bottom. This leaves the running agents and saved recipe alone. A project checks missing skills and commands before you save. A template in Settings can refer to a skill that belongs to a different project.
 
 At the top is **Guidance for the lead**, standing advice the lead reads along with the recipe. Below it, each role has:
 

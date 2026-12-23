@@ -1,65 +1,68 @@
-"""Drive isolation probes in the running dev webview.
+"""Show a probe document in the native app's web view and report what it did.
 
-usage: python3 -I probe.py <debug_port> <probe-file> <doc-id> <version> [wait_ms] [url_form]
-Stores the probe HTML through the dev-only debug_put_document command, mounts the
-real DocumentFrame (imported through Vite) in an overlay, waits, and prints the
-probe results plus what the parent observed.
+usage: python3 -I probe.py <debug_port> <probe-file> [wait_ms] [--click] [--top]
+
+Needs the app started with `--debug-port` (a debug build, or the
+`debug-server` feature) and a visible window. Publishes a stub document in the
+app's database (use a throwaway one), serves the probe in its place and opens it
+in the library reader.
+
+  --click  click the middle of the page after one second (a real gesture)
+  --top    after the page has loaded, try to make it the view's top level
+
+Prints what the document reported (`probe`), every message the frame posted
+with what the app's gate made of it (`messages`), `blocked_navigations` and
+the open confirmation (`confirm`).
 """
-import json, os, subprocess, sys
+import itertools, json, os, socket, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__))
-port, probe, doc_id, version = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
-wait_ms = int(sys.argv[5]) if len(sys.argv) > 5 else 8000
-html = open(os.path.join(here, "probes", probe)).read()
-html = html.replace("CONFIG_ID", json.dumps(doc_id)).replace("CONFIG_V", str(version))
+args = [a for a in sys.argv[1:] if not a.startswith("--")]
+flags = {a for a in sys.argv[1:] if a.startswith("--")}
+port, probe = int(args[0]), args[1]
+wait = (int(args[2]) if len(args) > 2 else 8000) / 1000
 
-js = r"""
-const ID = %(id)s, V = %(v)d, HTML = %(html)s, WAIT = %(wait)d;
-await window.__CLAUDETTE_INVOKE__('debug_put_document', { documentId: ID, version: V, html: HTML });
-const src = await (await fetch('/src/components/documents/DocumentFrame.tsx')).text();
-const dep = (name) => { const m = src.match(new RegExp('from "(/node_modules/\\.vite/deps/' + name + '\\.js[^"]*)"')); return m && m[1]; };
-const reactPath = dep('react'), clientPath = src.match(/\/node_modules\/\.vite\/deps\/react-dom_client\.js[^"]*/);
-const React = (await import(reactPath)).default;
-const client = await import(clientPath ? clientPath[0] : '/node_modules/.vite/deps/react-dom_client.js');
-const { DocumentFrame } = await import('/src/components/documents/DocumentFrame.tsx');
-document.getElementById('__probe_host')?.remove();
-const host = document.createElement('div');
-host.id = '__probe_host';
-host.style.cssText = 'position:fixed;left:40px;top:60px;width:700px;height:600px;z-index:99999;background:white;border:2px solid red;overflow:auto';
-document.body.appendChild(host);
-const seen = { selection: [], openLink: [], probe: null, raw: [], loads: 0 };
-const onMsg = (e) => {
-  const d = e.data;
-  if (d && d.probe === 'results') seen.probe = d.results;
-  else seen.raw.push(JSON.stringify(d).slice(0, 200));
-};
-window.addEventListener('message', onMsg);
-const topBefore = location.href;
-const root = (client.createRoot ?? client.default.createRoot)(host);
-root.render(React.createElement(DocumentFrame, {
-  documentId: ID, version: V, title: 'probe', autoHeight: true,
-  onSelection: (s) => seen.selection.push(s),
-  ...(window.__probeDefaultLinks ? {} : { onOpenLink: (u) => seen.openLink.push(u) }),
-}));
-await new Promise((r) => setTimeout(r, 300));
-const frame = host.querySelector('iframe');
-frame.addEventListener('load', () => { seen.loads++; });
-window.__probeFrame = frame;
-window.__probeRead = () => JSON.stringify({
-  src: frame.getAttribute('src'), sandbox: frame.getAttribute('sandbox'),
-  frameHeight: frame.style.height, loadsAfterMount: seen.loads,
-  topUnchanged: location.href === topBefore, appDocVisible: !!document.getElementById('root'),
-  windowsOpenedHere: typeof window.__TAURI_INTERNALS__,
-  selection: seen.selection, openLink: seen.openLink, probe: seen.probe, otherMessages: seen.raw,
-}, null, 2);
-return 'mounted ' + frame.getAttribute('src');
-""" % {"id": json.dumps(doc_id), "v": version, "html": json.dumps(html), "wait": wait_ms}
+conn = socket.create_connection(("127.0.0.1", port), timeout=40)
+replies = conn.makefile("r", encoding="utf-8")
+ids = itertools.count(1)
 
-env = dict(os.environ, CLAUDETTE_DEBUG_PORT=port)
-script = os.path.join(here, "..", "..", "..", "..", ".claude", "skills", "claudette-debug", "scripts", "debug-eval.sh")
-out = subprocess.run([script], input=js, capture_output=True, text=True, env=env, timeout=60)
-print(out.stdout or out.stderr)
-import time
-time.sleep(wait_ms / 1000)
-out = subprocess.run([script], input="return window.__probeRead()", capture_output=True, text=True, env=env, timeout=60)
-print(out.stdout or out.stderr)
+
+def call(cmd, **params):
+    line = json.dumps({"id": next(ids), "cmd": cmd, "params": params})
+    conn.sendall((line + "\n").encode())
+    reply = json.loads(replies.readline())
+    if not reply["ok"]:
+        sys.exit(f"{cmd}: {reply['error']}")
+    return reply.get("result")
+
+
+with open(os.path.join(here, "probes", probe), encoding="utf-8") as f:
+    html = f.read()
+call("window")
+doc = call("probe_document", name=probe, html=html)
+call("open_document", id=doc["id"])
+if "--click" in flags:
+    time.sleep(1)
+    pages = call("probe_report")["pages"]
+    if not pages:
+        sys.exit("no web view is shown")
+    x, y, w, h = pages[0]
+    for phase in ("down", "up"):
+        call("native_mouse", phase=phase, x=x + w / 2, y=y + h / 2)
+if "--top" in flags:
+    time.sleep(2)
+    call("probe_top_load", id=doc["id"])
+time.sleep(wait)
+
+report = call("probe_report")
+results = None
+for message in report["messages"]:
+    data = json.loads(message["raw"]).get("data")
+    if message["raw"] == '{"loaded":true}':
+        continue
+    if isinstance(data, dict) and data.get("probe") == "results":
+        results = data["results"]
+        message["raw"] = "(probe results, below)"
+loads = sum(m["raw"] == '{"loaded":true}' for m in report["messages"])
+report["messages"] = [m for m in report["messages"] if m["raw"] != '{"loaded":true}']
+print(json.dumps({"probe": results, "frame_loads": loads, **report}, indent=2))

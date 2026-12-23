@@ -11,7 +11,7 @@ The recommended path on macOS is [Homebrew](https://brew.sh/), via the Utensils 
 brew install --cask utensils/tap/claudette
 ```
 
-This taps [`utensils/homebrew-tap`](https://github.com/utensils/homebrew-tap) on first run, downloads the Developer ID-signed, Apple-notarized `.dmg` for your architecture (Apple Silicon or Intel), drags `Claudette.app` into `/Applications`, and registers it with Spotlight and Launchpad. Claudette ships its own signed Tauri updater, so `brew upgrade` only refreshes the cask version pointer — in-place updates are handled by the app itself. To uninstall and remove all local data (workspaces, plugins, DB, caches), run `brew uninstall --zap --cask claudette`.
+This taps [`utensils/homebrew-tap`](https://github.com/utensils/homebrew-tap) on first run, downloads the Developer ID-signed, Apple-notarized `.dmg` for your architecture (Apple Silicon or Intel), drags `Claudette.app` into `/Applications`, and registers it with Spotlight and Launchpad. Claudette ships its own signed updater, so `brew upgrade` only refreshes the cask version pointer — in-place updates are handled by the app itself. To uninstall and remove all local data (workspaces, plugins, DB, caches), run `brew uninstall --zap --cask claudette`.
 
 :::note
 Claudette lives in a personal tap rather than the main `homebrew-cask` repository until the GitHub project crosses Homebrew's notability threshold (≥75 stars, ≥30 forks, or ≥30 watchers). The cask format and install behavior are identical; only the tap prefix differs. Star or watch [utensils/Claudette](https://github.com/utensils/Claudette) if you'd like to help move it upstream.
@@ -27,17 +27,25 @@ Claudette is also available as a pre-built binary from [GitHub Releases](https:/
 | macOS | Intel (x86_64) | `.dmg` |
 | Linux | x86_64 | `.deb` |
 | Linux | aarch64 | `.deb` |
-| Windows | x86_64 | `.zip` |
-| Windows | ARM64 | `.zip` |
+| Windows | x86_64 | `-setup.exe` or `.zip` |
+| Windows | ARM64 | `-setup.exe` or `.zip` |
 
 1. Download the appropriate binary for your platform from the [latest release](https://github.com/utensils/Claudette/releases/latest)
 2. **macOS**: Open the `.dmg` and drag Claudette to your Applications folder (or use the Homebrew cask above)
 3. **Linux**: Install the `.deb` package with `sudo apt install ./Claudette_*.deb`
-4. **Windows**: Extract the `.zip` archive and run `claudette.exe`
+4. **Windows**: Run the `-setup.exe` installer (it installs for the current user), or extract the `.zip` archive and run `claudette-app.exe`
 
 :::note
-Linux `.AppImage` is currently unavailable — install via `.deb` until AppImage is restored. Tracking: [#825](https://github.com/utensils/Claudette/issues/825).
+The `.deb` needs glibc 2.35 or newer (Ubuntu 22.04 or later). There is no `.AppImage`. Tracking: [#825](https://github.com/utensils/Claudette/issues/825).
 :::
+
+## Updates
+
+Claudette checks for updates shortly after launch and every 30 minutes. When a newer version is available, a banner offers **Install Now** or **When Idle** on macOS, Windows, and Linux `.deb` installs (falling back to **Download & verify** on other copies). Every download is checked against Claudette's signature before installing and asks you to confirm a restart.
+
+- **macOS**: the app bundle is replaced in place.
+- **Linux**: a copy installed from the `.deb` is updated with `apt-get install` (or `dpkg -i`) through `pkexec` or `sudo`, so you are asked for your password. Other copies do not install the update themselves. For AUR installs, update with your AUR helper.
+- **Windows**: the setup installer runs and restarts Claudette.
 
 ### Arch Linux (AUR)
 
@@ -55,7 +63,7 @@ Install with your AUR helper of choice — `paru` and `yay` are the common ones:
 # Fastest path: download + repackage the .deb (no compile)
 paru -S claudette-bin
 
-# From-source build (pulls rust, bun, webkit2gtk-4.1, etc.)
+# From-source build (pulls rust, bun, etc., and a pinned Zig)
 paru -S claudette
 
 # Bleeding edge — tracks main
@@ -64,19 +72,20 @@ paru -S claudette-git
 
 The three packages conflict, so install only one. PKGBUILDs live in-tree at [`packaging/aur/`](https://github.com/utensils/Claudette/tree/main/packaging/aur) — file PRs there for packaging fixes.
 
+### Linux: fonts
+
+Claudette brings its own fonts for Latin text. Other scripts, emoji and a few symbols (✓ ⚠ ★) come from the fonts installed on your system, found through `fontconfig`. If you see empty boxes, install a font that has the character, such as Noto CJK or Noto Color Emoji.
+
 ### Linux: native file dialogs
 
-Claudette's **Browse** buttons (Add Repo, attach files, settings) call into Tauri's dialog plugin, which on Linux routes through `org.freedesktop.portal.FileChooser`. The portal needs a running daemon **and** a backend implementing the FileChooser interface — full desktop environments (GNOME, KDE, Cinnamon, MATE, XFCE with its goodies) pull these in transitively, but minimal installs (Openbox-only, i3, sway with no DE) usually do not.
+On Linux, the **Browse** buttons and save dialogs run `zenity` or `kdialog`. Most desktop environments include one of them; on a minimal install (i3, sway, Openbox), add it yourself:
 
 ```bash
-# Most desktops on Arch — install one matching your DE:
-sudo pacman -S xdg-desktop-portal xdg-desktop-portal-gtk      # GTK-based (XFCE, MATE, Cinnamon)
-sudo pacman -S xdg-desktop-portal xdg-desktop-portal-gnome    # GNOME
-sudo pacman -S xdg-desktop-portal xdg-desktop-portal-kde      # KDE Plasma
-sudo pacman -S xdg-desktop-portal xdg-desktop-portal-hyprland # Hyprland
+sudo apt install zenity          # Debian / Ubuntu
+sudo pacman -S zenity            # Arch (or kdialog on KDE)
 ```
 
-When no portal is detected, Claudette silently hides the Browse buttons and shows a context-appropriate hint — paths in Add Repo / Settings can be pasted into the text input; chat attachments can be drag-and-dropped into the composer. The app stays functional but loses native file pickers. Capability is probed once at startup; install the portal stack and restart Claudette to recover the buttons.
+Without either, the dialogs report that the file picker could not be opened. You can still type or paste paths.
 
 ## Prerequisites
 
@@ -92,11 +101,11 @@ claude /login
 
 ## macOS permission prompts
 
-After install, macOS may surface a few first-run permission prompts. Each is gated by Apple's TCC (Transparency, Consent, and Control) system and fires the first time Claudette exercises the underlying capability. Two of them — **Local Network** and **Notifications** — fire at or shortly after first launch, because the capabilities they gate (mDNS discovery, the notification subsystem) are initialized during app startup. The rest are deferred until you actually use the feature that needs them.
+After install, macOS may surface a few permission prompts. Each is gated by Apple's TCC (Transparency, Consent, and Control) system and fires the first time Claudette exercises the underlying capability. **Local Network** fires shortly after first launch, because discovery of other machines starts with the app. The rest wait until you use the feature that needs them.
 
 ### "Claudette wants permission to update or delete other applications."
 
-This is macOS's **App Management** prompt (Ventura 13+). It appears the first time Claudette installs its own update — the signed Tauri updater fetches a new build from the [GitHub release feed](https://github.com/utensils/Claudette/releases/latest), verifies the minisign signature against the public key embedded in the app, and replaces the `Claudette.app` bundle in `/Applications`. macOS sees one app modifying another app bundle on disk and requires you to grant the permission once.
+This is macOS's **App Management** prompt (Ventura 13+). It appears the first time Claudette installs its own update — the signed updater fetches a new build from the [GitHub release feed](https://github.com/utensils/Claudette/releases/latest), verifies the minisign signature against the public key embedded in the app, and replaces the `Claudette.app` bundle in `/Applications`. macOS sees one app modifying another app bundle on disk and requires you to grant the permission once.
 
 - **Grant it** to enable in-app auto-updates. The permission is scoped to Claudette — it does not let Claudette touch any other application.
 - **Deny it** and you'll need to update manually by downloading the latest `.dmg` from [Releases](https://github.com/utensils/Claudette/releases/latest) and replacing the bundle in `/Applications` yourself.
@@ -106,7 +115,7 @@ If you installed Claudette outside `/Applications` (e.g. ran it directly from `~
 
 ### "Claudette would like to find and connect to devices on your local network."
 
-This is macOS's **Local Network** prompt (Sonoma 14+). It appears shortly after first launch because Claudette runs an mDNS browser that discovers other Claudette instances on your LAN to populate the **Nearby** section of the sidebar (used by [remote workspaces](/claudette/features/remote-workspaces/)). The browser is read-only — Claudette doesn't advertise itself unless you run the standalone `claudette-server` binary.
+This is macOS's **Local Network** prompt (Sonoma 14+). It appears shortly after first launch because Claudette runs an mDNS browser that discovers other Claudette instances on your LAN to populate the **Nearby** section of the sidebar (used by [remote workspaces](/claudette/features/remote-workspaces/)). Claudette only browses; it advertises itself only while you use **Share this machine** or run the standalone `claudette-server`.
 
 - **Grant it** to see nearby Claudette servers in the sidebar and use remote workspaces over the LAN.
 - **Deny it** and the app keeps working — the Nearby list just stays empty. Direct connections to a server by IP/hostname still work, since those don't need mDNS.
@@ -114,7 +123,7 @@ This is macOS's **Local Network** prompt (Sonoma 14+). It appears shortly after 
 
 ### "Claudette would like to send you notifications."
 
-The standard macOS notification prompt. It fires at first launch so the app can post native banners later for events like *agent finished a turn*, *agent is asking a question*, and *plan needs review*. See [Notifications](/claudette/features/notifications/) for the per-event toggles inside the app.
+The standard macOS notification prompt. It fires with the first notification Claudette posts, for events like *agent finished a turn*, *agent is asking a question*, and *plan needs review*. See [Notifications](/claudette/features/notifications/) for the per-event toggles inside the app.
 
 - **Grant it** for OS-level banners and click-to-navigate (clicking a banner focuses the relevant workspace and chat).
 - **Deny it** and in-app indicators (sidebar badges, tray tooltip, optional custom sound) still work — only the native banners are suppressed.
@@ -132,20 +141,22 @@ All of these can be reviewed or changed later in **System Settings → Privacy &
 
 ## Windows network prompt
 
-If you run the standalone `claudette-server` binary (used to share workspaces with another machine via [remote workspaces](/claudette/features/remote-workspaces/)), Windows Defender Firewall will ask whether to allow it to communicate on Private or Public networks. The Tauri GUI on its own does **not** trigger this prompt — it doesn't accept inbound LAN traffic. It exposes a local IPC named pipe for the [CLI client](/claudette/features/cli-client/), and any TCP sockets it opens (e.g. the dev-only debug eval server) bind to `127.0.0.1`, which Windows Firewall exempts from the network-access dialog.
+Sharing this machine ([remote workspaces](/claudette/features/remote-workspaces/)), either with **Share this machine** in the app or with the standalone `claudette-server` binary, accepts connections from your network, so Windows Defender Firewall asks whether to allow it on Private or Public networks. Otherwise Claudette does not accept inbound LAN traffic: the [CLI client](/claudette/features/cli-client/) uses a local named pipe.
 
-- Choose **Private networks** unless you intentionally want to expose the server on a public/coffee-shop network.
+- Choose **Private networks** unless you intentionally want to expose the server on a public or coffee-shop network.
 - Change later in **Windows Security → Firewall & network protection → Allow an app through firewall**.
 
-Windows builds in CI are unsigned `.exe` files, so **Microsoft Defender SmartScreen** may also warn the first time you run Claudette — click **More info → Run anyway** to proceed.
+Windows builds are not code-signed, so **Microsoft Defender SmartScreen** may also warn the first time you run Claudette. Click **More info → Run anyway** to proceed.
 
 ## Build from Source
 
 If you prefer to build from source, you'll need:
 
-- [Rust](https://rustup.rs/) (stable toolchain, edition 2024)
-- [Bun](https://bun.sh/) (JavaScript runtime and package manager)
-- [Tauri CLI](https://tauri.app/start/): `cargo install tauri-cli --version "^2"`
+- [Rust](https://rustup.rs/) (edition 2024; CI builds with 1.99.1, pinned in `mise.toml`)
+- [Zig](https://ziglang.org/) 0.15.2, which builds the terminal library (libghostty-vt)
+- [Bun](https://bun.sh/), which builds the block kit that agent documents use
+
+The Nix devshell (`nix develop`) and [mise](https://mise.jdx.dev/) (`make setup`) both provide them.
 
 **Platform dependencies:**
 
@@ -156,74 +167,68 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
     ```bash
     xcode-select --install
     ```
+
+    Zig 0.15.2 cannot link against the macOS 27 SDK. On macOS 27, point `DEVELOPER_DIR` at a macOS 15 SDK for the build; the Nix devshell does this for you.
   </TabItem>
   <TabItem label="Linux (Debian/Ubuntu)">
     ```bash
-    sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
-      libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+    sudo apt install build-essential git pkg-config libxkbcommon-dev libwayland-dev \
+      libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libasound2-dev
     ```
+
+    `libasound2-dev` is only needed for the voice worker.
   </TabItem>
   <TabItem label="Windows">
     Install [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the **Desktop development with C++** workload, then install the Rust toolchain via [rustup](https://rustup.rs/).
 
-    On ARM64, also install Clang/LLVM (e.g. `scoop install llvm`) — the `ring` build script requires `clang` on PATH for its ARM assembly. WebView2 ships with Windows 11 and recent Windows 10.
+    On ARM64, also install Clang/LLVM (for example `scoop install llvm`) and have `clang` on PATH.
 
-    For development, use **PowerShell 7 (`pwsh`)** rather than Windows PowerShell 5.1 — the dev launcher and the recommended profile function lean on pwsh-only conveniences.
+    For development, use **PowerShell 7 (`pwsh`)** rather than Windows PowerShell 5.1.
   </TabItem>
 </Tabs>
 
 **Build steps:**
 
 ```bash
-# Clone the repository
 git clone https://github.com/utensils/Claudette.git
 cd Claudette
 
-# Install frontend dependencies
-cd src/ui && bun install && cd ../..
-
-# Build optimized release binary
-cargo tauri build
+# Build the block kit and the optimized app
+make build
 ```
 
-The compiled binary will be in `target/release/` at the workspace root (Claudette uses a Cargo workspace, so the `src-tauri` crate's outputs share the workspace target dir, not its own).
+The binary is `target/release-egui/claudette-egui`. To build an installable package with the `claudette` CLI and the voice worker included, use `make package` (macOS), `make package-linux`, or `make package-windows`; installed, the app's binary is `claudette-app`.
 
 ## Run from source
 
-Pick the launcher that matches your platform — `--new`, `--clean`, and `-h`/`--help` work on both. `--clone` (rsync mirror of your real setup into a stable sandbox dir; re-runs sync incrementally) is currently macOS/Linux only.
+Pick the launcher for your platform. `--new`, `--clean`, and `-h`/`--help` work on both. `--clone` (an rsync copy of your real setup in a stable sandbox directory; later runs sync incrementally) is macOS/Linux only.
 
 <Tabs>
   <TabItem label="macOS / Linux">
     ```bash
-    # Full-feature dev launcher (required for macOS voice input)
+    # Dev launcher (same as `make dev`)
     ./scripts/dev.sh
 
-    # Per-PID empty sandbox under $TMPDIR — first-run / new-user UX
+    # Empty throwaway sandbox: first-run / new-user UX
     ./scripts/dev.sh --new
 
-    # Mirror your real setup into a stable sandbox dir via rsync; re-runs
-    # sync incrementally. Isolated from the running release app.
+    # Copy of your real setup in a stable sandbox, isolated from the release app
     ./scripts/dev.sh --clone
 
-    # GC stale sandboxes from killed dev runs and exit
+    # Delete all dev sandboxes and exit
     ./scripts/dev.sh --clean
-
-    # Plain Tauri (no port probing, no signed bundle, no voice on macOS)
-    cargo tauri dev
     ```
   </TabItem>
   <TabItem label="Windows">
     ```powershell
-    # Full-feature dev launcher
     .\scripts\dev.ps1
 
-    # Per-PID empty sandbox under $env:TEMP — first-run / new-user UX
+    # Empty throwaway sandbox under $env:TEMP
     .\scripts\dev.ps1 --new
 
-    # GC stale sandboxes from killed dev runs and exit
+    # Delete all dev sandboxes and exit
     .\scripts\dev.ps1 --clean
 
-    # Print full flag and env var reference
     .\scripts\dev.ps1 --help
     ```
 
@@ -238,25 +243,4 @@ Pick the launcher that matches your platform — `--new`, `--clean`, and `-h`/`-
   </TabItem>
 </Tabs>
 
-Both launchers do a few things `cargo tauri dev` doesn't:
-
-- **macOS only**: wraps the binary in a signed `Claudette Dev.app` bundle so macOS's privacy system (TCC) grants Microphone and Speech Recognition permissions. A bare Mach-O binary will be killed by TCC the moment the prompt appears.
-- Probes free Vite + debug-eval ports so multiple dev instances can run side by side.
-- Stages the `claudette-cli` sidecar binary so the in-app CLI install path works in dev.
-
-**Windows-only details** the PowerShell launcher handles for you:
-
-- Forces Vite to bind on `127.0.0.1` (IPv4). The default `localhost` resolves to `::1` first on Windows, but WebView2 navigates IPv4-first, so a mismatch surfaces as a blank webview with `HRESULT 0x80070057`.
-- Defaults to the same feature set as `scripts/dev.sh` — `devtools,server,voice,alternative-backends`. On `aarch64-pc-windows-msvc` the launcher appends `-C target-feature=+fullfp16` to `$env:RUSTFLAGS` so the `gemm-f16` ARMv8.2 inline asm in the `voice` feature compiles. Existing `RUSTFLAGS` are kept (rustc concatenates `-C target-feature` directives), so any flags you already set continue to apply.
-- Skips `tauri/custom-protocol`. With it on, `import.meta.env.DEV` is false in the webview, which leaves `window.__CLAUDETTE_INVOKE__` unset and breaks the [`/claudette-debug`](/claudette/) eval server.
-- Stages the `claudette-cli` sidecar at the path Tauri's `bundle.externalBin` expects — `tauri.conf.json`'s `beforeDevCommand` shell script can't run on Windows.
-
-## Headless / sandboxed Linux
-
-If you're on a Linux host without ALSA (containers, CI, sandboxed environments), build without voice support:
-
-```bash
-cargo tauri build --no-default-features --features tauri/custom-protocol,server
-```
-
-The `server` feature keeps the embedded WebSocket server for [remote workspaces](/claudette/features/remote-workspaces/); drop it too if you don't need that.
+Both launchers build the app, the `claudette` CLI, and the voice worker in debug, and start the app's automation server on a free localhost port. Set `CLAUDETTE_DEV_NO_VOICE=1` to skip the voice worker. On macOS, `dev.sh` runs the app from a signed `Claudette Dev.app` bundle so that Microphone and Speech Recognition permissions attach to Claudette rather than your terminal.

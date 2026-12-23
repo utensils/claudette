@@ -400,7 +400,7 @@ impl PluginRegistry {
 
     /// Effective config for a specific invocation, layering per-repo
     /// overrides on top of [`PluginRegistry::effective_config`] when
-    /// `ws_info.repo_id` is set. The Tauri layer hydrates per-repo
+    /// `ws_info.repo_id` is set. The app hydrates per-repo
     /// overrides from `app_settings` rows of shape
     /// `repo:{repo_id}:plugin:{name}:setting:{key}` via
     /// [`PluginRegistry::set_repo_setting`].

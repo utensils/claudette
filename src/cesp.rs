@@ -3,7 +3,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use rand::seq::SliceRandom;
+use rand::seq::IndexedRandom;
 
 use crate::model::cesp::{CespManifest, CespSound, InstalledPack, InstalledPackMeta, RegistryPack};
 
@@ -352,7 +352,7 @@ impl SoundPlaybackState {
             candidates = (0..sounds.len()).collect();
         }
 
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let &idx = candidates.choose(&mut rng)?;
 
         while recent.len() >= NO_REPEAT_WINDOW {
