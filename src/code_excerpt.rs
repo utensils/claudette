@@ -409,7 +409,9 @@ async fn git_output(
     worktree_path: &str,
     args: &[&str],
 ) -> Result<std::process::Output, CodeExcerptError> {
-    let mut cmd = crate::process::command(git::resolve_git_path_blocking());
+    let mut cmd = crate::code_trust::git_guard::command_in(worktree_path)
+        .await
+        .map_err(GitError::from_spawn_io)?;
     crate::env::enriched_env().apply(&mut cmd);
     // A value exported in the user's shell must not point git at another
     // repository or object store: reads stay in this worktree's repo.
@@ -429,7 +431,6 @@ async fn git_output(
     cmd.env("GIT_NO_LAZY_FETCH", "1")
         .env("LC_ALL", "C")
         .env("GIT_LITERAL_PATHSPECS", "1")
-        .args(["-C", worktree_path])
         .args(args);
     cmd.output()
         .await

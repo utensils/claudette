@@ -28,6 +28,7 @@ import { parseSlashInput, resolveNativeHandler } from "./nativeSlashCommands";
 import { findLatestPlanFilePath } from "./planFilePath";
 import { setPlanModeAndPersist } from "./planModePersistence";
 import { resolveSessionHarness } from "./resolveSessionHarness";
+import { sessionPermissionLevel } from "./sessionPermissionLevel";
 
 export type NativeSlashOutcome =
   /** Fully handled locally — nothing goes to the agent. */
@@ -147,8 +148,7 @@ export async function dispatchNativeSlash(
       const state = useAppStore.getState();
       const currentModel = state.selectedModel[sessionId] ?? "opus";
       const currentModelProvider = state.selectedModelProvider[sessionId] ?? "anthropic";
-      const currentPermission: PermissionLevel =
-        state.permissionLevel[sessionId] ?? "full";
+      const currentPermission = sessionPermissionLevel(state, workspaceId, sessionId);
       const currentPlanMode = state.planMode[sessionId] ?? false;
       const currentFastMode = state.fastMode[sessionId] ?? false;
       const currentThinking = state.thinkingEnabled[sessionId] ?? false;

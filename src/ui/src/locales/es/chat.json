@@ -296,5 +296,14 @@
   "claude_account_repo_default": "Predeterminada del repositorio",
   "claude_account_switch_hint": "Se aplica desde el siguiente mensaje. El chat continúa con la nueva cuenta.",
   "claude_account_switch_failed": "No se pudo cambiar la cuenta de Claude.",
-  "claude_account_lookup_failed": "No se pudo saber qué cuenta de Claude usa este espacio de trabajo, así que no se inició sesión. Inténtalo de nuevo."
+  "claude_account_lookup_failed": "No se pudo saber qué cuenta de Claude usa este espacio de trabajo, así que no se inició sesión. Inténtalo de nuevo.",
+  "untrusted_code_label": "Código de un fork",
+  "untrusted_code_message": "Este espacio de trabajo contiene código de un fork. Su script de configuración, su entorno, sus hooks de git, sus servidores MCP y su configuración de agentes están desactivados. Lee antes los cambios: al permitirlos, el entorno se carga de inmediato.",
+  "untrusted_code_commit": "Commit {{commit}}",
+  "untrusted_code_request_title": "¿Permitir código de un fork?",
+  "untrusted_code_request_message": "La línea de comandos de claudette pide permitir el código del fork en «{{name}}», commit {{commit}}. Su entorno se carga de inmediato, y sus scripts, hooks de git, servidores MCP y configuración de agentes podrán ejecutarse. Si no lo has pedido tú, cancela.",
+  "untrusted_code_allow": "Permitir en este espacio de trabajo",
+  "untrusted_code_allow_failed": "No se pudo permitir el código de este espacio de trabajo: {{error}}",
+  "permission_level_review": "Revisión (solo lectura)",
+  "slash_permissions_review_pinned": "Modo de permisos: {{mode}}. Este espacio de trabajo revisa una pull request, así que el modo no se puede cambiar."
 }

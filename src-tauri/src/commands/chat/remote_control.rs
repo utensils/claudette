@@ -426,6 +426,10 @@ async fn ensure_persistent_session_for_remote_control(
         worktree_path: worktree_path.to_string(),
         repo_path: repo_path.to_string(),
         repo_id: repo.as_ref().map(|r| r.id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            db_path,
+            &workspace.id,
+        )),
     };
     let disabled_env_providers = {
         let db = Database::open(db_path).map_err(|e| e.to_string())?;
@@ -450,6 +454,13 @@ async fn ensure_persistent_session_for_remote_control(
         )
         .await;
         if let Ok(db) = Database::open(db_path) {
+            if db
+                .review_link_row(&workspace.id)
+                .map_err(|e| e.to_string())?
+                .is_some()
+            {
+                resolved.keep_users_gh_target();
+            }
             crate::commands::env::merge_workspace_input_env(&db, &workspace.id, &mut resolved);
         }
         resolved
@@ -567,7 +578,7 @@ async fn ensure_persistent_session_for_remote_control(
             backend_runtime.harness,
         ));
     }
-    let (extra_claude_flags, additional_dirs) = {
+    let (extra_claude_flags, additional_dirs, session_rules) = {
         let db = Database::open(db_path).map_err(|e| e.to_string())?;
         let extra = {
             let guard = state.claude_flag_defs.read().await;
@@ -599,7 +610,9 @@ async fn ensure_persistent_session_for_remote_control(
         };
         let dirs =
             claudette::session_dirs::list_session_dirs(&db, &chat_session_id).unwrap_or_default();
-        (extra, dirs)
+        let rules = claudette::pr_review::rules::session_rules(&db, &chat_session_id)
+            .map_err(|e| e.to_string())?;
+        (extra, dirs, rules)
     };
     let mut agent_settings = AgentSettings {
         model: resolved_model,
@@ -617,6 +630,7 @@ async fn ensure_persistent_session_for_remote_control(
         review_session: level == "review",
         additional_dirs,
         claude_artifact_opt_in,
+        session_rules,
     };
     // Inject the Claudette MCP server unconditionally — it carries the
     // always-on scheduling tools (ScheduleWakeup / Cron*) and `Monitor`.
@@ -1472,6 +1486,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         }
     }
 

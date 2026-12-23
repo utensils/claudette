@@ -6,18 +6,22 @@ use futures::stream::{self, StreamExt};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use claudette::db::{Database, RepoScmListCacheRow, WorkspaceScmLinkRow};
+use claudette::db::{Database, WorkspaceScmLinkRow};
 use claudette::mcp_supervisor::McpSupervisor;
 use claudette::plugin_runtime::PluginError;
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::scm::auto_archive::{self, AutoArchiveVerdict, ObservedPr};
+use claudette::scm::current_user::CURRENT_USER_OPERATION;
 use claudette::scm::detect;
+use claudette::scm::repo_list::{
+    RepoListEntry, build_repo_list_entry, persist_repo_list_entry, seed_repo_lists_from_db,
+};
 use claudette::scm::types::{
     CiCheck, CiCheckStatus, CiFailureLog, CiOverallStatus, Issue, IssueScope, PullRequest,
-    PullRequestScope,
+    PullRequestScope, pull_request_list_limit,
 };
 
-use crate::state::{AppState, AsyncGateEntry, RepoListEntry, ScmCacheEntry};
+use crate::state::{AppState, AsyncGateEntry, ScmCacheEntry};
 
 #[derive(Serialize)]
 pub struct PluginInfo {
@@ -69,6 +73,9 @@ struct WorkspaceContext {
     workspace: claudette::model::Workspace,
     repo: claudette::model::Repository,
     manual_override: Option<String>,
+    /// The pull request a review workspace reviews. Its own branch is not the
+    /// pull request's, so its status is looked up by number.
+    review_pr: Option<u64>,
 }
 
 /// Look up workspace, repository, and SCM provider override from the database,
@@ -95,10 +102,12 @@ async fn lookup_workspace_context(
             .ok_or("Repository not found")?;
         let key = format!("repo:{}:scm_provider", repo.id);
         let manual_override = db.get_app_setting(&key).ok().flatten();
+        let review_pr = super::review_workspace::reviewed_pr(&db, workspace_id);
         WorkspaceContext {
             workspace,
             repo,
             manual_override,
+            review_pr,
         }
     };
 
@@ -255,13 +264,13 @@ pub async fn load_scm_detail(
         }
     }
 
-    let branch = ctx.workspace.branch_name.clone();
     let registry = state.inner().plugins_snapshot().await;
-    let (prs_result, ci_result) = fetch_branch_scm_results(
+    let (branch, prs_result, ci_result) = super::review_workspace::fetch_scm_results(
         &registry,
         &state.scm_semaphore,
         &provider_name,
-        &branch,
+        ctx.review_pr,
+        &ctx.workspace.branch_name,
         ws_info,
     )
     .await?;
@@ -439,16 +448,11 @@ pub async fn scm_refresh(
 
 // --- Repo-wide SCM lists (project view) ---
 
-/// Feature-flag key for the project-view issues/PRs panel. Backend reads
-/// this every entry to short-circuit when the flag is off, even if the
-/// frontend mistakenly invokes the command.
+/// Feature-flag key for the project-view Issues list (the key predates the
+/// pull request list becoming always-on). Backend reads this on every issue
+/// entry point to short-circuit when the flag is off, even if the frontend
+/// mistakenly invokes the command.
 const PROJECT_VIEW_ISSUES_PRS_ENABLED_KEY: &str = "project_view_issues_prs_enabled";
-
-/// TTL for the repo-wide SCM list cache. Project-view sections poll on a
-/// 60s cadence; the cache TTL is shorter so a manual refresh that lands
-/// inside the poll window still gets fresh data instead of replaying the
-/// last poll result. Mirrors `load_scm_detail`'s 10s cache TTL.
-const REPO_LIST_CACHE_TTL_SECS: u64 = 10;
 
 /// Default number of items requested from the plugin per list operation.
 /// Sized to cover the "Show all" expander (`ALL_VISIBLE_LIMIT = 50` on the
@@ -475,6 +479,10 @@ pub struct RepoPullRequestsPayload {
     pub error: Option<String>,
     pub unsupported: bool,
     pub provider: Option<String>,
+    /// The list is as long as the fetch limit, so there may be more PRs.
+    pub hit_limit: bool,
+    /// The user's login on the provider, when it can be determined.
+    pub current_user: Option<String>,
 }
 
 fn now_iso() -> String {
@@ -489,7 +497,16 @@ fn list_kind_for_issue_scope(scope: IssueScope) -> String {
     format!("issues:{}", scope.as_cache_segment())
 }
 
-/// True when the project-view issues/PRs feature flag is enabled.
+/// Only issue links belong to the optional Issues list; pull request links
+/// come from the always-on project page.
+fn check_scm_link_allowed(db: &Database, kind: &str) -> Result<(), String> {
+    if kind == "issue" && !read_project_view_flag(db) {
+        return Err("project-view issues feature is disabled".to_string());
+    }
+    Ok(())
+}
+
+/// True when the project-view Issues feature flag is enabled.
 fn read_project_view_flag(db: &Database) -> bool {
     db.get_app_setting(PROJECT_VIEW_ISSUES_PRS_ENABLED_KEY)
         .ok()
@@ -507,8 +524,8 @@ fn read_project_view_flag(db: &Database) -> bool {
 ///   project-view section is hidden when this happens.
 /// - `Err(e)` — transient git failure (e.g. unreadable remote). Callers
 ///   surface the error and preserve any cached data.
-async fn resolve_repo_provider(
-    state: &State<'_, AppState>,
+pub(crate) async fn resolve_repo_provider(
+    state: &AppState,
     repo_id: &str,
 ) -> Result<(Option<String>, claudette::model::Repository), String> {
     let (manual_override, repo) = {
@@ -542,7 +559,7 @@ async fn resolve_repo_provider(
     Ok((provider_name, repo))
 }
 
-fn make_workspace_info_for_repo(repo: &claudette::model::Repository) -> WorkspaceInfo {
+pub(crate) fn make_workspace_info_for_repo(repo: &claudette::model::Repository) -> WorkspaceInfo {
     // Project-view aggregation has no associated workspace — synthesize a
     // WorkspaceInfo that points the plugin's host.exec at the repo's main
     // checkout. The Lua plugins only read worktree_path / repo_path /
@@ -555,100 +572,7 @@ fn make_workspace_info_for_repo(repo: &claudette::model::Repository) -> Workspac
         worktree_path: repo.path.clone(),
         repo_path: repo.path.clone(),
         repo_id: Some(repo.id.clone()),
-    }
-}
-
-fn cache_fresh(entry: &RepoListEntry) -> bool {
-    entry.last_fetched.elapsed().as_secs() < REPO_LIST_CACHE_TTL_SECS
-}
-
-/// Persist a repo-wide list cache row to SQLite. Best-effort — failures
-/// are logged and swallowed so an unwritable cache row never blocks the
-/// in-memory return path.
-async fn persist_repo_list_cache(
-    db_path: &std::path::Path,
-    repo_id: &str,
-    list_kind: &str,
-    provider: Option<&str>,
-    payload_json: &str,
-    error: Option<&str>,
-) {
-    match Database::open(db_path) {
-        Ok(db) => {
-            if let Err(e) = db.upsert_repo_scm_list_cache(&RepoScmListCacheRow {
-                repo_id: repo_id.to_string(),
-                list_kind: list_kind.to_string(),
-                provider: provider.map(str::to_string),
-                payload: payload_json.to_string(),
-                error: error.map(str::to_string),
-                fetched_at: String::new(),
-            }) {
-                tracing::warn!(
-                    target: "claudette::scm",
-                    repo_id = %repo_id,
-                    list_kind = %list_kind,
-                    error = %e,
-                    "failed to persist repo SCM list cache"
-                );
-            }
-        }
-        Err(e) => {
-            tracing::warn!(
-                target: "claudette::scm",
-                error = %e,
-                "failed to open DB for repo SCM list cache persistence"
-            );
-        }
-    }
-}
-
-/// Hydrate `repo_scm_lists_cache` from SQLite at boot. Mirrors
-/// [`seed_scm_cache_from_db`] — anchors `last_fetched` 60s in the past so
-/// the first poll cycle treats every entry as stale and refreshes it.
-async fn seed_repo_scm_lists_cache_from_db(
-    db_path: &std::path::Path,
-    cache: &crate::state::RepoScmListsCache,
-) {
-    let rows = match Database::open(db_path) {
-        Ok(db) => match db.load_all_repo_scm_list_cache() {
-            Ok(rows) => rows,
-            Err(e) => {
-                tracing::warn!(
-                    target: "claudette::scm",
-                    error = %e,
-                    "failed to load repo SCM list cache from DB on seed"
-                );
-                return;
-            }
-        },
-        Err(e) => {
-            tracing::warn!(
-                target: "claudette::scm",
-                error = %e,
-                "failed to open DB for repo SCM list cache seed"
-            );
-            return;
-        }
-    };
-
-    let stale_anchor = Instant::now()
-        .checked_sub(Duration::from_secs(60))
-        .unwrap_or_else(Instant::now);
-
-    let mut entries = cache.entries.write().await;
-    for row in rows {
-        let payload = serde_json::from_str::<serde_json::Value>(&row.payload)
-            .unwrap_or_else(|_| serde_json::json!([]));
-        entries.insert(
-            (row.repo_id, row.list_kind),
-            RepoListEntry {
-                payload,
-                last_fetched: stale_anchor,
-                error: row.error,
-                unsupported: false,
-                provider: row.provider,
-            },
-        );
+        code_trust: None,
     }
 }
 
@@ -709,7 +633,7 @@ pub async fn list_repo_open_issues(
     {
         let entries = state.repo_scm_lists_cache.entries.read().await;
         if let Some(entry) = entries.get(&cache_key)
-            && cache_fresh(entry)
+            && entry.is_fresh()
         {
             return Ok(issues_payload_from_entry(entry, scope, Some(provider_name)));
         }
@@ -738,21 +662,13 @@ pub async fn list_repo_open_issues(
     let entry = build_repo_list_entry(
         result,
         Some(provider_name.clone()),
+        limit_val,
         &cache_key,
         &state.repo_scm_lists_cache,
     )
     .await;
 
-    let payload_json = serde_json::to_string(&entry.payload).unwrap_or_else(|_| "[]".to_string());
-    persist_repo_list_cache(
-        &state.db_path,
-        &repo_id,
-        &cache_key.1,
-        entry.provider.as_deref(),
-        &payload_json,
-        entry.error.as_deref(),
-    )
-    .await;
+    persist_repo_list_entry(&state.db_path, &cache_key, &entry);
 
     let resp = issues_payload_from_entry(&entry, scope, Some(provider_name));
     state
@@ -775,19 +691,6 @@ pub async fn list_repo_open_pull_requests(
     state: State<'_, AppState>,
 ) -> Result<RepoPullRequestsPayload, String> {
     let scope = scope.unwrap_or(PullRequestScope::Open);
-    {
-        let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-        if !read_project_view_flag(&db) {
-            return Ok(RepoPullRequestsPayload {
-                pull_requests: vec![],
-                scope,
-                fetched_at: now_iso(),
-                error: None,
-                unsupported: false,
-                provider: None,
-            });
-        }
-    }
 
     let (provider_opt, repo) = resolve_repo_provider(&state, &repo_id).await?;
     let Some(provider_name) = provider_opt else {
@@ -798,6 +701,8 @@ pub async fn list_repo_open_pull_requests(
             error: None,
             unsupported: false,
             provider: None,
+            hit_limit: false,
+            current_user: None,
         });
     };
 
@@ -807,55 +712,76 @@ pub async fn list_repo_open_pull_requests(
     {
         let entries = state.repo_scm_lists_cache.entries.read().await;
         if let Some(entry) = entries.get(&cache_key)
-            && cache_fresh(entry)
+            && entry.is_fresh()
         {
+            let current_user = state
+                .scm_current_user
+                .known(&state.db_path, &provider_name, &repo_id)
+                .await;
             return Ok(pull_requests_payload_from_entry(
                 entry,
                 scope,
                 Some(provider_name),
+                current_user,
             ));
         }
     }
 
     let ws_info = make_workspace_info_for_repo(&repo);
-    let limit_val = limit.unwrap_or(REPO_LIST_DEFAULT_LIMIT);
+    let limit_val = pull_request_list_limit(limit);
     let args = serde_json::json!({
         "scope": scope.as_cache_segment(),
         "limit": limit_val,
     });
 
-    let result = {
+    let fetch_list = async {
         let _permit = state
             .scm_semaphore
             .acquire()
             .await
             .map_err(|e| e.to_string())?;
         let registry = state.plugins.read().await;
-        registry
-            .call_operation(&provider_name, "list_pull_requests", args, ws_info)
-            .await
+        Ok::<_, String>(
+            registry
+                .call_operation(&provider_name, "list_pull_requests", args, ws_info.clone())
+                .await,
+        )
     };
+    let fetch_user =
+        state
+            .scm_current_user
+            .resolve(&state.db_path, &provider_name, &repo_id, || async {
+                let _permit = state
+                    .scm_semaphore
+                    .acquire()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let registry = state.plugins.read().await;
+                registry
+                    .call_operation(
+                        &provider_name,
+                        CURRENT_USER_OPERATION,
+                        serde_json::json!({}),
+                        ws_info.clone(),
+                    )
+                    .await
+                    .map_err(|e| e.to_string())
+            });
+    let (result, current_user) = tokio::join!(fetch_list, fetch_user);
+    let result = result?;
 
     let entry = build_repo_list_entry(
         result,
         Some(provider_name.clone()),
+        limit_val,
         &cache_key,
         &state.repo_scm_lists_cache,
     )
     .await;
 
-    let payload_json = serde_json::to_string(&entry.payload).unwrap_or_else(|_| "[]".to_string());
-    persist_repo_list_cache(
-        &state.db_path,
-        &repo_id,
-        &cache_key.1,
-        entry.provider.as_deref(),
-        &payload_json,
-        entry.error.as_deref(),
-    )
-    .await;
+    persist_repo_list_entry(&state.db_path, &cache_key, &entry);
 
-    let resp = pull_requests_payload_from_entry(&entry, scope, Some(provider_name));
+    let resp = pull_requests_payload_from_entry(&entry, scope, Some(provider_name), current_user);
     state
         .repo_scm_lists_cache
         .entries
@@ -884,13 +810,6 @@ pub async fn create_workspace_scm_link(
     state: State<'_, AppState>,
 ) -> Result<WorkspaceScmLinkRow, String> {
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    // Feature-gate short-circuit (defense in depth): the association is
-    // part of the project-view issues/PRs feature, and the only caller
-    // (`sendToNewWorkspace`) is reachable only from the gated sections.
-    // A stale frontend must not be able to write links with the flag off.
-    if !read_project_view_flag(&db) {
-        return Err("project-view issues/PRs feature is disabled".to_string());
-    }
     // Validate `kind` server-side: the frontend resolver matches and
     // filters on it, so an unexpected value would silently break badge
     // resolution. The `workspace_scm_links.kind` CHECK constraint also
@@ -901,6 +820,9 @@ pub async fn create_workspace_scm_link(
             "invalid SCM link kind {kind:?}: expected \"issue\" or \"pr\""
         ));
     }
+    // Defense in depth: a stale frontend must not write issue links while
+    // the Issues list is off.
+    check_scm_link_allowed(&db, &kind)?;
     let row = WorkspaceScmLinkRow {
         workspace_id,
         repo_id,
@@ -909,6 +831,10 @@ pub async fn create_workspace_scm_link(
         url,
         title,
         created_at: String::new(),
+        purpose: claudette::db::work_purpose(),
+        reviewed_sha: None,
+        reviewed_at: None,
+        review_head_sha: None,
     };
     db.upsert_workspace_scm_link(&row)
         .map_err(|e| e.to_string())?;
@@ -924,66 +850,17 @@ pub async fn create_workspace_scm_link(
     Ok(saved)
 }
 
-/// Drop the in-memory + on-disk cache for a repo's project-view lists so the
-/// next `list_repo_open_*` call hits the plugin fresh. Used by the Refresh
-/// button in the project-view sections.
+/// Make the next `list_repo_open_*` call for this repo hit the plugin. Used by
+/// the Refresh button in the project-view sections. The cached rows stay, so a
+/// failed fetch still has them.
 #[tauri::command]
 pub async fn refresh_repo_scm_lists(
     repo_id: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    {
-        let mut entries = state.repo_scm_lists_cache.entries.write().await;
-        entries.retain(|(rid, _), _| rid != &repo_id);
-    }
-    if let Ok(db) = Database::open(&state.db_path) {
-        let _ = db.delete_repo_scm_list_cache_for_repo(&repo_id);
-    }
+    state.repo_scm_lists_cache.expire_repo(&repo_id).await;
+    state.scm_current_user.forget_repo(&repo_id).await;
     Ok(())
-}
-
-/// Build a `RepoListEntry` from the plugin result, falling back to the prior
-/// cached payload on transient errors (so a brief network blip doesn't blank
-/// the UI). `OperationNotSupported` translates into `unsupported: true` with
-/// an empty payload — distinct from a transient error.
-async fn build_repo_list_entry(
-    result: Result<serde_json::Value, PluginError>,
-    provider: Option<String>,
-    cache_key: &(String, String),
-    cache: &crate::state::RepoScmListsCache,
-) -> RepoListEntry {
-    match result {
-        Ok(value) => RepoListEntry {
-            payload: value,
-            last_fetched: Instant::now(),
-            error: None,
-            unsupported: false,
-            provider,
-        },
-        Err(PluginError::OperationNotSupported(_)) => RepoListEntry {
-            payload: serde_json::json!([]),
-            last_fetched: Instant::now(),
-            error: None,
-            unsupported: true,
-            provider,
-        },
-        Err(e) => {
-            // Preserve prior payload on transient error (network blip,
-            // rate limit, CLI auth expiry). Mirrors the merge_scm_results
-            // "fall back to previous" contract.
-            let previous = {
-                let entries = cache.entries.read().await;
-                entries.get(cache_key).map(|prev| prev.payload.clone())
-            };
-            RepoListEntry {
-                payload: previous.unwrap_or_else(|| serde_json::json!([])),
-                last_fetched: Instant::now(),
-                error: Some(e.to_string()),
-                unsupported: false,
-                provider,
-            }
-        }
-    }
 }
 
 /// Deserialize a JSON array into `Vec<T>`, tolerating per-row failures.
@@ -1025,7 +902,8 @@ fn issues_payload_from_entry(
     RepoIssuesPayload {
         issues,
         scope,
-        fetched_at: now_iso(),
+        // Empty when unknown: "now" would date rows that may be old.
+        fetched_at: entry.fetched_at.clone().unwrap_or_default(),
         error: entry.error.clone(),
         unsupported: entry.unsupported,
         provider: entry.provider.clone().or(provider),
@@ -1036,15 +914,19 @@ fn pull_requests_payload_from_entry(
     entry: &RepoListEntry,
     scope: PullRequestScope,
     provider: Option<String>,
+    current_user: Option<String>,
 ) -> RepoPullRequestsPayload {
     let pull_requests = deserialize_list_tolerant::<PullRequest>(&entry.payload, "pull_request");
     RepoPullRequestsPayload {
         pull_requests,
         scope,
-        fetched_at: now_iso(),
+        // Empty when unknown: "now" would date rows that may be old.
+        fetched_at: entry.fetched_at.clone().unwrap_or_default(),
         error: entry.error.clone(),
         unsupported: entry.unsupported,
         provider: entry.provider.clone().or(provider),
+        hit_limit: entry.hit_limit,
+        current_user,
     }
 }
 
@@ -1340,7 +1222,7 @@ async fn persist_scm_cache(
     }
 }
 
-async fn fetch_branch_scm_results(
+pub(super) async fn fetch_branch_scm_results(
     registry: &claudette::plugin_runtime::PluginRegistry,
     scm_semaphore: &tokio::sync::Semaphore,
     provider_name: &str,
@@ -1394,6 +1276,7 @@ fn make_workspace_info(
             .unwrap_or_else(|| repo.path.clone()),
         repo_path: repo.path.clone(),
         repo_id: Some(repo.id.clone()),
+        code_trust: Some(workspace.code_trust),
     }
 }
 
@@ -1496,13 +1379,13 @@ async fn poll_workspace_scm(app_state: &AppState, workspace_id: &str) -> Option<
         }
     }
 
-    let branch = ctx.workspace.branch_name.clone();
     let registry = app_state.plugins_snapshot().await;
-    let (prs_result, ci_result) = fetch_branch_scm_results(
+    let (branch, prs_result, ci_result) = super::review_workspace::fetch_scm_results(
         &registry,
         &app_state.scm_semaphore,
         &provider_name,
-        &branch,
+        ctx.review_pr,
+        &ctx.workspace.branch_name,
         ws_info,
     )
     .await
@@ -1799,8 +1682,12 @@ pub fn start_scm_polling(app_handle: tauri::AppHandle) {
         {
             let app_state = handle.state::<AppState>();
             seed_scm_cache_from_db(&app_state.db_path, &app_state.scm_cache).await;
-            seed_repo_scm_lists_cache_from_db(&app_state.db_path, &app_state.repo_scm_lists_cache)
-                .await;
+            seed_repo_lists_from_db(
+                &app_state.db_path,
+                &app_state.repo_scm_lists_cache,
+                REPO_LIST_DEFAULT_LIMIT,
+            )
+            .await;
             seed_workspace_activity_from_db(&app_state.db_path, &app_state.workspace_activity)
                 .await;
         }
@@ -2166,7 +2053,8 @@ fn format_ci_auto_fix_prompt(
 
 /// Whether a CI failure on `workspace_id` starts an auto-fix session.
 /// Workspaces of an active or paused factory never do: the lead decides
-/// how to fix a worker.
+/// how to fix a worker. Nor do review workspaces: the failure is the pull
+/// request author's, and nothing in there may edit files.
 fn should_start_ci_auto_fix(
     failure_to_fix: bool,
     db_path: &std::path::Path,
@@ -2183,7 +2071,8 @@ fn should_start_ci_auto_fix(
         );
         return false;
     }
-    true
+    !Database::open(db_path)
+        .is_ok_and(|db| super::review_workspace::reviewed_pr(&db, workspace_id).is_some())
 }
 
 async fn auto_create_ci_fix_session(
@@ -2579,6 +2468,17 @@ mod tests {
     use claudette::plugin_runtime::PluginError;
     use claudette::scm::types::{CiCheckStatus, PrState};
 
+    #[test]
+    fn only_issue_links_need_the_project_view_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("t.db")).unwrap();
+        assert!(check_scm_link_allowed(&db, "pr").is_ok());
+        assert!(check_scm_link_allowed(&db, "issue").is_err());
+        db.set_app_setting(PROJECT_VIEW_ISSUES_PRS_ENABLED_KEY, "true")
+            .unwrap();
+        assert!(check_scm_link_allowed(&db, "issue").is_ok());
+    }
+
     fn make_pr(branch: &str, number: u64) -> PullRequest {
         PullRequest {
             number,
@@ -2591,6 +2491,7 @@ mod tests {
             draft: false,
             ci_status: None,
             merged_at: None,
+            ..Default::default()
         }
     }
 
@@ -2869,6 +2770,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         }
     }
 
@@ -2916,6 +2818,17 @@ mod tests {
         assert!(!should_start_ci_auto_fix(true, &db_path, "lead"));
         assert!(should_start_ci_auto_fix(true, &db_path, "plain"));
         assert!(!should_start_ci_auto_fix(false, &db_path, "plain"));
+
+        // A review workspace's failing checks are the author's to fix.
+        let link = claudette::db::NewReviewLink {
+            number: 7,
+            url: "u",
+            title: "t",
+            head_sha: "a",
+        };
+        db.insert_review_workspace(&fixture_workspace("review", "r1", "review-7"), link)
+            .unwrap();
+        assert!(!should_start_ci_auto_fix(true, &db_path, "review"));
     }
 
     #[test]
@@ -3057,6 +2970,34 @@ mod tests {
             snapshot.workspace_ids,
             vec![("awake".to_string(), "r1".to_string())]
         );
+    }
+
+    #[tokio::test]
+    async fn repo_list_entry_tracks_hit_limit_through_a_failed_refresh() {
+        let cache = claudette::scm::repo_list::RepoScmListsCache::new();
+        let key = ("r1".to_string(), "pull_requests:open".to_string());
+        let rows = serde_json::json!([{"number": 1}, {"number": 2}]);
+
+        let entry = build_repo_list_entry(Ok(rows.clone()), None, 3, &key, &cache).await;
+        assert!(!entry.hit_limit);
+        let entry = build_repo_list_entry(Ok(rows.clone()), None, 2, &key, &cache).await;
+        // The rows are too sparse to decode; the notice must still show.
+        let payload = pull_requests_payload_from_entry(
+            &entry,
+            PullRequestScope::Open,
+            None,
+            Some("tess".into()),
+        );
+        assert!(payload.pull_requests.is_empty());
+        assert!(payload.hit_limit);
+        assert_eq!(payload.current_user.as_deref(), Some("tess"));
+
+        cache.entries.write().await.insert(key.clone(), entry);
+        let failed = Err(PluginError::ScriptError("offline".into()));
+        let entry = build_repo_list_entry(failed, None, 2, &key, &cache).await;
+        assert!(entry.error.is_some());
+        assert_eq!(entry.payload, rows);
+        assert!(entry.hit_limit);
     }
 
     #[tokio::test]
@@ -3337,6 +3278,7 @@ mod ci_auto_fix_tests {
             draft: false,
             ci_status: Some(CiOverallStatus::Failure),
             merged_at: None,
+            ..Default::default()
         };
         let template = "Branch: {{branch}}, PR: {{pr_title}} {{pr_url}} #{{pr_number}}\n{{failed_checks}}\n{{failure_logs}}\n{{all_checks}}";
         let result = format_ci_auto_fix_prompt(template, &checks, &logs, "fix-branch", Some(&pr));

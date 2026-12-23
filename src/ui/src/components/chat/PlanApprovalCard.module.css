@@ -250,9 +250,16 @@
   gap: 4px;
 }
 
+/* What is approved, exactly: a comment's line breaks are part of it. */
+.permValue {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .permItem {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   font-size: 12px;
   color: var(--text-dim);

@@ -2066,6 +2066,7 @@ async fn integration_direnv_trusted_repo_retries_after_blocked() {
         worktree_path: tmp.path().to_string_lossy().into_owned(),
         repo_path: tmp.path().to_string_lossy().into_owned(),
         repo_id: Some("repo-trusted".into()),
+        code_trust: None,
     };
 
     let resolved = crate::env_provider::resolve_for_workspace(
@@ -2126,6 +2127,7 @@ async fn integration_direnv_changed_envrc_digest_prompts_again() {
         worktree_path: tmp.path().to_string_lossy().into_owned(),
         repo_path: tmp.path().to_string_lossy().into_owned(),
         repo_id: Some("repo-trusted-old-content".into()),
+        code_trust: None,
     };
 
     let resolved = crate::env_provider::resolve_for_workspace(
@@ -2266,6 +2268,7 @@ async fn integration_mise_trusted_repo_retries_after_untrusted() {
         worktree_path: tmp.path().to_string_lossy().into_owned(),
         repo_path: tmp.path().to_string_lossy().into_owned(),
         repo_id: Some("repo-trusted-mise".into()),
+        code_trust: None,
     };
 
     let resolved = crate::env_provider::resolve_for_workspace(

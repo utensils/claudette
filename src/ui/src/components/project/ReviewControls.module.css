@@ -1,0 +1,171 @@
+.split {
+  display: inline-flex;
+  max-width: 100%;
+}
+
+/* The shared secondary button is all but invisible on a card in the dark
+   themes: a darker fill and an edge that shows. */
+.split .splitMain,
+.split .splitArrow {
+  background-color: var(--app-bg);
+  border-color: color-mix(in srgb, var(--text-primary) 40%, transparent);
+}
+
+.splitMain {
+  min-width: 0;
+  padding-inline: var(--space-2);
+  white-space: normal;
+  text-align: start;
+  height: auto;
+  min-height: 30px;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.splitArrow {
+  flex-shrink: 0;
+  width: 26px;
+  height: auto;
+  min-height: 30px;
+  padding: 0;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.split .splitArrow {
+  border-inline-start: 0;
+}
+
+.panel {
+  position: fixed;
+  z-index: 1000;
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 16px));
+  background: var(--surface-overlay);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  color: var(--text-primary);
+  text-align: start;
+}
+
+.panelBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.panelBody [role="listbox"] {
+  max-height: var(--review-list-max);
+}
+
+.panelTitle {
+  font-weight: var(--type-body-strong-weight);
+}
+
+.sub {
+  font-size: var(--type-caption-size);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.fieldLabel {
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-muted);
+}
+
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-md);
+  background: var(--app-bg);
+  font: inherit;
+  color: var(--text-primary);
+  resize: vertical;
+}
+
+.input:focus-visible,
+.textButton:focus-visible,
+.workspaceLink:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.panelFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.textButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--type-caption-size);
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.error {
+  font-size: var(--type-caption-size);
+  color: var(--status-stopped);
+  overflow-wrap: anywhere;
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cell:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.workspaceLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: var(--type-body-strong-weight);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.workspaceLink:hover .workspaceName {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.workspaceName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
