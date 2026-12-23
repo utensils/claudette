@@ -4,7 +4,11 @@ import type { TFunction } from "i18next";
 import { useShallow } from "zustand/react/shallow";
 import { stopWorkflowRun } from "../../../services/tauri/workflowRuns";
 import { useAppStore } from "../../../stores/useAppStore";
-import type { WorkflowRunAgent, WorkflowRunDetail } from "../../../types/workflowRuns";
+import type {
+  WorkflowRunAgent,
+  WorkflowRunChoice,
+  WorkflowRunDetail,
+} from "../../../types/workflowRuns";
 import { factoryErrorMessage } from "../../../utils/factoryError";
 import { BotPictureView } from "../../settings/bots/BotPictureView";
 import { AgentStatus, Button, Icon, type AgentStatusState } from "../../ui";
@@ -44,9 +48,18 @@ const STATE_KEY = {
   stopped: "bot_state_stopped",
 } as const satisfies Record<BotRunState, string>;
 
+const NOT_READ_ONLY = "not_read_only:";
+
 /** Why a bot gave no answer. Unknown reasons show as they are. */
-function failureText(reason: string | null, t: TFunction<"chat">): string {
-  if (reason?.startsWith("not_read_only:")) return t("bot_failed_not_read_only");
+function failureText(
+  reason: string | null,
+  nameOf: (handle: string) => string,
+  t: TFunction<"chat">,
+): string {
+  // Every bot of the step has this reason, so it names the one that edits.
+  if (reason?.startsWith(NOT_READ_ONLY)) {
+    return t("bot_failed_not_read_only", { name: nameOf(reason.slice(NOT_READ_ONLY.length).trim()) });
+  }
   switch (reason) {
     case null:
       return t("bot_failed_unknown");
@@ -170,6 +183,7 @@ export function BotRunCard({
           {stopButton && <span className={styles.end}>{stopButton}</span>}
         </header>
       )}
+      {run.choice && <Choice choice={run.choice} />}
       {agents.map((agent) => (
         <BotResult
           key={agent.bot}
@@ -178,6 +192,7 @@ export function BotRunCard({
           workspaceId={run.workspace_id}
           single={single}
           combined={run.combined !== null}
+          nameOf={nameOf}
           stopButton={single && stopButton}
           openFile={openFile}
           resolveFilePath={resolveFilePath}
@@ -234,12 +249,24 @@ export function BotRunCard({
   );
 }
 
+/** Which plugin chose the bots, and why these. */
+function Choice({ choice }: { choice: WorkflowRunChoice }) {
+  const { t } = useTranslation("chat");
+  const plugin = [choice.plugin, choice.version].filter(Boolean).join(" ");
+  return (
+    <p className={styles.choice}>
+      {t("bot_choice", { plugin })} <bdi>{choice.reason}</bdi>
+    </p>
+  );
+}
+
 function BotResult({
   agent,
   state,
   workspaceId,
   single,
   combined,
+  nameOf,
   stopButton,
   openFile,
   resolveFilePath,
@@ -250,6 +277,7 @@ function BotResult({
   single: boolean;
   /** Its findings are shown together with the others'. */
   combined: boolean;
+  nameOf: (handle: string) => string;
   stopButton: ReactNode;
   openFile?: (path: string) => boolean;
   resolveFilePath?: (path: string) => string | null;
@@ -300,7 +328,7 @@ function BotResult({
           />
         </div>
       )}
-      {state === "failed" && <p className={styles.problem}>{failureText(agent.error, t)}</p>}
+      {state === "failed" && <p className={styles.problem}>{failureText(agent.error, nameOf, t)}</p>}
     </div>
   );
 }

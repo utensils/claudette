@@ -21,7 +21,8 @@
 //! [`Executor::settle_turns`] tries again.
 //!
 //! **A step with several agents** ends when each has an answer or is out of
-//! tries. [`step`] has what they need beyond that. A run that asks the owner
+//! tries. [`step`] has what they need beyond that, and [`choose`] lets a plugin
+//! name them. A run that asks the owner
 //! waits for [`Executor::answer_run_question`]; its question is nobody's to claim.
 //!
 //! What a quit leaves behind, [`Executor::tick`] and [`Executor::drive`] pick
@@ -36,7 +37,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use self::bot::BotCopy;
+pub(super) use self::bot::BotCopy;
 use super::event::{Action, ActionKind, Event, Ignored};
 use super::state::Position;
 use super::store::{self, Applied, OpenAction, StoreError};
@@ -49,8 +50,10 @@ use crate::bots::model::DEFAULT_TIMEOUT_MINUTES;
 use crate::db::Database;
 use crate::model::workflow::{WorkflowRun, WorkflowRunAgent};
 use crate::model::{RecipeAgent, Workspace, WorkspaceStatus};
+use crate::plugin_runtime::PluginRegistry;
 
 mod bot;
+mod choose;
 mod detail;
 mod report;
 mod runtime;
@@ -85,6 +88,7 @@ const REMINDED: &str = "reminded";
 const REPORT_RETURNED: &str = "report_returned";
 
 /// What the app does around a run.
+#[async_trait::async_trait]
 pub trait WorkflowEnv: Send + Sync + 'static {
     /// The run changed: a screen that shows it should read it again.
     fn run_updated(&self, run_id: &str);
@@ -99,6 +103,8 @@ pub trait WorkflowEnv: Send + Sync + 'static {
     /// Whether the app is quitting. That kills the agents, so from then on a
     /// failure says nothing about a bot, and the next launch goes on with it.
     fn closing(&self) -> bool;
+    /// The plugins as they are now, for a step whose agents one chooses.
+    async fn plugins(&self) -> Arc<PluginRegistry>;
 }
 
 type Done<T = ()> = Result<T, StoreError>;
@@ -407,6 +413,9 @@ impl Executor {
         match &action.kind {
             ActionKind::RunAgent { agent, .. } => {
                 self.launch(&open.run_id, &action, agent, &busy).await
+            }
+            ActionKind::ChooseAgents { choose } => {
+                self.choose_agents(&open.run_id, &action, choose).await
             }
             ActionKind::Cancel { target } => {
                 let agent = self.open()?.get_workflow_run_agent(&open.run_id, target)?;

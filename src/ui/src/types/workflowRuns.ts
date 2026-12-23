@@ -69,6 +69,19 @@ export interface WorkflowRunDetail {
   question: WorkflowRunQuestion | null;
   /** Set once every reviewer of the step answered about the same commit. */
   combined: CombinedReview | null;
+  /** The plugin's choice the newest agents come from, when a plugin chose them. */
+  choice: WorkflowRunChoice | null;
+}
+
+/** Mirrors `Choice` in `src/workflow/routing.rs`. */
+export interface WorkflowRunChoice {
+  plugin: string;
+  version: string | null;
+  /** Handles. */
+  bots: string[];
+  /** The plugin's own words. */
+  reason: string;
+  commit: string | null;
 }
 
 /** Mirrors `Question` in `src/workflow/executor/detail.rs`. */
@@ -85,6 +98,8 @@ export interface WorkflowRunProblem {
   why: string;
   /** For `agents_failed`: each bot without an answer, and its reason. */
   agents?: Record<string, string>;
+  /** For `choice_failed`: what went wrong, after the plugin's name. */
+  reason?: string;
 }
 
 /** Mirrors `src/workflow/combine.rs`. Reviewers are named by their handle. */

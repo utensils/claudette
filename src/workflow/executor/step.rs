@@ -10,20 +10,30 @@
 //!   again, a limited number of times. Answers already in stay with the run,
 //!   and [`super::detail`] never combines them.
 //!
-//! A step with one agent has only the first half of [`Executor::may_begin`]:
+//! A step with one agent that the definition names has only the first half of [`Executor::may_begin`]:
 //! its answer is about the commit it was asked about, whatever happens since.
 
 use super::super::event::{Action, Event};
+use super::super::format::{Access, Step};
 use super::super::state::Position;
-use super::super::store;
+use super::super::store::{self, LoadedRun};
 use super::bot::{self, BotCopy};
 use super::{Done, Executor, Place, ReportError, reason};
 use crate::db::Database;
 use crate::model::workflow::WorkflowRunAgent;
 
-/// Whether the run is at a step with several agents.
-fn is_shared(position: &Position) -> bool {
-    matches!(position, Position::Working { work, .. } if work.len() > 1)
+/// Whether the agents of the present step answer for one commit: there are
+/// several, or a plugin chose the one from that commit's change. Not an agent
+/// that edits files, whose own commits move the branch.
+fn is_shared(run: &LoadedRun) -> bool {
+    let Position::Working { step, work } = &run.state.position else {
+        return false;
+    };
+    let chosen = match run.workflow.definition().steps.get(step) {
+        Some(Step::Agents(step)) => step.choose.is_some() && step.access == Access::Read,
+        _ => false,
+    };
+    work.len() > 1 || chosen
 }
 
 impl Executor {
@@ -87,7 +97,7 @@ impl Executor {
         base_branch: &str,
     ) -> Done<Option<String>> {
         let read = || bot::read_diff(&place.worktree, base_branch);
-        if !is_shared(&store::load(&self.open()?, &row.run_id)?.state.position) {
+        if !is_shared(&store::load(&self.open()?, &row.run_id)?) {
             return Ok(read().await);
         }
         let shared = self.runtime.change(&row.run_id, row.visit);
@@ -103,7 +113,7 @@ impl Executor {
         action: &Action,
         place: &Place,
     ) -> Done<bool> {
-        if !is_shared(&store::load(&self.open()?, run_id)?.state.position) {
+        if !is_shared(&store::load(&self.open()?, run_id)?) {
             return Ok(false);
         }
         let commit = self.head(place).await;
@@ -125,7 +135,7 @@ impl Executor {
             let Some(row) = db.working_workflow_agent(session)? else {
                 return Ok(None);
             };
-            let shared = is_shared(&store::load(&db, &row.run_id)?.state.position);
+            let shared = is_shared(&store::load(&db, &row.run_id)?);
             let place = self.place(&db, &row.run_id)?;
             Ok(Some((row.commit, place.filter(|_| shared))))
         };
@@ -147,7 +157,7 @@ impl Executor {
         Ok(now)
     }
 
-    async fn head(&self, place: &Place) -> Option<String> {
+    pub(super) async fn head(&self, place: &Place) -> Option<String> {
         let base = place.base_branch().await;
         self.host.branch_shas(&place.worktree, &base).await.0
     }

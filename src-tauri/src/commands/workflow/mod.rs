@@ -16,6 +16,7 @@ use claudette::bots::BotPermission;
 use claudette::db::Database;
 use claudette::model::RecipeAgent;
 use claudette::model::workflow::WorkflowRun;
+use claudette::plugin_runtime::PluginRegistry;
 use claudette::workflow::event::Ignored;
 use claudette::workflow::executor::{
     Executor, ReportError, RunDetail, StartBots, WorkflowEnv, WorkflowRuntime, run_detail,
@@ -59,6 +60,7 @@ impl AppEnv {
     }
 }
 
+#[async_trait::async_trait]
 impl WorkflowEnv for AppEnv {
     fn run_updated(&self, run_id: &str) {
         let run = self.open().ok().and_then(|db| {
@@ -110,6 +112,10 @@ impl WorkflowEnv for AppEnv {
 
     fn closing(&self) -> bool {
         shutting_down()
+    }
+
+    async fn plugins(&self) -> Arc<PluginRegistry> {
+        self.app.state::<AppState>().plugins_snapshot().await
     }
 }
 

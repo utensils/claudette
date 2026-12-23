@@ -470,6 +470,15 @@ fn the_worker_stops_soon_after_the_deadline() {
          while true do text:match('^[' .. class .. 'a]*$') end"
             .into(),
         "local a = ('a'):rep(14e6)\nwhile true do a:split('b') end".into(),
+        // One table of empty slots, written thousands of times in one call.
+        "local big, list = table.create(9e5), {}\n\
+         for i = 1, 24000 do list[i] = big end\n\
+         while true do host.json_encode(list) end"
+            .into(),
+        "local list = {}\n\
+         for i = 1, 24000 do list[i] = host.json_decode('[]') end\n\
+         while true do host.json_encode(list) end"
+            .into(),
     ] {
         let (result, overrun) = run_past_deadline(&body, MOST);
         println!("{overrun:?} late: {body:.70}");
@@ -874,6 +883,31 @@ async fn json_and_library_replacements_work() {
     }
 }
 
+#[tokio::test]
+async fn json_encode_writes_lists_objects_and_plain_values() {
+    for (value, expected) in [
+        ("{}", "{}"),
+        ("host.json_decode('[]')", "[]"),
+        (
+            "{ list = { 1, 2.5, 'x', true, {} } }",
+            r#"{"list":[1,2.5,"x",true,{}]}"#,
+        ),
+        // As before: the first item makes a list, and other keys are left out.
+        ("{ 1, 2, extra = 3 }", "[1,2]"),
+    ] {
+        assert_eq!(eval(&format!("host.json_encode({value})")).await, expected);
+    }
+    for value in [
+        "{ [5] = 1 }",
+        "{ [true] = 1 }",
+        "'\\255'",
+        "{ ['\\255'] = 1 }",
+    ] {
+        let expression = format!("tostring(pcall(host.json_encode, {value}))");
+        assert_eq!(eval(&expression).await, "false", "{value}");
+    }
+}
+
 // --- The bundled example ---------------------------------------------------
 
 fn bundled() -> Fixture {
@@ -923,6 +957,31 @@ async fn review_router_sends_each_kind_of_diff_to_different_bots() {
         let answer = route(&f, files.clone()).await.unwrap();
         assert_eq!(answer.bots, expected, "{files:?}: {}", answer.reason);
     }
+}
+
+/// A name in the plugin's default settings that no bot has would stop every run
+/// that uses it.
+#[test]
+fn every_bot_review_router_names_by_default_is_built_in() {
+    let f = bundled();
+    let manifest = &f.registry.plugins["review-router"].manifest;
+    let manifest = serde_json::to_value(manifest).unwrap();
+    let builtin: BTreeSet<String> = crate::bots::builtin::builtin_bots()
+        .into_iter()
+        .map(|bot| bot.handle)
+        .collect();
+    let mut named = 0;
+    for setting in manifest["settings"].as_array().unwrap() {
+        if !setting["key"].as_str().unwrap().ends_with("_bots") {
+            continue;
+        }
+        for handle in setting["default"].as_str().unwrap().split(',') {
+            named += 1;
+            let handle = handle.trim();
+            assert!(builtin.contains(handle), "{handle:?} is no built-in bot");
+        }
+    }
+    assert!(named >= 3, "the settings were renamed");
 }
 
 #[tokio::test]
