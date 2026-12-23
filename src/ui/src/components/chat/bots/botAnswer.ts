@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import type { WorkflowRunDetail } from "../../../types/workflowRuns";
+import type { WorkflowRunAgent, WorkflowRunDetail } from "../../../types/workflowRuns";
 import { parseMessageRefs } from "../documents/composerRefs";
 import { botName, currentAgents } from "./botRunModel";
 
@@ -62,6 +62,13 @@ export function answerWithoutFindings(report: unknown, t: T): string {
   return answerMarkdown(isReview ? { ...report, blocking: [] } : report, t);
 }
 
+/** Whether the answers may be about different commits: the branch moved while
+ *  the bots worked. The card combines no findings then either. */
+function commitsDiffer(finished: readonly WorkflowRunAgent[]): boolean {
+  const commits = new Set(finished.flatMap((a) => [a.commit, a.result_commit]));
+  return commits.size > 1;
+}
+
 /**
  * What "Send to chat" gives the chat's agent, which has seen neither the
  * question nor the answer. Both are fenced, so nothing in them can pass for
@@ -73,8 +80,13 @@ export function answerForChat(run: WorkflowRunDetail, t: T): string {
   ];
   const question = run.message === null ? "" : parseMessageRefs(run.message).text.trim();
   if (question) parts.push(`My question:\n\n${fenced(question)}`);
-  for (const agent of currentAgents(run)) {
-    if (agent.status !== "finished") continue;
+  const finished = currentAgents(run).filter((agent) => agent.status === "finished");
+  if (commitsDiffer(finished)) {
+    parts.push(
+      "The branch got new commits while they worked, so these answers may be about different commits, and not about the latest one.",
+    );
+  }
+  for (const agent of finished) {
     parts.push(`Answer from ${botName(agent)}:\n\n${fenced(answerMarkdown(agent.report, t), "markdown")}`);
   }
   return parts.join("\n\n");

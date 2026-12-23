@@ -6,16 +6,15 @@ import { storedTimeMs } from "../proposalPlacement";
 
 export type BotRunState = "working" | "waiting" | "needs_you" | "done" | "failed" | "stopped";
 
-/** The newest try of each bot, in the order the bots were called. */
+/** The newest try of each bot of the present round, in the order the bots were
+ *  called. A plugin may choose other bots when a step runs again. */
 export function currentAgents(run: WorkflowRunDetail): WorkflowRunAgent[] {
+  const visit = Math.max(0, ...run.agents.map((a) => a.visit));
   const newest = new Map<string, WorkflowRunAgent>();
   for (const agent of run.agents) {
+    if (agent.visit !== visit) continue;
     const known = newest.get(agent.bot);
-    const later =
-      !known ||
-      agent.round > known.round ||
-      (agent.round === known.round && agent.attempt >= known.attempt);
-    if (later) newest.set(agent.bot, agent);
+    if (!known || agent.attempt >= known.attempt) newest.set(agent.bot, agent);
   }
   return [...newest.values()];
 }
@@ -62,6 +61,9 @@ export function botRunState(run: WorkflowRunDetail, asking: ReadonlySet<string>)
     if (run.ended_at === null) return "working";
     return run.status === "failed" ? "failed" : "stopped";
   }
+  // A plugin is choosing the bots for a new commit: those before are over.
+  const over = ["done", "failed", "stopped"];
+  if (run.ended_at === null && states.every((s) => over.includes(s))) return "working";
   for (const state of ["needs_you", "working", "waiting", "failed", "stopped"] as const) {
     if (states.includes(state)) return state;
   }

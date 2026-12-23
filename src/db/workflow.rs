@@ -533,6 +533,18 @@ impl Database {
         stmt.query_map([run_id], read_action)?.collect()
     }
 
+    /// The result of a run's newest question to a plugin about which agents to
+    /// run. `None` when there was none, or it has no answer.
+    pub(crate) fn last_workflow_choice(&self, run_id: &str) -> rusqlite::Result<Option<String>> {
+        let newest = self.conn.query_row(
+            "SELECT result_json FROM workflow_actions
+             WHERE run_id = ?1 AND kind = 'choose_agents' ORDER BY seq DESC LIMIT 1",
+            [run_id],
+            |row| row.get(0),
+        );
+        Ok(newest.optional()?.flatten())
+    }
+
     /// Every action of every run that is not closed, in the order they were
     /// asked for. Also of runs that are over: a `cancel` outlives its run.
     pub(crate) fn open_workflow_actions(&self) -> rusqlite::Result<Vec<OpenActionRow>> {

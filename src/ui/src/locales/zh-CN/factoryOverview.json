@@ -119,6 +119,8 @@
     "stalled": "Lead 似乎卡住了。",
     "no_decisions": "还没有决策。",
     "decision_no": "D-{{seq}}",
+    "decisions_aria": "Lead 决策",
+    "decision_reason": "原因：{{reason}}",
     "ask_placeholder": "询问或告诉 lead…",
     "ask_aria": "给 lead 发消息",
     "no_session": "Lead 还没有可发送消息的会话。",

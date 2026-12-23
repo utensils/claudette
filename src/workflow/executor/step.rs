@@ -10,20 +10,68 @@
 //!   again, a limited number of times. Answers already in stay with the run,
 //!   and [`super::detail`] never combines them.
 //!
-//! A step with one agent has only the first half of [`Executor::may_begin`]:
+//! A step with one agent that the definition names has only the first half of [`Executor::may_begin`]:
 //! its answer is about the commit it was asked about, whatever happens since.
 
 use super::super::event::{Action, Event};
+use super::super::format::{Access, AgentsStep, Step};
 use super::super::state::Position;
-use super::super::store;
+use super::super::store::{self, LoadedRun};
 use super::bot::{self, BotCopy};
 use super::{Done, Executor, Place, ReportError, reason};
 use crate::db::Database;
 use crate::model::workflow::WorkflowRunAgent;
 
-/// Whether the run is at a step with several agents.
-fn is_shared(position: &Position) -> bool {
-    matches!(position, Position::Working { work, .. } if work.len() > 1)
+/// The present step, when a plugin chose its agents.
+fn chosen_step(run: &LoadedRun) -> Option<&AgentsStep> {
+    let Position::Working { step, .. } = &run.state.position else {
+        return None;
+    };
+    match run.workflow.definition().steps.get(step) {
+        Some(Step::Agents(step)) if step.choose.is_some() => Some(step),
+        _ => None,
+    }
+}
+
+/// Whether the agents of the present step answer for one commit: there are
+/// several, or a plugin chose the one from that commit's change. Not an agent
+/// that edits files, whose own commits move the branch. The step's access does
+/// not say which it is: one that writes may run a bot that only reads.
+fn is_shared(run: &LoadedRun) -> bool {
+    let Position::Working { work, .. } = &run.state.position else {
+        return false;
+    };
+    let only_reads = || {
+        let mut copies = work.iter().filter_map(|w| run.bots.get(w.agent.as_ref()?));
+        copies.all(|copy| BotCopy::read(copy).is_ok_and(|copy| !copy.edits_files()))
+    };
+    work.len() > 1 || (chosen_step(run).is_some() && only_reads())
+}
+
+/// How to tell the run that the branch is at `commit`, which none of the
+/// present step's agents did.
+pub(super) fn moved(run: &LoadedRun, commit: Option<String>) -> Event {
+    match chosen_step(run) {
+        Some(step) if step.access == Access::Write => Event::ChooseAgain {
+            commit,
+            answer: None,
+        },
+        _ => Event::CommitChanged { commit },
+    }
+}
+
+/// Whether an agent of `row`'s visit may have been given the task. A session is
+/// recorded just before that, so for `row` itself the chat has to say.
+fn has_begun(db: &Database, row: &WorkflowRunAgent) -> Done<bool> {
+    let tries = db.list_workflow_run_agents(&row.run_id)?;
+    let earlier = |t: &WorkflowRunAgent| t.visit == row.visit && t.action_id != row.action_id;
+    if tries.iter().any(|t| earlier(t) && t.started_at.is_some()) {
+        return Ok(true);
+    }
+    match &row.chat_session_id {
+        Some(session) => Ok(db.count_chat_messages_for_session(session)? > 0),
+        None => Ok(false),
+    }
 }
 
 impl Executor {
@@ -87,7 +135,7 @@ impl Executor {
         base_branch: &str,
     ) -> Done<Option<String>> {
         let read = || bot::read_diff(&place.worktree, base_branch);
-        if !is_shared(&store::load(&self.open()?, &row.run_id)?.state.position) {
+        if !is_shared(&store::load(&self.open()?, &row.run_id)?) {
             return Ok(read().await);
         }
         let shared = self.runtime.change(&row.run_id, row.visit);
@@ -97,21 +145,32 @@ impl Executor {
     /// Whether the branch moved on from the commit `action` is about. If so
     /// the step was told, and begins again or asks the owner. Ask after the
     /// prompt is made, so that everything in it is from before.
+    ///
+    /// A chosen agent that edits files is asked about too, until it has its
+    /// task: it may have waited for its turn while somebody else committed.
     pub(super) async fn commit_moved(
         &self,
         run_id: &str,
         action: &Action,
+        row: &WorkflowRunAgent,
         place: &Place,
     ) -> Done<bool> {
-        if !is_shared(&store::load(&self.open()?, run_id)?.state.position) {
-            return Ok(false);
-        }
+        let run = {
+            let db = self.open()?;
+            let run = store::load(&db, run_id)?;
+            if !is_shared(&run) && (chosen_step(&run).is_none() || has_begun(&db, row)?) {
+                return Ok(false);
+            }
+            run
+        };
         let commit = self.head(place).await;
         // Unknown now says nothing. Its answer is looked at again.
         if commit.is_none() || commit == action.commit {
             return Ok(false);
         }
-        self.apply(run_id, &Event::CommitChanged { commit }, None)?;
+        // Whoever is chosen next may have nothing to wait for.
+        self.open()?.set_workflow_run_waiting(run_id, None)?;
+        self.apply(run_id, &moved(&run, commit), None)?;
         Ok(true)
     }
 
@@ -125,7 +184,7 @@ impl Executor {
             let Some(row) = db.working_workflow_agent(session)? else {
                 return Ok(None);
             };
-            let shared = is_shared(&store::load(&db, &row.run_id)?.state.position);
+            let shared = is_shared(&store::load(&db, &row.run_id)?);
             let place = self.place(&db, &row.run_id)?;
             Ok(Some((row.commit, place.filter(|_| shared))))
         };
@@ -147,7 +206,7 @@ impl Executor {
         Ok(now)
     }
 
-    async fn head(&self, place: &Place) -> Option<String> {
+    pub(super) async fn head(&self, place: &Place) -> Option<String> {
         let base = place.base_branch().await;
         self.host.branch_shas(&place.worktree, &base).await.0
     }

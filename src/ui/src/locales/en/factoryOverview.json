@@ -119,6 +119,8 @@
     "stalled": "The lead looks stalled.",
     "no_decisions": "No decisions yet.",
     "decision_no": "D-{{seq}}",
+    "decisions_aria": "Lead decisions",
+    "decision_reason": "Reason: {{reason}}",
     "ask_placeholder": "Ask or tell the lead…",
     "ask_aria": "Message the lead",
     "no_session": "The lead has no session to message yet.",

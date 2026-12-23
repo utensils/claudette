@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::combine::{CombineOptions, CombinedReview, ReviewerResult, combine};
 use super::super::format::{RETRY, STOP};
+use super::super::routing::Choice;
 use super::super::state::{Position, Problem};
 use super::super::store;
 use super::bot::BotCopy;
@@ -26,6 +27,10 @@ pub struct RunDetail {
     /// The findings of a step with several reviewers, once every one of them
     /// answered about the same commit.
     pub combined: Option<CombinedReview>,
+    /// The plugin's choice the newest agents come from. `None` for a run whose
+    /// workflow names its bots, and while there is no choice for the present
+    /// commit.
+    pub choice: Option<Choice>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -46,9 +51,16 @@ pub fn run_detail(db: &Database, run: WorkflowRun) -> Done<RunDetail> {
     Ok(RunDetail {
         question,
         combined: combined_review(&agents),
+        choice: choice(db, &run.id)?,
         agents,
         run,
     })
+}
+
+fn choice(db: &Database, run_id: &str) -> Done<Option<Choice>> {
+    let stored = db.last_workflow_choice(run_id)?;
+    // A failure keeps only the plugin, which is no choice.
+    Ok(stored.and_then(|json| serde_json::from_str(&json).ok()))
 }
 
 /// `None` as well when it cannot be read: the run's agents are still worth

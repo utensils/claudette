@@ -119,6 +119,8 @@
     "stalled": "リードが止まっている可能性があります。",
     "no_decisions": "まだ判断はありません。",
     "decision_no": "D-{{seq}}",
+    "decisions_aria": "リードの判断",
+    "decision_reason": "理由: {{reason}}",
     "ask_placeholder": "リードに質問または指示…",
     "ask_aria": "リードにメッセージ",
     "no_session": "リードにはまだメッセージを送るセッションがありません。",

@@ -71,6 +71,13 @@
   color: var(--text-muted);
 }
 
+.choice {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .combined,
 .question,
 .earlier {

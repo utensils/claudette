@@ -169,7 +169,10 @@ pub struct ChangedFile {
     pub status: ChangeStatus,
     /// Set for renames; `nil` in Lua otherwise.
     pub previous_path: Option<String>,
-    /// `nil` in Lua when git has no line counts, as for binary files.
+    /// `nil` in Lua when there are no lines to count: binary content, a very
+    /// long line (minified and many generated files), lone carriage returns, a
+    /// submodule, a file git stores in another form (LFS, another encoding). It
+    /// can hold any amount of code, so a plugin must not read it as zero.
     pub lines_added: Option<u32>,
     /// See [`Self::lines_added`].
     pub lines_removed: Option<u32>,
@@ -490,7 +493,10 @@ fn create_decision_vm(
         keep_only(&globals.raw_get(*name)?, allowed)?;
     }
     keep_only(&globals, GLOBALS)?;
-    globals.raw_set("host", create_host(&lua, plugin_name, config, log)?)?;
+    globals.raw_set(
+        "host",
+        create_host(&lua, plugin_name, config, log, deadline)?,
+    )?;
     let describe = lua.create_function(describe)?;
     lua.load(PRELUDE)
         .set_name("=decision_prelude")
@@ -514,7 +520,8 @@ fn interrupt_every_instruction(lua: &Lua) -> mlua::Result<()> {
         }
     }
     // SAFETY: both calls only set fields of a live state, and leave its stack
-    // as it was. mlua does not use `debugstep`.
+    // as it was. mlua 0.10.5 does not use `debugstep`; look
+    // again when upgrading it.
     unsafe {
         lua.exec_raw((), |state| {
             (*ffi::lua_callbacks(state)).debugstep = Some(step);
@@ -561,10 +568,14 @@ fn create_host(
     plugin_name: &str,
     config: Arc<HashMap<String, serde_json::Value>>,
     log: bool,
+    deadline: Deadline,
 ) -> mlua::Result<Table> {
     let host = lua.create_table()?;
     host.raw_set("json_decode", lua.create_function(json_decode)?)?;
-    host.raw_set("json_encode", lua.create_function(json_encode)?)?;
+    host.raw_set(
+        "json_encode",
+        lua.create_function(move |lua, value| json_encode(lua, value, deadline))?,
+    )?;
     host.raw_set(
         "config",
         lua.create_function(move |lua, key: String| match config.get(&key) {
@@ -584,45 +595,82 @@ fn json_decode(lua: &Lua, text: String) -> mlua::Result<Value> {
     lua.to_value(&value)
 }
 
-fn json_encode(lua: &Lua, value: Value) -> mlua::Result<String> {
+fn json_encode(lua: &Lua, value: Value, deadline: Deadline) -> mlua::Result<String> {
     let mut budget = JsonBudget {
+        lua,
+        deadline,
         values: MAX_JSON_VALUES,
         bytes: MAX_JSON_BYTES,
     };
-    budget.spend(&value, MAX_JSON_DEPTH)?;
-    let json: serde_json::Value = lua.from_value(value)?;
+    let json = budget.convert(value, MAX_JSON_DEPTH)?;
     serde_json::to_string(&json).map_err(mlua::Error::external)
 }
 
-/// Bounds `json_encode` before the conversion, which runs outside the Lua
-/// memory limit and recurses on the native stack. A table reached twice is
-/// paid for twice, as it is written twice.
-struct JsonBudget {
+/// Converts for `json_encode` in one bounded walk: the result is outside the
+/// Lua memory limit, and the walk recurses on the native stack. A table reached
+/// twice is paid for twice, as it is written twice.
+///
+/// Empty slots cost time and are not counted: `table.create(9e5)` is one value,
+/// and passing over its slots takes about a millisecond. So the deadline is
+/// checked for each table.
+struct JsonBudget<'a> {
+    lua: &'a Lua,
+    deadline: Deadline,
     values: usize,
     bytes: usize,
 }
 
-impl JsonBudget {
-    fn spend(&mut self, value: &Value, depth: usize) -> mlua::Result<()> {
-        let too_large = || mlua::Error::runtime("json_encode: the value is too large");
-        self.values = self.values.checked_sub(1).ok_or_else(too_large)?;
-        match value {
-            Value::String(text) => {
-                let length = text.as_bytes().len();
-                self.bytes = self.bytes.checked_sub(length).ok_or_else(too_large)?;
-            }
-            Value::Table(table) => {
-                let depth = depth.checked_sub(1).ok_or_else(too_large)?;
-                for pair in table.pairs::<Value, Value>() {
-                    let (key, item) = pair?;
-                    self.spend(&key, depth)?;
-                    self.spend(&item, depth)?;
+impl JsonBudget<'_> {
+    /// What `lua.from_value` gives. A table is a list when it has a first item,
+    /// or came from an empty JSON list, and a list ends at its first hole.
+    fn convert(&mut self, value: Value, depth: usize) -> mlua::Result<serde_json::Value> {
+        self.spend(&value)?;
+        let Value::Table(table) = value else {
+            return self.lua.from_value(value);
+        };
+        if self.deadline.passed() {
+            return Err(mlua::Error::runtime("the decision took too long"));
+        }
+        let depth = depth.checked_sub(1).ok_or_else(too_large)?;
+        let length = table.raw_len();
+        if length > 0 || table.metatable() == Some(self.lua.array_metatable()) {
+            let mut list = Vec::new();
+            for index in 1..=length {
+                let item: Value = table.raw_get(index)?;
+                if item.is_nil() {
+                    break;
                 }
+                list.push(self.convert(item, depth)?);
             }
-            _ => {}
+            return Ok(list.into());
+        }
+        let mut map = serde_json::Map::new();
+        for pair in table.pairs::<Value, Value>() {
+            let (key, item) = pair?;
+            self.spend(&key)?;
+            let Value::String(key) = key else {
+                return Err(mlua::Error::runtime(
+                    "json_encode: the keys of a table that is no list must be strings",
+                ));
+            };
+            let key = key.to_str()?.to_string();
+            map.insert(key, self.convert(item, depth)?);
+        }
+        Ok(map.into())
+    }
+
+    fn spend(&mut self, value: &Value) -> mlua::Result<()> {
+        self.values = self.values.checked_sub(1).ok_or_else(too_large)?;
+        if let Value::String(text) = value {
+            let length = text.as_bytes().len();
+            self.bytes = self.bytes.checked_sub(length).ok_or_else(too_large)?;
         }
         Ok(())
     }
+}
+
+fn too_large() -> mlua::Error {
+    mlua::Error::runtime("json_encode: the value is too large")
 }
 
 fn create_log(lua: &Lua, plugin_name: &str, enabled: bool) -> mlua::Result<Function> {

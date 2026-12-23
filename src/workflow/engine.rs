@@ -94,10 +94,20 @@ impl<'a> Run<'a> {
                 Ok(())
             }
             _ if !started => Err(Ignored::NotStarted),
-            Event::CommitChanged { commit } if *commit == self.state.commit => {
+            Event::CommitChanged { commit } | Event::ChooseAgain { commit, .. }
+                if *commit == self.state.commit =>
+            {
                 Err(Ignored::SameCommit)
             }
             Event::CommitChanged { commit } => self.commit_changed(commit.clone()),
+            Event::ChooseAgain { commit, answer } => {
+                if let Some(answer) = answer {
+                    // Kept by the store. Only a result that could have counted.
+                    let (step, _) = self.running(&answer.action)?;
+                    self.knows_outcome(&step, &answer.action, &answer.outcome)?;
+                }
+                self.choose_again(commit.clone())
+            }
             Event::AgentsChosen { action, agents, .. } => self.agents_chosen(action, agents),
             Event::Finished {
                 action,
@@ -330,6 +340,17 @@ impl<'a> Run<'a> {
         }
     }
 
+    fn choose_again(&mut self, commit: Option<String>) -> Handled {
+        if let Position::Working { step, .. } = self.state.position.clone()
+            && matches!(self.step(&step)?, Step::Agents(agents) if agents.choose.is_some())
+        {
+            self.state.commit = commit;
+            self.outdate();
+            return self.begin_again(&step);
+        }
+        self.commit_changed(commit)
+    }
+
     /// The commit moved under a step that is not the one moving it.
     fn begin_again(&mut self, step: &str) -> Handled {
         self.cancel_open();
@@ -362,18 +383,20 @@ impl<'a> Run<'a> {
         self.give_up(step, Why::ChoiceFailed { reason })
     }
 
+    fn knows_outcome(&self, step: &str, action: &str, outcome: &str) -> Handled {
+        match self.step(step)?.outcomes() {
+            Some(known) if !known.contains(&outcome) => Err(Ignored::UnknownOutcome {
+                action: action.into(),
+                outcome: outcome.into(),
+            }),
+            _ => Ok(()),
+        }
+    }
+
     fn finished(&mut self, action: &str, outcome: &str, commit: &Option<String>) -> Handled {
         let (step, index) = self.running(action)?;
         let spec = self.step(&step)?;
-        if spec
-            .outcomes()
-            .is_some_and(|known| !known.contains(&outcome))
-        {
-            return Err(Ignored::UnknownOutcome {
-                action: action.into(),
-                outcome: outcome.into(),
-            });
-        }
+        self.knows_outcome(&step, action, outcome)?;
         let only_reads = !spec.writes() && !matches!(spec, Step::Scm(_));
         if only_reads && commit.is_some() && *commit != self.state.commit {
             // The commit moved and nobody said so yet: this result is not

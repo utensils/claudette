@@ -42,6 +42,25 @@ pub fn builtin_bots() -> Vec<Bot> {
             ..Bot::default()
         },
         Bot {
+            handle: "docs-reviewer".into(),
+            name: "Docs reviewer".into(),
+            picture: icon("book-open"),
+            purpose: "Reviews a change to documentation.".into(),
+            instructions: PromptSource {
+                builtin: Some("reviewer".into()),
+                append: Some(
+                    "Review the documentation only: statements the code contradicts, steps, \
+                     commands and settings that do not work as written, links and names that \
+                     lead nowhere, and changed behavior the documents still describe the old \
+                     way. Check each claim against the code. Leave out matters of taste."
+                        .into(),
+                ),
+                ..PromptSource::default()
+            },
+            answer_format: AnswerFormat::Findings,
+            ..Bot::default()
+        },
+        Bot {
             handle: "planner".into(),
             name: "Planner".into(),
             picture: icon("list-checks"),
