@@ -554,6 +554,19 @@ async fn a_fix_that_waits_for_a_hot_file_is_the_same_move() {
     fx.agree(Move::Wait);
 }
 
+/// The review passed, but the lead has it worked on first.
+#[tokio::test]
+async fn nobody_has_a_move_while_a_run_is_out() {
+    let mut fx = Fx::new(plain());
+    fx.implement();
+    fx.review(Verdict::Clean).await;
+    fx.agree(Move::Advance);
+    let run = plan_ok(&fx.db, &fx.f, Some(&fx.task()), RoleKind::Fix);
+    fx.agree(Move::Wait);
+    mark_running(&fx.db, &run.id, "w1", "s-out").unwrap();
+    fx.agree(Move::Wait);
+}
+
 /// What holds a factory or a task back is not the engine's to judge.
 #[test]
 fn a_task_the_factory_holds_back_is_left_out() {
