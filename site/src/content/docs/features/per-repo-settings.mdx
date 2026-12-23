@@ -298,7 +298,7 @@ A mistake in the section ignores the whole `review` key and writes a warning to 
 
 ### `bots`
 
-A bot is one configured agent with a handle. The `bots` key defines bots for everyone who uses the repository. Running bots is still being built, so for now the key is read and checked, and nothing starts one.
+A bot is one configured agent with a handle. The `bots` key defines bots for everyone who uses the repository. For now the key is read and checked, and you can approve its bots in Settings, but they cannot be [mentioned in a chat](/claudette/features/bots/) yet: Claudette cannot tell whether a workspace is trusted.
 
 ```json
 {

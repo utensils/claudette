@@ -44,5 +44,6 @@ export * from "./subagentModel";
 export * from "./updater";
 export * from "./usage";
 export * from "./workspace";
+export * from "./workflowRuns";
 export * from "./worktrees";
 export * from "./remoteRouting";

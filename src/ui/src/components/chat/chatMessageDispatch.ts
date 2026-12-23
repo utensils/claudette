@@ -2,6 +2,8 @@ import { sendChatMessage, sendRemoteCommand } from "../../services/tauri";
 import { useAppStore } from "../../stores/useAppStore";
 import type { PermissionLevel } from "../../stores/useAppStore";
 import type { AttachmentInput } from "../../types/chat";
+import { parseBotMessage } from "./bots/botMessage";
+import { startBots } from "./bots/sendToBots";
 import { shouldDisable1mContext } from "./chatHelpers";
 import {
   buildSendFailureSystemMessage,
@@ -19,6 +21,8 @@ interface DispatchChatMessageArgs {
   mentionedFiles?: string[];
   attachments?: AttachmentInput[];
   messageId?: string;
+  /** The bot run whose answer this is. It counts as sent once this succeeds. */
+  answersRun?: string;
 }
 
 export interface DispatchChatMessageResult {
@@ -44,6 +48,7 @@ export async function dispatchChatMessage({
   mentionedFiles,
   attachments,
   messageId = crypto.randomUUID(),
+  answersRun,
 }: DispatchChatMessageArgs): Promise<DispatchChatMessageResult | null> {
   const trimmed = content.trim();
   if (!trimmed && !attachments?.length) return null;
@@ -52,9 +57,13 @@ export async function dispatchChatMessage({
   if (!resolved) throw new Error(`Chat session ${sessionId} is not attached to a workspace`);
 
   const { workspaceId, workspace } = resolved;
+  // A message with bots never goes further: below is the chat's own agent.
+  const forBots = parseBotMessage(trimmed);
+  if (forBots) return { workspaceId, messageId: await startBots(sessionId, forBots) };
   let state = useAppStore.getState();
   const permissionLevel: PermissionLevel = state.permissionLevel[sessionId] ?? "full";
 
+  if (answersRun) state.setBotAnswerSent(sessionId, answersRun, "sending");
   markChatTurnStarting({
     sessionId,
     workspaceId,
@@ -112,6 +121,7 @@ export async function dispatchChatMessage({
   } catch (e) {
     const errMsg = String(e);
     const current = useAppStore.getState();
+    if (answersRun) current.setBotAnswerSent(sessionId, answersRun, null);
     rollbackChatTurnStarting(sessionId, workspaceId);
     if (shouldRecordSendFailureInChat(errMsg)) {
       current.addChatMessage(
@@ -129,5 +139,6 @@ export async function dispatchChatMessage({
     throw e;
   }
 
+  if (answersRun) useAppStore.getState().setBotAnswerSent(sessionId, answersRun, "sent");
   return { workspaceId, messageId };
 }

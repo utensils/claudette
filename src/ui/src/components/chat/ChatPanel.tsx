@@ -10,6 +10,7 @@ import {
   forkWorkspaceAtCheckpoint,
 } from "../../services/tauri";
 import { addPersistedUserMessageToStore } from "./chatTurnLifecycle";
+import { routeBotMessage, sendQueuedBotMessage } from "./bots/sendToBots";
 import { dispatchChatMessage } from "./chatMessageDispatch";
 import { shouldRecordSendFailureInChat } from "./chatSendFailure";
 import type { AttachmentInput } from "../../types/chat";
@@ -113,8 +114,6 @@ export function ChatPanel() {
 
   // Prompt history: stores past user inputs per session.
   const historyRef = useRef<Record<string, string[]>>({});
-  const historyIndexRef = useRef(-1);
-  const draftRef = useRef("");
 
   const clearQueuedMessagesAndCancelEdit = (sessionId: string) => {
     clearQueuedMessage(sessionId);
@@ -220,10 +219,8 @@ export function ChatPanel() {
     activeSessionIdsKey,
     activitiesCount,
     completedTurnsCount,
-    draftRef,
     hasMore,
     hasStreaming,
-    historyIndexRef,
     historyRef,
     hydrateCompletedTurns,
     isLoadingMore,
@@ -258,8 +255,11 @@ export function ChatPanel() {
     mentionedFiles: string[] | undefined,
     attachments: AttachmentInput[] | undefined,
     logLabel: string,
+    answersRun?: string,
   ) => {
     const messageId = crypto.randomUUID();
+    const { setBotAnswerSent } = useAppStore.getState();
+    if (answersRun) setBotAnswerSent(sessionId, answersRun, "sending");
     setQueuedMessageSteering(sessionId, true, content);
     try {
       const checkpoint = await steerQueuedChatMessage(
@@ -269,13 +269,12 @@ export function ChatPanel() {
         attachments,
         messageId,
       );
+      if (answersRun) setBotAnswerSent(sessionId, answersRun, "sent");
       if (checkpoint) {
         addCheckpoint(sessionId, checkpoint);
       }
       const history = (historyRef.current[sessionId] ??= []);
       history.push(content);
-      historyIndexRef.current = -1;
-      draftRef.current = "";
       addPersistedUserMessageToStore(
         sessionId,
         ws.id,
@@ -286,7 +285,8 @@ export function ChatPanel() {
     } catch (e) {
       const errMsg = String(e);
       console.error(`${logLabel} failed:`, errMsg);
-      setQueuedMessage(sessionId, content, mentionedFiles, attachments);
+      setQueuedMessage(sessionId, content, mentionedFiles, attachments, answersRun);
+      if (answersRun) setBotAnswerSent(sessionId, answersRun, null);
       setError(errMsg);
     } finally {
       setQueuedMessageSteering(sessionId, false);
@@ -305,6 +305,7 @@ export function ChatPanel() {
   ) => {
     const trimmed = content.trim();
     if ((!trimmed && !attachments?.length) || !activeSessionId) return;
+    if (await routeBotMessage(activeSessionId, content, { now: true })) return;
     if (ws?.remote_connection_id || !supportsMidTurnSteer) {
       // Mid-turn steering isn't supported over the remote transport or ACP
       // harnesses yet, so fall back to the normal send path and queue the
@@ -335,19 +336,20 @@ export function ChatPanel() {
     if (!activeSessionId || isSteeringQueued) return;
     const queuedMessage = queuedMessages.find((message) => message.id === queuedMessageId);
     if (!queuedMessage) return;
+    if (await sendQueuedBotMessage(activeSessionId, queuedMessage)) return;
     if (ws?.remote_connection_id) {
       setError(t("steer_remote_unsupported"));
       return;
     }
 
     const sessionId = activeSessionId;
-    const { content, mentionedFiles, attachments } = queuedMessage;
+    const { content, mentionedFiles, attachments, answersRun } = queuedMessage;
     setError(null);
 
     if (!isRunning) {
       const filesSet = mentionedFiles?.length ? new Set(mentionedFiles) : undefined;
       removeQueuedMessage(sessionId, queuedMessage.id);
-      await handleSend(content, filesSet, attachments);
+      await handleSend(content, filesSet, attachments, answersRun);
       return;
     }
 
@@ -362,6 +364,7 @@ export function ChatPanel() {
       mentionedFiles,
       attachments,
       "steerQueuedChatMessage",
+      answersRun,
     );
   };
 
@@ -391,6 +394,7 @@ export function ChatPanel() {
     content: string,
     mentionedFiles?: Set<string>,
     attachments?: AttachmentInput[],
+    answersRun?: string,
   ) => {
     let trimmed = content.trim();
     if (
@@ -400,6 +404,7 @@ export function ChatPanel() {
     )
       return;
     const sessionId = activeSessionId;
+    if (await routeBotMessage(sessionId, trimmed)) return;
 
     // Convert mentioned files set to array for the backend.
     const mentionedFilesArray = mentionedFiles?.size
@@ -435,6 +440,7 @@ export function ChatPanel() {
         trimmed,
         mentionedFilesArray,
         attachments,
+        answersRun,
       );
       return;
     }
@@ -444,8 +450,6 @@ export function ChatPanel() {
     // Push to prompt history.
     const history = (historyRef.current[sessionId] ??= []);
     history.push(trimmed);
-    historyIndexRef.current = -1;
-    draftRef.current = "";
 
     try {
       await dispatchChatMessage({
@@ -453,6 +457,7 @@ export function ChatPanel() {
         content: trimmed,
         mentionedFiles: mentionedFilesArray,
         attachments,
+        answersRun,
       });
     } catch (e) {
       const errMsg = String(e);
@@ -562,13 +567,11 @@ export function ChatPanel() {
           clearAgentQuestion={clearAgentQuestion}
           clearPlanApproval={clearPlanApproval}
           clearQueuedMessagesAndCancelEdit={clearQueuedMessagesAndCancelEdit}
-          draftRef={draftRef}
           error={error}
           globalOffset={globalOffset}
           hasPendingTypewriter={hasPendingTypewriter}
           hasStreaming={hasStreaming}
           hasThinking={hasThinking}
-          historyIndexRef={historyIndexRef}
           historyRef={historyRef}
           isAtBottom={isAtBottom}
           isLoadingMore={isLoadingMore}

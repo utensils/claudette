@@ -75,8 +75,6 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 
 const historyRef: { current: Record<string, string[]> } = { current: {} };
-const historyIndexRef = { current: -1 };
-const draftRef = { current: "" };
 
 function Composer({ sessionId, onSend }: { sessionId: string; onSend: (c: string) => Promise<void> }) {
   return (
@@ -93,8 +91,6 @@ function Composer({ sessionId, onSend }: { sessionId: string; onSend: (c: string
       repoId={undefined}
       projectPath={undefined}
       historyRef={historyRef}
-      historyIndexRef={historyIndexRef}
-      draftRef={draftRef}
     />
   );
 }
@@ -135,8 +131,6 @@ describe("composer document pills and mentions", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     mocks.searchHits = [];
     historyRef.current = {};
-    historyIndexRef.current = -1;
-    draftRef.current = "";
     mocks.invoke.mockReset().mockImplementation(async (cmd) => {
       if (cmd === "list_workspace_files") return FILES;
       if (cmd === "documents_search") return mocks.searchHits;

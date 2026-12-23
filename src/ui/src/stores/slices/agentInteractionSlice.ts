@@ -90,6 +90,8 @@ export interface QueuedMessage {
   content: string;
   mentionedFiles?: string[];
   attachments?: AttachmentInput[];
+  /** The bot run whose answer this message gives to the chat's agent. */
+  answersRun?: string;
 }
 
 let queuedMessageFallbackCounter = 0;
@@ -170,6 +172,7 @@ export interface AgentInteractionSlice {
     content: string,
     mentionedFiles?: string[],
     attachments?: AttachmentInput[],
+    answersRun?: string,
   ) => void;
   updateQueuedMessage: (
     sessionId: string,
@@ -299,13 +302,19 @@ export const createAgentInteractionSlice: StateCreator<
   queuedMessageEditing: {},
   queuedMessageSteering: {},
   queuedMessageSteeringContent: {},
-  setQueuedMessage: (sessionId, content, mentionedFiles, attachments) =>
+  setQueuedMessage: (sessionId, content, mentionedFiles, attachments, answersRun) =>
     set((s) => ({
       queuedMessages: {
         ...s.queuedMessages,
         [sessionId]: [
           ...(s.queuedMessages[sessionId] || []),
-          { id: createQueuedMessageId(), content, mentionedFiles, attachments },
+          {
+            id: createQueuedMessageId(),
+            content,
+            mentionedFiles,
+            attachments,
+            ...(answersRun === undefined ? {} : { answersRun }),
+          },
         ],
       },
     })),

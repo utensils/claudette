@@ -34,9 +34,9 @@ fn notify_attention_cleared(app: Option<&AppHandle>, chat_session_id: &str, noti
 /// process may have started the bot or the review.
 fn check_review_approval_ceiling(state: &AppState, session_id: &str) -> Result<(), String> {
     let db = claudette::db::Database::open(&state.db_path)
-        .map_err(|e| format!("Failed to check factory review ceiling: {e}"))?;
+        .map_err(|e| format!("Could not check what this session is allowed to do: {e}"))?;
     match claudette::factory::orchestration::review_approval_refusal(&db, session_id)
-        .map_err(|e| format!("Failed to check factory review ceiling: {e}"))?
+        .map_err(|e| format!("Could not check what this session is allowed to do: {e}"))?
     {
         Some(refusal) => {
             if refusal == claudette::factory::orchestration::BOT_APPROVAL_REFUSED {

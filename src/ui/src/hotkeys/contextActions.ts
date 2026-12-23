@@ -285,7 +285,8 @@ export function executeCloseTab(overrides?: Partial<ContextActionDeps>): void {
     // Document pills count as unsent work too.
     pendingAttachmentsCount:
       (store.pendingAttachmentsBySession[sessionId] ?? []).length +
-      (store.composerDocRefs[sessionId] ?? []).length,
+      (store.composerDocRefs[sessionId] ?? []).length +
+      (store.composerBots[sessionId] ?? []).length,
   });
 
   // The whole flow is async because Tauri's native ask() returns a

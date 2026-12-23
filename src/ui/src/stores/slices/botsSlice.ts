@@ -1,0 +1,136 @@
+import type { StateCreator } from "zustand";
+import {
+  MAX_BOTS_PER_MESSAGE,
+  sameBot,
+  type BotRef,
+} from "../../components/chat/bots/botMessage";
+import type { WorkflowRunDetail } from "../../types/workflowRuns";
+import type { AppState } from "../useAppStore";
+import type { QueuedMessage } from "./agentInteractionSlice";
+
+export type AddComposerBotResult = "added" | "duplicate" | "full";
+
+export interface BotsSlice {
+  /** Bot pills per chat session. In memory, like `chatDrafts`. */
+  composerBots: Record<string, BotRef[]>;
+  addComposerBot: (sessionId: string, bot: BotRef) => AddComposerBotResult;
+  removeComposerBot: (sessionId: string, handle: string) => void;
+
+  /** Sessions whose composer is starting bots. Set before anything is
+   *  awaited, so one message cannot start them twice. */
+  botsStarting: Record<string, boolean>;
+  setBotsStarting: (sessionId: string, starting: boolean) => void;
+  /** Why the last bot message of a session did not start its bots. */
+  botSendErrors: Record<string, string>;
+  setBotSendError: (sessionId: string, error: string | null) => void;
+  /** Put a queued message whose bots did not start back at the front, and
+   *  hold the queue so that it does not try again by itself. */
+  returnQueuedMessage: (sessionId: string, message: QueuedMessage) => void;
+
+  /** Runs whose answer went to the chat's agent, or is on its way, per chat.
+   *  An answer that waits in the queue is not here: see `botAnswerUsed`. In
+   *  memory; rolling the chat back forgets them, as it may remove the answer. */
+  botAnswersSent: Record<string, Record<string, "sending" | "sent">>;
+  setBotAnswerSent: (sessionId: string, runId: string, state: "sending" | "sent" | null) => void;
+
+  /** Bot runs per workspace, oldest first. */
+  workflowRuns: Record<string, WorkflowRunDetail[]>;
+  upsertWorkflowRuns: (workspaceId: string, runs: readonly WorkflowRunDetail[]) => void;
+  /** Workspaces whose runs could not be read. */
+  workflowRunsFailed: Record<string, boolean>;
+  setWorkflowRunsFailed: (workspaceId: string, failed: boolean) => void;
+}
+
+function without<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+/** The pills after the owner added or removed one. Another draft comes with
+ *  its own pills: `replaceComposerDraft`. */
+const withBots = (sessionId: string, bots: readonly BotRef[]) => (s: AppState) => ({
+  composerBots:
+    bots.length === 0
+      ? without(s.composerBots, sessionId)
+      : { ...s.composerBots, [sessionId]: [...bots] },
+  botSendErrors: without(s.botSendErrors, sessionId),
+});
+
+export const createBotsSlice: StateCreator<AppState, [], [], BotsSlice> = (set, get) => ({
+  composerBots: {},
+  addComposerBot: (sessionId, bot) => {
+    const existing = get().composerBots[sessionId] ?? [];
+    if (existing.some((b) => sameBot(b.handle, bot.handle))) return "duplicate";
+    if (existing.length >= MAX_BOTS_PER_MESSAGE) return "full";
+    set(withBots(sessionId, [...existing, bot]));
+    return "added";
+  },
+  removeComposerBot: (sessionId, handle) =>
+    set(
+      withBots(
+        sessionId,
+        (get().composerBots[sessionId] ?? []).filter((b) => !sameBot(b.handle, handle)),
+      ),
+    ),
+
+  botsStarting: {},
+  setBotsStarting: (sessionId, starting) =>
+    set((s) => ({
+      botsStarting: starting
+        ? { ...s.botsStarting, [sessionId]: true }
+        : without(s.botsStarting, sessionId),
+    })),
+  botSendErrors: {},
+  setBotSendError: (sessionId, error) =>
+    set((s) => ({
+      botSendErrors:
+        error === null
+          ? without(s.botSendErrors, sessionId)
+          : { ...s.botSendErrors, [sessionId]: error },
+    })),
+  returnQueuedMessage: (sessionId, message) =>
+    set((s) => ({
+      queuedMessages: {
+        ...s.queuedMessages,
+        [sessionId]: [message, ...(s.queuedMessages[sessionId] ?? [])],
+      },
+      queuedMessageAutoDispatchPaused: {
+        ...s.queuedMessageAutoDispatchPaused,
+        [sessionId]: true,
+      },
+    })),
+
+  botAnswersSent: {},
+  setBotAnswerSent: (sessionId, runId, state) =>
+    set((s) => {
+      const known = s.botAnswersSent[sessionId] ?? {};
+      // The chat was closed or rolled back while the answer was on its way.
+      if (state !== "sending" && !known[runId]) return s;
+      const chat = without(known, runId);
+      if (state !== null) chat[runId] = state;
+      return { botAnswersSent: { ...s.botAnswersSent, [sessionId]: chat } };
+    }),
+
+  workflowRuns: {},
+  upsertWorkflowRuns: (workspaceId, runs) =>
+    set((s) => {
+      const byId = new Map((s.workflowRuns[workspaceId] ?? []).map((r) => [r.id, r]));
+      for (const run of runs) byId.set(run.id, run);
+      const next = [...byId.values()].sort(
+        (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
+      );
+      return { workflowRuns: { ...s.workflowRuns, [workspaceId]: next } };
+    }),
+  workflowRunsFailed: {},
+  setWorkflowRunsFailed: (workspaceId, failed) =>
+    set((s) =>
+      (s.workflowRunsFailed[workspaceId] ?? false) === failed
+        ? s
+        : {
+            workflowRunsFailed: failed
+              ? { ...s.workflowRunsFailed, [workspaceId]: true }
+              : without(s.workflowRunsFailed, workspaceId),
+          },
+    ),
+});
