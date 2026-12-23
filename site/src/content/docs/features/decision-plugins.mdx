@@ -79,9 +79,15 @@ A decision plugin must not declare `required_clis` or `remote_patterns`. Claudet
 | `previous_path` | The old path of a renamed file, otherwise `nil` |
 | `lines_added`, `lines_removed` | Line counts, or `nil` when the lines cannot be counted |
 
-The list covers everything since the branch left its base branch, including uncommitted and untracked files. Files that git ignores are not in it.
+The list covers everything since the branch left its base branch, including uncommitted and untracked files. An untracked file that git ignores is not in it. A tracked file always is, even if an ignore rule matches it.
 
-Never read a `nil` count as zero. A binary file, a line of more than 4,096 bytes, a submodule or a Git LFS file has no count, and can hold any amount of code.
+Never read a `nil` count as zero: such a file can hold any amount of code. Only ordinary text has a count. These have none:
+
+- binary files
+- files with a line of more than 4,096 bytes
+- files with a carriage return that is not part of a Windows line end
+- files that git stores in another form, such as Git LFS files and files with a `working-tree-encoding`
+- submodules
 
 ### What it returns
 
@@ -106,6 +112,10 @@ The `string`, `table`, `math`, `utf8` and `bit32` libraries are there, without t
 | Memory | 16 MB |
 | Size of `init.lua` | 64 KB |
 | Changed files | 10,000 |
+| Size of the changed files git tracks | 256 MB together |
+| Size of the changed files git does not track | 256 MB together |
+
+A larger change is refused, and the plugin is not asked. Reading the change also needs git 2.41 or newer.
 
 ### When it fails
 

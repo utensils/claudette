@@ -621,6 +621,30 @@ impl Database {
         .collect()
     }
 
+    /// The unfinished agents of a workspace whose run was called before
+    /// `run_id`, in that order: the session each has, if any, and its copied
+    /// configuration. The run's place counts and not the agent's, so a run
+    /// keeps it when its agent is asked for again.
+    pub(crate) fn workflow_agents_called_before(
+        &self,
+        workspace_id: &str,
+        run_id: &str,
+    ) -> rusqlite::Result<Vec<(Option<String>, StoredText)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT a.chat_session_id, a.bot_json
+             FROM workflow_runs me
+             JOIN workflow_runs r ON r.workspace_id = ?1
+              AND (r.created_at, r.rowid) < (me.created_at, me.rowid)
+             JOIN workflow_run_agents a ON a.run_id = r.id
+             WHERE me.id = ?2 AND r.ended_at IS NULL AND a.finished_at IS NULL
+             ORDER BY r.created_at, r.rowid",
+        )?;
+        stmt.query_map([workspace_id, run_id], |row| {
+            Ok((row.get(0)?, stored_text(row, 1)?))
+        })?
+        .collect()
+    }
+
     /// One try of one agent.
     pub fn get_workflow_run_agent(
         &self,

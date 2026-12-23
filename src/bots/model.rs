@@ -53,6 +53,13 @@ impl BotPermission {
         matches!(self, Self::Standard | Self::Full)
     }
 
+    /// Whether this access includes reading the repository with git. The other
+    /// levels have no shell command that runs without a question, and a bot's
+    /// question for one is refused.
+    pub fn reads_git(self) -> bool {
+        matches!(self, Self::Review | Self::Full)
+    }
+
     /// The level a send into a session of a bot with this access runs at: the
     /// requested one, but never more than the bot's, which is also what no
     /// request means. A level nobody knows is the lowest.

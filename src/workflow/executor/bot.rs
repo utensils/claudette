@@ -131,14 +131,24 @@ pub(super) fn first_prompt(copy: &BotCopy, request: &Request) -> String {
         "### Change\n\nBranch `{}` at commit `{commit}`, compared with `{}`.\n\n{}",
         request.branch,
         request.base_branch,
-        change(request)
+        change(request, copy.bot.permission.reads_git())
     ));
     parts.join("\n\n")
 }
 
-fn change(request: &Request) -> String {
+/// The diff, and what the bot can do about what is not in it. One whose access
+/// has no git must not be sent to it, and must not answer as if it saw all.
+fn change(request: &Request, reads_git: bool) -> String {
     let Some(diff) = &request.diff else {
-        return "The diff could not be read here; read it with git.".into();
+        return match reads_git {
+            true => "The diff could not be read here; read it with git.",
+            false => {
+                "The diff could not be read here, and your access does not let you run git. You \
+                 can open the workspace's files as they are now, but you do not see what was \
+                 changed or deleted. Say in your answer that you did not see the change itself."
+            }
+        }
+        .into();
     };
     if diff.trim().is_empty() {
         return "There are no changes to tracked files.".into();
@@ -152,10 +162,17 @@ fn change(request: &Request) -> String {
         fenced(&diff[..cut], "diff")
     );
     if cut == diff.len() {
-        shown
-    } else {
-        format!("{shown}\n\nThe diff is cut here, at {cut} bytes. Read the rest with git.")
+        return shown;
     }
+    let rest = match reads_git {
+        true => "Read the rest with git.",
+        false => {
+            "Your access does not let you run git, so this is the only part of the change you see. \
+             You can open the workspace's files as they are now. Say in your answer that you saw \
+             only part of the change."
+        }
+    };
+    format!("{shown}\n\nThe diff is cut here, at {cut} bytes. {rest}")
 }
 
 /// Everything the workspace's branch changes, uncommitted edits included.

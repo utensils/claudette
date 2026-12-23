@@ -221,6 +221,9 @@ async fn two_editing_bots_never_work_at_once() {
             let b = tokio::spawn(async move { b.drive(Some(&two)).await });
             a.await.unwrap();
             b.await.unwrap();
+            // The second may have asked before the first had a session to name.
+            f.settle().await;
+            other.settle_turns(Utc::now()).await;
             let sends = f.sends();
             assert_eq!(sends.len(), 1, "two_apps: {two_apps}");
             let waits = f.waits_for(&first).or(f.waits_for(&second));
@@ -517,4 +520,149 @@ async fn an_editing_bot_is_refused_where_a_pull_request_is_reviewed() {
     assert_eq!(refused.code(), "bot_review_workspace");
     assert_eq!(db.list_workflow_runs("review").unwrap(), []);
     f.executor.start_bots(request("talker")).await.unwrap();
+}
+
+// ----- the order of those that wait -----
+
+impl Fixture {
+    /// Which of `runs` were sent to, in that order.
+    fn order(&self, runs: &[String]) -> Vec<usize> {
+        let run_of = |to: &str| {
+            let has = |run: &String| {
+                let mut agents = self.agents(run).into_iter();
+                agents.any(|a| a.chat_session_id.as_deref() == Some(to))
+            };
+            runs.iter().position(has).unwrap()
+        };
+        self.sends().iter().map(|(to, _, _)| run_of(to)).collect()
+    }
+
+    /// The bot that works answers and is idle, and the next one gets its turn.
+    async fn next(&self) {
+        let bot = self.sends().last().unwrap().0.clone();
+        self.executor.submit_report(&bot, &answer()).await.unwrap();
+        self.host.set_idle(&bot);
+        self.settle().await;
+        // One that was tried before the one ahead of it.
+        self.settle().await;
+    }
+}
+
+#[tokio::test]
+async fn bots_that_wait_start_in_the_order_they_were_called() {
+    for restarted in [false, true] {
+        let mut f = Fixture::with_writers();
+        f.host.set_live(&f.chat, BUSY);
+        let mut runs = Vec::new();
+        for n in 0..6 {
+            runs.push(f.saved(&[["writer", "editor"][n % 2]]).await);
+        }
+        // Whoever asks first gets no place for it.
+        for run in runs.iter().rev() {
+            f.executor.drive(Some(run)).await;
+        }
+        if restarted {
+            f.restart();
+            f.host.set_live(&f.chat, BUSY);
+            f.open_app().await;
+        }
+        // Tries that find the workspace busy again.
+        for _ in 0..3 {
+            f.settle().await;
+        }
+        assert_eq!(f.sends().len(), 0);
+        f.host.set_idle(&f.chat);
+        f.settle().await;
+        f.settle().await;
+        for sent in 1..=runs.len() {
+            let expected: Vec<_> = (0..sent).collect();
+            assert_eq!(f.order(&runs), expected, "restarted: {restarted}");
+            f.next().await;
+        }
+        assert!(!f.executor.turns().in_use());
+    }
+}
+
+/// The workspace is free, and the later call is faster.
+#[tokio::test]
+async fn a_later_bot_does_not_pass_one_that_was_called_first() {
+    let f = Fixture::with_writers();
+    let first = f.saved(&["writer"]).await;
+    let second = f.saved(&["editor"]).await;
+    let runs = [first, second];
+    f.executor.drive(Some(&runs[1])).await;
+    assert_eq!(f.host.calls(), []);
+    assert_eq!(f.waits_for(&runs[1]).as_deref(), Some("bot:"));
+    f.settle().await;
+    assert_eq!(f.sends().len(), 0, "nor by asking again");
+    f.executor.drive(Some(&runs[0])).await;
+    assert_eq!(f.order(&runs), [0]);
+    f.settle().await;
+    let working = f.sends()[0].0.clone();
+    assert_eq!(f.waits_for(&runs[1]), Some(format!("bot:{working}")));
+    f.next().await;
+    assert_eq!(f.order(&runs), [0, 1]);
+}
+
+/// All at once, from two apps: the order is in what they share.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_order_holds_when_all_ask_at_once() {
+    for _ in 0..15 {
+        let f = Fixture::with_writers();
+        let other = executor(&f.host, &f.env);
+        let mut runs = Vec::new();
+        for _ in 0..4 {
+            runs.push(f.saved(&["writer"]).await);
+        }
+        let asking = runs.iter().rev().enumerate().map(|(n, run)| {
+            let app = [&f.executor, &other][n % 2].clone();
+            let run = run.clone();
+            tokio::spawn(async move { app.drive(Some(&run)).await })
+        });
+        for asked in asking.collect::<Vec<_>>() {
+            asked.await.unwrap();
+        }
+        assert_eq!(f.order(&runs), [0]);
+    }
+}
+
+#[tokio::test]
+async fn a_bot_that_is_stopped_or_fails_leaves_the_line() {
+    let f = Fixture::with_writers();
+    f.host.set_live(&f.chat, BUSY);
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        runs.push(f.saved(&["writer"]).await);
+    }
+    f.executor.drive(None).await;
+    f.executor.stop_run(&runs[0]).await.unwrap();
+    // Its copy of the bot cannot be read, so it never gets a turn.
+    f.db()
+        .execute_batch(&format!(
+            "UPDATE workflow_run_agents SET bot_json = '{{}}' WHERE run_id = '{}'",
+            runs[1]
+        ))
+        .unwrap();
+    f.host.set_idle(&f.chat);
+    f.executor.drive(Some(&runs[2])).await;
+    assert_eq!(f.sends().len(), 1);
+    assert_eq!(f.waits_for(&runs[2]), None);
+}
+
+/// Another process may have saved an older call. The bot at work still gets its
+/// reminder.
+#[tokio::test]
+async fn a_bot_at_work_does_not_go_back_in_line() {
+    let f = Fixture::with_writers();
+    let (_, bot) = f.editing().await;
+    let older = f.saved(&["editor"]).await;
+    f.db()
+        .execute_batch(&format!(
+            "UPDATE workflow_runs SET created_at = '2000-01-01T00:00:00.000000Z'
+             WHERE id = '{older}'"
+        ))
+        .unwrap();
+    f.turn_ends(&bot).await;
+    let sends = f.sends();
+    assert_eq!((sends.len(), &sends[1].0), (2, &bot));
 }

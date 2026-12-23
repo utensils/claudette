@@ -24,6 +24,12 @@
 //! failed send, a closed tab, an archived workspace) or the process therefore
 //! gives the turn back.
 //!
+//! **Bots start in the order they were called.** Many tries can run at once,
+//! above all after a restart, so the order in which they come does not matter:
+//! [`WorkspaceTurns::take`] refuses a bot while one whose run is older has not
+//! finished. The database knows the order, so a restart or another try does
+//! not change it.
+//!
 //! **Read-only bots** are left out: they never wait, and nobody waits for
 //! them. Their sessions cannot edit whoever sends into them.
 
@@ -37,7 +43,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use tokio::sync::OwnedMutexGuard;
 
-use super::executor::{claudette_is_running, session_bot};
+use super::executor::{claudette_is_running, session_bot, stored_access};
 use super::store::{ClaimOwner, StoreError};
 use crate::agent_host::SessionLiveness;
 use crate::db::Database;
@@ -93,7 +99,8 @@ pub enum Blocker {
     /// Claude Remote Control is on in this chat. Its turns begin outside
     /// Claudette, where nobody can hold them back.
     RemoteControl(String),
-    /// Another bot that edits files, in this session.
+    /// Another bot that edits files, in this session. Empty for one that is
+    /// next and has no session yet.
     Bot(String),
 }
 
@@ -269,7 +276,8 @@ impl WorkspaceTurns {
     }
 
     /// The turn for the bot of `run_id` and `action_id`, or what it has to
-    /// wait for: any agent that works here, its own session included.
+    /// wait for: any agent that works here, its own session included, and any
+    /// editing bot that was called before it.
     pub(super) async fn take(
         &self,
         db_path: &Path,
@@ -286,11 +294,12 @@ impl WorkspaceTurns {
         }
         let live = live.await;
         let editor = editor_of(&turn, db_path, workspace_id, async { live.clone() }).await?;
-        if let Some(editor) = editor
-            && !editor.is(run_id, action_id)
-        {
-            return Ok(Err(Blocker::Bot(editor.session_id)));
-        }
+        let has_turn = match editor {
+            Some(editor) if !editor.is(run_id, action_id) => {
+                return Ok(Err(Blocker::Bot(editor.session_id)));
+            }
+            editor => editor.is_some(),
+        };
         let db = Database::open(db_path)?;
         let mut working: Vec<_> = live
             .iter()
@@ -309,6 +318,11 @@ impl WorkspaceTurns {
                 false => Blocker::Chat(session.clone()),
                 true => Blocker::RemoteControl(session.clone()),
             }));
+        }
+        // One that has the turn already, and gets another message, is not
+        // waiting in line.
+        if !has_turn && let Some(session) = next_in_line(&db, workspace_id, run_id)? {
+            return Ok(Err(Blocker::Bot(session)));
         }
         Ok(Ok(Taking {
             _door: door,
@@ -352,7 +366,8 @@ impl WorkspaceTurns {
         lock(&self.waiting).insert(run_id.to_string());
     }
 
-    /// The runs that waited. They call [`Self::wait`] again if they still do.
+    /// The runs that waited, in no order: [`Self::take`] keeps that. They call
+    /// [`Self::wait`] again if they still do.
     pub(super) fn take_waiting(&self) -> Vec<String> {
         lock(&self.waiting).drain().collect()
     }
@@ -365,6 +380,20 @@ impl WorkspaceTurns {
                 seen.editor.is_some() || seen.released
             })
     }
+}
+
+/// The session of the first editing bot that was called before `run_id` and is
+/// not done, or an empty text if it has none yet.
+fn next_in_line(
+    db: &Database,
+    workspace_id: &str,
+    run_id: &str,
+) -> rusqlite::Result<Option<String>> {
+    let before = db.workflow_agents_called_before(workspace_id, run_id)?;
+    let next = before
+        .into_iter()
+        .find(|(_, bot)| stored_access(bot.clone()).edits_files());
+    Ok(next.map(|(session, _)| session.unwrap_or_default()))
 }
 
 /// Whether `session` belongs to a bot that cannot edit.
