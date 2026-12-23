@@ -298,7 +298,7 @@ A mistake in the section ignores the whole `review` key and writes a warning to 
 
 ### `bots`
 
-A bot is one configured agent with a handle. The `bots` key defines bots for everyone who uses the repository. For now the key is read and checked, and you can approve its bots in Settings, but they cannot be [mentioned in a chat](/claudette/features/bots/) yet: Claudette cannot tell whether a workspace is trusted.
+A bot is one configured agent with a handle. The `bots` key defines bots for everyone who uses the repository. Once you approve one in Settings, you can [mention it in a chat](/claudette/features/bots/) of any trusted workspace of the repository.
 
 ```json
 {
@@ -331,7 +331,7 @@ A bot is one configured agent with a handle. The `bots` key defines bots for eve
 | `timeout_minutes` | Time limit (default 20). Must be at least 1. |
 | `format_version` | `1`, the default |
 
-A repository's bot needs your approval before it can run, and any edit to its entry needs approval again. `permission` is only a request: the bot gets the access you grant, which is read-only review unless you choose otherwise, and never more than it asks for. A repository's bots are off in a workspace that is not known to be trusted. When `instructions` names a skill or command, it has to be one of the repository's own, in `.claude/skills/<name>/SKILL.md` or `.claude/commands/<name>.md` of the main checkout. Approval covers that file's text too: if the file changes, the bot needs approval again, and if it is missing or cannot be read, the bot does not run. Approval does not cover other files beside a skill's `SKILL.md`, even ones it points to. `inline` text of a repository's bot cannot start with a `/`; name the command with `command` instead.
+A repository's bot needs your approval before it can run, and any edit to its entry needs approval again. `permission` is only a request: the bot gets the access you grant, which is read-only review unless you choose otherwise, and never more than it asks for. A repository's bots do not run in a workspace that is not trusted, such as one with [code from a fork](/claudette/features/untrusted-code/) you have not allowed. When `instructions` names a skill or command, it has to be one of the repository's own, in `.claude/skills/<name>/SKILL.md` or `.claude/commands/<name>.md` of the main checkout. Approval covers that file's text too: if the file changes, the bot needs approval again, and if it is missing or cannot be read, the bot does not run. Approval does not cover other files beside a skill's `SKILL.md`, even ones it points to. `inline` text of a repository's bot cannot start with a `/`; name the command with `command` instead.
 
 Your own bots and the built-in ones (`reviewer`, `security-reviewer`, `planner`) come first when handles clash: your bot wins, then the built-in, then the repository's. A mistake in one bot ignores only that bot and writes a warning to the Claudette log.
 

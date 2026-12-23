@@ -27,6 +27,7 @@ pub mod model;
 pub mod role;
 pub mod run_check;
 pub mod store;
+pub mod trust;
 
 use std::fmt;
 
@@ -38,7 +39,8 @@ pub use effective::{BotList, BotSource, ListedBot};
 pub use entry::{BotEntry, RepoBots};
 pub use instructions::InstructionFile;
 pub use model::{AnswerFormat, Bot, BotIssue, BotPermission, BotPicture};
-pub use run_check::{BotRefusal, RunnableBot, WorkspaceTrust, check_run};
+pub(crate) use run_check::check_run;
+pub use run_check::{BotRefusal, RunnableBot, WorkspaceTrust};
 
 /// Why a bot operation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
