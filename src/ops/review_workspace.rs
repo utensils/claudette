@@ -30,6 +30,7 @@ use crate::agent_backend::AgentBackendRuntimeHarness;
 use crate::db::{Database, NewReviewLink, ReviewWorkspaceLink, WorkspaceScmLinkRow};
 use crate::git;
 use crate::model::{AgentStatus, CodeTrust, Repository, Workspace, WorkspaceStatus};
+use crate::permissions::base_diff_command;
 use crate::pr_review::model::harness_allowed;
 use crate::pr_review::prompt::{PullRequestVars, ReviewAgain, build_review_prompt};
 use crate::workspace_alloc::allocate_workspace_name;
@@ -100,6 +101,9 @@ pub struct ReviewWorkspaceOutput {
     pub pull_request: Option<PullRequestText>,
     /// Set when only the commits since the last review need reviewing.
     pub review_again: Option<ReviewAgain>,
+    /// The command that shows the pull request's diff, when the repository has
+    /// its base branch and a reviewer may run it. See [`base_diff`].
+    pub diff_command: Option<String>,
 }
 
 /// What a pull request's author wrote: untrusted, for the prompt's variables.
@@ -114,7 +118,8 @@ pub struct PullRequestText {
 
 impl ReviewWorkspaceOutput {
     /// The message that starts this review: `template` with this pull
-    /// request's values, then what is new since the last review, then `note`.
+    /// request's values, then what is new since the last review or how to see
+    /// the whole diff, then `note`.
     /// `None` when there is no review to start.
     pub fn prompt(&self, template: &str, note: Option<&str>) -> Option<String> {
         let pr = self.pull_request.as_ref()?;
@@ -130,6 +135,7 @@ impl ReviewWorkspaceOutput {
             template,
             &vars,
             self.review_again.as_ref(),
+            self.diff_command.as_deref(),
             note,
         ))
     }
@@ -340,6 +346,7 @@ pub async fn create_review_workspace(
     }
 
     let mut created = output(db, &ws.id, ReviewOutcome::Created, Some((&pr, head)))?;
+    created.diff_command = base_diff(&repo, pr.base.as_deref()).await;
     created.pull_request = Some(pr.into_text());
     hooks.workspace_changed(&ws.id, WorkspaceChangeKind::Created);
     hooks.notification(NotificationEvent::SessionStart);
@@ -477,9 +484,30 @@ async fn refresh(
         None => None,
     };
     let mut refreshed = output(db, id, ReviewOutcome::Refreshed, Some((&pr, head)))?;
+    refreshed.diff_command = base_diff(repo, pr.base.as_deref()).await;
     refreshed.pull_request = Some(pr.into_text());
     refreshed.review_again = review_again;
     Ok(refreshed)
+}
+
+/// The command that shows the diff against `base`. `None` when the repository
+/// never fetched that branch. Nothing here fetches it, so it can also be behind
+/// the remote; the review rules tell the agent so.
+async fn base_diff(repo: &Repository, base: Option<&str>) -> Option<String> {
+    let base = base?;
+    let remote = match &repo.default_remote {
+        Some(remote) => remote.clone(),
+        None => git::list_remotes(&repo.path)
+            .await
+            .ok()?
+            .into_iter()
+            .next()?,
+    };
+    let command = base_diff_command(&remote, base)?;
+    git::resolve_commit(&repo.path, &format!("refs/remotes/{remote}/{base}"))
+        .await
+        .ok()?;
+    Some(command)
 }
 
 /// The commits since the last finished review. `None`, so the whole pull
@@ -556,6 +584,7 @@ fn output(
         head_sha: looked_up.map(|(_, head)| head),
         pull_request: None,
         review_again: None,
+        diff_command: None,
     })
 }
 

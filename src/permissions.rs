@@ -207,7 +207,9 @@ pub use review_posts::{
     is_pull_request_url, is_review_post_command, is_wrapped_review_post_command,
     looks_like_review_post, post_form_hint,
 };
-pub use review_reads::is_review_read_command;
+pub use review_reads::{
+    base_diff_command, is_review_read_command, review_read_hint, review_read_refusal,
+};
 
 #[cfg(test)]
 mod tests {

@@ -43,6 +43,12 @@ pub struct PullRequestVars<'a> {
     pub base: &'a str,
 }
 
+/// Where the diff is, for a review of the whole pull request. `command` comes
+/// from [`crate::permissions::base_diff_command`].
+fn diff_text(command: &str) -> String {
+    format!("The diff against the base branch as this repository last fetched it: `{command}`")
+}
+
 impl PullRequestVars<'_> {
     fn value(&self, name: &str) -> Option<String> {
         let text = match name {
@@ -93,17 +99,22 @@ impl ReviewAgain {
 }
 
 /// The message that starts a review: `template` with the pull request's values
-/// in it, then what changed since the last review, then `note`, the user's own
-/// words for this one review. Only `template` has variables.
+/// in it, then what changed since the last review or else the command that
+/// shows the whole diff, then `note`, the user's own words for this one review.
+/// Only `template` has variables.
 pub fn build_review_prompt(
     template: &str,
     pr: &PullRequestVars<'_>,
     again: Option<&ReviewAgain>,
+    diff_command: Option<&str>,
     note: Option<&str>,
 ) -> String {
     let mut prompt = substitute(template, pr);
     let note = note.and_then(|n| super::set_text(Some(n)));
-    for part in again.map(ReviewAgain::text).into_iter().chain(note) {
+    let scope = again
+        .map(ReviewAgain::text)
+        .or_else(|| diff_command.map(diff_text));
+    for part in scope.into_iter().chain(note) {
         prompt.truncate(prompt.trim_end().len());
         prompt.push_str("\n\n");
         prompt.push_str(&part);

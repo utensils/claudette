@@ -733,6 +733,8 @@ async fn the_prompt_uses_the_values_looked_up_for_this_call() {
         ),
         Some(
             "7|Add $(touch pwned)|https://h.test/pull/7|a|main; touch pwned|main|{x}\n\n\
+             The diff against the base branch as this repository last fetched it: \
+             `git diff origin/main...HEAD`\n\n\
              Mind {title}"
                 .to_string()
         )
@@ -765,6 +767,8 @@ async fn nothing_to_start_has_no_prompt() {
 /// Only commits on top of a finished review narrow the next one.
 #[tokio::test]
 async fn a_re_review_asks_only_about_commits_on_top_of_the_reviewed_one() {
+    const WHOLE: &str = "R\n\nThe diff against the base branch as this repository last fetched it: \
+                         `git diff origin/main...HEAD`";
     let f = Fixture::new();
     let one = f.push_pr(7, "one");
     let review = async |sha: &str| {
@@ -772,15 +776,15 @@ async fn a_re_review_asks_only_about_commits_on_top_of_the_reviewed_one() {
         (out.prompt("R", None).unwrap(), out.workspace.id)
     };
     let (first, ws) = review(&one).await;
-    assert_eq!(first, "R");
+    assert_eq!(first, WHOLE);
 
     // Pushed to, but the first review never finished.
     let two = f.push_pr(7, "two");
-    assert_eq!(review(&two).await.0, "R");
+    assert_eq!(review(&two).await.0, WHOLE);
 
     f.db().mark_reviewed(&ws, &two).unwrap();
     // Nothing new: the whole pull request again.
-    assert_eq!(review(&two).await.0, "R");
+    assert_eq!(review(&two).await.0, WHOLE);
 
     let three = f.push_pr(7, "three");
     let (again, _) = review(&three).await;
@@ -791,10 +795,35 @@ async fn a_re_review_asks_only_about_commits_on_top_of_the_reviewed_one() {
     f.db().mark_reviewed(&ws, &three).unwrap();
     git_out(&f.dir.path().join("author"), &["reset", "--hard", "HEAD~2"]);
     let four = f.push_pr(7, "four");
-    assert_eq!(review(&four).await.0, "R");
+    assert_eq!(review(&four).await.0, WHOLE);
 
     // Reviewed at a commit this repository no longer has.
     f.db().mark_reviewed(&ws, &"1".repeat(40)).unwrap();
     let five = f.push_pr(7, "five");
-    assert_eq!(review(&five).await.0, "R");
+    assert_eq!(review(&five).await.0, WHOLE);
+}
+
+/// The prompt names the diff command only when it runs in the workspace: the
+/// base branch may be one this repository never fetched.
+#[tokio::test]
+async fn the_diff_command_needs_the_base_branch_here() {
+    let f = Fixture::new();
+    let sha = f.push_pr(7, "one");
+    f.push_ref("refs/heads/feat/mobile", "mobile");
+    let review = async |base: &str| {
+        let mut pr = answer(7, &sha);
+        pr["base"] = json!(base);
+        f.create(&Host::with([pr]), 7).await.unwrap()
+    };
+    assert_eq!(review("feat/mobile").await.diff_command, None);
+
+    git_out(&f.clone_dir(), &["fetch", "origin"]);
+    let out = review("feat/mobile").await;
+    let command = out.diff_command.clone().unwrap();
+    assert_eq!(command, "git diff origin/feat/mobile...HEAD");
+    let args: Vec<&str> = command.split(' ').skip(1).collect();
+    git_out(Path::new(&out.worktree_path), &args);
+    assert!(out.prompt("R", None).unwrap().contains(&command));
+
+    assert_eq!(review("main --stat").await.diff_command, None);
 }
