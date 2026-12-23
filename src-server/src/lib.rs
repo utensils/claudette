@@ -1,6 +1,12 @@
 pub mod auth;
+pub mod fs_atomic;
+// Without the `toml` feature this codec reads and writes `server.toml`;
+// with it, it is compiled for its compatibility tests only.
+#[cfg(any(not(feature = "toml"), test))]
+mod config_toml;
 pub mod handler;
 pub mod host;
+#[cfg(feature = "mdns")]
 pub mod mdns;
 pub mod snapshot;
 pub mod tls;
@@ -101,8 +107,8 @@ impl ServerHandle {
 /// accepting connections.
 pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<ServerHandle, String> {
     // Install the default crypto provider for rustls. When both `aws-lc-rs` and
-    // `ring` features are active (e.g. embedded in the Tauri binary where
-    // tauri-plugin-updater pulls in ring), rustls cannot auto-detect and panics.
+    // `ring` features are active (e.g. embedded in a desktop binary that
+    // also pulls in ring), rustls cannot auto-detect and panics.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let config_path = options.config_path.unwrap_or_else(default_config_path);
@@ -141,6 +147,7 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
         .unwrap_or(options.port);
     let acceptor = tokio_rustls::TlsAcceptor::from(tls_config);
 
+    #[cfg(feature = "mdns")]
     let mdns = if options.no_mdns {
         None
     } else {
@@ -194,6 +201,7 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
         }
         drop(listener);
         while connections.join_next().await.is_some() {}
+        #[cfg(feature = "mdns")]
         if let Some(daemon) = mdns {
             let _ = daemon.shutdown();
         }
@@ -245,7 +253,7 @@ pub fn standalone_host() -> Arc<StandaloneHost> {
         }
     };
 
-    // Mirror the Tauri-side plugin bootstrap so remote-launched agents
+    // Mirror the desktop app's plugin bootstrap so remote-launched agents
     // pick up env-provider activation. Seeding bundled plugins is
     // idempotent — if the desktop app has already populated the dir,
     // this is a no-op; if the user is running headless, it makes the
@@ -270,7 +278,7 @@ pub fn standalone_host() -> Arc<StandaloneHost> {
     );
 
     // Hydrate enable/disable + setting overrides from app_settings,
-    // matching the Tauri binary's startup behavior. Failures are
+    // matching the desktop app's startup behavior. Failures are
     // non-fatal: the registry just runs with manifest defaults.
     if let Ok(db) = claudette::db::Database::open(&db_path) {
         hydrate_plugin_registry_from_db(&plugins, &db);

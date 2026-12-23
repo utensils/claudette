@@ -19,13 +19,14 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 mod classify;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+pub mod memory;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod procargs;
 #[cfg(windows)]
@@ -54,7 +55,7 @@ pub struct ProcessInfo {
 }
 
 /// Agent CLIs [`classify_agent`] recognises.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentCli {
     Claude,
@@ -83,14 +84,24 @@ pub fn classify_agent(p: &ProcessInfo) -> Option<AgentCli> {
 /// or the OS is unsupported; `Err` only when the process list itself could
 /// not be read.
 pub fn descendants(root_pid: u32) -> std::io::Result<Vec<ProcessInfo>> {
+    collect(root_pid, Some((MAX_PROCESSES, MAX_DEPTH)))
+}
+
+/// [`descendants`] without its limits, and without `argv`: for ending them,
+/// where a missed one goes on running.
+pub fn all_descendants(root_pid: u32) -> std::io::Result<Vec<ProcessInfo>> {
+    collect(root_pid, None)
+}
+
+fn collect(root_pid: u32, limits: Option<(usize, usize)>) -> std::io::Result<Vec<ProcessInfo>> {
     if root_pid == 0 {
         return Ok(Vec::new());
     }
     #[cfg(target_os = "linux")]
     {
         let all = linux::list_all()?;
-        let mut picked = walk(root_pid, &all, |p| p.started_at_ms);
-        for p in &mut picked {
+        let mut picked = walk(root_pid, &all, limits, |p| p.started_at_ms);
+        for p in picked.iter_mut().filter(|_| limits.is_some()) {
             p.argv = linux::read_argv(p.pid);
         }
         Ok(picked)
@@ -98,8 +109,8 @@ pub fn descendants(root_pid: u32) -> std::io::Result<Vec<ProcessInfo>> {
     #[cfg(target_os = "macos")]
     {
         let all = macos::list_all()?;
-        let mut picked = walk(root_pid, &all, |p| p.started_at_ms);
-        for p in &mut picked {
+        let mut picked = walk(root_pid, &all, limits, |p| p.started_at_ms);
+        for p in picked.iter_mut().filter(|_| limits.is_some()) {
             p.argv = macos::read_argv(p.pid);
         }
         Ok(picked)
@@ -108,7 +119,7 @@ pub fn descendants(root_pid: u32) -> std::io::Result<Vec<ProcessInfo>> {
     {
         let all = windows::list_all()?;
         let mut cache: HashMap<u32, Option<u64>> = HashMap::new();
-        let picked = walk(root_pid, &all, |p| {
+        let picked = walk(root_pid, &all, limits, |p| {
             *cache
                 .entry(p.pid)
                 .or_insert_with(|| windows::start_time_ms(p.pid))
@@ -117,8 +128,33 @@ pub fn descendants(root_pid: u32) -> std::io::Result<Vec<ProcessInfo>> {
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
+        let _ = limits;
         Ok(Vec::new())
     }
+}
+
+/// What runs in the session that `leader` made with `setsid`, itself left out.
+/// Finds them after it has exited too, when they are nobody's descendants.
+#[cfg(unix)]
+pub fn session_of(leader: ProcessId) -> std::io::Result<Vec<ProcessId>> {
+    #[cfg(target_os = "linux")]
+    let all = linux::list_all()?;
+    #[cfg(target_os = "macos")]
+    let all = macos::list_all()?;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let all: Vec<ProcessInfo> = Vec::new();
+    if leader.is_reused() {
+        // So is a session with that number.
+        return Ok(Vec::new());
+    }
+    let id = libc::pid_t::try_from(leader.pid).unwrap_or(-1);
+    // SAFETY: `getsid` only reads. A pid that is gone gives -1.
+    let member = |p: &&ProcessInfo| unsafe { libc::getsid(p.pid as libc::pid_t) } == id;
+    let members = all.iter().filter(|p| p.pid > 1 && p.pid != leader.pid);
+    Ok(members
+        .filter(member)
+        .map(|p| ProcessId::of(p.pid))
+        .collect())
 }
 
 /// Start time of one process in milliseconds since the Unix epoch, or
@@ -148,6 +184,91 @@ pub fn start_time_ms(pid: u32) -> Option<u64> {
     }
 }
 
+/// One process, told apart from a later one that got its pid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessId {
+    pub pid: u32,
+    /// [`birth`]. Not the start time: on Linux that is reckoned from the wall
+    /// clock, so setting the clock changes it.
+    born: Option<u64>,
+}
+
+impl ProcessId {
+    pub fn of(pid: u32) -> Self {
+        Self {
+            pid,
+            born: birth(pid),
+        }
+    }
+
+    /// Whether another process has its pid now.
+    pub fn is_reused(self) -> bool {
+        let now = birth(self.pid);
+        now.is_some() && now != self.born
+    }
+
+    /// Whether it still runs. One that has exited and was not reaped does not.
+    pub fn is_running(self) -> bool {
+        if exited(self.pid) {
+            return false;
+        }
+        match (self.born, birth(self.pid)) {
+            (Some(then), Some(now)) => then == now,
+            (_, now) => now.is_some() || protected(self.pid),
+        }
+    }
+}
+
+/// A number that no other process with this pid has, and that stays the same.
+fn birth(pid: u32) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::start_ticks(pid)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        start_time_ms(pid)
+    }
+}
+
+/// Whether `pid` has exited and only waits to be reaped (Windows: only exists
+/// because someone holds a handle to it).
+fn exited(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::exited(pid)
+    }
+    #[cfg(windows)]
+    {
+        windows::exited(pid)
+    }
+    // macOS gives no information on such a process, so it has no start time.
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// Whether `pid` runs as someone else, so that nothing can be read of it.
+fn protected(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            return false;
+        };
+        // SAFETY: signal 0 only probes the pid.
+        pid > 0
+            && unsafe { libc::kill(pid, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
 /// Select the subtree under `root_pid` from a full process list. `start_of`
 /// supplies a process's start time (lazily, so Windows only opens the
 /// processes it visits). Returned entries carry `started_at_ms` from
@@ -159,8 +280,10 @@ pub fn start_time_ms(pid: u32) -> Option<u64> {
 fn walk(
     root_pid: u32,
     all: &[ProcessInfo],
+    limits: Option<(usize, usize)>,
     mut start_of: impl FnMut(&ProcessInfo) -> Option<u64>,
 ) -> Vec<ProcessInfo> {
+    let (max_processes, max_depth) = limits.unwrap_or((usize::MAX, usize::MAX));
     let Some(root) = all.iter().find(|p| p.pid == root_pid) else {
         return Vec::new();
     };
@@ -180,14 +303,14 @@ fn walk(
     queue.push_back((root, root_start, 0));
 
     while let Some((parent, parent_start, depth)) = queue.pop_front() {
-        if depth >= MAX_DEPTH {
+        if depth >= max_depth {
             continue;
         }
         let Some(kids) = children.get(&parent.pid) else {
             continue;
         };
         for &kid in kids {
-            if out.len() >= MAX_PROCESSES {
+            if out.len() >= max_processes {
                 return out;
             }
             if !seen.insert(kid.pid) {
@@ -214,6 +337,8 @@ fn walk(
 mod tests {
     use super::*;
 
+    const LIMITS: Option<(usize, usize)> = Some((MAX_PROCESSES, MAX_DEPTH));
+
     fn p(pid: u32, ppid: u32, start: Option<u64>) -> ProcessInfo {
         ProcessInfo {
             pid,
@@ -237,13 +362,16 @@ mod tests {
             p(12, 11, Some(12)),
             p(20, 1, Some(20)),
         ];
-        assert_eq!(pids(&walk(10, &all, |p| p.started_at_ms)), vec![11, 12]);
+        assert_eq!(
+            pids(&walk(10, &all, LIMITS, |p| p.started_at_ms)),
+            vec![11, 12]
+        );
     }
 
     #[test]
     fn walk_missing_root_is_empty() {
         let all = vec![p(11, 10, None)];
-        assert!(walk(10, &all, |p| p.started_at_ms).is_empty());
+        assert!(walk(10, &all, LIMITS, |p| p.started_at_ms).is_empty());
     }
 
     #[test]
@@ -255,13 +383,16 @@ mod tests {
             p(11, 10, Some(50)),
             p(12, 11, Some(60)),
         ];
-        assert!(walk(10, &all, |p| p.started_at_ms).is_empty());
+        assert!(walk(10, &all, LIMITS, |p| p.started_at_ms).is_empty());
     }
 
     #[test]
     fn walk_follows_child_when_start_unknown_or_equal() {
         let all = vec![p(10, 1, Some(100)), p(11, 10, None), p(12, 10, Some(100))];
-        assert_eq!(pids(&walk(10, &all, |p| p.started_at_ms)), vec![11, 12]);
+        assert_eq!(
+            pids(&walk(10, &all, LIMITS, |p| p.started_at_ms)),
+            vec![11, 12]
+        );
     }
 
     #[test]
@@ -273,21 +404,24 @@ mod tests {
             p(12, 11, None),
             p(13, 10, None),
         ];
-        assert_eq!(pids(&walk(10, &all, |p| p.started_at_ms)), vec![13]);
+        assert_eq!(pids(&walk(10, &all, LIMITS, |p| p.started_at_ms)), vec![13]);
         let all = vec![p(10, 12, None), p(11, 10, None), p(12, 11, None)];
-        assert_eq!(pids(&walk(10, &all, |p| p.started_at_ms)), vec![11, 12]);
+        assert_eq!(
+            pids(&walk(10, &all, LIMITS, |p| p.started_at_ms)),
+            vec![11, 12]
+        );
     }
 
     #[test]
     fn walk_ignores_self_parented() {
         let all = vec![p(10, 10, None), p(11, 10, None)];
-        assert_eq!(pids(&walk(10, &all, |p| p.started_at_ms)), vec![11]);
+        assert_eq!(pids(&walk(10, &all, LIMITS, |p| p.started_at_ms)), vec![11]);
     }
 
     #[test]
     fn walk_caps_depth() {
         let all: Vec<_> = (100..140).map(|pid| p(pid, pid - 1, None)).collect();
-        let got = walk(100, &all, |p| p.started_at_ms);
+        let got = walk(100, &all, LIMITS, |p| p.started_at_ms);
         assert_eq!(got.len(), MAX_DEPTH);
         assert_eq!(got.last().unwrap().pid, 100 + MAX_DEPTH as u32);
     }
@@ -296,14 +430,30 @@ mod tests {
     fn walk_caps_count() {
         let mut all = vec![p(1, 0, None)];
         all.extend((2..1000).map(|pid| p(pid, 1, None)));
-        assert_eq!(walk(1, &all, |p| p.started_at_ms).len(), MAX_PROCESSES);
+        assert_eq!(
+            walk(1, &all, LIMITS, |p| p.started_at_ms).len(),
+            MAX_PROCESSES
+        );
+    }
+
+    #[test]
+    fn walk_for_ending_a_tree_leaves_nothing_out() {
+        let mut all = vec![p(1, 0, None)];
+        all.extend((2..1000).map(|pid| p(pid, 1, None)));
+        all.extend((1000..1100).map(|pid| p(pid, pid - 1, None)));
+        assert_eq!(walk(1, &all, None, |p| p.started_at_ms).len(), 1098);
     }
 
     #[test]
     fn walk_records_lazy_start_time() {
         let all = vec![p(10, 1, None), p(11, 10, None)];
-        let got = walk(10, &all, |p| Some(u64::from(p.pid) * 1000));
+        let got = walk(10, &all, LIMITS, |p| Some(u64::from(p.pid) * 1000));
         assert_eq!(got[0].started_at_ms, Some(11_000));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn is_sleep(p: &ProcessInfo) -> bool {
+        p.name == "sleep" || p.argv.first().map(String::as_str) == Some("sleep")
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -317,7 +467,7 @@ mod tests {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let sleep = loop {
             let found = descendants(root).expect("descendants");
-            if let Some(s) = found.into_iter().find(|p| p.name == "sleep") {
+            if let Some(s) = found.into_iter().find(is_sleep) {
                 break s;
             }
             assert!(std::time::Instant::now() < deadline, "no sleep child");
@@ -387,7 +537,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(10);
         let found = loop {
             let found = descendants(root).expect("descendants");
-            let sleeps = found.iter().filter(|p| p.name == "sleep").count();
+            let sleeps = found.iter().filter(|p| is_sleep(p)).count();
             if sleeps == 2 || Instant::now() > deadline {
                 break found;
             }
@@ -401,9 +551,9 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
 
-        let sleeps: Vec<_> = found.iter().filter(|p| p.name == "sleep").collect();
+        let sleeps: Vec<_> = found.iter().filter(|p| is_sleep(p)).collect();
         assert_eq!(sleeps.len(), 2, "found: {found:?}");
-        let inner: Vec<_> = found.iter().filter(|p| p.name != "sleep").collect();
+        let inner: Vec<_> = found.iter().filter(|p| !is_sleep(p)).collect();
         assert_eq!(inner.len(), 1, "found: {found:?}");
         let inner = inner[0];
         assert_eq!(inner.ppid, root);

@@ -423,14 +423,22 @@ impl Database {
         &self,
         chat_session_id: &str,
     ) -> Result<(), rusqlite::Error> {
-        let tx = self.conn.unchecked_transaction()?;
+        // A rollback also retires the agent and clears checkpoints. Join
+        // that transaction when present, just as delete_session_messages_after does.
+        let tx = self
+            .conn
+            .is_autocommit()
+            .then(|| self.conn.unchecked_transaction())
+            .transpose()?;
         self.retire_subagent_generation(chat_session_id)?;
-        let deleted = tx.execute(
+        let deleted = self.conn.execute(
             "DELETE FROM chat_messages WHERE chat_session_id = ?1",
             params![chat_session_id],
         )?;
-        tx.commit()?;
-        self.best_effort_incremental_vacuum_after_delete(deleted);
+        if let Some(tx) = tx {
+            tx.commit()?;
+            self.best_effort_incremental_vacuum_after_delete(deleted);
+        }
         Ok(())
     }
 
@@ -794,6 +802,29 @@ impl Database {
         Ok(())
     }
 
+    /// Store a prompt and its payload together. A failed upload must never
+    /// leave a phantom prompt behind, especially when retrying a steer.
+    pub fn insert_message_with_attachments(
+        &self,
+        msg: &ChatMessage,
+        attachments: &[Attachment],
+    ) -> Result<(), rusqlite::Error> {
+        if attachments.is_empty() {
+            return self.insert_chat_message(msg);
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        self.insert_chat_message(msg)?;
+        for attachment in attachments {
+            if attachment.message_id != msg.id {
+                return Err(rusqlite::Error::InvalidParameterName(
+                    "attachment.message_id".into(),
+                ));
+            }
+            self.insert_attachment(attachment)?;
+        }
+        tx.commit()
+    }
+
     pub fn insert_attachments_batch(
         &self,
         attachments: &[Attachment],
@@ -841,6 +872,39 @@ impl Database {
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(params![message_id], row_to_attachment)?;
         rows.collect()
+    }
+
+    /// Page metadata alongside the messages. Keep row order for attachments
+    /// inserted in the same second, and never select their potentially large data.
+    pub fn list_attachment_metadata(
+        &self,
+        ids: &[&str],
+    ) -> Result<Vec<crate::model::AttachmentMeta>, rusqlite::Error> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let params = std::iter::repeat_n("?", ids.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT id,message_id,filename,media_type,width,height,size_bytes,origin
+            FROM attachments WHERE message_id IN ({params}) ORDER BY rowid"
+        );
+        self.conn
+            .prepare(&sql)?
+            .query_map(rusqlite::params_from_iter(ids), |row| {
+                Ok(crate::model::AttachmentMeta {
+                    id: row.get(0)?,
+                    message_id: row.get(1)?,
+                    filename: row.get(2)?,
+                    media_type: row.get(3)?,
+                    width: row.get(4)?,
+                    height: row.get(5)?,
+                    size_bytes: row.get(6)?,
+                    origin: AttachmentOrigin::from_sql_str(&row.get::<_, String>(7)?),
+                })
+            })?
+            .collect()
     }
 
     pub fn list_attachments_for_messages(
@@ -1198,6 +1262,27 @@ mod tests {
     }
 
     #[test]
+    fn delete_session_messages_joins_the_callers_rollback_transaction() {
+        let db = setup_db_with_workspace();
+        let sid = session_id_for(&db, "w1");
+        db.insert_chat_message(&make_chat_msg(&db, "m1", "w1", ChatRole::User, "hi"))
+            .unwrap();
+        let result: rusqlite::Result<()> = db.in_transaction(|db| {
+            db.delete_chat_messages_for_session(&sid)?;
+            assert_eq!(db.count_chat_messages_for_session(&sid)?, 0);
+            Err(rusqlite::Error::QueryReturnedNoRows)
+        });
+        assert!(
+            matches!(result, Err(rusqlite::Error::QueryReturnedNoRows)),
+            "{result:?}"
+        );
+        assert_eq!(db.count_chat_messages_for_session(&sid).unwrap(), 1);
+        db.in_transaction(|db| db.delete_chat_messages_for_session(&sid))
+            .unwrap();
+        assert_eq!(db.count_chat_messages_for_session(&sid).unwrap(), 0);
+    }
+
+    #[test]
     fn test_count_messages_empty_session() {
         let db = setup_db_with_workspace();
         let sid = session_id_for(&db, "w1");
@@ -1385,6 +1470,45 @@ mod tests {
     }
 
     // --- Attachment tests ---
+
+    #[test]
+    fn message_with_attachments_is_atomic_on_retry() {
+        let db = setup_db_with_workspace();
+        let msg = make_chat_msg(&db, "m1", "w1", ChatRole::User, "prompt");
+        let file = make_attachment("a1", "m1", "pic.png");
+        assert!(
+            db.insert_message_with_attachments(&msg, &[file.clone(), file.clone()])
+                .is_err()
+        );
+        assert!(db.list_attachments_for_message("m1").unwrap().is_empty());
+        assert!(
+            db.insert_message_with_attachments(&msg, &[make_attachment("a2", "other", "x.png")])
+                .is_err()
+        );
+        db.insert_message_with_attachments(&msg, &[file]).unwrap();
+        assert_eq!(db.list_attachments_for_message("m1").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn metadata_is_scoped_to_the_requested_page_and_preserves_send_order() {
+        let db = setup_db_with_workspace();
+        let msg = make_chat_msg(&db, "m1", "w1", ChatRole::User, "prompt");
+        let mut files = [
+            make_attachment("z", "m1", "first.png"),
+            make_attachment("a", "m1", "second.png"),
+        ];
+        files[1].origin = AttachmentOrigin::Agent;
+        db.insert_message_with_attachments(&msg, &files).unwrap();
+        assert!(db.list_attachment_metadata(&[]).unwrap().is_empty());
+        assert!(db.list_attachment_metadata(&["other"]).unwrap().is_empty());
+        assert_eq!(
+            db.list_attachment_metadata(&["m1"]).unwrap(),
+            files
+                .iter()
+                .map(crate::model::AttachmentMeta::from)
+                .collect::<Vec<_>>()
+        );
+    }
 
     #[test]
     fn test_insert_and_list_attachments() {

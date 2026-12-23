@@ -7,7 +7,7 @@
 //!
 //! These helpers re-read the current branch from git and persist any drift
 //! back to the DB, keeping the sidebar and other DB-backed UI in sync. They
-//! are driven from the Tauri command layer both periodically and on workspace
+//! are driven from the app both periodically and on workspace
 //! selection.
 
 use std::path::Path;
@@ -57,7 +57,7 @@ pub async fn reconcile_all_workspace_branches(
         .iter()
         // Sleeping workspaces are skipped: the user asked for no background
         // git work against them. Selecting one wakes it, and selection runs
-        // `reconcile_single_workspace_branch`, so drift catches up then.
+        // the app re-reads its branch, so drift catches up then.
         .filter(|ws| ws.status == WorkspaceStatus::Active && !ws.sleeping)
         .filter_map(|ws| {
             ws.worktree_path.as_ref().map(|wt_path| {
@@ -101,47 +101,6 @@ pub async fn reconcile_all_workspace_branches(
         .into_iter()
         .map(|(id, branch, _)| (id, branch))
         .collect())
-}
-
-/// Re-read the current branch for a single workspace and return whatever git
-/// reports — `Some(branch)` is **always the current branch**, not just on
-/// drift, so the frontend can overwrite its store value unconditionally.
-/// `None` means we have nothing authoritative to publish: the workspace is
-/// archived, has no worktree path, or git refused to name a branch (e.g.
-/// detached HEAD). A missing workspace id surfaces as `Err("Workspace not
-/// found")` rather than `None`. See issue #538.
-///
-/// The DB write is still gated on diff so a no-op refresh costs only a
-/// `git rev-parse`.
-pub async fn reconcile_single_workspace_branch(
-    db_path: &Path,
-    workspace_id: &str,
-) -> Result<Option<String>, String> {
-    let ws = {
-        let db = Database::open(db_path).map_err(|e| e.to_string())?;
-        db.list_workspaces()
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .find(|w| w.id == workspace_id)
-            .ok_or("Workspace not found")?
-    };
-
-    if ws.status != WorkspaceStatus::Active {
-        return Ok(None);
-    }
-    let Some(wt_path) = ws.worktree_path.as_ref() else {
-        return Ok(None);
-    };
-    let Ok(branch) = git::current_branch(wt_path).await else {
-        return Ok(None);
-    };
-
-    if branch != ws.branch_name {
-        let db = Database::open(db_path).map_err(|e| e.to_string())?;
-        db.update_workspace_branch_name(&ws.id, &branch)
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(Some(branch))
 }
 
 #[cfg(test)]
@@ -290,70 +249,6 @@ mod tests {
         let db = Database::open(&db_path).unwrap();
         let ws = db.list_workspaces().unwrap().remove(0);
         assert_eq!(ws.branch_name, "claudette/original");
-    }
-
-    #[tokio::test]
-    async fn reconcile_single_reports_branch_when_unchanged() {
-        // Level-triggered semantics (#538): when DB and git agree, still
-        // return the current branch so a stale store can be overwritten.
-        let repo_dir = tempfile::tempdir().unwrap();
-        init_git_repo(repo_dir.path(), "main");
-
-        let db_dir = tempfile::tempdir().unwrap();
-        let db_path = db_dir.path().join("test.db");
-        let db = Database::open(&db_path).unwrap();
-        db.insert_repository(&make_repo("r1", repo_dir.path()))
-            .unwrap();
-        db.insert_workspace(&make_ws("w1", "r1", "main", repo_dir.path()))
-            .unwrap();
-        drop(db);
-
-        let result = reconcile_single_workspace_branch(&db_path, "w1")
-            .await
-            .unwrap();
-        assert_eq!(result, Some("main".to_string()));
-    }
-
-    #[tokio::test]
-    async fn reconcile_single_persists_on_drift() {
-        let repo_dir = tempfile::tempdir().unwrap();
-        init_git_repo(repo_dir.path(), "main");
-
-        let db_dir = tempfile::tempdir().unwrap();
-        let db_path = db_dir.path().join("test.db");
-        let db = Database::open(&db_path).unwrap();
-        db.insert_repository(&make_repo("r1", repo_dir.path()))
-            .unwrap();
-        db.insert_workspace(&make_ws("w1", "r1", "main", repo_dir.path()))
-            .unwrap();
-        drop(db);
-
-        rename_branch(repo_dir.path(), "feature/new");
-
-        let result = reconcile_single_workspace_branch(&db_path, "w1")
-            .await
-            .unwrap();
-        assert_eq!(result, Some("feature/new".to_string()));
-
-        let db = Database::open(&db_path).unwrap();
-        let ws = db
-            .list_workspaces()
-            .unwrap()
-            .into_iter()
-            .find(|w| w.id == "w1")
-            .unwrap();
-        assert_eq!(ws.branch_name, "feature/new");
-    }
-
-    #[tokio::test]
-    async fn reconcile_single_missing_workspace_errors() {
-        let db_dir = tempfile::tempdir().unwrap();
-        let db_path = db_dir.path().join("test.db");
-        let _db = Database::open(&db_path).unwrap();
-        let err = reconcile_single_workspace_branch(&db_path, "nope")
-            .await
-            .unwrap_err();
-        assert!(err.contains("not found"));
     }
 
     #[tokio::test]
@@ -522,59 +417,5 @@ mod tests {
             updates,
             vec![("w1".to_string(), "claudette/agreed".to_string())]
         );
-    }
-
-    #[tokio::test]
-    async fn reconcile_single_tolerates_detached_head() {
-        // After `git checkout <sha>` the worktree is in detached HEAD and
-        // `current_branch` returns an error. The reconcile must swallow that
-        // and leave the DB alone — not propagate the error or blank the row.
-        let repo_dir = tempfile::tempdir().unwrap();
-        init_git_repo(repo_dir.path(), "main");
-
-        // Detach HEAD at the current commit.
-        let git_path = crate::git::resolve_git_path_blocking();
-        let rev_parse = crate::process::std_command(&git_path)
-            .args(["rev-parse", "HEAD"])
-            .current_dir(repo_dir.path())
-            .output()
-            .expect("spawn git rev-parse");
-        assert!(
-            rev_parse.status.success(),
-            "git rev-parse failed: {}",
-            String::from_utf8_lossy(&rev_parse.stderr),
-        );
-        let head_sha = String::from_utf8(rev_parse.stdout)
-            .unwrap()
-            .trim()
-            .to_string();
-        run_git(
-            repo_dir.path(),
-            &["checkout", "--detach", &head_sha],
-            "git checkout --detach",
-        );
-
-        let db_dir = tempfile::tempdir().unwrap();
-        let db_path = db_dir.path().join("test.db");
-        let db = Database::open(&db_path).unwrap();
-        db.insert_repository(&make_repo("r1", repo_dir.path()))
-            .unwrap();
-        db.insert_workspace(&make_ws("w1", "r1", "main", repo_dir.path()))
-            .unwrap();
-        drop(db);
-
-        let result = reconcile_single_workspace_branch(&db_path, "w1")
-            .await
-            .unwrap();
-        assert!(result.is_none());
-
-        let db = Database::open(&db_path).unwrap();
-        let ws = db
-            .list_workspaces()
-            .unwrap()
-            .into_iter()
-            .find(|w| w.id == "w1")
-            .unwrap();
-        assert_eq!(ws.branch_name, "main");
     }
 }

@@ -579,3 +579,86 @@ fn bundled_manifests_declare_current_user() {
         assert!(operations.iter().any(|op| op == "current_user"));
     }
 }
+
+fn github_operation(stub: &str, call: &str) -> mlua::Result<serde_json::Value> {
+    let lua = vm_with_stubbed_exec("scm-github", "gh", "");
+    let script = format!(
+        "local M = (function() {GITHUB_SRC} end)()\nhost.exec = function(cmd,args)\n{stub}\nend\nreturn M.{call}"
+    );
+    let value: mlua::Value = lua.load(script).eval()?;
+    lua.from_value(value)
+}
+
+#[test]
+fn github_create_reads_the_printed_url_and_preserves_multiline_drafts() {
+    let pr: PullRequest = serde_json::from_value(github_operation(
+        r#"
+        assert(cmd=="gh" and args[1]=="pr" and args[2]=="create")
+        assert(args[3]=="--title" and args[4]=="Small fix")
+        assert(args[5]=="--body" and args[6]=="line 1\nline 2")
+        assert(args[7]=="--base" and args[8]=="main")
+        assert(args[9]=="--draft" and #args==9)
+        return {code=0, stdout="https://git.example.test/owner/project/pull/218\r\n",stderr=""}
+        "#,
+        r#"create_pull_request({title="Small fix",body="line 1\nline 2",base="main",branch="topic",draft=true})"#,
+    ).unwrap()).unwrap();
+    assert_eq!(pr.number, 218);
+    assert_eq!(pr.state, PrState::Draft);
+    assert_eq!(pr.url, "https://git.example.test/owner/project/pull/218");
+    assert_eq!(
+        (pr.title.as_str(), pr.branch.as_str(), pr.base.as_str()),
+        ("Small fix", "topic", "main")
+    );
+    assert!(pr.draft);
+}
+
+#[test]
+fn github_merge_handles_an_empty_success_and_an_open_merge_queue_entry() {
+    let pr: PullRequest=serde_json::from_value(github_operation(r#"
+        assert(cmd=="gh" and args[1]=="pr" and args[3]=="218")
+        if args[2]=="merge" then
+            assert(args[4]=="--merge" and #args==4)
+            return {code=0,stdout="",stderr=""}
+        end
+        assert(args[2]=="view" and args[4]=="--json")
+        return {code=0,stdout=[=[{"number":218,"title":"Queued","state":"OPEN","author":{"login":"test"},"url":"https://example.test/pull/218","headRefName":"topic","baseRefName":"main","isDraft":false}]=],stderr=""}
+    "#,"merge_pull_request({number=218})").unwrap()).unwrap();
+    assert_eq!(pr.number, 218);
+    assert_eq!(pr.state, PrState::Open);
+}
+
+#[test]
+fn github_write_errors_reach_the_caller() {
+    for call in [
+        r#"create_pull_request({title="A",body="",base="main",branch="topic"})"#,
+        "merge_pull_request({number=218})",
+    ] {
+        let err = github_operation(
+            r#"return {code=1,stdout="",stderr="repository unavailable"}"#,
+            call,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("repository unavailable"));
+    }
+}
+
+#[test]
+fn github_checks_accept_structured_failures_and_pending_exit_codes() {
+    use crate::scm::types::{CiCheck, CiCheckStatus};
+    for (code, state, want) in [
+        (1, "FAILURE", CiCheckStatus::Failure),
+        (8, "IN_PROGRESS", CiCheckStatus::Pending),
+        (0, "SUCCESS", CiCheckStatus::Success),
+    ] {
+        let stub = format!(
+            r#"return {{code={code},stdout=[=[ [{{"name":"Test","state":"{state}"}},{{"name":"Build","state":"SKIPPED"}}] ]=],stderr=""}}"#
+        );
+        let checks: Vec<CiCheck> = serde_json::from_value(
+            github_operation(&stub, r#"ci_status({branch="topic"})"#).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(checks.len(), 2);
+        assert_eq!(checks[0].status, want);
+        assert_eq!(checks[1].status, CiCheckStatus::Skipped);
+    }
+}

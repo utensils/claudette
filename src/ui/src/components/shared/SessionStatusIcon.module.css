@@ -1,9 +1,0 @@
-/* Fixed-size slot so swapping glyphs never shifts the tab / card layout.
-   The glyph itself (and its motion + reduced-motion handling) lives in
-   components/ui/AgentStatus. */
-.slot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}

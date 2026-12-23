@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::prompt::DEFAULT_REVIEW_PROMPT;
 use super::{REVIEW_PERMISSION_LEVEL, set_text};
@@ -18,7 +18,7 @@ use crate::ops::OpsError;
 
 /// Which layer a value came from. `settings` and `repo` are the names setup
 /// scripts already report (`ops::workspace::SetupResult::source`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewSettingSource {
     /// The user's own setting for this repository.

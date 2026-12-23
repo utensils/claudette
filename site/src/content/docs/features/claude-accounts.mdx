@@ -30,6 +30,10 @@ When the repository has at least one account ticked and the chat uses Claude Cod
 - **System login**.
 - Each account ticked for the repository.
 
+The account appears next to the model. In a narrow chat, open **More options** and expand **Claude account**. You can switch once the current turn has finished.
+
+The `/login` command checks the workspace’s account before opening a Claude sign-in. If the account changed or is still loading, wait for the new selection to appear and try again. For a browser code, open **Settings → Models and providers** and use the sign-in row for that account.
+
 The choice applies to the whole workspace and takes effect on the next message: the running Claude process restarts as the new account and resumes the same conversation.
 
 If a workspace's account is later unticked for the repository or removed, the workspace falls back to the repository default; if the default account is removed, it falls back to the system login.

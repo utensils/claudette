@@ -123,7 +123,7 @@ async fn a_server_terminal_in_untrusted_code_gets_the_git_guard() {
     let out = root.path().join("shell-env");
     let shell = root.path().join("shell");
     let script = format!(
-        "#!/bin/sh\nenv > '{0}.tmp'\nmv '{0}.tmp' '{0}'\n",
+        "#!/bin/sh\nenv > '{0}.tmp'\nmv '{0}.tmp' '{0}'\nexec sleep 60\n",
         out.display()
     );
     std::fs::write(&shell, script).unwrap();
@@ -132,7 +132,7 @@ async fn a_server_terminal_in_untrusted_code_gets_the_git_guard() {
     unsafe { std::env::set_var("SHELL", &shell) };
 
     let params = json!({ "workspace_id": id, "cwd": worktree });
-    dispatch(&state, "spawn_pty", params).await.unwrap();
+    let pty = dispatch(&state, "spawn_pty", params).await.unwrap();
     for _ in 0..200 {
         if out.exists() {
             break;
@@ -142,4 +142,51 @@ async fn a_server_terminal_in_untrusted_code_gets_the_git_guard() {
     let env = std::fs::read_to_string(&out).unwrap();
     assert!(env.contains("CLAUDETTE_CODE_UNTRUSTED=1"), "{env}");
     assert!(env.contains("=core.hooksPath"), "{env}");
+
+    // The desktop app can't stop this shell, so it must not replace the files
+    // under it.
+    let locks = std::fs::read_dir(root.path().join("worktree-locks")).unwrap();
+    let lock = locks.map(|e| e.unwrap().path()).next().unwrap();
+    let lock = std::fs::File::open(lock).unwrap();
+    assert!(lock.try_lock().is_err());
+    let params = json!({ "pty_id": pty["pty_id"] });
+    dispatch(&state, "close_pty", params).await.unwrap();
+    let mut free = false;
+    for _ in 0..400 {
+        free = lock.try_lock().is_ok();
+        if free {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(free, "the closed shell still holds the files");
+    lock.unlock().unwrap();
+
+    // The same when the client names another workspace with the directory.
+    let mut db = Database::open(&state.db_path).unwrap();
+    let base = root.path().join("workspaces");
+    let trusted = CreateParams {
+        repo_id: "r1",
+        name: "other",
+        branch_prefix: "",
+        input_values: None,
+        base_branch_override: None,
+        branch_name_override: None,
+        code_trust: CodeTrust::Trusted,
+    };
+    let other = create(&mut db, &NoopHooks, &base, trusted).await.unwrap();
+    std::fs::remove_file(&out).unwrap();
+    let params = json!({ "workspace_id": other.workspace.id, "cwd": worktree });
+    let pty = dispatch(&state, "spawn_pty", params).await.unwrap();
+    for _ in 0..200 {
+        if out.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let env = std::fs::read_to_string(&out).unwrap();
+    assert!(env.contains("CLAUDETTE_CODE_UNTRUSTED=1"), "{env}");
+    assert!(lock.try_lock().is_err());
+    let params = json!({ "pty_id": pty["pty_id"] });
+    dispatch(&state, "close_pty", params).await.unwrap();
 }

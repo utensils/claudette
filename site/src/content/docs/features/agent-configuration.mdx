@@ -10,7 +10,7 @@ Each workspace runs its own Claude Code agent session. You can configure agent b
 
 ## Model Selection
 
-Select a model from the dropdown in the chat header. Available models:
+Select the model name in the chat toolbar. Type a model name, ID or provider to search. Each provider has a **More** button when it offers older versions. Search includes these versions and keeps your current choice visible.
 
 | Model | ID | Description |
 |-------|-----|-------------|
@@ -25,9 +25,11 @@ To use a different version, set the variable yourself, in your shell, a workspac
 
 Earlier-generation models (Opus 5.5, Opus 5, Fable 5.1, Fable 5, Fable 5 1M, Opus 4.8, Opus 4.8 1M, Opus 4.7, Opus 4.7 1M, Opus 4.6, Opus 4.6 1M, Opus 4.5, Sonnet 5.5, Sonnet 5, Sonnet 4.6, Sonnet 4.6 1M, Sonnet 4.5, Haiku 3.5) remain selectable in the picker as legacy entries.
 
-The model selection is per-workspace — you can use different models for different tasks.
+Each chat remembers its own model.
 
-Set the default model for new sessions in `Settings > Models > Default model`.
+When you launch Claudette with `CLAUDE_CODE_DISABLE_1M_CONTEXT` set, the model picker, `/model` and the scheduled task picker hide models with a context window of 1 million tokens or more. Even `0` counts as set. Unset the variable and restart Claudette to restore the full list. A saved Claude model ending in `[1m]` uses its smaller counterpart when one exists. Models with only a 1M version keep their original ID.
+
+Set the default model for new sessions in **Settings → New chat defaults → Default model**.
 
 ### Switching models mid-conversation
 
@@ -35,6 +37,16 @@ You can change the model on an active chat at any time — from the toolbar drop
 
 - **Same runtime (no context loss)** — Switching between models that resolve to the same harness keeps the full transcript. The very next turn streams from the new model with every prior message available. This covers the common cases: Sonnet 5.6 ↔ Opus 5.6 on the Anthropic Claude Code path, two Ollama models on the same Ollama card, and so on. Claudette tears down the persistent agent subprocess and respawns it with the new `--model` flag while reusing the existing session id, so the new turn resumes the prior transcript.
 - **Different runtime (context migrated as a prelude)** — Switching to a model whose backend uses a different runtime — e.g., Anthropic Claude Code to Codex Native — preserves the conversation by injecting the prior history into the new harness's very first turn. Claudette reads every persisted message on the session, wraps it in a `<conversation-history>` block, and prepends that block to the user's next message before sending it to the new harness. The persisted chat history in the UI is unchanged; the prelude is only visible to the model on the next turn. Tool calls in the history are rendered as text — the new harness reads them for context but does not re-execute them. The first turn after a cross-runtime switch will be slower and use more input tokens than usual because the whole prior conversation is part of its input.
+
+The transfer happens when you send the next message. Selecting a different runtime and changing back before sending leaves the original session intact. If a background command is still running, wait for it to finish or stop it from the Claudette terminal. The composer keeps your draft for another try.
+
+### Reading the context meter
+
+After an agent reports usage, click or right-click the percentage in the composer to see how much context remains. The ten bars show how full the current request is. A provider can report a different capacity from the model's default. A short window shows a shorter label or moves the details into **More options**.
+
+**Compact** sends `/compact` without including an unsent draft or its attachments. **Clear** asks before deleting the conversation. Both actions wait until the chat is idle.
+
+The segment sizes and cost marked **≈** are estimates. For recorded turn totals, open **Usage** and check the model breakdown. A turn with several tool calls can use many more tokens in total than the final request keeps in context.
 
 ### When the model's context window is too small
 
@@ -53,16 +65,15 @@ Control how much reasoning the agent applies to each response:
 | **XHigh** | Extended reasoning budget | Opus 4.7+, Fable 5+, Sonnet 5+ |
 | **Max** | Maximum reasoning budget | Opus, Sonnet, Fable 5+ (effort-capable models) |
 
-Select the effort level from the dropdown in the chat header, next to the model selector.
+Open **Thinking** or **Reasoning** in the composer to choose an effort level for supported models. In narrow native windows, the speech bubble and eye icons open the same menu.
 
 Set the default in `Settings > Models > Default effort level`.
 
 ## Extended Thinking
 
-When enabled, the agent shows its reasoning process in expandable "thinking" blocks before its response.
+Open **Thinking** in the composer to turn extended thinking on or off for a supported model. **Show thinking traces in chat** controls whether expandable blocks appear in the conversation. This display setting applies to both saved messages and streaming replies in that chat.
 
-- **Toggle thinking**: Enable/disable in the chat header toolbar
-- **Show/hide blocks**: Even with thinking enabled, you can choose whether to display the thinking blocks in the chat UI
+For models with Fast mode, open **More options** (the three dots) to toggle it.
 
 Set defaults in `Settings > Models`:
 - **Default thinking** — enable/disable for new sessions
@@ -104,13 +115,21 @@ To turn them off, switch off `Settings > Appearance > Draw data blocks`. The tra
 
 For a whole page the user will want to reopen, search and ask the agent to revise, agents publish a document instead. See [Documents](/claudette/features/documents/).
 
+## Files in a conversation
+
+Use **+** or drop files into the composer. A message can include up to five files. On macOS, you can also paste a copied file, screenshot, or PDF directly into the message field. Click the × on a thumbnail to remove just that attachment. Paste in the editor and terminal still goes to the focused pane.
+
+When you return to the conversation, attachments appear with the message that sent them. Click an image to enlarge it and press **Esc** to return. Click a PDF to open it in your default app. macOS also shows its first page in the conversation.
+
+Text, Markdown, and JSON have expandable previews. CSV cards show the header and the first 50 rows. Right-click a preview or use the file's **…** menu to copy, download, or open the original. Choose **Copy Image** to paste the pixels into another app.
+
 ## Fast Mode
 
 Fast mode prioritizes speed over depth. When enabled, the agent uses quicker, more concise responses.
 
 On the built-in Claude Code backend, the toggle is available for Fable 5.2 and the Opus 5.5, Opus 5, and Opus 4.8 entries under **More**. Select Opus 5.5 for the latest Opus with fast mode on Anthropic. A fast mode preference saved in Claude Code itself can cause the `opus` alias to start on Opus 5.5. See [Opus 5.6 and fast mode](https://code.claude.com/docs/en/fast-mode#opus-5-6-and-fast-mode).
 
-Toggle fast mode in the chat header toolbar. Set the default in `Settings > Models > Default fast mode`.
+Open **More options** in the composer to toggle Fast mode on a supported model. When you reopen a saved chat, the composer checks whether its current model still supports Fast mode. Set the default in **Settings → Models → Default fast mode**.
 
 ## Plan Mode
 
@@ -124,7 +143,17 @@ Plan mode follows the active runtime: Claude-compatible sessions use Claude Code
 
 ## Chrome Browser Mode
 
-Toggle the Chrome chip in the chat header to enable the agent's browser tool for web tasks. Useful when the agent needs to navigate live pages, screenshot DOM state, or scrape something that doesn't have a clean API. Set the default in `Settings > Models > Default chrome mode`.
+Open **More options** in the composer and choose **Claude in Chrome** to enable browser tools for that chat. This option appears for models that use Claude Code. Set the default in **Settings → Models → Default chrome mode**.
+
+Claude Code applies the browser setting only when starting a new session. Your next message starts that session and carries over the earlier conversation. The old process can finish any background work before you switch.
+
+## Claude Remote Control
+
+In a local Claude Code chat, open **More options** and select **Claude Remote Control**. In a new chat the menu shows **armed** until you send the first message. During a reply the request shows **pending**. Select it again to cancel, or switch chats to discard the pending request.
+
+When Claude provides a link, use the open or copy button. Keep that link private. Remote messages and replies appear in the same transcript and use the chat’s tool permissions. The power button turns Remote Control off for this chat and lets a reply already underway finish.
+
+The link belongs to the running Claude process. A change to effort or model can wait until the process restarts. Turn Remote Control off before changing provider, access, or tools, then send a message with the new settings. After closing the app, open the chat and enable Remote Control again to resume it.
 
 ## Claude Artifacts
 
@@ -142,6 +171,10 @@ Use the **Steer** action in the queue popover to send any queued item into the c
 
 If you stop the running agent with **Escape** or the stop button, queued messages stay in the popover and stop auto-draining. You can send a fresh prompt from the composer, send one queued message manually, cancel individual queued messages, or clear the queue.
 
+**Edit** opens the queued message in place. Your composer draft stays separate. **Enter** saves the edit and **Escape** cancels it. Stopping leaves the list marked **Paused**. Click **Send** on a row or start a fresh turn to resume. While a supported turn is running, **Steer** sends a follow-up directly to that turn. A failed steer stays in the queue with its attachments.
+
+If a send is refused before it can be saved, Claudette restores your draft, including pasted text, files and document references. If you started another draft, the refused message goes to the front of the paused queue. A blocked queued message keeps its place until you retry.
+
 From the [CLI](/claudette/features/cli-client/):
 
 ```sh
@@ -150,7 +183,9 @@ claudette chat steer <session-id> "Also update the integration tests"
 
 ## Claude CLI Flags
 
-The **Settings > Claude CLI flags** panel lets you configure which flags Claudette passes to the `claude` CLI on every turn. Flags are discovered at startup by parsing `claude --help`; flags that Claudette already controls internally (model, session ID, etc.) are filtered out so you can't accidentally double-set them.
+The **Settings > Claude CLI flags** panel lets you configure which flags Claudette passes to the `claude` CLI on every turn. Claudette reads the options from `claude --help` and hides those it manages internally, including the model and session ID.
+
+Claudette discovers these options when you first open the flag settings or run a Claude turn. After a failed lookup, **Retry** updates the list used for the next turn. If that changes the command line, Claudette restarts the CLI session on the next send. In narrow windows, value inputs move below the flag names so you can still change or remove each setting.
 
 <Image src={claudeCliFlags} alt="Settings > Claude CLI flags panel showing a list of available flags with enable toggles and value inputs" loading="lazy" />
 

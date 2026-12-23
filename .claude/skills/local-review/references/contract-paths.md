@@ -24,12 +24,12 @@ return shape, an event payload, a CLI flag or output line, a settings key, a plu
 and write down what each stage does. Open the code. Grep for the field name, the command name, the
 event name, and the settings key string to find consumers the diff does not mention.
 
-**Producers.** Every place that writes it: Tauri commands, the CLI IPC dispatch
-(`src-tauri/src/ipc.rs`), the remote host (`src-tauri/src/remote_host.rs`) and the standalone server
-(`src-server/`), migrations, background tasks, plugin seeding (`src/plugin_runtime/seed.rs`).
+**Producers.** Every place that writes it: the app backend (`src-egui/src/backend/`), the CLI IPC dispatch
+(`src-egui/src/os/ipc*.rs`), the remote host (`src-egui/src/backend/remote/`) and the standalone
+server (`src-server/`), migrations, background tasks, plugin seeding (`src/plugin_runtime/seed.rs`).
 
-**Consumers.** Every place that reads it: the frontend (`src/ui/src/services/tauri/`, store
-slices, components), the CLI's output formatting, the mobile client (`src-mobile/`), the WSS client
+**Consumers.** Every place that reads it: the app's state and views (`src-egui/src/`), the block kit
+(`kit/`), the CLI's output formatting, the mobile client (`src-mobile/`, `src/ui-mobile/`), the WSS client
 transport (`src/transport/`), Lua plugins in `plugins/*/` and user plugins you cannot see, docs under
 `site/src/content/docs/`, and tests. A consumer the producer was not changed for is the most common
 defect.
@@ -67,7 +67,7 @@ coverage line.
   that pins the new contract?
 - Does a paired client or CLI one version apart get a clear error or wrong data?
 - Is every user-visible string localized, and are existing keys preserved in every locale under
-  `src/ui/src/locales/`?
+  `assets/ui/locales/`?
 - For terminal, session, or worktree behavior: what does a user who relied on the old behavior see
   now, and is it in the UAT plan?
 

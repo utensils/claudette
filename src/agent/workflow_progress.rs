@@ -22,7 +22,7 @@
 //! instead of by hoping the last snapshot landed.
 //!
 //! The terminal-status set lives here too because it had drifted into three
-//! copies — this crate, the Tauri command layer, and a SQL literal — with a
+//! copies — this crate, the app layer, and a SQL literal — with a
 //! comment asking humans to keep them in sync. They now all read from
 //! [`is_terminal_task_status`] / [`TERMINAL_TASK_STATUSES`].
 
@@ -30,7 +30,7 @@ use serde::Serialize;
 
 use crate::agent::types::WorkflowProgressEntry;
 
-/// Payload of the `workflow-activity-status` Tauri event.
+/// Payload of the `workflow-activity-status` event.
 ///
 /// Emitted when a backgrounded `Workflow` run reaches a terminal status, so
 /// the open UI drops its status pill and settles its card without waiting for
@@ -68,8 +68,7 @@ pub struct WorkflowActivityStatusEvent {
 /// indicator that never goes away. The second is the failure this set exists
 /// to prevent.
 ///
-/// Kept in sync with `TERMINAL_BACKGROUND_TASK_STATUSES` in
-/// `src/ui/src/types/backgroundTaskStatus.ts`, which the UI needs for rows
+/// The UI applies it to rows
 /// loaded straight from the database.
 pub const TERMINAL_TASK_STATUSES: &[&str] = &[
     "completed",
@@ -95,9 +94,7 @@ pub fn is_terminal_task_status(status: &str) -> bool {
 ///
 /// Deliberately `"stopped"` rather than a Claudette-specific sentinel: it is a
 /// real value in the CLI's own `task_notification` enum with exactly this
-/// meaning, so a reaped row needs no special-casing at any read site. Mirrored
-/// by `REAPED_BACKGROUND_TASK_STATUS` in
-/// `src/ui/src/types/backgroundTaskStatus.ts`.
+/// meaning, so a reaped row needs no special-casing at any read site.
 pub const REAPED_TASK_STATUS: &str = "stopped";
 
 /// Agent states that will not change again.
@@ -106,8 +103,7 @@ pub const REAPED_TASK_STATUS: &str = "stopped";
 /// value for an agent that never finished on a run that did not complete —
 /// stamping those `"done"` would claim work that never happened, and stamping
 /// them `"error"` would inflate the failure badge for a run the user simply
-/// cancelled. Mirrored by `TERMINAL_AGENT_STATES` in
-/// `src/ui/src/types/workflow.ts`.
+/// cancelled.
 const TERMINAL_AGENT_STATES: &[&str] = &["done", "error", "stopped"];
 
 fn is_terminal_agent_state(state: &str) -> bool {

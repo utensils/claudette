@@ -1,5 +1,5 @@
 //! In-process MCP server that exposes Claudette-provided tools to the Claude
-//! CLI. Lives as a stdio child of the CLI subprocess (spawned by the Tauri
+//! CLI. Lives as a stdio child of the CLI subprocess (spawned by the app
 //! parent via the `--agent-mcp` flag on its own binary) and forwards tool
 //! invocations back to the parent over a token-authenticated socket.
 //!

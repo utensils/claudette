@@ -1,0 +1,19 @@
+# Frozen from src-tauri/src/remote_host.rs.
+# This is the contract for older CLIs, paired servers and phones.
+# Never regenerate it from egui's own lists.
+load_initial_data
+load_chat_history
+load_diff_files
+load_file_diff
+load_commit_file_diff
+prepare_cross_harness_migration
+read_plan_file
+restore_workspace
+submit_agent_approval
+list_chat_child_processes
+list_child_runs
+request_child_run_stop
+spawn_pty
+write_pty
+resize_pty
+close_pty

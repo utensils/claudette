@@ -3,25 +3,24 @@ title: Slash Commands
 description: Built-in shortcuts, project-level custom commands, and how plugins contribute their own.
 ---
 
-Type `/` in the chat input to open the slash-command picker. Claudette aggregates commands from four sources, deduplicates them, and ranks the picker by recency so what you used last is one keystroke away.
+Type `/` in the chat input to open the slash-command picker. Claudette combines built-ins, user and project commands, skills, plugins, and commands advertised by the current agent. It resolves duplicate names before displaying the list.
 
 ## Built-in commands
 
-Native commands ship with the app and always work. They split into two flavors:
+Built-in commands can change the current chat, open a panel, or ask the agent to do work.
 
-**Local actions and settings shortcuts** — these don't contact the agent; they mutate the UI or open a settings panel.
+**Chat actions and settings shortcuts**
 
 | Command | Effect |
 |---|---|
-| `/clear` | Clear the chat history (UI-only). |
+| `/clear` | Clear the current conversation. You must confirm first. Wait for active turns and background jobs to finish. Other chats and working files stay intact. |
 | `/add-dir` `[<path>\|list\|remove <path>\|clear]` | Add or manage extra directories in the active session's context (also works as `@add-dir`). With no arguments, opens a folder picker on local workspaces or lists attached directories. Applied across harnesses (`--add-dir` on Claude Code and Antigravity, `writableRoots` + developer context on Codex, and system context on generic ACP). |
 | `/compact` | Compact the conversation. Works on every harness. On Claude Code the CLI handles it natively; on Codex Native Claudette issues the `thread/compact/start` JSON-RPC. The timeline renders a compaction divider when the compaction completes. A failed compaction surfaces a notice instead of a divider. |
-| `/plan` | Toggle plan mode on for the next turn. |
+| `/plan` | Toggle plan mode. Use `/plan on` or `/plan off` to set it explicitly, or `/plan open` to show the current plan. |
 | `/model` `[<model>]` | Show the active workspace model, or set it inline (`/model opus`, `/model claude-3-5-sonnet`, ...). |
 | `/permissions` `[readonly\|standard\|full]` | Show the current permission mode, or set it inline (`/permissions full`). At `readonly` and `standard`, Claude agents can't use shell or file-edit tools the level excludes, even read-only commands like `ls` or tools your own Claude settings `allow`. In a [review workspace](/claudette/features/project-view-issues-prs/#review-workspaces) the mode is always `review` (read-only) and can't be changed. Alias: `/allowed-tools`. |
 | `/status` | Show session/permission status. |
 | `/help` | Show available commands. |
-| `/init` | Generate a `CLAUDE.md` for the current repo. |
 | `/factory` `[goal \| status]` | Open the **Set up factory** sheet on this chat's project, with the goal filled in and this chat as context for the lead. `/factory status` opens the board of the project's active factory instead; it does not clear a refusal, so an agent still cannot propose again after it. It never sends a prompt to the agent and never starts anything: you finish the sheet. It also lets an agent propose a factory again in this chat after you chose **Keep working here**. Needs a local project. See [Starting a factory](/claudette/features/factories/#starting-a-factory). |
 | `/loop` `<interval> <prompt>` | Schedule a recurring cron routine on this chat session (e.g. `/loop 5m run the tests`). See [Agent Scheduling → Loops and Schedules view](/claudette/features/agent-scheduling/#loops-and-schedules-view). |
 | `/schedule` `[<when>] [<prompt>]` | Schedule a one-shot wakeup on this chat session, or open the New scheduled task dialog if args are missing. |
@@ -29,13 +28,14 @@ Native commands ship with the app and always work. They split into two flavors:
 | `/config` `[section]` | Open Claudette settings (optional section: `general`, `models`, `appearance`, `notifications`, `git`, `plugins`, `experimental`; `usage` opens the Usage panel). |
 | `/usage` | Open the Usage panel (Claude, Codex, and Antigravity subscription limits). |
 | `/extra-usage` | Open the Usage panel and the claude.ai usage page to manage extra usage. |
-| `/release-notes` | Open the GitHub release notes. |
-| `/version` | Show app + protocol version. |
+| `/release-notes` | Open the full list of Claudette releases on GitHub. |
+| `/version` | Show the app version. You can also type `/about`. |
 
 **Prompt expansions** — these seed pre-written prompts that flow through the agent:
 
 | Command | Effect |
 |---|---|
+| `/init [guidance]` | Ask the agent to generate a `CLAUDE.md` for the current repository. |
 | `/review [focus]` | Seed a code review of the current branch against its base. |
 | `/security-review [focus]` | Seed a security-focused review of the current branch. |
 | `/pr-comments [PR# or guidance]` | Summarize PR comments for the current branch. |
@@ -46,6 +46,8 @@ Native commands ship with the app and always work. They split into two flavors:
 |---|---|
 | `/plugin [install\|enable\|disable\|uninstall\|update\|manage\|browse\|marketplace]` | Open or drive Claude Code Plugins. |
 | `/marketplace [add\|remove\|update] <source>` | Manage Claude Code marketplaces. |
+
+`/plugin`, `/plugins`, and `/marketplace` open the matching settings page. For example, `/plugin install -s project name@marketplace` selects the current repository and fills in the install target. Review the target and scope, then click **Install**. Opening the page makes no changes.
 
 ## Custom commands
 
@@ -105,11 +107,11 @@ When the same command name is contributed by multiple sources, the highest-prior
 5. **Plugin commands** and skills.
 6. **Other built-ins** (`/review`, `/config`, ...) yield to a project command, or a user command or skill, of the same name, so you can override them. Project skills cannot override them.
 
-The picker shows the source label in muted text, so you can spot conflicts at a glance.
+## Using the picker
 
-## Recency ordering
+With an empty search, the picker puts commands used most often in this workspace first. Ties are alphabetical. Type to narrow the list, use **↑** and **↓** to select, and press **Tab** to complete the command. **Enter** or a click runs the selection in chat. **Escape** dismisses the menu and keeps your text.
 
-The picker sorts by recency of last use, then alphabetical. Use **Tab** to autocomplete and **Enter** to dispatch.
+The pinned prompt editor inserts a command at the cursor and leaves it there for editing. In chat, commands advertised by an ACP agent appear only for that session and provider. Run `/help` to see the available commands and aliases.
 
 ## See also
 

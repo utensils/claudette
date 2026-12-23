@@ -9,6 +9,12 @@ Claudette lets you configure settings per-repository — instructions for the ag
 
 Open `Settings > Repository` (or press `⌘/Ctrl + ,` and select a repository from the sidebar).
 
+## Branch and remote
+
+**Branch new workspaces from** sets the starting point for new worktrees. **Remote origin** selects the remote for Git operations. When you add a repository with multiple remotes, Claudette prefers `origin` if present. It saves the detected remote and base branch together. The branch picker excludes remote `HEAD` aliases.
+
+Select **Auto** to return either choice to automatic detection. A new local project starts on `main`. When there are no remote branches yet, you can choose a local branch.
+
 ## Setup Script
 
 A shell command that runs automatically when a new workspace is created. Use this to install dependencies, set up the environment, or run migrations.
@@ -29,6 +35,12 @@ mix deps.get && mix ecto.setup
 The script runs in the workspace's worktree directory using your platform's default shell — `sh -c` on macOS and Linux, `cmd.exe /S /C` on Windows — so write the script in whichever syntax matches your host. [Workspace environment variables](/claudette/features/settings/#environment-variables) like `$CLAUDETTE_WORKSPACE_NAME` and `$CLAUDETTE_ROOT_PATH` are available in setup scripts (use `%CLAUDETTE_WORKSPACE_NAME%` etc. in `cmd.exe`).
 
 By default, Claudette shows a confirmation modal with the script contents before running it. Tick **Skip confirmation when running setup scripts** in the repo settings (or **Always run setup scripts for this repo** in the modal) to opt into auto-run for that repository.
+
+Terminals and agents of a new workspace wait until its automatic setup script has ended, unless the script itself sends the agent a message with `claudette chat send`. A process it leaves in the background (`npm run dev &`) holds nothing up, and its output still shows in the Claudette Terminal.
+
+**Run Script** uses the command shown in the review dialog. **Skip**, Escape, or closing the dialog leaves the workspace intact and skips setup. Claudette saves **Always run setup scripts for this repo** only when you choose **Run Script**.
+
+Chat shows the elapsed time while setup runs. Select **Claudette terminal** to watch the output live. When setup finishes, expand the result in Chat or use its copy button to copy the output. A failed or timed-out script opens its output automatically. The result belongs to the current view of the chat and stays out of the agent’s conversation history.
 
 ## Archive Script
 
@@ -51,13 +63,15 @@ The script runs in the workspace's worktree directory through the same platform 
 
 By default, Claudette prompts before archiving when an archive script is configured — the modal shows the script contents and lets you choose **Run & Archive** or **Archive without running**. Tick **Skip confirmation when running archive scripts** in repo settings (or **Always run archive scripts for this repo** in the modal) to skip the prompt for that repository.
 
-If the archive script fails or times out, Claudette continues with the archive — a system message in the workspace's last chat session records the script output and exit status, so you can inspect what happened.
+The archive script receives the workspace’s [required inputs](/claudette/features/required-inputs/) and environment provider values. A workspace input overrides a provider’s value for the same name. The script’s status and output appear in the workspace’s default chat. The archive continues if the script fails or times out.
 
 ## Environment Provider Overrides
 
 The **Environment** section in each repo's settings shows every env-provider plugin (direnv, mise, dotenv, Nix devshell) with its live status, a per-repo enable toggle, and a **Settings** drawer with the plugin's manifest-declared settings as per-repo overrides (currently `timeout_seconds`). Setting a value here only applies to workspaces in this repo; clicking **Use global default** on an overridden field clears the per-repo value and falls back to **Settings → Plugins**.
 
 The most common reason to set a per-repo override is **timeout**: the default cap is 120 seconds, which covers most cold direnv/mise/Nix runs. Some Nix flakes (large transitive closures, slow substituter networks) routinely exceed that. Bump `Timeout (seconds)` for those repos rather than globally; the global value still applies everywhere else.
+
+**Reload** in repo settings checks the main checkout. Opening a workspace checks its own worktree. The two can have different configuration files. When a watched file changes, Claudette refreshes the active view and leaves running shells alone. Open a new terminal to see the updated values.
 
 ### One-time per-repo trust prompt
 
@@ -71,9 +85,13 @@ If you dismissed the prompt (or want to revisit the decision later), the same mo
 
 The decision is per-repo, not global, so trusting one project's `.envrc` doesn't affect any other. Direnv approvals are also content-aware: editing `.envrc` changes its digest and Claudette prompts again before using the changed environment. The pre-0.24 global `auto_allow` / `auto_trust` toggles have been removed; existing mise `auto_trust` opt-ins migrate to per-repo trust state, while direnv prompts again so each `.envrc` digest can be reviewed explicitly.
 
+Claudette skips directories without the provider’s config file. If a trust command fails, the dialog keeps the error and lets you retry. Check the file path before approving. **Show raw error** displays more detail.
+
 ### Loading state
 
 While an env-provider is resolving, Claudette surfaces the active plugin and elapsed time in three places: the workspace's row in the sidebar (spinner + tooltip), the chat composer placeholder, and an overlay above the integrated terminal. The terminal won't open a prompt and the agent won't spawn until the env layer is ready or fails. You can still prepare the next chat turn while this runs: pick a model, toggle Plan mode, adjust Thinking/effort, attach files, or open the composer overflow menu; only sending stays blocked until the environment is ready.
+
+Claudette shows a clock beside a workspace during a slow check. Hover over the clock to see progress. You can keep using open terminal panes while a new shell waits for its environment.
 
 If the preparation IPC stalls, Claudette times out the wait, marks the workspace environment as failed, and re-enables the composer/terminal instead of leaving the workspace stranded. The chat banner includes **Retry environment setup**, which evicts the env-provider cache for that workspace and runs preparation again without requiring an app relaunch.
 
@@ -81,11 +99,11 @@ If the preparation IPC stalls, Claudette times out the wait, marks the workspace
 
 For long-running provisioning (`nix print-dev-env` on a cold flake can be 30-90s; a fresh `mise install` can stretch much further), Claudette streams the env-provider plugins' **stderr** (the human-readable progress chatter) and **all** of the setup-script's stdout/stderr into the workspace's **Claudette Terminal** tab. Env-provider **stdout** is intentionally suppressed from the terminal — providers like `direnv export json` / `mise env --json` / `nix print-dev-env --json` emit the full machine-readable environment payload there, which routinely contains secrets (`AWS_SECRET_ACCESS_KEY`, `GH_TOKEN`, …) that don't belong in a transcript on disk. When a setup script starts, the Claudette Terminal tab joins the workspace tab strip beside the chat, without taking focus, so you can click over and watch it run. Env-provider resolution alone doesn't add the tab; its output still lands in the transcript, which you can open at any time with **Show Claudette terminal** in the command palette.
 
-Because the output lands in a real terminal (xterm.js), native ANSI colors from `nix -L`, `direnv`, and `mise` render directly — no parallel renderer, no stripped escape codes. A dim cyan `── plugin ──` header separates plugin transitions so the direnv → nix-devshell handoff in a wall of build chatter is easy to scan. The `.claudette.json` setup script's stdout / stderr writes into the same tab under a `setup-script` header, so a slow `bun install` is visible in real time instead of waiting for the SetupScriptBanner to appear in the chat transcript.
+Because the output lands in a real terminal, native ANSI colors from `nix -L`, `direnv`, and `mise` render directly — no parallel renderer, no stripped escape codes. A dim cyan `── plugin ──` header separates plugin transitions so the direnv → nix-devshell handoff in a wall of build chatter is easy to scan. The `.claudette.json` setup script's stdout / stderr writes into the same tab under a `setup-script` header, so a slow `bun install` is visible in real time instead of waiting for the SetupScriptBanner to appear in the chat transcript.
 
 The Claudette Terminal can be disabled in **Settings > General > Claudette Terminal** if you'd rather opt out. With it off, env-provider and setup-script output still streams to a workspace-scoped file at `$TMPDIR/claudette-workspace-terminal/<workspace-id>/terminal.output` (useful for debugging from outside Claudette), and provisioning continues normally — only the read-only mirror tab is suppressed.
 
-**Capped scrollback.** `terminal.output` is a tail-bounded ring, not an append-only log. When the file would exceed **64 MiB**, the next write rewrites it in place to keep the most recent **32 MiB** preceded by a `[claudette: terminal output truncated, keeping last 32 MiB]` banner. Older history is dropped. This stops a long-running background process (e.g. a chatty dev server) from filling the file unbounded — see [issue #937](https://github.com/utensils/claudette/issues/937) for the original incident. The xterm.js tail reader handles the in-place shrinkage transparently. If you need the full history of a long session, redirect the underlying command to a log file you own — `terminal.output` is a live tail, not an archive.
+**Capped scrollback.** `terminal.output` is a tail-bounded ring, not an append-only log. When the file would exceed **64 MiB**, the next write rewrites it in place to keep the most recent **32 MiB** preceded by a `[claudette: terminal output truncated, keeping last 32 MiB]` banner. Older history is dropped. This stops a long-running background process (e.g. a chatty dev server) from filling the file unbounded — see [issue #937](https://github.com/utensils/claudette/issues/937) for the original incident. The terminal's tail reader handles the in-place shrinkage transparently. If you need the full history of a long session, redirect the underlying command to a log file you own — `terminal.output` is a live tail, not an archive.
 
 **Verbose flags applied automatically.** The bundled `env-nix-devshell` plugin passes `-L` (`--print-build-logs`) to `nix print-dev-env` so per-derivation build output streams to the terminal instead of buffering inside Nix. `env-mise` and `env-direnv` rely on the providers' default stderr chatter — both are already informative.
 

@@ -99,6 +99,17 @@ impl BlockKind {
     }
 }
 
+/// Why a tag gave no JSON to check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MissingJson {
+    /// No `src`, no `data`.
+    NoData,
+    /// `src` is not `#id`.
+    BadSrc { src: String },
+    /// `src="#id"` names no JSON script in the document.
+    NoScript { id: String },
+}
+
 /// Why a block's JSON is missing or does not match its schema.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BlockFault {
@@ -107,6 +118,11 @@ pub struct BlockFault {
     pub field: String,
     /// What is wrong, without the value, e.g. `is missing, expected text`.
     pub message: String,
+    /// Set when there was no JSON to check, for a reader that words the
+    /// fault itself. Not sent anywhere: `field` and `message` say the same
+    /// in English.
+    #[serde(skip)]
+    pub missing: Option<MissingJson>,
 }
 
 impl BlockFault {
@@ -114,6 +130,14 @@ impl BlockFault {
         Self {
             field: field.into(),
             message: message.into(),
+            missing: None,
+        }
+    }
+
+    fn missing(self, why: MissingJson) -> Self {
+        Self {
+            missing: Some(why),
+            ..self
         }
     }
 }
@@ -314,7 +338,8 @@ fn resolve(p: Pending, scripts: &HashMap<String, &str>, lines: &Lines) -> Block 
                             "src",
                             "names no <script type=\"application/json\"> with that id in the \
                              document",
-                        )),
+                        )
+                        .missing(MissingJson::NoScript { id: id.to_string() })),
                     },
                 ),
                 _ => (
@@ -322,7 +347,10 @@ fn resolve(p: Pending, scripts: &HashMap<String, &str>, lines: &Lines) -> Block 
                     Err(BlockFault::new(
                         "src",
                         "must be \"#\" followed by the id of a <script type=\"application/json\">",
-                    )),
+                    )
+                    .missing(MissingJson::BadSrc {
+                        src: src.to_string(),
+                    })),
                 ),
             }
         } else if let Some(data) = attr("data") {
@@ -345,7 +373,8 @@ fn resolve(p: Pending, scripts: &HashMap<String, &str>, lines: &Lines) -> Block 
                     "",
                     "has no JSON: give src=\"#id\" naming a <script type=\"application/json\">, \
                      or a data attribute",
-                )),
+                )
+                .missing(MissingJson::NoData)),
             )
         };
     let (json, result) = match json {

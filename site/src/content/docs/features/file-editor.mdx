@@ -1,27 +1,43 @@
 ---
 title: File Editor
-description: Edit files in your workspace with a full Monaco-powered editor — the same editor that ships in VS Code.
+description: Edit files in your workspace with Claudette's built-in code editor.
 ---
 
 import { Image } from 'astro:assets';
 import fileEditor from '../../../assets/screenshots/file-editor.png';
 
-Claudette ships a full **Monaco** editor — the same code editor that powers VS Code — for opening and editing files in your workspace. It runs entirely offline alongside the agent chat, the diff viewer, and the integrated terminal.
+Claudette has a built-in code editor for opening and editing files in your workspace. It works offline alongside the agent chat, the diff viewer, and the integrated terminal.
 
 ## Opening a File
 
 There are two main ways to open a file in the editor:
 
-- **From the Changes panel** — click the **Open in editor** icon button (the file icon at the right edge of any changed-file row). Clicking the file path itself opens the **diff** for that file in a separate tab; the icon button is what lands you in Monaco.
+- **From the Changes panel** — click the **Open in editor** icon button (the file icon at the right edge of any changed-file row). Clicking the file path itself opens the **diff** for that file in a separate tab; the icon button is what lands you in the editor.
 - **From the Files tab** — switch to the Files sidebar to browse the workspace's file tree, and click any file to open it in the editor. Type in the filter box above the tree to narrow it to files whose name or path matches; their folders open while you filter, and clearing the box (or pressing `Escape`) restores the folders you had open. Added files are marked **A** in green and modified files **M** in amber.
 
 Files open as tabs next to your chat and diff tabs, so you can hop between agent output, a diff, and the editor without losing context. Each file gets its own tab, and switching files inside that tab gives you a fresh undo history per file.
 
-<Image src={fileEditor} alt="Monaco editor open on a Rust source file with the workspace sidebar on the left and the file tree on the right" loading="lazy" />
+<Image src={fileEditor} alt="File editor open on a Rust source file with the workspace sidebar on the left and the file tree on the right" loading="lazy" />
+
+### Managing files
+
+Right-click a file or folder in **Files** to create a file next to it or inside it, rename it, move it to Trash, copy its absolute or relative path, or reveal it in your file manager. With a file tab active, `⌘T` on macOS or `Ctrl+T` on Windows and Linux opens the filename field at the workspace root. Press Enter to accept a name or Escape to cancel.
+
+Use the arrow keys to navigate the tree, Enter or Space to open the selected item, F2 to rename it, and Delete to review a move to Trash. A folder rename updates open tabs and keeps their edits. **File → Reveal in Files** clears the filter, expands the containing folders and scrolls the selected row into view.
+
+With focus in the tree, `⌘Z` or `Ctrl+Z` undoes the last file operation in that workspace. With focus in the editor, it undoes text edits. Undoing a creation asks before moving the file to Trash. If another file now occupies the original path, move it aside and retry Undo. Claudette keeps up to 50 file operations per workspace during the session. Restoring from Trash requires the original item to remain available. Save important drafts before deleting a folder or quitting the app.
+
+### Previewing files
+
+Open an image to see it fitted to the editor, with the original dimensions and file size below it. The viewer leaves small images at their natural size and fits larger ones to the available space. It displays a still frame for animated files. Supported formats depend on the platform. Images over 25 MiB show a size warning.
+
+For Markdown, switch between **Source** and **Preview** in the toolbar or press `⌘Shift+V` on macOS or `Ctrl+Shift+V` on Windows and Linux. Preview includes unsaved changes. Standalone image links can show images relative to the Markdown file inside the workspace. Switching back preserves your draft and undo history.
+
+Text files larger than 5 MiB open read-only. Use Find or Go to Line to navigate the preview. For files over 10 MiB, the app shows a truncation notice and searches only the displayed portion.
 
 ## Agent-Managed Files
 
-Agents persist plans and memory notes outside your worktree — under `~/.claude/` (Claude Code) and `~/.codex/memories/` (Codex). When one of these paths appears in chat — in an `Editing` tool-call row, an agent message, or a plan card — clicking it opens the file directly in Monaco instead of failing the worktree path check.
+Agents persist plans and memory notes outside your worktree — under `~/.claude/` (Claude Code) and `~/.codex/memories/` (Codex). When one of these paths appears in chat — in an `Editing` tool-call row, an agent message, or a plan card — clicking it opens the file directly in the viewer instead of failing the worktree path check.
 
 Recognized locations:
 
@@ -34,60 +50,88 @@ Recognized locations:
 
 These tabs are **read-only** — they're for inspecting what the agent wrote, not editing it — and the pane toolbar shows a badge identifying the file kind alongside its full path. Everything else (only those allow-listed directories, never arbitrary absolute paths) still goes through the standard worktree security boundary.
 
-## Read vs Edit Mode
+Click a file link or an unambiguous filename in an agent reply to open it. A link such as `src/main.rs:12:4-15:8` selects the corresponding range. In a tool call, click the path to inspect the file or its Git diff, and click the arrow for the tool details. When the file has both staged and unstaged edits, the unstaged diff opens first.
 
-Files open in read-only mode by default. Toggling into edit mode does **not** remount the editor — your cursor position, scroll offset, and undo stack are preserved as you switch in and out of edit mode.
+The viewer can also open Antigravity Markdown artifacts under `~/.gemini/antigravity-cli/brain/<conversation>/`. The read-only badge and the **Source** and **Preview** switch remain visible as the window narrows. Claudette respects the agent's configured directory and checks the file location each time the tab opens.
 
-Save with `⌘S` on macOS or `Ctrl+S` on Linux/Windows. The shortcut is scoped to the editor — it only fires when the editor has focus, so it won't collide with other panels.
+## Editing and saving
+
+Files open ready to edit. Agent-managed files and text files over 5 MiB are read-only.
+
+Save with `⌘S` on macOS or `Ctrl+S` on Linux/Windows.
+
+### External changes
+
+If an agent or another editor saves a file you have open, a clean tab follows the change. Undo brings back the previous contents. If you have unsaved edits, Claudette keeps your text. The solid dot marks your edits and the hollow ring indicates a change on disk.
+
+Click the ring to **discard your edits and reload**. To keep your version, save and review the overwrite prompt. Cancel leaves both versions untouched. A failed reload keeps your draft open. If you undo your last local edit after an external change, the editor shows the new disk version. Redo still brings back your draft.
+
+Git letters appear both in the Files panel and on open file tabs. **A** means added, **U** untracked, **M** modified, **R** renamed and **D** deleted. Folders show a count of changed files. Select a struck-through deletion to review the diff. The finder also includes ignored files, with limits on large folders.
 
 ## Editor Menubar
 
-Above the editor, Claudette renders a compact **File / Edit / View / Go** menubar that surfaces the editor's most useful commands without needing to remember Monaco's keyboard shortcuts. The same items work whether the file is open in read-only or edit mode; items that don't apply (Save on a clean file, Format Document on a binary) are disabled rather than hidden so the menus stay predictable.
+Above the editor, a **File / Edit / View / Go** menubar holds the common commands. Items that don't apply (such as Save on a clean file) are disabled.
 
 | Menu | Items |
 |------|-------|
 | **File** | Save, Revert to Saved, Reveal in Files Panel, Close File |
-| **Edit** | Undo, Redo, Find, Find and Replace, Format Document, Copy File Contents, Copy Path, Copy Relative Path |
-| **View** | Turn Word Wrap on/off, Show/Hide Minimap, Show/Hide Line Numbers, Zoom In/Out/Reset |
-| **Go** | Go to File (`⌘/Ctrl + P`), Go to Line, Go to Symbol |
+| **Edit** | Undo, Redo, Find, Find and Replace, Format Document, Rename Symbol, Quick Fix, Copy File Contents, Copy Path, Copy Relative Path |
+| **View** | Turn Word Wrap on/off, Show/Hide Minimap, Show/Hide Line Numbers, Git gutter comparison base, Zoom In/Out/Reset |
+| **Go** | Go to File (`⌘/Ctrl + P`), Go to Line, Go to Symbol, Go to Definition, Find References, Go Back, Next/Previous Problem, Next/Previous Change |
 
-**Reveal in Files** opens the right-sidebar Files panel, expands the path's parent directories, and selects the file. **Copy Path** copies the absolute on-disk path (joined with the workspace's worktree root), and **Copy Relative Path** copies the workspace-relative form.
+**Reveal in Files** opens the right-sidebar Files panel, expands the path's parent directories, and selects the file. **Copy Path** copies the absolute on-disk path, and **Copy Relative Path** copies the workspace-relative form.
 
-The **View** toggles persist across windows and restarts — Word Wrap, Minimap, Line Numbers, and Zoom are stored as app settings (`editor_word_wrap`, `editor_minimap_enabled`, `editor_line_numbers`, `editor_font_zoom`) and hydrate on startup. **Zoom** is clamped to a 0.7×–2.0× range; **Reset Zoom** returns the editor to 100%.
+The **View** toggles persist across restarts. **Zoom** ranges from 0.7× to 2.0×; **Reset Zoom** returns the editor to 100%.
+
+## Editing
+
+- **Indentation** is detected from the file when it loads. **Tab** moves to the next stop, **Shift+Tab** removes a level and vertical guides show the spacing. For a new file the default is four spaces.
+- **Multiple cursors**: `⌘/Ctrl + D` adds the next occurrence, `⌘/Ctrl + Shift + L` selects all occurrences and `⌥⌘↑` / `⌥⌘↓` (`Ctrl+Alt+↑` / `↓`) add a cursor above or below. Column selection is supported.
+- **Lines**: `⌘/Ctrl + /` toggles comments, `⌥↑` / `⌥↓` move lines, `⇧⌥↑` / `⇧⌥↓` copy them and `⌘/Ctrl + Shift + K` deletes them.
+- The editor also closes brackets, matches bracket pairs, folds blocks, suggests words or completions (`Ctrl+Space`), highlights occurrences and opens links.
+- **Find** supports whole word, regular expressions and search within the selection.
+- Selected spaces and tabs show as dots and arrows.
+
+### Format Document
+
+Press `⇧⌥F` on macOS and Windows or `Ctrl+Shift+I` on Linux, or use **Edit → Format Document**, the right-click menu or the command palette. Formatting is one undo step and keeps the cursor in place.
+
+- **JSON** is laid out with one entry per line. Key order, numbers and comments stay as they are. Blank lines are removed.
+- **CSS, SCSS and LESS**, **JavaScript and TypeScript** (with JSX) and **HTML** are re-indented and lose trailing spaces. Lines are never joined or split. Strings, template literals, regular expressions, comments and the contents of `<pre>`, `<textarea>`, `<script>` and `<style>` are not changed.
+
+If a bracket, tag or quote has no match, nothing changes and a message names the line. Other file types have no formatter of their own. A [language server](/claudette/features/language-servers/) that can format is used instead, for any language.
+
+### Go to Symbol
+
+Press `⌘/Ctrl + Shift + O` or use **Go → Go to Symbol** for a list of what the file declares: functions, classes, JSON and YAML keys, CSS rules, HTML elements, Markdown headings and more. Type to filter. Moving through the list shows each symbol in the editor, `Enter` stays there and `Escape` returns to where you were. The list comes from a quick scan of the text, so unusual declarations can be missing.
+
+### JSON errors
+
+Syntax errors in JSON files are underlined. Point at one to read the message. Comments are allowed, and trailing commas only in `.jsonc` files and `bun.lock`. `.json5`, `.jsonl` and `.ndjson` files are not checked. While a JSON language server runs, its messages are shown instead.
 
 ## Theme Sync
 
-Monaco's theme follows Claudette's app theme automatically. Pick a theme in `Settings > Appearance` and the editor restyles immediately, with no reload required. The same is true for dynamic colour changes — the editor observes the active theme and updates in real time.
+The editor follows Claudette's app theme. Pick a theme in `Settings > Appearance` and the editor restyles immediately.
 
 See [Theming](/claudette/features/theming/) for the full list of bundled themes.
 
-## Syntax Highlighting & Language Services
+## Syntax Highlighting
 
-Language detection is automatic — Monaco picks the language from the file extension, so opening `app.tsx` gives you TypeScript, `styles.css` gives you CSS, and so on.
+The language is chosen from the filename, extension or first line. Use **Settings → Plugins → Language grammars** to turn highlighting on or off for additional languages. Open tabs keep their edits, caret and undo history. The same grammar also applies to diffs and fenced code blocks in chat.
 
-Dedicated language services run for:
+For plugin grammars, common TextMate matches, begin/end pairs and local includes are supported. Some expressions such as lookbehind and backreferences are skipped. Diffs color one line at a time, so the middle of a multiline comment can appear as code.
 
-- **TypeScript / JavaScript** — full type-aware highlighting and diagnostics
-- **JSON** — schema-aware validation and formatting
-- **CSS / SCSS / LESS** — property and value validation
-- **HTML / Handlebars / Razor** — tag and attribute completion
-
-Each language service runs in its own web worker, so typing latency stays snappy on larger files. Everything is bundled with the app — no CDN fetches, no network required.
+Type checking, completions, definitions and renames come from the [language servers](/claudette/features/language-servers/) you have installed. Without one, the editor suggests words from the file.
 
 ## Not the Diff Viewer
 
-The Monaco editor is for **opening and editing files**. The [diff viewer](/claudette/features/diff-viewer/) is a separate component that uses Shiki for syntax highlighting and is optimised for reviewing hunks of changed code rather than free-form editing. Both can be open at the same time as separate tabs.
+The editor is for **opening and editing files**. The [diff viewer](/claudette/features/diff-viewer/) is a separate view for reviewing hunks of changed code. Both can be open at the same time as separate tabs.
 
 ## Defaults
 
-The editor ships with these defaults:
-
 | Setting | Value | Toggle |
 |---------|-------|--------|
-| Font | Default mono stack (matches the rest of the app) | — |
 | Font size | 13px (Zoom 1.0×) | **View → Zoom In / Zoom Out / Reset Zoom** |
 | Line numbers | On | **View → Show/Hide Line Numbers** |
 | Word wrap | On | **View → Turn Word Wrap On/Off** |
 | Minimap | Off | **View → Show/Hide Minimap** (also in **Settings → Editor**) |
-| Sticky scroll | Off | — |
-| Whitespace rendering | On selection only | — |

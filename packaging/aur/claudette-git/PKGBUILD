@@ -5,28 +5,38 @@ pkgname=claudette-git
 _pkgname=claudette
 pkgver=0.24.0.r0.g0000000
 pkgrel=1
-pkgdesc="Desktop orchestrator for parallel Claude Code agents (Tauri 2 + React) — built from main"
+pkgdesc="Desktop orchestrator for parallel Claude Code agents — built from main"
 arch=('x86_64' 'aarch64')
 url="https://github.com/utensils/Claudette"
 license=('MIT')
 
+# Keep aligned with claudette-bin: the same payload.
 depends=(
-  'webkit2gtk-4.1'
-  'gtk3'
-  'libsoup3'
-  'libayatana-appindicator'
-  'librsvg'
   'alsa-lib'
-  'openssl'
+  'fontconfig'    # fc-match finds faces for other scripts
+  'gcc-libs'
+  'glibc'
+  # winit and glow load these at run time.
+  'libglvnd'
+  'libx11'
+  'libxcursor'
+  'libxi'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'libxrandr'
+  'wayland'
   'git'
 )
 
 optdepends=(
   'claude-code: drive Claude Code sessions (the primary use case)'
-  'xdg-desktop-portal-gtk: native file dialogs (GTK-based DEs: XFCE, MATE, Cinnamon)'
-  'xdg-desktop-portal-gnome: native file dialogs (GNOME)'
-  'xdg-desktop-portal-kde: native file dialogs (KDE Plasma)'
-  'xdg-desktop-portal-hyprland: native file dialogs (Hyprland)'
+  'zenity: native file dialogs (GTK desktops)'
+  'kdialog: native file dialogs (KDE Plasma)'
+  'xdg-utils: open links and files'
+  'libnotify: desktop notifications'
+  'ttf-dejavu: check marks and other symbols'
+  'noto-fonts-cjk: Chinese, Japanese and Korean text'
+  'noto-fonts-emoji: emoji'
   'github-cli: GitHub PR / issue / CI integration via scm-github plugin'
   'glab: GitLab PR / pipeline integration via scm-gitlab plugin'
   'direnv: per-workspace env activation via env-direnv plugin'
@@ -36,19 +46,21 @@ optdepends=(
 )
 
 makedepends=(
-  'git'
-  'rust>=1.94'
+  'rust>=1.99'
   'cargo'
-  'bun'
+  'bun'           # builds the documents' block kit
+  'cmake'         # aws-lc-sys build
+  'perl'          # aws-lc-sys build
   'pkgconf'
-  'webkit2gtk-4.1'
-  'gtk3'
-  'libsoup3'
-  'libayatana-appindicator'
-  'librsvg'
   'alsa-lib'
-  'openssl'
-  'patchelf'
+  'libx11'
+  'libxcursor'
+  'libxi'
+  'libxkbcommon'
+  'libxrandr'
+  'wayland'
+  'libglvnd'
+  'git'
 )
 
 provides=("${_pkgname}=${pkgver%.r*}" "claudette-cli=${pkgver%.r*}")
@@ -61,6 +73,14 @@ options=(!strip !debug !lto)
 # substitution `(... 'claudette::git+...')`.
 source=("${_pkgname}::git+${url}.git#branch=main")
 sha256sums=('SKIP')
+
+# libghostty-vt (the terminal) builds with Zig 0.15 only, and Arch's `zig`
+# is newer, so use the official build of the version upstream pins.
+_zigver=0.15.2
+source_x86_64=("https://ziglang.org/download/${_zigver}/zig-x86_64-linux-${_zigver}.tar.xz")
+source_aarch64=("https://ziglang.org/download/${_zigver}/zig-aarch64-linux-${_zigver}.tar.xz")
+sha256sums_x86_64=('02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239')
+sha256sums_aarch64=('958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f')
 
 # Arch convention for VCS pkgver:  <upstream-tag>.r<commits-since-tag>.g<short-sha>
 # e.g. 0.24.0.r17.g3fa19b0c
@@ -76,53 +96,30 @@ pkgver() {
 
 prepare() {
   cd "${_pkgname}"
-  cd src/ui
-  bun install --frozen-lockfile
-  cd ../..
+  (cd kit && bun install --frozen-lockfile)
 }
 
 build() {
   cd "${_pkgname}"
 
   export CARGO_HOME="${srcdir}/cargo-home"
-  cargo install \
-    --locked \
-    --root "${srcdir}/cargo-bin" \
-    --version "^2" \
-    tauri-cli
-  export PATH="${srcdir}/cargo-bin/bin:${PATH}"
-
-  local target
-  case "$CARCH" in
-    x86_64)  target="x86_64-unknown-linux-gnu"  ;;
-    aarch64) target="aarch64-unknown-linux-gnu" ;;
-  esac
-
-  scripts/stage-cli-sidecar.sh "${target}"
-
-  cargo tauri build \
-    --target "${target}" \
-    --bundles deb \
-    --no-default-features \
-    --features tauri/custom-protocol,server,voice,alternative-backends \
-    --verbose
+  export PATH="${srcdir}/zig-${CARCH}-linux-${_zigver}:${PATH}"
+  scripts/package-egui-linux.sh
 }
 
 package() {
   cd "${_pkgname}"
 
-  local target debfile
+  local debfile
   case "$CARCH" in
-    x86_64)  target="x86_64-unknown-linux-gnu"; debfile="Claudette_*_amd64.deb" ;;
-    aarch64) target="aarch64-unknown-linux-gnu"; debfile="Claudette_*_arm64.deb" ;;
+    x86_64)  debfile="Claudette_*_amd64.deb" ;;
+    aarch64) debfile="Claudette_*_arm64.deb" ;;
   esac
 
-  # Glob the .deb filename — pkgver above is VCS-derived, but the
-  # bundler stamps the .deb with the workspace Cargo.toml's version
-  # field (`0.24.0` at this commit). Either resolves to one file in
-  # the bundle dir.
+  # pkgver is VCS-derived; the .deb carries the version in src-egui/Cargo.toml.
   local deb
-  deb="$(echo target/"${target}"/release/bundle/deb/${debfile})"
+  deb="$(ls -t target/release-egui/bundle/deb/${debfile} | head -n 1)"
+  [[ -f "${deb}" ]] || { echo "missing ${debfile}" >&2; return 1; }
   bsdtar -xf "${deb}" -C "${srcdir}"
   bsdtar -xpf "${srcdir}/data.tar."* -C "${pkgdir}/"
 

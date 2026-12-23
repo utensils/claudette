@@ -1,5 +1,6 @@
 [workspace]
-members = ["src-tauri", "src-server", "src-cli", "src-mobile"]
+members = ["src-server", "src-cli", "src-mobile", "src-egui"]
+exclude = ["vendor"]
 resolver = "2"
 
 [package]
@@ -23,11 +24,10 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 which = "7"
 dirs = "6"
-open = "5"
 mlua = { version = "0.10", features = ["luau", "serialize", "async", "send"] }
 flate2 = "1"
 # Pure-Rust minisign signature verification. Already in our dep tree
-# transitively via tauri-plugin-updater; pulling it in directly so the
+# transitively via other crates; pulling it in directly so the
 # community-registry signature check has a stable, named dep. We only
 # verify (never sign) on the client, so the verifier-only crate is the
 # right shape and keeps the binary slim.
@@ -37,13 +37,13 @@ minisign-verify = "0.2"
 # (Linux), and ReadDirectoryChangesW (Windows) — single API across all
 # three target platforms.
 notify = "7"
-rand = "0.8"
+rand = "0.9"
 sha2 = "0.10"
 tar = "0.4"
 tempfile = "3"
-# WSS client transport shared between the desktop binary (`claudette-tauri`)
+# WSS client transport shared between the desktop binary (`claudette-egui`)
 # and the mobile binary (`claudette-mobile`). Lives in `src/transport/`.
-# `rustls-tls-webpki-roots` matches the existing `claudette-tauri` setup so
+# `rustls-tls-webpki-roots` matches the existing desktop setup so
 # feature unification keeps a single tokio-tungstenite build across the
 # workspace.
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
@@ -64,7 +64,7 @@ interprocess = { version = "2", features = ["tokio"] }
 llm-prices = "1.8.0"
 # Structured, span-aware logging. We use `tracing` macros across the
 # library and binary crates and configure the subscriber from
-# `claudette::logging::init` (called once from src-tauri/src/main.rs).
+# `claudette::logging::init` (called once from `src-egui/src/log_filter.rs`).
 # `tracing-subscriber` provides the layered filter + format pipeline;
 # `tracing-appender` adds non-blocking, daily-rotated file output that
 # `claudette::logging` pairs with a startup retention sweep so old log
@@ -97,7 +97,11 @@ winreg = "0.55"
 windows-sys = { version = "0.61", features = [
     "Win32_Media_Audio",
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
 # Pure-Rust audio playback, Windows-only (macOS/Linux already shell out
@@ -140,3 +144,179 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# The Zig terminal core is the longest step of a clean debug build. Any
+# `opt-level` of "s" or "z" makes its build script use `ReleaseSmall`, which
+# compiles in about 30 s instead of 52 s (`Debug` would be too slow to use).
+[profile.dev.package.libghostty-vt-sys]
+opt-level = "s"
+
+# The shipping profile for `claudette-egui` and the CLI bundled with it
+# (`make build`, the package scripts, Nix, CI and nightly). Speed on every
+# interactive/frame-loop path (`claudette-egui` at `opt-level = 2`, rendering /
+# text / layout / terminal / diff / markdown hot crates at `opt-level = 3`),
+# with genuinely cold crates (networking, TLS, SQLite, Luau, shader compiler,
+# accessibility, logging, URL/IDNA, embedded server) sized down so the binary
+# stays lean without giving up scrolling, typing, or open latency.
+[profile.release-egui]
+inherits = "release"
+opt-level = 2
+lto = "fat"
+strip = "symbols"
+codegen-units = 1
+
+# Frame-loop, rendering, text shaping, diff, and terminal hot paths: full speed.
+[profile.release-egui.package.egui]
+opt-level = 3
+[profile.release-egui.package.epaint]
+opt-level = 3
+[profile.release-egui.package.eframe]
+opt-level = 3
+[profile.release-egui.package.egui-wgpu]
+opt-level = 3
+[profile.release-egui.package.wgpu]
+opt-level = 3
+[profile.release-egui.package.wgpu-core]
+opt-level = 3
+[profile.release-egui.package.wgpu-hal]
+opt-level = 3
+[profile.release-egui.package.vello_cpu]
+opt-level = 3
+[profile.release-egui.package.vello_common]
+opt-level = 3
+[profile.release-egui.package.kurbo]
+opt-level = 3
+[profile.release-egui.package.harfrust]
+opt-level = 3
+[profile.release-egui.package.skrifa]
+opt-level = 3
+[profile.release-egui.package.read-fonts]
+opt-level = 3
+[profile.release-egui.package.pulldown-cmark]
+opt-level = 3
+[profile.release-egui.package.similar]
+opt-level = 3
+[profile.release-egui.package.libghostty-vt-sys]
+opt-level = 3
+
+# Off-frame-path / cold crates: size-optimised (no impact on 120 Hz scroll or typing).
+[profile.release-egui.package.claudette]
+opt-level = "s"
+[profile.release-egui.package.claudette-server]
+opt-level = "z"
+[profile.release-egui.package.libsqlite3-sys]
+opt-level = "s"
+[profile.release-egui.package.rusqlite]
+opt-level = "s"
+[profile.release-egui.package.aws-lc-sys]
+opt-level = "s"
+[profile.release-egui.package.mlua]
+opt-level = "s"
+[profile.release-egui.package.mlua-sys]
+opt-level = "s"
+[profile.release-egui.package.naga]
+opt-level = "z"
+[profile.release-egui.package.codespan-reporting]
+opt-level = "z"
+[profile.release-egui.package.reqwest]
+opt-level = "z"
+[profile.release-egui.package.hyper]
+opt-level = "z"
+[profile.release-egui.package.hyper-util]
+opt-level = "z"
+[profile.release-egui.package.hyper-rustls]
+opt-level = "z"
+[profile.release-egui.package.http]
+opt-level = "z"
+[profile.release-egui.package.http-body-util]
+opt-level = "z"
+[profile.release-egui.package.httparse]
+opt-level = "z"
+[profile.release-egui.package.tower]
+opt-level = "z"
+[profile.release-egui.package.tower-http]
+opt-level = "z"
+[profile.release-egui.package.rustls]
+opt-level = "z"
+[profile.release-egui.package.rustls-webpki]
+opt-level = "z"
+[profile.release-egui.package.rustls-platform-verifier]
+opt-level = "z"
+[profile.release-egui.package.tokio-rustls]
+opt-level = "z"
+[profile.release-egui.package.tungstenite]
+opt-level = "z"
+[profile.release-egui.package.tokio-tungstenite]
+opt-level = "z"
+[profile.release-egui.package.tokio]
+opt-level = "s"
+[profile.release-egui.package.tokio-util]
+opt-level = "z"
+[profile.release-egui.package.futures-util]
+opt-level = "z"
+[profile.release-egui.package.url]
+opt-level = "z"
+[profile.release-egui.package.idna]
+opt-level = "z"
+[profile.release-egui.package.idna_adapter]
+opt-level = "z"
+[profile.release-egui.package.icu_locale_core]
+opt-level = "z"
+[profile.release-egui.package.icu_normalizer]
+opt-level = "z"
+[profile.release-egui.package.icu_properties]
+opt-level = "z"
+[profile.release-egui.package.icu_provider]
+opt-level = "z"
+[profile.release-egui.package.zerovec]
+opt-level = "z"
+[profile.release-egui.package.tracing-subscriber]
+opt-level = "z"
+[profile.release-egui.package.tracing-appender]
+opt-level = "z"
+[profile.release-egui.package.chrono]
+opt-level = "s"
+[profile.release-egui.package.time]
+opt-level = "z"
+[profile.release-egui.package.llm-prices]
+opt-level = "z"
+[profile.release-egui.package.minisign-verify]
+opt-level = "z"
+[profile.release-egui.package.muda]
+opt-level = "z"
+[profile.release-egui.package.tray-icon]
+opt-level = "z"
+[profile.release-egui.package.winit]
+opt-level = "z"
+[profile.release-egui.package.portable-pty]
+opt-level = "z"
+[profile.release-egui.package.interprocess]
+opt-level = "z"
+[profile.release-egui.package.notify]
+opt-level = "z"
+[profile.release-egui.package.tar]
+opt-level = "z"
+[profile.release-egui.package.qrcodegen]
+opt-level = "z"
+[profile.release-egui.package.accesskit]
+opt-level = "z"
+[profile.release-egui.package.accesskit_consumer]
+opt-level = "z"
+[profile.release-egui.package.accesskit_macos]
+opt-level = "z"
+[profile.release-egui.package.accesskit_winit]
+opt-level = "z"
+[profile.release-egui.package.regex-automata]
+opt-level = "s"
+[profile.release-egui.package.regex-syntax]
+opt-level = "z"
+[profile.release-egui.package.serde_json]
+opt-level = "s"
+[profile.release-egui.package.security-framework]
+opt-level = "z"
+
+# Arabic and Hebrew text: see `vendor/epaint/CLAUDETTE.md`.
+[patch.crates-io]
+# The app redraws only what changed: see `vendor/eframe/CLAUDETTE.md`.
+eframe = { path = "vendor/eframe" }
+epaint = { path = "vendor/epaint" }

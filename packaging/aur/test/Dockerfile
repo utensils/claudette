@@ -56,50 +56,43 @@ RUN pacman -Sy --noconfirm archlinux-keyring && \
         base-devel \
         git \
         sudo \
-        # Tauri 2 runtime deps (mirrors PKGBUILD `depends`) — keeps
+        # Runtime deps (mirrors PKGBUILD `depends`) — keeps
         # `pacman -U` of our built .pkg.tar.zst from re-resolving
         # the whole tree at install time
-        webkit2gtk-4.1 \
-        gtk3 \
-        libsoup3 \
-        libayatana-appindicator \
-        librsvg \
         alsa-lib \
-        openssl \
+        libglvnd \
+        mesa \
+        libx11 \
+        libxcursor \
+        libxi \
+        libxrandr \
+        libxkbcommon \
+        libxkbcommon-x11 \
+        wayland \
         # Source-build toolchain (claudette + claudette-git
         # PKGBUILDs need these even if the user is only testing
         # claudette-bin — pre-baking keeps iteration fast)
         rust \
         cargo \
         bun \
+        cmake \
+        perl \
         pkgconf \
-        patchelf \
         # XFCE desktop: xfwm4 (WM) + xfdesktop (desktop with
         # right-click menu + .desktop icon launcher) + xfce4-panel
         # (taskbar + app menu) + thunar (file browser) + xfce4-
         # session (manages startup). xfce4-goodies pulls in
         # xfce4-terminal, xfce4-taskmanager, xfce4-screenshooter
         # — useful when poking at a freshly-installed Claudette.
-        # dbus is added explicitly so libayatana-appindicator and
-        # the rest of the tray surface can attach to the session
-        # bus (without it the GUI logs DBus warnings on startup).
+        # dbus is added explicitly so the tray (a StatusNotifierItem)
+        # can attach to the session bus (without it the GUI logs DBus warnings on startup).
         xorg-xinit \
         xfce4 \
         xfce4-goodies \
         dbus \
         ttf-dejavu \
         ttf-liberation \
-        # File-dialog backends for Tauri 2's `tauri-plugin-dialog`.
-        # The plugin uses `rfd`'s xdg-portal path on Linux, which
-        # routes through `org.freedesktop.portal.FileChooser` over
-        # DBus. Without a portal daemon + matching backend the
-        # FileChooser call panics and takes the app with it
-        # (observed: clicking "Browse" in Claudette crashes the
-        # process). `xdg-desktop-portal` is the daemon;
-        # `xdg-desktop-portal-gtk` is the GTK3-flavored backend
-        # that XFCE pairs with cleanly. `zenity` is a separate
-        # fallback path some rfd codepaths take when the portal
-        # is reachable but the file-chooser interface is missing.
+        # File-dialog backends: the portal, with zenity as the fallback.
         xdg-desktop-portal \
         xdg-desktop-portal-gtk \
         zenity \
@@ -151,15 +144,6 @@ RUN useradd -m -G wheel -s /bin/bash builder && \
     echo "builder:builder" | chpasswd && \
     echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/00-builder && \
     chmod 0440 /etc/sudoers.d/00-builder
-
-# Pre-install tauri-cli system-wide so the "Claudette Dev"
-# desktop launcher can run `cargo tauri dev` against the cloned
-# project without a per-user setup. Installing as root with
-# `--root /usr/local` lands the binary at /usr/local/bin/cargo-tauri
-# which is on every user's PATH. Under Rosetta this build takes
-# 3-5 min during the image build — paid once so cold-start of the
-# dev loop is much faster.
-RUN cargo install --root /usr/local --version "^2" --locked tauri-cli
 
 # Remove the XFCE screensaver + power manager. They're useful on
 # real desktops but in a container they only get in the way:

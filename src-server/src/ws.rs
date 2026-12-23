@@ -22,7 +22,7 @@ use crate::auth::ServerConfig;
 use crate::handler;
 use crate::host::RpcHost;
 
-/// Server-side application state — mirrors src-tauri's AppState but without Tauri dependencies.
+/// Server-side application state — the headless counterpart of the desktop app's state.
 pub struct ServerState {
     pub db_path: PathBuf,
     pub worktree_base_dir: RwLock<PathBuf>,
@@ -35,13 +35,13 @@ pub struct ServerState {
     /// without bundled plugins) keep working.
     pub plugins: Option<RwLock<PluginRegistry>>,
     /// mtime-keyed env cache shared across all env-provider resolutions.
-    /// Wrapped in an `Arc` to match the Tauri-side `AppState` shape and
+    /// Wrapped in an `Arc` to match the desktop app's shape and
     /// keep ownership cheap when the handler hands a reference into
     /// `resolve_with_registry`.
     pub env_cache: Arc<EnvCache>,
     /// Cached `claude --help` parse, populated lazily on the first
     /// `send_chat_message` call and reused on subsequent turns. Mirrors
-    /// the Tauri `AppState::claude_flag_defs` cache; the server doesn't
+    /// the desktop app's flag cache; the server doesn't
     /// run an explicit boot-time discovery task because there's no UI
     /// surface here that needs the flags eagerly. `None` means "not yet
     /// attempted"; `Some(Ok(_))` / `Some(Err(_))` cache the result so
@@ -71,8 +71,8 @@ pub struct AgentSessionState {
     /// Env baked into the agent's spawn at the start of this session.
     /// Subsequent turns compare freshly-resolved env against this
     /// snapshot; on drift, the session is evicted so the next turn
-    /// respawns with the new env. Mirrors `AppState::session_resolved_env`
-    /// on the Tauri side.
+    /// respawns with the new env. Mirrors the
+    /// desktop app.
     pub session_resolved_env: EnvMap,
     /// Long-lived Claude CLI subprocess. Established lazily on the first
     /// `send_chat_message` call and reused for every subsequent turn so the
@@ -150,7 +150,7 @@ impl ServerState {
 
     /// Construct a `ServerState` with a discovered plugin registry, so
     /// agents launched via the remote server pick up `.envrc` / mise /
-    /// dotenv / nix-devshell env activation the same way the Tauri path
+    /// dotenv / nix-devshell env activation the same way the desktop path
     /// does.
     pub fn new_with_plugins(
         db_path: PathBuf,
@@ -361,7 +361,11 @@ async fn establish(
         if let Some(session_token) = params.get("session_token").and_then(|t| t.as_str()) {
             let mut cfg = ctx.config.lock().await;
             if cfg.validate_session(session_token) {
-                let _ = cfg.save(&ctx.config_path);
+                // `last_seen` only; the session is valid whether or not it persists.
+                let saved = cfg.save(&ctx.config_path).map_err(|e| e.to_string());
+                if let Err(e) = saved {
+                    tracing::warn!(target: "claudette::ws", peer = %addr, error = %e, "failed to persist session last_seen");
+                }
                 let server_name = cfg.server.name.clone();
                 drop(cfg);
 
@@ -387,7 +391,20 @@ async fn establish(
 
             let mut cfg = ctx.config.lock().await;
             if let Some(session_token) = cfg.pair(pairing_token, client_name) {
-                let _ = cfg.save(&ctx.config_path);
+                let saved = cfg.save(&ctx.config_path).map_err(|e| e.to_string());
+                if let Err(e) = saved {
+                    // An unsaved session would vanish on restart: undo it and
+                    // tell the client rather than hand out a token that won't last.
+                    cfg.revoke_session(&session_token);
+                    drop(cfg);
+                    tracing::error!(target: "claudette::ws", peer = %addr, error = %e, "failed to persist new pairing");
+                    let err = serde_json::json!({
+                        "id": id,
+                        "error": {"code": -3, "message": "Server failed to save the pairing; try again"}
+                    });
+                    send_message(&writer, &err).await;
+                    continue;
+                }
                 let server_name = cfg.server.name.clone();
                 drop(cfg);
 
@@ -555,14 +572,21 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
             let revoked = {
                 let mut cfg = config.lock().await;
                 let revoked = cfg.revoke_session(&session_token);
-                let _ = cfg.save(&config_path);
-                revoked
+                let saved = cfg.save(&config_path).map_err(|e| e.to_string());
+                (revoked, saved)
             };
+            let (revoked, saved) = revoked;
+            if let Err(e) = &saved {
+                tracing::error!(target: "claudette::ws", peer = %addr, error = %e, "failed to persist session revocation");
+            }
             // End every other connection still using this token.
             let _ = revocations.send(session_token.clone());
             send_message(
                 &writer,
-                &handler::rpc_envelope(id, Ok(serde_json::json!({ "revoked": revoked }))),
+                &handler::rpc_envelope(
+                    id,
+                    saved.map(|()| serde_json::json!({ "revoked": revoked })),
+                ),
             )
             .await;
             tracing::info!(target: "claudette::ws", peer = %addr, "client revoked its session");

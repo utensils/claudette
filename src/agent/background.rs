@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 /// the single destination for the workspace's unified provisioning +
 /// agent-shell transcript: env-provider stdout/stderr, the
 /// `.claudette.json` setup script, every chat session's Bash tool
-/// commands (foreground and the mirror of background tasks). xterm.js
+/// commands (foreground and the mirror of background tasks). The terminal
 /// tails this one file; the tab created on workspace create/fork
 /// points here from the start and never rebinds, so users can scroll
 /// back through the recent workspace transcript.
@@ -36,7 +36,7 @@ pub fn workspace_terminal_output_path(workspace_id: &str) -> PathBuf {
 /// in-place shrinkage (`tail_agent_task_file` resets when `len < offset`).
 ///
 /// 64 MiB / 32 MiB is enough scrollback for any practical debugging session
-/// while bounding the worst-case heap retained by the Tauri → xterm.js
+/// while bounding the worst-case heap retained by the file → terminal
 /// pipeline. See issue #937 for the OOM that motivated the cap.
 pub const TERMINAL_OUTPUT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const TERMINAL_OUTPUT_TAIL_BYTES: u64 = 32 * 1024 * 1024;

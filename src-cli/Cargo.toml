@@ -7,7 +7,7 @@ description = "Command-line client for the Claudette desktop app"
 
 [[bin]]
 # `cargo build` produces `target/release/claudette` — the user-facing
-# binary name. The Tauri GUI's main binary was renamed to
+# binary name. The GUI's main binary was renamed to
 # `claudette-app` in the same change to clear the way.
 name = "claudette"
 path = "src/main.rs"
@@ -39,7 +39,7 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # `OpenProcess + GetExitCodeProcess` to detect stale discovery files.
-# Mirrors the same probe used by `claudette-tauri::boot_probation::is_pid_alive`,
+# Mirrors the probe in the desktop app's `os::boot_probation::is_pid_alive`,
 # pinned to the same 0.61.x major already pulled in by the wider workspace.
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

@@ -13,7 +13,7 @@ Open a pull request for the current branch against `main`.
 
 ## Steps
 
-1. **Pre-flight checks** — Run what applies to what changed (see "Before you commit" in `AGENTS.md`). `make check` runs everything CI checks on a PR except the platform jobs; if `src-tauri/` changed, also run `make check-tauri`, which CI does not run. Fix any failure before proceeding; never delete tests or weaken assertions to get green. If only docs or agent instructions changed, say in the PR that no code checks applied.
+1. **Pre-flight checks** — Run what applies to what changed (see "Before you commit" in `AGENTS.md`). `make check` runs everything CI checks on a PR except the platform jobs. Fix any failure before proceeding; never delete tests or weaken assertions to get green. If only docs or agent instructions changed, say in the PR that no code checks applied.
 
 2. **Rebase on origin/main** — Ensure the branch is up to date:
    - Run `git fetch origin main` and `git rebase origin/main`
@@ -31,7 +31,7 @@ Open a pull request for the current branch against `main`.
    - **Linked Issue:** `Closes #N`
    - **Summary:** what changed and why, in a few bullets. Call out any intentional behavior change (see "Regression discipline" in `AGENTS.md`) and anything a reviewer should look at closely. A mermaid diagram helps for schema changes, new flows or architectural changes.
    - **Screenshots:** before/after for UI changes, otherwise "N/A"
-   - **UAT Plan:** concrete checklist steps a reviewer can follow, with the exact commands, UI path and expected result. Name anything CI doesn't cover that you verified locally (`claudette-tauri` tests, ESLint, Windows) or couldn't.
+   - **UAT Plan:** concrete checklist steps a reviewer can follow, with the exact commands, UI path and expected result. Name anything CI doesn't cover that you verified locally (Windows, packaging scripts, the mobile web UI) or couldn't.
    - **Checklist:** the template's checklist, ticked honestly
 
 6. **Push and create** — Push the branch and open the PR:

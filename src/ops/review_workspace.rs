@@ -34,7 +34,7 @@ use crate::pr_review::model::harness_allowed;
 use crate::pr_review::prompt::{BaseDiff, PullRequestVars, ReviewAgain, build_review_prompt};
 use crate::workspace_alloc::allocate_workspace_name;
 
-use super::code_trust::{StopSessions, replace_with_untrusted};
+use super::code_trust::{StopSessions, hold, replace_and_hold};
 use super::review_base::refresh_base;
 use super::workspace::validate_repository_inputs;
 // Named by the module docs.
@@ -326,6 +326,10 @@ pub async fn create_review_workspace(
         )
         .map_err(OpsError::Db);
     match inserted {
+        Ok(None) if ws.code_trust.is_trusted() => {
+            // Without the record, restoring a checkpoint asks needlessly.
+            let _ = super::code_trust::needs_no_permission(db, &ws.id);
+        }
         Ok(None) => {}
         // Another process won. Its workspace is the review; ours goes.
         Ok(Some(winner)) => {
@@ -444,6 +448,7 @@ async fn refresh(
         )));
     }
     let (pr, head, base_diff) = fetch_commits(host, repo, params).await?;
+    let seen = git::head_commit(&current.worktree_path).await?;
     check_nothing_lost(&current, link.head_sha.as_deref(), &head).await?;
     // The fetch can take a while; a turn may have started in the meantime.
     if host.is_busy(id).await {
@@ -453,9 +458,14 @@ async fn refresh(
     // user switched to. That one is not ours to move: leave it, detached.
     let branch = Some(current.workspace.branch_name.as_str())
         .filter(|branch| is_review_branch(branch, params.number));
-    let same_code = link.head_sha.as_deref() == Some(head.as_str())
-        && git::head_commit(&current.worktree_path).await? == head;
     let move_files = async {
+        // Moved in another window since the checks above.
+        if git::head_commit(&current.worktree_path).await? != seen {
+            return Err(OpsError::Repo(format!(
+                "Review workspace '{}' was changed in the meantime. Review again.",
+                current.workspace.name
+            )));
+        }
         let moved = git::move_worktree(&current.worktree_path, branch, &head).await;
         moved.map_err(|e| {
             let name = &current.workspace.name;
@@ -478,12 +488,19 @@ async fn refresh(
     };
     // Unchanged code keeps the user's answer. Changed code never opens the
     // gate, even when the provider now says it is no fork.
-    if same_code || pr.code_trust().is_trusted() {
+    let same_code = link.head_sha.as_deref() == Some(head.as_str()) && seen == head;
+    // Either way no other window moves the files until the link names their
+    // commit.
+    let held = if same_code || pr.code_trust().is_trusted() {
+        let shared = hold(db, id).await?;
         move_files.await?;
+        (shared, None)
     } else {
-        replace_with_untrusted(db, hooks, host, id, move_files).await?;
-    }
+        let ((), alone) = replace_and_hold(db, hooks, host, id, move_files).await?;
+        (None, alone)
+    };
     db.set_review_head(id, &head, &pr.url, &pr.title)?;
+    drop(held);
     let review_again = match current.link.reviewed_sha.as_deref() {
         Some(reviewed) => new_commits(&current.worktree_path, reviewed, &head).await,
         None => None,

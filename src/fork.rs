@@ -14,17 +14,18 @@
 //!     copied so the fork comes up on the same model and reasoning
 //!     settings the user had picked on the parent.
 //!
-//! The heavy lifting lives here (rather than in `src-tauri`) so the logic
-//! is testable without a Tauri runtime.
+//! The heavy lifting lives here so the logic
+//! is testable without a running app.
 
 use std::path::{Path, PathBuf};
 
 use crate::db::Database;
 use crate::git;
 use crate::model::{
-    AgentStatus, ChatMessage, CheckpointFile, ConversationCheckpoint, TurnToolActivity, Workspace,
-    WorkspaceStatus,
+    AgentStatus, ChatMessage, CheckpointFile, CodeTrust, ConversationCheckpoint, TurnToolActivity,
+    Workspace, WorkspaceStatus,
 };
+use crate::ops::code_trust as permission;
 use crate::snapshot;
 use crate::workspace_alloc::{
     WorkspaceAllocation, WorkspaceAllocationError, allocate_workspace_name,
@@ -207,6 +208,10 @@ pub async fn fork_workspace_at_checkpoint(
     if let Some(path) = source_ws.worktree_path.as_deref() {
         source_ws.code_trust = crate::code_trust::effective(source_ws.code_trust, Path::new(path));
     }
+    // The files of an earlier turn may be from before the permission.
+    if permission::predates_permission(db, &source_ws.id, &checkpoint.created_at)? {
+        source_ws.code_trust = CodeTrust::Untrusted;
+    }
     let actual_path = git::create_worktree_from_ref(
         &repo.path,
         &new_branch_name,
@@ -275,6 +280,39 @@ async fn fork_after_worktree(
         code_trust: source_ws.code_trust,
     };
     db.insert_workspace(&new_ws)?;
+    let session_resumed = match populate_fork(db, &mut new_ws, source_ws, checkpoint, &actual_path)
+    {
+        Ok(resumed) => resumed,
+        Err(error) => {
+            // The caller removes the branch and checkout. Retire our new
+            // row too, including any copied messages and attachments.
+            let _ = db.delete_workspace(&new_ws.id);
+            return Err(error);
+        }
+    };
+    Ok(ForkOutcome {
+        workspace: new_ws,
+        session_resumed,
+    })
+}
+
+/// A complete runtime transcript would include later turns in an earlier
+/// fork. Those forks continue with only the messages through the checkpoint.
+pub fn can_resume_at(db: &Database, checkpoint: &ConversationCheckpoint) -> rusqlite::Result<bool> {
+    Ok(!checkpoint.chat_session_id.is_empty()
+        && db
+            .last_chat_message_id_for_session(&checkpoint.chat_session_id)?
+            .as_deref()
+            == Some(checkpoint.message_id.as_str()))
+}
+
+fn populate_fork(
+    db: &Database,
+    new_ws: &mut Workspace,
+    source_ws: &Workspace,
+    checkpoint: &ConversationCheckpoint,
+    actual_path: &str,
+) -> Result<bool, ForkError> {
     if let Some(o) = db.lookup_workspace_sort_order(&new_ws.id)? {
         new_ws.sort_order = o;
     }
@@ -288,6 +326,7 @@ async fn fork_after_worktree(
     }
 
     copy_history(db, &source_ws.id, &new_ws.id, checkpoint)?;
+    permission::copy_permission(db, &source_ws.id, &new_ws.id)?;
 
     // Per-chat-session preferences (model, provider, fast-mode, effort
     // tier) live in `app_settings` keyed by chat session id. Without
@@ -306,36 +345,20 @@ async fn fork_after_worktree(
         })?;
     copy_per_session_settings(db, &checkpoint.chat_session_id, &new_chat_session_id)?;
 
-    let session_resumed = if let Some(src_wt) = source_ws.worktree_path.as_deref() {
-        // The source's Claude CLI session id lives on the SOURCE chat
-        // session — the one this checkpoint was taken in — not on the
-        // workspace. Likewise the destination is the new workspace's
-        // default chat session, the same one `copy_history` populated.
-        let Some(projects_dir) = claude_projects_dir() else {
-            // No discoverable home directory — graceful skip, same as a
-            // missing transcript file. Fork still succeeds with a fresh
-            // Claude session.
-            return Ok(ForkOutcome {
-                workspace: new_ws,
-                session_resumed: false,
-            });
-        };
-        copy_claude_session(
+    if can_resume_at(db, checkpoint)?
+        && let Some(src_wt) = source_ws.worktree_path.as_deref()
+        && let Some(projects_dir) = claude_projects_dir()
+    {
+        return copy_claude_session(
             db,
             &checkpoint.chat_session_id,
             &new_chat_session_id,
             src_wt,
-            &actual_path,
+            actual_path,
             &projects_dir,
-        )?
-    } else {
-        false
-    };
-
-    Ok(ForkOutcome {
-        workspace: new_ws,
-        session_resumed,
-    })
+        );
+    }
+    Ok(false)
 }
 
 // Name + branch + path allocation lives in `crate::workspace_alloc`, shared
@@ -359,7 +382,16 @@ fn copy_history(
     new_ws_id: &str,
     checkpoint: &ConversationCheckpoint,
 ) -> Result<(), ForkError> {
-    let source_messages = db.list_messages_up_to(source_ws_id, &checkpoint.message_id)?;
+    let source_messages = db.messages_through(source_ws_id, &checkpoint.message_id, true)?;
+    let session = source_messages
+        .last()
+        .map(|m| m.chat_session_id.as_str())
+        .filter(|id| checkpoint.chat_session_id.is_empty() || *id == checkpoint.chat_session_id)
+        .ok_or_else(|| {
+            ForkError::InconsistentHistory(
+                "Checkpoint and message must belong to the same chat".into(),
+            )
+        })?;
 
     // The new workspace was just created and always has exactly one default
     // session. Anchor every copied message/checkpoint to it so the forked
@@ -375,6 +407,18 @@ fn copy_history(
     let mut msg_id_map: std::collections::HashMap<String, String> =
         std::collections::HashMap::with_capacity(source_messages.len());
 
+    // Look up attachment metadata in bounded pages, then copy at most
+    // one message's blobs at a time. Both prompts and deliveries keep
+    // their origin and tool-use link, with fresh database ids.
+    let mut attached = std::collections::HashSet::new();
+    for page in source_messages.chunks(256) {
+        let ids = page.iter().map(|m| m.id.as_str()).collect::<Vec<_>>();
+        attached.extend(
+            db.list_attachment_metadata(&ids)?
+                .into_iter()
+                .map(|a| a.message_id),
+        );
+    }
     for msg in &source_messages {
         let new_id = uuid::Uuid::new_v4().to_string();
         msg_id_map.insert(msg.id.clone(), new_id.clone());
@@ -395,11 +439,24 @@ fn copy_history(
             cache_creation_tokens: msg.cache_creation_tokens,
             scheduled_task_id: msg.scheduled_task_id.clone(),
         };
-        db.insert_chat_message(&copied)?;
+        if attached.contains(&msg.id) {
+            let mut attachments = db.list_attachments_for_message(&msg.id)?;
+            for a in &mut attachments {
+                a.id = uuid::Uuid::new_v4().to_string();
+                a.message_id.clone_from(&copied.id);
+            }
+            db.insert_message_with_attachments(&copied, &attachments)?;
+        } else {
+            db.insert_chat_message(&copied)?;
+        }
     }
 
     let source_checkpoints = db.list_checkpoints_up_to(source_ws_id, checkpoint.turn_index)?;
-    let source_turn_data = db.list_completed_turns(source_ws_id)?;
+    let source_turn_data = if checkpoint.chat_session_id.is_empty() {
+        db.list_completed_turns(source_ws_id)?
+    } else {
+        db.list_completed_turns_for_session(session)?
+    };
     let activities_by_cp: std::collections::HashMap<String, Vec<TurnToolActivity>> =
         source_turn_data
             .into_iter()
@@ -407,6 +464,13 @@ fn copy_history(
             .collect();
 
     for cp in source_checkpoints {
+        if cp.chat_session_id.is_empty() {
+            if !msg_id_map.contains_key(&cp.message_id) {
+                continue;
+            }
+        } else if cp.chat_session_id != session {
+            continue;
+        }
         let new_cp_id = uuid::Uuid::new_v4().to_string();
         let new_msg_id = msg_id_map.get(&cp.message_id).ok_or_else(|| {
             ForkError::InconsistentHistory(format!(
@@ -558,8 +622,7 @@ fn copy_claude_session(
 /// must carry from source → destination so the new workspace's toolbar
 /// renders with the same picker state the user had open at fork time.
 ///
-/// These mirror exactly the prefixes the frontend writes from
-/// `src/ui/src/components/chat/applySelectedModel.ts` — keep them in
+/// These mirror exactly the prefixes the model picker writes; keep them in
 /// sync if a new per-session toolbar control is added. Order is not
 /// significant; we copy whichever keys exist.
 const FORK_COPIED_SESSION_SETTING_PREFIXES: &[&str] =
@@ -813,6 +876,91 @@ mod tests {
         }])
         .unwrap();
         db
+    }
+
+    #[test]
+    fn only_the_latest_answer_of_the_chosen_chat_can_reuse_its_transcript() {
+        let db = setup_db_with_history();
+        let cp = db.get_checkpoint("cp2").unwrap().unwrap();
+        assert!(!can_resume_at(&db, &db.get_checkpoint("cp1").unwrap().unwrap()).unwrap());
+        assert!(can_resume_at(&db, &cp).unwrap());
+        let mut m = make_chat_msg(&db, "q", "w1", ChatRole::User, "later");
+        m.chat_session_id = db.create_chat_session("w1").unwrap().id;
+        db.insert_chat_message(&m).unwrap();
+        assert!(can_resume_at(&db, &cp).unwrap());
+        db.insert_chat_message(&make_chat_msg(&db, "q2", "w1", ChatRole::User, "later"))
+            .unwrap();
+        assert!(!can_resume_at(&db, &cp).unwrap());
+    }
+
+    #[test]
+    fn copy_history_preserves_only_the_selected_chat_and_its_prompt_and_deliveries() {
+        use crate::model::{Attachment, AttachmentOrigin};
+        let db = setup_db_with_history();
+        let other = db.create_chat_session("w1").unwrap().id;
+        for (id, role) in [("u", ChatRole::User), ("a", ChatRole::Assistant)] {
+            let mut msg = make_chat_msg(&db, id, "w1", role, id);
+            msg.chat_session_id = other.clone();
+            db.insert_chat_message(&msg).unwrap();
+        }
+        let mut cp = make_checkpoint(&db, "cp3", "w1", "a", 2, None);
+        cp.chat_session_id = other.clone();
+        db.insert_checkpoint(&cp).unwrap();
+        for (id, origin) in [
+            ("prompt", AttachmentOrigin::User),
+            ("reply", AttachmentOrigin::Agent),
+        ] {
+            db.insert_attachment(&Attachment {
+                id: id.into(),
+                message_id: "u".into(),
+                filename: format!("{id}.txt"),
+                media_type: "text/plain".into(),
+                data: vec![1, 2, 3],
+                width: None,
+                height: None,
+                size_bytes: 3,
+                created_at: String::new(),
+                origin,
+                tool_use_id: (origin == AttachmentOrigin::Agent).then(|| "read-123".into()),
+            })
+            .unwrap();
+        }
+        db.insert_workspace(&make_workspace("w-fork", "r1", "source-fork"))
+            .unwrap();
+        copy_history(&db, "w1", "w-fork", &cp).unwrap();
+        let fork = db
+            .default_session_id_for_workspace("w-fork")
+            .unwrap()
+            .unwrap();
+        let messages = db.list_chat_messages_for_session(&fork).unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>(),
+            ["u", "a"]
+        );
+        let copies = db.list_attachments_for_message(&messages[0].id).unwrap();
+        assert_eq!(copies.len(), 2);
+        assert!(
+            copies
+                .iter()
+                .all(|a| a.id != "prompt" && a.id != "reply" && a.data == [1, 2, 3])
+        );
+        assert!(
+            copies.iter().any(|a| a.origin == AttachmentOrigin::Agent
+                && a.tool_use_id.as_deref() == Some("read-123"))
+        );
+        let checkpoints = db.list_checkpoints_for_session(&fork).unwrap();
+        assert_eq!(checkpoints.len(), 1);
+        assert_eq!(checkpoints[0].message_id, messages[1].id);
+        assert!(
+            db.list_completed_turns_for_session(&fork)
+                .unwrap()
+                .is_empty()
+        );
+        db.delete_workspace("w-fork").unwrap();
+        assert_eq!(db.list_attachments_for_message("u").unwrap().len(), 2);
     }
 
     #[test]
@@ -1277,6 +1425,44 @@ mod tests {
         })
         .unwrap();
         db
+    }
+
+    /// The permission says nothing about the files of an earlier turn.
+    #[tokio::test]
+    async fn a_fork_at_a_turn_before_the_permission_is_untrusted() {
+        for (allowed_at, untrusted) in [
+            (None, false),
+            (Some("2000-01-01 00:00:00"), false),
+            (Some("2999-01-01 00:00:00"), true),
+        ] {
+            let (repo_dir, head) = setup_real_repo();
+            let repo_path = repo_dir.path().to_string_lossy().to_string();
+            let mut db = db_with_checkpoint(&repo_path, &head, CodeTrust::Trusted);
+            if let Some(at) = allowed_at {
+                db.set_app_setting("code_allowed_at:w-src", at).unwrap();
+            }
+            let worktree_base = tempfile::tempdir().unwrap();
+            let inputs = ForkInputs {
+                source_workspace_id: "w-src",
+                checkpoint_id: "cp1",
+                worktree_base: worktree_base.path(),
+                branch_prefix: "u/",
+                db_path: std::path::Path::new(":memory:"),
+                now_iso: || String::new(),
+            };
+            let fork = fork_workspace_at_checkpoint(&mut db, inputs)
+                .await
+                .unwrap()
+                .workspace;
+            let trust = crate::code_trust::for_workspace(&db, &fork.id);
+            assert_eq!(trust.is_untrusted(), untrusted, "{allowed_at:?}");
+            // The copied turns keep asking, in a workspace that ever had to.
+            let copied = db.list_checkpoints(&fork.id).unwrap().remove(0).created_at;
+            assert_eq!(
+                permission::predates_permission(&db, &fork.id, &copied).unwrap(),
+                allowed_at.is_some()
+            );
+        }
     }
 
     #[tokio::test]

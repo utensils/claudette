@@ -14,6 +14,11 @@ pub struct ServerEvent {
 /// receive. Clients resync (initial data, pending approvals) on it.
 pub const EVENTS_DROPPED_EVENT: &str = "server-events-dropped";
 
+/// Error code of the answer a transport gives itself for a request that was
+/// still waiting when the link closed. It carries no `id`, unlike anything a
+/// server sends, and the request may have been carried out.
+pub const CONNECTION_CLOSED_CODE: i64 = -3;
+
 /// Transport-agnostic connection to a remote claudette-server.
 // async_trait's expansion marks the boxed futures `#[must_use]`, which newer
 // clippy flags as `double_must_use` on the generated trait methods.

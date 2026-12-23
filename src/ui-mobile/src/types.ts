@@ -23,7 +23,7 @@ export interface VersionInfo {
 // ---------- Server-side wire types ----------
 // These are the structurally-minimal subsets the mobile UI consumes
 // of the desktop's full models in `src/model/`. Keeping them here
-// (rather than re-exporting from the desktop `src/ui/`) avoids
+// (rather than re-exporting from a desktop UI) avoids
 // pulling the whole desktop types tree into the mobile bundle.
 
 export interface Repository {

@@ -12,8 +12,7 @@ use serde::{Deserialize, Serialize};
 
 /// How long a running agent may go without emitting any event before the UI
 /// calls it quiet. One constant so stall detection elsewhere (the software
-/// factory) can use the same number. Mirrored by `AGENT_QUIET_THRESHOLD_MS`
-/// in `src/ui/src/utils/agentSilence.ts`, which a test keeps in step.
+/// factory) can use the same number.
 pub const AGENT_QUIET_THRESHOLD_SECS: u64 = 60;
 
 /// Which rule chose a subagent's model.

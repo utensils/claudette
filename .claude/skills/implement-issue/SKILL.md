@@ -53,14 +53,14 @@ Implement the changes described in one or more GitHub issues passed via $ARGUMEN
    - Write tests alongside the implementation (not after)
    - Reference issue numbers in code comments only when the context isn't self-evident
    - Update the docs under `site/src/content/docs/` if user-visible behavior changes (see "Documentation discipline" in AGENTS.md)
-   - **Leverage agents and teams for parallel work** — when the implementation involves independent workstreams (e.g., `claudette` crate logic + Tauri command wrapper + `src/ui` changes, or multiple unrelated files), use subagents to work on them concurrently. Examples:
+   - **Leverage agents and teams for parallel work** — when the implementation involves independent workstreams (e.g., `claudette` crate logic + `src-egui` backend and views + CLI changes, or multiple unrelated files), use subagents to work on them concurrently. Examples:
      - Spawn agents to research different parts of the codebase in parallel during the planning phase
      - Use agents to implement independent modules simultaneously (e.g., one for the data layer, one for tests)
      - Delegate verification tasks (format, lint, typecheck, test) to a background agent while continuing work
    - Prefer agents over sequential execution whenever tasks don't depend on each other
 
 6. **Verify** — Ensure everything works:
-   - Run `make check` (fmt-check, clippy, CSS tokens, ESLint, `tsc -b`, Rust + frontend tests): everything CI checks on a PR except the platform jobs. If `src-tauri/` changed, also `make check-tauri`, which CI does not run. Run `make` to list targets.
+   - Run `make check` (fmt-check, clippy, block kit typecheck, Rust, app and kit tests): everything CI checks on a PR except the platform jobs. Run `make` to list targets.
    - If any check fails, fix the issues before proceeding
 
 7. **Report** — Summarize what was done:

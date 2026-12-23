@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use rand::RngCore;
+use rand::TryRngCore;
 
 use crate::env::WorkspaceEnv;
 
@@ -256,7 +256,9 @@ impl ChildAuthRegistry {
 
 fn new_credential() -> String {
     let mut bytes = [0u8; CREDENTIAL_BYTES];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    rand::rngs::OsRng
+        .try_fill_bytes(&mut bytes)
+        .expect("OS RNG unavailable");
     hex::encode(bytes)
 }
 

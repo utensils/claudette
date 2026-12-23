@@ -84,8 +84,7 @@ struct AgentFileRoot {
 /// The allow-list. Evaluated top-to-bottom; the first matching root wins,
 /// so the specific memory root precedes the broad project catch.
 ///
-/// Keep this in sync with the frontend recognizer in
-/// `src/ui/src/utils/agentFiles.ts`.
+///
 const ROOTS: &[AgentFileRoot] = &[
     // Claude Code plans — `<claude-config>/plans/**/*.md`.
     AgentFileRoot {
@@ -168,6 +167,49 @@ fn resolve_agent_bases(
     }
 }
 
+fn configured_bases() -> AgentBases {
+    resolve_agent_bases(
+        std::env::var_os("CLAUDE_CONFIG_DIR"),
+        std::env::var_os("CODEX_HOME"),
+        dirs::home_dir(),
+    )
+}
+
+fn matches_root(path: &Path, base: &Path, root: &AgentFileRoot) -> bool {
+    let Ok(relative) = path.strip_prefix(base) else {
+        return false;
+    };
+    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let segments: Vec<_> = relative
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    root.extensions
+        .iter()
+        .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        && sub_path_matches(&segments, root.sub_path)
+}
+
+/// Recognize an agent link without filesystem access. This is a hint for
+/// drawing links, never an authorization check. Every read still goes
+/// through classify_agent_file, including reads after a tab is restored.
+pub fn looks_like_agent_file(path: &Path) -> bool {
+    candidate(path, &configured_bases())
+}
+
+fn candidate(path: &Path, bases: &AgentBases) -> bool {
+    use std::path::Component;
+    path.is_absolute()
+        && !path.components().any(|part| part == Component::ParentDir)
+        && ROOTS.iter().any(|root| {
+            bases
+                .for_base(root.base)
+                .is_some_and(|base| matches_root(path, base, root))
+        })
+}
+
 /// Classify `path` against the agent-managed-file allow-list.
 ///
 /// The path is canonicalized first, fully resolving symlinks, then checked
@@ -181,12 +223,7 @@ fn resolve_agent_bases(
 /// for [`crate::file_expand::read_authorized_file`] — it does **not**
 /// relax the worktree file-read boundary, it is a separate narrow route.
 pub fn classify_agent_file(path: &Path) -> Result<(PathBuf, AgentFileKind), String> {
-    let bases = resolve_agent_bases(
-        std::env::var_os("CLAUDE_CONFIG_DIR"),
-        std::env::var_os("CODEX_HOME"),
-        dirs::home_dir(),
-    );
-    classify_agent_file_within(path, &bases)
+    classify_agent_file_within(path, &configured_bases())
 }
 
 /// Inner classifier with the base directories supplied explicitly, so
@@ -202,18 +239,7 @@ fn classify_agent_file_within(
         return Err("Agent file path is not a regular file".to_string());
     }
 
-    let extension = canonical
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
-
     for root in ROOTS {
-        let ext_ok = extension
-            .as_deref()
-            .is_some_and(|ext| root.extensions.contains(&ext));
-        if !ext_ok {
-            continue;
-        }
         // Resolve and canonicalize the base directory. A missing base
         // (agent never used on this machine) simply can't contain files,
         // so skip the root rather than failing the whole classification.
@@ -224,14 +250,7 @@ fn classify_agent_file_within(
             continue;
         };
         // Containment check: the real file must live under the real base.
-        let Ok(relative) = canonical.strip_prefix(&base_canonical) else {
-            continue;
-        };
-        let segments: Vec<&str> = relative
-            .components()
-            .filter_map(|c| c.as_os_str().to_str())
-            .collect();
-        if sub_path_matches(&segments, root.sub_path) {
+        if matches_root(&canonical, &base_canonical, root) {
             return Ok((canonical.clone(), refine_kind(root.kind, &canonical)));
         }
     }
@@ -287,6 +306,22 @@ mod tests {
             codex_home: Some(dir.path().join(".codex")),
             antigravity_data: Some(dir.path().join(".gemini").join("antigravity-cli")),
         }
+    }
+
+    #[test]
+    fn link_hints_do_not_require_or_authorize_a_file_read() {
+        let dir = TempDir::new().unwrap();
+        let bases = bases_under(&dir);
+        let root = bases.claude_config.as_ref().unwrap();
+        let plan = root.join("plans/soon.md");
+        assert!(candidate(&plan, &bases));
+        assert!(classify_agent_file_within(&plan, &bases).is_err());
+        assert!(candidate(&root.join("projects/p/memory/MEMORY.md"), &bases));
+        assert!(!candidate(&root.join("plans/../password.md"), &bases));
+        assert!(!candidate(&root.join("plans/config.json"), &bases));
+        assert!(!candidate(&root.join("plans2/a.md"), &bases));
+        assert!(!candidate(&dir.path().join("notes/plans/a.md"), &bases));
+        assert!(!candidate(Path::new("plans/a.md"), &bases));
     }
 
     #[test]

@@ -131,41 +131,107 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -p claudette -p claudette-server -p claudette-cli --all-targets --all-features
 
-  desktop-tauri-check:
-    name: Desktop Tauri Check
+  # The desktop app (src-egui/; see src-egui/AGENTS.md). Its terminal links Ghostty's libghostty-vt, which
+  # libghostty-vt-sys builds from source with Zig 0.15.2 (the flake.nix /
+  # mise.toml pin). macOS also builds the release binary and reports its size in
+  # the job summary; Linux builds the shipping .deb. Windows is built by nightly
+  # and release.
+  desktop-egui:
+    name: Desktop egui (${{ matrix.label }})
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            label: macOS
+          # The release runner: the .deb's glibc floor and the size cap.
+          - os: ubuntu-22.04
+            label: Linux
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+      # winit's X11 / Wayland back ends and glow's GL loader.
       - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libgtk-3-dev \
-            libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev \
+            pkg-config \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libgl1-mesa-dev \
             libasound2-dev
-      # Pinned: Rust 1.100's Cargo puts build-script OUT_DIRs one level
-      # deeper (`target/debug/build/<pkg>/<hash>/out`). tauri-build 2.5.6
-      # derives the target dir as OUT_DIR's 3rd parent, so it resolves to
-      # `target/debug/build` and the `binaries/claudette` sidecar copy
-      # panics on the `build/claudette/` directory (IsADirectory). Drop
-      # the pin once tauri-build handles the new layout.
+      # The same pin as nightly and release; the size caps were measured
+      # against it.
       - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: clippy
+      # On a macOS 27 SDK, Zig 0.15.2 cannot link libc (arm64e-only
+      # libSystem.tbd); flake.nix points DEVELOPER_DIR at a 15.x SDK for Zig.
+      # Do the same here if the runner image moves to that SDK.
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.15.2
+      - name: Select Zig-compatible Xcode SDK (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          printf 'const std = @import("std"); pub fn main() void { _ = std.c.getpid(); }\n' > "$tmp/probe.zig"
+          if zig build-exe "$tmp/probe.zig" -lc -femit-bin="$tmp/probe" >/dev/null 2>&1; then
+            echo "Active DEVELOPER_DIR works with Zig $(zig version)"
+            exit 0
+          fi
+          for xcode in $(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -r); do
+            dev="$xcode/Contents/Developer"
+            [ -d "$dev" ] || continue
+            if DEVELOPER_DIR="$dev" zig build-exe "$tmp/probe.zig" -lc -femit-bin="$tmp/probe" >/dev/null 2>&1; then
+              echo "Selected DEVELOPER_DIR=$dev for Zig $(zig version)"
+              echo "DEVELOPER_DIR=$dev" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "::error::No installed Xcode SDK works with Zig $(zig version)"
+          exit 1
       - uses: Swatinem/rust-cache@v2
-      - name: Stage Tauri sidecars
-        run: scripts/stage-cli-sidecar.sh --profile debug
-      # `cargo test --no-run` (not `cargo check`) so the binary crate's
-      # test targets are compiled too — CI's `test` job only covers
-      # claudette / -server / -cli, so a non-compiling test fixture in
-      # claudette-tauri would otherwise slip through entirely.
-      - name: Compile claudette-tauri (incl. test targets)
-        run: cargo test -p claudette-tauri --no-default-features --features devtools,server,voice,alternative-backends --no-run
+        with:
+          key: egui
+      - name: Clippy (claudette-egui)
+        run: cargo clippy -p claudette-egui --all-targets -- -D warnings
+      - name: Test (claudette-egui)
+        run: cargo test -p claudette-egui
+      # Linux compiles the worker's microphone capture (ALSA) as well.
+      - name: Check bundled voice worker
+        run: |
+          cargo clippy -p claudette-egui --bin claudette-voice --features voice-worker -- -D warnings
+          cargo test -p claudette-egui --bin claudette-voice --features voice-worker
+      - uses: oven-sh/setup-bun@v2
+      - name: Build documents block kit (blocks.js)
+        run: |
+          cd kit
+          bun install --frozen-lockfile
+          bun run build
+      - name: Release build (claudette-egui)
+        if: runner.os == 'macOS'
+        env:
+          CLAUDETTE_EGUI_REQUIRE_KIT: "1"
+        run: cargo build --profile release-egui -p claudette-egui
+      - name: Report binary size
+        if: runner.os == 'macOS'
+        run: |
+          size="$(stat -f %z target/release-egui/claudette-egui)"
+          echo "claudette-egui release binary: $size bytes"
+          echo "### claudette-egui release binary: $size bytes" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Release package (Linux)
+        if: runner.os == 'Linux'
+        run: scripts/package-egui-linux.sh
 
   mobile:
     name: Mobile (macOS)
@@ -206,43 +272,25 @@ jobs:
           files: lcov.info
           fail_ci_if_error: false
 
-  frontend:
-    name: Frontend
+  # The documents' block kit (kit/dist/blocks.js), the one piece of web code
+  # the desktop app ships; its build runs the kit's own checks.
+  block-kit:
+    name: Block Kit
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.app == 'true') }}
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: src/ui
+        working-directory: kit
     steps:
       - uses: actions/checkout@v6
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "latest"
       - run: bun install --frozen-lockfile
-      - run: bunx tsc --noEmit
-      - run: bun run lint:css
+      - run: bun run typecheck
       - run: bun run build
-      # The documents' block kit (dist-kit/blocks.js) and its checks.
-      - run: bun run build:kit
       - run: bun run test
-
-  frontend-smoke:
-    name: Frontend Bundle Smoke
-    runs-on: ubuntu-24.04
-    needs: frontend
-    defaults:
-      run:
-        working-directory: src/ui
-    steps:
-      - uses: actions/checkout@v6
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "latest"
-      - run: bun install --frozen-lockfile
-      - run: bun run build
-      - run: bunx playwright install --with-deps chromium
-      - run: bun run smoke:bundle
 
   # Note: Windows is not built in this CI pipeline. Windows artifacts
   # are produced by the nightly (`.github/workflows/nightly.yml`) and

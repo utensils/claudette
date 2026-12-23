@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::db::test_support::{make_repo, make_workspace};
 use crate::ops::NoopHooks;
-use crate::ops::code_trust::{StopSessions, allow, head, replace_with_untrusted};
+use crate::ops::code_trust::{StopSessions, allow, head, replace_with_untrusted, restore_saved};
 
 /// A directory with a `.git` folder, as `trust_at` sees a repository.
 fn fake_repo() -> (tempfile::TempDir, PathBuf) {
@@ -83,6 +83,19 @@ fn the_marker_covers_subfolders_and_nested_repositories() {
     assert!(trust_at(&nested).is_trusted());
     write_marker(&repo).unwrap();
     assert!(trust_at(&nested).is_untrusted());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_marker_covers_symlinks_into_an_untrusted_repository() {
+    let (dir, repo) = fake_repo();
+    let sub = repo.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let link = dir.path().join("alias");
+    std::os::unix::fs::symlink(&sub, &link).unwrap();
+    assert!(trust_at(&link).is_trusted());
+    write_marker(&repo).unwrap();
+    assert!(trust_at(&link).is_untrusted());
 }
 
 #[test]
@@ -701,4 +714,150 @@ fn installed_drivers_keep_working() {
     ] {
         assert!(!safe(bad), "{bad}");
     }
+}
+
+/// [`db_with`] in a file, as other processes see it.
+fn db_file(dir: &Path, worktree: &Path) -> (PathBuf, Database) {
+    let path = dir.join("app.db");
+    let db = Database::open(&path).unwrap();
+    db.insert_repository(&make_repo("r1", "/tmp/repo1", "repo1"))
+        .unwrap();
+    let mut ws = make_workspace("w1", "r1", "review");
+    ws.worktree_path = Some(worktree.to_string_lossy().into_owned());
+    db.insert_workspace(&ws).unwrap();
+    (path, db)
+}
+
+/// An env provider that already runs, or another window's agent: nothing here
+/// can stop it, and it may read the files at any time.
+#[tokio::test]
+async fn files_are_not_replaced_under_what_still_uses_them() {
+    let (dir, repo, _) = real_repo();
+    let (path, mut db) = db_file(dir.path(), &repo);
+    let user = in_use::in_use(&path, &repo).await.unwrap();
+    let replace = async { panic!("replaced while in use") };
+    let refused: Result<(), _> =
+        replace_with_untrusted(&mut db, &NoopHooks, &NoSessions, "w1", replace).await;
+    assert!(refused.unwrap_err().to_string().contains("still in use"));
+    assert!(for_workspace_row(&db).is_untrusted() && trust_at(&repo).is_untrusted());
+
+    // One that ends in time only delays it.
+    let ended = std::sync::atomic::AtomicBool::new(false);
+    let end = async {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        ended.store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(user);
+    };
+    let replace = async {
+        assert!(ended.load(std::sync::atomic::Ordering::SeqCst));
+        Ok(())
+    };
+    let replaced = replace_with_untrusted(&mut db, &NoopHooks, &NoSessions, "w1", replace);
+    let (replaced, ()) = tokio::join!(replaced, end);
+    replaced.unwrap();
+}
+
+/// What starts during a checkout waits for it, then finds the gate closed. So
+/// does an answer to the commit from before it.
+#[tokio::test]
+async fn nothing_starts_and_nothing_is_allowed_during_a_checkout() {
+    let (dir, repo, seen) = real_repo();
+    let (path, mut db) = db_file(dir.path(), &repo);
+    let mut second = Database::open(&path).unwrap();
+    // Another window has no part in this process's own lock.
+    let allowed = allow(&mut second, &NoopHooks, "w1", &seen);
+    let started = async {
+        let _user = in_use::in_use(&path, &repo).await.unwrap();
+        trust_at(&repo)
+    };
+    let mut started = Box::pin(started);
+    let replace = async {
+        let early = std::time::Duration::from_millis(100);
+        assert!(tokio::time::timeout(early, &mut started).await.is_err());
+        Ok(commit(&repo))
+    };
+    let new = replace_with_untrusted(&mut db, &NoopHooks, &NoSessions, "w1", replace)
+        .await
+        .unwrap();
+    assert!(started.await.is_untrusted());
+    assert!(allowed.await.unwrap_err().to_string().contains(&new[..7]));
+    assert!(for_workspace(&db, "w1").is_untrusted());
+}
+
+/// Restoring files is told apart by when they were saved, and an unknown
+/// history counts as "before" where a fork's code can be.
+#[tokio::test]
+async fn files_saved_before_the_permission_close_the_gate_again() {
+    const KEY: &str = "code_allowed_at:w1";
+    let review = |db: &Database| {
+        let link = "INSERT INTO workspace_scm_links
+            (workspace_id, repo_id, kind, number, url, title, created_at, purpose)
+            VALUES ('w1', 'r1', 'pr', 7, 'u', 't', '', 'review')";
+        db.execute_batch(link).unwrap();
+    };
+    for (is_review, allowed_at, untrusted) in [
+        (false, None, false),
+        (true, None, true),
+        // Never needed one.
+        (true, Some(""), false),
+        (true, Some("2026-01-02 00:00:00"), false),
+        (true, Some("2026-01-03 00:00:00"), true),
+    ] {
+        let (_dir, repo, _) = real_repo();
+        let mut db = db_with(&repo, CodeTrust::Trusted);
+        if is_review {
+            review(&db);
+        }
+        if let Some(at) = allowed_at {
+            db.set_app_setting(KEY, at).unwrap();
+        }
+        let saved = "2026-01-03 00:00:00";
+        let files = async { Ok(()) };
+        restore_saved(&mut db, &NoopHooks, &NoSessions, "w1", saved, files)
+            .await
+            .unwrap();
+        let case = format!("review: {is_review}, allowed: {allowed_at:?}");
+        assert_eq!(for_workspace_row(&db).is_untrusted(), untrusted, "{case}");
+        assert_eq!(trust_at(&repo).is_untrusted(), untrusted, "{case}");
+    }
+}
+
+/// The permission was for the files that were there before.
+#[tokio::test]
+async fn a_permission_given_during_a_restore_does_not_cover_it() {
+    let (dir, repo, head) = real_repo();
+    let (path, mut db) = db_file(dir.path(), &repo);
+    db.set_app_setting("code_allowed_at:w1", "2026-01-01 00:00:00")
+        .unwrap();
+    let mut window = Database::open(&path).unwrap();
+    let files = async {
+        let changed = allow(&mut window, &NoopHooks, "w1", &head).await;
+        changed.map(|_| ())
+    };
+    let saved = "2026-01-02 00:00:00";
+    restore_saved(&mut db, &NoopHooks, &NoSessions, "w1", saved, files)
+        .await
+        .unwrap();
+    assert!(for_workspace_row(&db).is_untrusted() && trust_at(&repo).is_untrusted());
+}
+
+/// A terminal can be opened in another workspace than the one it is for.
+#[test]
+fn a_directory_belongs_to_the_worktree_it_is_in() {
+    let (dir, repo) = fake_repo();
+    let db = db_with(&repo, CodeTrust::Untrusted);
+    let sub = repo.join("src");
+    std::fs::create_dir(&sub).unwrap();
+    let worktree = repo.canonicalize().unwrap();
+    for inside in [&repo, &sub, &sub.join("..")] {
+        assert_eq!(
+            entered(&db, inside),
+            (worktree.clone(), CodeTrust::Untrusted)
+        );
+    }
+    let outside = dir.path().with_file_name("elsewhere");
+    assert_eq!(
+        entered(&db, &outside),
+        (outside.clone(), CodeTrust::Trusted)
+    );
 }

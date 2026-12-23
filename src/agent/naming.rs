@@ -322,13 +322,6 @@ fn claude_config_home_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "No home directory found for Claude config".to_string())
 }
 
-fn claude_transcript_path(worktree_path: &str, session_id: &str) -> Result<PathBuf, String> {
-    Ok(claude_config_home_dir()?
-        .join("projects")
-        .join(sanitize_claude_project_path(worktree_path))
-        .join(format!("{session_id}.jsonl")))
-}
-
 /// Persist a Claude Code custom title for a session transcript.
 ///
 /// Claude Code's Remote Control bridge treats custom titles as explicit and
@@ -340,11 +333,25 @@ pub fn persist_claude_custom_title(
     session_id: &str,
     title: &str,
 ) -> Result<(), String> {
-    persist_claude_custom_title_at_path(
-        &claude_transcript_path(worktree_path, session_id)?,
-        session_id,
-        title,
-    )
+    persist_claude_custom_title_in(&claude_config_home_dir()?, worktree_path, session_id, title)
+}
+
+/// Use the running account's configuration directory without changing the
+/// environment of other sessions or falling back to the system login.
+pub fn persist_claude_custom_title_in(
+    config_dir: &Path,
+    worktree_path: &str,
+    session_id: &str,
+    title: &str,
+) -> Result<(), String> {
+    if session_id.is_empty() || session_id.contains(['/', '\\', ':', '\0']) {
+        return Err("Invalid Claude session id".into());
+    }
+    let path = config_dir
+        .join("projects")
+        .join(sanitize_claude_project_path(worktree_path))
+        .join(format!("{session_id}.jsonl"));
+    persist_claude_custom_title_at_path(&path, session_id, title)
 }
 
 fn persist_claude_custom_title_at_path(
@@ -396,24 +403,6 @@ fn transcript_has_custom_title(path: &Path, session_id: &str) -> Result<bool, St
 }
 
 /// Generate a short branch name slug from the user's first prompt using the
-/// default Claude Code naming target.
-pub async fn generate_branch_name(
-    prompt_text: &str,
-    worktree_path: &str,
-    branch_rename_preferences: Option<&str>,
-    ws_env: Option<&WorkspaceEnv>,
-) -> Result<String, String> {
-    generate_branch_name_with_target(
-        prompt_text,
-        worktree_path,
-        branch_rename_preferences,
-        ws_env,
-        &NamingTarget::default(),
-    )
-    .await
-}
-
-/// Generate a short branch name slug from the user's first prompt using the
 /// configured [`NamingTarget`] (harness + model for the session's model group).
 /// Returns a sanitized branch slug (e.g. `fix-login-timeout`).
 pub async fn generate_branch_name_with_target(
@@ -459,17 +448,6 @@ pub async fn generate_branch_name_with_target(
         ));
     }
     Ok(slug)
-}
-
-/// Generate a short, human-readable name for a chat session based on the
-/// user's first prompt using the default Claude Code naming target.
-pub async fn generate_session_name(
-    prompt_text: &str,
-    worktree_path: &str,
-    ws_env: Option<&WorkspaceEnv>,
-) -> Result<String, String> {
-    generate_session_name_with_target(prompt_text, worktree_path, ws_env, &NamingTarget::default())
-        .await
 }
 
 /// Generate a short, human-readable name for a chat session based on the
@@ -1034,6 +1012,21 @@ mod tests {
         let last_dash = sanitized.rfind('-').unwrap();
         let suffix = &sanitized[last_dash + 1..];
         assert!(!suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn remote_title_only_updates_the_running_accounts_transcript() {
+        let temp = tempfile::tempdir().unwrap();
+        let account = temp.path().join("isolated");
+        let project = account
+            .join("projects")
+            .join(sanitize_claude_project_path("/test"));
+        std::fs::create_dir_all(&project).unwrap();
+        let path = project.join("session-1.jsonl");
+        std::fs::write(&path, b"").unwrap();
+        persist_claude_custom_title_in(&account, "/test", "session-1", "Example").unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("Example"));
+        assert!(persist_claude_custom_title_in(&account, "/test", "../other", "Oops").is_err());
     }
 
     #[test]

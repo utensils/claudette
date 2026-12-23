@@ -36,12 +36,12 @@ Read these before the first spawn; several rules below exist because of them. Re
   drops the approval. Get the branch current and green first, then ask for approval, then merge
   without pushing again.
 - **Required checks are few and not strict.** Only `Format` and `Test` are required. `Lint`,
-  `Frontend`, `Frontend Bundle Smoke`, `Desktop Tauri Check`, `Mobile (macOS)`, `Migration guard`,
+  `Desktop egui`, `Block Kit`, `Mobile (macOS)`, `Migration guard`,
   `Cargo Version Sync`, `Updater Manifest`, and `PR title` can be red and the merge button still
   works. A PR need not be up to date with `main`, so a green run can be stale. See the gate.
-- **What green does not cover.** `claudette-tauri` tests are compiled in CI but not run; ESLint
-  (`bun run lint`) is not in CI; there is no Windows build on PRs (Windows is built nightly). A
-  change to Windows-only code, or to tests in `src-tauri`, needs the lead to say how it was checked.
+- **What green does not cover.** There is no Windows build on PRs (Windows is built nightly), the
+  macOS packaging script tests and the mobile web UI (`src/ui-mobile/`) are not run, and iOS and
+  Android targets are not built. A change to any of these needs the lead to say how it was checked.
 - **Copilot reviews every push, drafts included.** Its comments arrive on worker PRs within minutes.
   Triage them like any other finding (see Review): blocking only if they meet the blocking bar.
   Don't spend a fix round on Copilot nits.
@@ -53,8 +53,8 @@ Read these before the first spawn; several rules below exist because of them. Re
 - **The PR template asks for a maintainer-approved issue**, screenshots for UI changes, and a UAT
   plan (`.github/PULL_REQUEST_TEMPLATE.md`). Workers follow it.
 - **Worktrees share one machine.** Each worktree has its own Cargo `target/` (a cold build is large
-  and CPU-heavy) and its own `src/ui/node_modules`. `make dev` (`./scripts/dev.sh`) probes free Vite and debug
-  ports, so several dev instances can run at once. `git stash` is shared by every worktree.
+  and CPU-heavy) and its own `kit/node_modules`. `make dev` (`./scripts/dev.sh`) probes a free debug
+  port, so several dev instances can run at once. `git stash` is shared by every worktree.
 
 ## Before you start: the effort runbook
 
@@ -115,9 +115,9 @@ The brief covers, because each of these has gone wrong when left out:
   modules it builds on. Name them. "Read the codebase" is not a brief.
 - **What it must not touch**: files several branches would fight over, and other worktrees.
 - **What to run before the PR**: the `make` targets for what it changed (`make check` covers
-  everything CI checks on a PR except the platform jobs; `make check-tauri` for `src-tauri/`).
+  everything CI checks on a PR except the platform jobs).
 - **Stale references**: if it changes a command name, event name, settings key, translation key,
-  CLI flag, or visible text, it searches the Rust crates, `src/ui/src/`, `src-mobile/`, `plugins/`,
+  CLI flag, or visible text, it searches the Rust crates, `src-egui/`, `src-mobile/`, `src/ui-mobile/`, `assets/ui/`, `plugins/`,
   and `site/src/content/docs/` for it and updates every consumer and test.
 - **Machine manners**: stop only processes it started, by PID; run the app only via
   `make dev`; no bare `git stash`; scratch files inside its own worktree.
@@ -136,15 +136,14 @@ Decide from what the diff does. A change needs the heavier treatment when it alt
 
 - persisted state: a migration, a column, a serialized model type, a settings key, saved session or
   workspace state (`src/migrations/AGENTS.md`, "Regression discipline");
-- a contract other code or users depend on: a Tauri command's payload, CLI output or flags, the IPC
+- a contract other code or users depend on: CLI output or flags, the IPC
   or remote RPC surface, a plugin manifest field or Lua host function, localized strings;
 - who can reach something: the remote server and pairing, the IPC socket, the plugin sandbox and
   granted capabilities, tool permission policy (`src/permissions.rs`);
 - process and session lifecycle: agent subprocesses, MCP supervision, PTYs, background tasks, locks;
 - destructive operations on user data: worktree and branch removal, resets, deletes;
 - platform-specific behavior: `cfg` branches, Windows spawns, macOS permission prompts, packaging;
-- shared infrastructure many features depend on: god files, `src/ui/src/services/tauri/`, store
-  slices, `claudette::process`, `src/env.rs`, CI workflows, test support, `AGENTS.md`, skills.
+- shared infrastructure many features depend on: god files, `src-egui/src/state.rs`, `assets/ui/`, `claudette::process`, `src/env.rs`, CI workflows, test support, `AGENTS.md`, skills.
 
 Heavier treatment means: one test per invariant; a concurrency test for each lock or exactly-once
 action; the worker breaks each protection once and sees its test fail; and the review is the full
@@ -186,7 +185,7 @@ flake nobody reproduced is not a fix: ask for a reproduction or tracing first.
 
 Nothing lands unless every check that ran on the PR's head passed against the `main` it lands on:
 `gh pr checks <n>` shows nothing failing or pending. Only `Format` and `Test` are required, so the
-merge button will not tell you when `Lint`, `Frontend`, or `Desktop Tauri Check` is red. Read
+merge button will not tell you when `Lint`, `Desktop egui`, or `Block Kit` is red. Read
 `references/merge-train.md` before your first hand-over. The rules that matter most:
 
 - Before handing a batch over, build the combined tree locally from fresh `origin/main`, merge one
@@ -256,9 +255,9 @@ The mode changes: findings arrive one at a time and the owner is waiting on each
 - Fix small things yourself, one branch and PR per finding so each can be reviewed and reverted
   alone, and merge each into the running branch so they see it at once. Say plainly that it is live
   for them but not yet reviewed or merged.
-- Reproduce and verify in the running app before and after (the `claudette-debug` skill reads store
+- Reproduce and verify in the running app before and after (the `claudette-debug` skill reads app
   state and takes screenshots); say what you checked and what you did not. Look for the same bug
-  elsewhere (a shared component or store slice is usually the real cause) and fix the cause, but
+  elsewhere (a shared widget or state module is usually the real cause) and fix the cause, but
   keep the blast radius of a mid-test change small.
 - A finding that is a design question gets a short recommendation with alternatives, then a worker
   and the normal review once the owner chooses.

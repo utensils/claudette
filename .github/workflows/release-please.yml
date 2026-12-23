@@ -68,38 +68,28 @@ jobs:
         include:
           - platform: macos-latest
             rust-target: aarch64-apple-darwin
-            bundles: app,dmg
             label: macos-aarch64
           - platform: macos-15-intel
             rust-target: x86_64-apple-darwin
-            bundles: app,dmg
             label: macos-x86_64
-          # See nightly.yml — `appimage` is dropped on Linux (`.deb` only).
-          # Re-enabling appimage is a separate release-artifact decision.
+          # 22.04 sets the glibc floor the .deb declares (libc6 >= 2.35).
           - platform: ubuntu-22.04
             rust-target: x86_64-unknown-linux-gnu
-            bundles: deb
             label: linux-x86_64
-          # GitHub-hosted aarch64 Linux runner (`ubuntu-22.04-arm`) is GA and
-          # native, so this is a real ARM64 build — no QEMU / cross toolchain.
           - platform: ubuntu-22.04-arm
             rust-target: aarch64-unknown-linux-gnu
-            bundles: deb
             label: linux-aarch64
-          # Windows keeps the user-facing zip asset and also publishes a
-          # signed NSIS updater asset so `latest.json` can advertise an
-          # in-app update target for Windows.
           - platform: windows-latest
             rust-target: x86_64-pc-windows-msvc
-            bundles: ""
             label: windows-x86_64
           - platform: windows-11-arm
             rust-target: aarch64-pc-windows-msvc
-            bundles: ""
             label: windows-aarch64
 
     name: Build (${{ matrix.label }})
     runs-on: ${{ matrix.platform }}
+    env:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
 
     steps:
       - name: Checkout
@@ -107,233 +97,95 @@ jobs:
         with:
           ref: ${{ needs.resolve-tag.outputs.tag }}
 
-      # Held at 1.99.1 to match the Desktop Tauri Check pin in ci.yml:
-      # tauri-build 2.5.6 mis-resolves the target dir under Rust 1.100's
-      # deeper build-script OUT_DIR layout and panics copying the CLI
-      # sidecar. Drop the pin once tauri-build handles the new layout.
+      # The pin the size caps were measured on (see ci.yml).
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.99.1"
           targets: ${{ matrix.rust-target }}
 
+      # libghostty-vt-sys builds Ghostty's VT library with Zig (>= 0.15.2).
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.15.2
+
+      - name: Select Zig-compatible Xcode SDK (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          printf 'const std = @import("std"); pub fn main() void { _ = std.c.getpid(); }\n' > "$tmp/probe.zig"
+          if zig build-exe "$tmp/probe.zig" -lc -femit-bin="$tmp/probe" >/dev/null 2>&1; then
+            echo "Active DEVELOPER_DIR works with Zig $(zig version)"
+            exit 0
+          fi
+          for xcode in $(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -r); do
+            dev="$xcode/Contents/Developer"
+            [ -d "$dev" ] || continue
+            if DEVELOPER_DIR="$dev" zig build-exe "$tmp/probe.zig" -lc -femit-bin="$tmp/probe" >/dev/null 2>&1; then
+              echo "Selected DEVELOPER_DIR=$dev for Zig $(zig version)"
+              echo "DEVELOPER_DIR=$dev" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "::error::No installed Xcode SDK works with Zig $(zig version)"
+          exit 1
+
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.label }}
+          key: release-${{ matrix.label }}
 
       - name: Install Linux system dependencies
-        if: startsWith(matrix.platform, 'ubuntu')
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libgtk-3-dev \
-            libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev \
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev \
             libasound2-dev
 
-      - name: Install bun
+      # Builds the documents' block kit and signs the updater assets.
+      - name: Install Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: "latest"
 
-      - name: Install frontend dependencies
-        shell: bash
-        run: cd src/ui && bun install --frozen-lockfile
+      - name: Import signing certificate (macOS)
+        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
 
-      - name: Generate icons
+      - name: Install NSIS (Windows)
+        if: runner.os == 'Windows'
         shell: bash
-        run: npx @tauri-apps/cli icon assets/logo.png
+        run: |
+          nsis="/c/Program Files (x86)/NSIS"
+          [[ -x "$nsis/makensis.exe" ]] || choco install nsis -y --no-progress
+          echo 'C:\Program Files (x86)\NSIS' >> "$GITHUB_PATH"
 
-      # Build the `claudette` CLI for the current matrix target and stage
-      # it where `bundle.externalBin` expects (`src-tauri/binaries/
-      # claudette-<TARGET_TRIPLE>`). Tauri's bundler copies it next to
-      # the GUI binary in every artifact (.app, .deb, AppImage, Windows
-      # zip), so the GUI's "Install on PATH" action can symlink to a
-      # known on-disk location without downloading anything.
-      - name: Build and stage CLI sidecar
+      # One writer per asset name: `latest.json` is built once, by `publish`,
+      # from these `.sig` files. Signing and notarization retry inside the
+      # macOS script (Apple's services drop out now and then).
+      - name: Build, package and sign the desktop app
         shell: bash
-        run: scripts/stage-cli-sidecar.sh ${{ matrix.rust-target }}
-
-      # ---- macOS + Linux: tauri-action drives the bundled build ------------
-      # macOS bundles get up to 3 attempts to absorb transient
-      # Apple-notarization flakes (NSURLErrorDomain -1009 polling
-      # appstoreconnect.apple.com — see nightly.yml for the full
-      # rationale and the run that motivated this). Linux runs once.
-      - name: Build and upload desktop app (non-Windows) — attempt 1
-        id: bundle1
-        if: ${{ !startsWith(matrix.platform, 'windows') }}
-        continue-on-error: ${{ runner.os == 'macOS' }}
-        uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
           APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
           APPLE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
-        with:
-          # Scope tauri-action to the desktop project. See the matching
-          # comment in nightly.yml for the full failure story — short
-          # version: the default `projectPath: .` walks the repo and
-          # finds `src-mobile/tauri.conf.json` (added in #840) before
-          # `src-tauri/tauri.conf.json`, so the upload step looks for
-          # artifacts under the mobile config's hardcoded version
-          # instead of the desktop bundler's actual filename.
-          projectPath: src-tauri
-          tagName: ${{ needs.resolve-tag.outputs.tag }}
-          releaseName: ${{ needs.resolve-tag.outputs.tag }}
-          releaseDraft: true
-          includeUpdaterJson: false
-          # `--verbose` makes tauri-bundler surface bundler subprocess
-          # stderr (linuxdeploy, codesign, notarytool, etc.) instead of
-          # swallowing it at log level Error — see #824 for the failure
-          # mode that motivated this.
-          args: --verbose --target ${{ matrix.rust-target }} --bundles ${{ matrix.bundles }}
+          REQUIRE_DEVELOPER_ID: ${{ github.repository == 'utensils/claudette' && '1' || '' }}
+        run: scripts/build-desktop-assets.sh "${{ matrix.rust-target }}" "${{ matrix.label }}" desktop-assets
 
-      - name: Build and upload desktop app (non-Windows) — attempt 2 (macOS retry)
-        id: bundle2
-        if: ${{ runner.os == 'macOS' && steps.bundle1.outcome == 'failure' }}
-        continue-on-error: true
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        with:
-          # Scope tauri-action to the desktop project. See the matching
-          # comment in nightly.yml for the full failure story — short
-          # version: the default `projectPath: .` walks the repo and
-          # finds `src-mobile/tauri.conf.json` (added in #840) before
-          # `src-tauri/tauri.conf.json`, so the upload step looks for
-          # artifacts under the mobile config's hardcoded version
-          # instead of the desktop bundler's actual filename.
-          projectPath: src-tauri
-          tagName: ${{ needs.resolve-tag.outputs.tag }}
-          releaseName: ${{ needs.resolve-tag.outputs.tag }}
-          releaseDraft: true
-          includeUpdaterJson: false
-          # `--verbose` makes tauri-bundler surface bundler subprocess
-          # stderr (linuxdeploy, codesign, notarytool, etc.) instead of
-          # swallowing it at log level Error — see #824 for the failure
-          # mode that motivated this.
-          args: --verbose --target ${{ matrix.rust-target }} --bundles ${{ matrix.bundles }}
-
-      - name: Build and upload desktop app (non-Windows) — attempt 3 (macOS final)
-        if: ${{ runner.os == 'macOS' && steps.bundle1.outcome == 'failure' && steps.bundle2.outcome == 'failure' }}
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        with:
-          # Scope tauri-action to the desktop project. See the matching
-          # comment in nightly.yml for the full failure story — short
-          # version: the default `projectPath: .` walks the repo and
-          # finds `src-mobile/tauri.conf.json` (added in #840) before
-          # `src-tauri/tauri.conf.json`, so the upload step looks for
-          # artifacts under the mobile config's hardcoded version
-          # instead of the desktop bundler's actual filename.
-          projectPath: src-tauri
-          tagName: ${{ needs.resolve-tag.outputs.tag }}
-          releaseName: ${{ needs.resolve-tag.outputs.tag }}
-          releaseDraft: true
-          includeUpdaterJson: false
-          # `--verbose` makes tauri-bundler surface bundler subprocess
-          # stderr (linuxdeploy, codesign, notarytool, etc.) instead of
-          # swallowing it at log level Error — see #824 for the failure
-          # mode that motivated this.
-          args: --verbose --target ${{ matrix.rust-target }} --bundles ${{ matrix.bundles }}
-
-      # ---- Windows: direct Tauri build, ship zip + NSIS updater ------------
-      # `custom-protocol` is the feature flag that tells tauri-build to
-      # embed `frontendDist` (otherwise the release binary tries to
-      # contact the devUrl at startup and shows "localhost refused to
-      # connect"). `alternative-backends` is kept in release binaries,
-      # while the user-facing runtime gate defaults off for new users.
-      - name: Install Tauri CLI (Windows)
-        if: startsWith(matrix.platform, 'windows')
-        shell: bash
-        run: cargo install tauri-cli --version "^2" --locked
-
-      - name: Build desktop exe and updater installer (Windows)
-        if: startsWith(matrix.platform, 'windows')
-        shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          cargo tauri build --verbose \
-            --target ${{ matrix.rust-target }} \
-            --bundles nsis \
-            --features tauri/custom-protocol,alternative-backends
-
-      # Zip the bare .exe before upload. Raw unsigned .exe downloads
-      # trigger aggressive SmartScreen + browser warnings ("file not
-      # commonly downloaded / could harm your device"); shipping inside
-      # a .zip is the customary Windows distribution shape and keeps
-      # Mark-of-the-Web attached to the archive rather than the binary.
-      # `Compress-Archive` is a built-in PowerShell cmdlet on every
-      # Windows runner — no external deps.
-      - name: Upload desktop exe (Windows)
-        if: startsWith(matrix.platform, 'windows')
+      - name: Upload the desktop app
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          BIN="target/${{ matrix.rust-target }}/release/claudette-app.exe"
-          # Bundle the CLI sidecar alongside the GUI exe so the
-          # Settings → CLI "Install on PATH" action can find it via
-          # `current_exe().parent()/"claudette.exe"`. The Windows path
-          # skips tauri-action so externalBin doesn't auto-stage here.
-          CLI="src-tauri/binaries/claudette-${{ matrix.rust-target }}.exe"
-          ASSET="claudette-${{ matrix.label }}.zip"
-          cp "$BIN" claudette-app.exe
-          cp "$CLI" claudette.exe
-          powershell -NoProfile -Command "Compress-Archive -Path 'claudette-app.exe','claudette.exe' -DestinationPath '$ASSET' -Force"
-          gh release upload "${{ needs.resolve-tag.outputs.tag }}" "$ASSET" --clobber
-
-      - name: Upload updater installer (Windows)
-        if: startsWith(matrix.platform, 'windows')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          NSIS_DIR="target/${{ matrix.rust-target }}/release/bundle/nsis"
-          INSTALLER="$(find "$NSIS_DIR" -maxdepth 1 -name '*setup.exe' -print -quit)"
-          if [ -z "$INSTALLER" ]; then
-            echo "::error::No NSIS updater installer found in $NSIS_DIR"
-            exit 1
-          fi
-          SIG="${INSTALLER}.sig"
-          if [ ! -f "$SIG" ]; then
-            cargo tauri signer sign \
-              -k "$TAURI_SIGNING_PRIVATE_KEY" \
-              -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" \
-              "$INSTALLER" > "$SIG"
-          fi
-          gh release upload "${{ needs.resolve-tag.outputs.tag }}" "$INSTALLER" "$SIG" --clobber
+        run: gh release upload "${{ needs.resolve-tag.outputs.tag }}" desktop-assets/* --clobber
 
       - name: Build headless server
         shell: bash
@@ -369,7 +221,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          BIN="target/${{ matrix.rust-target }}/release/claudette"
+          BIN="target/${{ matrix.rust-target }}/release-egui/claudette"
           ASSET="claudette-cli-${{ matrix.label }}"
           cp "$BIN" "$ASSET"
           gh release upload "${{ needs.resolve-tag.outputs.tag }}" "$ASSET" --clobber
@@ -380,7 +232,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          BIN="target/${{ matrix.rust-target }}/release/claudette.exe"
+          BIN="target/${{ matrix.rust-target }}/release-egui/claudette.exe"
           ASSET="claudette-cli-${{ matrix.label }}.zip"
           cp "$BIN" claudette.exe
           powershell -NoProfile -Command "Compress-Archive -Path 'claudette.exe' -DestinationPath '$ASSET' -Force"

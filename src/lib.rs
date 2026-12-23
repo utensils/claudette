@@ -29,6 +29,7 @@ pub mod global_prompt;
 pub mod grammar_provider;
 pub mod i18n;
 pub mod logging;
+pub mod lsp;
 pub mod mcp;
 pub mod mcp_supervisor;
 pub mod metrics;

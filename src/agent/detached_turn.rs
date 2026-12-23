@@ -17,7 +17,8 @@
 //!   turn's events through its `result`.
 //! - **External:** the turn opened with an echoed, non-synthetic prompt whose
 //!   UUID nobody registered (Claude Remote Control). The Remote Control
-//!   monitor owns it.
+//!   monitor owns it unless the shell opts into routing these turns to
+//!   the detached receiver.
 //! - **Detached:** a turn with no echoed prompt and no registered sender
 //!   waiting, in practice a task-notification continuation. Its events go to
 //!   the detached-turn consumer as [`DetachedTurnSignal`]s.
@@ -112,6 +113,9 @@ pub struct TurnOwnership {
     phase: Phase,
     waiting: VecDeque<Reservation>,
     detached_turns_started: u64,
+    /// Opt-in for consumers recording Remote Control through this router.
+    /// The default keeps the app's independent monitor as the sole owner.
+    pub(super) forward_external_turns: bool,
 }
 
 impl TurnOwnership {
@@ -295,6 +299,12 @@ impl TurnOwnership {
                             Some(sink) => {
                                 self.start_hosted(sink, buffered, event);
                             }
+                            None if self.forward_external_turns => {
+                                return (
+                                    self.start_detached(buffered, event),
+                                    ControlRequestDelivery::NotApplicable,
+                                );
+                            }
                             None => self.phase = Phase::External,
                         }
                         (Vec::new(), ControlRequestDelivery::NotApplicable)
@@ -308,18 +318,32 @@ impl TurnOwnership {
                             self.start_hosted(front.sink, buffered, event);
                             return (Vec::new(), ControlRequestDelivery::NotApplicable);
                         }
-                        self.phase = Phase::Detached;
                         self.detached_turns_started += 1;
-                        let buffered = buffered.unwrap_or_default();
-                        let mut out = Vec::with_capacity(buffered.len() + 2);
-                        out.push(DetachedTurnSignal::Start);
-                        out.extend(buffered.into_iter().map(DetachedTurnSignal::Event));
-                        out.push(DetachedTurnSignal::Event(event.clone()));
-                        (out, ControlRequestDelivery::NotApplicable)
+                        (
+                            self.start_detached(buffered, event),
+                            ControlRequestDelivery::NotApplicable,
+                        )
                     }
                 }
             }
         }
+    }
+
+    /// The native shell records externally typed prompts through the same
+    /// ordered consumer as task notifications. Only task continuations
+    /// count toward the background wake counter.
+    fn start_detached(
+        &mut self,
+        buffered: Option<Vec<AgentEvent>>,
+        event: &AgentEvent,
+    ) -> Vec<DetachedTurnSignal> {
+        self.phase = Phase::Detached;
+        let buffered = buffered.unwrap_or_default();
+        let mut out = Vec::with_capacity(buffered.len() + 2);
+        out.push(DetachedTurnSignal::Start);
+        out.extend(buffered.into_iter().map(DetachedTurnSignal::Event));
+        out.push(DetachedTurnSignal::Event(event.clone()));
+        out
     }
 
     fn start_hosted(
@@ -629,6 +653,89 @@ mod tests {
         // The stream is idle again: the next self-started turn is detached.
         let next = run(&mut own, &[init(), assistant("next"), result()]);
         assert_eq!(next.first().map(String::as_str), Some("start"));
+    }
+
+    #[test]
+    fn native_remote_turns_share_the_stream_without_consuming_local_reservations() {
+        let mut own = TurnOwnership {
+            forward_external_turns: true,
+            ..Default::default()
+        };
+        let mut hosted = reserve(&mut own, "local");
+        let got = run(
+            &mut own,
+            &[
+                init(),
+                echo("external", "remote"),
+                assistant("answer"),
+                result(),
+                init(),
+                echo("local", "next"),
+                assistant("local"),
+                result(),
+            ],
+        );
+        assert_eq!(
+            got,
+            [
+                "start",
+                "system:init",
+                "user:external",
+                "assistant:answer",
+                "result",
+                "end:Completed"
+            ]
+        );
+        assert_eq!(
+            drain(&mut hosted),
+            [
+                "system:init",
+                "user:local",
+                "assistant:local",
+                "result",
+                "closed"
+            ]
+        );
+        assert_eq!(own.detached_turns_started(), 0);
+        own.forward_external_turns = false;
+        assert!(
+            run(
+                &mut own,
+                &[init(), echo("away", "other"), assistant("answer"), result()]
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn switching_off_remote_delivery_finishes_the_accepted_turn() {
+        let mut own = TurnOwnership {
+            forward_external_turns: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            run(&mut own, &[echo("ext", "question")]),
+            ["start", "user:ext"]
+        );
+        own.forward_external_turns = false;
+        assert_eq!(
+            run(&mut own, &[assistant("final"), result()]),
+            ["assistant:final", "result", "end:Completed"]
+        );
+        assert_eq!(
+            run(
+                &mut own,
+                &[task_notification(), init(), assistant("wake"), result()]
+            ),
+            [
+                "start",
+                "system:init",
+                "assistant:wake",
+                "result",
+                "end:Completed"
+            ]
+        );
+        assert_eq!(own.detached_turns_started(), 1);
     }
 
     #[test]

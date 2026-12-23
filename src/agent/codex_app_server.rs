@@ -110,7 +110,7 @@ pub struct CodexAppServerSession {
     /// Side-channel for `account/rateLimits/updated` notifications and
     /// the initial `account/rateLimits/read` seed. Lives separately
     /// from `event_tx` so the usage cache can subscribe without having
-    /// to filter every chat event. The Tauri host wires this to
+    /// to filter every chat event. The host app can wire this to
     /// `AppState.codex_rate_limits` in `chat::send` when it spawns the
     /// session; non-chat callers (discovery probe, model listing) can
     /// ignore it.
@@ -358,7 +358,7 @@ impl CodexAppServerSession {
     /// Subscribe to live Codex rate-limit snapshots. Receives every
     /// `account/rateLimits/updated` notification the app-server
     /// pushes, plus the one-shot seed value sent by [`Self::seed_rate_limits`]
-    /// after a successful `initialize`. The Tauri host drains this
+    /// after a successful `initialize`. The host app can drain this
     /// receiver into `AppState.codex_rate_limits` so the composer
     /// usage meter renders live quota data without polling.
     pub fn subscribe_rate_limits(&self) -> broadcast::Receiver<CodexRateLimitSnapshot> {
@@ -2235,7 +2235,8 @@ pub struct CodexAppServerModelPage {
 // side) can grow without further protocol work.
 
 /// Per-window utilization snapshot. `used_percent` is on the 0-100
-/// scale Codex returns. `resets_at` is unix millis; absent means
+/// scale Codex returns. `resets_at` is Unix time in seconds (some
+/// stored snapshots use milliseconds). An absent value means
 /// "no scheduled reset" (e.g. a credit bucket).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -18,9 +18,13 @@ Anything contributed by an enabled Claude Code plugin is added on top, without o
 
 This mirrors what Claude Code itself does — running an agent inside a worktree picks up the same set even if Claudette never opened the UI.
 
+When adding an existing project, **MCP servers detected** lists each server's name, transport, source and command or URL. Clear the rows you want to leave out and choose **Save Selections**, or choose **Skip** to continue without saving a list. Neither action edits the source files. Servers that are still in those files can appear again during discovery. To keep one disabled, use its switch in the repository settings.
+
 ## The MCP settings panel
 
-**Settings > Repository > MCP servers** shows the merged list with a checkbox per server. Toggle a server off to mark it disabled in the database; saving the form replaces the repository's saved config (never deletes any of the source files).
+**Settings > Repository > MCP servers** shows a switch for each saved server. Turning a server off keeps it in the list and excludes it from the next agent launch. If a conversation is running, Claudette lets the current turn finish before reloading its tools.
+
+**Re-detect & add servers** opens the same picker used when adding a project. Clear a checkbox and choose **Save Selections** to remove that server from the repository’s saved list. Clearing each box saves an empty list. The source declarations stay intact, so a later discovery can find them again. **Refresh status** checks just the saved selection. Use **Reconnect** on a failed server to try it again.
 
 The panel shows three things per server:
 

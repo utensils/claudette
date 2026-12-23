@@ -669,7 +669,7 @@ fn create_stores_a_sidecar_beside_the_html_that_the_scheme_injects() {
 fn serve(source: &dyn DocumentHtmlSource, id: &str, n: u32) -> String {
     let policy = ServePolicy {
         cdn_hosts: settings::default_cdn_allowlist(),
-        frame_ancestors: vec!["tauri://localhost".into()],
+        frame_ancestors: vec!["claudette-app://localhost".into()],
         shape: csp::SchemeShape::Custom,
     };
     let r = protocol::serve_request(
@@ -944,7 +944,7 @@ fn export_with_a_corrupt_sidecar_goes_out_without_resources() {
 
 /// The resolved resources for `resolved-resources.html` against a fixed
 /// repository equal the checked-in JSON the TypeScript document host test
-/// reads (`documentHost.test.ts`), so the keys cannot drift.
+/// reads, so the keys cannot drift.
 #[test]
 fn resolved_json_matches_the_shared_fixture() {
     let (dir, _) = repo();

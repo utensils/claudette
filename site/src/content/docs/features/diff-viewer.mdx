@@ -9,6 +9,14 @@ import sideBySideDiff from '../../../assets/screenshots/side-by-side-diff.png';
 
 The diff viewer shows you exactly what the agent changed in your codebase, updated in real time as the agent works.
 
+The visible Files or Changes panel checks for edits made in the terminal or another editor every 10 seconds while idle. During an agent run, Files checks every 5 seconds and Changes every 3 seconds. A slow refresh finishes before the next check starts.
+
+An open diff follows a file between Untracked, Staged and Unstaged when you stage or unstage it. If a file has both staged and unstaged changes, the viewer keeps the layer you selected.
+
+Staged and unstaged changes to one file can stay open in separate tabs. The staged tab has a green dot. Hover a tab for the path and layer. A file opened for editing has its own tab.
+
+Use the toolbar to copy file contents, open the editor, preview Markdown or switch between unified and split views. For a deleted file, Copy uses the old lines from the diff. Open **More diff actions** for hunk navigation and Git actions at narrow widths. Press `Escape` to dismiss the menu.
+
 ## Viewing Changes
 
 After an agent completes work (or while it's still running), the diff panel shows all modified files with syntax highlighting, line numbers, and a choice of two layouts:
@@ -31,7 +39,7 @@ The **right sidebar** (`⌘/Ctrl + D` to toggle) displays a list of all files th
 
 The top of the **Changes** tab sums the workspace's churn against the base branch (`vs main +120 −45`) and offers two actions:
 
-- **Commit…** puts a commit request in the active chat's composer so you can review it and send it to the agent.
+- **Commit…** appends a commit request after the current draft in the active chat. Review the prompt and send it when ready.
 - **Review diff** opens the diff of the first changed file.
 
 Each row shows the status letter (**A** added in green, **M** modified in amber, **D** deleted in red), the file name, its folder, and its added and removed line counts.
@@ -48,6 +56,10 @@ The changed files list organizes files into collapsible sections, one per git la
 - **Untracked** — new files not yet tracked by git
 
 Each section has a colored left border for quick visual scanning. A file can appear in more than one group — for example, a file with both staged and unstaged changes shows up in both sections. Clicking a file opens the diff for that specific layer, not the combined diff.
+
+Use **Stage all** on Unstaged or **Unstage all** on Staged to move that group in one operation. **Discard all** asks before restoring tracked files from the index. It preserves staged edits and leaves untracked files alone. If the group changes before you confirm, review it again. To remove an untracked file, use its individual **Delete** action.
+
+Expand **Commits**, then a commit and a file, to review that patch. The short hash in the toolbar identifies the revision used for Copy and Markdown preview. **Open in editor** opens the working copy. Click the file under **Committed** to return to the whole branch diff.
 
 ## How It Works
 

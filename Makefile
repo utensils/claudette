@@ -18,91 +18,102 @@ RUN ?= $(shell command -v mise >/dev/null 2>&1 && echo mise exec --)
 endif
 
 CORE_CRATES := -p claudette -p claudette-server -p claudette-cli
-UI := src/ui
+# The documents' block kit, the one piece of web code the desktop app ships.
+KIT := kit
 T ?=
 ARGS ?=
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup dev run build kit docs-dev sidecar \
-	fmt fmt-check lint lint-rust lint-ui lint-tauri lint-mobile typecheck \
-	test test-rust test-ui test-tauri test-mobile check check-tauri coverage
+.PHONY: help setup dev run build package package-linux package-windows kit docs-dev \
+	fmt fmt-check lint lint-rust lint-egui lint-mobile typecheck \
+	test test-rust test-egui test-kit test-scripts test-mobile check coverage \
+	dev-egui build-egui check-egui package-egui
 
 help: ## List available targets
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 # --- Setup and running -------------------------------------------------------
 
-setup: ## Install toolchain (mise, if present) and fetch Rust + frontend deps
+setup: ## Install toolchain (mise, if present) and fetch Rust + block kit deps
 	@if command -v mise >/dev/null 2>&1 && [ -z "$(DEVSHELL_DIR)$(IN_NIX_SHELL)" ]; then mise trust && mise install; fi
-	cd $(UI) && $(RUN) bun install
+	cd $(KIT) && $(RUN) bun install
 	$(RUN) cargo fetch
 
-$(UI)/node_modules: $(UI)/package.json $(UI)/bun.lock
-	cd $(UI) && $(RUN) bun install
+$(KIT)/node_modules: $(KIT)/package.json $(KIT)/bun.lock
+	cd $(KIT) && $(RUN) bun install
 	@touch $@
 
-dev: ## Run the app in dev mode via scripts/dev.sh (ARGS=--new|--clone|--clean|--help)
+dev: ## Run the app via scripts/dev.sh (ARGS=--new|--clone|--clean|--help)
 	$(RUN) ./scripts/dev.sh $(ARGS)
 
 run: dev ## Alias for `make dev`
 
-build: ## Release build of the app bundle
-	$(RUN) cargo tauri build $(ARGS)
+build: kit ## Shipping build (--profile release-egui): target/release-egui/claudette-egui
+	$(RUN) cargo build -p claudette-egui --profile release-egui $(ARGS)
 
-kit: $(UI)/node_modules ## Build and check the documents block kit (src/ui/dist-kit/blocks.js)
-	cd $(UI) && $(RUN) bun run build:kit
+package: ## macOS: Claudette.app, .dmg and updater archive (ARGS='--target <triple>')
+	$(RUN) ./scripts/package-egui-macos.sh $(ARGS)
+
+package-linux: ## Linux: the .deb (ARGS='--target <triple>')
+	$(RUN) ./scripts/package-egui-linux.sh $(ARGS)
+
+package-windows: ## Windows setup.exe, cross-built off Windows (ARGS='--target <triple>')
+	$(RUN) ./scripts/package-egui-windows/build.sh $(ARGS)
+
+# The names these had while the app was a preview.
+dev-egui: ## Run the app without the launcher (ARGS='--data-dir <path>')
+	$(RUN) cargo run -p claudette-egui -- $(ARGS)
+
+build-egui: build ## Alias for `make build`
+package-egui: package ## Alias for `make package`
+
+kit: $(KIT)/node_modules ## Build and check the documents' block kit (kit/dist/blocks.js)
+	cd $(KIT) && $(RUN) bun run build
 
 docs-dev: ## Run the docs site (site/) with hot reload
 	cd site && $(RUN) bun install --frozen-lockfile && $(RUN) bun run dev
 
-sidecar: ## Stage the debug CLI sidecar claudette-tauri needs to build
-	$(RUN) scripts/stage-cli-sidecar.sh --profile debug
-	@# tauri.conf.json points frontendDist at src/ui/dist; stub it so the crate
-	@# builds without a full frontend build.
-	@[ -f $(UI)/dist/index.html ] || { mkdir -p $(UI)/dist && echo '<html></html>' > $(UI)/dist/index.html; }
-
 # --- Formatting and lint -----------------------------------------------------
 
-fmt: $(UI)/node_modules ## Format Rust and auto-fix ESLint issues
+fmt: ## Format Rust
 	$(RUN) cargo fmt --all
-	cd $(UI) && $(RUN) bunx eslint --fix .
 
 fmt-check: ## Check Rust formatting (CI: Format)
 	$(RUN) cargo fmt --all --check
 
-lint: lint-rust lint-ui ## Clippy on the core crates + frontend lints
+lint: lint-rust lint-egui ## Clippy on the core crates and the desktop app
 
 lint-rust: ## Clippy on claudette, -server, -cli with warnings denied (CI: Lint)
 	$(RUN) cargo clippy $(CORE_CRATES) --all-targets --all-features -- -D warnings
 
-lint-ui: $(UI)/node_modules ## CSS token check (CI: Frontend) + ESLint (not in CI)
-	cd $(UI) && $(RUN) bun run lint:css
-	cd $(UI) && $(RUN) bun run lint
-
-# Warnings are reported, not denied: CI has never linted this crate and it carries
-# existing clippy findings. Add `-- -D warnings` once those are fixed.
-lint-tauri: sidecar ## Clippy on claudette-tauri (not in CI; reports, does not fail on warnings)
-	$(RUN) cargo clippy -p claudette-tauri --all-targets
+lint-egui: ## Clippy on the desktop app and its voice worker (CI: Desktop egui)
+	$(RUN) cargo clippy -p claudette-egui --all-targets -- -D warnings
+	$(RUN) cargo clippy -p claudette-egui --bin claudette-voice --features voice-worker -- -D warnings
 
 lint-mobile: ## Clippy on claudette-mobile, macOS only (CI: Mobile)
 	$(RUN) cargo clippy -p claudette-mobile --target aarch64-apple-darwin --all-targets --locked -- -D warnings
 
-typecheck: $(UI)/node_modules ## TypeScript project build check; vitest does not type-check
-	cd $(UI) && $(RUN) bunx tsc -b
+typecheck: $(KIT)/node_modules ## Type-check the block kit; vitest does not
+	cd $(KIT) && $(RUN) bun run typecheck
 
 # --- Tests ---------------------------------------------------------------------
 
-test: test-rust test-ui ## Rust core tests + frontend tests
+test: test-rust test-egui test-kit ## Rust core, desktop app and block kit tests
 
 test-rust: ## Tests for claudette, -server, -cli (CI: Test; T=<filter>)
 	$(RUN) cargo test $(CORE_CRATES) --all-features $(T)
 
-test-ui: $(UI)/node_modules ## Frontend tests with vitest (CI: Frontend; T=<path or pattern>)
-	cd $(UI) && $(RUN) bun run test $(T)
+test-egui: ## Tests for the desktop app and its voice worker (CI: Desktop egui; T=<filter>)
+	$(RUN) cargo test -p claudette-egui $(T)
+	$(RUN) cargo test -p claudette-egui --bin claudette-voice --features voice-worker $(T)
 
-test-tauri: sidecar ## Tests for claudette-tauri (CI only compiles them; T=<filter>)
-	$(RUN) cargo test -p claudette-tauri $(T)
+test-kit: $(KIT)/node_modules ## Block kit tests (CI: Block Kit; T=<path or pattern>)
+	cd $(KIT) && $(RUN) bun run test $(T)
+
+test-scripts: ## Updater manifest and (macOS) packaging script tests
+	$(RUN) ./scripts/test-build-updater-manifest.sh
+	@[ "$$(uname -s)" != Darwin ] || $(RUN) ./scripts/test-package-egui-macos.sh --no-cargo
 
 test-mobile: ## Tests for claudette-mobile, macOS only (CI: Mobile)
 	$(RUN) cargo test -p claudette-mobile --locked $(T)
@@ -117,4 +128,6 @@ coverage: ## Rust test coverage like CI: lcov.info + HTML report
 
 check: fmt-check lint typecheck test ## Everything CI checks on a PR, minus platform jobs
 
-check-tauri: lint-tauri test-tauri ## The claudette-tauri checks CI skips
+check-egui: ## Clippy (warnings denied) + tests for the desktop app
+	$(RUN) cargo clippy -p claudette-egui --all-targets -- -D warnings
+	$(RUN) cargo test -p claudette-egui

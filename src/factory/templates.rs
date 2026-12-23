@@ -359,12 +359,11 @@ mod tests {
     }
 
     /// The text the recipe editor's "Copy as .claudette.json" produces for
-    /// its test recipe (checked against the editor's own output by a vitest
-    /// test), read the way a repository's file is read at factory creation.
+    /// its test recipe, read the way a repository's file is read at factory
+    /// creation.
     #[test]
     fn the_editors_copied_json_loads_as_the_repository_recipe() {
-        const COPIED: &str =
-            include_str!("../../src/ui/src/components/factory/recipe/claudetteJson.fixture.json");
+        const COPIED: &str = include_str!("../tests/fixtures/factory/claudetteJson.fixture.json");
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".claudette.json"), COPIED).unwrap();
         let config = crate::config::load_config(dir.path()).unwrap().unwrap();

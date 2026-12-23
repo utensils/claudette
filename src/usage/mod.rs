@@ -6,8 +6,8 @@
 //! backends now first-class, the indicator surfaces provider-appropriate
 //! data per session and the Anthropic source becomes one of several.
 //!
-//! Source dispatch happens in [`commands::usage`](crate) on the Tauri side
-//! (it needs `AppState`/`Database`). This module owns:
+//! Source dispatch happens in the desktop app
+//! (it needs app state and the database). This module owns:
 //! - the unified wire shape [`UsageSnapshot`] / [`UsageBucket`],
 //! - per-source fetchers (`anthropic_oauth`, `local_aggregate`,
 //!   `codex_account`, `openrouter`) that each return a `UsageSnapshot`,
@@ -80,42 +80,14 @@ pub struct UsageBucket {
     pub exhausted: bool,
 }
 
-/// Account-level usage sources the Usage panel can query independently
-/// of the active chat session. Claude is not listed: the panel reads the
-/// richer `ClaudeCodeUsage` shape through `get_claude_code_usage`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AccountUsageProvider {
-    Codex,
-    Antigravity,
-}
-
 // -- Backwards-compat re-exports ----------------------------------------
 //
 // The ClaudeCodeUsage shape from `anthropic_oauth` is still consumed by
 // the Usage panel's Claude card (plan tier, extra usage) through
-// `get_claude_code_usage`. Re-export the types it uses at the
+// `get_usage`. Re-export the types it uses at the
 // module root so existing callers can keep `claudette::usage::{...}`
 // imports unchanged through the refactor.
 pub use anthropic_oauth::{
     ClaudeCodeUsage, CredentialFile, ExtraUsage, NamedUsageLimit, OAuthCredentials,
     UsageCacheEntry, UsageData, UsageLimit, get_usage, warm_user_agent_cache_sync,
 };
-
-#[cfg(test)]
-mod tests {
-    use super::AccountUsageProvider;
-
-    #[test]
-    fn account_usage_provider_uses_snake_case_wire_names() {
-        // The frontend invokes `get_account_usage` with these literals.
-        assert_eq!(
-            serde_json::to_string(&AccountUsageProvider::Codex).unwrap(),
-            "\"codex\""
-        );
-        assert_eq!(
-            serde_json::from_str::<AccountUsageProvider>("\"antigravity\"").unwrap(),
-            AccountUsageProvider::Antigravity
-        );
-    }
-}

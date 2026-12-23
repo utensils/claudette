@@ -11,7 +11,7 @@ Read `worker-brief.md` first; every rule there applies. The differences:
 - Start: go to the worktree, `git fetch origin`, check `git status` is clean, bring the branch up to
   date with `origin/main`, and resolve conflicts keeping main's behavior plus this issue's change.
   If both sides added a migration, check their timestamps are distinct and sort in the order they
-  must run (`src/migrations/AGENTS.md`). Then `cd src/ui && bun install`, since the update may
+  must run (`src/migrations/AGENTS.md`). Then `make setup`, since the update may
   have changed dependencies.
 - Read the issue and its comments in full and audit the work against every acceptance bullet:
   finish what is missing; delete anything out of scope, debug-only, or speculative; check it against

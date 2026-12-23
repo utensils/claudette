@@ -1,0 +1,18 @@
+Perform a focused code review of the current branch against its review base.
+
+{review_base}
+
+Review scope:
+- Run `git diff <base>...HEAD` (three dots) in the worktree above to see only this branch's changes.
+
+What to look for, in priority order:
+1. Correctness bugs and regressions in behavior.
+2. Risk: concurrency, error handling, migrations, security-adjacent changes.
+3. Test coverage for the changed behavior — are the interesting cases exercised?
+4. Clarity issues that could bite a future reader (hidden invariants, surprising control flow).
+
+Output format:
+- Group findings by file.
+- For each finding give: file:line, severity (high/medium/low), the issue, and a concrete suggestion.
+- End with a short overall summary and a ship / don't-ship recommendation.
+- Skip style nits and generic praise.

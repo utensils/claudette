@@ -29,7 +29,7 @@ When Claudette triggers the Claude Code sign-in flow, the CLI:
 3. Captures the authorization code via the local callback, or asks you to paste the browser code into Claudette when Claude Code prompts for manual entry.
 4. Writes the resulting credentials to the keychain (or `.credentials.json` on Linux).
 
-Two events stream from the Tauri backend to the Claude Code sign-in panel while this runs:
+Two events stream to the Claude Code sign-in panel while this runs:
 
 - `auth://login-progress` — one entry per line of stdout/stderr from the CLI subprocess.
 - `auth://login-complete` — fired once when the process exits, indicating success or the error message.

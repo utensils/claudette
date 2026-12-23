@@ -11,7 +11,7 @@ const MAX_SNAPSHOT_FILE_SIZE: u64 = 10 * 1024 * 1024;
 /// restorable file snapshots. Older checkpoints keep their conversation rows
 /// (chat history, tool activities) but their `checkpoint_files` rows are
 /// pruned and `has_file_state` flips to false — restore on those becomes a
-/// safe no-op (`src-tauri/src/commands/chat/checkpoint.rs` already guards on
+/// safe no-op (rollback already guards on
 /// the flag). Settable via the `checkpoint_retention_count` app_setting.
 ///
 /// Default and bounds match #582 — the rationale is documented in
@@ -53,7 +53,7 @@ impl From<std::io::Error> for SnapshotError {
 
 /// Enumerate all files in a worktree that git tracks or would track
 /// (respects .gitignore). Returns NUL-separated paths.
-async fn list_worktree_files(worktree_path: &str) -> Result<Vec<String>, SnapshotError> {
+pub(crate) async fn list_worktree_files(worktree_path: &str) -> Result<Vec<String>, SnapshotError> {
     let output = crate::code_trust::git_guard::command_in(worktree_path)
         .await
         .map_err(|e| SnapshotError::Git(e.to_string()))?
@@ -83,10 +83,78 @@ async fn list_worktree_files(worktree_path: &str) -> Result<Vec<String>, Snapsho
     Ok(paths)
 }
 
+/// Reject any relative path that is empty, targets the worktree root (`.`/`./.`),
+/// is absolute, contains traversal/root/prefix components, or touches `.git`.
+fn is_unsafe_rel_path(rel: &Path) -> bool {
+    if rel.is_absolute() || rel.file_name().is_none() {
+        return true;
+    }
+    let mut has_normal = false;
+    for c in rel.components() {
+        match c {
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => return true,
+            std::path::Component::Normal(seg) => {
+                if seg == ".git" {
+                    return true;
+                }
+                has_normal = true;
+            }
+            std::path::Component::CurDir => {}
+        }
+    }
+    !has_normal
+}
+
+/// True when `meta` is a symlink or (on Windows) a reparse point / junction.
+fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        meta.file_type().is_symlink()
+            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+/// Walk every ancestor directory of `rel` beneath `base` using `symlink_metadata`
+/// (no-follow) to ensure no intermediate directory is a symlink or reparse point.
+/// Fails closed on unexpected IO errors; stops early once an ancestor does not exist.
+async fn has_unsafe_ancestor(base: &Path, rel: &Path) -> Result<bool, std::io::Error> {
+    let Some(parent_rel) = rel.parent() else {
+        return Ok(false);
+    };
+    let mut cursor = base.to_path_buf();
+    for comp in parent_rel.components() {
+        match comp {
+            std::path::Component::Normal(part) => {
+                cursor.push(part);
+                match tokio::fs::symlink_metadata(&cursor).await {
+                    Ok(meta) => {
+                        if is_symlink_or_reparse(&meta) {
+                            return Ok(true);
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                    Err(e) => return Err(e),
+                }
+            }
+            std::path::Component::CurDir => {}
+            _ => return Ok(true),
+        }
+    }
+    Ok(false)
+}
+
 /// Collect all files from a worktree for snapshotting.
-/// Skips symlinks, files larger than `MAX_SNAPSHOT_FILE_SIZE`, and
-/// anything that isn't a regular file. Uses `symlink_metadata` to
-/// avoid following symlinks.
+/// Skips symlinks (and files beneath symlinked/reparse ancestor directories),
+/// files larger than `MAX_SNAPSHOT_FILE_SIZE`, and anything that isn't a
+/// regular file. Uses `symlink_metadata` to avoid following symlinks.
 pub async fn collect_worktree_files(
     worktree_path: &str,
 ) -> Result<Vec<(String, Vec<u8>, u32)>, SnapshotError> {
@@ -95,7 +163,23 @@ pub async fn collect_worktree_files(
     let mut files = Vec::with_capacity(paths.len());
 
     for rel_path in paths {
-        let full_path = base.join(&rel_path);
+        let rel = Path::new(&rel_path);
+        if is_unsafe_rel_path(rel) {
+            continue;
+        }
+        match has_unsafe_ancestor(base, rel).await {
+            Ok(false) => {}
+            Ok(true) => {
+                tracing::warn!(
+                    target: "claudette::snapshot",
+                    path = %rel_path,
+                    "skipping snapshot capture through symlinked ancestor directory"
+                );
+                continue;
+            }
+            Err(_) => continue,
+        }
+        let full_path = base.join(rel);
 
         // Use symlink_metadata to avoid following symlinks — we skip
         // symlinks entirely rather than snapshotting their targets.
@@ -104,8 +188,8 @@ pub async fn collect_worktree_files(
             Err(_) => continue, // file may have been deleted between ls-files and read
         };
 
-        if !metadata.is_file() {
-            continue; // skip symlinks, directories, and other non-regular files
+        if is_symlink_or_reparse(&metadata) || !metadata.is_file() {
+            continue; // skip symlinks, reparse points, directories, and other non-regular files
         }
 
         if metadata.len() > MAX_SNAPSHOT_FILE_SIZE {
@@ -189,6 +273,12 @@ pub async fn save_snapshot(
 
 /// Restore a worktree to the exact state captured in a checkpoint snapshot.
 /// Opens its own DB connection for the same Send-safety reason as `save_snapshot`.
+///
+/// Refuses to restore an empty/pruned snapshot (zero `checkpoint_files` rows)
+/// before touching the filesystem so concurrent retention pruning can never
+/// wipe a worktree. Preflights all snapshot paths against symlinked/reparse
+/// ancestors before making destructive changes, and applies the same confined
+/// ancestor check to the deletion pass.
 pub async fn restore_snapshot(
     db_path: &Path,
     checkpoint_id: &str,
@@ -197,7 +287,36 @@ pub async fn restore_snapshot(
     let db = crate::db::Database::open(db_path).map_err(|e| SnapshotError::Db(e.to_string()))?;
     let snapshot_files = db.get_checkpoint_files(checkpoint_id)?;
     drop(db); // Release connection before async I/O.
+
+    // Reject an empty result right after loading so a concurrent retention
+    // prune between the caller's metadata read and restore can never wipe the
+    // worktree.
+    if snapshot_files.is_empty() {
+        return Err(SnapshotError::Io(
+            "Checkpoint file snapshot was pruned or is empty and cannot be restored".to_string(),
+        ));
+    }
+
     let base = Path::new(worktree_path);
+
+    // Preflight: verify no snapshot path attempts traversal or crosses a
+    // symlink/reparse ancestor before performing any destructive filesystem
+    // operation.
+    for f in &snapshot_files {
+        let rel = Path::new(&f.file_path);
+        if is_unsafe_rel_path(rel) {
+            return Err(SnapshotError::Io(format!(
+                "Refusing to restore unsafe snapshot path: {}",
+                f.file_path
+            )));
+        }
+        if has_unsafe_ancestor(base, rel).await? {
+            return Err(SnapshotError::Io(format!(
+                "Refusing to restore snapshot path through symlinked ancestor: {}",
+                f.file_path
+            )));
+        }
+    }
 
     // Build set of snapshot paths for deletion pass.
     let snapshot_paths: HashSet<&str> = snapshot_files
@@ -207,21 +326,28 @@ pub async fn restore_snapshot(
 
     // Write snapshot files to disk.
     for f in &snapshot_files {
-        // Guard against path traversal from corrupted DB rows.
-        if f.file_path.contains("..") || Path::new(&f.file_path).is_absolute() {
-            continue;
+        let rel = Path::new(&f.file_path);
+        // Re-verify ancestor immediately before touching `full_path`.
+        if has_unsafe_ancestor(base, rel).await? {
+            return Err(SnapshotError::Io(format!(
+                "Refusing to restore snapshot path through symlinked ancestor: {}",
+                f.file_path
+            )));
         }
-        let full_path = base.join(&f.file_path);
+        let full_path = base.join(rel);
 
-        // If the target path currently exists as a symlink or directory,
-        // remove it first. A symlink would cause writes to follow it
-        // (potentially outside the worktree), and a directory would cause
-        // tokio::fs::write to fail with "is a directory".
+        // If the target path currently exists as a symlink/reparse point or
+        // directory, remove it first and fail closed if removal fails so a
+        // subsequent write can never follow an unremoved symlink.
         if let Ok(meta) = tokio::fs::symlink_metadata(&full_path).await {
-            if meta.is_symlink() {
-                let _ = tokio::fs::remove_file(&full_path).await;
+            if is_symlink_or_reparse(&meta) {
+                if meta.is_dir() {
+                    tokio::fs::remove_dir(&full_path).await?;
+                } else {
+                    tokio::fs::remove_file(&full_path).await?;
+                }
             } else if meta.is_dir() {
-                let _ = tokio::fs::remove_dir_all(&full_path).await;
+                tokio::fs::remove_dir_all(&full_path).await?;
             }
         }
 
@@ -241,24 +367,48 @@ pub async fn restore_snapshot(
             }
             None => {
                 // Tombstone: delete the file if it exists.
-                let _ = tokio::fs::remove_file(&full_path).await;
+                match tokio::fs::remove_file(&full_path).await {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
             }
         }
     }
 
     // Delete files on disk that aren't in the snapshot — but preserve
-    // files that were skipped during save (large files, symlinks) so
-    // restore doesn't cause data loss for content we never captured.
+    // files that were skipped during save (large files, symlinks, and any
+    // path beneath a symlinked/reparse ancestor directory) so restore never
+    // deletes external files or content we never captured.
     let current_files = list_worktree_files(worktree_path).await?;
     for rel_path in &current_files {
         if snapshot_paths.contains(rel_path.as_str()) {
             continue;
         }
-        let full_path = base.join(rel_path);
+        let rel = Path::new(rel_path);
+        if is_unsafe_rel_path(rel) {
+            continue;
+        }
+        match has_unsafe_ancestor(base, rel).await {
+            Ok(false) => {}
+            Ok(true) => {
+                tracing::warn!(
+                    target: "claudette::snapshot",
+                    path = %rel_path,
+                    "skipping snapshot deletion through symlinked ancestor directory"
+                );
+                continue;
+            }
+            Err(_) => continue,
+        }
+        let full_path = base.join(rel);
         // Preserve files that would have been skipped during save
-        // (symlinks and large files) so restore doesn't cause data loss.
+        // (symlinks, reparse points, and large files) so restore doesn't
+        // cause data loss.
         if let Ok(meta) = tokio::fs::symlink_metadata(&full_path).await
-            && (!meta.is_file() || meta.len() > MAX_SNAPSHOT_FILE_SIZE)
+            && (is_symlink_or_reparse(&meta)
+                || !meta.is_file()
+                || meta.len() > MAX_SNAPSHOT_FILE_SIZE)
         {
             continue;
         }
@@ -281,11 +431,11 @@ async fn clean_empty_dirs(root: &Path) {
     let mut subdirs = Vec::new();
     while let Ok(Some(entry)) = entries.next_entry().await {
         let path = entry.path();
-        // Use symlink_metadata to avoid following symlinks into
+        // Use symlink_metadata to avoid following symlinks/reparse points into
         // directories outside the worktree.
         let is_real_dir = tokio::fs::symlink_metadata(&path)
             .await
-            .is_ok_and(|m| m.is_dir());
+            .is_ok_and(|m| !is_symlink_or_reparse(&m) && m.is_dir());
         if is_real_dir {
             // Skip .git directory
             if path.file_name().is_some_and(|n| n == ".git") {
@@ -515,12 +665,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_restore_empty_snapshot_deletes_all_files() {
+    async fn test_restore_empty_or_pruned_snapshot_refuses_to_wipe_worktree() {
         let dir = setup_test_repo().await;
         let dir_str = dir.path().to_str().unwrap();
 
-        // Create a file before snapshotting
+        // Create files in the worktree
         tokio::fs::write(dir.path().join("exists.txt"), b"hello")
+            .await
+            .unwrap();
+        tokio::fs::write(dir.path().join("also.txt"), b"world")
             .await
             .unwrap();
 
@@ -528,18 +681,101 @@ mod tests {
         let db = crate::db::Database::open(&db_path).unwrap();
         db.execute_batch(TEST_SEED_SQL).unwrap();
 
-        // Insert checkpoint with no files (empty snapshot).
-        // save_snapshot is NOT called — cp1 has zero checkpoint_files rows.
+        // cp1 has zero checkpoint_files rows (e.g. pruned concurrently between
+        // the caller's metadata read and restore_snapshot).
+        let err = restore_snapshot(&db_path, "cp1", dir_str)
+            .await
+            .expect_err("pruned/empty snapshot must be rejected before deleting files");
+        assert!(err.to_string().contains("pruned or is empty"));
+        assert!(dir.path().join("exists.txt").exists());
+        assert!(dir.path().join("also.txt").exists());
+    }
 
-        // Add a second file after the "snapshot" point
-        tokio::fs::write(dir.path().join("also.txt"), b"world")
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_snapshot_rejects_symlinked_ancestors_in_capture_restore_and_delete() {
+        let dir = setup_test_repo().await;
+        let dir_str = dir.path().to_str().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let external_file = outside.path().join("secret.txt");
+        tokio::fs::write(&external_file, b"do-not-touch")
             .await
             .unwrap();
 
-        // Restoring an empty snapshot should delete all tracked files.
+        // Track keep.txt + dir/secret.txt in git, then snapshot cp1 with only keep.txt.
+        tokio::fs::write(dir.path().join("keep.txt"), b"keep")
+            .await
+            .unwrap();
+        let (_db_dir, db_path) = make_db_outside_worktree();
+        let db = crate::db::Database::open(&db_path).unwrap();
+        db.execute_batch(TEST_SEED_SQL).unwrap();
+        drop(db);
+
+        save_snapshot(
+            &db_path,
+            "ws1",
+            "cp1",
+            dir_str,
+            DEFAULT_CHECKPOINT_RETENTION_COUNT,
+        )
+        .await
+        .unwrap();
+
+        // Stage dir/secret.txt in git index, then replace `dir` with a symlink
+        // to `outside`.
+        tokio::fs::create_dir_all(dir.path().join("dir"))
+            .await
+            .unwrap();
+        tokio::fs::write(dir.path().join("dir/secret.txt"), b"inside")
+            .await
+            .unwrap();
+        crate::process::command(crate::git::resolve_git_path_blocking())
+            .args(["-C", dir_str, "add", "dir/secret.txt"])
+            .output()
+            .await
+            .unwrap();
+        tokio::fs::remove_dir_all(dir.path().join("dir"))
+            .await
+            .unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("dir")).unwrap();
+
+        // 1. Capture must NOT read outside/secret.txt through symlinked `dir`.
+        let captured = collect_worktree_files(dir_str).await.unwrap();
+        assert!(
+            !captured.iter().any(|(p, _, _)| p == "dir/secret.txt"),
+            "capture must skip files beneath symlinked ancestor dirs"
+        );
+
+        // 2. Restore deletion pass must NOT delete outside/secret.txt even
+        //    though `git ls-files --cached` returns `dir/secret.txt`.
         restore_snapshot(&db_path, "cp1", dir_str).await.unwrap();
-        assert!(!dir.path().join("exists.txt").exists());
-        assert!(!dir.path().join("also.txt").exists());
+        assert_eq!(
+            tokio::fs::read(&external_file).await.unwrap(),
+            b"do-not-touch",
+            "deletion pass must never delete external file through symlinked parent"
+        );
+
+        // 3. Restore write pass must preflight-reject a snapshot entry whose
+        //    ancestor directory is now a symlink (without writing outside).
+        let db = crate::db::Database::open(&db_path).unwrap();
+        db.execute_batch(
+            "INSERT INTO conversation_checkpoints (id, workspace_id, chat_session_id, message_id, turn_index, message_count) \
+             VALUES ('cp2', 'ws1', 's1', 'm2', 1, 0); \
+             INSERT INTO checkpoint_blobs (sha256, bytes, byte_size) VALUES ('evilsha', X'6576696c', 4); \
+             INSERT INTO checkpoint_files (id, checkpoint_id, file_path, blob_sha256, file_mode) \
+             VALUES ('f-evil', 'cp2', 'dir/secret.txt', 'evilsha', 33188);",
+        )
+        .unwrap();
+        drop(db);
+
+        let err = restore_snapshot(&db_path, "cp2", dir_str)
+            .await
+            .expect_err("restore must reject symlinked ancestor in preflight");
+        assert!(err.to_string().contains("symlinked ancestor"));
+        assert_eq!(
+            tokio::fs::read(&external_file).await.unwrap(),
+            b"do-not-touch"
+        );
     }
 
     #[cfg(unix)]
@@ -668,5 +904,49 @@ mod tests {
         .await
         .unwrap();
         assert!(flag);
+    }
+
+    #[tokio::test]
+    async fn test_restore_rejects_root_and_git_paths() {
+        let dir = setup_test_repo().await;
+        let dir_str = dir.path().to_str().unwrap();
+        tokio::fs::write(dir.path().join("keep.txt"), b"safe")
+            .await
+            .unwrap();
+
+        let (_db_dir, db_path) = make_db_outside_worktree();
+        let db = crate::db::Database::open(&db_path).unwrap();
+        db.execute_batch(TEST_SEED_SQL).unwrap();
+        db.execute_batch(
+            "INSERT INTO checkpoint_blobs (sha256, bytes, byte_size) VALUES ('badsha', X'626164', 3);",
+        )
+        .unwrap();
+        for (i, bad_path) in ["", ".", "./.", ".git/config", ".git"].iter().enumerate() {
+            let cp_id = format!("cp-bad-{i}");
+            let file_id = format!("f-bad-{i}");
+            db.execute_batch(&format!(
+                "INSERT INTO conversation_checkpoints (id, workspace_id, chat_session_id, message_id, turn_index, message_count) \
+                 VALUES ('{cp_id}', 'ws1', 's1', 'm-{i}', {i}, 0); \
+                 INSERT INTO checkpoint_files (id, checkpoint_id, file_path, blob_sha256, file_mode) \
+                 VALUES ('{file_id}', '{cp_id}', '{bad_path}', 'badsha', 33188);",
+            ))
+            .unwrap();
+        }
+        drop(db);
+        for (i, bad_path) in ["", ".", "./.", ".git/config", ".git"].iter().enumerate() {
+            let cp_id = format!("cp-bad-{i}");
+            let err = restore_snapshot(&db_path, &cp_id, dir_str)
+                .await
+                .expect_err("restore must reject unsafe checkpoint file path");
+            assert!(
+                err.to_string().contains("unsafe snapshot path"),
+                "path {bad_path:?} should be rejected, got: {err}"
+            );
+        }
+        assert!(dir.path().join(".git").exists());
+        assert_eq!(
+            tokio::fs::read(dir.path().join("keep.txt")).await.unwrap(),
+            b"safe"
+        );
     }
 }

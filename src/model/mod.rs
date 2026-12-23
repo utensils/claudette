@@ -31,7 +31,7 @@ pub mod usage_breakdown;
 mod workspace;
 
 pub use agent_conclusion::AgentConclusion;
-pub use attachment::{Attachment, AttachmentOrigin};
+pub use attachment::{Attachment, AttachmentMeta, AttachmentOrigin};
 pub use cesp::{
     CespCategorySounds, CespManifest, CespSound, InstalledPack, InstalledPackMeta, RegistryIndex,
     RegistryPack,

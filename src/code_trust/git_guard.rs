@@ -98,6 +98,7 @@ fn parse_drivers(stdout: &[u8]) -> Vec<(String, String)> {
 /// drivers can't be listed: without them the guard would have holes.
 async fn overrides(dir: &Path) -> io::Result<Vec<(String, String)>> {
     let output = crate::process::command(resolve_git_path_blocking())
+        .stdin(std::process::Stdio::null())
         .arg("-C")
         .arg(dir)
         .args(["config", "--null", "--get-regexp", DRIVER_KEYS])
@@ -132,6 +133,7 @@ pub(crate) async fn checkout_args(repo: &Path) -> io::Result<Vec<OsString>> {
 pub async fn command_in(dir: impl AsRef<Path>) -> io::Result<tokio::process::Command> {
     let dir = dir.as_ref();
     let mut cmd = crate::process::command(resolve_git_path_blocking());
+    cmd.stdin(std::process::Stdio::null());
     if trust_at(dir).is_untrusted() {
         cmd.args(as_config_args(overrides(dir).await?));
         // A directory in the PR laid out like a bare repository brings its
@@ -140,6 +142,13 @@ pub async fn command_in(dir: impl AsRef<Path>) -> io::Result<tokio::process::Com
     }
     cmd.arg("-C").arg(dir);
     Ok(cmd)
+}
+
+/// Whether [`env_overlay`] may set this variable. Windows reads names without
+/// regard to case.
+pub(crate) fn is_guard_var(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    name.starts_with("GIT_CONFIG_") || name == ENV_UNTRUSTED
 }
 
 /// Variables for a process in an untrusted worktree, so the git commands it

@@ -11,7 +11,7 @@
 //! runs, whatever CLI is installed.
 //!
 //! Bump [`PINNED_MODEL_ALIASES`] together with the labels in
-//! `src/ui/src/components/chat/modelRegistry.ts` when a new model ships.
+//! `src-egui/src/claude_models.rs` when a new model ships.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};

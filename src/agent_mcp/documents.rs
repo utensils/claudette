@@ -2,7 +2,7 @@
 //! [`BridgePayload`] into a store call and the store's answer into a
 //! [`BridgeResponse`].
 //!
-//! Tauri-free, so the app's bridge sink (`src-tauri/src/agent_mcp_sink`) and
+//! UI-free, so the app's bridge sink and
 //! the tests run the same code. The caller supplies identity in a
 //! [`DocCallContext`] built from the sink, never from the payload (D13), and
 //! emits the `document-changed` event from the returned [`DocumentChange`].

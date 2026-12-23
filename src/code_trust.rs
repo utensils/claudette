@@ -22,7 +22,10 @@
 //! launches and git commands.
 
 pub mod agent;
+mod entered;
 pub mod git_guard;
+pub mod in_use;
+pub use entered::{entered, entered_workspace};
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -74,20 +77,32 @@ fn git_dir_of(dir: &Path) -> io::Result<Option<PathBuf>> {
 }
 
 /// Whether the code at `path` may run, from the marker alone. Looks at every
-/// enclosing git directory, so a repository nested inside an untrusted
-/// worktree is untrusted too. Any read error means untrusted.
+/// enclosing git directory along both the lexical path and its canonical target
+/// (so relative paths or symlinks into an untrusted worktree cannot bypass the
+/// marker). Any read error means untrusted.
 pub fn trust_at(path: &Path) -> CodeTrust {
-    for dir in path.ancestors() {
-        let git_dir = match git_dir_of(dir) {
-            Ok(Some(git_dir)) => git_dir,
-            Ok(None) => continue,
-            Err(e) => return unreadable(dir, &e),
-        };
-        match git_dir.join(MARKER).try_exists() {
-            Ok(false) => {}
-            Ok(true) => return CodeTrust::Untrusted,
-            Err(e) => return unreadable(dir, &e),
+    let check = |p: &Path| {
+        for dir in p.ancestors() {
+            let git_dir = match git_dir_of(dir) {
+                Ok(Some(git_dir)) => git_dir,
+                Ok(None) => continue,
+                Err(e) => return unreadable(dir, &e),
+            };
+            match git_dir.join(MARKER).try_exists() {
+                Ok(false) => {}
+                Ok(true) => return CodeTrust::Untrusted,
+                Err(e) => return unreadable(dir, &e),
+            }
         }
+        CodeTrust::Trusted
+    };
+    if check(path) == CodeTrust::Untrusted {
+        return CodeTrust::Untrusted;
+    }
+    if let Ok(canon) = std::fs::canonicalize(path)
+        && canon != path
+    {
+        return check(&canon);
     }
     CodeTrust::Trusted
 }
@@ -108,14 +123,20 @@ pub fn gate_moved(spawned: &EnvMap, current: &EnvMap) -> bool {
     spawned.contains_key(ENV_UNTRUSTED) != current.contains_key(ENV_UNTRUSTED)
 }
 
-/// Write the marker for a worktree. Idempotent.
+/// Write the marker for a worktree, and end the language servers that run
+/// there. Idempotent.
 pub fn write_marker(worktree: &Path) -> io::Result<()> {
-    let git_dir = git_dir_of(worktree)?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not a git worktree"))?;
-    std::fs::write(
-        git_dir.join(MARKER),
-        "Claudette runs no code from this worktree until you allow it.\n",
-    )
+    let none = || io::Error::new(io::ErrorKind::NotFound, "not a git worktree");
+    let git_dir = git_dir_of(worktree).and_then(|dir| dir.ok_or_else(none));
+    let written = git_dir.and_then(|dir| {
+        std::fs::write(
+            dir.join(MARKER),
+            "Claudette runs no code from this worktree until you allow it.\n",
+        )
+    });
+    // Also when it could not be written.
+    crate::lsp::stop_at(worktree);
+    written
 }
 
 /// Remove the marker. Fine when there is none, or no worktree any more.

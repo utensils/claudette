@@ -462,7 +462,7 @@ impl PersistentSession {
     /// # Single-turn invariant
     ///
     /// Only one turn may be in flight at a time. The CLI serializes turns
-    /// internally via `--input-format stream-json`, and the Tauri command
+    /// internally via `--input-format stream-json`, and the app
     /// layer checks `agent_status == Running` before allowing a new send.
     /// The returned `TurnHandle` receives the events of the turn this prompt
     /// runs in, through its `Result` (see [`super::detached_turn`]).
@@ -615,6 +615,18 @@ impl PersistentSession {
         let (tx, rx) = mpsc::unbounded_channel();
         *detached_tx = Some(tx);
         Some(rx)
+    }
+
+    /// Opt in to receiving externally initiated Claude Remote Control turns
+    /// on the detached receiver. Local prompt reservations always win.
+    /// Switching this off leaves an already-started turn with its owner.
+    pub fn route_remote_turns(&self, enabled: bool) {
+        self.router
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ownership
+            .forward_external_turns = enabled;
     }
 
     /// How many turns this process has started on its own so far.

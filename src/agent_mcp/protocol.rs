@@ -1,6 +1,6 @@
 //! Wire types for two protocols:
 //!   1. **MCP JSON-RPC over stdio** — what the Claude CLI ↔ MCP grandchild speak.
-//!   2. **IPC framing over the local socket** — what the grandchild ↔ Tauri parent speak.
+//!   2. **IPC framing over the local socket** — what the grandchild ↔ app parent speak.
 //!
 //! Both are line-delimited JSON to keep the implementation small and the
 //! traffic easy to inspect.
@@ -96,7 +96,7 @@ impl JsonRpcResponse {
 // IPC framing (parent ↔ grandchild over interprocess socket)
 // ---------------------------------------------------------------------------
 
-/// Envelope sent from the MCP grandchild to the Tauri parent over the local
+/// Envelope sent from the MCP grandchild to the app parent over the local
 /// socket. Every request carries a bearer credential issued at spawn time:
 /// the full token (env var `CLAUDETTE_MCP_TOKEN`, MCP grandchild only) or the
 /// hook credential (env var `CLAUDETTE_HOOK_TOKEN`, accepted only for

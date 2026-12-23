@@ -10,11 +10,11 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use chrono::{SecondsFormat, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::db::WorkspaceScmLinkRow;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewRunState {
     /// From the launch until the review is over, pauses for a question or an
@@ -37,7 +37,7 @@ impl ReviewRunState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewRun {
     pub chat_session_id: String,
     pub state: ReviewRunState,
@@ -50,13 +50,21 @@ pub struct ReviewRun {
 
 /// A workspace's link as the frontend gets it. A client that predates
 /// `review_run` reads it as the plain row.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReviewLinkView {
     #[serde(flatten)]
     pub link: WorkspaceScmLinkRow,
     /// `None` when no review was started since the app was.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_run: Option<ReviewRun>,
+}
+
+impl std::ops::Deref for ReviewLinkView {
+    type Target = WorkspaceScmLinkRow;
+
+    fn deref(&self) -> &Self::Target {
+        &self.link
+    }
 }
 
 type Listener = Box<dyn Fn(&str) + Send + Sync>;

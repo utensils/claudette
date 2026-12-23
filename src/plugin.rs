@@ -302,21 +302,24 @@ pub async fn list_installed_plugins(
     Ok(plugins)
 }
 
-pub async fn list_plugin_catalog(repo_path: Option<&Path>) -> Result<PluginCatalog, String> {
-    let installed = list_installed_plugins(repo_path).await?;
-    let marketplaces = list_marketplaces(repo_path).await?;
+/// Join installed and cached marketplace metadata. A client showing both
+/// listings can reuse one marketplace query for the catalog and its sources.
+pub fn catalog_from_listings(
+    installed: Vec<InstalledPlugin>,
+    marketplaces: &[PluginMarketplace],
+) -> PluginCatalog {
     let available =
-        build_available_plugins(&installed, load_marketplace_plugin_records(&marketplaces));
+        build_available_plugins(&installed, load_marketplace_plugin_records(marketplaces));
     let updates_available = installed
         .iter()
         .filter(|plugin| plugin.update_available)
         .count();
 
-    Ok(PluginCatalog {
+    PluginCatalog {
         installed,
         available,
         updates_available,
-    })
+    }
 }
 
 pub async fn list_marketplaces(repo_path: Option<&Path>) -> Result<Vec<PluginMarketplace>, String> {

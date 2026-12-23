@@ -25,7 +25,7 @@ const TOKENS: &[&str] = &[
     "--cd-chart-5",
 ];
 
-/// The app's coral family from `src/ui/src/styles/theme.css` (default dark
+/// The app's coral family from `assets/ui/theme.css` (default dark
 /// `--accent-primary`, `--accent-dim`, `--accent-text`; default light
 /// `--accent-primary`, `--accent-dim`).
 const APP_ACCENTS: &[&str] = &["#e07850", "#c45a35", "#f0956e", "#b4502d", "#a04828"];

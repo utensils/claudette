@@ -35,7 +35,7 @@
 //!   reset path anyway — see `lifecycle.rs::reset_agent_session`).
 //! * A future iteration may upgrade the Claude CLI branch to write a
 //!   proper JSONL using `src/fork.rs`'s slug helpers, replacing the
-//!   prelude there. The trait shape and Tauri command surface stay
+//!   prelude there. The trait shape and app-facing surface stay
 //!   the same.
 
 use crate::model::ChatMessage;

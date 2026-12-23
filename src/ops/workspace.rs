@@ -1,7 +1,7 @@
 //! Workspace lifecycle operations shared by every Claudette surface.
 //!
 //! Before this module existed, `create_workspace` (and its peers) lived in
-//! parallel implementations in `src-tauri/src/commands/workspace.rs` and
+//! parallel implementations in the desktop app and
 //! `src-server/src/handler.rs`. The two drifted: the server skipped the
 //! setup script, did not resolve the env-provider stack, did not run
 //! tray/notification side effects, and did not return the auto-created
@@ -19,8 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use serde::Serialize;
-use tokio::io::AsyncBufReadExt;
+use serde::{Deserialize, Serialize};
 use tokio::process::Command as TokioCommand;
 
 use std::collections::HashMap;
@@ -38,6 +37,9 @@ use crate::workspace_alloc::{allocate_workspace_name, is_valid_workspace_name};
 
 use super::{NotificationEvent, OpsError, OpsHooks, WorkspaceChangeKind};
 
+mod setup;
+pub use setup::PreparedSetup;
+
 const CREATE_WORKTREE_ALLOCATION_ATTEMPTS: usize = 5;
 /// Hard cap on setup and archive script wall-clock time. Five minutes is
 /// enough for `bun install` / `cargo build` first-runs but short enough
@@ -49,7 +51,7 @@ const SCRIPT_TIMEOUT: Duration = Duration::from_secs(300);
 /// Outcome of running a workspace's setup script. Both fields the GUI
 /// surfaces in its post-create system message and the WS-server clients
 /// can consume the same shape.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetupResult {
     /// Where the script came from: `"repo"` (`.claudette.json`) or
     /// `"settings"` (per-repo settings fallback).
@@ -72,7 +74,7 @@ pub struct CreateParams<'a> {
     /// Values for the repo's declared `required_inputs`. Validated against
     /// the schema before the worktree is allocated; passing `None` against
     /// a repo that declares inputs fails the create with
-    /// [`OpsError::Validation`]. Live here (rather than at the Tauri layer)
+    /// [`OpsError::Validation`]. Live here (rather than in the app layer)
     /// so every call site — GUI, IPC, WS server, future callers — enforces
     /// the invariant uniformly.
     pub input_values: Option<&'a HashMap<String, String>>,
@@ -461,7 +463,7 @@ async fn kill_script_subtree(pid: u32) {
 
 /// Which subprocess pipe a streamed line came from. Mirrors
 /// [`crate::plugin_runtime::host_api::OutputStream`] so the two can be
-/// unified at the Tauri-event layer without converting between types.
+/// unified at the app-event layer without converting between types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupOutputStream {
     Stdout,
@@ -477,14 +479,10 @@ impl SetupOutputStream {
     }
 }
 
-/// Callback receiver for streamed setup-script output. The Tauri-side
-/// implementor is [`WorkspaceTerminalFileSink`] in
-/// `src-tauri/src/commands/env.rs`, which appends each line to the
-/// workspace-scoped output file under a `── setup-script ──` header
-/// so xterm.js (tailing the file in the Claudette Terminal tab) shows
-/// the setup output inline with the env-provider transcript. The
-/// previous `workspace_setup_output` Tauri event and the
-/// `EnvProvisioningConsole` React component are gone.
+/// Callback receiver for streamed setup-script output. The desktop
+/// implementor is in `src-egui/src/terminal/transcript.rs`, which adds the
+/// lines to the workspace's terminal transcript so the Claudette Terminal
+/// tab shows the setup output inline with the env-provider transcript.
 pub trait SetupOutputSink: Send + Sync {
     fn line(&self, stream: SetupOutputStream, line: String);
 }
@@ -566,172 +564,22 @@ pub async fn resolve_and_run_setup_streaming(
     if !script_may_run(ws, worktree_path, "setup") {
         return None;
     }
-    let (script, source) = match config::load_config(repo_path) {
-        Ok(Some(cfg)) => {
-            if let Some(setup) = cfg.scripts.and_then(|s| s.setup) {
-                (setup, "repo")
-            } else {
-                (settings_script?.to_string(), "settings")
-            }
+    match PreparedSetup::resolve(repo_path, settings_script) {
+        Ok(Some(setup)) => {
+            setup
+                .run(
+                    ws,
+                    repo_path,
+                    worktree_path,
+                    base_branch,
+                    default_remote,
+                    resolved_env,
+                    output,
+                )
+                .await
         }
-        Ok(None) => (settings_script?.to_string(), "settings"),
-        Err(parse_err) => {
-            tracing::warn!(
-                target: "claudette::workspace",
-                phase = "setup",
-                error = %parse_err,
-                "failed to parse repo setup script"
-            );
-            if let Some(fallback) = settings_script {
-                (fallback.to_string(), "settings")
-            } else {
-                return Some(SetupResult {
-                    source: "repo".to_string(),
-                    script: String::new(),
-                    output: parse_err,
-                    exit_code: None,
-                    success: false,
-                    timed_out: false,
-                });
-            }
-        }
-    };
-
-    let repo_path_str = repo_path.to_string_lossy();
-    let default_branch = match base_branch {
-        Some(b) => b.to_string(),
-        None => git::default_branch(&repo_path_str, default_remote)
-            .await
-            .unwrap_or_else(|_| "main".to_string()),
-    };
-    let ws_env = WorkspaceEnv::from_workspace(ws, &repo_path_str, default_branch);
-
-    let mut cmd = build_script_command(&script, worktree_path);
-    if let Some(env) = resolved_env {
-        env.apply(&mut cmd);
-    }
-    ws_env.apply(&mut cmd);
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            return Some(SetupResult {
-                source: source.to_string(),
-                script,
-                output: format!("Failed to spawn script: {e}"),
-                exit_code: None,
-                success: false,
-                timed_out: false,
-            });
-        }
-    };
-
-    let pid = child.id();
-
-    let stdout_handle = child.stdout.take();
-    let stderr_handle = child.stderr.take();
-    let stdout_sink = output.clone();
-    let stderr_sink = output.clone();
-
-    // Read both pipes line-by-line so the streaming sink sees output
-    // as it's produced (instead of one big blob at process exit) while
-    // still accumulating the combined buffer for the chat-transcript
-    // banner. Each line is re-terminated with `\n` so the buffered
-    // string matches what `read_to_end` would have produced for tests
-    // that compare against literal expected output.
-    let stdout_task = tokio::spawn(async move {
-        let mut buf = String::new();
-        if let Some(out) = stdout_handle {
-            let reader = tokio::io::BufReader::new(out);
-            let mut lines = reader.lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(sink) = &stdout_sink {
-                    sink.line(SetupOutputStream::Stdout, line.clone());
-                }
-                buf.push_str(&line);
-                buf.push('\n');
-            }
-        }
-        buf
-    });
-    let stderr_task = tokio::spawn(async move {
-        let mut buf = String::new();
-        if let Some(err) = stderr_handle {
-            let reader = tokio::io::BufReader::new(err);
-            let mut lines = reader.lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(sink) = &stderr_sink {
-                    sink.line(SetupOutputStream::Stderr, line.clone());
-                }
-                buf.push_str(&line);
-                buf.push('\n');
-            }
-        }
-        buf
-    });
-
-    match tokio::time::timeout(SCRIPT_TIMEOUT, child.wait()).await {
-        Ok(Ok(status)) => {
-            let stdout = stdout_task.await.unwrap_or_default();
-            let stderr = stderr_task.await.unwrap_or_default();
-            let combined = if stderr.is_empty() {
-                stdout
-            } else if stdout.is_empty() {
-                stderr
-            } else {
-                format!("{stdout}\n{stderr}")
-            };
-            let code = status.code();
-            Some(SetupResult {
-                source: source.to_string(),
-                script,
-                output: combined,
-                exit_code: code,
-                success: code == Some(0),
-                timed_out: false,
-            })
-        }
-        Ok(Err(e)) => Some(SetupResult {
-            source: source.to_string(),
-            script,
-            output: format!("Script execution error: {e}"),
-            exit_code: None,
-            success: false,
-            timed_out: false,
-        }),
-        Err(_) => {
-            #[cfg(unix)]
-            if let Some(pgid) = pid {
-                unsafe {
-                    libc::kill(-(pgid as i32), libc::SIGKILL);
-                }
-            }
-            #[cfg(windows)]
-            if let Some(child_pid) = pid {
-                kill_script_subtree(child_pid).await;
-            }
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            // Drain the reader tasks deterministically. Killing the child
-            // closes its stdio pipes so the line-readers return on
-            // their own; awaiting here just ensures both tasks have exited
-            // before we return rather than leaving them detached.
-            let _ = stdout_task.await;
-            let _ = stderr_task.await;
-            // Format the deadline from the actual constant so changing
-            // SCRIPT_TIMEOUT updates the user-visible diagnostic
-            // automatically. Whole-second precision is plenty here.
-            Some(SetupResult {
-                source: source.to_string(),
-                script,
-                output: format!(
-                    "Setup script timed out after {} seconds",
-                    SCRIPT_TIMEOUT.as_secs()
-                ),
-                exit_code: None,
-                success: false,
-                timed_out: true,
-            })
-        }
+        Ok(None) => None,
+        Err(failure) => Some(failure),
     }
 }
 
@@ -1120,7 +968,7 @@ pub struct DeleteWorkspaceOutcome {
 /// [`Database::try_delete_archived_workspace_with_summary`]) and is
 /// gated on the row still being `Archived` *inside the same
 /// transaction* — caller-side snapshot checks aren't sufficient because
-/// the bulk Tauri command spans many `await` points between
+/// the bulk delete command spans many `await` points between
 /// pre-validation and the actual delete, and a concurrent
 /// `restore_workspace` could flip a row to `Active` in that window.
 ///
@@ -1143,11 +991,11 @@ pub struct DeleteWorkspaceOutcome {
 ///
 /// `on_progress` fires once per outcome immediately after the outcome is
 /// built — same thread, no async, no allocations beyond what the caller's
-/// closure does. The Tauri command bridges this to a per-row Tauri event
+/// closure does. The app bridges this to a per-row event
 /// so the modal can render live status; the CLI ignores it.
 ///
 /// Caller responsibilities (matching the single-workspace
-/// `delete_workspace` Tauri command):
+/// `delete_workspace` command):
 /// - Stop any running agents whose `workspace_id` matches before invoking.
 /// - Remove worktrees + delete git branches *for IDs whose outcome
 ///   reports success* — never for rows where this op reported a failure
@@ -1250,7 +1098,9 @@ pub struct RestoreOutput {
 /// When archive kept the worktree because it held uncommitted work,
 /// `git::restore_worktree` reuses that directory instead of adding one.
 ///
-/// A workspace that already has a worktree is refused. A row a caller
+/// A workspace that already has a worktree is refused, unless its directory
+/// was deleted from under it: that one is recreated where it was, so agent
+/// sessions keyed by the path can still resume. A row a caller
 /// claimed out of `Archived` first
 /// (`Database::try_claim_archived_for_restore`) is `Active` with no
 /// worktree path, and passes.
@@ -1273,8 +1123,16 @@ pub async fn restore(
         .ok_or_else(|| OpsError::NotFound("Repository not found".to_string()))?;
 
     // `git::restore_worktree` reuses an existing worktree on this branch,
-    // so a workspace that still has one must be turned away here.
-    if ws.worktree_path.is_some() {
+    // so a workspace that still has one must be turned away here. Use
+    // `symlink_metadata` so a dangling symlink is not misclassified as missing.
+    let missing = |p: &str| {
+        matches!(
+            std::fs::symlink_metadata(p),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        )
+    };
+    let lost = ws.worktree_path.as_deref().filter(|p| missing(p));
+    if ws.worktree_path.is_some() && lost.is_none() {
         return Err(OpsError::Validation(
             "Workspace is not archived".to_string(),
         ));
@@ -1284,8 +1142,14 @@ pub async fn restore(
     let workspace_id = ws.id.clone();
     let branch_name = ws.branch_name.clone();
     let repo_path = repo.path.clone();
-    let worktree_path = worktree_base.join(&repo.path_slug).join(&ws.name);
-    let worktree_path_str = worktree_path.to_string_lossy().to_string();
+    let worktree_path_str = match lost {
+        Some(path) => path.to_string(),
+        None => worktree_base
+            .join(&repo.path_slug)
+            .join(&ws.name)
+            .to_string_lossy()
+            .to_string(),
+    };
 
     let actual_path =
         git::restore_worktree(&repo_path, &branch_name, &worktree_path_str, ws.code_trust).await?;
@@ -1451,6 +1315,47 @@ mod tests {
             assert_eq!(result.is_some(), runs);
             assert_eq!(worktree.join("setup-ran").exists(), runs);
         }
+    }
+
+    /// `npm run dev &` in a setup script: the workspace is ready when the
+    /// script has ended, and the server lives on with its output shown.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_server_that_setup_leaves_running_holds_nothing_up() {
+        struct Lines(Mutex<Vec<String>>);
+        impl SetupOutputSink for Lines {
+            fn line(&self, _: SetupOutputStream, line: String) {
+                self.0.lock().unwrap().push(line);
+            }
+        }
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let base = tempfile::tempdir().unwrap();
+        let ws = create_with(&mut db, base.path(), &repo, "a", None, CodeTrust::Trusted).await;
+        let worktree = std::path::PathBuf::from(ws.worktree_path.clone().unwrap());
+        let lines = Arc::new(Lines(Mutex::default()));
+        let started = std::time::Instant::now();
+        let result = resolve_and_run_setup_streaming(
+            &ws,
+            Path::new(&repo.path),
+            &worktree,
+            Some("(sleep 4; echo late; echo later) & echo ready"),
+            None,
+            None,
+            None,
+            Some(lines.clone()),
+        )
+        .await
+        .unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+        assert!(result.success);
+        assert_eq!(result.output, "ready\n");
+        for _ in 0..500 {
+            if lines.0.lock().unwrap().len() == 3 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(*lines.0.lock().unwrap(), ["ready", "late", "later"]);
     }
 
     #[tokio::test]
@@ -2031,6 +1936,36 @@ mod tests {
         );
     }
 
+    /// A deleted worktree directory is recreated in place, also after an
+    /// auto-rename left the path and the workspace name different.
+    #[tokio::test]
+    async fn restore_recreates_a_deleted_worktree_where_it_was() {
+        let (_repo_dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let worktree_base = tempfile::tempdir().unwrap();
+        let hooks = RecordingHooks::default();
+        let created = create_feature_workspace(&mut db, &hooks, worktree_base.path(), &repo).await;
+        let ws_id = created.workspace.id.clone();
+        let path = std::path::PathBuf::from(created.workspace.worktree_path.clone().unwrap());
+        db.rename_workspace(&ws_id, "renamed-since", "test/feature")
+            .unwrap();
+        std::fs::remove_dir_all(&path).unwrap();
+
+        let restored = restore(
+            &mut db,
+            &hooks,
+            worktree_base.path(),
+            RestoreParams {
+                workspace_id: &ws_id,
+            },
+        )
+        .await
+        .expect("recreate");
+
+        assert_eq!(std::path::Path::new(&restored.worktree_path), path);
+        assert!(path.join(".git").exists());
+        assert_eq!(restored.workspace.status, WorkspaceStatus::Active);
+    }
+
     async fn create_feature_workspace(
         db: &mut Database,
         hooks: &RecordingHooks,
@@ -2053,6 +1988,65 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn approved_setup_executes_the_exact_script_reviewed_before_a_config_edit() {
+        let (dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let base = tempfile::tempdir().unwrap();
+        let created =
+            create_feature_workspace(&mut db, &RecordingHooks::default(), base.path(), &repo).await;
+        let file = dir.path().join(".claudette.json");
+        std::fs::write(&file, r#"{"scripts":{"setup":"echo reviewed"}}"#).unwrap();
+        let setup = PreparedSetup::resolve(dir.path(), Some("echo fallback"))
+            .unwrap()
+            .unwrap();
+        assert_eq!((setup.source(), setup.script()), ("repo", "echo reviewed"));
+        std::fs::write(&file, r#"{"scripts":{"setup":"echo replacement"}}"#).unwrap();
+        let result = setup
+            .run(
+                &created.workspace,
+                dir.path(),
+                Path::new(&created.worktree_path),
+                Some("main"),
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(result.success, "{}", result.output);
+        assert_eq!(result.output.trim(), "reviewed");
+        assert_eq!(result.script, "echo reviewed");
+        assert_eq!(result.source, "repo");
+    }
+
+    /// An approved script still runs nothing in a fork's worktree, whether
+    /// the row or only the marker says so.
+    #[tokio::test]
+    async fn an_approved_setup_does_not_run_untrusted_code() {
+        let (dir, _db_dir, mut db, repo) = setup_repo_and_db().await;
+        let base = tempfile::tempdir().unwrap();
+        let created =
+            create_feature_workspace(&mut db, &RecordingHooks::default(), base.path(), &repo).await;
+        let worktree = Path::new(&created.worktree_path);
+        let run = async |ws: &Workspace| {
+            let setup = PreparedSetup::resolve(dir.path(), Some("echo ran > ran.txt"))
+                .unwrap()
+                .unwrap();
+            setup
+                .run(ws, dir.path(), worktree, Some("main"), None, None, None)
+                .await
+        };
+        let mut by_row = created.workspace.clone();
+        by_row.code_trust = CodeTrust::Untrusted;
+        assert!(run(&by_row).await.is_none());
+        crate::code_trust::write_marker(worktree).unwrap();
+        assert!(run(&created.workspace).await.is_none());
+        assert!(!worktree.join("ran.txt").exists());
+        crate::code_trust::clear_marker(worktree).unwrap();
+        assert!(run(&created.workspace).await.unwrap().success);
+        assert!(worktree.join("ran.txt").exists());
     }
 
     async fn archive_keeping_branch(db: &mut Database, hooks: &RecordingHooks, ws_id: &str) {

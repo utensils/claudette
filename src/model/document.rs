@@ -1,7 +1,7 @@
 //! Documents: self-contained HTML pages agents publish, stored as
 //! insert-only versions. IO-free types shared by the store
-//! (`crate::documents`), the MCP sink, the CLI IPC handler and the Tauri
-//! commands. Every type serializes to the JSON those callers return.
+//! (`crate::documents`), the MCP sink, the CLI IPC handler and the desktop
+//! app. Every type serializes to the JSON those callers return.
 
 use serde::{Deserialize, Serialize};
 

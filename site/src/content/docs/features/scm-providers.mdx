@@ -30,6 +30,12 @@ The tag stays neutral; only a failing CI check on an open or draft PR turns it r
 
 <Image src={commitSidebar} alt="Claudette sidebar showing workspace list with PR state badges and the SCM tab open with CI check results" loading="lazy" />
 
+### Creating and merging pull requests
+
+Open **Create Pull Request** from the command palette to review the title, description, base branch and draft choice. The form scrolls in shorter windows while its actions stay visible.
+
+Select the check count in the banner to see individual checks. Use **Refresh** to fetch the current state. In a narrow sidebar, **Refresh** and **Merge pull request** move into the **…** menu. Confirming a merge sends the request to the provider. A queued pull request can stay open until its merge requirements are met.
+
 ## How It Works
 
 Claudette auto-detects your SCM provider by matching `git remote get-url origin` against known hostname patterns (e.g., `github.com`, `gitlab.com`). A background polling loop fetches PR and CI data every 30 seconds across all active workspaces — no manual refresh needed.

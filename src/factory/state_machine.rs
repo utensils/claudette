@@ -1,8 +1,7 @@
 //! Deterministic factory state machine: decides which mechanical transitions
 //! the app can execute directly without waking the lead LLM.
 //!
-//! Pure planning and small event-log writes live here; the desktop executor
-//! (`src-tauri/src/commands/factory/state_machine.rs`) performs the actual
+//! Pure planning and small event-log writes live here; the desktop executor performs the actual
 //! workspace, session and send side effects.
 //!
 //! Handled deterministically (zero LLM round-trips):

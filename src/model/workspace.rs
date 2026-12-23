@@ -1,9 +1,10 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[allow(dead_code)]
 pub enum AgentStatus {
     Running,
+    #[default]
     Idle,
     IdleWithBackground,
     Stopped,
@@ -29,7 +30,7 @@ impl AgentStatus {
 /// Whether code from a workspace's own files (scripts, env files, agent
 /// config, git hooks) may run. No `Default`: every place that builds one has
 /// to decide.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CodeTrust {
     Trusted,
@@ -52,6 +53,11 @@ impl CodeTrust {
         }
     }
 
+    /// A paired machine from before this field ran everything.
+    fn unreported() -> Self {
+        Self::Trusted
+    }
+
     pub fn is_trusted(self) -> bool {
         self == Self::Trusted
     }
@@ -61,7 +67,7 @@ impl CodeTrust {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum WorkspaceStatus {
     Active,
     Archived,
@@ -102,7 +108,7 @@ impl std::str::FromStr for WorkspaceStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(dead_code)]
 pub struct Workspace {
     pub id: String,
@@ -116,18 +122,46 @@ pub struct Workspace {
     pub created_at: String,
     /// Per-repository display order for the sidebar. Persisted via the
     /// `workspaces.sort_order` column; reassigned by `reorder_workspaces`.
+    #[serde(default)]
     pub sort_order: i32,
     /// Values supplied at workspace-create time for the repo's declared
     /// `required_inputs`. Keys mirror the schema's field keys; values are
     /// already coerced to strings on the way in. `None` when the repo had
     /// no inputs declared (the common case).
+    #[serde(default)]
     pub input_values: Option<std::collections::HashMap<String, String>>,
     /// User-set "sleep" flag (`workspaces.sleeping`). A sleeping workspace
     /// is still `Active` and keeps its worktree, but background work for it
     /// (agent processes, terminals, SCM polling, branch reconcile, scheduled
     /// tasks) is stopped or skipped until the user opens it again.
+    #[serde(default)]
     pub sleeping: bool,
     /// Whether code from the worktree's own files may run
     /// (`workspaces.code_trust`). See [`crate::code_trust`].
+    #[serde(default = "CodeTrust::unreported")]
     pub code_trust: CodeTrust,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_deserializes_minimal_previous_release_json() {
+        let json = r#"{
+            "id": "ws1",
+            "repository_id": "r1",
+            "name": "feat",
+            "branch_name": "feat",
+            "worktree_path": "/tmp/ws1",
+            "status": "Active",
+            "agent_status": "Idle",
+            "status_line": "",
+            "created_at": "2025-01-01T00:00:00Z"
+        }"#;
+        let ws: Workspace = serde_json::from_str(json).expect("older workspace JSON should decode");
+        assert_eq!(ws.sort_order, 0);
+        assert!(ws.input_values.is_none());
+        assert!(!ws.sleeping);
+    }
 }

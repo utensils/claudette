@@ -121,8 +121,7 @@ fn parse_connection_string(input: &str) -> Result<ParsedConnectionString, String
         (h.to_string(), port)
     } else {
         // Bare host with no `:port` — fall back to the documented
-        // default port. Mirrors `claudette-tauri/src/commands/remote.rs`
-        // so the parsing is consistent across desktop and mobile.
+        // default port, as the desktop app does.
         (host_port.to_string(), 7683)
     };
 
@@ -291,8 +290,7 @@ pub async fn send_rpc(
     let response = conn.transport.send(request).await?;
 
     // Unwrap the `{id, result}` / `{id, error}` envelope so the webview
-    // sees a clean value or a plain Err. Mirrors the desktop's
-    // `send_remote_command` in `src-tauri/src/commands/remote.rs`.
+    // sees a clean value or a plain Err. Mirrors the desktop app.
     if let Some(error) = response.get("error") {
         let msg = error
             .get("message")

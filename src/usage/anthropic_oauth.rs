@@ -1,7 +1,6 @@
 //! Anthropic OAuth Usage API source (Pro/Max subscription limits).
 //!
-//! This is the original 839-line `src-tauri/src/usage.rs`, moved into
-//! the lib crate so the Tauri side can compose it with other usage
+//! It lives in the lib crate so the app can compose it with other usage
 //! sources. It reads the OAuth credentials from the platform keychain /
 //! credentials file and calls `https://api.anthropic.com/api/oauth/usage`.
 //! It never refreshes or writes credentials: the `claude` CLI owns them.
@@ -272,7 +271,7 @@ static USER_AGENT_CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new(
 
 /// Pre-warm the User-Agent cache at startup. Uses `std::process::Command`
 /// (sync) and is intended to run on a background `std::thread`, not tokio,
-/// since the tokio runtime may not be available during Tauri's `setup()`.
+/// since the tokio runtime may not be available during app setup.
 ///
 /// Goes through `crate::agent::resolve_claude_path_blocking` instead of
 /// a bare `Command::new("claude")` so npm-installed Windows shims

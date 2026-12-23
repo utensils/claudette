@@ -11,19 +11,18 @@
 # can reach a transitive build script — the fix has to be at the env layer.
 
 [tools]
-# Held at 1.99.1 to match CI's Desktop Tauri Check pin: under Rust 1.100
-# tauri-build 2.5.6 mis-resolves the target dir and panics copying the CLI
-# sidecar during `cargo tauri dev`. Bump once tauri-build handles it.
+# Matches the Rust pin CI, nightly, and release workflows build with.
 rust = "1.99.1"
 bun = "latest"
-# tauri-cli pinned to the same 2.x line the Nix devshell ships
-# (`pkgs.cargo-tauri`); mise takes a version prefix, not a semver range
-# like ^2.9. The npm package ships a prebuilt binary,
-# sidestepping `cargo install tauri-cli` (which itself needs the SDK
-# linker fix below). `src-tauri/Info.plist` is picked up automatically
-# from its conventional location — no `bundle.macOS.infoPlist` config
-# field exists in the Tauri 2 schema, and stricter validators (e.g.
-# nixpkgs' cargo-tauri 2.9.6) reject it as an unknown property.
+# src-egui's terminal links Ghostty's libghostty-vt, which
+# libghostty-vt-sys builds from source with Zig (Ghostty requires >= 0.15.2).
+# On macOS 27 Zig 0.15.2 cannot link libc against the system SDK (arm64e-only
+# libSystem.tbd); point DEVELOPER_DIR at a macOS 15 SDK for the build (the Nix
+# devshell's zig wrapper does this automatically).
+zig = "0.15.2"
+# tauri-cli, for the mobile app (src-mobile, testflight.yml) and the updater
+# signer (scripts/sign-updater-artifact.sh). The npm package ships a prebuilt
+# binary; mise takes a version prefix, not a semver range.
 "npm:@tauri-apps/cli" = "2"
 
 [env]

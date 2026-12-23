@@ -7,7 +7,7 @@
 //!   [`CodexRateLimitSnapshot`](crate::agent::codex_app_server::CodexRateLimitSnapshot)
 //!   with `primary` / `secondary` `RateLimitWindow`s, an optional
 //!   `credits` balance, and a `plan_type` ("plus", "pro", …). The
-//!   Tauri host caches the latest snapshot in
+//!   host app caches the latest snapshot in
 //!   `AppState.codex_rate_limits` and feeds it through
 //!   [`snapshot_from_rate_limits`] below; the popover header is
 //!   derived from `plan_type` via [`format_plan_label`], so the user
@@ -81,12 +81,15 @@ pub fn format_window_label(prefix: &str, duration_mins: Option<i64>) -> String {
     }
 }
 
-/// Render the "resets in …" countdown line for a bucket. `resets_at`
-/// is unix millis; `now_ms` is supplied separately so callers can
-/// drive deterministic tests. Returns `None` for past timestamps so
-/// stale data doesn't render a "resets in -2m" string.
-fn format_resets_in(resets_at_ms: i64, now_ms: i64) -> Option<String> {
-    let delta_ms = resets_at_ms - now_ms;
+/// The app-server sends epoch seconds. Also accept millisecond values
+/// from existing snapshots without rewriting the stored wire payload.
+fn format_resets_in(resets_at: i64, now_ms: i64) -> Option<String> {
+    let resets_at_ms = if (1..10_000_000_000).contains(&resets_at) {
+        resets_at * 1000
+    } else {
+        resets_at
+    };
+    let delta_ms = resets_at_ms.checked_sub(now_ms)?;
     if delta_ms <= 0 {
         return None;
     }
@@ -263,6 +266,22 @@ mod tests {
             Some("resets in 45s")
         );
         assert!(format_resets_in(now - 1000, now).is_none());
+    }
+
+    #[test]
+    fn codex_countdown_accepts_app_server_seconds_and_saved_milliseconds() {
+        let now_ms = 1_797_867_000_000;
+        let reset_sec = 1_797_872_400;
+        assert_eq!(
+            format_resets_in(reset_sec, now_ms).as_deref(),
+            Some("resets in 1h 30m")
+        );
+        assert_eq!(
+            format_resets_in(reset_sec * 1000, now_ms),
+            format_resets_in(reset_sec, now_ms)
+        );
+        assert!(format_resets_in(now_ms / 1000 - 1, now_ms).is_none());
+        assert!(format_resets_in(i64::MIN, now_ms).is_none());
     }
 
     fn sample_snapshot() -> CodexRateLimitSnapshot {

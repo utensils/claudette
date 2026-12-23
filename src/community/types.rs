@@ -255,7 +255,7 @@ impl Registry {
     }
 }
 
-/// Top-level discriminator used by Tauri command APIs and lookups.
+/// Top-level discriminator used by the app APIs and lookups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContributionKind {
     Theme,

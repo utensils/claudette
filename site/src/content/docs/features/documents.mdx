@@ -8,10 +8,10 @@ A document is one self-contained HTML page that an agent saves in Claudette. It 
 ## Availability
 
 - **macOS**: available.
-- **Linux**: available. The protections that keep a document away from the app and the network are written from reading the platform's webview source and have not yet been verified on a Linux build.
+- **Linux**: available as a static preview. Headings, text, lists, tables, code and rich blocks are drawn natively, and the page's own styles and scripts are not run. Use **Open in browser** to see the page as written.
 - **Windows**: not available in this release. The Settings toggle is disabled with a one-line reason, and the **Documents** row does not appear in the sidebar.
 
-If Claudette cannot apply its webview protections when it starts, documents are unavailable for that run and **Settings → Agents → Documents** says so.
+On macOS the document is drawn as written by a sandboxed WebKit view. If Claudette cannot apply that view's protections, documents show as static previews instead.
 
 ## When an agent uses a document
 
@@ -94,7 +94,7 @@ A `doc_create`, `doc_edit` or `doc_replace` call shows as a card instead of a to
 | Card | What it shows | Buttons |
 |---|---|---|
 | **Writing a document** | The title and how much has been written so far, while the agent works | **Stop** ends that session's turn |
-| **Published** | A small live preview, title, description, version, size and the script libraries the page loads | **Open**, **Versions** |
+| **Published** | A small preview, title, description, version, size and the script libraries the page loads | **Open**, **Versions** |
 | **Revision** | `v1 → v2`, the number of lines added and removed (`+N −M`), and the agent's change summary | **Open v2**, **Compare** |
 | **Conflict** | **v2 is stale**: someone saved a newer version first, so the edit was not saved. When the agent retries and succeeds, the card adds the comparison. | **Compare v2 → v3** |
 
@@ -102,11 +102,11 @@ A **Published** or **Revision** card whose version has a blocked-host warning (a
 
 **Document not saved** appears when a call fails with a documented error, and **This document is no longer available** appears if the document can no longer be read. The other five tools, such as `doc_search` and `doc_get`, appear as ordinary tool rows with a one-line summary.
 
-Previews on cards and in the library are the document itself, shown small and not clickable, and they load as they scroll into view. Nothing is saved as an image.
+Previews on cards and in the library are not clickable and load as they scroll into view. On macOS they are a picture of the page as written; on Linux they are a short text excerpt.
 
 ## Reading beside the chat
 
-**Open** on a card shows the document in a pane to the right of the chat. The document fills the pane and scrolls inside it. Drag the handle to resize the pane. When the window is too narrow for both, the pane covers the chat and **Back to chat** replaces the close button.
+**Open** on a card shows the document in a pane to the right of the chat. The document fills the pane and scrolls inside it. On macOS it is the page as written; on Linux it is the static preview. Drag the handle to resize the pane. When the window is too narrow for both, the pane covers the chat and **Back to chat** replaces the close button.
 
 The pane header wraps onto a second line when the pane is narrow. It has:
 
@@ -147,11 +147,13 @@ To refer to a whole document, type `@` and part of its title in the composer. Fi
 
 ## The library
 
+Use the **Documents** and **Decisions** tabs below the title. Changing the repository clears the workspace selection. The status menu shows the number of matches for each status with your other filters applied. In a narrow window, open **Filters** to reach those controls. Arrow keys move between cards, Home and End jump to the first or last result, and Enter opens the selected document. Back returns focus to that card.
+
 **Documents** at the top of the sidebar opens the library in place of the chat, always on the library rather than the last document you had open. The row shows how many documents there are (99+ above 99, nothing when there are none) and stays highlighted while the library is open. Click it again to go back.
 
 - **Search** covers title, description, tags and the document's visible text, and highlights matches. Results are ordered by best match while you search, otherwise by most recently updated.
 - **Filters**: **Repository**, **Workspace**, **Made by** (the agent, including **CLI**), **Tag**, **Status** (**Any status**, **Draft**, **In review**, **Accepted**, **Superseded**), **Updated** (**Any time**, **Past 24 hours**, **Past 7 days**, **Past 30 days**), **Pinned** and **Archived**. The Repository, Workspace, Made by and Tag choices list only values that documents actually have; Status always offers all four. **Clear filters** resets them.
-- **Grid view** and **List view**, with live previews on cards. Each card shows its status.
+- **Grid view** and **List view**, with previews on cards. Each card shows its status.
 - **Pin** marks a document and counts it in the header. Pinned documents are not moved to the top.
 - **Archive** hides a document from the library. Turn on the **Archived** filter to see archived documents, and **Unarchive** to bring one back.
 - Each card has a menu with **Pin**, **Archive** and **Open in browser**. Click a card to open its review view.
@@ -170,6 +172,10 @@ Your choice of tab and filters is kept only until you quit.
 Names in the library and the review view come from what was recorded when each version was saved, so a document keeps its repository and workspace names after the workspace is gone.
 
 ## Reviewing versions
+
+In the reader, use **More actions** for **Export HTML…**. On narrow windows, the version badge opens history, **More actions → Document details** opens the tag editor and version information, and **Side by side** stacks the two previews.
+
+The static preview (Linux, and side-by-side comparison) fits embedded raster images and images saved with the document to the pane width. External images stay unloaded and unavailable images show their alternative text. Scripts and interactive pages need **Open in browser**.
 
 Opening a document from the library, **Versions** on a card, or **History** in the pane opens the review view: a version history on the left, the document in the middle, and details on the right.
 
@@ -248,7 +254,7 @@ A document's own scripts can also make a Choose happen. The most such a page can
 
 A document is a web page written by an agent, so Claudette treats it as untrusted.
 
-- It runs in a sandboxed frame. It cannot reach the app, your files or your sessions, and it has no cookies or storage.
+- On macOS it runs in a sandboxed frame inside its own web view; the static preview runs no scripts at all. It cannot reach the app, your files or your sessions, and it has no cookies or storage.
 - It cannot make network requests, load frames or submit forms.
 - Scripts, styles, fonts and images load only from the allowed CDN hosts, plus Google Fonts for styles and fonts. Images can also be inline `data:` images or inline SVG.
 - Links open only after you confirm the destination.

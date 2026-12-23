@@ -40,7 +40,7 @@ pub use watcher::EnvWatcher;
 
 /// Convenience helper that wires the standard [`PluginRegistryBackend`]
 /// into [`resolve_for_workspace`] with minimal boilerplate at the call
-/// site. The tauri layer uses this from spawn command handlers.
+/// site. The app uses this from spawn command handlers.
 ///
 /// The dispatcher consults the backend directly for global-disable
 /// state (via [`EnvProviderBackend::is_plugin_disabled`]), so callers
@@ -56,7 +56,7 @@ pub async fn resolve_with_registry(
 }
 
 /// Variant of [`resolve_with_registry`] that surfaces per-plugin
-/// progress to a sink. Used by Tauri command handlers to broadcast a
+/// progress to a sink. Used by the app to broadcast a
 /// `workspace_env_progress` event so all UI surfaces (sidebar row,
 /// chat composer, terminal overlay) can show "loading env-direnv (Ns)…"
 /// regardless of which workspace the user is viewing. `None` for the
@@ -77,7 +77,7 @@ pub async fn resolve_with_registry_and_progress(
 /// Variant of [`resolve_with_registry_and_progress`] that *also*
 /// attaches a [`crate::plugin_runtime::host_api::StreamingSink`] so
 /// any plugin that calls `host.exec_streaming` (or `host.console`)
-/// forwards each stdout/stderr line through the sink. Used by Tauri
+/// forwards each stdout/stderr line through the sink. Used by app
 /// command handlers to broadcast a `workspace_env_output` event for
 /// the EnvProvisioningConsole. Cache hits still bypass both sinks.
 pub async fn resolve_with_registry_streaming(
@@ -186,6 +186,17 @@ impl ResolvedEnv {
                 None => {
                     map.remove(k);
                 }
+            }
+        }
+    }
+
+    /// Layer the workspace's input values over the providers. The git guard of
+    /// untrusted code stays as it is, whatever an input is called.
+    pub fn add_inputs(&mut self, values: impl IntoIterator<Item = (String, String)>) {
+        let guarded = self.vars.contains_key(crate::code_trust::ENV_UNTRUSTED);
+        for (key, value) in values {
+            if !(guarded && crate::code_trust::git_guard::is_guard_var(&key)) {
+                self.vars.insert(key, Some(value));
             }
         }
     }
@@ -410,6 +421,37 @@ pub async fn resolve_for_workspace_with_progress(
     disabled: &std::collections::HashSet<String>,
     progress: Option<&dyn EnvProgressSink>,
 ) -> ResolvedEnv {
+    let trusted =
+        || crate::code_trust::effective(ws_info.effective_code_trust(), worktree).is_trusted();
+    let pass = |trusted| {
+        resolve_pass(
+            backend, cache, worktree, ws_info, disabled, progress, trusted,
+        )
+    };
+    if trusted()
+        && let Some(env) = pass(true).await
+        // The gate may have closed during the last provider.
+        && trusted()
+    {
+        return env;
+    }
+    cache.invalidate(worktree, None);
+    pass(false).await.unwrap_or_default()
+}
+
+/// One pass over the providers. `None` when the untrusted-code gate closed
+/// during it: the files may be other ones by then, and what was collected
+/// belongs to code that is no longer allowed.
+async fn resolve_pass(
+    backend: &impl EnvProviderBackend,
+    cache: &EnvCache,
+    worktree: &Path,
+    ws_info: &WorkspaceInfo,
+    disabled: &std::collections::HashSet<String>,
+    progress: Option<&dyn EnvProgressSink>,
+    trusted: bool,
+) -> Option<ResolvedEnv> {
+    let untrusted = !trusted;
     let mut names = backend.env_provider_names();
     // Inject shell-env as a synthetic precedence-0 source whenever the
     // global probe has produced a cached value. Keep an explicitly-disabled
@@ -431,11 +473,6 @@ pub async fn resolve_for_workspace_with_progress(
 
     let mut merged = EnvMap::new();
     let mut sources = Vec::with_capacity(names.len());
-    let untrusted =
-        crate::code_trust::effective(ws_info.effective_code_trust(), worktree).is_untrusted();
-    if untrusted {
-        cache.invalidate(worktree, None);
-    }
 
     for name in names {
         // Handle shell-env before the plugin disabled/unavailable checks
@@ -534,6 +571,9 @@ pub async fn resolve_for_workspace_with_progress(
             });
             continue;
         }
+        if ws_info.effective_code_trust().is_untrusted() {
+            return None;
+        }
         let source = resolve_one(
             backend,
             cache,
@@ -551,10 +591,10 @@ pub async fn resolve_for_workspace_with_progress(
         merged.extend(untrusted_overlay(worktree, &merged).await);
     }
 
-    ResolvedEnv {
+    Some(ResolvedEnv {
         vars: merged,
         sources,
-    }
+    })
 }
 
 /// The env every process in an untrusted workspace gets on top of `base`.
@@ -866,6 +906,59 @@ mod tests {
         // No "Trust" prompt, and the spawn that gets this env knows.
         assert!(resolved.trust_errors().is_empty());
         assert!(resolved.vars.contains_key(crate::code_trust::ENV_UNTRUSTED));
+    }
+
+    /// Its first provider runs until the gate is closed.
+    #[derive(Default)]
+    struct ClosesTheGate(std::sync::Mutex<Vec<String>>);
+
+    impl EnvProviderBackend for ClosesTheGate {
+        fn env_provider_names(&self) -> Vec<String> {
+            vec!["env-nix-devshell".into(), "env-mise".into()]
+        }
+        async fn detect(
+            &self,
+            _: &str,
+            _: &Path,
+            _: &WorkspaceInfo,
+        ) -> Result<bool, crate::plugin_runtime::PluginError> {
+            Ok(true)
+        }
+        async fn export(
+            &self,
+            plugin: &str,
+            worktree: &Path,
+            _: &WorkspaceInfo,
+        ) -> Result<ProviderExport, crate::plugin_runtime::PluginError> {
+            self.0.lock().unwrap().push(plugin.to_string());
+            crate::code_trust::write_marker(worktree).unwrap();
+            Ok(export_of(&[(plugin, Some("v"))], vec![]))
+        }
+    }
+
+    /// The providers after it would evaluate files nobody allowed.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn a_gate_that_closes_during_a_resolve_stops_it() {
+        let _guard = crate::env::SHELL_ENV_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::env::invalidate_shell_env();
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join(".git")).unwrap();
+        let mut info = ws_info();
+        info.worktree_path = tmp.path().to_string_lossy().into_owned();
+        // The row in hand is older than the marker.
+        info.code_trust = Some(crate::model::CodeTrust::Trusted);
+        let (backend, cache) = (ClosesTheGate::default(), EnvCache::new());
+        let env =
+            resolve_for_workspace(&backend, &cache, tmp.path(), &info, &Default::default()).await;
+        assert_eq!(*backend.0.lock().unwrap(), ["env-nix-devshell"]);
+        assert!(!env.vars.contains_key("env-nix-devshell"));
+        assert!(env.vars.contains_key(crate::code_trust::ENV_UNTRUSTED));
+        assert!(cache.get_fresh(tmp.path(), "env-nix-devshell").is_none());
+        let blocked = Some(crate::code_trust::SOURCE_BLOCKED);
+        assert!(env.sources.iter().all(|s| s.error.as_deref() == blocked));
     }
 
     #[allow(clippy::await_holding_lock)]

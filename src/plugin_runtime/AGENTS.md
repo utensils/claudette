@@ -21,5 +21,5 @@ One sandboxed Lua runtime (mlua) serves the Lua plugin kinds. The kind comes fro
 
 Two separate concepts, both always shown in the Settings nav:
 
-- **Plugins** (`src/ui/src/components/settings/sections/PluginsSettings.tsx`) are these Lua plugins: status, the on/off toggle, and the settings form.
-- **Claude Code Plugins** (`ClaudeCodePluginsSettings.tsx`, route `claude-code-plugins`) are the Claude CLI marketplace integration in `src/plugin.rs`.
+- **Plugins** (`src-egui/src/views/settings/sections/system/plugins.rs`) are these Lua plugins: status, the on/off toggle, and the settings form.
+- **Claude Code Plugins** (`claude_plugins.rs` beside it, route `claude-code-plugins`) are the Claude CLI marketplace integration in `src/plugin.rs`.

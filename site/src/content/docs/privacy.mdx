@@ -45,7 +45,7 @@ Beyond the Claude API traffic that flows through your locally-installed `claude`
 
 | Destination | What it's for | When |
 |---|---|---|
-| `github.com/utensils/Claudette/releases` | App update checks (Tauri updater) | On app start |
+| `github.com/utensils/Claudette/releases` | App update checks and downloads | Shortly after launch and every 30 minutes; downloads only when you ask |
 | `api.github.com/repos/utensils/claudette/releases` | Nightly build discovery | If nightly channel selected |
 | `peonping.github.io/registry/` | Soundpack registry index | If you open the soundpack picker |
 | `github.com/<repo>/archive/refs/tags/<tag>.tar.gz` | Soundpack downloads | Only when you install a pack |

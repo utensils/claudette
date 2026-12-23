@@ -2,7 +2,7 @@
 //!
 //! Wires `tracing-subscriber` with two layers:
 //!
-//! 1. **stderr (pretty)** — what `cargo tauri dev`'s terminal already shows.
+//! 1. **stderr (pretty)** — what the `make dev` terminal already shows.
 //!    Replaces the existing scattered `eprintln!` output with
 //!    timestamped, leveled, PID-stamped lines.
 //! 2. **rolling file (compact, structured)** — daily-rotated logs at
@@ -26,7 +26,7 @@
 //! Defaults to:
 //!
 //! ```text
-//! info,claudette=debug,claudette_tauri=debug,claudette_server=debug,mdns_sd=warn
+//! info,claudette=debug,claudette_server=debug,mdns_sd=warn
 //! ```
 //! (see [`DEFAULT_FILTER`]). Override with the standard `RUST_LOG` env
 //! var (e.g.
@@ -64,7 +64,6 @@
 //! - `claudette::ipc`      — local CLI ↔ GUI socket
 //! - `claudette::remote`   — remote-control commands
 //! - `claudette::ui`       — theme / settings persistence
-//! - `claudette::frontend` — events forwarded from the React webview
 //!
 //! Use these targets verbatim; new domains are added here first so the
 //! convention stays one filterable axis.
@@ -96,13 +95,13 @@ const LOG_FILE_PREFIX: &str = "claudette";
 /// own events. `mdns_sd` is capped further because it can log one
 /// event per mDNS packet observed on the LAN.
 const DEFAULT_FILTER: &str =
-    "info,claudette=debug,claudette_tauri=debug,claudette_server=debug,mdns_sd=warn";
+    "info,claudette=debug,claudette_egui=debug,claudette_server=debug,mdns_sd=warn";
 
 /// Coarse levels selected in Settings are scoped to our crates instead
 /// of applied globally. A bare `debug`/`trace` would also raise noisy
 /// dependencies such as `mdns_sd`, which logs every LAN mDNS packet at
 /// debug level and can grow the daily log by hundreds of MB.
-const CLAUDETTE_CRATES: &[&str] = &["claudette", "claudette_tauri", "claudette_server"];
+const CLAUDETTE_CRATES: &[&str] = &["claudette", "claudette_egui", "claudette_server"];
 
 /// Dependencies that are too noisy for coarse in-app levels. `RUST_LOG`
 /// remains the escape hatch for deliberately enabling these targets.
@@ -126,51 +125,23 @@ impl LogHandle {
 
 static LOG_HANDLE: OnceLock<PathBuf> = OnceLock::new();
 
+static EVENT_GATE: OnceLock<fn(&tracing::Metadata<'_>) -> bool> = OnceLock::new();
+
+/// A check applied after the filter, on every event, so a host can change
+/// what some of its own modules log while running. Set before `init*`.
+pub fn set_event_gate(gate: fn(&tracing::Metadata<'_>) -> bool) {
+    let _ = EVENT_GATE.set(gate);
+}
+
+fn gated(meta: &tracing::Metadata<'_>) -> bool {
+    EVENT_GATE.get().is_none_or(|gate| gate(meta))
+}
+
 /// Initialize the global tracing subscriber with the default fallback
 /// filter (or whatever `RUST_LOG` provides). Equivalent to
 /// `init_with_override(None)`.
 pub fn init() -> Option<LogHandle> {
     init_with_override(None)
-}
-
-/// Initialize a **stderr-only** subscriber — no log directory, no
-/// retention sweep, no rolling file. Intended for short-lived child
-/// processes (`claudette-app --server`, `--agent-mcp`, `--agent-hook`)
-/// where the parent already captures stderr and writing to the same
-/// daily file from N children would just contend on the appender's
-/// internal lock and bloat the log with dispatch noise.
-///
-/// Honors `RUST_LOG` first, then falls back to [`DEFAULT_FILTER`].
-/// Subsequent calls return `None` so the GUI path's heavier
-/// subscriber wins if both are reachable in the same process.
-///
-/// Returns a [`LogHandle`] for symmetry with [`init`] / [`init_with_override`];
-/// the handle has no file guard to drop, and its `log_dir` is the
-/// resolved-but-uncreated path so callers can still surface "where
-/// would logs go" if they want to.
-pub fn init_stderr_only() -> Option<LogHandle> {
-    let log_dir = resolve_log_dir();
-    let env_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(DEFAULT_FILTER));
-    let stderr_layer = fmt::layer()
-        .with_target(true)
-        .with_thread_ids(false)
-        .with_thread_names(false)
-        .with_level(true)
-        .with_writer(std::io::stderr);
-    if tracing_subscriber::registry()
-        .with(env_filter)
-        .with(stderr_layer)
-        .try_init()
-        .is_err()
-    {
-        return None;
-    }
-    let _ = LOG_HANDLE.set(log_dir.clone());
-    Some(LogHandle {
-        _file_guard: None,
-        log_dir,
-    })
 }
 
 /// Initialize the global tracing subscriber. Must be called exactly
@@ -261,6 +232,9 @@ pub fn init_with_override(runtime_override: Option<&str>) -> Option<LogHandle> {
     // erasure tricks that pessimize the hot path.
     let registry = tracing_subscriber::registry()
         .with(env_filter)
+        .with(tracing_subscriber::filter::dynamic_filter_fn(|meta, _| {
+            gated(meta)
+        }))
         .with(stderr_layer);
 
     if let Some(writer) = file_writer {
@@ -586,19 +560,19 @@ mod tests {
     fn coarse_runtime_overrides_scope_claudette_crates_only() {
         assert_eq!(
             normalize_runtime_override("debug"),
-            "info,claudette=debug,claudette_tauri=debug,claudette_server=debug,mdns_sd=warn"
+            "info,claudette=debug,claudette_egui=debug,claudette_server=debug,mdns_sd=warn"
         );
         assert_eq!(
             normalize_runtime_override("trace"),
-            "info,claudette=trace,claudette_tauri=trace,claudette_server=trace,mdns_sd=warn"
+            "info,claudette=trace,claudette_egui=trace,claudette_server=trace,mdns_sd=warn"
         );
         assert_eq!(
             normalize_runtime_override("warn"),
-            "warn,claudette=warn,claudette_tauri=warn,claudette_server=warn,mdns_sd=warn"
+            "warn,claudette=warn,claudette_egui=warn,claudette_server=warn,mdns_sd=warn"
         );
         assert_eq!(
             normalize_runtime_override("error"),
-            "error,claudette=error,claudette_tauri=error,claudette_server=error,mdns_sd=error"
+            "error,claudette=error,claudette_egui=error,claudette_server=error,mdns_sd=error"
         );
     }
 

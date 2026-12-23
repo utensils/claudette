@@ -1012,3 +1012,43 @@ async fn a_re_review_leaves_out_what_a_merge_of_the_base_brought_in() {
     let brought = run(&format!("git log -p --no-merges {merge}~1..{merge}"));
     assert!(brought.contains("+other2") && !brought.contains("+pr1"));
 }
+
+/// Another window is at work on the same review: this one waits, and then does
+/// not take the files back to the commit it had looked up before.
+#[tokio::test]
+async fn a_refresh_to_the_same_head_waits_for_another_window_and_sees_its_change() {
+    let f = Fixture::new();
+    let one = f.push_pr(7, "one");
+    let host = Host::with([answer(7, &one)]);
+    let out = f.create(&host, 7).await.unwrap();
+    let worktree = Path::new(&out.worktree_path);
+    let two = f.push_ref("refs/heads/two", "two");
+    git_out(worktree, &["fetch", "origin", "refs/heads/two"]);
+
+    let db_path = f.dir.path().join("claudette.db");
+    let other = crate::code_trust::in_use::replacing(&db_path, worktree)
+        .await
+        .unwrap();
+    let mut refresh = Box::pin(f.create(&host, 7));
+    let early = std::time::Duration::from_secs(3);
+    assert!(tokio::time::timeout(early, &mut refresh).await.is_err());
+    git_out(worktree, &["reset", "--hard", &two]);
+    drop(other);
+    let error = refresh.await.unwrap_err().to_string();
+    assert!(error.contains("changed in the meantime"), "{error}");
+    assert_eq!(git_out(worktree, &["rev-parse", "HEAD"]), two);
+}
+
+/// Restoring a checkpoint there never asks for a permission.
+#[tokio::test]
+async fn a_review_of_the_repositorys_own_code_is_known_to_need_no_permission() {
+    let f = Fixture::new();
+    for (number, is_fork, recorded) in [(7, false, true), (8, true, false)] {
+        let sha = f.push_pr(number, &number.to_string());
+        let host = Host::with([from_fork(number, &sha, Some(json!(is_fork)))]);
+        let out = f.create(&host, number).await.unwrap();
+        let key = format!("code_allowed_at:{}", out.workspace.id);
+        let stored = f.db().get_app_setting(&key).unwrap();
+        assert_eq!(stored, recorded.then(String::new));
+    }
+}

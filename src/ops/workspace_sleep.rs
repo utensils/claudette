@@ -1,8 +1,8 @@
 //! Sleep / wake for a workspace.
 //!
 //! A sleeping workspace keeps its worktree, branch and chat history, but
-//! runs nothing in the background. This op owns only the persisted flag and
-//! the change notification. Each caller stops what its own process runs for
+//! runs nothing in the background. This op owns the persisted flag, the change
+//! notification and the end of the workspace's language servers. Each caller stops what its own process runs for
 //! the workspace (agent processes, watchers, terminals); the background
 //! loops (SCM polling, branch reconcile, scheduled tasks) read the flag and
 //! skip sleeping rows on their own.
@@ -28,6 +28,9 @@ pub fn set_sleeping(
 ) -> Result<bool, OpsError> {
     let changed = db.set_workspace_sleeping(workspace_id, sleeping)?;
     if changed {
+        if sleeping && let Some((_, Some(worktree))) = db.workspace_code_trust(workspace_id)? {
+            crate::lsp::stop_at(std::path::Path::new(&worktree));
+        }
         hooks.workspace_changed(workspace_id, WorkspaceChangeKind::SleepChanged);
         return Ok(true);
     }

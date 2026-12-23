@@ -51,7 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `handler.rs` (plugin bootstrap warnings, TLS handshake failures,
     // per-connection auth diagnostics) would be dropped on the floor when
     // someone runs the standalone `claudette-server` binary — only the
-    // Tauri-embedded path installed the subscriber before. Held for the
+    // embedded (desktop) path installed the subscriber before. Held for the
     // life of `main` so the non-blocking file appender flushes pending
     // writes on exit.
     let _log_handle = claudette::logging::init();

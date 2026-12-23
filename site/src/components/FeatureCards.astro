@@ -1,11 +1,11 @@
 ---
 // Source the theme count from the desktop app's BUILTIN_THEME_META so the
 // Themeable card never drifts when themes are added or removed.
-import glyphs from '../../../src/ui/src/components/ui/glyphs/glyphs.json';
-import { BUILTIN_THEME_META } from '../../../src/ui/src/styles/themes/index.ts';
+import glyphs from '../../../assets/ui/glyphs.json';
+import { BUILTIN_THEME_META } from '../../../assets/ui/themes/index.ts';
 const themeCount = BUILTIN_THEME_META.length;
 
-// Glyph names come from the app's icon set (src/ui/src/components/ui/glyphs),
+// Glyph names come from the app's icon set (assets/ui/glyphs.json),
 // drawn on a 16px grid with square caps and mitred joins.
 const glyph = (name: keyof typeof glyphs): string => glyphs[name].svg;
 
@@ -35,8 +35,8 @@ const features = [
     href: '/claudette/features/diff-viewer/',
   },
   {
-    title: 'Full Monaco editor',
-    desc: 'The same editor that ships in VS Code, embedded next to the chat and diff. Type-aware highlighting, language services in workers, runs entirely offline.',
+    title: 'Built-in editor',
+    desc: 'A native code editor next to the chat and diff, with syntax highlighting, language servers, find, folding and a minimap. Runs entirely offline.',
     icon: glyph('code'),
     href: '/claudette/features/file-editor/',
   },
@@ -48,7 +48,7 @@ const features = [
   },
   {
     title: 'Native cross-platform',
-    desc: 'Tauri-built binaries for macOS (Intel + Apple Silicon), Linux (x86_64 + aarch64), and Windows. Stable and nightly update channels.',
+    desc: 'Native binaries for macOS (Intel + Apple Silicon), Linux (x86_64 + aarch64), and Windows. Stable and nightly update channels.',
     icon: glyph('system'),
     href: '/claudette/getting-started/installation/',
   },

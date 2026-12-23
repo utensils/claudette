@@ -23,10 +23,16 @@ This means you can have one agent building a new feature, another fixing a bug, 
 When the Dashboard has no active workspaces — typically the moment after you add your first repository — Claudette shows a **welcome card** instead of an empty grid. The card highlights your most recently used project as the suggested target and exposes:
 
 - A **Create Workspace** button that spins up a new workspace in the suggested project
-- An **Add Repository…** button (the same picker as the sidebar `+`)
+- An **Add Repository…** button (the same dialog as the sidebar `+`)
 - A list of all your local projects — clicking any row creates a workspace in that repo
 
 If you don't have any repositories yet, the welcome card collapses to a single **Add Your First Repository…** action so the first-run path stays obvious.
+
+### Adding a project
+
+Choose **Open existing** and enter a local repository path or use **Browse**, then select **Add**. You can also hold `Option` or `Alt` when clicking the sidebar `+` to add an existing folder directly from the picker.
+
+Choose **Create new** to start a project. Select the parent folder under **Location** and enter a **Project name**. Claudette creates a new directory with that name and makes an empty first commit on `main` so you can create a workspace immediately. Pick another name if that directory already exists.
 
 ### The mascot
 
@@ -36,11 +42,37 @@ The Dashboard header shows the Claudette mascot, and its pose sums up your agent
 
 Click any project header in the sidebar (or, with the sidebar grouped by **Project**, press `⌘/Ctrl + 1` – `⌘/Ctrl + 9` to jump to the Nth project) to open its [project page](/claudette/features/project-view-issues-prs/): active workspaces, open pull requests and archived workspaces. Selecting a workspace from there leaves the project page; the **Dashboard** button in the toolbar (top-left) returns to the global view.
 
-With the sidebar grouped by **Project**, the shortcut counts only the projects the view menu's **Projects** filter shows. Grouped by **Agent**, **PR** or **None**, the same `⌘/Ctrl + 1` – `⌘/Ctrl + 9` shortcut jumps directly to the Nth **visible workspace** instead — counting top-to-bottom in the order the sidebar shows, after its sort, and skipping any rows inside a collapsed group. Hold `⌘/Ctrl` to see the position badges (1–9) overlaid on the rows they target.
+Use the filter button to choose projects, group and sort workspaces, show archived workspaces or hide sleeping ones. The arrow keys move through the menu, `Enter` changes a selection and `Esc` closes it. The sidebar keeps your filters and display choices when you reopen Claudette.
+
+Drag project headers to reorder projects. In **Project** grouping with **Manual** sort, drag a workspace above or below a sibling. Right-click the project and choose **Sort Workspaces Automatically** to restore pull-request ordering. Drag a factory by its lead to keep the workers together.
+
+Hover over a project for **New workspace** and **Settings**. If the folder moved, use **Re-link** and enter its new path. This keeps the project and its workspace history. **Remove** opens a separate confirmation.
+
+Hold `⌘/Ctrl` to see the numbered shortcuts. With **Project** grouping, `⌘/Ctrl + 1` through `⌘/Ctrl + 9` target the first nine projects in the filter. Each shortcut opens the project's first active workspace, or its dashboard if there isn't one. With **Agent**, **PR** or **None** grouping, shortcuts follow visible workspace rows from top to bottom and skip collapsed groups.
+
+Workspace cards show activity across the lifetime of the workspace, the selected chat's model when available, and cost for the selected time range. The sidebar footer switches to two rows when space is tight so you can still reach Settings and Help.
+
+### Working with a crowded tab row
+
+Use the arrows at the ends of the row or scroll over it to reach more tabs. The **+** button stays visible with space between it and the sidebar, even when the tab row is full. Drag tabs to put chats, shells, reviews and files in the order you prefer. To rename a chat, double-click its tab or focus it and press `F2`.
+
+With focus on the tab row, use the arrow keys, `Home` or `End`. Use `⌘/Ctrl + Shift + [` and `⌘/Ctrl + Shift + ]` to cycle through tabs. In a focused shell these shortcuts cycle through terminals, and `⌘/Ctrl + W` closes the focused pane.
+
+Right-click a tab for **Close Others**, **Close to the Right** and **Close All**. Terminal tabs form their own group, so cleaning up a set of editors leaves shells running. A single confirmation lists the files with unsaved changes. Cancel keeps their edits.
+
+When the window gets narrower, Claudette makes room for the conversation by folding a sidebar. Open either sidebar with its header button. Widen the window to bring back the previous layout.
+
+### Inspecting an agent's launch command
+
+When an agent reports its launch command, scroll to the start of the chat. Select the command summary to see the executable and flags. Hover over a shortened flag or value to see the full text. Each chat remembers whether you expanded it until you quit.
+
+**Copy** takes the original redacted command, including its quoting. A later restart keeps the first command on record. Review any paths or identifiers before sharing it.
+
+Use **Scroll to bottom** to return to the latest reply. In a short or narrow pane, look for the down arrow near the lower right of the conversation.
 
 ### Empty-tabs view inside a workspace
 
-If you close every tab inside a workspace (chat sessions, diff tabs, file tabs), the workspace switches to a similar **No open tabs** card. Press `⌘/Ctrl + T` to open a fresh chat session — the workspace itself stays running, only its tabs were closed.
+Closing the last chat, file, and diff leaves the workspace running. Choose **New Session** or press `⌘/Ctrl + T` to start a chat. **Recent Sessions** lists up to five archived conversations with at least one turn. Select a row to reopen the original chat and its history.
 
 ### The new chat menu
 
@@ -54,6 +86,8 @@ The `+` at the end of the tab strip opens a menu:
 Type to filter the menu. `Enter` runs the first match, so `+` then `Enter` still starts a plain chat with the default agent. Arrow keys move through the items and `Escape` closes the menu.
 
 Each chat tab shows the session's status glyph, its name and, once known, the model it uses.
+
+**You** identifies your prompts. A **Scheduled** label marks prompts that a routine sent. Select a file reference to open the source, or use **Copy output** below a reply to copy the full answer with its Markdown. The footer also shows the time and token counts when the agent provides them.
 
 ### After creating a workspace
 
@@ -102,6 +136,8 @@ Each agent session has a lifecycle:
 Press **Escape** to stop a running agent at any time.
 
 When an agent mentions a workspace file such as `README.md` or `src/main.rs` in the chat transcript, click it to open that file in Claudette's editor tab. Absolute paths in inline code, such as `/tmp/report.csv`, can also be clicked; Claudette opens them with your system's default app when they are outside the current workspace. Web links in the transcript still open in your default browser.
+
+Claudette shows the full path before opening an external file. Choose **Open** to continue or **Cancel** to stay in the chat. This handoff is for regular local files. Folders, symbolic links, network paths and common application launchers are excluded.
 
 ## Workspace Context Menu
 

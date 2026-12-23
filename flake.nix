@@ -15,6 +15,14 @@
     fenix.inputs.nixpkgs.follows = "nixpkgs";
 
     crane.url = "github:ipetkov/crane";
+
+    # Ghostty's VT library is src-egui's terminal. libghostty-vt-sys fetches
+    # this commit itself outside the sandbox; keep the two in step (its
+    # `GHOSTTY_COMMIT`, when the libghostty-vt crate is bumped).
+    ghostty-src = {
+      url = "github:ghostty-org/ghostty/a887df42c56f6de86c0fe6da9c4eeca37931e083";
+      flake = false;
+    };
   };
 
   outputs =
@@ -72,68 +80,45 @@
             ];
           };
 
-          # Frontend: FOD with network access for bun install + vite build.
-          # Also builds the documents' block kit (`bun run build:kit`) and
-          # ships it as $out/_kit/blocks.js; the `claudette` preBuild moves
-          # it to src/ui/dist-kit/ so it is embedded, not served as an asset.
-          # Update the hash when src/ui/bun.lock or package.json change:
-          #   nix build .#frontend 2>&1 | grep 'got:' | awk '{print $2}'
-          frontend = pkgs.stdenvNoCC.mkDerivation {
-            pname = "claudette-frontend";
+          # The documents' block kit, the one piece of web code the app ships:
+          # a FOD with network access for bun install + vite build. $out holds
+          # blocks.js (embedded into the binary) and mermaid.min.js (shipped
+          # beside it). Update the hash when kit/ or the files it reads change:
+          #   nix build .#block-kit 2>&1 | grep 'got:' | awk '{print $2}'
+          block-kit = pkgs.stdenvNoCC.mkDerivation {
+            pname = "claudette-block-kit";
             inherit version;
-            src = ./src/ui;
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./kit
+                ./assets/ui
+                ./src/documents/guide
+              ];
+            };
 
-            # nodejs is only needed on Linux to resolve the
-            # `#!/usr/bin/env node` shebangs that bun installs into
-            # node_modules — the Nix build sandbox on Linux has no
-            # /usr/bin/env, so patchShebangs rewrites them to an absolute
-            # store path. macOS's sandbox has /usr/bin/env and the original
-            # FOD hash was computed without patching, so keep the old code
-            # path there to avoid a pointless hash churn.
+            # nodejs resolves the `#!/usr/bin/env node` shebangs bun installs:
+            # the Linux sandbox has no /usr/bin/env.
             nativeBuildInputs = [
               pkgs.bun
-            ]
-            ++ lib.optionals pkgs.stdenv.isLinux [
               pkgs.nodejs
             ];
 
             outputHashMode = "recursive";
             outputHashAlgo = "sha256";
-            # FOD hashes differ across platforms because vite/tsc can embed
-            # platform-specific paths into its sourcemap output, and on
-            # Linux we additionally patchShebangs the node_modules tree.
-            # Update the relevant branch when src/ui/bun.lock or
-            # package.json change:
-            #   nix build .#frontend 2>&1 | grep 'got:' | awk '{print $2}'
-            # NOTE: both hashes are stale since the block kit joined this
-            # output (rich blocks #1219) and must be recomputed on darwin
-            # and linux with the command above.
-            outputHash =
-              if pkgs.stdenv.isDarwin then
-                "sha256-jAvDzhkVASfcc36K4ngTKAWTAus2H7oqaqp1pUXZRFo="
-              else
-                "sha256-TP3Ck8BOXAZRMo7YPVGvxe9ULewNhdVsUU9x/bpjJL4=";
+            outputHash = "sha256-GH6U6I+cyeFicvpxqNN+GrVGGv2qIY0pap5wiltuz2k=";
 
             buildPhase = ''
               export HOME=$TMPDIR
+              cd kit
               bun install --frozen-lockfile
-            ''
-            + lib.optionalString pkgs.stdenv.isLinux ''
-              # Patch the real binary files, not the .bin/ symlinks —
-              # patchShebangs doesn't follow symlinks into unrelated paths,
-              # and the actual tsc/vite binaries live under their package
-              # directories (e.g. node_modules/typescript/bin/tsc).
               patchShebangs node_modules
-            ''
-            + ''
               bun run build
-              bun run build:kit
             '';
 
             installPhase = ''
-              cp -r dist $out
-              mkdir -p $out/_kit
-              cp dist-kit/blocks.js $out/_kit/blocks.js
+              mkdir -p $out
+              cp dist/blocks.js node_modules/mermaid/dist/mermaid.min.js $out/
             '';
           };
 
@@ -141,21 +126,19 @@
           # Used by buildDepsOnly so UI/asset changes don't rebuild deps.
           cargoSrc = craneLib.cleanCargoSource ./.;
 
-          # Full source: Cargo files + src-tauri config + assets (logo for
-          # tauri-codegen) + plugins (seeded into the binary via include_str!
-          # from src/scm_provider/seed.rs).
+          # Full source: Cargo files + assets (locales, theme, icons) + what
+          # src-egui and the core embed with include_str! / include_bytes!
+          # (plugins, src-egui's own assets and fixtures, migrations), and the
+          # patched crates whole (eframe embeds an icon).
           src = lib.cleanSourceWith {
             src = ./.;
             filter =
               path: type:
               (craneLib.filterCargoSources path type)
-              || (builtins.match ".*src-tauri/.*" path != null)
-              || (builtins.match ".*assets/.*" path != null)
-              || (builtins.match ".*plugins/.*" path != null)
-              # Migration .sql files are loaded via include_str! in
-              # src/migrations/mod.rs, so they must survive the source
-              # filter even though they aren't *.rs.
-              || (builtins.match ".*/migrations/.*\\.sql" path != null);
+              || (builtins.match ".*assets(/.*)?" path != null)
+              || (builtins.match ".*plugins(/.*)?" path != null)
+              || (builtins.match ".*/vendor(/.*)?" path != null)
+              || (builtins.match ".*/src(-egui)?(/.*)?" path != null);
           };
 
           # Platform-specific build dependencies
@@ -197,40 +180,51 @@
             exec ${pkgs.llvmPackages.clang-unwrapped}/bin/clang "''${args[@]}"
           '';
 
-          # Linux native deps for webkit + GTK stack.
-          # NOTE: cairo / pango / harfbuzz / atk / gdk-pixbuf are propagated by
-          # gtk3, so nixpkgs' pkg-config setup hook picks them up automatically
-          # under `pkgs.mkShell` and `stdenv.mkDerivation`. We still list them
-          # here explicitly because `numtide/devshell` does not run that hook,
-          # and the devshell's PKG_CONFIG_PATH is built from this list below.
-          # Listing them in the package build too is harmless (they're already
-          # propagated) and keeps one source of truth for Linux deps.
+          # Zig for libghostty-vt-sys (src-egui's terminal), which builds
+          # Ghostty's VT library from source. Ghostty needs Zig >= 0.15.2.
+          #
+          # On darwin, Zig finds libc through `xcrun --sdk macosx
+          # --show-sdk-path`. The macOS 27 SDK's libSystem.tbd lists only
+          # arm64e slices, so Zig 0.15.2 (which targets plain arm64) resolves
+          # no libc symbols and even the build runner fails to link. Pointing
+          # DEVELOPER_DIR at nixpkgs' 15.x SDK for Zig alone fixes that
+          # without touching the Apple clang that links the Rust binaries.
+          zigForGhostty =
+            if pkgs.stdenv.isDarwin then
+              pkgs.writeShellScriptBin "zig" ''
+                export DEVELOPER_DIR=${pkgs.apple-sdk_15}
+                exec ${pkgs.zig_0_15}/bin/zig "$@"
+              ''
+            else
+              pkgs.zig_0_15;
+
+          # Linux native deps: what the build links (alsa for the voice worker)
+          # and what winit, glow and the dialogs load at run time.
           linuxBuildInputs = lib.optionals pkgs.stdenv.isLinux [
-            pkgs.webkitgtk_4_1
-            pkgs.gtk3
-            pkgs.cairo
-            pkgs.pango
-            pkgs.harfbuzz
-            pkgs.atk
-            pkgs.gdk-pixbuf
-            pkgs.libsoup_3
-            pkgs.glib
-            pkgs.glib-networking
+            # libstdc++: libghostty-vt links it.
+            pkgs.stdenv.cc.cc.lib
+            pkgs.alsa-lib
             pkgs.openssl
             pkgs.zlib
-            pkgs.alsa-lib
-            pkgs.libayatana-appindicator
-            # webkit2gtk delegates <video>/<audio> rendering to GStreamer.
-            # Without gst-plugins-base the dev log fills with
-            # `GStreamer element appsink not found. Please install it.`
-            # and any future media element fails silently.
-            pkgs.gst_all_1.gstreamer
-            pkgs.gst_all_1.gst-plugins-base
-            # Desktop-wide GSettings schemas (org.gtk.Settings.FileChooser,
-            # org.gnome.desktop.interface, etc.). Without this package GTK's
-            # file chooser aborts the process on open with
-            # `GLib-GIO-ERROR: No GSettings schemas are installed`.
-            pkgs.gsettings-desktop-schemas
+            pkgs.fontconfig
+            pkgs.libGL
+            pkgs.libxkbcommon
+            pkgs.wayland
+            pkgs.libx11
+            pkgs.libxcursor
+            pkgs.libxi
+            pkgs.libxrandr
+            pkgs.libxcb
+          ];
+
+          # EGL drivers in the order glvnd tries them: the system's, then Mesa
+          # from this flake. A system newer than the flake has a Mesa that
+          # needs a newer glibc than ours and does not load.
+          eglVendorDirs = lib.concatStringsSep ":" [
+            "/run/opengl-driver/share/glvnd/egl_vendor.d"
+            "/etc/glvnd/egl_vendor.d"
+            "/usr/share/glvnd/egl_vendor.d"
+            "${pkgs.mesa}/share/glvnd/egl_vendor.d"
           ];
 
           commonCraneArgs = {
@@ -242,9 +236,6 @@
               pkgs.pkg-config
               pkgs.cmake
               pkgs.perl
-            ]
-            ++ lib.optionals pkgs.stdenv.isLinux [
-              pkgs.wrapGAppsHook4
             ];
 
             buildInputs = darwinBuildInputs ++ linuxBuildInputs;
@@ -256,52 +247,91 @@
             };
           };
 
-          # Cargo deps — cached separately from source changes.
-          # Uses cargoSrc (Cargo files + *.rs only) so UI/asset edits
-          # don't invalidate the dependency cache.
+          # Cargo deps of the server and CLI — cached separately from source
+          # changes. Uses cargoSrc so asset edits don't invalidate the cache.
           cargoArtifacts = craneLib.buildDepsOnly (
             commonCraneArgs
             // {
               src = cargoSrc;
-
-              # Tauri build.rs needs a frontend dir to exist. No block kit
-              # here: this derivation never ships a binary, so it opts out
-              # of embedding it (see src-tauri/build.rs).
-              CLAUDETTE_SKIP_BLOCK_KIT = "1";
-              preBuild = ''
-                mkdir -p src/ui/dist
-                echo '<html></html>' > src/ui/dist/index.html
-              '';
+              cargoExtraArgs = "-p claudette -p claudette-server -p claudette-cli";
             }
           );
 
-          # Tauri desktop app
-          claudette = craneLib.buildPackage (
+          # The desktop app (src-egui/), its CLI and voice worker. Linux only:
+          # the macOS build compiles Swift bridges with `swiftc`, which the
+          # sandbox lacks (use scripts/package-egui-macos.sh there).
+          claudette = craneLib.mkCargoDerivation (
             commonCraneArgs
             // {
-              inherit cargoArtifacts;
-              cargoExtraArgs = "-p claudette-tauri";
+              pname = "claudette";
+              inherit version;
+              cargoArtifacts = null;
 
-              # The block kit ships in the frontend output under _kit/; move
-              # it where build.rs embeds it from, out of the served assets.
+              nativeBuildInputs = commonCraneArgs.nativeBuildInputs ++ [
+                zigForGhostty
+                pkgs.makeWrapper
+                pkgs.autoPatchelfHook
+                # Panic messages name source files; without these the package
+                # pulls in the compiler and every crate's source.
+                craneLib.removeReferencesToRustToolchainHook
+                craneLib.removeReferencesToVendoredSourcesHook
+              ];
+              # Lets autoPatchelfHook find libstdc++ and ALSA.
+              buildInputs = linuxBuildInputs;
+              # winit and glow load these with dlopen. In the binary's rpath
+              # rather than LD_LIBRARY_PATH, which terminals and agents would
+              # inherit.
+              runtimeDependencies = linuxBuildInputs;
+              # Zig is only for libghostty-vt: keep its hook out of the phases.
+              dontUseZigConfigure = true;
+              dontUseZigBuild = true;
+              dontUseZigCheck = true;
+              dontUseZigInstall = true;
+              dontUseCmakeConfigure = true;
+
+              env = {
+                GHOSTTY_SOURCE_DIR = "${inputs.ghostty-src}";
+                # Ghostty's own Zig dependencies, fetched by Nix.
+                GHOSTTY_ZIG_SYSTEM_DIR = "${pkgs.callPackage "${inputs.ghostty-src}/build.zig.zon.nix" {
+                  zig_0_15 = pkgs.zig_0_15;
+                }}";
+                CLAUDETTE_EGUI_REQUIRE_KIT = "1";
+              };
+
               preBuild = ''
-                mkdir -p src/ui/dist src/ui/dist-kit
-                cp -r ${frontend}/* src/ui/dist/
-                chmod -R u+w src/ui/dist
-                mv src/ui/dist/_kit/blocks.js src/ui/dist-kit/blocks.js
-                rm -r src/ui/dist/_kit
+                mkdir -p kit/dist
+                cp ${block-kit}/blocks.js kit/dist/
               '';
 
-              # claudette-tauri's pty/usage tests spawn real shells and hit
-              # the network — neither works in the Nix sandbox. CI (GitHub
-              # Actions) runs `cargo test -p claudette -p claudette-server`
-              # against a regular Linux runner to cover the logic under
-              # test; skip tests here to keep `nix build` reproducible.
-              doCheck = false;
+              # Separate builds: one invocation would unify dependency features.
+              buildPhaseCargoCommand = ''
+                cargo build --profile release-egui -p claudette-egui
+                cargo build --profile release-egui -p claudette-egui --bin claudette-voice --features voice-worker
+                cargo build --profile release-egui -p claudette-cli
+              '';
+
+              installPhaseCommand = ''
+                install -Dm755 target/release-egui/claudette-egui $out/bin/claudette-app
+                install -Dm755 target/release-egui/claudette-voice $out/bin/claudette-voice
+                install -Dm755 target/release-egui/claudette $out/bin/claudette
+                for size in 32x32 128x128; do
+                  install -Dm644 src-egui/assets/packaging/$size.png \
+                    $out/share/icons/hicolor/$size/apps/claudette-app.png
+                done
+                install -d $out/share/applications
+                printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Claudette' \
+                  'Exec=claudette-app' 'Icon=claudette-app' 'StartupWMClass=Claudette' \
+                  'Categories=Development;' > $out/share/applications/Claudette.desktop
+                wrapProgram $out/bin/claudette-app \
+                  --set-default __EGL_VENDOR_LIBRARY_DIRS ${eglVendorDirs} \
+                  --suffix PATH : ${lib.makeBinPath [ pkgs.fontconfig.bin ]}
+              '';
+              doInstallCargoArtifacts = false;
 
               meta = commonMeta // {
                 description = "Cross-platform desktop orchestrator for parallel Claude Code agents";
-                mainProgram = "claudette";
+                platforms = lib.platforms.linux;
+                mainProgram = "claudette-app";
               };
             }
           );
@@ -317,6 +347,15 @@
               version = serverInfo.version;
               cargoExtraArgs = "-p claudette-server";
 
+              # Luau links libstdc++: put it in the binary's rpath, and on the
+              # path of the tests, which run before that.
+              nativeBuildInputs =
+                commonCraneArgs.nativeBuildInputs ++ lib.optional pkgs.stdenv.isLinux pkgs.autoPatchelfHook;
+              nativeCheckInputs = [ pkgs.git ];
+              preCheck = lib.optionalString pkgs.stdenv.isLinux ''
+                export LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib ]}
+              '';
+
               meta = commonMeta // {
                 description = "Headless Claudette backend for remote access";
                 mainProgram = "claudette-server";
@@ -327,18 +366,15 @@
         {
           # -- Packages ----------------------------------------------------------
           packages = {
-            default = claudette;
-            inherit claudette claudette-server frontend;
+            default = if pkgs.stdenv.isLinux then claudette else claudette-server;
+            inherit claudette-server block-kit;
+          }
+          // lib.optionalAttrs pkgs.stdenv.isLinux {
+            inherit claudette;
           };
 
           # -- Checks ------------------------------------------------------------
-          # `claudette` (the Tauri binary) is only included on Linux:
-          # the macOS build requires Apple's Swift toolchain (`swiftc`)
-          # for the Apple Speech FFI bridge in src-tauri/build.rs, which
-          # is not available in the pure Nix sandbox. Use `cargo tauri
-          # build` outside the sandbox to produce the macOS bundle.
-          # `claudette-server` has no Swift dependency and builds clean
-          # on all platforms.
+          # `claudette` is Linux only (see above).
           checks = {
             inherit claudette-server;
           }
@@ -350,14 +386,8 @@
               commonCraneArgs
               // {
                 inherit cargoArtifacts;
-                cargoClippyExtraArgs = "--workspace --all-targets -- -D warnings";
-
-                # Lint only: no frontend, so no block kit (see src-tauri/build.rs).
-                CLAUDETTE_SKIP_BLOCK_KIT = "1";
-                preBuild = ''
-                  mkdir -p src/ui/dist
-                  echo '<html></html>' > src/ui/dist/index.html
-                '';
+                # The app needs Zig and Ghostty: `make lint-egui`, and CI.
+                cargoClippyExtraArgs = "-p claudette -p claudette-server -p claudette-cli --all-targets -- -D warnings";
               }
             );
 
@@ -377,6 +407,8 @@
               pkgs.perl
               pkgs.cargo-llvm-cov
               pkgs.gnumake
+              # libghostty-vt-sys (src-egui terminal); see zigForGhostty.
+              zigForGhostty
               # Windows cross-compile toolchain. cargo-xwin shells out to
               # clang-cl (the MSVC-compatible driver) and llvm-lib / llvm-ar
               # as the archiver; rust-lld is bundled with the fenix rustc
@@ -422,11 +454,10 @@
               # Anchor cc / ld / binutils to THIS flake's nixpkgs revision.
               # Without this, the devshell picks up whatever system cc is on
               # the user's PATH — on NixOS that's often an older-channel
-              # glibc, which then mismatches webkitgtk_4_1 (built against
-              # unstable's newer glibc) and fails at dynlink time with
-              # "version `GLIBC_2.XX' not found".
+              # glibc, which then mismatches this flake's libraries and fails
+              # at dynlink time with "version `GLIBC_2.XX' not found".
               pkgs.stdenv.cc
-              pkgs.wrapGAppsHook4
+              pkgs.fontconfig.bin
             ];
 
             env = [
@@ -448,83 +479,24 @@
             ++ lib.optionals pkgs.stdenv.isLinux [
               {
                 # numtide/devshell doesn't run nixpkgs' pkg-config setup hook,
-                # so propagated transitive deps (cairo/pango/atk/...) don't end
-                # up on PKG_CONFIG_PATH automatically. Build it by hand from
-                # linuxBuildInputs — see the note there about why the full
-                # gtk3 closure is listed explicitly.
+                # so build PKG_CONFIG_PATH by hand from linuxBuildInputs.
                 name = "PKG_CONFIG_PATH";
                 value = lib.makeSearchPath "lib/pkgconfig" (map lib.getDev linuxBuildInputs);
               }
               {
-                # Runtime dynamic linker search path. webkit2gtk/gtk/
-                # libayatana-appindicator are dlopen'd at `cargo tauri dev`
-                # launch time — without this the window never opens.
+                # winit and glow dlopen X11, Wayland and GL at run time.
                 name = "LD_LIBRARY_PATH";
                 value = lib.makeLibraryPath linuxBuildInputs;
               }
               {
-                # Link-time search path replacement for NIX_LDFLAGS.
-                # Under `pkgs.mkShell`, the cc-wrapper setup hook would add
-                # every buildInput's lib dir to the linker search path.
-                # devshell skips that hook, so libs referenced by naked -l
-                # entries inside a .pc Libs: field (e.g. `-lz` inside
-                # gdk-3.0.pc) are unreachable even though the package is
-                # in buildInputs. We hand rustc the full list of -L paths
-                # so rust-lld can resolve them during the final link step.
+                name = "__EGL_VENDOR_LIBRARY_DIRS";
+                value = eglVendorDirs;
+              }
+              {
+                # devshell skips the cc-wrapper setup hook that would add every
+                # buildInput to the linker search path.
                 name = "RUSTFLAGS";
                 value = lib.concatStringsSep " " (map (p: "-L${lib.getLib p}/lib") linuxBuildInputs);
-              }
-              {
-                # WebKitGTK's DMA-BUF renderer crashes the Wayland session on
-                # current Mesa/compositors with `Gdk-Message: Error 71
-                # (Protocol error) dispatching to Wayland display`. Disabling
-                # DMA-BUF falls back to a GL-via-EGL path that's stable on
-                # GNOME/KDE/Sway on NixOS while still keeping webkit's GL
-                # compositor active — which is what drives HiDPI scaling, so
-                # leaving compositing mode enabled keeps devicePixelRatio
-                # honoring the GTK scale factor. Tauri upstream recommends
-                # this workaround until webkit2gtk ships a fix.
-                name = "WEBKIT_DISABLE_DMABUF_RENDERER";
-                value = "1";
-              }
-              {
-                # glib-networking ships the GIO TLS backend (libgiognutls.so)
-                # that webkit uses for every HTTPS request. nixpkgs' setup
-                # hook would normally prepend its gio/modules path to
-                # GIO_EXTRA_MODULES; devshell doesn't run hooks, so webkit
-                # loads with no TLS backend and every fetch to https://
-                # errors with `TLS support is not available`. Prepend (don't
-                # replace) so inherited gvfs/dconf modules from the host
-                # session are still picked up.
-                name = "GIO_EXTRA_MODULES";
-                prefix = "${pkgs.glib-networking}/lib/gio/modules";
-              }
-              {
-                # Force the app through XWayland. webkit2gtk's native-Wayland
-                # path mis-handles fractional scaling on current NixOS
-                # compositors: window.devicePixelRatio comes back as -1/96
-                # and innerWidth/innerHeight as large negatives, collapsing
-                # the entire layout into a negative viewport. XWayland
-                # exposes only integer scale factors to the client, which
-                # avoids the broken fractional-scale code path entirely.
-                # Slight HiDPI fidelity loss vs. native Wayland is an
-                # acceptable dev-loop tradeoff until upstream webkit2gtk
-                # ships a fix.
-                name = "GDK_BACKEND";
-                value = "x11";
-              }
-              {
-                # GSettings schema search path. nixpkgs installs compiled
-                # schemas at $out/share/gsettings-schemas/$NAME/glib-2.0/
-                # schemas/, and GIO walks XDG_DATA_DIRS appending
-                # glib-2.0/schemas/ to each entry. Without this prefix, the
-                # GTK file chooser aborts the process the first time it's
-                # opened (`GLib-GIO-ERROR: No GSettings schemas are
-                # installed`). Prepend both the desktop-wide schemas
-                # (FileChooser, Interface, etc.) and gtk3's own schemas,
-                # preserving any inherited host paths after.
-                name = "XDG_DATA_DIRS";
-                eval = ''"${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"'';
               }
             ]
             ++ lib.optionals pkgs.stdenv.isDarwin [
@@ -566,6 +538,10 @@
                 value = "/usr/bin/cc";
               }
               {
+                name = "CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER";
+                value = "/usr/bin/cc";
+              }
+              {
                 # Clear system CFLAGS that leak through direnv from nix-darwin
                 name = "CFLAGS";
                 value = "";
@@ -583,7 +559,7 @@
                 # Without it the wrapper silently swallows args, so
                 # `dev --help` falls through to a no-arg launch.
                 command = ''exec ./scripts/dev.sh "$@"'';
-                help = "Start Tauri dev mode with hot-reload, voice, and auto-selected Vite/debug ports (try `dev --help`)";
+                help = "Build and run the app in debug, with the automation server on a free port (try `dev --help`)";
                 category = "development";
               }
               {
@@ -594,8 +570,13 @@
               }
               {
                 name = "build-app";
-                command = ''cargo tauri icon assets/logo.png && cargo tauri build --features server,alternative-backends "$@"'';
-                help = "Build release app bundle (.app / .deb) with embedded server";
+                command = ''
+                  if [ "$(uname -s)" = Darwin ]; then
+                    exec "$PRJ_ROOT/scripts/package-egui-macos.sh" "$@"
+                  fi
+                  exec "$PRJ_ROOT/scripts/package-egui-linux.sh" "$@"
+                '';
+                help = "Build the release package (.app + .dmg / .deb)";
                 category = "development";
               }
               {
@@ -606,20 +587,20 @@
               }
               {
                 name = "check";
-                command = ''exec make -C "$PRJ_ROOT" lint lint-tauri typecheck'';
-                help = "Run clippy (core crates + claudette-tauri), CSS token + ESLint checks, and tsc -b (`make lint lint-tauri typecheck`)";
+                command = ''exec make -C "$PRJ_ROOT" lint typecheck'';
+                help = "Run clippy (core crates and the app) and type-check the block kit (`make lint typecheck`)";
                 category = "quality";
               }
               {
                 name = "fmt";
                 command = ''exec make -C "$PRJ_ROOT" fmt'';
-                help = "Format Rust and auto-fix ESLint issues (`make fmt`)";
+                help = "Format Rust (`make fmt`)";
                 category = "quality";
               }
               {
                 name = "run-tests";
-                command = ''exec make -C "$PRJ_ROOT" test-rust test-tauri T="$*"'';
-                help = "Run Rust tests for the core crates and claudette-tauri; args filter by name (`make test-rust test-tauri`)";
+                command = ''exec make -C "$PRJ_ROOT" test-rust test-egui T="$*"'';
+                help = "Run Rust tests for the core crates and the app; args filter by name (`make test-rust test-egui`)";
                 category = "quality";
               }
               {
@@ -638,7 +619,7 @@
               {
                 name = "build-win-arm64";
                 command = ''exec "$PRJ_ROOT/scripts/build-win.sh" arm64 "$@"'';
-                help = "Cross-compile claudette.exe for aarch64-pc-windows-msvc (Windows on ARM)";
+                help = "Cross-compile the app for aarch64-pc-windows-msvc (Windows on ARM)";
                 category = "windows";
               }
               {
@@ -650,7 +631,7 @@
               {
                 name = "build-win-x64";
                 command = ''exec "$PRJ_ROOT/scripts/build-win.sh" x64 "$@"'';
-                help = "Cross-compile claudette.exe for x86_64-pc-windows-msvc";
+                help = "Cross-compile the app for x86_64-pc-windows-msvc";
                 category = "windows";
               }
               {

@@ -1,6 +1,6 @@
 //! Wire types for Claudette's request/response protocols.
 //!
-//! Both the local-IPC channel (`src-tauri/src/ipc.rs`) and the existing
+//! Both the local-IPC channel and the existing
 //! WebSocket server (`claudette-server`) speak a line-delimited
 //! JSON-RPC-inspired envelope: a request `{"id", "method", "params"}` and
 //! a response `{"id", "result"}` or `{"id", "error": {"code", "message"}}`.

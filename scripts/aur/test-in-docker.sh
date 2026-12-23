@@ -59,7 +59,7 @@ done
 
 # (Re)build the image if asked or if it's missing. Cached layers
 # make subsequent runs nearly instant — the slow path is the first
-# pacman -Syu which pulls webkit2gtk-4.1 + the Rust toolchain.
+# pacman -Syu which pulls the Rust toolchain.
 if "$rebuild" || ! "$runtime" image inspect "$IMAGE" >/dev/null 2>&1; then
   echo "==> building $IMAGE via $runtime"
   "$runtime" build -t "$IMAGE" -f "$DOCKERFILE" "${REPO_ROOT}/packaging/aur/test"

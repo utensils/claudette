@@ -17,7 +17,7 @@ pub struct SubagentRunUpdate {
 }
 
 /// Native lifecycle and model-authored progress are independent observations.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubagentRun {
     pub session_id: String,
     #[serde(flatten)]

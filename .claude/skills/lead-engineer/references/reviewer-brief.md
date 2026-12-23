@@ -18,13 +18,13 @@ You review one PR in this repository, once. You did not write it.
   - a defect with a concrete failure scenario (inputs or state, then the wrong result);
   - a test that would still pass with the behavior broken;
   - an unmet acceptance bullet from the issue;
-  - a rule in `AGENTS.md` or `.github/instructions/` that the diff breaks (logic in a Tauri command
+  - a rule in `AGENTS.md` or `.github/instructions/` that the diff breaks (logic the CLI or a remote client needs
     instead of the `claudette` crate, a raw `Command::new`, an edited released migration, a raw color
     literal outside `theme.css`, `any` in TypeScript, a removed or weakened test, setting, or
     control, a new responsibility in a god file, a launch-time permission prompt, a missing docs
     update for user-visible behavior).
 - Check that anything the diff changed (a command or event name, settings key, translation key, CLI
-  flag, visible text) was updated in every consumer: other crates, `src/ui/src/`, `src-mobile/`,
+  flag, visible text) was updated in every consumer: other crates, `assets/ui/`, `src-mobile/`, `src/ui-mobile/`,
   `plugins/`, tests, and `site/src/content/docs/`.
 - Check the GUI, CLI, and remote entry points to any operation the PR changes still do the same
   thing around the core call.

@@ -92,7 +92,7 @@ fn empty_json_array() -> String {
 }
 
 /// Grouped checkpoint + activities for loading completed turns.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompletedTurnData {
     pub checkpoint_id: String,
     pub message_id: String,

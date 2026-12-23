@@ -5,7 +5,7 @@
 //!
 //! This module owns only the validation + input-shaping policy. The blocking
 //! round-trip (register a pending control, await the user's answer) lives
-//! parent-side in `agent_mcp_sink` (Tauri crate); the wire payloads are the
+//! parent-side in the desktop app's MCP bridge; the wire payloads are the
 //! `BridgePayload::{AskUser, RequestReview, PresentConclusion}` variants.
 //!
 //! Two seams import these helpers:
@@ -117,20 +117,12 @@ pub fn validate_summary(summary: &str, field: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Shape an `ask_user` request into the `original_input` the existing
-/// `AgentQuestionCard` renders. The card keys off `questions`, exactly like
-/// the native `AskUserQuestion` tool input — so the same component works
-/// regardless of which backend asked.
-pub fn ask_card_input(questions: Value) -> Value {
-    json!({ "questions": questions })
-}
-
 /// Shape a `request_review` request into the `original_input` the existing
 /// `PlanApprovalCard` renders. The card's inline preview reads the plan text
 /// from `codexPlanContent` (see the `ExitPlanMode` branch in
-/// `useAgentStream.ts`), so the merged summary/detail goes there — using `plan`
+/// the stream handler), so the merged summary/detail goes there — using `plan`
 /// would leave the card with no visible content. The `claudetteReview` marker
-/// lets the frontend distinguish a Claudette-native review (approve / deny /
+/// lets the UI distinguish a Claudette-native review (approve / deny /
 /// suggest) from a native `ExitPlanMode`. Note we do NOT set `codexSyntheticPlan`,
 /// so the card keeps `source: "claude"` and skips Codex's auto-message flow.
 pub fn review_card_input(summary: &str, detail: Option<&str>) -> Value {
@@ -206,13 +198,6 @@ mod tests {
         assert!(validate_summary("ok", "summary").is_ok());
         let huge = "x".repeat(MAX_SUMMARY_LEN + 1);
         assert!(validate_summary(&huge, "summary").is_err());
-    }
-
-    #[test]
-    fn ask_card_input_wraps_questions() {
-        let qs = json!([{"question": "q"}]);
-        let input = ask_card_input(qs.clone());
-        assert_eq!(input["questions"], qs);
     }
 
     #[test]

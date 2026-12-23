@@ -180,8 +180,8 @@ pub(crate) fn insert_before_body_close(html: &str, snippet: &str) -> String {
     }
 }
 
-/// Whether a webview navigation to `url` may proceed. Tauri calls this for
-/// every frame in the app webview (on macOS and Linux) but does not say
+/// Whether a webview navigation to `url` may proceed. The web view asks for
+/// every frame but does not say
 /// which frame, so the rule is the union of what any frame may load:
 ///
 /// - the app itself (`app_origins`, each `scheme://host[:port]`);
@@ -208,28 +208,8 @@ pub fn navigation_allowed<S: AsRef<str>>(url: &str, app_origins: &[S]) -> bool {
     })
 }
 
-/// The origins the app itself is served from: `tauri://localhost` in macOS
-/// and Linux builds, `http(s)://tauri.localhost` only on Windows (WebView2),
-/// plus the dev server's origin in dev builds. Used for `frame-ancestors`
-/// (defence in depth; WKWebView does not enforce it for this scheme, see
-/// [`csp`]) and as the app's half of [`navigation_allowed`].
-pub fn app_origins(windows: bool, dev_origin: Option<&str>) -> Vec<String> {
-    let mut origins = if windows {
-        vec![
-            "http://tauri.localhost".to_string(),
-            "https://tauri.localhost".to_string(),
-        ]
-    } else {
-        vec!["tauri://localhost".to_string()]
-    };
-    if let Some(origin) = dev_origin.filter(|o| !o.is_empty() && *o != "null") {
-        origins.push(origin.to_string());
-    }
-    origins
-}
-
 /// The script injected at document start into every frame of the app
-/// webview (macOS and Linux). See the comments in the file.
+/// webview. See the comments in the file.
 pub const FRAME_GUARD_JS: &str = include_str!("frame_guard.js");
 
 /// The content rule installed in the app webview on macOS
@@ -422,7 +402,7 @@ mod tests {
                 .iter()
                 .map(|h| h.to_string())
                 .collect(),
-            frame_ancestors: vec!["tauri://localhost".into()],
+            frame_ancestors: vec!["claudette-app://localhost".into()],
             shape: csp::SchemeShape::Custom,
         }
     }
@@ -485,7 +465,7 @@ mod tests {
             "claudette-doc://not-a-uuid/v1".to_string(),
             format!("claudette-doc:{ID}/v1"),
             format!("http://claudette-doc.localhost/{ID}/v1"),
-            format!("tauri://localhost/{ID}/v1"),
+            format!("claudette-app://localhost/{ID}/v1"),
             String::new(),
         ];
         for url in &bad {
@@ -725,33 +705,14 @@ mod tests {
         }
     }
 
-    /// The app's own CSP is what stops a document frame from navigating
-    /// itself to another site (the document's policy cannot), so it must
-    /// frame exactly the document scheme and nothing else. It lives in the
-    /// Tauri config; this test runs in the core crate so CI checks it. Note
-    /// that `make dev` serves the UI from Vite without this policy.
-    #[test]
-    fn app_csp_frames_only_the_document_scheme() {
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../../src-tauri/tauri.conf.json")).unwrap();
-        let csp = config["app"]["security"]["csp"].as_str().unwrap();
-        let directives: Vec<&str> = csp.split(';').map(str::trim).collect();
-        let frame_src: Vec<&&str> = directives
-            .iter()
-            .filter(|d| d.starts_with("frame-src") || d.starts_with("child-src"))
-            .collect();
-        assert_eq!(frame_src, vec![&"frame-src claudette-doc:"]);
-        assert!(directives.contains(&"default-src 'self'"));
-    }
-
-    const ORIGINS: [&str; 2] = ["tauri://localhost", "http://localhost:14253"];
+    const ORIGINS: [&str; 2] = ["claudette-app://localhost", "http://localhost:14253"];
 
     #[test]
     fn navigation_allows_the_app_documents_and_empty_frames() {
         for url in [
-            "tauri://localhost",
-            "tauri://localhost/",
-            "tauri://localhost/index.html?x=1#y",
+            "claudette-app://localhost",
+            "claudette-app://localhost/",
+            "claudette-app://localhost/index.html?x=1#y",
             "http://localhost:14253/",
             "about:blank",
             "about:srcdoc",
@@ -768,52 +729,22 @@ mod tests {
             "http://127.0.0.1:18765/self-nav?d=secret",
             "http://localhost:14254/",
             "http://localhost:142530/",
-            "tauri://localhost.evil.com/",
-            "tauri://localhostx/",
-            "http://tauri.localhost.evil.com/",
+            "claudette-app://localhost.evil.com/",
+            "claudette-app://localhostx/",
+            "http://claudette-doc.localhost.evil.com/",
             "data:text/html,<p>x",
-            "blob:tauri://localhost/0b8f5c1e",
+            "blob:claudette-app://localhost/0b8f5c1e",
             "javascript:alert(1)",
             "file:///etc/passwd",
             "about:config",
             "claudette-doc://not-a-uuid/v1",
             &format!("claudette-doc://{ID}/v1?x=1"),
             "http://claudette-doc.localhost/x/v1",
-            "http://tauri.localhost/",
-            "https://tauri.localhost/",
             "",
         ] {
             assert!(!navigation_allowed(url, &ORIGINS), "{url} should be denied");
         }
-        assert!(!navigation_allowed("tauri://localhost/", &[""]));
-    }
-
-    #[test]
-    fn windows_origins_only_on_windows() {
-        let unix = app_origins(false, None);
-        assert_eq!(unix, vec!["tauri://localhost".to_string()]);
-        for url in [
-            "http://tauri.localhost/",
-            "https://tauri.localhost/",
-            "http://claudette-doc.localhost/0b8f5c1e-3a2d-4c6b-9e7f-1a2b3c4d5e6f/v1",
-        ] {
-            assert!(
-                !navigation_allowed(url, &unix),
-                "{url} allowed on macOS/Linux"
-            );
-        }
-        let windows = app_origins(true, None);
-        assert!(windows.contains(&"http://tauri.localhost".to_string()));
-        assert!(windows.contains(&"https://tauri.localhost".to_string()));
-        assert!(!windows.contains(&"tauri://localhost".to_string()));
-
-        let dev = app_origins(false, Some("http://localhost:14253"));
-        assert_eq!(
-            dev.last().map(String::as_str),
-            Some("http://localhost:14253")
-        );
-        assert_eq!(app_origins(false, Some("null")), unix);
-        assert_eq!(app_origins(false, Some("")), unix);
+        assert!(!navigation_allowed("claudette-app://localhost/", &[""]));
     }
 
     /// The guard script must keep its three parts: it acts only in child
@@ -854,134 +785,6 @@ mod tests {
         assert_eq!(trigger["resource-type"], serde_json::json!(["ping"]));
         let keys: Vec<&str> = trigger.keys().map(String::as_str).collect();
         assert_eq!(keys.len(), 2, "unexpected trigger keys: {keys:?}");
-    }
-
-    fn repo_file(path: &str) -> String {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        std::fs::read_to_string(root.join(path)).unwrap()
-    }
-
-    /// The protections exist only if setup wires them: the scheme and the
-    /// isolation plugin are registered, setup decides availability, and on
-    /// both platforms hardening installs the ping rule. Fails if any of
-    /// those calls is removed.
-    #[test]
-    fn setup_wires_the_protections() {
-        let main = repo_file("src-tauri/src/main.rs");
-        assert!(main.contains("doc_protocol::register(builder, "));
-        assert!(main.contains("doc_protocol::init_availability(app.handle())"));
-
-        let host = repo_file("src-tauri/src/doc_protocol.rs");
-        for needle in [
-            "let builder = builder.plugin(isolation_plugin());",
-            ".js_init_script_on_all_frames(protocol::FRAME_GUARD_JS)",
-            "protocol::navigation_allowed(url.as_str(), &app_origins(webview.app_handle()))",
-            "protocol::serve_request(",
-            "crate::doc_kit::kit_js",
-            "macos::harden(webview.inner(),",
-            "linux::harden(&webview.inner(),",
-            "install_ping_block(controller, move |pings_blocked| {",
-            "let installed = install_ping_block(",
-            "addContentRuleList: list",
-            "webkit_user_content_manager_add_filter(manager, filter)",
-            "_setPeerConnectionEnabled: NO",
-        ] {
-            assert!(host.contains(needle), "setup lost: {needle}");
-        }
-    }
-
-    /// Only a document frame may load a document. wry tells the navigation
-    /// guard nothing about which frame navigates, and WKWebView sends no
-    /// `Sec-Fetch-Dest` (or any other frame signal) on custom-scheme
-    /// requests, so the host cannot refuse a top-level document load; the
-    /// guard script stops one in the page. This pins the other half: the UI
-    /// mentions the scheme only where it builds the frame's `src`, so the
-    /// app never puts a document URL in its own location.
-    /// Whether UI code mentions the document scheme: the custom scheme
-    /// (`claudette-doc:`) or the WebView2 host (`claudette-doc.localhost`).
-    /// A longer name that merely starts with it (the chat's
-    /// `claudette-document-ref` tag) does not count.
-    fn mentions_document_scheme(code: &str) -> bool {
-        code.contains("claudette-doc:") || code.contains("claudette-doc.")
-    }
-
-    #[test]
-    fn only_the_frame_builds_document_urls_in_the_ui() {
-        assert!(mentions_document_scheme("claudette-doc://x/v1"));
-        assert!(mentions_document_scheme("http://claudette-doc.localhost/x"));
-        assert!(!mentions_document_scheme("<claudette-document-ref>"));
-
-        fn walk(dir: &std::path::Path, hits: &mut Vec<String>) {
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                let name = path.file_name().unwrap().to_string_lossy().to_string();
-                if path.is_dir() {
-                    walk(&path, hits);
-                } else if (name.ends_with(".ts") || name.ends_with(".tsx"))
-                    && !name.contains(".test.")
-                    && !name.contains(".test-util.")
-                {
-                    let text = std::fs::read_to_string(&path).unwrap();
-                    let code: String = text
-                        .lines()
-                        .filter(|l| {
-                            let t = l.trim_start();
-                            !(t.starts_with("//") || t.starts_with('*') || t.starts_with("/*"))
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    if mentions_document_scheme(&code) {
-                        hits.push(path.display().to_string());
-                    }
-                }
-            }
-        }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/src");
-        let mut hits = Vec::new();
-        walk(&root, &mut hits);
-        assert_eq!(
-            hits.len(),
-            1,
-            "document URLs built outside the frame: {hits:?}"
-        );
-        assert!(hits[0].ends_with("components/documents/documentFrameMessages.ts"));
-        let builder = repo_file("src/ui/src/components/documents/documentFrameMessages.ts");
-        assert!(
-            !builder.contains("location"),
-            "the src builder must not navigate"
-        );
-    }
-
-    /// A sandboxed document needs `allow-popups` (spec), and popups stay
-    /// harmless only because no webview has a new-window handler: wry then
-    /// returns no window for `window.open` and `target=_blank`. Adding one
-    /// would hand documents a way to open new webviews; it needs a security
-    /// review of the document isolation first.
-    #[test]
-    fn no_new_window_handler_is_registered() {
-        fn walk(dir: &std::path::Path, hits: &mut Vec<String>) {
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    walk(&path, hits);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    let text = std::fs::read_to_string(&path).unwrap();
-                    for needle in [
-                        "on_new_window",
-                        "new_window_req_handler",
-                        "NewWindowResponse",
-                    ] {
-                        if text.contains(needle) {
-                            hits.push(format!("{}: {needle}", path.display()));
-                        }
-                    }
-                }
-            }
-        }
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut hits = Vec::new();
-        walk(&root.join("src-tauri/src"), &mut hits);
-        assert!(hits.is_empty(), "new-window handler found: {hits:?}");
     }
 
     #[test]

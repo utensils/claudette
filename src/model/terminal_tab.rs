@@ -9,7 +9,7 @@ pub enum TerminalTabKind {
 }
 
 /// Metadata for a terminal tab. The actual PTY process state is
-/// ephemeral and managed by the Tauri backend.
+/// ephemeral and managed by the app backend.
 #[derive(Debug, Clone, Serialize)]
 #[allow(dead_code)]
 pub struct TerminalTab {

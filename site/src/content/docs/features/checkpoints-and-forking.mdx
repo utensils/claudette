@@ -29,14 +29,11 @@ For databases that grew before content-addressed storage shipped, a one-time bac
 
 ## Rolling back
 
-Open the chat history sidebar and pick a turn. Each turn's contextual menu offers:
+Under an answer, choose **Roll back to before this turn**. Check the quoted prompt and select **Roll Back** to remove that prompt and everything after it from this chat. Rolling back the first turn clears the conversation. The original prompt and its attachments return to the composer for editing. Save an existing draft first if you need it.
 
-- **Roll back** — truncate the chat session to this point and discard later messages.
-- **Roll back and restore files** — also restore the worktree's tracked files to the snapshot taken at that checkpoint.
+By default your files stay as they are. When a saved file state is available, check **Also restore files to this checkpoint** to restore the worktree as well. For the first turn this returns the worktree to the branch's merge base. Restoring can discard local edits and untracked files. In a [workspace with a fork's code](/claudette/features/untrusted-code/) that you allowed, restoring files saved before you allowed it makes the workspace untrusted again.
 
-Rollbacks are scoped to a single chat session, so a rollback in one tab can't prune messages in another. If the agent is currently running a turn, rollback is blocked — stop the agent first.
-
-The post-rollback state is the same as if the agent had finished at the chosen turn and you'd just opened the workspace fresh: the chat resumes from there, file state matches, and the next message you send continues the conversation naturally.
+Other chats keep their messages, but they share this workspace's files. Stop any running agent in the workspace before rolling back. To keep the original chat and worktree intact, fork the answer you want to continue from instead.
 
 The agent's memory of the surviving turns is preserved across the rollback. Internally, Claudette can't reuse the runtime's prior transcript (it still contains the discarded turns), so it mints a fresh session id and injects the remaining conversation as a synthetic prelude on the next user message. The mechanics mirror the cross-runtime model-switch path described in [Agent Configuration → Switching models mid-conversation](/claudette/features/agent-configuration/#switching-models-mid-conversation). The first turn after a rollback is therefore slightly slower and uses more input tokens than usual, because the surviving conversation rides along as turn-1 input.
 
@@ -48,12 +45,12 @@ Forking creates a **new** workspace that branches from a checkpoint without dist
 - Hand off a partially-completed task while keeping the parent session as a reference.
 - Experiment with a riskier plan and discard the fork if it doesn't pan out.
 
-From the chat history sidebar, pick a checkpoint and choose **Fork from here**. Claudette:
+Choose **Fork workspace at this turn** under a completed answer to keep that answer in the new workspace. The chat tab menu and command palette fork from the latest checkpoint for the selected chat. Claudette prepares the fork in these steps.
 
 1. Picks a non-colliding name (`<source>-fork`, `<source>-fork-2`, ...) that doesn't clash with an existing workspace, branch, or worktree directory.
 2. Branches the new worktree from the commit that the chosen checkpoint points to — so the file state matches the chosen turn.
-3. Copies the chat messages and conversation checkpoints up to and including the chosen turn into the new session.
-4. Copies the underlying Claude CLI session transcript when present, so the next turn can `--resume` without losing conversational context.
+3. Copies messages, attachments, checkpoints and tool activity from the selected chat through that answer. Other chats stay in the source workspace.
+4. For the latest answer, Claudette can copy the Claude CLI transcript or ask a running ACP agent to fork its session. When that isn't available, or when you choose an earlier answer, the next message includes the retained conversation so the agent can continue without seeing later answers.
 5. Copies the parent chat's toolbar selections — model, provider, fast mode, and reasoning effort tier — so the fork opens with the same picker state you had selected, rather than falling back to the global default.
 
 The original workspace is untouched. The fork shows up in the sidebar as a new entry under the same repository. [Review workspaces](/claudette/features/project-view-issues-prs/#review-workspaces) can't be forked.

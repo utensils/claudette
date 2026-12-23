@@ -11,15 +11,21 @@ A git worktree is a feature of git that lets you check out multiple branches of 
 
 ## Automatic Management
 
-When you create a workspace in Claudette:
+Select **+** beside a repository to create a workspace with a generated name. To choose a repository and enter a name yourself, use **New workspace** on the dashboard. If a repository declares [required inputs](/claudette/features/required-inputs/), you can review and edit their values before Claudette creates the branch.
+
+Claudette then prepares the workspace in three steps.
 
 1. A new **branch** is created from your repository's default branch
 2. A **worktree** is checked out to a directory under your configured worktree base path (default: `~/.claudette/workspaces`)
-3. Your **setup script** runs in the new worktree (if configured)
+3. If a [setup script](/claudette/features/per-repo-settings/#setup-script) is configured, you can run it or skip it. Repositories with auto-run enabled start it immediately.
+
+If the base branch can’t be found, check its name and the remote in **Repository Settings**. A repository with no commits needs an initial commit before it can have a workspace.
 
 When you archive a workspace, the worktree and its directory are cleaned up automatically.
 
 ## Discovering Existing Worktrees
+
+When you add an existing project with linked checkouts, you can import them right away. Select **Skip** to keep them on disk and decide later. If Claudette also detected [MCP servers](/claudette/features/mcp-servers/), you can review those next.
 
 Worktrees created outside Claudette — `git worktree add` from a terminal, teammate tooling, or other agent runners like Conductor — aren't tracked as workspaces until you import them. Run discovery to scan the repository for those worktrees:
 
@@ -27,6 +33,8 @@ Worktrees created outside Claudette — `git worktree add` from a terminal, team
 - **Repo Settings** → the **Worktree discovery** field has a **Discover worktrees** button.
 
 Both open the **Existing worktrees found** dialog, which lists each untracked worktree with its branch name, path, and on-disk size. Name each one, select the ones to import, and confirm — Claudette registers them as workspaces. The per-row trash icon deletes a stray worktree from disk instead. When the scan finds nothing, the dialog tells you so.
+
+Review the path and choose **Delete from disk** to permanently remove an untracked checkout, including local edits. This keeps its Git branch. Claudette checks the project, branch and revision again when you confirm, protects tracked workspaces, and leaves the folder in place if Git refuses to remove it.
 
 ## Branch Naming
 
@@ -38,9 +46,17 @@ You can configure branch naming behavior in [Settings > Git](/claudette/features
 - **Custom prefix**: use your own prefix (e.g., `feature/`, `fix/`)
 - **No prefix**: just the descriptive name
 
+If you rename or switch branches in a terminal, selecting that workspace refreshes its branch label immediately. Claudette also checks awake workspaces while the window has focus. It checks less often when nothing changes, up to 30 seconds between checks. A detached HEAD keeps the last named branch on display.
+
 ## Branch Cleanup
 
 When archiving a workspace, Claudette can also delete its local branch (**Settings › Git › Delete branch on archive**). With this on, archiving can't be undone: the branch is deleted even if it has commits that aren't merged anywhere, and the workspace is removed rather than kept as archived, so there is nothing to restore. The sidebar menu says so: **Archive** becomes **Archive and delete branch**, shown in red.
+
+## Reviewing an archived workspace
+
+Show archived workspaces in the sidebar and select one to read its chat history. Switch between chats, search the transcript, or copy a message. The composer, terminal and file browser stay hidden while the workspace is archived.
+
+Choose **Restore** above the transcript or hover over the sidebar row and click the restore arrow to reopen the workspace. The trash icon on that row opens a confirmation before permanent deletion.
 
 ## Bulk Cleanup of Archived Workspaces
 
@@ -57,11 +73,15 @@ The cleanup modal lets you:
 - Select rows individually or use **Select all** to grab every eligible row in one click.
 - Permanently delete the selected workspaces — their worktrees, branches, chat history, and terminal state. **Lifetime metrics survive** in the `deleted_workspace_summaries` table so cost/turn dashboards stay accurate.
 
-While the run is in flight the modal shows **live per-row progress**: a spinner next to pending rows, a green check as each row completes its full DB + worktree + branch + env cleanup, an X for failures, and a circled dash for rows the user cancelled. A running counter at the top reports `X of N deleted, Y failed`. The `bulk-cleanup-progress` Tauri event drives the UI; a unique request id is generated per run so concurrent cleanups (e.g. from two Settings windows) stay isolated.
+Claudette calculates **space to free** for the current selection. Two workspaces can share a checkpoint file, so the total can be larger than the sum of the individual rows. Filtering the list limits deletion to checked rows that are still visible. Return to **All** to review the full selection before deleting.
+
+While the run is in flight the modal shows **live per-row progress**: a spinner next to pending rows, a green check as each row completes its full DB + worktree + branch + env cleanup, an X for failures, and a circled dash for rows the user cancelled. A running counter at the top reports `X of N deleted, Y failed`. 
 
 **Cancel** stays enabled throughout the run. Clicking it (or closing the modal) flips the button to "Cancelling…" and signals cooperative cancellation: the in-flight row finishes its own DB + worktree teardown, then every remaining row is reported as `cancelled`. Cancelled rows are untouched in the DB and on disk, so re-running cleanup picks them up cleanly. Cleanup is atomic per row — each row either finishes its full DB + worktree + branch cleanup before its `deleted` event fires, or stays entirely intact, so a cancellation never leaves orphan worktrees behind a deleted database row.
 
-From the CLI:
+If a row fails, review its error and retry. Only failed rows stay checked. If another window restored a workspace, cleanup skips it and keeps the restored workspace active.
+
+To use the CLI, start with a dry run.
 
 ```bash
 # Dry-run: show which IDs would be deleted

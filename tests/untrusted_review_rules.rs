@@ -41,7 +41,10 @@ fn untrusted_worktree() -> tempfile::TempDir {
         }
         // SAFETY: runs once, before any test reads the env.
         unsafe {
-            std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+            std::env::set_var(
+                "PATH",
+                format!("{}:/usr/bin:/bin:/run/current-system/sw/bin", bin.display()),
+            );
             std::env::set_var("HOME", &bin);
             // No login shell probe: it would bring the real CLIs back.
             std::env::set_var("SHELL", "/usr/bin/false");

@@ -18,11 +18,11 @@
 //!
 //! The entry's command is `current_exe()`, which here is this test binary, so
 //! `harness = false` and `main` answers `--agent-mcp` the way the app binary
-//! does (`src-tauri/src/main.rs`): `run_stdio()` on a fresh runtime.
+//! does (`src-egui/src/main.rs`): `run_stdio()` on a fresh runtime.
 //!
 //! Not exercised: the harness CLIs themselves (their MCP clients, env
 //! merging, schema conversion, result limits), the app binary's `main`, and
-//! the Tauri sink's wrapper (`src-tauri/src/agent_mcp_documents.rs`).
+//! the app's sink (`src-egui/src/backend/mcp_documents.rs`).
 
 use std::collections::BTreeMap;
 use std::future::Future;

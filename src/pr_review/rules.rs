@@ -219,41 +219,97 @@ mod tests {
     #[test]
     fn every_spawn_hands_over_the_rules() {
         let code = |source: &str| source.split_whitespace().collect::<String>();
-        let send = code(include_str!("../../src-tauri/src/commands/chat/send.rs"));
+        let turn = code(include_str!("../../src-egui/src/backend/turn.rs"));
         let remote = code(include_str!(
-            "../../src-tauri/src/commands/chat/remote_control.rs"
+            "../../src-egui/src/backend/turn/remote_control.rs"
         ));
+        let runtime = code(include_str!("../../src-egui/src/backend/agent_runtime.rs"));
         let server = code(include_str!("../../src-server/src/handler.rs"));
-        let read = "claudette::pr_review::rules::session_rules(&db,&chat_session_id)\
-                    .map_err(|e|e.to_string())?;";
-        for (name, source, read) in [
-            ("send.rs", &send, format!("letsession_rules={read}")),
+        for (name, source, read, literal, tail) in [
             (
-                "remote_control.rs",
-                &remote,
-                format!("letrules={read}(extra,dirs,rules)}};"),
+                "turn.rs",
+                &turn,
+                "letsession_rules=with_db(w,move|db|{\
+                 claudette::pr_review::rules::session_rules(db,&cs_id)\
+                 .map_err(|e|e.to_string())}).await?;",
+                "Ok(AgentSettings{",
+                ",session_rules,..AgentSettings::default()",
             ),
-            ("handler.rs", &server, format!("letsession_rules={read}")),
+            (
+                "handler.rs",
+                &server,
+                "letsession_rules=\
+                 claudette::pr_review::rules::session_rules(&db,&chat_session_id)\
+                 .map_err(|e|e.to_string())?;",
+                "agent_settings=AgentSettings{",
+                ",session_rules,",
+            ),
         ] {
-            let at = source.find(&read).expect(name);
-            let start = source.find("agent_settings=AgentSettings{").expect(name);
-            let settings = &source[start..start + source[start..].find("};").unwrap()];
-            assert!(
-                at < start && settings.ends_with(",session_rules,"),
-                "{name}"
-            );
+            let at = source.find(read).expect(name);
+            let start = source.find(literal).expect(name);
+            let settings = &source[start..start + source[start..].find('}').unwrap()];
+            assert!(at < start && settings.ends_with(tail), "{name}");
             // Nothing in between replaces them.
             let between = &source[at + read.len()..start];
             assert!(!between.contains("session_rules="), "{name}");
         }
-        assert!(remote.contains("let(extra_claude_flags,additional_dirs,session_rules)="));
 
-        let codex = &send[send.find("CodexAppServerOptions{").unwrap()..];
-        let codex = &codex[..codex.find("probe_mode:").unwrap()];
+        // The app starts every chat process in `spawn_session`, for a turn or
+        // for Remote Control, on settings `settings_for` built.
+        assert_eq!(turn.matches("rt::spawn(").count(), 1);
+        assert!(turn.contains("letsettings=settings.clone();"));
+        assert!(turn.contains("custom_instructions:instructions.as_deref(),settings:&settings,"));
+        assert!(turn.contains(
+            "letsettings=matchsettings_for(w,&ctx,&chat_session_id,&options).await{\
+             Ok(s)=>s,Err(e)=>returnfinish_err(w,&chat_session_id,e),};"
+        ));
+        assert!(remote.contains("letsettings=super::settings_for(w,&ctx,chat,options).await?;"));
+        assert!(remote.contains("super::spawn_session(w,&ctx,chat,settings,sig,"));
+        for source in [&turn, &remote, &runtime] {
+            assert!(
+                !source.contains("session_rules=None") && !source.contains("session_rules:None")
+            );
+        }
+        let claude = &runtime[runtime.find("PersistentSessionStart{").unwrap()..];
+        assert!(claude[..claude.find('}').unwrap()].contains(",settings:s,"));
+        let codex = &runtime[runtime.find("CodexAppServerOptions{model").unwrap()..];
         assert!(
-            codex.contains(
-                "custom_instructions:settings.instructions(instructions.as_deref(),false),"
-            )
+            codex[..codex.find("probe_mode:").unwrap()]
+                .contains("custom_instructions:s.instructions(p.custom_instructions,false),")
         );
+    }
+
+    /// A new place that starts a chat process has to be added to the test
+    /// above.
+    #[test]
+    fn no_other_place_starts_a_chat_process() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let source = std::fs::read_to_string(&path).unwrap();
+                    let code = source.split("#[cfg(test)]\nmod ").next().unwrap();
+                    let starts = [
+                        "rt::spawn(",
+                        "agent_runtime::spawn(",
+                        "start_persistent(",
+                        "PersistentSession::start(",
+                        "run_turn(",
+                    ];
+                    if starts.iter().any(|start| code.contains(start)) {
+                        found.push(path.file_name().unwrap().to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut found = Vec::new();
+        for dir in ["src-egui/src", "src-server/src"] {
+            walk(&root.join(dir), &mut found);
+        }
+        found.sort();
+        assert_eq!(found, ["agent_runtime.rs", "handler.rs", "turn.rs"]);
     }
 }

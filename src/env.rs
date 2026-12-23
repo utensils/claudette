@@ -38,6 +38,8 @@ enum ShellEnvProbePhase {
     Idle,
     Running,
     WaitExpired,
+    /// Only Unix probes a shell, so only it ever completes one.
+    #[cfg(any(unix, test))]
     Complete,
 }
 
@@ -107,6 +109,7 @@ fn shell_env_probe_phase() -> ShellEnvProbePhase {
         .phase
 }
 
+#[cfg(any(unix, test))]
 fn begin_shell_env_probe() -> Option<u64> {
     let mut state = SHELL_ENV_PROBE_STATE
         .lock()
@@ -123,6 +126,7 @@ fn begin_shell_env_probe() -> Option<u64> {
 /// overwriting a newer reload. A worker may still publish after its readiness
 /// wait expires so a transient startup delay does not disable shell-env for the
 /// rest of the app session.
+#[cfg(any(unix, test))]
 fn finish_shell_env_probe(generation: u64, env: Option<Arc<ShellEnv>>) {
     let mut state = SHELL_ENV_PROBE_STATE
         .lock()
@@ -255,7 +259,7 @@ fn name_matches_built_in_deny(name: &str) -> bool {
 
 /// The hardcoded built-in denylist (names + a note for prefix groups),
 /// exposed for the Settings UI so users can see what is always filtered.
-/// Returns owned Strings so the Tauri command can serialize them directly.
+/// Returns owned Strings so the app can serialize them directly.
 pub fn built_in_denylist() -> Vec<String> {
     let mut out: Vec<String> = BUILT_IN_DENY.iter().map(|s| s.to_string()).collect();
     // Represent prefix groups as a glob-ish label so the UI can show them.
@@ -624,7 +628,7 @@ pub fn prewarm_shell_path() {
 /// launch is frozen, but the registry always reflects the current truth.
 ///
 /// Process PATH is then appended (deduped) so any entries the launching
-/// context added beyond the registry (e.g. Tauri dev server) are preserved.
+/// context added beyond the registry (e.g. a dev server) are preserved.
 pub fn enriched_path() -> OsString {
     let process_path = std::env::var_os("PATH").unwrap_or_default();
 
@@ -920,21 +924,19 @@ impl WorkspaceEnv {
 mod tests {
     use super::*;
 
-    /// `/usr/bin` is a Unix-only expectation. On Windows PATH has a
-    /// completely different shape (`C:\Windows\System32;...`) — the
-    /// `enriched_path_is_nonempty` / `..._contains_no_empty_entries`
-    /// tests below give us the platform-agnostic invariants we
-    /// actually care about.
+    /// Compared with this process's own PATH: NixOS has no `/usr/bin` in it.
     #[cfg(unix)]
     #[test]
     fn enriched_path_includes_process_path() {
-        let enriched = enriched_path();
-        let enriched_str = enriched.to_string_lossy();
-        // /usr/bin should always be present (from process or shell PATH).
-        assert!(
-            enriched_str.contains("/usr/bin"),
-            "enriched PATH should contain /usr/bin"
-        );
+        let enriched: Vec<_> = std::env::split_paths(&enriched_path()).collect();
+        let process = std::env::var_os("PATH").expect("PATH");
+        for dir in std::env::split_paths(&process).filter(|d| !d.as_os_str().is_empty()) {
+            assert!(
+                enriched.contains(&dir),
+                "enriched PATH should contain {}",
+                dir.display()
+            );
+        }
     }
 
     #[test]

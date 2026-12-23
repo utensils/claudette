@@ -109,7 +109,7 @@ pub async fn run_backfill(db_path: &Path) -> Result<(), BackfillError> {
 /// This intentionally stays separate from [`run_backfill`]. The backfill
 /// itself is many tiny transactions; reclaiming gigabytes of free pages can
 /// block SQLite writers long enough to trip the updater's boot probation if
-/// it starts before `boot_ok`. The Tauri shell owns that lifecycle signal and
+/// it starts before `boot_ok`. The desktop app owns that lifecycle signal and
 /// calls this only after boot is acknowledged.
 pub async fn run_post_backfill_space_reclaim(db_path: &Path) -> Result<(), BackfillError> {
     let path = db_path.to_path_buf();

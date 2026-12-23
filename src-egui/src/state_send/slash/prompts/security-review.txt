@@ -1,0 +1,18 @@
+Perform a security-focused review of the current branch against its review base.
+
+{review_base}
+
+Review scope:
+- Run `git diff <base>...HEAD` (three dots) in the worktree above to see only this branch's changes.
+
+Focus areas (only report concrete, high-signal findings — no generic checklist output):
+- Authentication and authorization changes; privilege boundaries.
+- Untrusted input handling: injection (SQL, shell, path), deserialization, SSRF, XSS.
+- Secrets, credentials, tokens — leakage via logs, errors, responses, or commits.
+- Cryptography misuse (weak algorithms, hard-coded keys, bad randomness).
+- Unsafe dependencies, vulnerable patterns, or removed safety checks.
+- Logic flaws that change the security posture (rate limiting, CSRF, same-origin, etc.).
+
+Output format:
+- For each finding: file:line, severity (critical/high/medium/low), exploit scenario, fix.
+- If no security-relevant changes exist, say so plainly rather than padding.

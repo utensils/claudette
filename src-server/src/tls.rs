@@ -30,6 +30,16 @@ pub fn load_or_generate_tls(
     Ok(Arc::new(config))
 }
 
+#[cfg(not(feature = "selfsigned"))]
+fn generate_self_signed(config_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    Err(format!(
+        "no TLS certificate in {} (built without the `selfsigned` feature)",
+        config_dir.display()
+    )
+    .into())
+}
+
+#[cfg(feature = "selfsigned")]
 fn generate_self_signed(config_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(config_dir)?;
 
@@ -46,8 +56,11 @@ fn generate_self_signed(config_dir: &Path) -> Result<(), Box<dyn std::error::Err
     let key_pair = rcgen::KeyPair::generate()?;
     let cert = params.self_signed(&key_pair)?;
 
-    std::fs::write(config_dir.join("cert.pem"), cert.pem())?;
-    std::fs::write(config_dir.join("key.pem"), key_pair.serialize_pem())?;
+    crate::fs_atomic::write_private(&config_dir.join("cert.pem"), cert.pem().as_bytes())?;
+    crate::fs_atomic::write_private(
+        &config_dir.join("key.pem"),
+        key_pair.serialize_pem().as_bytes(),
+    )?;
 
     Ok(())
 }
@@ -63,4 +76,26 @@ pub fn cert_fingerprint(config_dir: &Path) -> Result<String, Box<dyn std::error:
     hasher.update(cert.as_ref());
     let hash = hasher.finalize();
     Ok(hex::encode(hash))
+}
+
+#[cfg(all(test, feature = "selfsigned", unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_key_and_cert_are_private_and_leave_no_temp_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        generate_self_signed(dir.path()).unwrap();
+        for f in ["key.pem", "cert.pem"] {
+            let mode = std::fs::metadata(dir.path().join(f))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "{f}");
+        }
+        let count = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(count, 2);
+    }
 }

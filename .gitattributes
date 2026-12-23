@@ -39,3 +39,4 @@
 *.otf   binary
 *.pdf   binary
 *.wasm  binary
+*.bin   binary

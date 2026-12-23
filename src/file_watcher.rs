@@ -2,11 +2,11 @@
 //!
 //! When the user opens a file in the in-app editor we want the buffer to
 //! follow disk: an agent edit, an external `git checkout`, or a manual
-//! save in another editor should appear in Monaco automatically. The
+//! save in another editor should appear in the editor automatically. The
 //! [`FileWatcher`] is the transport layer for that — the frontend
 //! subscribes the workspace's open file paths, this watcher fires a
-//! callback per change, and the Tauri layer turns the callback into a
-//! `workspace-file-changed` event the React side listens for.
+//! callback per change, and the app turns the callback into a
+//! file-changed event for the UI.
 //!
 //! Modeled directly on [`crate::env_provider::EnvWatcher`] — same
 //! `notify::RecommendedWatcher` (FSEvents on macOS, inotify on Linux,
@@ -39,6 +39,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -46,8 +47,8 @@ use notify::event::{EventKind, ModifyKind, RemoveKind};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 /// Identifier of a single subscriber: `(workspace_id, relative_path)`. The
-/// callback receives both so the Tauri layer can route the event back to
-/// the right webview state without an extra lookup.
+/// callback receives both so the app can route the event back to
+/// the right UI state without an extra lookup.
 type Key = (String, String);
 
 /// Callback fired per `(workspace_id, path)` subscriber whose watch path
@@ -60,14 +61,28 @@ pub type OnChange = Arc<dyn Fn(&str, &str) + Send + Sync + 'static>;
 /// Cloning via `Arc` is the intended shared-ownership pattern, mirroring
 /// [`crate::env_provider::EnvWatcher`].
 pub struct FileWatcher {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
     /// Routing state shared with the background notify task. Plain
     /// `Mutex` (not tokio's) because notify fires events off an OS
-    /// thread, not an async context.
+    /// thread, not an async context. Never held while a watch is added or
+    /// removed: that waits for the thread that delivers the events.
     state: Arc<Mutex<WatcherState>>,
-    /// Owned `RecommendedWatcher`. Dropping it stops the backend thread.
-    /// Held under a `Mutex` because `watch`/`unwatch` take `&mut self`
-    /// and we may call them from any tauri command thread.
-    watcher: Mutex<RecommendedWatcher>,
+    watches: Mutex<Watches>,
+}
+
+struct Watches {
+    /// Dropping it stops the backend thread.
+    watcher: RecommendedWatcher,
+    /// The folders we have a live OS watch on: those of the subscribed files.
+    /// A watch on the file itself follows its inode on Linux, and is lost as
+    /// soon as somebody puts a new file in its place, as git, many editors and
+    /// the editor's own renames across files do. While a folder is not there,
+    /// for example because another branch is checked out, the nearest one
+    /// above it is watched until it is back.
+    on: HashSet<PathBuf>,
 }
 
 /// Internal routing state. Separated from [`FileWatcher`] so the notify
@@ -86,19 +101,184 @@ struct WatcherState {
     /// Per-workspace ids for fast workspace-wide unsubscribe (closing a
     /// workspace, switching to a different one, etc.).
     workspace_keys: HashMap<String, HashSet<Key>>,
-    /// Set of paths we have a live OS watch on. Distinct from
-    /// `subscribers` because a path may be subscribed-but-not-OS-watched
-    /// when `notify::watch` returns an error (file missing, OS limits).
-    /// `register` retries any subscribed path that isn't here, so a file
-    /// that gets created later starts participating without a restart.
-    os_watched: HashSet<PathBuf>,
+    /// The worktree of each workspace. Nothing above it is watched.
+    roots: HashMap<String, PathBuf>,
     on_change: OnChange,
+}
+
+impl WatcherState {
+    /// The files that an event about `path` is for.
+    fn keys_of(&self, path: &Path) -> Vec<Key> {
+        // Every file in the folder is heard of. Only ask the disk about one
+        // that could be ours.
+        let name = path.file_name();
+        if !self.subscribers.keys().any(|p| p.file_name() == name) {
+            return Vec::new();
+        }
+        // Backends report paths in their canonical form (FSEvents
+        // resolves /var → /private/var on macOS) but inotify and
+        // RDCW report whatever was registered. Look up both.
+        let canon = canonicalize_or_keep(path);
+        let found = [path, &canon].map(|p| self.subscribers.get(p));
+        found.into_iter().flatten().flatten().cloned().collect()
+    }
+
+    /// Whether a folder of ours is this one, or below it.
+    fn leads_to_ours(&self, path: &Path) -> bool {
+        self.subscribers
+            .keys()
+            .any(|p| folder_of(p).starts_with(path))
+    }
+
+    /// The folders of the files, each with the worktree it is in.
+    fn folders(&self) -> HashSet<(PathBuf, Option<PathBuf>)> {
+        let one = |(key, path): (&Key, &PathBuf)| {
+            let root = self.roots.get(&key.0).cloned();
+            (folder_of(path).to_path_buf(), root)
+        };
+        self.key_paths.iter().map(one).collect()
+    }
+}
+
+fn folder_of(path: &Path) -> &Path {
+    path.parent().unwrap_or(path)
+}
+
+/// The folder(s) to watch for a subscribed file's directory: on Linux and
+/// Windows, the nearest existing directory up to `root` (keeping inotify /
+/// RDCW watch count minimal). On macOS, `notify`'s `FsEventWatcher` does not
+/// set `kFSEventStreamCreateFlagWatchRoot`, so removing or renaming a watched
+/// folder emits nothing on that folder's own stream entry; watching every
+/// existing ancestor from `root` down (`NonRecursive`, all on one shared
+/// `FSEventStream`) lets the parent deliver the removal/rename without
+/// receiving recursive noise from unrelated subtrees like `target/`.
+fn watched_for((folder, root): (PathBuf, Option<PathBuf>)) -> Vec<PathBuf> {
+    let root = root.filter(|root| folder.starts_with(root));
+    let root = root.unwrap_or_else(|| folder.clone());
+    let up = folder.ancestors().take_while(|f| f.starts_with(&root));
+    if cfg!(target_os = "macos") {
+        up.filter(|f| f.is_dir()).map(Path::to_path_buf).collect()
+    } else {
+        up.filter(|f| f.is_dir())
+            .take(1)
+            .map(Path::to_path_buf)
+            .collect()
+    }
+}
+
+/// What has to be done about the watches after an event.
+enum Moved {
+    /// A folder came, or perhaps one went.
+    Look,
+    /// These went. What was watched below them is not any more.
+    Gone(Vec<PathBuf>),
+}
+
+/// Runs on the thread of the backend.
+fn on_event(state: &Mutex<WatcherState>, moved: &Sender<Moved>, event: &notify::Event) {
+    let lost = event.need_rescan();
+    if !lost && !is_interesting(&event.kind) {
+        return;
+    }
+    let state = state.lock().unwrap_or_else(|e| e.into_inner());
+    let fired: HashSet<Key> = if lost {
+        // Events were dropped: it could have been any of them.
+        state.key_paths.keys().cloned().collect()
+    } else {
+        event.paths.iter().flat_map(|p| state.keys_of(p)).collect()
+    };
+    let goes = matches!(
+        event.kind,
+        EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+    );
+    let ours = event.paths.iter().filter(|p| state.leads_to_ours(p));
+    let ours: Vec<PathBuf> = ours.cloned().collect();
+    if goes && !ours.is_empty() {
+        let _ = moved.send(Moved::Gone(ours));
+    } else if lost || !ours.is_empty() {
+        let _ = moved.send(Moved::Look);
+    }
+    let cb = Arc::clone(&state.on_change);
+    // Drop the lock before invoking user code — the callback
+    // may synchronously call back into the app (emit) and we
+    // don't want to hold the routing lock across that.
+    drop(state);
+    for (workspace_id, path) in fired {
+        cb(&workspace_id, &path);
+    }
+}
+
+impl Inner {
+    fn state(&self) -> std::sync::MutexGuard<'_, WatcherState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Watch what should be watched now. `gone`: folders that were moved or
+    /// deleted, whose watches are worth nothing even if they are back. True if
+    /// a watch was added.
+    fn settle(&self, mut gone: Vec<PathBuf>) -> bool {
+        let mut watches = self.watches.lock().unwrap_or_else(|e| e.into_inner());
+        let mut added = false;
+        // A folder can come while the one above it is not watched yet.
+        for _ in 0..8 {
+            let folders = self.state().folders();
+            let wanted: HashSet<PathBuf> = folders.into_iter().flat_map(watched_for).collect();
+            let stale = |f: &PathBuf| gone.iter().any(|g| f.starts_with(g));
+            let old = watches
+                .on
+                .iter()
+                .filter(|f| !wanted.contains(*f) || stale(f));
+            for folder in old.cloned().collect::<Vec<_>>() {
+                let _ = watches.watcher.unwatch(&folder);
+                watches.on.remove(&folder);
+            }
+            gone.clear();
+            let mut again = false;
+            for folder in wanted {
+                if watches.on.contains(&folder) {
+                    continue;
+                }
+                match watches.watcher.watch(&folder, RecursiveMode::NonRecursive) {
+                    Ok(()) => {
+                        watches.on.insert(folder);
+                        again = true;
+                        added = true;
+                    }
+                    // It went in this moment, and nothing else would tell us.
+                    // Other errors (permission denied, OS watch limit) are
+                    // louder.
+                    Err(err) if is_path_not_found(&err) => again = true,
+                    Err(err) => tracing::warn!(
+                        target: "claudette::file-watcher",
+                        path = %folder.display(),
+                        error = %err,
+                        "failed to watch path"
+                    ),
+                }
+            }
+            if !again {
+                break;
+            }
+        }
+        added
+    }
+
+    /// Call back for every file.
+    fn all_changed(&self) {
+        let state = self.state();
+        let keys: Vec<Key> = state.key_paths.keys().cloned().collect();
+        let cb = Arc::clone(&state.on_change);
+        drop(state);
+        for (workspace_id, path) in keys {
+            cb(&workspace_id, &path);
+        }
+    }
 }
 
 impl FileWatcher {
     /// Build a watcher. The callback fires per `(workspace_id,
     /// relative_path)` subscriber whose registered path is touched.
-    /// Typical implementation: emit a Tauri event for the frontend to
+    /// Typical implementation: emit an event for the frontend to
     /// pick up.
     ///
     /// ```ignore
@@ -117,52 +297,17 @@ impl FileWatcher {
             subscribers: HashMap::new(),
             key_paths: HashMap::new(),
             workspace_keys: HashMap::new(),
-            os_watched: HashSet::new(),
+            roots: HashMap::new(),
             on_change,
         }));
 
         let state_for_handler = Arc::clone(&state);
+        let (moved, moves) = std::sync::mpsc::channel();
         let handler = move |res: notify::Result<notify::Event>| {
-            let Ok(event) = res else {
-                // Transient backend errors (FSEvents buffer overflow,
-                // inotify queue overflow) — don't log spam, the next
-                // event will catch us up.
-                return;
-            };
-            if !is_interesting(&event.kind) {
-                return;
-            }
-            // Backends report paths in their canonical form (FSEvents
-            // resolves /var → /private/var on macOS) but inotify and
-            // RDCW report whatever was registered. Look up both.
-            let mut lookup_paths: Vec<PathBuf> = Vec::with_capacity(event.paths.len() * 2);
-            for path in &event.paths {
-                lookup_paths.push(path.clone());
-                let canon = canonicalize_or_keep(path);
-                if canon != *path {
-                    lookup_paths.push(canon);
-                }
-            }
-
-            let state = state_for_handler.lock().unwrap();
-            let mut fired: HashSet<Key> = HashSet::new();
-            for path in &lookup_paths {
-                if let Some(keys) = state.subscribers.get(path) {
-                    for key in keys {
-                        fired.insert(key.clone());
-                    }
-                }
-            }
-            if fired.is_empty() {
-                return;
-            }
-            let cb = Arc::clone(&state.on_change);
-            // Drop the lock before invoking user code — the callback
-            // may synchronously call back into Tauri (emit) and we
-            // don't want to hold the routing lock across that.
-            drop(state);
-            for (workspace_id, path) in fired {
-                cb(&workspace_id, &path);
+            // Transient backend errors: don't log spam. Events that were
+            // lost come as one that asks to look again.
+            if let Ok(event) = res {
+                on_event(&state_for_handler, &moved, &event);
             }
         };
 
@@ -177,10 +322,36 @@ impl FileWatcher {
             Ok(w)
         })?;
 
-        Ok(Self {
+        let inner = Arc::new(Inner {
             state,
-            watcher: Mutex::new(watcher),
-        })
+            watches: Mutex::new(Watches {
+                watcher,
+                on: HashSet::new(),
+            }),
+        });
+        // The thread that delivers the events can't change the watches. This
+        // one sleeps until a folder comes or goes, and ends with the watcher.
+        let weak = Arc::downgrade(&inner);
+        let follow = move || {
+            while let Ok(first) = moves.recv() {
+                let Some(inner) = weak.upgrade() else { return };
+                let mut gone = Vec::new();
+                for moved in std::iter::once(first).chain(moves.try_iter()) {
+                    if let Moved::Gone(paths) = moved {
+                        gone.extend(paths);
+                    }
+                }
+                // What was written before the watch was there made no event.
+                if inner.settle(gone) {
+                    inner.all_changed();
+                }
+            }
+        };
+        std::thread::Builder::new()
+            .name("file-watches".into())
+            .spawn(follow)
+            .map_err(notify::Error::io)?;
+        Ok(Self { inner })
     }
 
     /// Replace the watch set for `workspace_id` with the given relative
@@ -197,17 +368,19 @@ impl FileWatcher {
         // both the canonical absolute path (for OS watch + event lookup)
         // and the relative path (for callback round-trip to the
         // frontend, which doesn't know our worktree layout).
+        let root = canonicalize_or_keep(worktree_root);
         let desired: HashMap<Key, PathBuf> = relative_paths
             .iter()
             .map(|rel| {
-                let abs = worktree_root.join(rel);
+                let abs = root.join(rel);
                 let canon = canonicalize_or_keep(&abs);
                 ((workspace_id.to_string(), rel.clone()), canon)
             })
             .collect();
 
-        let (to_try_watch, to_remove): (Vec<PathBuf>, Vec<PathBuf>) = {
-            let mut state = self.state.lock().unwrap();
+        {
+            let mut state = self.inner.state();
+            state.roots.insert(workspace_id.to_string(), root);
 
             // Compute prior keys for this workspace and figure out
             // which subscribers are gone after this register call.
@@ -222,7 +395,6 @@ impl FileWatcher {
                 .collect::<Vec<_>>();
 
             // Drop stale subscriber entries.
-            let mut paths_freed: Vec<PathBuf> = Vec::new();
             for key in stale_keys {
                 if let Some(path) = state.key_paths.remove(&key)
                     && let Some(subs) = state.subscribers.get_mut(&path)
@@ -230,7 +402,6 @@ impl FileWatcher {
                     subs.remove(&key);
                     if subs.is_empty() {
                         state.subscribers.remove(&path);
-                        paths_freed.push(path);
                     }
                 }
             }
@@ -253,7 +424,6 @@ impl FileWatcher {
                     subs.remove(key);
                     if subs.is_empty() {
                         state.subscribers.remove(&prior_path);
-                        paths_freed.push(prior_path);
                     }
                 }
                 state
@@ -266,65 +436,10 @@ impl FileWatcher {
             state
                 .workspace_keys
                 .insert(workspace_id.to_string(), desired_keys);
-
-            // Paths to try installing an OS watch on: those subscribed
-            // but not yet OS-watched. Preserves the env-watcher
-            // retry-on-next-register guarantee for files that didn't
-            // exist at first registration.
-            let to_try_watch: Vec<PathBuf> = desired
-                .values()
-                .filter(|p| !state.os_watched.contains(*p))
-                .cloned()
-                .collect();
-            // Paths fully released: the prior workspace had them and
-            // nobody else cares. Caller will unwatch them.
-            let to_remove: Vec<PathBuf> = paths_freed
-                .into_iter()
-                .filter(|p| !state.subscribers.contains_key(p))
-                .collect();
-            (to_try_watch, to_remove)
-        };
-
-        let mut watcher = self.watcher.lock().unwrap();
-        for path in &to_remove {
-            // Re-check that nobody else picked the path up between the
-            // state-lock release and now. `watch_workspace_files` is
-            // fire-and-forget from the frontend, so a second `register`
-            // call could land on a tauri worker thread and add a
-            // subscriber for the same path while we're holding only
-            // the watcher lock. If we unconditionally `unwatch` here,
-            // that concurrent registration ends up with a subscriber
-            // recorded but no live OS watch, missing events until the
-            // *next* register pass retries via the os_watched diff.
-            // Mirrors the same defense in `unregister_workspace`.
-            let still_needed = self.state.lock().unwrap().subscribers.contains_key(path);
-            if !still_needed {
-                let _ = watcher.unwatch(path);
-                self.state.lock().unwrap().os_watched.remove(path);
-            }
         }
-        for path in &to_try_watch {
-            match watcher.watch(path, RecursiveMode::NonRecursive) {
-                Ok(()) => {
-                    self.state.lock().unwrap().os_watched.insert(path.clone());
-                }
-                Err(err) => {
-                    // Same calculus as EnvWatcher: silently skip
-                    // "file not found" — common when a tab is opened
-                    // for a not-yet-created file (e.g. agent staged a
-                    // create that hasn't landed yet). Other errors
-                    // (permission denied, OS watch limit) are louder.
-                    if !is_path_not_found(&err) {
-                        tracing::warn!(
-                            target: "claudette::file-watcher",
-                            path = %path.display(),
-                            error = %err,
-                            "failed to watch path"
-                        );
-                    }
-                }
-            }
-        }
+        // A folder that is not there yet is tried again with the next call,
+        // or when it comes.
+        self.inner.settle(Vec::new());
     }
 
     /// Drop every watch belonging to `workspace_id`. Called on
@@ -332,13 +447,13 @@ impl FileWatcher {
     /// active workspace whose file-viewer tabs we no longer need to
     /// follow.
     pub fn unregister_workspace(&self, workspace_id: &str) {
-        let removed_paths: Vec<PathBuf> = {
-            let mut state = self.state.lock().unwrap();
+        {
+            let mut state = self.inner.state();
+            state.roots.remove(workspace_id);
             let keys = state
                 .workspace_keys
                 .remove(workspace_id)
                 .unwrap_or_default();
-            let mut freed: Vec<PathBuf> = Vec::new();
             for key in keys {
                 if let Some(path) = state.key_paths.remove(&key)
                     && let Some(subs) = state.subscribers.get_mut(&path)
@@ -346,35 +461,21 @@ impl FileWatcher {
                     subs.remove(&key);
                     if subs.is_empty() {
                         state.subscribers.remove(&path);
-                        freed.push(path);
                     }
                 }
             }
-            freed
-        };
-
-        let mut watcher = self.watcher.lock().unwrap();
-        for path in &removed_paths {
-            // Re-check that nobody else picked the path up between the
-            // state-lock release and now. The intervening Mutex drop
-            // means another `register` call could have re-subscribed
-            // the same path; if so, leave the OS watch in place.
-            let still_needed = self.state.lock().unwrap().subscribers.contains_key(path);
-            if !still_needed {
-                let _ = watcher.unwatch(path);
-                self.state.lock().unwrap().os_watched.remove(path);
-            }
         }
+        self.inner.settle(Vec::new());
     }
 
     #[cfg(test)]
     pub fn watched_path_count(&self) -> usize {
-        self.state.lock().unwrap().subscribers.len()
+        self.inner.state().subscribers.len()
     }
 
     #[cfg(test)]
     pub fn registered_key_count(&self) -> usize {
-        self.state.lock().unwrap().key_paths.len()
+        self.inner.state().key_paths.len()
     }
 }
 
@@ -456,6 +557,119 @@ mod tests {
             observed.iter().any(|(ws, p)| ws == "ws-1" && p == "foo.ts"),
             "expected (ws-1, foo.ts) hit in {observed:?}"
         );
+    }
+
+    /// `git checkout`, an agent's edit and a rename across files put a new file
+    /// in the place of the old one.
+    #[test]
+    fn a_file_that_was_replaced_is_still_watched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("foo.ts");
+        std::fs::write(&file, "one").unwrap();
+        let hits = Arc::new(Mutex::new(Vec::new()));
+        let hits_cb = Arc::clone(&hits);
+        let watcher = FileWatcher::new(Arc::new(move |_, p| {
+            hits_cb.lock().unwrap().push(p.to_string());
+        }))
+        .unwrap();
+        watcher.register("ws-1", tmp.path(), &["foo.ts".to_string()]);
+        std::thread::sleep(Duration::from_millis(50));
+        for round in 0..3 {
+            hits.lock().unwrap().clear();
+            match round {
+                // Another file in the folder is nobody's business.
+                0 => {
+                    std::fs::write(tmp.path().join("new"), "two").unwrap();
+                    std::thread::sleep(Duration::from_millis(300));
+                    assert!(hits.lock().unwrap().is_empty());
+                    std::fs::rename(tmp.path().join("new"), &file).unwrap();
+                }
+                1 => {
+                    std::fs::remove_file(&file).unwrap();
+                    std::fs::write(&file, "three").unwrap();
+                }
+                _ => std::fs::write(&file, "four").unwrap(),
+            }
+            let heard = || !hits.lock().unwrap().is_empty();
+            assert!(wait_for(Duration::from_secs(3), heard), "round {round}");
+            assert!(hits.lock().unwrap().iter().all(|p| p == "foo.ts"));
+            // Events of this round don't count for the next.
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    type Hits = Arc<Mutex<Vec<String>>>;
+
+    fn watcher() -> (FileWatcher, Hits) {
+        let hits = Hits::default();
+        let heard = hits.clone();
+        let on = move |_: &str, p: &str| heard.lock().unwrap().push(p.to_string());
+        (FileWatcher::new(Arc::new(on)).unwrap(), hits)
+    }
+
+    /// Another branch without the folder is checked out, and the first one
+    /// again.
+    #[test]
+    fn a_folder_that_comes_back_is_watched_again() {
+        for how in ["remove", "rename"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().canonicalize().unwrap();
+            let (top, dir) = (root.join("src"), root.join("src/deep"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("a"), "1").unwrap();
+            let (watcher, hits) = watcher();
+            watcher.register("w", &root, &["src/deep/a".to_string()]);
+            std::thread::sleep(Duration::from_millis(100));
+            let on = |dir: &Path| {
+                let on = watcher.inner.watches.lock().unwrap().on.clone();
+                let expected: HashSet<PathBuf> =
+                    watched_for((dir.to_path_buf(), Some(root.clone())))
+                        .into_iter()
+                        .collect();
+                on == expected
+            };
+            assert!(on(&dir));
+            for _ in 0..2 {
+                if how == "remove" {
+                    std::fs::remove_dir_all(&top).unwrap();
+                    assert!(wait_for(Duration::from_secs(3), || on(&root)));
+                } else {
+                    // Only the folder itself is told that it moved.
+                    std::fs::rename(&dir, root.join("old")).unwrap();
+                    assert!(wait_for(Duration::from_secs(3), || on(&top)));
+                    std::fs::remove_dir_all(root.join("old")).unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                hits.lock().unwrap().clear();
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("a"), "2").unwrap();
+                let heard = || !hits.lock().unwrap().is_empty();
+                assert!(wait_for(Duration::from_secs(3), heard), "{how}: back");
+                assert!(wait_for(Duration::from_secs(3), || on(&dir)));
+                std::thread::sleep(Duration::from_millis(100));
+                hits.lock().unwrap().clear();
+                std::fs::write(dir.join("a"), "3").unwrap();
+                assert!(wait_for(Duration::from_secs(3), heard), "{how}: later");
+            }
+        }
+    }
+
+    #[test]
+    fn events_that_were_lost_can_be_about_every_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (watcher, hits) = watcher();
+        let paths = ["a".to_string(), "b".to_string()];
+        watcher.register("w", tmp.path(), &paths);
+        let (moved, moves) = std::sync::mpsc::channel();
+        let lost = notify::Event::new(EventKind::Other);
+        on_event(&watcher.inner.state, &moved, &lost);
+        assert!(hits.lock().unwrap().is_empty());
+        let lost = lost.set_flag(notify::event::Flag::Rescan);
+        on_event(&watcher.inner.state, &moved, &lost);
+        let mut heard = hits.lock().unwrap().clone();
+        heard.sort_unstable();
+        assert_eq!(heard, paths);
+        assert!(moves.try_recv().is_ok(), "a folder could be new");
     }
 
     #[test]

@@ -1,20 +1,21 @@
 ---
 title: Voice Input
-description: Speak prompts directly into the chat composer using Apple Speech, the Windows Speech API (SAPI 5.4), on-device Distil-Whisper, or the Web Speech API.
+description: Speak prompts directly into the chat composer using Apple Speech, the Windows Speech API (SAPI 5.4), or on-device Distil-Whisper.
 ---
 
-Claudette lets you dictate prompts to the composer using your microphone. Four providers are available — the app picks the best one automatically, or you can pin a specific provider in Settings.
+Claudette lets you dictate prompts to the composer using your microphone. There are two kinds of provider, the operating system's speech recognizer and offline Distil-Whisper, and you choose between them in Settings.
 
 ## Providers
 
 | Provider | Platforms | Runs where | Notes |
 |----------|-----------|-----------|-------|
 | **Apple Speech** | macOS | On-device, OS-managed | Uses the native Speech framework. Fast and lightweight — no model download required. Requires Microphone and Speech Recognition permission in System Settings. |
-| **Windows Speech API (SAPI 5.4)** | Windows 7+ | On-device | Drives the in-process SAPI recognizer (`SpInprocRecognizer`) directly via COM — no .NET, no PowerShell, no extra runtime. Captured audio is transcribed locally with no network round-trip. If transcription returns no text, install a Speech Recognizer language pack via **Settings → Time & language → Speech**. |
-| **Distil-Whisper** | macOS, Linux, Windows | Fully on-device | Uses the [`distil-whisper/distil-large-v3`](https://huggingface.co/distil-whisper/distil-large-v3) model (~1.5 GB), downloaded once from Hugging Face on first use and cached locally. All subsequent transcription is offline. Metal GPU acceleration on macOS keeps latency low; on CPU (Linux + Windows, including ARM64) inference is materially slower — for short dictation prefer Windows SAPI / Apple Speech, and the timeout ceiling is set to 5 min on CPU vs 90 s on macOS to give long clips room. |
-| **Web Speech API** | Linux (fallback) | Browser-managed | Used when native capture is unavailable. Quality and language support depend on the OS browser engine. (Not used on Windows — WebView2 does not expose the Web Speech API; Windows uses SAPI instead.) |
+| **Windows Speech API (SAPI 5.4)** | Windows 7+ | On-device | Drives the in-process SAPI recognizer (`SpInprocRecognizer`) via COM, with no .NET or PowerShell. Captured audio is transcribed locally with no network round-trip. If transcription returns no text, install a Speech Recognizer language pack via **Settings → Time & language → Speech**. |
+| **Distil-Whisper** | macOS, Linux, Windows | Fully on-device | Uses the [`distil-whisper/distil-large-v3`](https://huggingface.co/distil-whisper/distil-large-v3) model (~1.5 GB), downloaded once from Hugging Face when you ask for it in Settings and cached locally. All subsequent transcription is offline. Metal GPU acceleration on macOS keeps latency low; on CPU (Linux + Windows, including ARM64) inference is materially slower — for short dictation prefer Windows SAPI / Apple Speech, and the timeout ceiling is set to 5 min on CPU vs 90 s on macOS to give long clips room. |
 
-Claudette's automatic selection order: a **pinned** provider (if set and enabled) → any **ready local model** → the platform provider (**Apple Speech** on macOS, **Windows SAPI** on Windows) → a provider that still needs setup. The mic button in the composer reflects whichever provider is active.
+Linux has no system speech recognizer, so dictation there uses Distil-Whisper.
+
+Claudette uses the provider you selected. If you have not selected one, it uses system dictation (**Apple Speech** on macOS, **Windows SAPI** on Windows).
 
 ## How to use
 
@@ -25,11 +26,13 @@ Click the **microphone icon** in the chat composer, or use a keyboard shortcut:
 | `⌘⇧M` (macOS) / `Ctrl+Shift+M` (Linux/Windows) | Toggle recording on/off |
 | `Right ⌥` (macOS) | Hold to record, release to transcribe |
 
-Hold-to-talk (`Right ⌥`) is macOS-only by default. Linux and Windows users can bind any key in **Settings → Keyboard → Voice: Hold to talk**.
+Hold-to-talk (`Right ⌥`) is macOS-only by default. Linux and Windows users can bind a non-modifier key in **Settings → Keyboard → Voice: Hold to talk**.
 
-While recording, a live VU meter appears next to the mic button — bar height tracks your microphone level in real time. A noise gate filters out silence, so you don't need to click precisely around pauses.
+While recording, the mic button pulses, and a small meter beside it shows your input level and the recording time. If the bars stay flat while you speak, check which microphone your system uses.
 
-When you stop recording, the transcription is inserted at the cursor position in the composer. You can edit it before sending.
+When you stop recording, the transcription is inserted at the cursor position in the composer. You can edit it before sending. A modal blocks a new recording. Releasing the hold key or leaving the window ends a hold, and the transcript goes to the chat where you started it.
+
+On Linux and Windows, a bundled `claudette-voice` worker records and transcribes. On every platform, offline transcription runs outside the main app process. Nothing touches the microphone or speech services until you click the mic or press a voice shortcut.
 
 ## Language support
 
@@ -41,7 +44,7 @@ Apple Speech uses the system's active language and locale settings.
 
 ### Apple Speech
 
-macOS requires two permissions — **Microphone** and **Speech Recognition**. The first time you start recording, macOS will prompt for both. You can also grant them in advance:
+macOS requires two permissions — **Microphone** and **Speech Recognition**. The first time you click the mic, macOS will prompt for both. To be asked before you dictate, open **Settings → Plugins → Voice providers**, expand **Details** for System dictation and click **Set up permissions**. Opening the page never prompts by itself. If you denied a permission, change it in:
 
 - **System Settings → Privacy & Security → Microphone → Claudette**
 - **System Settings → Privacy & Security → Speech Recognition → Claudette**
@@ -56,11 +59,11 @@ If transcription fails for another reason, the toolbar shows a short, actionable
 
 ### Distil-Whisper
 
-Open **Settings → Plugins** and find the **Voice Input** section. Click **Download model** next to Distil-Whisper. The download is roughly 1.5 GB and happens once — subsequent launches load the cached model from disk. The cache path is shown in the provider row.
+Open **Settings → Plugins → Voice providers**, expand **Details** for Distil-Whisper and click **Download model**. The download is roughly 1.5 GB and happens once — subsequent launches load the cached model from disk. The cache path is shown in the provider row.
 
-Once the download completes, click **Use** to pin Distil-Whisper as the active provider.
+Once the download completes, click **Use** to select Distil-Whisper. If you select it while the model is missing, clicking the microphone opens the download controls. Your draft is kept.
 
-To free up disk space, click **Remove model** at any time. The model will be re-downloaded if you enable the provider again.
+To free up disk space, click **Remove model**. It asks for confirmation, and the model files are shared by every app using the same profile.
 
 ### Keyboard shortcuts
 
@@ -68,7 +71,7 @@ Voice hotkeys can be customised or disabled in **Settings → Keyboard**, under 
 
 ## Configuring providers
 
-All voice provider management lives in **Settings → Plugins → Voice Input**:
+All voice provider management lives in **Settings → Plugins → Voice providers**:
 
 - **Enable/disable** each provider independently
 - **Select** (pin) a specific provider as the preferred one
@@ -77,6 +80,6 @@ All voice provider management lives in **Settings → Plugins → Voice Input**:
 
 ## Privacy
 
-**Distil-Whisper** performs inference entirely locally via [Candle](https://github.com/huggingface/candle) — audio never leaves the app. The model is fetched from `huggingface.co/distil-whisper/distil-large-v3/` on first use; after that, no network access is needed for voice.
+**Distil-Whisper** performs inference entirely locally via [Candle](https://github.com/huggingface/candle) — audio never leaves the app. The model is fetched from `huggingface.co/distil-whisper/distil-large-v3/` when you download it; after that, no network access is needed for voice.
 
-**Apple Speech** and **Web Speech API** may process audio off-device depending on OS and browser settings. Apple's offline behavior varies by language support; the Web Speech API's behavior depends on the browser engine. If strict on-device processing is required, use Distil-Whisper.
+**Apple Speech** may process audio off-device depending on OS settings and language support. If strict on-device processing is required, use Distil-Whisper.

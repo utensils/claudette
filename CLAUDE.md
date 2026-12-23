@@ -15,6 +15,6 @@ Skills in `.claude/skills/`, each invocable as `/<name>`:
   - `lead-engineer`: lead a multi-issue effort with parallel worker agents
 - **The running app:**
   - `claudette`: drive the running app through the CLI
-  - `claudette-debug`: inspect and drive a dev build's webview (store state, screenshots, monitoring, UAT). Use it for UI debugging and post-change verification.
+  - `claudette-debug`: inspect and drive a dev build through its debug server (state, screenshots, monitoring, UAT). Use it for UI debugging and post-change verification.
 
 Personal, uncommitted instructions go in `CLAUDE.local.md` (gitignored).

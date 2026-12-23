@@ -4,7 +4,7 @@
 //! Compiled only with `debug_assertions` (see the `mod` line in
 //! `factory/mod.rs`), so a release build has none of it. The entry point is
 //! `cargo run -p claudette --example factory_seed -- <db>`, which refuses any
-//! database outside the dev launcher's sandboxes; no Tauri command, IPC
+//! database outside the dev launcher's sandboxes; no app command, IPC
 //! method or UI reaches it.
 //!
 //! Everything goes through the same core functions the app uses (create,
@@ -1384,8 +1384,11 @@ mod tests {
         assert_eq!((o.done, o.total), (3, 14));
         assert!(o.acceptance.values().any(|a| a.met > 0));
         assert!(!o.up_next.is_empty() && !o.finished.is_empty());
+        // At the same `now`: health counts the seconds something has waited.
+        let inputs = crate::factory::stall::StallInputs::from_settings(&db).unwrap();
+        let since = now - Duration::hours(6);
         let rows =
-            crate::factory::insights::factories_overview(&db, now - Duration::hours(6)).unwrap();
+            crate::factory::insights::factories_overview_with(&db, since, now, &inputs).unwrap();
         let row = rows.iter().find(|r| r.factory_id == f.id).unwrap();
         assert_eq!(row.health.as_ref(), Some(&o.health));
         assert_eq!(

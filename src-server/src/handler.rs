@@ -6,6 +6,7 @@ use claudette::agent::{
 use claudette::chat::{
     CheckpointArgs, PersistAssistantArgs, create_turn_checkpoint, persist_main_chat_assistant,
 };
+use claudette::code_trust::in_use::{hold_until_exit, in_use};
 use claudette::db::Database;
 use claudette::model::{ChatMessage, ChatRole};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -513,7 +514,7 @@ fn spawn_signature(
 }
 
 /// Payload for the `agent-stream` event. The desktop UI keys streams on
-/// `chat_session_id` (matching the local Tauri event); the mobile client
+/// `chat_session_id` (matching the desktop app's stream); the mobile client
 /// reads the older `session_id`. Emit both so neither breaks.
 pub fn agent_stream_payload(
     workspace_id: &str,
@@ -821,7 +822,7 @@ async fn handle_send_chat_message(
     let ws_env = claudette::env::WorkspaceEnv::from_workspace(ws, repo_path, default_branch);
 
     // Resolve the env-provider layer (direnv / mise / dotenv / nix-devshell)
-    // once per turn. Mirrors the Tauri path in src-tauri/src/commands/chat.rs:
+    // once per turn. Mirrors the desktop send path:
     // the mtime-keyed cache makes this essentially free on quiet turns; on
     // the first turn or after the user edits `.envrc` / `mise.toml` / etc.,
     // it re-runs the affected plugin. Resolution happens before any
@@ -831,6 +832,8 @@ async fn handle_send_chat_message(
     // duplicate SQLite connection and a non-`Send` borrow across `.await`.
     let disabled_env_providers =
         load_disabled_providers(&db, repo.as_ref().map(|r| r.id.as_str()).unwrap_or(""));
+    // From before the trust is read until the agent it starts has ended.
+    let in_use = Arc::new(in_use(&state.db_path, std::path::Path::new(&worktree_path)).await?);
     let mut resolved_env = resolve_workspace_env(
         state,
         ws,
@@ -841,9 +844,7 @@ async fn handle_send_chat_message(
     .await;
     // Workspace input values layer over env-provider output (desktop parity).
     if let Ok(Some(values)) = db.get_workspace_input_values(&workspace_id) {
-        for (k, v) in values {
-            resolved_env.vars.insert(k, Some(v));
-        }
+        resolved_env.add_inputs(values);
     }
 
     let mut agents = state.agents.write().await;
@@ -1062,6 +1063,7 @@ async fn handle_send_chat_message(
                     return Err(e);
                 }
             };
+            hold_until_exit(in_use.clone(), ps.pid());
             crate::subagents::observe_process(
                 state.clone(),
                 workspace_id.clone(),
@@ -1127,7 +1129,7 @@ pub struct TurnBridgeContext {
     /// Anchor for the per-turn checkpoint when the assistant emits no
     /// text (e.g. a turn that only produced tool calls). Mirrors the
     /// desktop's `anchor_msg_id` fallback in
-    /// `src-tauri/src/commands/chat/send.rs`.
+    /// `src-egui/src/backend/turn.rs`.
     pub user_msg_id: String,
 }
 
@@ -1166,11 +1168,11 @@ pub fn spawn_turn_event_bridge(
         // Tracks the most recent per-message usage observed on a MessageDelta
         // event. Written into the next persisted assistant ChatMessage and
         // reset to None after each persistence so per-message counts stay
-        // distinct across multi-message turns. Mirrors the Tauri bridge.
+        // distinct across multi-message turns. Mirrors the desktop bridge.
         let mut latest_usage: Option<claudette::agent::TokenUsage> = None;
         // Tracks the most recently persisted assistant message id so the
         // Result-event arm can update its cost/duration and use it as the
-        // checkpoint anchor without re-querying the DB. Mirrors the Tauri
+        // checkpoint anchor without re-querying the DB. Mirrors the desktop
         // bridge.
         let mut last_assistant_msg_id: Option<String> = None;
         let mut turn_usage = claudette::usage::turn_attribution::TurnUsageRecorder::new(
@@ -1192,7 +1194,7 @@ pub fn spawn_turn_event_bridge(
             }
 
             // Persist the captured `claude` invocation on first emit.
-            // Mirrors the desktop path's `set_session_cli_invocation` Tauri
+            // Mirrors the desktop path's `set_session_cli_invocation`
             // command — the underlying DB helper is first-emit-wins, so a
             // respawn within the same session leaves the original recorded
             // value in place. Banner is UX-cosmetic; drop on error.
@@ -1441,7 +1443,7 @@ async fn handle_stop_agent(
 }
 
 /// Resolve a pending `AskUserQuestion` request. Mirrors the desktop's
-/// `submit_agent_answer` in `src-tauri/src/commands/chat/interaction.rs`:
+/// `submit_agent_answer`:
 /// look up the pending entry by `tool_use_id`, verify it's an
 /// AskUserQuestion (not an approval-style tool), drain it, build a
 /// `behavior: "allow"` response with `answers` layered onto the original
@@ -1522,8 +1524,7 @@ impl ApprovalKind {
     fn accepts(&self, tool_name: &str) -> bool {
         match self {
             ApprovalKind::PlanModeOnly => tool_name == "ExitPlanMode",
-            // Match the desktop's `is_user_approval_tool` predicate
-            // (`src-tauri/src/commands/chat/interaction.rs`) — ExitPlanMode
+            // Match the desktop's `is_user_approval_tool` predicate — ExitPlanMode
             // plus the Codex approval tool family. The Codex names are
             // gated behind the `alternative-backends` feature on the
             // desktop, but listing them here unconditionally is harmless:
@@ -2066,9 +2067,19 @@ async fn handle_spawn_pty(
     let mut cmd = CommandBuilder::new(&shell);
     cmd.cwd(cwd);
 
+    // From before the trust is read until the shell is gone.
+    // The client names the workspace and the directory apart from each other.
+    let dir = std::path::Path::new(cwd);
+    let (worktree, _) = claudette::code_trust::entered(&open_db(state)?, dir);
+    let in_use = in_use(&state.db_path, &worktree).await?;
     // Inject workspace context env vars (best-effort — DB lookup may fail).
     let stored_trust = open_db(state).map_or(claudette::model::CodeTrust::Untrusted, |db| {
-        claudette::code_trust::for_workspace(&db, workspace_id)
+        match claudette::code_trust::entered(&db, dir).1 {
+            claudette::model::CodeTrust::Trusted => {
+                claudette::code_trust::for_workspace(&db, workspace_id)
+            }
+            untrusted => untrusted,
+        }
     });
     if let Ok(db) = open_db(state)
         && let Ok(wss) = db.list_workspaces()
@@ -2091,7 +2102,6 @@ async fn handle_spawn_pty(
         }
     }
 
-    let dir = std::path::Path::new(cwd);
     if claudette::code_trust::effective(stored_trust, dir).is_untrusted() {
         let overlay =
             claudette::code_trust::git_guard::env_overlay(dir, |key| std::env::var(key).ok()).await;
@@ -2103,6 +2113,9 @@ async fn handle_spawn_pty(
     }
 
     let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
+    if let Some(pid) = child.process_id() {
+        hold_until_exit(Arc::new(in_use), pid);
+    }
     let pty_reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let pty_writer = pair.master.take_writer().map_err(|e| e.to_string())?;
 

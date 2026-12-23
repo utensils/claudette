@@ -9,7 +9,7 @@
 //!   reach the bridge). Every child of the agent inherits the hook credential,
 //!   so the listener accepts it for [`BridgePayload::HookEvent`] only.
 //! - Spawns a tokio task that accepts grandchild connections and routes their
-//!   [`BridgePayload`]s through a [`Sink`] to the Tauri app (DB writes, event
+//!   [`BridgePayload`]s through a [`Sink`] to the desktop app (DB writes, event
 //!   emission).
 //! - Releases the listener and unlinks the socket file on `Drop` — RAII so
 //!   teardown is guaranteed even on panic.
@@ -36,8 +36,8 @@ const _UNUSED_ON_UNIX: Option<GenericNamespaced> = None;
 #[cfg(windows)]
 const _UNUSED_ON_WINDOWS: Option<GenericFilePath> = None;
 
-/// Implemented by the Tauri-side glue. The bridge listener calls this for
-/// every authenticated request so the lib stays Tauri-free and unit-testable
+/// Implemented by the app-side glue. The bridge listener calls this for
+/// every authenticated request so the lib stays UI-free and unit-testable
 /// against a mock implementation.
 ///
 /// Boxed-future return rather than `async fn in trait` so generic listener
@@ -147,7 +147,7 @@ impl Drop for McpBridgeSession {
 
 fn generate_token() -> String {
     let mut bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
+    rand::rng().fill_bytes(&mut bytes);
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

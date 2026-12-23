@@ -57,7 +57,13 @@ fn install_fake_clis() {
         std::fs::write(settings, plugins.to_string()).unwrap();
         // SAFETY: runs once, before any test starts a thread that reads env.
         unsafe {
-            std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.path().display()));
+            std::env::set_var(
+                "PATH",
+                format!(
+                    "{}:/usr/bin:/bin:/run/current-system/sw/bin",
+                    bin.path().display()
+                ),
+            );
             std::env::set_var("HOME", bin.path());
             std::env::remove_var("CLAUDE_CONFIG_DIR");
             std::env::remove_var("CLAUDE_CODE_PLUGIN_CACHE_DIR");
@@ -143,7 +149,10 @@ async fn naming_switches_plugins_off_too() {
     for untrusted in [true, false] {
         let wt = Worktree::new(untrusted);
         let path = wt.path.to_str().unwrap();
-        let _ = claudette::agent::generate_branch_name("fix it", path, None, None).await;
+        let target = claudette::agent::NamingTarget::default();
+        let _ =
+            claudette::agent::generate_branch_name_with_target("fix it", path, None, None, &target)
+                .await;
         let args = wt.args().await;
         if untrusted {
             assert_plugins_off(&args);

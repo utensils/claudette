@@ -36,9 +36,17 @@ impl Database {
             )
             .unwrap_or(-1);
         self.conn.execute(
-            "INSERT INTO repositories (id, path, name, path_slug, sort_order)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![repo.id, repo.path, repo.name, repo.path_slug, max_order + 1],
+            "INSERT INTO repositories (id, path, name, path_slug, sort_order, base_branch, default_remote)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                repo.id,
+                repo.path,
+                repo.name,
+                repo.path_slug,
+                max_order + 1,
+                repo.base_branch,
+                repo.default_remote,
+            ],
         )?;
         Ok(())
     }
@@ -215,6 +223,25 @@ impl Database {
         Ok(())
     }
 
+    /// Store a remote and base branch for a repository that has none. What is
+    /// stored already stays. Returns what is stored then.
+    pub fn fill_repository_defaults(
+        &self,
+        id: &str,
+        default_remote: Option<&str>,
+        base_branch: Option<&str>,
+    ) -> Result<(Option<String>, Option<String>), rusqlite::Error> {
+        self.conn.query_row(
+            "UPDATE repositories
+             SET default_remote = COALESCE(default_remote, ?2),
+                 base_branch = COALESCE(base_branch, ?3)
+             WHERE id = ?1
+             RETURNING default_remote, base_branch",
+            params![id, default_remote, base_branch],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+    }
+
     pub fn update_repository_default_remote(
         &self,
         id: &str,
@@ -350,6 +377,28 @@ mod tests {
         db.update_repository_icon("r1", None).unwrap();
         let repos = db.list_repositories().unwrap();
         assert!(repos[0].icon.is_none());
+    }
+
+    #[test]
+    fn repository_keeps_autodetected_git_defaults_after_insert() {
+        let db = Database::open_in_memory().unwrap();
+        let mut repo = make_repo("r1", "/tmp/project", "project");
+        repo.default_remote = Some("origin".into());
+        repo.base_branch = Some("origin/main".into());
+        db.insert_repository(&repo).unwrap();
+        let saved = db.get_repository("r1").unwrap().unwrap();
+        assert_eq!(saved.default_remote, repo.default_remote);
+        assert_eq!(saved.base_branch, repo.base_branch);
+
+        let mut local = make_repo("r2", "/tmp/local", "local");
+        local.default_remote = None;
+        local.base_branch = None;
+        db.insert_repository(&local).unwrap();
+        let repos = db.list_repositories().unwrap();
+        assert_eq!(repos[0].base_branch, repo.base_branch);
+        assert_eq!(repos[0].default_remote, repo.default_remote);
+        assert!(repos[1].base_branch.is_none());
+        assert!(repos[1].default_remote.is_none());
     }
 
     #[test]

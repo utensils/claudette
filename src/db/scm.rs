@@ -133,17 +133,6 @@ impl Database {
         Ok(())
     }
 
-    pub fn delete_repo_scm_list_cache_for_repo(
-        &self,
-        repo_id: &str,
-    ) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
-            "DELETE FROM repo_scm_lists_cache WHERE repo_id = ?1",
-            params![repo_id],
-        )?;
-        Ok(())
-    }
-
     // --- Workspace <-> SCM item links ---
 
     /// Record (or replace) the association between a workspace and the SCM
@@ -218,7 +207,7 @@ pub(super) fn read_scm_link(row: &rusqlite::Row<'_>) -> rusqlite::Result<Workspa
 /// Persisted repo-wide SCM list (issues or PRs by scope).
 /// Payload is a JSON-encoded array of items; on the wire it is always a
 /// list, never wrapped in `{ items: [...] }` — the wrapper lives in the
-/// Tauri command return shape, not the cache row.
+/// app's return shape, not the cache row.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RepoScmListCacheRow {
     pub repo_id: String,
@@ -391,11 +380,6 @@ mod tests {
         let rows = db.load_all_repo_scm_list_cache().unwrap();
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|r| r.list_kind != "issues"));
-
-        // Per-repo delete drops everything for that repo.
-        db.delete_repo_scm_list_cache_for_repo("r1").unwrap();
-        let rows = db.load_all_repo_scm_list_cache().unwrap();
-        assert!(rows.is_empty());
     }
 
     /// A row written by the release before PRs carried labels and review

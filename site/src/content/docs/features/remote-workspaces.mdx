@@ -26,6 +26,18 @@ claudette://work-laptop.local:7683/aBcDeFgH1234...
 
 **Stop sharing** closes the server and disconnects every paired device. **Reset pairing** issues a new connection string and revokes every paired device; each one has to pair again. Use it if a device is lost or the string leaked.
 
+### Sharing and connecting
+
+Choose **Share this machine** and then **Start sharing**. **Done** leaves sharing on. You can scroll the details while **Stop sharing** and **Reset pairing** remain visible.
+
+On the second desktop, click **Add remote** in the sidebar footer. Paste the connection string and press Enter. Compare the fingerprint with the one on the sharing machine before choosing **Trust and pair**. The machine then appears in the sidebar with its repositories and workspaces. They open in the same chat, changes and terminal views as your own.
+
+- **Drafts and queued messages** stay with their chat while a machine is disconnected, until you quit the app or remove the machine.
+- **Lost connections.** If the connection drops while you send, Claudette checks the chat on the other machine when it is back. A message that arrived shows up in the chat. One that didn't returns to the composer with a **Delivery unconfirmed** notice. It is never sent again on its own.
+- **Terminals** run on the paired machine. Disconnecting ends them.
+- **Changes** are read-only. Staging, discarding and opening files happen on the machine that owns the workspace.
+- **Archive** runs without asking first. The archived workspace can be restored on the machine that owns it.
+
 ## Headless Server (Standalone)
 
 For headless machines without a GUI, the standalone server binary is still available:
@@ -58,7 +70,7 @@ If both machines are on the same network, the server appears automatically in th
 
 ### Manual
 
-Click **+ Add remote** in the sidebar footer and paste the full connection string. Claudette authenticates and stores a session token. The token stays on the Rust side and is never handed to the webview.
+Click **+ Add remote** in the sidebar footer and paste the full connection string. Claudette authenticates and stores a session token. The token is kept on this machine.
 
 ### Staying connected
 

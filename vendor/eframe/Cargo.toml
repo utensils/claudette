@@ -1,0 +1,251 @@
+# eframe 0.38.1 from crates.io with one hook, see CLAUDETTE.md.
+
+[package]
+edition = "2024"
+rust-version = "1.95"
+name = "eframe"
+version = "0.38.1"
+authors = ["Emil Ernerfeldt"]
+build = false
+publish = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "egui framework - write GUI apps that compiles to web and/or natively"
+homepage = "https://github.com/emilk/egui/tree/main/crates/eframe"
+readme = "README.md"
+keywords = [
+    "egui",
+    "gui",
+    "gamedev",
+]
+categories = [
+    "gui",
+    "game-development",
+]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/emilk/egui/tree/main/crates/eframe"
+resolver = "2"
+
+[features]
+__screenshot = []
+accesskit = ["egui-winit/accesskit"]
+android-game-activity = ["egui-winit/android-game-activity"]
+android-native-activity = ["egui-winit/android-native-activity"]
+clipboard = ["egui-winit/clipboard"]
+default = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "links",
+    "system_fonts",
+    "wayland",
+    "web_screen_reader",
+    "wgpu",
+    "winit/default",
+    "x11",
+]
+default_fonts = ["egui/default_fonts"]
+experimental = ["egui/experimental"]
+glow = [
+    "dep:egui_glow",
+    "dep:glow",
+    "dep:glutin-winit",
+    "dep:glutin",
+]
+inspection = [
+    "dep:egui_inspection",
+    "accesskit",
+]
+links = ["egui-winit/links"]
+persistence = [
+    "egui-winit/serde",
+    "egui/persistence",
+    "ron",
+    "serde",
+]
+system_fonts = ["dep:egui_system_font_provider"]
+wayland = [
+    "egui-winit/wayland",
+    "egui-wgpu?/wayland",
+    "egui_glow?/wayland",
+    "glutin?/wayland",
+    "glutin-winit?/wayland",
+]
+web_screen_reader = []
+wgpu = [
+    "wgpu_no_default_features",
+    "egui-wgpu/default",
+]
+wgpu_no_default_features = [
+    "dep:egui-wgpu",
+    "dep:pollster",
+]
+x11 = [
+    "egui-winit/x11",
+    "egui-wgpu?/x11",
+    "egui_glow?/x11",
+    "glutin?/x11",
+    "glutin?/glx",
+    "glutin-winit?/x11",
+    "glutin-winit?/glx",
+]
+
+[lib]
+name = "eframe"
+path = "src/lib.rs"
+
+[dependencies.ahash]
+version = "0.8.12"
+features = [
+    "no-rng",
+    "std",
+]
+default-features = false
+
+[dependencies.document-features]
+version = "0.2.12"
+
+[dependencies.egui]
+version = "0.38.1"
+features = ["bytemuck"]
+default-features = false
+
+[dependencies.egui_glow]
+version = "0.38.1"
+optional = true
+default-features = false
+
+[dependencies.egui_inspection]
+version = "0.38.1"
+features = ["plugin"]
+optional = true
+default-features = false
+
+[dependencies.glow]
+version = "0.17.0"
+optional = true
+
+[dependencies.log]
+version = "0.4.35"
+features = ["std"]
+
+[dependencies.parking_lot]
+version = "0.12.5"
+
+[dependencies.profiling]
+version = "1.0"
+default-features = false
+
+[dependencies.raw-window-handle]
+version = "0.6.2"
+
+[dependencies.ron]
+version = "0.12.3"
+features = ["integer128"]
+optional = true
+
+[dependencies.serde]
+version = "1.0"
+features = ["derive"]
+optional = true
+
+[dependencies.static_assertions]
+version = "1.1"
+
+[dependencies.web-time]
+version = "1.1"
+
+[target.'cfg(any(target_os = "macos"))'.dependencies.objc2]
+version = "0.6.5"
+
+[target.'cfg(any(target_os = "macos"))'.dependencies.objc2-app-kit]
+version = "0.3.2"
+features = [
+    "std",
+    "NSApplication",
+    "NSBitmapImageRep",
+    "NSButton",
+    "NSControl",
+    "NSGraphics",
+    "NSImage",
+    "NSImageRep",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+    "NSView",
+    "NSWindow",
+]
+default-features = false
+
+[target.'cfg(any(target_os = "macos"))'.dependencies.objc2-foundation]
+version = "0.3.2"
+features = [
+    "std",
+    "block2",
+    "NSData",
+    "NSString",
+]
+default-features = false
+
+[target.'cfg(any(target_os = "windows"))'.dependencies.windows-sys]
+version = "0.61.2"
+features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.egui-wgpu]
+version = "0.38.1"
+features = [
+    "winit",
+    "capture",
+]
+optional = true
+default-features = false
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.egui-winit]
+version = "0.38.1"
+default-features = false
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.egui_system_font_provider]
+version = "0.38.1"
+optional = true
+default-features = false
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.glutin]
+version = "0.32.3"
+features = [
+    "egl",
+    "wgl",
+]
+optional = true
+default-features = false
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.glutin-winit]
+version = "0.5.0"
+features = [
+    "egl",
+    "wgl",
+]
+optional = true
+default-features = false
+
+[target.'cfg(target_os = "windows")'.dependencies.image]
+version = "0.25.10"
+features = ["png"]
+default-features = false
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.pollster]
+version = "1.0"
+optional = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies.winit]
+version = "0.30.13"
+features = ["rwh_06"]
+default-features = false

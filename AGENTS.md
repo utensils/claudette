@@ -1,13 +1,13 @@
 # Claudette
 
-Cross-platform desktop orchestrator for parallel Claude Code agents: Rust (Tauri 2) backend, React/TypeScript webview, SQLite, git worktrees, PTYs, a Lua plugin runtime, a local CLI over IPC, and a WSS remote server. Ships to macOS, Linux, and Windows; users upgrade in place with their existing data.
+Cross-platform desktop orchestrator for parallel Claude Code agents: a native Rust (`eframe`/`egui`) app, SQLite, git worktrees, PTYs, a Lua plugin runtime, a local CLI over IPC, and a WSS remote server. Ships to macOS, Linux, and Windows; users upgrade in place with their existing data.
 
 ## About these instruction files
 
 `AGENTS.md` files are the source of truth for agent instructions. This root file holds what applies everywhere; nested files hold what applies to one area and load when you work there:
 
-- `src/ui/AGENTS.md` — frontend (React, Zustand, styling, vitest)
-- `src-tauri/AGENTS.md` — Tauri binary crate (commands, notifications, voice, sidecars)
+- `src-egui/AGENTS.md` — the desktop app (build, size cap, visual rules, notifications, voice, sidecars, packaging, privacy)
+- `kit/AGENTS.md` — the document block kit (the desktop's only web code)
 - `src/migrations/AGENTS.md` — schema migrations
 - `src/plugin_runtime/AGENTS.md` — Lua plugin system
 - `scripts/AGENTS.md` — dev launcher and platform tooling
@@ -20,20 +20,22 @@ Copilot reads `.github/copilot-instructions.md` and `.github/instructions/*.inst
 
 ## Commands
 
-The `Makefile` is the entry point and mirrors CI; `make` lists every target. In the Nix devshell commands run as-is; otherwise they run through `mise exec` when mise is installed. On Windows without `make`, run the commands the `Makefile` shows.
+The `Makefile` is the entry point and mirrors CI; `make` lists every target. In the Nix devshell commands run as-is; otherwise they run through `mise exec` when mise is installed. On Windows without `make`, run the commands the `Makefile` shows. Building the app needs Zig 0.15.2 (for `libghostty-vt`).
 
 ```bash
-make setup                  # toolchain (mise) + Rust and frontend deps
+make setup                  # toolchain (mise) + Rust and block kit deps
 make dev                    # run the app via scripts/dev.sh (ARGS=--new|--clone|--clean); Windows: scripts\dev.ps1
 make check                  # fmt-check + lint + typecheck + test: CI's PR checks minus platform jobs
-make fmt                    # cargo fmt + ESLint autofix
-make lint                   # lint-rust (clippy, core crates, -D warnings) + lint-ui (CSS tokens, ESLint)
-make typecheck              # bunx tsc -b; vitest does not type-check
-make test                   # test-rust (core crates, CI's Test job) + test-ui (vitest)
+make fmt                    # cargo fmt
+make lint                   # lint-rust (core crates) + lint-egui (app and voice worker), clippy -D warnings
+make typecheck              # the block kit (tsc); vitest does not type-check
+make test                   # test-rust (core crates, CI's Test job) + test-egui + test-kit
 make test-rust T=<filter>   # e.g. T=migrations, or T='diff::tests::test_validate_file_path_rejects_traversal -- --exact'
-make test-ui T=<path>       # one vitest file or pattern
-make check-tauri            # clippy + tests for claudette-tauri, which CI never runs
-make build                  # release build
+make test-egui T=<filter>   # the app and its voice worker
+make test-kit T=<path>      # one block kit test file or pattern
+make check-egui             # clippy + tests for claudette-egui alone
+make build                  # shipping build of the app (--profile release-egui)
+make package                # macOS: Claudette.app + .dmg; package-linux (.deb), package-windows (setup.exe)
 ```
 
 One integration test file: `cargo test -p claudette --test grants_enforcement`. CI sets `RUSTFLAGS=-Dwarnings`; the make targets pass `-D warnings` to clippy instead, so local builds keep their cache.
@@ -42,12 +44,12 @@ One integration test file: `cargo test -p claudette --test grants_enforcement`. 
 
 Run what applies to what you touched:
 
-- **Rust:** `make fmt lint-rust`, then `make test-rust T=<filter>` for what you changed.
-- **`src-tauri/`:** also `make check-tauri`. CI neither lints that crate nor runs its tests.
-- **TypeScript or CSS:** `make typecheck lint-ui test-ui`. Run `make typecheck` after any TS change, tests included.
+- **Rust (core, server, CLI):** `make fmt lint-rust`, then `make test-rust T=<filter>` for what you changed.
+- **`src-egui/`:** `make fmt lint-egui`, then `make test-egui` (`src-egui/AGENTS.md`).
+- **`kit/`:** `make typecheck test-kit kit`.
 - **Everything CI checks on a PR, minus the platform jobs:** `make check`.
 - **User-visible change:** a docs update in the same PR (see Documentation discipline).
-- **Lockfiles:** CI runs `bun install --frozen-lockfile`; don't change `bun.lock` unless you meant to.
+- **Lockfiles:** CI runs `bun install --frozen-lockfile`; don't change a `bun.lock` unless you meant to.
 
 ## Never do
 
@@ -55,8 +57,9 @@ Run what applies to what you touched:
 - Spawn a subprocess with a raw `Command::new` (Windows specifics).
 - Trigger a macOS permission prompt at app launch (macOS privacy-prompt contract).
 - Fix a failing check by deleting tests, weakening assertions, broadening types, or removing UI controls, settings, or translation keys (Regression discipline).
-- Put business logic in a `#[tauri::command]` wrapper (Architecture).
-- Use npm, or raw color literals outside `theme.css` (`src/ui/AGENTS.md`).
+- Put logic the CLI or a remote client also needs in the app's views or backend (Architecture).
+- Regenerate `src-egui/src/contract_fixtures/` from the app's current output.
+- Use npm, or hard-code colors instead of theme tokens (`assets/ui/theme.css`).
 - Read or write `PRAGMA user_version`.
 
 ## Architecture
@@ -65,27 +68,29 @@ Five crates in one Cargo workspace:
 
 | Crate | Path | Role |
 |---|---|---|
-| `claudette` | `src/` | Core library: models, db, git, diff, agents, transport. No UI or Tauri deps. |
-| `claudette-tauri` | `src-tauri/` | The app binary (`claudette-app`). Thin `#[tauri::command]` wrappers over `claudette`. |
+| `claudette` | `src/` | Core library: models, db, git, diff, agents, transport. No UI deps. |
+| `claudette-egui` | `src-egui/` | The desktop app, shipped as Claudette (`claudette-app`). Native `eframe`/`egui`; calls the core directly. |
 | `claudette-server` | `src-server/` | WSS remote server (TLS, pairing). Runs standalone or in-process for "Share this machine". |
 | `claudette-cli` | `src-cli/` | `claudette` CLI; drives the running GUI over a local IPC socket. |
-| `claudette-mobile` | `src-mobile/` | iOS/Android remote-control client; pairs with a desktop or server. |
+| `claudette-mobile` | `src-mobile/` | iOS/Android remote-control client (Tauri 2, React UI in `src/ui-mobile/`); pairs with a desktop or server. |
 
-- **Logic lives in the `claudette` crate.** Tauri commands parse input, call core, and map the result. Data types go in `src/model/`, stay IO-free, and derive `Serialize`.
-- **Three entry points, one core.** Most operations are reachable from the GUI (Tauri command), the CLI (`src-tauri/src/ipc.rs`), and paired remote clients (`src-tauri/src/remote_host.rs`, `src-server/`). When you change one, check the others still do the same things around the core call (events, tray rebuilds, notifications). Move shared side effects into the core rather than copying them.
-- **Shared ops:** `src/ops/` holds operations that more than one entry point calls (workspace lifecycle and sleep so far), shaped `(db, hooks, params) -> Result<_, OpsError>`. UI side effects go through the `OpsHooks` trait (the GUI's impl is `src-tauri/src/ops_hooks.rs`). Extend this pattern when an operation needs to reach another entry point, rather than duplicating it in a command, `ipc.rs`, and `src-server/`.
-- **State:** UI state lives in Zustand slices. Agent sessions live in the Rust-side `AppState`. Streaming data (agent events, PTY output) flows as Tauri events. UI-only state (collapsed sections, panel widths, selection) is never persisted.
-- **SQLite:** `rusqlite::Connection` is not `Send`. Open a fresh connection per command with `Database::open(&state.db_path)`.
+Outside Cargo: `kit/` is the block kit for agent documents, `assets/ui/` holds the locales, theme and glyphs, and `site/` is the docs site.
+
+- **Logic lives in the `claudette` crate.** The app's views draw state and send commands; its `backend/` calls the core. Data types go in `src/model/`, stay IO-free, and derive `Serialize`.
+- **Three entry points, one core.** Most operations are reachable from the GUI (`src-egui/src/views/` and `backend/`), the CLI (`src-egui/src/os/ipc*.rs`), and paired remote clients (`src-egui/src/backend/remote/`, `src-server/`). When you change one, check the others still do the same things around the core call (events, tray rebuilds, notifications). Move shared side effects into the core rather than copying them.
+- **Shared ops:** `src/ops/` holds operations that more than one entry point calls (workspace lifecycle and sleep so far), shaped `(db, hooks, params) -> Result<_, OpsError>`. UI side effects go through the `OpsHooks` trait (the app's impl is in `src-egui/src/backend/lifecycle.rs`). Extend this pattern when an operation needs to reach another entry point, rather than duplicating it in the backend, the IPC server, and `src-server/`.
+- **State:** UI state is `AppState` (`src-egui/src/state.rs`) plus focused `*_state.rs` modules. Work runs on the backend's Tokio runtime, which takes `Command`s and answers with `Event`s. Persisted layout is the `view:state` and `window:main` settings; don't persist other transient UI state.
+- **SQLite:** `rusqlite::Connection` is not `Send`. Open a fresh connection per operation with `Database::open(&db_path)`, off the UI thread.
 - **Agent backends** dispatch on `AgentBackendConfig::effective_harness` in `src/agent_backend.rs`, not on `AgentBackendKind`. `kind` only declares which harness is valid.
-- **The CLI** is `src-cli/` (clap) talking to `src-tauri/src/ipc.rs`. It needs the GUI running. Prefer it over poking the SQLite DB directly. (`src-tauri/src/commands/cli.rs` only installs the bundled binary onto `PATH`.)
-- **Shell environment:** `src/env.rs` captures the user's interactive shell env at launch. Every spawn site applies `crate::env::enriched_env().apply(&mut cmd)`; env-provider plugins (direnv, mise, dotenv, nix-devshell) layer on top. The captured env is full of secrets, so never log it whole.
+- **The CLI** is `src-cli/` (clap) talking to `src-egui/src/os/ipc.rs`. It needs the GUI running. Prefer it over poking the SQLite DB directly. (`src-egui/src/backend/settings/system/cli.rs` only installs the bundled binary onto `PATH`.)
+- **Shell environment:** `src/env.rs` captures the user's interactive shell env at launch. Every spawn site applies `crate::env::enriched_env().apply(&mut cmd)` (`apply_std` for a `std` command); env-provider plugins (direnv, mise, dotenv, nix-devshell) layer on top. The captured env is full of secrets, so never log it whole.
 
 ## Regression discipline
 
 Regressions are the main risk, ahead of style. Before changing behavior, identify the current contract and don't remove, rename, or silently reinterpret any of these unless the task explicitly asks for it:
 
 - persisted DB fields
-- Tauri command payloads
+- CLI IPC, factory and remote RPC methods, and forwarded events (`src-egui/src/contract_fixtures/`)
 - CLI output
 - plugin manifests
 - settings keys
@@ -94,7 +99,7 @@ Regressions are the main risk, ahead of style. Before changing behavior, identif
 - worktree behavior
 - visible UI workflows
 
-Users upgrade in place, so new code must read data written by the previous release (`#[serde(default)]` / `#[serde(alias)]` on changed fields). The CLI, a paired server, and the mobile app may each be a version apart from the desktop.
+Users upgrade in place, so new code must read data written by the previous release (`#[serde(default)]` / `#[serde(alias)]` on changed fields). The CLI, a paired server, and the mobile app may each be a version apart from the desktop. The in-place updater, bundle id (`com.claudette.app`), data dir, and packaged file names are contracts with every existing install.
 
 An intentional behavior change is called out in the PR summary and pinned by tests. An incidental one is reverted to keep compatibility. Never fix a type, lint, or test failure by deleting tests, removing controls, dropping state fields, weakening assertions, or broadening types; fix the mismatch.
 
@@ -102,14 +107,12 @@ For a bug, confirm it first: read the code path, reproduce it, or check `git log
 
 ## God files — keep diffs surgical
 
-These files are already too large. Don't make them the default home for new behavior. Extract a focused module, hook, slice, or child component near the owning feature and wire it in. If the right home doesn't exist yet, create it in its own commit first.
+These files are already too large. Don't make them the default home for new behavior. Extract a focused module or child view near the owning feature and wire it in. If the right home doesn't exist yet, create it in its own commit first.
 
-- **Rust:**
-  - `src/`: `agent/codex_app_server.rs`, `agent/antigravity_acp.rs`, `db/checkpoint.rs`, `diff.rs`, `git.rs`, `env.rs`, `plugin.rs`, `mcp.rs`, `mcp_supervisor.rs`
-  - `src-tauri/src/`: `main.rs`, `ipc.rs`, `voice.rs`
-  - `src-server/src/`: `handler.rs`
-  - `src-tauri/src/commands/`: `chat/send.rs`, `scm.rs`, `workspace.rs`, `env.rs`, `agent_backends/mod.rs` and its largest siblings (`gateway_translate.rs`, `runtime_dispatch.rs`, `discovery.rs`, `config.rs`), plus any other command file already a few hundred lines long
-- **Frontend** (`src/ui/src/`): `components/sidebar/Sidebar.tsx`, `components/chat/ChatPanel.tsx`, `components/chat/ChatInputArea.tsx`, `components/terminal/TerminalPanel.tsx`, `hooks/useAgentStream.ts`, and large CSS modules such as `Settings.module.css` and `ChatPanel.module.css`
+- **`src/`:** `agent/codex_app_server.rs`, `agent/acp/mod.rs`, `factory/review_rounds.rs`, `factory/review_loop.rs`, `db/checkpoint.rs`, `db/factory/ops.rs`, `plugin.rs`
+- **`src-egui/src/`:** `state.rs`, `views/chat/transcript.rs`, `views/factory/drawer.rs`, `views/factory/overview.rs`, `editor/view.rs`, `backend/agent_runtime.rs`, `backend/factory/live/orchestrator.rs`, `debug_server.rs`
+- **`src-server/src/`:** `handler.rs`
+- **`src-cli/src/`:** `commands/factory.rs`
 - **Anything else** past roughly 1,500 lines of non-test code counts too, listed or not.
 
 ## Windows specifics
@@ -117,7 +120,7 @@ These files are already too large. Don't make them the default home for new beha
 - **No raw `Command::new`.** A Windows GUI process has no console, so a child spawned without `CREATE_NO_WINDOW` flashes a blank `cmd.exe` window. It only shows in release builds, never in dev.
   - Build commands with the `claudette::process` helpers, or call `.no_console_window()` (`CommandWindowExt`) before `.spawn()` / `.output()` / `.status()`.
   - Use `.new_console_window()` only for a terminal the user deliberately opens (cmd, pwsh, wt).
-  - `clippy.toml` bans raw `Command::new` in the crates CI lints, but not in `claudette-tauri`, so check spawn sites there by hand.
+  - `clippy.toml` bans raw `Command::new` in the crates CI lints; `claudette-mobile` and `cfg` branches CI never compiles (Windows) need a look by hand.
 - Gate OS-specific code with `#[cfg(windows)]` / `#[cfg(not(windows))]` and friends. Don't assume Unix paths or shells.
 - There is no Windows build on PRs (only nightly and release), so `cfg(windows)` code goes unchecked until after merge. Say in the PR how you verified it. For cross-compiling and Windows VMs, see `scripts/AGENTS.md`.
 
@@ -125,7 +128,7 @@ These files are already too large. Don't make them the default home for new beha
 
 macOS attributes a permission (TCC) prompt to whatever triggered it, so an unprompted one at launch looks like spyware. Never touch CoreAudio, Speech.framework, or the microphone at app launch.
 
-- **Voice status** uses the prompt-safe `PlatformSpeechEngine::availability()`. The prompting `prepare()` runs only inside `start_recording_locked`, when the user clicks the mic.
+- **Voice status** uses the prompt-safe `SpeechEngine::availability()`. The prompting `prepare()` runs only when the user clicks the mic (`engine::begin`, `src-egui/src/backend/voice/`) or **Set up permissions** in Settings > Plugins (`engine::set_up`).
 - **No prewarm:** there is no startup prewarm and no cpal device enumeration at launch.
 - **mDNS exception:** mDNS discovery starts at launch on purpose, to keep the Nearby list populated. Changing that changes when the Local Network prompt appears, so it needs a deliberate replacement UX.
 
@@ -141,7 +144,8 @@ If a change is intentionally undocumented (a debug-only flag, an internal env va
 ## Testing patterns
 
 - **Rust:** tests build throwaway git repos with `tempfile::tempdir()` instead of using fixtures or test databases. Async tests use `#[tokio::test]`. Test modules go at the bottom of the file in `#[cfg(test)] mod tests`.
-- **TypeScript:** see `src/ui/AGENTS.md`.
+- **App tests** use `egui::Context::default()`, need no display, and touch no TCC-gated API (`src-egui/AGENTS.md`).
+- **Block kit:** vitest (`kit/AGENTS.md`).
 
 ## Commits and pull requests
 
@@ -155,8 +159,8 @@ If a change is intentionally undocumented (a debug-only flag, an internal env va
 
 `.github/workflows/ci.yml` runs on PRs and on pushes to `main`:
 
-- **Rust:** `Format`, `Lint`, `Test` (`cargo llvm-cov`, coverage informational), `Desktop Tauri Check` (compiles `claudette-tauri` tests without running them), `Mobile (macOS)`
-- **Frontend:** `Frontend` (`tsc --noEmit`, `lint:css`, build, vitest), `Frontend Bundle Smoke`
+- **Rust:** `Format`, `Lint` (core crates), `Test` (core crates, `cargo llvm-cov`, coverage informational), `Desktop egui` (macOS + Linux: clippy and tests for the app and voice worker; macOS builds the release binary and reports its size in the job summary; Linux builds the `.deb`), `Mobile (macOS)`
+- **Web:** `Block Kit` (typecheck, build, tests)
 - **Repo guards:** `Migration guard`, `Cargo Version Sync`, `Updater Manifest`
 
 Only `Format` and `Test` are required, and the check is not strict (a PR need not be up to date with `main`). Treat every red check as blocking anyway.
@@ -165,26 +169,25 @@ A PR that changes only `site/**` skips every job above except `Migration guard`;
 
 **Not covered by CI** — run these yourself, or say in the PR why you couldn't:
 
-- `claudette-tauri` tests are never run, and the crate is not linted
-- ESLint
-- Windows builds
-- iOS and Android targets
+- Windows builds (and so all `cfg(windows)` code)
+- the macOS packaging script tests (`make test-scripts`)
+- iOS and Android targets, and the mobile web UI in `src/ui-mobile/`
 - docs updates
 
-Nightly builds every platform from each push to `main` and stamps all five `Cargo.toml` versions. Releases go through release-please (`.github/workflows/release-please.yml`).
+Nightly builds every platform from each push to `main` and stamps every crate's version. Releases go through release-please (`.github/workflows/release-please.yml`).
 
 ## Working in parallel worktrees
 
-- Each worktree has its own `target/`, `src/ui/node_modules`, and `src-tauri/binaries/`, all gitignored. A fresh one needs `cd src/ui && bun install`. Its first Cargo build is slow and CPU-heavy.
+- Each worktree has its own `target/` and `kit/node_modules`, both gitignored. `make setup` installs them in a fresh one; its first Cargo build is slow and CPU-heavy.
 - `git stash` is shared across worktrees. Never use bare `git stash` or `git stash pop`; commit work in progress instead.
 - Launch the app only via `make dev` (`./scripts/dev.sh`), which probes for free ports. Stop only processes you started, by PID, since other worktrees run processes with the same names.
 
 ## Dependencies
 
-- Add dependencies conservatively. The binary must stay under 30 MB and cold start to interactive UI under 2 s. Prefer well-maintained crates with few transitive dependencies.
-- Use `bun` for the frontend, never npm.
+- Add dependencies conservatively. Keep the shipping binary lean (sizes are reported in CI) and cold start to interactive UI under 2 s. Prefer well-maintained crates with few transitive dependencies.
+- Use `bun` for web code (`kit/`, `site/`, `src/ui-mobile/`), never npm.
 
 ## Code style
 
 - Rust edition 2024, default `rustfmt`, default `clippy` plus `clippy.toml`.
-- TypeScript strict mode, with no `any`.
+- TypeScript (kit, mobile, site) is strict mode, with no `any`.

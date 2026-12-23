@@ -27,8 +27,8 @@ and signing, anything outward-facing).>
 | Run the app | `make dev` | wraps `./scripts/dev.sh`; `ARGS=--new` for a throwaway user |
 | Everything CI checks | `make check` | fmt-check, lint, typecheck, test |
 | Rust | `make fmt lint-rust` · `make test-rust T=<filter>` | clippy with warnings denied |
-| Frontend | `make typecheck lint-ui test-ui` | `tsc -b` is mandatory; vitest doesn't type-check |
-| `src-tauri/` | `make check-tauri` | CI never lints or runs these tests |
+| Desktop app | `make lint-egui test-egui` | size cap in `src-egui/AGENTS.md` |
+| Block kit | `make typecheck test-kit kit` | vitest doesn't type-check |
 | Inspect the running app | `claudette-debug` skill | dev builds only |
 | Review (risky) | `local-review` skill + one independent reviewer | prints; posts only when told |
 | Full CI | `CI` workflow on the PR | required: `Format`, `Test` only; not strict |
@@ -44,7 +44,7 @@ and signing, anything outward-facing).>
 ## Files workers must not edit in this effort
 <Shared files several branches would fight over: god files from `AGENTS.md`, `src/migrations/mod.rs`
 if one PR owns the migration, `AGENTS.md`, `.github/copilot-instructions.md`, `site/astro.config.mjs`,
-locale files under `src/ui/src/locales/`, `src/ui/src/services/tauri/`.>
+locale files under `assets/ui/locales/`, `src-egui/src/state.rs`.>
 
 ## Models
 <Which model leads, which reviews which kind of change, which does UI and docs work.>
