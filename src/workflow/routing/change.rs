@@ -197,7 +197,7 @@ impl<'a> Index<'a> {
         let filters = ["check-attr", "-z", "--stdin", "filter"];
         let filters = self.git(&filters, &paths).await?;
         let filters: Vec<&[u8]> = filters.split(|b| *b == 0).collect();
-        let mut filters = filters.chunks_exact(3);
+        let mut filters = filters.as_chunks::<3>().0.iter();
         for file in &mut files {
             match filters.next() {
                 Some([path, _, value]) if *path == file.path.as_bytes() => {
