@@ -50,18 +50,21 @@ pub struct CombineOptions<'a> {
     pub previous: &'a [LedgerFinding],
 }
 
-/// Where the step stands after a round. Only [`Clean`](Self::Clean) passes.
+/// Where the step stands after a round. Only [`Clean`](Self::Clean) passes, and
+/// a missing review is never clean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CombinedOutcome {
-    /// At least one reviewer reported and nothing blocks. Findings of a lower
-    /// priority may still be listed.
+    /// Every reviewer reported and nothing blocks. Findings of a lower priority
+    /// may still be listed.
     Clean,
     /// At least one finding blocks.
     Blocking,
     /// Nothing listed blocks, but a reviewer asked for changes without
     /// listing any: see [`CombinedReview::unexplained`].
     ChangesWithoutFindings,
+    /// Nothing listed blocks, but a reviewer did not report.
+    MissingReports,
     /// No reviewer reported.
     NoReports,
 }
@@ -125,6 +128,11 @@ pub struct CombinedReview {
 }
 
 /// Combine a round's reports. See the module docs for the rules.
+///
+/// Stricter than the factory's ledger, where any valid report counts. While a
+/// reviewer has no report, the round is not [`CombinedOutcome::Clean`] and an
+/// earlier finding nobody raised again stays open: the one who did not report
+/// may be the one who raised it.
 pub fn combine(results: &[ReviewerResult], options: &CombineOptions<'_>) -> CombinedReview {
     let mut rules = ReviewLoop::default();
     if let Some(blocking) = options.blocking {
@@ -143,6 +151,7 @@ pub fn combine(results: &[ReviewerResult], options: &CombineOptions<'_>) -> Comb
         .map(|(name, _)| name.clone())
         .collect();
     let reported = results.iter().any(|(_, report)| report.is_some());
+    let complete = reported && results.iter().all(|(_, report)| report.is_some());
 
     let outcome = if !reported {
         CombinedOutcome::NoReports
@@ -150,13 +159,15 @@ pub fn combine(results: &[ReviewerResult], options: &CombineOptions<'_>) -> Comb
         CombinedOutcome::Blocking
     } else if !unexplained.is_empty() {
         CombinedOutcome::ChangesWithoutFindings
+    } else if !complete {
+        CombinedOutcome::MissingReports
     } else {
         CombinedOutcome::Clean
     };
 
     // An earlier finding nobody raised again counts as fixed, but only on
-    // the word of reviewers who said what they found.
-    let settle_unraised = reported && unexplained.is_empty();
+    // the word of reviewers who all said what they found.
+    let settle_unraised = complete && unexplained.is_empty();
     let ledger = update_ledger(&mut findings, options, &rules, settle_unraised);
 
     CombinedReview {
@@ -398,6 +409,13 @@ fn raised_again(finding: &CombinedFinding, old: &LedgerFinding) -> bool {
 }
 
 fn ledger_entry(finding: &CombinedFinding, round: u32, rules: &ReviewLoop) -> LedgerFinding {
+    // The ledger decides what is open and blocking from this one field. When
+    // the finding blocks for a reason its highest priority does not show, leave
+    // the priority out: that always blocks.
+    let priority = finding
+        .priority
+        .filter(|p| !finding.blocking || rules.blocking.contains(p));
+    // Whatever the entry does not say, so a priority left out is still kept.
     let mut dissent: Vec<FindingDissent> = Vec::new();
     for raised in &finding.raised {
         let entry = FindingDissent {
@@ -405,22 +423,14 @@ fn ledger_entry(finding: &CombinedFinding, round: u32, rules: &ReviewLoop) -> Le
             priority: raised.priority,
             ..FindingDissent::default()
         };
-        if raised.priority.is_some()
-            && raised.priority != finding.priority
-            && !dissent.contains(&entry)
-        {
+        if raised.priority.is_some() && raised.priority != priority && !dissent.contains(&entry) {
             dissent.push(entry);
         }
     }
     LedgerFinding {
         id: finding.id.clone(),
         round_raised: round,
-        // The ledger decides what is open and blocking from this one field.
-        // When the finding blocks for a reason its highest priority does not
-        // show, leave the priority out: that always blocks.
-        priority: finding
-            .priority
-            .filter(|p| !finding.blocking || rules.blocking.contains(p)),
+        priority,
         category: finding.category.clone(),
         path: finding.path.clone(),
         line: finding.line,
