@@ -6,8 +6,8 @@ use std::path::Path;
 
 use serde_json::json;
 
+use super::super::Workflow;
 use super::super::store::{self, Bots, NewRun, StoreError};
-use super::super::{Event, Workflow};
 use super::bot::{BotCopy, read_only_level};
 use super::{Executor, Place, report};
 use crate::agent_host::BackendCheck;
@@ -167,7 +167,7 @@ impl Executor {
         self.runtime.add_origin(&start.chat_session_id);
         let run = {
             let db = self.open()?;
-            store::create_run(
+            store::start_run(
                 &db,
                 &NewRun {
                     workspace_id: &start.workspace_id,
@@ -181,8 +181,7 @@ impl Executor {
                 },
             )?
         };
-        // If the app dies right here, `startup` sends this event.
-        self.apply(&run, &Event::Start, None)?;
+        self.env.run_updated(&run);
         Ok(run)
     }
 

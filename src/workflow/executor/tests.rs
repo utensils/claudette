@@ -903,6 +903,25 @@ async fn bots_called_together_share_one_run() {
 
 // ----- refusals -----
 
+/// An error from a start says that nothing was saved.
+#[tokio::test]
+async fn a_start_that_cannot_be_saved_leaves_no_run() {
+    let mut f = Fixture::new();
+    // The run's row is written before its first action.
+    f.db()
+        .execute_batch(
+            "CREATE TRIGGER broken BEFORE INSERT ON workflow_actions
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
+    assert_eq!(f.refused(&["talker"]).await.code(), "database");
+    f.db().execute_batch("DROP TRIGGER broken").unwrap();
+    f.restart();
+    f.open_app().await;
+    assert_eq!(f.host.calls(), []);
+    assert_eq!(f.db().list_workflow_runs("w1").unwrap(), []);
+}
+
 #[tokio::test]
 async fn a_bot_that_may_not_run_is_refused_before_anything_is_saved() {
     let f = Fixture::new();

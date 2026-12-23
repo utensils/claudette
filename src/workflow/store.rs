@@ -187,6 +187,22 @@ pub fn create_run(db: &Database, run: &NewRun<'_>) -> Stored<String> {
     Ok(id)
 }
 
+/// [`create_run`] and [`Event::Start`] in one transaction: after an error there
+/// is no run.
+pub fn start_run(db: &Database, run: &NewRun<'_>) -> Stored<String> {
+    // Held on `db`'s own connection, so `create_run` writes inside it.
+    let tx = db.workflow_tx()?;
+    let id = create_run(db, run)?;
+    let stored = tx.stored_run(&id)?.ok_or_else(|| no_such_run(&id))?;
+    if let Applied::Ignored(why) = advance(&tx, &id, &stored, &Event::Start, None)? {
+        return Err(StoreError::Inconsistent {
+            message: format!("a new run did not start: {why:?}"),
+        });
+    }
+    tx.commit()?;
+    Ok(id)
+}
+
 /// The parts of a run the engine works on. When something other than the
 /// workflow ended the run, `state` is where it was then; `ended_at` of
 /// [`Database::get_workflow_run`] says whether it is over.
