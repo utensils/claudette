@@ -8,6 +8,7 @@
 
 use crate::db::Database;
 use crate::permissions::{is_pull_request_url, post_form_hint, review_read_hint};
+use crate::pr_review::prompt::new_commits_command;
 
 /// Stands for the pull request's address when the rules are shown in settings.
 const EXAMPLE_URL: &str = "<pull request URL>";
@@ -36,10 +37,15 @@ fn reading(gh_number: Option<&str>) -> String {
          branch for `<base>`. The base branch is updated when a review starts, if that \
          works. If it is missing, or the diff has changes that don't belong to the pull request, \
          {fallback}say so in your review.\n\
-         - When the review prompt asks only about new commits, `<from>..<to>`, run `git diff \
-         <from>..<to>`.\n\
+         - When the review prompt asks only about new commits, `<from>..<to>`, run `{}`. \
+         It leaves out what merges brought in and any changes made while resolving their \
+         conflicts. List the merges with `git log --oneline --first-parent --merges \
+         <from>..<to>`. For each, `git show <merge>` shows its conflict changes. If it merged \
+         something other than the base branch, review those commits too, with `git log -p \
+         --no-merges <merge>~1..<merge>`.\n\
          - If you have the Read, Grep and Glob tools, use them for files instead of the shell.\n",
-        review_read_hint(gh_number.is_some())
+        review_read_hint(gh_number.is_some()),
+        new_commits_command("<from>..<to>")
     )
 }
 
@@ -161,17 +167,20 @@ mod tests {
             let text = rules_for(url)
                 .replace(&post_form_hint(url), "")
                 .replace("<from>..<to>", range)
-                .replace("<base>", "feat/mobile");
+                .replace("<merge>", &new)
+                .replace("<base>", "feat/mobile")
+                + &prompt;
             let commands: Vec<&str> = text
                 .split('`')
                 .skip(1)
                 .step_by(2)
                 .filter(|code| code.starts_with("git ") || code.starts_with("gh "))
                 .collect();
-            let diff = format!("git diff {range}");
-            for expected in ["git diff origin/feat/mobile...HEAD", diff.as_str()] {
-                assert!(commands.contains(&expected), "{expected}: {text}");
-            }
+            let log = format!("git log -p --first-parent --no-merges {range}");
+            assert!(commands.contains(&"git diff origin/feat/mobile...HEAD"));
+            // In the rules and in the prompt.
+            let logs = commands.iter().filter(|c| **c == log).count();
+            assert_eq!(logs, 2, "{text}");
             assert_eq!(commands.contains(&"gh pr diff 7"), gh, "{text}");
             for command in commands {
                 assert_eq!(gates_accept(command), [true, true], "{command:?}");

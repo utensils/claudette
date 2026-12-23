@@ -87,6 +87,13 @@ impl PullRequestVars<'_> {
     }
 }
 
+/// The command that shows the pull request's own commits in `range`. Not `git
+/// diff`: once the author merges the base branch in, that also shows what other
+/// people merged there.
+pub(super) fn new_commits_command(range: &str) -> String {
+    format!("git log -p --first-parent --no-merges {range}")
+}
+
 /// The commits a review is narrowed to when an earlier one covered the rest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReviewAgain {
@@ -112,11 +119,12 @@ impl ReviewAgain {
     }
 
     fn text(&self) -> String {
+        let range = format!("{}..{}", self.reviewed, self.head);
         format!(
             "You have reviewed this pull request before. This time review only the new commits, \
-             {}..{}. Read the code around them where you need to. Don't repeat earlier findings, \
-             but say which of them are now fixed.",
-            self.reviewed, self.head
+             {range}. See them with `{command}`. Read the code around them where you need to. \
+             Don't repeat earlier findings, but say which of them are now fixed.",
+            command = new_commits_command(&range),
         )
     }
 }

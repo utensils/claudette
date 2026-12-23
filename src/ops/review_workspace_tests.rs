@@ -944,3 +944,71 @@ async fn three_reviews_with_one_base_start_together() {
         }
     }
 }
+
+/// The author updated the pull request from its base branch, with a conflict,
+/// between two reviews. Others' commits are not part of the second one.
+#[tokio::test]
+async fn a_re_review_leaves_out_what_a_merge_of_the_base_brought_in() {
+    let f = Fixture::new();
+    let author = f.dir.path().join("author");
+    let commit = |file: &str, text: &str| {
+        std::fs::write(author.join(file), text).unwrap();
+        git_out(&author, &["add", "-A"]);
+        git_out(&author, &["commit", "-m", text]);
+    };
+    let push = || {
+        git_out(&author, &["push", "origin", "HEAD:refs/pull/7/head"]);
+        git_out(&author, &["rev-parse", "HEAD"])
+    };
+    git_out(&author, &["checkout", "-b", "pr"]);
+    commit("shared.txt", "pr1");
+    let reviewed = push();
+    let out = f
+        .create(&Host::with([answer(7, &reviewed)]), 7)
+        .await
+        .unwrap();
+    f.db().mark_reviewed(&out.workspace.id, &reviewed).unwrap();
+
+    git_out(&author, &["checkout", "main"]);
+    commit("shared.txt", "other");
+    commit("other.txt", "other2");
+    git_out(&author, &["push", "origin", "main"]);
+    git_out(&author, &["checkout", "pr"]);
+    let conflict = crate::process::std_command("git")
+        .args(["merge", "main"])
+        .current_dir(&author)
+        .output()
+        .unwrap();
+    assert!(!conflict.status.success());
+    commit("shared.txt", "resolved");
+    let merge = git_out(&author, &["rev-parse", "HEAD"]);
+    commit("pr2.txt", "pr2");
+    let head = push();
+
+    let out = f.create(&Host::with([answer(7, &head)]), 7).await.unwrap();
+    let run = |command: &str| {
+        assert!(
+            crate::permissions::is_review_read_command(command),
+            "{command}"
+        );
+        let args: Vec<&str> = command.split(' ').skip(1).collect();
+        git_out(Path::new(&out.worktree_path), &args)
+    };
+    let prompt = out.prompt("R", None).unwrap();
+    let shown = run(prompt.split('`').nth(1).expect("a command"));
+    assert!(shown.contains("+pr2"), "{shown}");
+    for not_new in ["other", "resolved", "+pr1"] {
+        assert!(!shown.contains(not_new), "{not_new}: {shown}");
+    }
+
+    // What the rules say about the merge itself.
+    let range = format!("{reviewed}..{head}");
+    let merges = run(&format!(
+        "git log --oneline --first-parent --merges {range}"
+    ));
+    assert_eq!(merges.lines().count(), 1, "{merges}");
+    let resolved = run(&format!("git show {merge}"));
+    assert!(resolved.contains("++resolved") && !resolved.contains("other2"));
+    let brought = run(&format!("git log -p --no-merges {merge}~1..{merge}"));
+    assert!(brought.contains("+other2") && !brought.contains("+pr1"));
+}
