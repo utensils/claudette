@@ -14,6 +14,7 @@
 //! - `factory_pipeline` is today's factory pipeline as a definition, and
 //!   [`shadow`] compares it with what factories do. That is the app's only use
 //!   of the engine so far, and it changes nothing.
+//! - [`store`] keeps runs in the database and applies events to them there.
 //!
 //! Not to be confused with Claude Code's own Workflow tool, whose runs the
 //! chat shows.
@@ -27,6 +28,7 @@ pub mod format;
 mod graph;
 pub mod shadow;
 pub mod state;
+pub mod store;
 pub mod validate;
 
 pub use engine::{Transition, apply};
