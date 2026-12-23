@@ -102,6 +102,22 @@ pub(crate) async fn wait_for_turn(state: &AppState, chat_session_id: &str) -> Op
     }
 }
 
+/// Send again for as long as a bot edits files in the workspace. For a sender
+/// that has nobody to give the refusal to.
+pub(crate) async fn retry_while_busy<F>(send: impl Fn() -> F) -> Result<(), String>
+where
+    F: Future<Output = Result<(), String>>,
+{
+    loop {
+        match send().await {
+            Err(e) if claudette::workflow::workspace_turn::is_workspace_busy(&e) => {
+                tokio::time::sleep(LOOK_EVERY).await;
+            }
+            done => return done,
+        }
+    }
+}
+
 /// The bot that edits files in the workspace now, if one does.
 pub(crate) async fn workspace_editor(
     state: &AppState,
@@ -152,6 +168,31 @@ pub(super) fn start_watcher(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use claudette::workflow::workspace_turn::WORKSPACE_BUSY;
+
+    /// What a monitored task said reaches its agent after the bot is done, and
+    /// any other failure is not tried again.
+    #[tokio::test]
+    async fn a_send_without_an_owner_waits_for_the_bot() {
+        for (last, expected) in [(Ok(()), Ok(())), (Err("gone"), Err("gone".to_string()))] {
+            let tries = AtomicUsize::new(0);
+            let sent = super::retry_while_busy(|| {
+                std::future::ready(match tries.fetch_add(1, Ordering::SeqCst) {
+                    0 => Err(format!("{WORKSPACE_BUSY} the bot is editing files")),
+                    _ => last.map_err(String::from),
+                })
+            });
+            assert_eq!(sent.await, expected);
+            assert_eq!(tries.load(Ordering::SeqCst), 2);
+        }
+        let monitor = include_str!("../../agent_mcp_sink.rs");
+        let tailer = &monitor[monitor.find("fn spawn_monitor_tailer(").unwrap()..];
+        let send = tailer.find("dispatch_prompt_to_session(").unwrap();
+        assert!(tailer[..send].contains("turn::retry_while_busy("));
+    }
+
     /// Every place of the app that starts a turn, or lets one start, and where
     /// it asks. A new one has to be added here, with its own question.
     #[test]

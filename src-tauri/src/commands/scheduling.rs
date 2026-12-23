@@ -496,10 +496,12 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
         due
     };
 
+    let mut held = Vec::new();
     for task in due {
         // It stays due, and fires when the bot is done (`scheduler_notify`) or
         // at the next pass.
         if held_by_bot(&state, &task).await {
+            held.push(task.id);
             continue;
         }
         if let Err(err) = mark_and_dispatch_due_task(app.clone(), task, now).await {
@@ -507,16 +509,23 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
         }
     }
 
-    let next_fire = Database::open(&state.db_path)
-        .ok()
-        .and_then(|db| db.next_agent_schedule_fire_at().ok().flatten());
+    Database::open(&state.db_path).map_or(IDLE_WAIT, |db| next_pass_in(&db, &held))
+}
 
-    next_fire
+/// How long the scheduler sleeps when nothing is due sooner.
+const IDLE_WAIT: Duration = Duration::from_secs(60);
+
+/// How long to sleep until the next task is due. The tasks in `held` are due
+/// already and wait for a bot, so they must not hide the next one's time.
+fn next_pass_in(db: &Database, held: &[String]) -> Duration {
+    db.next_agent_schedule_fire_at(held)
+        .ok()
+        .flatten()
         .and_then(|value| DateTime::parse_from_rfc3339(&value).ok())
         .map(|dt| dt.with_timezone(&Utc))
         .and_then(|dt| (dt - Utc::now()).to_std().ok())
-        .unwrap_or_else(|| Duration::from_secs(60))
-        .clamp(Duration::from_millis(250), Duration::from_secs(60))
+        .unwrap_or(IDLE_WAIT)
+        .clamp(Duration::from_millis(250), IDLE_WAIT)
 }
 
 /// Whether the prompt would be refused because a bot edits files where it goes.
@@ -1055,6 +1064,67 @@ mod tests {
         assert!(prompt.contains("Name: morning"));
         assert!(prompt.contains("Reason: daily review"));
         assert!(prompt.contains("Check the PR"));
+    }
+
+    /// A wakeup kept back by a bot stays due. It must not hide the time of one
+    /// in another workspace.
+    #[test]
+    fn a_held_task_does_not_delay_another_workspace() {
+        use claudette::model::{AgentStatus, Repository, Workspace, WorkspaceStatus};
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&Repository {
+            id: "r1".into(),
+            path: "/tmp/r1".into(),
+            name: "r1".into(),
+            path_slug: "r1".into(),
+            icon: None,
+            created_at: String::new(),
+            setup_script: None,
+            custom_instructions: None,
+            sort_order: 0,
+            branch_rename_preferences: None,
+            setup_script_auto_run: false,
+            archive_script: None,
+            archive_script_auto_run: false,
+            base_branch: None,
+            default_remote: None,
+            required_inputs: None,
+            path_valid: true,
+        })
+        .unwrap();
+        for id in ["a", "b"] {
+            db.insert_workspace(&Workspace {
+                id: id.into(),
+                repository_id: "r1".into(),
+                name: id.into(),
+                branch_name: id.into(),
+                worktree_path: Some(format!("/tmp/{id}")),
+                status: WorkspaceStatus::Active,
+                agent_status: AgentStatus::Idle,
+                status_line: String::new(),
+                created_at: String::new(),
+                sort_order: 0,
+                input_values: None,
+                sleeping: false,
+                code_trust: claudette::model::CodeTrust::Trusted,
+            })
+            .unwrap();
+        }
+        let now = Utc::now();
+        let wakeup = |workspace: &str, at| {
+            let session = db.create_chat_session(workspace).unwrap();
+            let target = ScheduleTarget::Session(session.id);
+            db.create_agent_wakeup(&target, at, "check", None, None, None)
+                .unwrap()
+                .id
+        };
+        let held = [wakeup("a", now - chrono::Duration::seconds(30))];
+        // Only the end of the bot matters now, and that wakes the scheduler.
+        assert_eq!(next_pass_in(&db, &held), IDLE_WAIT);
+        wakeup("b", now + chrono::Duration::seconds(5));
+        let wait = next_pass_in(&db, &held);
+        assert!(wait <= Duration::from_secs(5), "{wait:?}");
+        assert!(wait > Duration::from_secs(1), "{wait:?}");
     }
 
     #[test]

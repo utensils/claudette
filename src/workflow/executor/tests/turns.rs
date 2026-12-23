@@ -1,5 +1,7 @@
 //! Bots that edit files, and whose turn it is.
 
+use std::collections::HashMap;
+
 use super::*;
 use crate::agent_host::SessionLiveness;
 use crate::db::NewReviewLink;
@@ -48,6 +50,11 @@ impl Fixture {
 
     async fn settle(&self) {
         self.executor.settle_turns(Utc::now()).await;
+    }
+
+    fn background_stops(&self) -> usize {
+        let stop = |call: &&Call| matches!(call, Call::StopBackground { .. });
+        self.host.calls().iter().filter(stop).count()
     }
 
     /// Asked for, and held up by the chat's agent.
@@ -149,6 +156,33 @@ async fn an_editing_bot_waits_for_a_turn_that_is_on_its_way() {
     assert_eq!(f.sends().len(), 1);
 }
 
+/// From the look at who works until the turn is recorded, no chat turn
+/// starts. Without that, one could begin right after the look.
+#[tokio::test]
+async fn no_turn_begins_while_a_bot_takes_its_own() {
+    let f = Fixture::with_writers();
+    let (looked, look) = tokio::sync::oneshot::channel::<()>();
+    let live = async {
+        look.await.unwrap();
+        HashMap::new()
+    };
+    let take = f
+        .executor
+        .turns()
+        .take(&f.path, "w1", "run", "action", live);
+    let begin = f.begin(&f.chat);
+    tokio::pin!(take, begin);
+    let brief = Duration::from_millis(100);
+    // The bot sees no turn on its way, and still looks for live ones.
+    assert!(tokio::time::timeout(brief, &mut take).await.is_err());
+    assert!(tokio::time::timeout(brief, &mut begin).await.is_err());
+    looked.send(()).unwrap();
+    let taking = take.await.unwrap().expect("nobody works");
+    assert!(tokio::time::timeout(brief, &mut begin).await.is_err());
+    drop(taking);
+    assert!(begin.await.is_ok());
+}
+
 /// Many chats and a bot at once: never a chat turn and the bot together.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_chat_and_an_editing_bot_never_begin_together() {
@@ -241,7 +275,9 @@ async fn what_a_bot_leaves_behind_is_stopped() {
     };
     f.host.set_live(&bot, background);
     f.settle().await;
-    assert_eq!(f.stops(), [bot]);
+    // No turn is left to stop, so that is not tried.
+    assert_eq!(f.stops(), Vec::<String>::new());
+    assert_eq!(f.background_stops(), 1);
     assert!(!f.chat_is_refused().await);
 
     // A turn that never ends is stopped when the time is up.
@@ -251,6 +287,72 @@ async fn what_a_bot_leaves_behind_is_stopped() {
     let later = Utc::now() + chrono::Duration::days(1);
     f.executor.settle_turns(later).await;
     assert_eq!(f.stops(), [bot]);
+    assert!(!f.chat_is_refused().await);
+}
+
+/// Stop and the time limit find a turn with a command in the background, or
+/// only the command.
+#[tokio::test]
+async fn a_background_command_does_not_outlive_a_stopped_bot() {
+    for (busy, end) in [
+        (true, "stop button"),
+        (false, "stop button"),
+        (true, "stop in tab"),
+        (true, "time limit"),
+        (false, "time limit"),
+    ] {
+        let f = Fixture::with_writers();
+        let (run, bot) = f.editing().await;
+        let working = SessionLiveness {
+            busy,
+            background: true,
+            ..Default::default()
+        };
+        f.host.set_live(&bot, working);
+        match end {
+            "stop button" => f.executor.stop_run(&run).await.unwrap(),
+            "stop in tab" => {
+                // The caller stops the turn, and only that.
+                f.executor.on_user_stop(&bot).await;
+                f.host.stop_agent(&bot).await.unwrap();
+                assert!(f.chat_is_refused().await, "the command still runs");
+                f.settle().await;
+            }
+            _ => {
+                let later = Utc::now() + chrono::Duration::days(1);
+                f.executor.tick(later).await.unwrap();
+            }
+        }
+        assert_eq!(f.stops().len(), usize::from(busy), "{busy} {end}");
+        assert_eq!(f.background_stops(), 1, "{busy} {end}");
+        assert!(!f.chat_is_refused().await, "{busy} {end}");
+    }
+}
+
+#[tokio::test]
+async fn a_stop_that_does_not_help_is_not_repeated_every_second() {
+    let f = Fixture::with_writers();
+    let (_, bot) = f.editing().await;
+    f.executor.submit_report(&bot, &answer()).await.unwrap();
+    f.host.fail.lock().unwrap().insert(Op::StopBackground);
+    let background = SessionLiveness {
+        background: true,
+        ..Default::default()
+    };
+    f.host.set_live(&bot, background);
+    let now = Utc::now();
+    for second in 0..30 {
+        let at = now + chrono::Duration::seconds(second);
+        f.executor.settle_turns(at).await;
+    }
+    assert_eq!((f.stops().len(), f.background_stops()), (0, 1));
+    assert!(f.chat_is_refused().await);
+    // Later it is tried again, and then the turn is free.
+    f.host.fail.lock().unwrap().clear();
+    f.executor
+        .settle_turns(now + chrono::Duration::seconds(30))
+        .await;
+    assert_eq!(f.background_stops(), 2);
     assert!(!f.chat_is_refused().await);
 }
 

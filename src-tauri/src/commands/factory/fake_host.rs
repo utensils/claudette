@@ -342,6 +342,13 @@ impl AgentHost for FakeHost {
         Ok(())
     }
 
+    async fn stop_background(&self, chat_session_id: &str) -> Result<(), String> {
+        if let Some(live) = self.live.lock().unwrap().get_mut(chat_session_id) {
+            live.background = false;
+        }
+        Ok(())
+    }
+
     async fn archive_session(&self, chat_session_id: &str) -> Result<(), String> {
         self.calls.lock().unwrap().push(Call::Archive {
             session: chat_session_id.into(),

@@ -33,6 +33,7 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
 use tokio::sync::OwnedMutexGuard;
 
@@ -40,6 +41,9 @@ use super::executor::{claudette_is_running, session_bot};
 use super::store::{ClaimOwner, StoreError};
 use crate::agent_host::SessionLiveness;
 use crate::db::Database;
+
+/// How soon a bot that a stop did not end is stopped again.
+const STOP_AGAIN: Duration = Duration::seconds(30);
 
 /// Every session with a live agent, by chat session id.
 pub type Live = HashMap<String, SessionLiveness>;
@@ -145,6 +149,9 @@ struct Seen {
     /// It was found to be done, and [`WorkspaceTurns::released`] has not said
     /// so yet.
     released: bool,
+    /// When the editor's session was last stopped for what it still did after
+    /// its report.
+    stopped_at: Option<DateTime<Utc>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -201,6 +208,7 @@ impl Taking {
             tx.commit()?;
             let mut seen = lock(&self.turn.seen);
             seen.editor = Some(editor);
+            seen.stopped_at = None;
         }
         Ok(Ok(written))
     }
@@ -317,6 +325,18 @@ impl WorkspaceTurns {
             Some((id.clone(), editor))
         });
         editors.collect()
+    }
+
+    /// Whether to stop what the workspace's editor still does after its report.
+    /// A stop that did not help is only tried again after [`STOP_AGAIN`].
+    pub(super) fn may_stop(&self, workspace_id: &str, now: DateTime<Utc>) -> bool {
+        let turn = self.of(workspace_id);
+        let mut seen = lock(&turn.seen);
+        let wait = seen.stopped_at.is_some_and(|at| now - at < STOP_AGAIN);
+        if !wait {
+            seen.stopped_at = Some(now);
+        }
+        !wait
     }
 
     /// The workspaces whose turn came free since the last call.

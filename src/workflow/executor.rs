@@ -39,7 +39,7 @@ use super::store::{self, Applied, OpenAction, StoreError};
 use super::workspace_turn::{Blocker, Editor, Taking, WorkspaceTurns};
 use crate::agent_host::deadline::{DeadlineState, deadline_after, deadline_state};
 use crate::agent_host::turn::{self, RunPhase, TurnAction, TurnEnd};
-use crate::agent_host::{AgentHost, SendSpec, SessionLiveness};
+use crate::agent_host::{AgentHost, SendSpec};
 use crate::bots::BotPermission;
 use crate::bots::model::DEFAULT_TIMEOUT_MINUTES;
 use crate::db::Database;
@@ -574,7 +574,10 @@ impl Executor {
         // what it left in the background would keep everybody else out.
         let late =
             row.is_none_or(|r| deadline_state(r.deadline.as_deref(), now) == DeadlineState::Passed);
-        if !live.idle() && (!live.busy || live.needs_attention || late) {
+        if !live.idle()
+            && (!live.busy || live.needs_attention || late)
+            && self.runtime.turns.may_stop(workspace, now)
+        {
             self.stop_session(&editor.session_id).await;
         }
         // Forgets the bot if it is done.
@@ -645,7 +648,9 @@ impl Executor {
         self.apply(run_id, &event, None).map(drop)
     }
 
-    /// Stop a session's agent, if it is doing anything. Not while the app is
+    /// Stop a session's agent, if it is doing anything. The agent of a bot that
+    /// edits files also loses what it left in the background, or the workspace
+    /// would stay taken for as long as that runs. Not while the app is
     /// quitting: that kills every agent anyway, and the host's stop also calls
     /// [`Self::on_user_stop`], for a run [`Self::fail`] left open.
     async fn stop_session(&self, session: &str) {
@@ -653,12 +658,28 @@ impl Executor {
             return;
         }
         self.host.session_locks().wait_for_send(session).await;
-        let live = self.host.session(session).await;
-        if live.is_none_or(SessionLiveness::idle) {
+        let could_not = |e: String| tracing::warn!(target: "claudette::workflow", chat_session_id = %session, error = %e, "could not stop a bot");
+        let live = self.host.session(session).await.unwrap_or_default();
+        if live.idle() {
             return;
         }
-        if let Err(e) = self.host.stop_agent(session).await {
-            tracing::warn!(target: "claudette::workflow", chat_session_id = %session, error = %e, "could not stop a bot");
+        let bot = self.open().and_then(|db| session_bot(&db, session));
+        let edits = bot.is_ok_and(|access| access.is_some_and(|a| a.edits_files()));
+        // The ordinary stop only does something to a turn.
+        if (live.busy || live.needs_attention || !edits)
+            && let Err(e) = self.host.stop_agent(session).await
+        {
+            could_not(e);
+        }
+        if edits
+            && self
+                .host
+                .session(session)
+                .await
+                .is_some_and(|l| l.background)
+            && let Err(e) = self.host.stop_background(session).await
+        {
+            could_not(e);
         }
     }
 

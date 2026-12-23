@@ -437,6 +437,9 @@ export function ChatPanel() {
     // The user can press Escape to stop the agent if they want to interrupt.
     // Queued messages are auto-sent when the current turn finishes.
     if (isRunning || editorBlocking(useAppStore.getState(), sessionId)) {
+      // An idle chat would have sent it now, which ends the pause of an
+      // earlier Stop. It has to go out when the bot is done.
+      if (!isRunning) setQueuedMessageAutoDispatchPaused(sessionId, false);
       setQueuedMessage(
         sessionId,
         trimmed,

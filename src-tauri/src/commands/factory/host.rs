@@ -35,7 +35,7 @@ pub(crate) struct CreatedWorkspace {
 pub(crate) use claudette::factory::worker_restore::{RestoreError, RestoredWorkspace};
 
 pub(crate) use claudette::agent_host::{
-    AgentHost, BackendCheck, LivenessInput, SendSpec, SessionLiveness, SessionLocks,
+    AgentHost, BackendCheck, SendSpec, SessionLiveness, SessionLocks,
 };
 
 /// The scheduler dispatch options for a factory prompt (D21): the level,
@@ -291,6 +291,10 @@ impl AgentHost for TauriHost {
         .await
     }
 
+    async fn stop_background(&self, chat_session_id: &str) -> Result<(), String> {
+        crate::commands::chat::background_stop::stop_background(&self.app, chat_session_id).await
+    }
+
     async fn archive_session(&self, chat_session_id: &str) -> Result<(), String> {
         crate::commands::chat::session::archive_chat_session(
             self.app.clone(),
@@ -532,6 +536,7 @@ pub(crate) mod fake;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use claudette::agent_host::LivenessInput;
 
     /// The parameter names of `fn_name` in `source`, in order.
     fn params(source: &str, fn_name: &str) -> Vec<String> {

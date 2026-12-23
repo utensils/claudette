@@ -275,6 +275,41 @@ describe("where a chat message goes", () => {
     expect(document.body.textContent).not.toContain("Fixer");
   });
 
+  it("sends a message that waited for a bot although the queue was paused", async () => {
+    await open("Running");
+    await type("queued before Stop");
+    await press("Enter");
+    // Stop pauses the queue.
+    await act(async () => useAppStore.getState().setQueuedMessageAutoDispatchPaused(CHAT, true));
+    await status("Idle");
+    await setEditor(FIXER);
+    await settle();
+    expect(queue()).toHaveLength(1);
+    await type("carry on");
+    await press("Enter");
+    await settle();
+    expect(queue().map((m) => m.content)).toEqual(["queued before Stop", "carry on"]);
+    expect(toAgent()).toEqual([]);
+
+    await setEditor(null);
+    await settle();
+    await status("Idle");
+    await settle();
+    expect(toAgent().map((a) => a.content)).toEqual(["queued before Stop", "carry on"]);
+    expect(queue()).toEqual([]);
+  });
+
+  it("keeps the pause when a message is queued behind a running turn", async () => {
+    await open("Running");
+    await act(async () => useAppStore.getState().setQueuedMessageAutoDispatchPaused(CHAT, true));
+    await setEditor(FIXER);
+    await type("later");
+    await press("Enter");
+    await settle();
+    expect(queue()).toHaveLength(1);
+    expect(useAppStore.getState().queuedMessageAutoDispatchPaused[CHAT]).toBe(true);
+  });
+
   it("keeps a message the backend refused, and sends it once", async () => {
     await open();
     // The window has not heard of the bot yet.
