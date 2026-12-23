@@ -11,17 +11,22 @@
 //!   randomness or I/O.
 //! - [`combine`] joins the reports of a step's reviewers. The engine does not
 //!   call it.
+//! - `factory_pipeline` is today's factory pipeline as a definition, and
+//!   [`shadow`] compares it with what factories do. That is the app's only use
+//!   of the engine so far, and it changes nothing.
 //! - [`store`] keeps runs in the database and applies events to them there.
 //!
 //! Not to be confused with Claude Code's own Workflow tool, whose runs the
-//! chat shows. Nothing in the app calls this module yet.
+//! chat shows.
 
 pub mod combine;
 pub mod engine;
 pub mod error;
 pub mod event;
+mod factory_pipeline;
 pub mod format;
 mod graph;
+pub mod shadow;
 pub mod state;
 pub mod store;
 pub mod validate;
