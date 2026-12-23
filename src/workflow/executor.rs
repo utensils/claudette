@@ -15,6 +15,11 @@
 //!   the request if the chat is empty, and otherwise with a message to
 //!   continue. It never gets a second session.
 //!
+//! **A bot that edits files** gets every message through [`Executor::send_if`],
+//! which asks [`WorkspaceTurns`] for the workspace's turn first. While somebody
+//! else works, its action stays claimed and its run says what it waits for.
+//! [`Executor::settle_turns`] tries again.
+//!
 //! What a quit leaves behind, [`Executor::tick`] and [`Executor::drive`] pick
 //! up: runs that never started, claims, agents out of time, `cancel` actions,
 //! and runs whose chat or workspace was archived. The one thing nobody cleans
@@ -31,6 +36,7 @@ use self::bot::BotCopy;
 use super::event::{Action, ActionKind, Event, Ignored};
 use super::state::Position;
 use super::store::{self, Applied, OpenAction, StoreError};
+use super::workspace_turn::{Blocker, Editor, Taking, WorkspaceTurns};
 use crate::agent_host::deadline::{DeadlineState, deadline_after, deadline_state};
 use crate::agent_host::turn::{self, RunPhase, TurnAction, TurnEnd};
 use crate::agent_host::{AgentHost, SendSpec, SessionLiveness};
@@ -72,6 +78,8 @@ pub trait WorkflowEnv: Send + Sync + 'static {
     fn bind_selection(&self, chat_session_id: &str, spec: &SendSpec);
     /// Whether `agent` would only see a slash command as text.
     fn lacks_slash_commands(&self, agent: &RecipeAgent) -> bool;
+    /// A bot that edits files began in the workspace, or its turn is over.
+    fn turn_changed(&self, workspace_id: &str);
     /// Whether the app is quitting. That kills the agents, so from then on a
     /// failure says nothing about a bot, and the next launch goes on with it.
     fn closing(&self) -> bool;
@@ -174,6 +182,11 @@ impl Executor {
     /// Never kept across an await: a connection cannot be shared.
     fn open(&self) -> rusqlite::Result<Database> {
         Database::open(self.host.db_path())
+    }
+
+    /// Whose turn it is in each workspace.
+    pub fn turns(&self) -> &WorkspaceTurns {
+        &self.runtime.turns
     }
 
     fn apply(&self, run_id: &str, event: &Event, result: Option<&Value>) -> Done<Applied> {
@@ -400,13 +413,26 @@ impl Executor {
         };
         let ready = copy
             .unwrap_or_else(|| Err("the run has no copy of its bot".into()))
-            .and_then(|copy| Ok((copy.send_spec()?, copy)));
+            .map(|copy| (copy.send_spec(), copy));
         let (spec, copy) = match ready {
             Ok(ready) => ready,
             Err(e) => return self.fail(run_id, &action.id, &e),
         };
         if out_of_time(&row, Utc::now()) {
             return self.fail(run_id, &action.id, reason::TIME_LIMIT);
+        }
+
+        let turn = copy.edits_files().then(|| Turn {
+            workspace_id: run.workspace_id.clone(),
+            run_id: run_id.into(),
+            action_id: action.id.clone(),
+            bot: copy.session_name(),
+        });
+        // Looked at before the bot gets a tab, and again when it is sent to.
+        if let Some(turn) = &turn
+            && let Err(blocker) = self.take_turn(turn).await?
+        {
+            return self.wait_for(turn, &blocker);
         }
 
         let mut prompt = self.first_prompt(&run, action, &copy, &place).await;
@@ -437,7 +463,8 @@ impl Executor {
             let deadline = deadline.as_deref();
             store::set_agent_session(db, run_id, &action.id, me, &session, deadline)
         };
-        let sent = self.send_if(&session, &prompt, &spec, record).await;
+        let turn = turn.as_ref();
+        let sent = self.send_if(&session, &prompt, &spec, turn, record).await;
         if !matches!(sent, Ok(Sent::Yes)) && row.chat_session_id.is_none() {
             // Nothing is in the new tab unless the send itself was tried.
             if !matches!(sent, Ok(Sent::Failed(_)))
@@ -448,6 +475,9 @@ impl Executor {
         }
         match sent? {
             Sent::Refused => return Ok(()),
+            Sent::Blocked(blocker) => {
+                return turn.map_or(Ok(()), |turn| self.wait_for(turn, &blocker));
+            }
             Sent::Failed(e) => {
                 self.fail(run_id, &action.id, &e)?;
                 self.stop_session(&session).await;
@@ -486,20 +516,115 @@ impl Executor {
         bot::first_prompt(copy, &request)
     }
 
+    /// The turn, for a bot that edits files, or what it has to wait for.
+    async fn take_turn(&self, turn: &Turn) -> Done<Result<Taking, Blocker>> {
+        let taken = self.runtime.turns.take(
+            self.host.db_path(),
+            &turn.workspace_id,
+            &turn.run_id,
+            &turn.action_id,
+            self.host.live_sessions(),
+        );
+        Ok(taken.await?)
+    }
+
+    /// The bot's action stays claimed, and its run says what it waits for.
+    fn wait_for(&self, turn: &Turn, blocker: &Blocker) -> Done {
+        self.runtime.turns.wait(&turn.run_id);
+        let blocker = blocker.to_string();
+        let db = self.open()?;
+        let known = db.get_workflow_run(&turn.run_id)?;
+        if known.is_some_and(|run| run.waiting_for.as_ref() != Some(&blocker))
+            && db.set_workflow_run_waiting(&turn.run_id, Some(&blocker))?
+        {
+            self.env.run_updated(&turn.run_id);
+        }
+        Ok(())
+    }
+
+    /// See to the bots that edit files: let go of the turns that are over, and
+    /// try again for the runs that wait. Call it every second or so while
+    /// [`WorkspaceTurns::in_use`].
+    pub async fn settle_turns(&self, now: DateTime<Utc>) {
+        if self.env.closing() {
+            return;
+        }
+        for (workspace, editor) in self.runtime.turns.editors() {
+            if let Err(e) = self.settle_turn(&workspace, &editor, now).await {
+                warn(&editor.run_id, "could not see to a bot's turn", &e);
+            }
+        }
+        for workspace in self.runtime.turns.released() {
+            self.env.turn_changed(&workspace);
+        }
+        let waiting = self.runtime.turns.take_waiting();
+        futures::future::join_all(waiting.iter().map(|run| self.drive(Some(run)))).await;
+    }
+
+    async fn settle_turn(&self, workspace: &str, editor: &Editor, now: DateTime<Utc>) -> Done {
+        let row = self
+            .open()?
+            .get_workflow_run_agent(&editor.run_id, &editor.action_id)?;
+        if row.as_ref().is_some_and(|r| r.finished_at.is_none()) {
+            return Ok(());
+        }
+        let live = self.host.session(&editor.session_id).await;
+        let live = live.unwrap_or_default();
+        // The bot gave its result. It may finish its turn, within its time, but
+        // what it left in the background would keep everybody else out.
+        let late = row.is_none_or(|r| {
+            deadline_state(r.deadline.as_deref(), now) == DeadlineState::Passed
+        });
+        if !live.idle() && (!live.busy || live.needs_attention || late) {
+            self.stop_session(&editor.session_id).await;
+        }
+        // Forgets the bot if it is done.
+        let live = self.host.live_sessions();
+        let turns = &self.runtime.turns;
+        turns.editor(self.host.db_path(), workspace, live).await?;
+        Ok(())
+    }
+
     /// Send into a bot's session if `may_send` still says so. The session's
     /// send lock is held from that check until the turn has begun, so a stop
     /// either comes first and is seen, or waits and finds the agent.
+    ///
+    /// A bot that edits files comes with its `turn`, and `may_send` is only
+    /// asked once the workspace is free.
     async fn send_if(
         &self,
         session: &str,
         prompt: &str,
         spec: &SendSpec,
+        turn: Option<&Turn>,
         may_send: impl FnOnce(&Database) -> Done<bool>,
     ) -> Done<Sent> {
         let lock = self.host.session_locks().send_lock(session);
         let _sending = lock.lock().await;
-        if !may_send(&self.open()?)? {
+        let may_send = match turn {
+            None => may_send(&self.open()?)?,
+            Some(turn) => {
+                let taking = match self.take_turn(turn).await? {
+                    Ok(taking) => taking,
+                    Err(blocker) => return Ok(Sent::Blocked(blocker)),
+                };
+                let editor = Editor {
+                    run_id: turn.run_id.clone(),
+                    action_id: turn.action_id.clone(),
+                    session_id: session.into(),
+                    bot: turn.bot.clone(),
+                };
+                match taking.record(&self.open()?, editor, may_send)? {
+                    Ok(taken) => taken,
+                    Err(blocker) => return Ok(Sent::Blocked(blocker)),
+                }
+            }
+        };
+        if !may_send {
             return Ok(Sent::Refused);
+        }
+        if let Some(turn) = turn {
+            self.env.turn_changed(&turn.workspace_id);
         }
         self.env.bind_selection(session, spec);
         Ok(match self.host.send_prompt(session, prompt, spec).await {
@@ -613,9 +738,19 @@ impl Executor {
         if self.env.closing() {
             return Ok(());
         }
-        let Some(row) = self.open()?.working_workflow_agent(session)? else {
-            return Ok(());
+        let (row, run) = {
+            let db = self.open()?;
+            let Some(row) = db.working_workflow_agent(session)? else {
+                return Ok(());
+            };
+            let run = db.get_workflow_run(&row.run_id)?;
+            (row, run)
         };
+        // Somebody wrote in the bot's tab while it waits to go on after a
+        // restart. That turn was not the bot's.
+        if end.completed_ok && run.is_some_and(|r| r.waiting_for.is_some()) {
+            return Ok(());
+        }
         let (run_id, action) = (&row.run_id, &row.action_id);
         match turn::decide_turn_end(RunPhase::Running, end).action {
             // The session asks its question itself, through the ordinary
@@ -647,18 +782,31 @@ impl Executor {
     /// Ask once for the missing report. Returns why the try is over instead,
     /// if it is.
     async fn remind(&self, session: &str, row: &WorkflowRunAgent) -> Done<Option<String>> {
-        let ready = BotCopy::read(&row.bot_config).and_then(|c| Ok((c.send_spec()?, c.finish())));
-        let (spec, finish) = match ready {
-            Ok(ready) => ready,
+        let copy = match BotCopy::read(&row.bot_config) {
+            Ok(copy) => copy,
             Err(e) => return Ok(Some(e)),
         };
+        let run = self.open()?.get_workflow_run(&row.run_id)?;
+        let turn = run.filter(|_| copy.edits_files()).map(|run| Turn {
+            workspace_id: run.workspace_id,
+            run_id: row.run_id.clone(),
+            action_id: row.action_id.clone(),
+            bot: copy.session_name(),
+        });
+        let (spec, finish) = (copy.send_spec(), copy.finish());
         let first_time = |db: &Database| {
             Ok(db.claim_workflow_agent_note(&row.run_id, &row.action_id, REMINDED)?)
         };
         let prompt = turn::report_reminder(&finish);
         Ok(
-            match self.send_if(session, &prompt, &spec, first_time).await? {
+            match self
+                .send_if(session, &prompt, &spec, turn.as_ref(), first_time)
+                .await?
+            {
                 Sent::Yes => None,
+                // It had the turn, so only its own session can be in the way.
+                // The end of what goes on there comes back here.
+                Sent::Blocked(_) => None,
                 Sent::Refused => Some(reason::MISSING_REPORT.into()),
                 Sent::Failed(e) => Some(e),
             },
@@ -730,9 +878,20 @@ impl Executor {
     }
 }
 
+/// What a bot that edits files asks the workspace's turn with.
+struct Turn {
+    workspace_id: String,
+    run_id: String,
+    action_id: String,
+    /// Its name, for people.
+    bot: String,
+}
+
 /// How a send went.
 enum Sent {
     Yes,
+    /// Somebody else works in the workspace. Nothing was sent.
+    Blocked(Blocker),
     /// The agent is over, or was told already. Nothing was sent.
     Refused,
     Failed(String),
@@ -751,7 +910,7 @@ fn warn(run_id: &str, what: &str, error: &StoreError) {
 /// another program may have the id, so the name counts. When the names cannot
 /// be read, any running process counts: a claim taken from a Claudette that
 /// still works on it would run the work twice.
-fn claudette_is_running(pid: u32) -> bool {
+pub(super) fn claudette_is_running(pid: u32) -> bool {
     match crate::process_tree::process_name(pid) {
         Ok(name) => name.is_some_and(|n| n.to_ascii_lowercase().contains("claudette")),
         Err(_) => crate::child_run::liveness::pid_is_alive(pid),
