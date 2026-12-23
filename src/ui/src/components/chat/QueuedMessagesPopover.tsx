@@ -10,7 +10,7 @@ import {
 } from "./queuedMessageEditing";
 import { BotPillList } from "./bots/BotPill";
 import { DocRefCountChip } from "./documents/DocRefPill";
-import { countQueuedChoices, rejoinQueuedContent, splitQueuedContent } from "./documents/queuedDocRefs";
+import { countQueuedChoices, queuedBots, rejoinQueuedContent, splitQueuedContent } from "./documents/queuedDocRefs";
 import styles from "./ChatPanel.module.css";
 
 interface QueuedMessageUpdates {
@@ -141,7 +141,8 @@ export function QueuedMessagesPopover({
       </div>
       <div className={styles.queuedList}>
         {queuedMessages.map((message) => {
-          const { text: typed, refCount, bots } = splitQueuedContent(message.content);
+          const { text: typed, refCount } = splitQueuedContent(message.content);
+          const bots = queuedBots(message.content);
           const content = typed.trim();
           const fallback = message.attachments?.length
             ? message.attachments.map((attachment) => attachment.filename).join(", ")

@@ -6,14 +6,14 @@ import { composeMessageWithRefs, isChoiceRef, parseMessageRefs } from "./compose
  * The queue shows and edits only the typed text; the blocks ride along, and so
  * do the bots a message is for.
  */
-export function splitQueuedContent(content: string): {
-  text: string;
-  refCount: number;
-  bots: BotRef[];
-} {
-  const forBots = parseBotMessage(content);
-  const parsed = parseMessageRefs(forBots?.body ?? content);
-  return { text: parsed.text, refCount: parsed.refs.length, bots: forBots?.bots ?? [] };
+export function splitQueuedContent(content: string): { text: string; refCount: number } {
+  const parsed = parseMessageRefs(parseBotMessage(content)?.body ?? content);
+  return { text: parsed.text, refCount: parsed.refs.length };
+}
+
+/** The bots a queued message is for; none for the chat's agent. */
+export function queuedBots(content: string): BotRef[] {
+  return parseBotMessage(content)?.bots ?? [];
 }
 
 /** How many of a queued message's references are choices. */

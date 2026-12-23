@@ -82,15 +82,14 @@ export function useBotMentionPicker({
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    listBots(repoId ?? null).then(
-      (list) => {
+    listBots(repoId ?? null)
+      .then((list) => {
         if (!cancelled) setBots(runnableBots(list.bots));
-      },
-      (err: unknown) => {
+      })
+      .catch((err: unknown) => {
         if (!cancelled) setBots(NONE);
         console.warn("Could not list bots:", err);
-      },
-    );
+      });
     return () => {
       cancelled = true;
     };
