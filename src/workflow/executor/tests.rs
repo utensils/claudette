@@ -12,6 +12,7 @@ use crate::agent_host::fake::{Call, FakeAgentHost, Op};
 use crate::bots::test_support::{add_app_bot, approve};
 use crate::bots::{AnswerFormat, Bot, BotPicture, BotRefusal, WorkspaceTrust};
 use crate::db::test_support::{make_chat_msg, make_repo, make_workspace};
+use crate::factory::orchestration::send_level;
 use crate::model::workflow::{WorkflowAgentStatus as A, WorkflowRunStatus as R};
 use crate::model::{ChatRole, PromptSource};
 
@@ -261,16 +262,14 @@ async fn a_bot_answers_in_its_own_tab_and_the_run_settles() {
 async fn an_answer_is_kept_when_the_branch_moved_meanwhile() {
     let f = Fixture::new();
     let (run, agents) = f.running(&["talker"]).await;
-    let moved = Event::CommitChanged {
-        commit: Some("c2".into()),
-    };
-    f.executor.apply(&run, &moved, None).unwrap();
+    *f.host.shas.lock().unwrap() = (Some("c2".into()), Some("base".into()));
     let taken = f
         .executor
         .submit_report(session(&agents[0]), &answer())
         .await;
     assert_eq!(taken, Ok(()));
     assert_eq!(f.status(&run), R::Done);
+    assert_eq!(f.agent(&run).commit.as_deref(), Some("c1"));
 }
 
 #[tokio::test]
@@ -415,16 +414,16 @@ async fn no_send_into_a_bots_session_goes_above_its_level() {
     let f = Fixture::new();
     let (_, agents) = f.running(&["talker"]).await;
     let db = f.db();
-    let level = |requested| session_level(&db, session(&agents[0]), requested).unwrap();
+    let level = |requested| send_level(&db, session(&agents[0]), requested).unwrap();
     for requested in [None, Some(""), Some("full"), Some("review"), Some("root")] {
-        assert_eq!(level(requested), Some("readonly"), "{requested:?}");
+        assert_eq!(level(requested), "readonly", "{requested:?}");
     }
-    assert_eq!(session_level(&db, &f.chat, None).unwrap(), None);
+    assert_eq!(send_level(&db, &f.chat, None).unwrap(), "full");
 
     // A bot that cannot be read any more is not trusted with more.
     db.execute_batch("UPDATE workflow_run_agents SET bot_json = 'broken'")
         .unwrap();
-    assert_eq!(level(Some("full")), Some("readonly"));
+    assert_eq!(level(Some("full")), "readonly");
 }
 
 #[tokio::test]
@@ -440,9 +439,9 @@ async fn a_review_bot_is_sent_at_review() {
     let sends = f.sends();
     assert_eq!(sends.len(), 2);
     assert!(sends.iter().all(|s| s.2.permission == "review"));
-    let level = |requested| session_level(&f.db(), session(&agents[0]), requested).unwrap();
-    assert_eq!(level(Some("full")), Some("review"));
-    assert_eq!(level(Some("readonly")), Some("readonly"));
+    let level = |requested| send_level(&f.db(), session(&agents[0]), requested).unwrap();
+    assert_eq!(level(Some("full")), "review");
+    assert_eq!(level(Some("readonly")), "readonly");
 }
 
 // ----- quitting -----

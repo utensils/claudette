@@ -737,28 +737,18 @@ fn claudette_is_running(pid: u32) -> bool {
     }
 }
 
-/// The level a send into `session` runs at when a bot worked there: the
-/// requested one, but never more than the bot's own, which is also what no
-/// request means. `None` for any other session.
-pub fn session_level(
-    db: &Database,
-    session: &str,
-    requested: Option<&str>,
-) -> rusqlite::Result<Option<&'static str>> {
+/// The access of the bot that works or worked in `session`, or `None` for any
+/// other session. The ceiling of every send into it. One whose bot cannot be
+/// read has the lowest.
+pub fn session_bot(db: &Database, session: &str) -> rusqlite::Result<Option<BotPermission>> {
     let Some(stored) = db.workflow_session_bot(session)? else {
         return Ok(None);
     };
-    let own = stored
+    let copy = stored
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| BotCopy::read(&value).ok())
-        .map_or(BotPermission::Readonly, |copy| copy.bot.permission);
-    let level = match requested.map(str::trim).filter(|r| !r.is_empty()) {
-        None => own,
-        // A level nobody knows is the lowest one, as everywhere else.
-        Some(name) => BotPermission::from_level(name)
-            .unwrap_or(BotPermission::Readonly)
-            .min(own),
-    };
-    Ok(Some(level.as_level()))
+        .and_then(|value| BotCopy::read(&value).ok());
+    Ok(Some(copy.map_or(BotPermission::Readonly, |copy| {
+        copy.bot.permission
+    })))
 }

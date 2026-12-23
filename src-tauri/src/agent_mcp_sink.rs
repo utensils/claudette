@@ -128,7 +128,7 @@ async fn handle_payload(
     let payload =
         match crate::commands::workflow::bot_payload(&app, &chat_session_id, payload).await {
             Ok(answered) => return answered,
-            Err(payload) => payload,
+            Err(payload) => *payload,
         };
     match payload {
         payload @ (BridgePayload::DocSearch(_)

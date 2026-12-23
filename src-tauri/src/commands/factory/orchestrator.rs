@@ -1747,7 +1747,11 @@ pub(crate) fn factory_session(
     db: &Database,
     chat_session_id: &str,
 ) -> Result<orch::SessionFactoryInfo, String> {
-    orch::session_info(db, chat_session_id).map_err(|e| e.to_string())
+    let info = orch::session_info(db, chat_session_id).map_err(|e| e.to_string())?;
+    Ok(orch::SessionFactoryInfo {
+        bot: crate::commands::workflow::session_bot(db, chat_session_id)?,
+        ..info
+    })
 }
 
 /// The level a send into the session runs at: the requested one (`full`

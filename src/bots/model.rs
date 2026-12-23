@@ -48,6 +48,17 @@ impl BotPermission {
     pub fn from_level(level: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|p| p.as_level() == level)
     }
+
+    /// The level a send into a session of a bot with this access runs at: the
+    /// requested one, but never more than the bot's, which is also what no
+    /// request means. A level nobody knows is the lowest.
+    pub fn cap(self, requested: Option<&str>) -> &'static str {
+        let level = match requested.map(str::trim).filter(|r| !r.is_empty()) {
+            None => self,
+            Some(name) => Self::from_level(name).unwrap_or(Self::Readonly).min(self),
+        };
+        level.as_level()
+    }
 }
 
 /// The shape of a bot's answer. The names match a workflow step's `report`.

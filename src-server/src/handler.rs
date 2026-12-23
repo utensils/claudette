@@ -755,11 +755,6 @@ async fn handle_send_chat_message(
     let capped_level =
         claudette::factory::orchestration::send_level(&db, &chat_session_id, permission_level)
             .map_err(|e| e.to_string())?;
-    // A bot's session never runs above the bot's own level.
-    let capped_level =
-        claudette::workflow::executor::session_level(&db, &chat_session_id, permission_level)
-            .map_err(|e| e.to_string())?
-            .map_or(capped_level, str::to_string);
 
     // Save user message.
     let user_msg = ChatMessage {

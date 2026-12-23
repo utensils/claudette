@@ -1282,13 +1282,6 @@ pub async fn send_chat_message(
         &factory_session,
         permission_level.as_deref(),
     );
-    // A bot's session never runs above the bot's own level, whoever sends.
-    let level = crate::commands::workflow::bot_level(
-        &state.db_path,
-        &chat_session_id,
-        permission_level.as_deref(),
-    )?
-    .unwrap_or(level);
     if !claudette::permissions::is_known_level(level) {
         tracing::warn!(
             target: "claudette::chat",

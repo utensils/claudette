@@ -17,11 +17,13 @@
 use serde::Serialize;
 
 use crate::agent_host::turn::{self, RunPhase, TurnAction};
+use crate::bots::BotPermission;
 use crate::db::Database;
 use crate::model::{
     Factory, FactoryEvent, FactoryEventKind, FactoryRun, FactoryStatus, FactoryTask, RoleKind,
     RunStatus,
 };
+use crate::workflow::executor::session_bot;
 
 use super::owner_review::OWNER_CHANGES_REQUESTED;
 use super::runs::{self, RunOutcome, SettleResult};
@@ -72,13 +74,21 @@ pub struct SessionFactoryInfo {
     /// The session has (or had) a review or merge-review run. Every send
     /// into it, from anyone, is capped at the `review` level (D31).
     pub reviewer: bool,
+    /// The access of the workflow bot the session belongs to, which caps
+    /// every send into it. Set by [`send_level`] and by the app, which knows
+    /// without a read that most sessions are no bot's; not by
+    /// [`session_info`].
+    pub bot: Option<BotPermission>,
 }
 
 impl SessionFactoryInfo {
     /// The level a send into this session must use instead of the requested
     /// one, or `None` to leave the request alone.
     pub fn level_cap(&self, requested: Option<&str>) -> Option<&'static str> {
-        self.reviewer.then(|| reviewer_level(requested))
+        match self.bot {
+            Some(bot) => Some(bot.cap(requested)),
+            None => self.reviewer.then(|| reviewer_level(requested)),
+        }
     }
 
     /// The level a send into this session runs at: the requested one
@@ -96,9 +106,11 @@ impl SessionFactoryInfo {
 /// that has no other use for the session's factory info (a standalone
 /// server sharing the app's database). An error must fail the send.
 pub fn send_level(db: &Database, chat_session_id: &str, requested: Option<&str>) -> Result<String> {
-    Ok(session_info(db, chat_session_id)?
-        .effective_level(requested)
-        .to_string())
+    let info = SessionFactoryInfo {
+        bot: session_bot(db, chat_session_id)?,
+        ..session_info(db, chat_session_id)?
+    };
+    Ok(info.effective_level(requested).to_string())
 }
 
 /// Read [`SessionFactoryInfo`] for a session.
@@ -116,6 +128,7 @@ pub fn session_info(db: &Database, chat_session_id: &str) -> Result<SessionFacto
     Ok(SessionFactoryInfo {
         active_run,
         reviewer,
+        bot: None,
     })
 }
 

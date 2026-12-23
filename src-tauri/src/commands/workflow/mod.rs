@@ -4,14 +4,13 @@
 //! Only the window starts bots. No agent tool, IPC method or paired client
 //! reaches [`start_bot_run`]; a test in the core crate checks that.
 
-use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use claudette::agent_host::turn::TurnEnd;
 use claudette::agent_host::{AgentHost, SendSpec};
 use claudette::agent_mcp::protocol::{BridgePayload, BridgeResponse};
-use claudette::bots::WorkspaceTrust;
+use claudette::bots::{BotPermission, WorkspaceTrust};
 use claudette::db::Database;
 use claudette::model::RecipeAgent;
 use claudette::model::workflow::{WorkflowRun, WorkflowRunAgent};
@@ -250,19 +249,16 @@ pub(crate) async fn on_workspace_archived(app: &AppHandle, workspace_id: &str) {
     executor(app).on_workspace_archived(workspace_id).await;
 }
 
-/// The level a send into a bot's session runs at, whoever sends. `None` for
-/// any other session, without reading the database.
-pub(crate) fn bot_level(
-    db_path: &Path,
+/// The access of the bot `chat_session_id` belongs to, which caps every send
+/// into it. `None` for any other session, without reading the database.
+pub(crate) fn session_bot(
+    db: &Database,
     chat_session_id: &str,
-    requested: Option<&str>,
-) -> Result<Option<&'static str>, String> {
+) -> Result<Option<BotPermission>, String> {
     if !RUNTIME.may_be_bot(chat_session_id) {
         return Ok(None);
     }
-    Database::open(db_path)
-        .and_then(|db| executor::session_level(&db, chat_session_id, requested))
-        .map_err(|e| e.to_string())
+    executor::session_bot(db, chat_session_id).map_err(|e| e.to_string())
 }
 
 /// Answers what a bot's session asks of the MCP bridge differently from an
@@ -272,17 +268,15 @@ pub(crate) async fn bot_payload(
     app: &AppHandle,
     chat_session_id: &str,
     payload: BridgePayload,
-) -> Result<BridgeResponse, BridgePayload> {
+) -> Result<BridgeResponse, Box<BridgePayload>> {
     if !RUNTIME.may_be_bot(chat_session_id) {
-        return Err(payload);
+        return Err(Box::new(payload));
     }
     let db_path = app.state::<AppState>().db_path.clone();
-    let is_bot = Database::open(&db_path)
-        .and_then(|db| executor::session_level(&db, chat_session_id, None))
-        .map(|level| level.is_some());
-    match is_bot {
-        Ok(true) => {}
-        Ok(false) => return Err(payload),
+    let bot = Database::open(&db_path).and_then(|db| executor::session_bot(&db, chat_session_id));
+    match bot {
+        Ok(Some(_)) => {}
+        Ok(None) => return Err(Box::new(payload)),
         Err(e) => return Ok(BridgeResponse::err(e.to_string())),
     }
     match payload {
@@ -307,7 +301,7 @@ pub(crate) async fn bot_payload(
         | BridgePayload::CronDelete { .. } => Ok(BridgeResponse::err(
             "a bot's session cannot use this tool; finish with report_submit",
         )),
-        other => Err(other),
+        other => Err(Box::new(other)),
     }
 }
 
@@ -360,12 +354,10 @@ mod tests {
     #[test]
     fn the_chat_calls_every_hook() {
         let count = |source: &str, call: &str| source.matches(call).count();
-        let send = include_str!("../chat/send.rs");
-        assert_eq!(count(send, "commands::workflow::bot_level("), 1);
-        let remote = include_str!("../chat/remote_control.rs");
-        assert_eq!(count(remote, "commands::workflow::bot_level("), 1);
         let turns = include_str!("../factory/orchestrator.rs");
         assert_eq!(count(turns, "commands::workflow::on_turn_end("), 1);
+        // Every send asks `factory_session` for its level; tests there check it.
+        assert_eq!(count(turns, "commands::workflow::session_bot("), 1);
         let stop = include_str!("../chat/lifecycle.rs");
         let hook = stop.find("commands::workflow::on_user_stop(").unwrap();
         assert!(hook < stop.find("halt_turn_then_end(\n").unwrap());
