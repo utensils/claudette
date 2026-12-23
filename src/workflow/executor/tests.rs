@@ -461,6 +461,42 @@ async fn a_review_bot_is_sent_at_review() {
 
 /// Codex and ACP agents ask to leave the sandbox. In a read-only bot's session
 /// the host answers that, and nobody can approve it.
+/// Make the workspace of `chat` one that reviews a pull request.
+fn link_to_pull_request(db: &Database, chat: &str) {
+    db.execute_batch(&format!(
+        "INSERT INTO workspace_scm_links (workspace_id, repo_id, kind, number, url, title, purpose)
+         SELECT w.id, w.repository_id, 'pr', 7, 'https://github.com/o/r/pull/7', 't', 'review'
+         FROM chat_sessions s JOIN workspaces w ON w.id = s.workspace_id WHERE s.id = '{chat}'"
+    ))
+    .unwrap();
+}
+
+/// In a workspace made to review a pull request, a chat may ask the user to
+/// post on it. A bot there may not, and gets the lower of the two limits.
+#[tokio::test]
+async fn a_bot_in_a_review_workspace_cannot_ask_to_post() {
+    use crate::factory::orchestration::session_info;
+    let f = Fixture::new();
+    let review = Bot {
+        permission: BotPermission::Review,
+        ..text_bot("runner", AnswerFormat::Text)
+    };
+    add_app_bot(&f.db(), review);
+    let (_, agents) = f.running(&["talker", "runner"]).await;
+    let db = f.db();
+    link_to_pull_request(&db, &f.chat);
+
+    let chat = session_info(&db, &f.chat).unwrap();
+    assert!(chat.post_url().is_some());
+    for (agent, level) in agents.iter().zip(["readonly", "review"]) {
+        let info = session_info(&db, session(agent)).unwrap();
+        assert!(info.project_review.is_some());
+        assert_eq!(info.post_url(), None, "{}", agent.bot);
+        assert_eq!(info.effective_level(Some("full")), level);
+        assert_eq!(info.effective_level(None), level);
+    }
+}
+
 #[tokio::test]
 async fn nobody_can_approve_a_write_in_a_read_only_bots_session() {
     use crate::agent::codex_app_server::CodexPermissionLevel as Level;

@@ -95,7 +95,12 @@ export function useChatPanelSessionLifecycle({
     getAppSetting(`permission_level:${activeSessionId}`)
       .then((val) => {
         if (cancelled) return;
-        if (val === "readonly" || val === "standard" || val === "full") {
+        if (
+          val === "readonly" ||
+          val === "standard" ||
+          val === "full" ||
+          val === "review"
+        ) {
           setPermissionLevel(activeSessionId, val);
         }
       })

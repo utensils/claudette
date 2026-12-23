@@ -78,7 +78,10 @@ pub(crate) const METHODS: &[&str] = &[
     "rename_chat_session",
     "archive_chat_session",
     "create_workspace",
+    "create_review_workspace",
     "archive_workspace",
+    "allow_workspace_code",
+    "workspace_code_head",
     "delete_workspaces_bulk",
     "send_chat_message",
     "steer_queued_chat_message",
@@ -554,7 +557,21 @@ async fn dispatch_method(
         "rename_chat_session" => handle_rename_chat_session(app, params).await,
         "archive_chat_session" => handle_archive_chat_session(app, params).await,
         "create_workspace" => handle_create_workspace(app, params).await,
+        "create_review_workspace" => {
+            crate::commands::review_workspace::ipc_create(app, params).await
+        }
         "archive_workspace" => handle_archive_workspace(app, params).await,
+        "allow_workspace_code" => {
+            let id = string_param(params, "workspace_id")?;
+            let head_sha = params.get("head_sha").and_then(|v| v.as_str());
+            crate::commands::workspace_code_trust::ipc_allow(app, caller, &id, head_sha).await
+        }
+        "workspace_code_head" => {
+            let id = string_param(params, "workspace_id")?;
+            let state = app_state(app)?;
+            let head = crate::commands::workspace_code_trust::head(&id, &state).await?;
+            Ok(json!({ "head_sha": head }))
+        }
         "delete_workspaces_bulk" => handle_delete_workspaces_bulk(app, params).await,
         "send_chat_message" => handle_send_chat_message(app, params).await,
         "steer_queued_chat_message" => handle_steer_queued_chat_message(app, params).await,
@@ -765,7 +782,8 @@ fn pending_controls_for_session(
                 PendingAgentControlKind::AskUserQuestion
             } else if pending.tool_name == "ExitPlanMode" {
                 PendingAgentControlKind::ExitPlanMode
-            } else if claudette::agent::is_codex_approval_tool_name(&pending.tool_name)
+            } else if pending.tool_name == "Bash"
+                || claudette::agent::is_codex_approval_tool_name(&pending.tool_name)
                 || claudette::agent::is_antigravity_acp_control_input(&pending.original_input)
             {
                 PendingAgentControlKind::Approval
@@ -1918,17 +1936,18 @@ fn build_workspace_info(
             .unwrap_or_else(|| repo.path.clone()),
         repo_path: repo.path,
         repo_id: Some(workspace.repository_id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace(&db, &workspace.id)),
     })
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use claudette::model::{Repository, Workspace, WorkspaceStatus};
     use serde_json::json;
     use std::collections::HashMap;
 
-    fn make_repo(id: &str) -> Repository {
+    pub(crate) fn make_repo(id: &str) -> Repository {
         Repository {
             id: id.into(),
             path: format!("/tmp/{id}"),
@@ -1950,7 +1969,7 @@ mod tests {
         }
     }
 
-    fn make_workspace(id: &str, repo_id: &str) -> Workspace {
+    pub(crate) fn make_workspace(id: &str, repo_id: &str) -> Workspace {
         Workspace {
             id: id.into(),
             repository_id: repo_id.into(),
@@ -1964,6 +1983,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         }
     }
 
@@ -2008,7 +2028,7 @@ mod tests {
         }
     }
 
-    fn fresh_agent_state(
+    pub(crate) fn fresh_agent_state(
         session_id: &str,
         active_pid: Option<u32>,
     ) -> crate::state::AgentSessionState {
@@ -2064,6 +2084,8 @@ mod tests {
             "submit_agent_approval",
             "submit_plan_approval",
             "steer_queued_chat_message",
+            "allow_workspace_code",
+            "workspace_code_head",
         ] {
             assert!(METHODS.contains(&method), "{method} missing from METHODS");
         }
@@ -2285,6 +2307,24 @@ mod tests {
         assert_eq!(controls[1].kind, PendingAgentControlKind::ExitPlanMode);
     }
 
+    /// A paired client must show a reviewer's post as an approval.
+    #[test]
+    fn pending_controls_classify_a_review_post_as_an_approval() {
+        let mut agent = fresh_agent_state("s-post", None);
+        agent.pending_permissions.insert(
+            "toolu_post".into(),
+            crate::state::PendingPermission {
+                child_owned: false,
+                request_id: "req-1".into(),
+                tool_name: "Bash".into(),
+                original_input: json!({"command": "gh pr review 7 --approve"}),
+            },
+        );
+        let controls = pending_controls_for_session(Some(&agent));
+        assert_eq!(controls[0].kind, PendingAgentControlKind::Approval);
+        assert!(METHODS.contains(&"create_review_workspace"));
+    }
+
     #[test]
     fn pending_controls_classify_codex_and_acp_approvals() {
         let mut agent = fresh_agent_state("s-approvals", None);
@@ -2356,6 +2396,7 @@ mod tests {
                 sort_order: 0,
                 input_values: None,
                 sleeping: false,
+                code_trust: claudette::model::CodeTrust::Trusted,
             })
             .unwrap();
         }

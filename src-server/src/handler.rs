@@ -316,6 +316,17 @@ pub async fn dispatch(
             let workspace_id = param_str(&params, "workspace_id");
             handle_restore_workspace(state, &workspace_id).await
         }
+        "allow_workspace_code" => {
+            let workspace_id = param_str(&params, "workspace_id");
+            let head_sha = param_str(&params, "head_sha");
+            handle_allow_workspace_code(state, &workspace_id, &head_sha).await
+        }
+        "workspace_code_head" => {
+            let workspace_id = param_str(&params, "workspace_id");
+            let mut db = open_db(state)?;
+            let head = claudette::ops::code_trust::head(&mut db, &workspace_id).await;
+            Ok(json!({ "head_sha": head.map_err(|e| e.to_string())? }))
+        }
         "load_diff_files" => {
             let workspace_id = param_str(&params, "workspace_id");
             handle_load_diff_files(state, &workspace_id).await
@@ -563,10 +574,6 @@ pub async fn resolve_workspace_env(
     worktree_path: &str,
     disabled: std::collections::HashSet<String>,
 ) -> claudette::env_provider::ResolvedEnv {
-    let Some(plugins_lock) = state.plugins.as_ref() else {
-        return claudette::env_provider::ResolvedEnv::default();
-    };
-
     let ws_info = claudette::plugin_runtime::host_api::WorkspaceInfo {
         id: ws.id.clone(),
         name: ws.name.clone(),
@@ -574,6 +581,13 @@ pub async fn resolve_workspace_env(
         worktree_path: worktree_path.to_string(),
         repo_path: repo.map(|r| r.path.clone()).unwrap_or_default(),
         repo_id: Some(ws.repository_id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            &state.db_path,
+            &ws.id,
+        )),
+    };
+    let Some(plugins_lock) = state.plugins.as_ref() else {
+        return claudette::env_provider::resolve_without_plugins(&ws_info).await;
     };
     let registry = plugins_lock.read().await;
     claudette::env_provider::resolve_with_registry(
@@ -755,6 +769,8 @@ async fn handle_send_chat_message(
     let capped_level =
         claudette::factory::orchestration::send_level(&db, &chat_session_id, permission_level)
             .map_err(|e| e.to_string())?;
+    let session_rules = claudette::pr_review::rules::session_rules(&db, &chat_session_id)
+        .map_err(|e| e.to_string())?;
 
     // Save user message.
     let user_msg = ChatMessage {
@@ -867,6 +883,18 @@ async fn handle_send_chat_message(
             session_exited_plan: false,
         }
     });
+
+    // The user allowed this workspace's code (or it became untrusted) since
+    // the process started: restart it on the same conversation. Checked
+    // before the env drift below, which would start a new conversation.
+    if session.persistent_session.is_some()
+        && claudette::code_trust::gate_moved(&session.session_resolved_env, &resolved_env.vars)
+    {
+        session.persistent_session = None;
+        session.active_pid = None;
+        session.session_resolved_env = Default::default();
+        session.pending_permissions.clear();
+    }
 
     // Env-provider drift teardown: the env baked into a running agent's
     // env is fixed at spawn time, so the subprocess won't see `.envrc` /
@@ -981,6 +1009,7 @@ async fn handle_send_chat_message(
         review_session: level == "review",
         additional_dirs,
         claude_artifact_opt_in: claudette::documents::settings::claude_artifact_opt_in(&db),
+        session_rules,
     };
     if backend_id.as_deref().is_some_and(|id| id != "anthropic") {
         tracing::warn!(
@@ -1541,9 +1570,24 @@ pub async fn handle_submit_approval(
     {
         return Err(refusal.to_string());
     }
+    // So does a pull request review. This server queues no post for approval,
+    // so there only a plan can be approved.
+    let project_review = approved
+        && claudette::factory::orchestration::session_info(&open_db(state)?, chat_session_id)
+            .map_err(|e| format!("Failed to check review ceiling: {e}"))?
+            .project_review
+            .is_some();
     let (pending, ps) = {
         let mut agents = state.agents.write().await;
         let session = agents.get_mut(chat_session_id).ok_or("Session not found")?;
+        if project_review
+            && session
+                .pending_permissions
+                .get(tool_use_id)
+                .is_some_and(|p| p.tool_name != "ExitPlanMode")
+        {
+            return Err(claudette::agent::review_gate::PROJECT_REVIEW_REFUSED.to_string());
+        }
         let ps = session
             .persistent_session
             .clone()
@@ -1752,6 +1796,7 @@ async fn handle_create_workspace(
         input_values: input_values.as_ref(),
         base_branch_override: None,
         branch_name_override: None,
+        code_trust: claudette::model::CodeTrust::Trusted,
     };
     let out = if preserve_supplied_name {
         ops_workspace::create_preserving_supplied_name(
@@ -1894,6 +1939,40 @@ pub async fn handle_restore_workspace(
     }))
 }
 
+/// "Allow for this workspace" from a paired client. Emits
+/// `workspaces-changed` so every client's banner goes away.
+pub async fn handle_allow_workspace_code(
+    state: &ServerState,
+    workspace_id: &str,
+    head_sha: &str,
+) -> Result<serde_json::Value, String> {
+    use claudette::ops::{NoopHooks, code_trust};
+
+    let mut db = open_db(state)?;
+    let changed = code_trust::allow(&mut db, &NoopHooks, workspace_id, head_sha)
+        .await
+        .map_err(|e| e.to_string())?;
+    let workspace = db
+        .list_workspaces()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|w| w.id == workspace_id);
+    if let Some(worktree) = workspace.as_ref().and_then(|w| w.worktree_path.as_deref()) {
+        state
+            .env_cache
+            .invalidate(std::path::Path::new(worktree), None);
+    }
+    state.emit(json!({
+        "event": "workspaces-changed",
+        "payload": {
+            "kind": "code_trust_changed",
+            "workspace_id": workspace_id,
+            "workspace": workspace,
+        },
+    }));
+    Ok(json!({ "changed": changed }))
+}
+
 async fn handle_load_diff_files(
     state: &ServerState,
     workspace_id: &str,
@@ -1988,6 +2067,9 @@ async fn handle_spawn_pty(
     cmd.cwd(cwd);
 
     // Inject workspace context env vars (best-effort — DB lookup may fail).
+    let stored_trust = open_db(state).map_or(claudette::model::CodeTrust::Untrusted, |db| {
+        claudette::code_trust::for_workspace(&db, workspace_id)
+    });
     if let Ok(db) = open_db(state)
         && let Ok(wss) = db.list_workspaces()
         && let Some(ws) = wss.iter().find(|w| w.id == workspace_id)
@@ -2006,6 +2088,17 @@ async fn handle_spawn_pty(
         let ws_env = claudette::env::WorkspaceEnv::from_workspace(ws, repo_path, default_branch);
         for (k, v) in ws_env.vars() {
             cmd.env(k, v);
+        }
+    }
+
+    let dir = std::path::Path::new(cwd);
+    if claudette::code_trust::effective(stored_trust, dir).is_untrusted() {
+        let overlay =
+            claudette::code_trust::git_guard::env_overlay(dir, |key| std::env::var(key).ok()).await;
+        for (k, v) in overlay {
+            if let Some(v) = v {
+                cmd.env(k, v);
+            }
         }
     }
 
@@ -2443,6 +2536,7 @@ mod tests {
                 sort_order: 0,
                 input_values: None,
                 sleeping: false,
+                code_trust: claudette::model::CodeTrust::Trusted,
             })
             .unwrap();
         }
@@ -2500,12 +2594,37 @@ mod tests {
         )
         .unwrap();
         mark_running(&db, &rev_run.id, "rev-ws", rev_session).unwrap();
+        // A project-page review, which is not a factory session.
+        let mut pr_ws = db.list_workspaces().unwrap().remove(0);
+        pr_ws.id = "pr-ws".into();
+        pr_ws.name = "review-7".into();
+        pr_ws.branch_name = "review-7".into();
+        let link = claudette::db::NewReviewLink {
+            number: 7,
+            url: "u",
+            title: "t",
+            head_sha: "a",
+        };
+        db.insert_review_workspace(&pr_ws, link).unwrap();
+        let pr_session = db
+            .default_session_id_for_workspace("pr-ws")
+            .unwrap()
+            .unwrap();
         drop(db);
 
         let state = ServerState::new(db_path, dir.path().join("worktrees"));
         let plain_session = "plain-s";
-        for sid in [rev_session, plain_session] {
+        for sid in [rev_session, plain_session, &pr_session] {
             let mut pending_permissions = std::collections::HashMap::new();
+            pending_permissions.insert(
+                "command-1".to_string(),
+                crate::ws::PendingPermission {
+                    child_owned: false,
+                    request_id: "req-2".to_string(),
+                    tool_name: "codex_request_command_approval".to_string(),
+                    original_input: json!({ "command": "git push" }),
+                },
+            );
             pending_permissions.insert(
                 "plan-1".to_string(),
                 crate::ws::PendingPermission {
@@ -2564,6 +2683,18 @@ mod tests {
                 err.contains(expected),
                 "{sid} approved={approved} {kind:?}: expected {expected}, got: {err}"
             );
+        }
+        // In a pull request review a plan can be approved, a command cannot.
+        for (id, approved, expected) in [
+            ("command-1", true, "review_permission_ceiling"),
+            ("command-1", false, not_active),
+            ("plan-1", true, not_active),
+        ] {
+            let kind = ApprovalKind::AnyApprovalTool;
+            let err = handle_submit_approval(&state, &pr_session, id, approved, None, kind)
+                .await
+                .unwrap_err();
+            assert!(err.contains(expected), "{id} approved={approved}: {err}");
         }
         assert_eq!(
             claudette::factory::orchestration::REVIEW_APPROVAL_REFUSED,

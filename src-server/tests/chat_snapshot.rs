@@ -72,6 +72,7 @@ fn make_workspace(id: &str, repo_id: &str) -> Workspace {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: claudette::model::CodeTrust::Trusted,
     }
 }
 

@@ -286,6 +286,10 @@ impl AcpSession {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| dialect.default_label())
             .to_string();
+        crate::code_trust::agent::refuse_acp(
+            crate::code_trust::for_spawn(working_dir, options.resolved_env.as_ref()),
+            &agent_label,
+        )?;
         let harness_name = options
             .harness_name
             .as_deref()

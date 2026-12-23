@@ -56,8 +56,14 @@ vi.mock("../fuzzy-finder/FuzzyFinder", () => ({ FuzzyFinder: () => <div /> }));
 vi.mock("../command-palette/CommandPalette", () => ({ CommandPalette: () => <div /> }));
 vi.mock("./Dashboard", () => ({ Dashboard: () => <div /> }));
 vi.mock("../modals/ModalRouter", () => ({ ModalRouter: () => <div /> }));
+vi.mock("./AllowCodeRequestDialog", () => ({ AllowCodeRequestDialog: () => <div /> }));
 vi.mock("../settings/SettingsPage", () => ({ SettingsPage: () => <div /> }));
 vi.mock("./ResizeHandle", () => ({ ResizeHandle: () => <div /> }));
+vi.mock("./UntrustedCodeBanner", () => ({
+  UntrustedCodeBanner: ({ workspaceId }: { workspaceId: string }) => (
+    <div data-testid="untrusted-code-banner">{workspaceId}</div>
+  ),
+}));
 vi.mock("./Toast", () => ({ ToastContainer: () => <div /> }));
 vi.mock("../shared/AppTooltip", () => ({ AppTooltip: () => <div /> }));
 vi.mock("../../hooks/useSubagentRunSync", () => ({ useSubagentRunSync: () => {} }));
@@ -118,6 +124,19 @@ describe("AppLayout terminal owner", () => {
     const container = await renderAppLayout();
 
     expect(container.querySelector('[data-testid="terminal-panel"]')).not.toBeNull();
+  });
+
+  it("has one untrusted-code banner for every view of a workspace", async () => {
+    const banner = '[data-testid="untrusted-code-banner"]';
+    expect((await renderAppLayout()).querySelector(banner)).toBeNull();
+
+    store.selectedWorkspaceId = "ws-1";
+    for (const diffSelectedFile of [null, "a.ts"]) {
+      store.diffSelectedFile = diffSelectedFile;
+      const found = (await renderAppLayout()).querySelectorAll(banner);
+      expect([...found].map((el) => el.textContent)).toEqual(["ws-1"]);
+      expect(found[0].closest('[aria-hidden="true"]')).toBeNull();
+    }
   });
 
   it("has no bottom terminal panel: the chat shows until a terminal tab is selected", async () => {

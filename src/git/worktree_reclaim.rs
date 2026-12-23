@@ -192,9 +192,16 @@ mod tests {
 
         let base = tempfile::tempdir().unwrap();
         let wt = base.path().join("wt");
-        let wt_path = create_worktree(repo_path, branch, wt.to_str().unwrap(), None, None)
-            .await
-            .unwrap();
+        let wt_path = create_worktree(
+            repo_path,
+            branch,
+            wt.to_str().unwrap(),
+            None,
+            None,
+            crate::model::CodeTrust::Trusted,
+        )
+        .await
+        .unwrap();
         (repo, base, wt_path)
     }
 
@@ -280,9 +287,14 @@ mod tests {
             .await
             .unwrap();
 
-        let restored = restore_worktree(repo_path, "claudette/kept", &wt_path)
-            .await
-            .unwrap();
+        let restored = restore_worktree(
+            repo_path,
+            "claudette/kept",
+            &wt_path,
+            crate::model::CodeTrust::Trusted,
+        )
+        .await
+        .unwrap();
 
         assert_eq!(restored, wt_path);
         assert_eq!(current_branch(&wt_path).await.unwrap(), "claudette/kept");
@@ -298,6 +310,7 @@ mod tests {
             repo.path().to_str().unwrap(),
             "claudette/elsewhere",
             other.to_str().unwrap(),
+            crate::model::CodeTrust::Trusted,
         )
         .await;
 

@@ -7,6 +7,7 @@ pub mod interaction;
 pub mod lifecycle;
 mod naming;
 pub mod remote_control;
+pub(crate) mod review_posts;
 pub mod send;
 pub mod session;
 pub(crate) mod session_end;

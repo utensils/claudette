@@ -112,7 +112,9 @@ pub(crate) async fn build_agent_command(
         crate::env::wait_for_shell_env_probe().await;
     }
 
-    let wrapped_argv = resolved_env.and_then(|env| {
+    let trust = crate::code_trust::for_spawn(working_dir, resolved_env);
+    // `nix develop` evaluates the worktree's flake.
+    let wrapped_argv = resolved_env.filter(|_| trust.is_trusted()).and_then(|env| {
         crate::env_provider::nix_develop_command_wrap(working_dir, env, program, args)
     });
 
@@ -142,6 +144,7 @@ pub(crate) async fn build_agent_command(
     if !wrapped_in_nix_develop && let Some(env) = resolved_env {
         apply_resolved_env_to_command(&mut command, env);
     }
+    crate::code_trust::git_guard::guard_command_env(&mut command, working_dir).await;
 
     AgentCommand {
         command,

@@ -217,6 +217,7 @@ mod tests {
             wt_dir.to_str().unwrap(),
             None,
             None,
+            crate::model::CodeTrust::Trusted,
         )
         .await
         .unwrap();
@@ -255,6 +256,7 @@ mod tests {
             wt_dir.to_str().unwrap(),
             None,
             None,
+            crate::model::CodeTrust::Trusted,
         )
         .await
         .unwrap();
@@ -273,6 +275,7 @@ mod tests {
             wt_dir.to_str().unwrap(),
             None,
             None,
+            crate::model::CodeTrust::Trusted,
         )
         .await
         .unwrap();

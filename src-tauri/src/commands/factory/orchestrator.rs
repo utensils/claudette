@@ -1610,6 +1610,8 @@ pub(crate) struct TurnObserver {
     /// When this turn last recorded activity, to record at most once per
     /// [`super::stall::ACTIVITY_EVERY`].
     last_noted: Option<std::time::Instant>,
+    /// The pull request review this turn carries out, if any.
+    review: Option<crate::commands::review_workspace::ReviewTurn>,
 }
 
 impl TurnObserver {
@@ -1634,6 +1636,7 @@ impl TurnObserver {
         }
         Self {
             session: Some(chat_session_id.to_string()),
+            review: crate::commands::review_workspace::ReviewTurn::claim(chat_session_id),
             ..Default::default()
         }
     }
@@ -1649,6 +1652,9 @@ impl TurnObserver {
         event: &AgentEvent,
         now: chrono::DateTime<chrono::Utc>,
     ) {
+        if let Some(review) = self.review.as_mut() {
+            review.observe(event);
+        }
         if let AgentEvent::Stream(StreamEvent::Result { subtype, .. }) = event
             && self.result_ok.is_none()
         {
@@ -1678,7 +1684,10 @@ impl TurnObserver {
 
     /// Report the turn end in the background; never blocks the stream. A
     /// session in no factory spawns nothing.
-    pub(crate) fn finish(self, app: &AppHandle, chat_session_id: &str) {
+    pub(crate) fn finish(mut self, app: &AppHandle, chat_session_id: &str) {
+        if let Some(review) = self.review.take() {
+            review.finish(app);
+        }
         crate::commands::workflow::on_turn_end(app, chat_session_id, &self);
         if !is_member(super::host::app_runtime(), chat_session_id) {
             return;

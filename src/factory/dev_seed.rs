@@ -265,6 +265,7 @@ impl<'a> Seeder<'a> {
                 sort_order: 0,
                 input_values: None,
                 sleeping: false,
+                code_trust: crate::model::CodeTrust::Trusted,
             })
             .map_err(err)?;
         let session = self

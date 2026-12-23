@@ -137,7 +137,12 @@ pub fn build_permission_response(
     } else {
         // The session state carries no level, so the reviewer wording keys
         // on the review tool list. Wording only: the deny is the same.
-        let msg = if crate::permissions::is_review_tools(session_allowed_tools) {
+        let review = crate::permissions::is_review_tools(session_allowed_tools);
+        let msg = if review && tool_name == "Bash" {
+            // Some commands work, so say which: told only "no", the agent
+            // stops trying and never sees the diff.
+            crate::permissions::review_read_refusal()
+        } else if review {
             format!("{tool_name} is not available to reviewers.")
         } else {
             format!(
@@ -940,13 +945,21 @@ mod tests {
         ] {
             let response = build_permission_response(&review, false, false, "Bash", &bash(cmd));
             assert_eq!(response["behavior"], "deny", "{cmd}");
-            assert_eq!(response["message"], "Bash is not available to reviewers.");
+            assert_eq!(
+                response["message"],
+                crate::permissions::review_read_refusal(),
+                "{cmd}"
+            );
         }
         // Only Bash, only a string command, only the review list.
         let gh = bash("gh pr view 1");
         for tool in ["PowerShell", "Write", "mcp__x__y"] {
             let response = build_permission_response(&review, false, false, tool, &gh);
             assert_eq!(response["behavior"], "deny", "{tool}");
+            assert_eq!(
+                response["message"],
+                format!("{tool} is not available to reviewers.")
+            );
         }
         let response =
             build_permission_response(&review, false, false, "Bash", &json!({ "command": 1 }));
