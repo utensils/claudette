@@ -3988,10 +3988,11 @@ mod tests {
                 panic!("expected a permission response for {tool}");
             };
             assert_eq!(response["behavior"], "deny", "{tool} {input}");
-            assert_eq!(
-                response["message"],
-                format!("{tool} is not available to reviewers.")
-            );
+            let message = match tool {
+                "Bash" => claudette::permissions::review_read_refusal(),
+                _ => format!("{tool} is not available to reviewers."),
+            };
+            assert_eq!(response["message"], message);
             assert!(session.pending_permissions.is_empty());
             assert!(!session.needs_attention);
         }

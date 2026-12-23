@@ -13,6 +13,7 @@
 //! invokes the GUI's own hook implementation over IPC.
 
 pub mod code_trust;
+mod review_base;
 pub mod review_changes;
 pub mod review_runs;
 pub mod review_turns;

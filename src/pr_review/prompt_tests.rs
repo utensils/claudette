@@ -19,7 +19,7 @@ fn the_default_prompt_is_the_agreed_text() {
         DEFAULT_REVIEW_PROMPT,
         "Review pull request {number}: {title}\n{url}\n\nThis workspace is checked out at the pull request's latest commit. Read the diff against {base}, then the code it touches.\n\nLead with real problems, worst first, each with a file and line. Skip style nits. Say what you didn't check.\n\nShow me the review here. Don't post to GitHub until I ask."
     );
-    let built = build_review_prompt(DEFAULT_REVIEW_PROMPT, &PR, None, None);
+    let built = build_review_prompt(DEFAULT_REVIEW_PROMPT, &PR, None, None, None);
     assert!(built.starts_with(
         "Review pull request 1342: Fix the parser\nhttps://github.com/o/r/pull/1342\n\n"
     ));
@@ -200,15 +200,29 @@ fn a_value_can_not_start_a_slash_command() {
 const OLD: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "2222222222222222222222222222222222222222";
 
+fn whole(stale: bool) -> BaseDiff {
+    BaseDiff {
+        command: "git diff origin/feat/mobile...HEAD".to_string(),
+        stale,
+    }
+}
+
 #[test]
 fn a_second_review_asks_only_about_the_new_commits() {
     let again = ReviewAgain::since(OLD, NEW, true).unwrap();
-    let out = build_review_prompt("Review {number}.\n", &PR, Some(&again), None);
+    let out = build_review_prompt(
+        "Review {number}.\n",
+        &PR,
+        Some(&again),
+        Some(&whole(false)),
+        None,
+    );
     assert!(
         out.starts_with("Review 1342.\n\nYou have reviewed"),
         "{out}"
     );
     assert!(out.contains(&format!("only the new commits, {OLD}..{NEW}.")));
+    assert!(!out.contains("...HEAD"), "not the whole diff too: {out}");
 }
 
 /// Then the whole pull request is reviewed.
@@ -231,11 +245,40 @@ fn the_note_comes_last_as_typed() {
         "R",
         &PR,
         ReviewAgain::since(OLD, NEW, true).as_ref(),
+        None,
         Some("  Mind {title}\r\nand @src/lib.rs "),
     );
     assert!(
         out.ends_with("now fixed.\n\n  Mind {title}\nand @src/lib.rs "),
         "{out:?}"
     );
-    assert_eq!(build_review_prompt("R", &PR, None, Some(" \r\n")), "R");
+    assert_eq!(
+        build_review_prompt("R", &PR, None, None, Some(" \r\n")),
+        "R"
+    );
+}
+
+#[test]
+fn a_whole_review_names_its_diff_command_before_the_note() {
+    assert_eq!(
+        build_review_prompt("R\n", &PR, None, Some(&whole(false)), Some("Mind x")),
+        "R\n\nThe diff against the base branch: `git diff origin/feat/mobile...HEAD`\n\nMind x"
+    );
+}
+
+#[test]
+fn an_old_base_branch_is_never_passed_off_as_current() {
+    assert_eq!(
+        build_review_prompt("R", &PR, None, Some(&whole(true)), None),
+        "R\n\nThe base branch could not be updated, so `git diff origin/feat/mobile...HEAD` may \
+         show changes that don't belong to this pull request. Go by `gh pr diff 1342` instead. If \
+         you can't, say so in your review."
+    );
+    // `gh` can't read a GitLab merge request.
+    let mr = PullRequestVars {
+        url: "https://gitlab.com/o/r/-/merge_requests/1342",
+        ..PR
+    };
+    let out = build_review_prompt("R", &mr, None, Some(&whole(true)), None);
+    assert!(out.ends_with("this pull request. Say so in your review."));
 }

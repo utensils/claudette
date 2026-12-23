@@ -20,6 +20,8 @@
 
 use serde::Serialize;
 
+use crate::permissions::is_pull_request_url;
+
 /// The prompt used when neither the user nor the repository set one.
 pub const DEFAULT_REVIEW_PROMPT: &str = "\
 Review pull request {number}: {title}
@@ -43,6 +45,33 @@ pub struct PullRequestVars<'a> {
     pub base: &'a str,
 }
 
+/// How to see the whole diff of a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BaseDiff {
+    /// From [`crate::permissions::base_diff_command`].
+    pub command: String,
+    /// The base branch could not be brought up to date.
+    pub stale: bool,
+}
+
+impl BaseDiff {
+    fn text(&self, pr: &PullRequestVars<'_>) -> String {
+        let command = &self.command;
+        if !self.stale {
+            return format!("The diff against the base branch: `{command}`");
+        }
+        let instead = if is_pull_request_url(pr.url, pr.number) {
+            format!("Go by `gh pr diff {}` instead. If you can't, s", pr.number)
+        } else {
+            "S".to_string()
+        };
+        format!(
+            "The base branch could not be updated, so `{command}` may show changes that don't \
+             belong to this pull request. {instead}ay so in your review."
+        )
+    }
+}
+
 impl PullRequestVars<'_> {
     fn value(&self, name: &str) -> Option<String> {
         let text = match name {
@@ -56,6 +85,13 @@ impl PullRequestVars<'_> {
         };
         Some(one_line(text))
     }
+}
+
+/// The command that shows the pull request's own commits in `range`. Not `git
+/// diff`: once the author merges the base branch in, that also shows what other
+/// people merged there.
+pub(super) fn new_commits_command(range: &str) -> String {
+    format!("git log -p --first-parent --no-merges {range}")
 }
 
 /// The commits a review is narrowed to when an earlier one covered the rest.
@@ -83,27 +119,33 @@ impl ReviewAgain {
     }
 
     fn text(&self) -> String {
+        let range = format!("{}..{}", self.reviewed, self.head);
         format!(
             "You have reviewed this pull request before. This time review only the new commits, \
-             {}..{}. Read the code around them where you need to. Don't repeat earlier findings, \
-             but say which of them are now fixed.",
-            self.reviewed, self.head
+             {range}. See them with `{command}`. Read the code around them where you need to. \
+             Don't repeat earlier findings, but say which of them are now fixed.",
+            command = new_commits_command(&range),
         )
     }
 }
 
 /// The message that starts a review: `template` with the pull request's values
-/// in it, then what changed since the last review, then `note`, the user's own
-/// words for this one review. Only `template` has variables.
+/// in it, then what changed since the last review or else how to see
+/// the whole diff, then `note`, the user's own words for this one review.
+/// Only `template` has variables.
 pub fn build_review_prompt(
     template: &str,
     pr: &PullRequestVars<'_>,
     again: Option<&ReviewAgain>,
+    base_diff: Option<&BaseDiff>,
     note: Option<&str>,
 ) -> String {
     let mut prompt = substitute(template, pr);
     let note = note.and_then(|n| super::set_text(Some(n)));
-    for part in again.map(ReviewAgain::text).into_iter().chain(note) {
+    let scope = again
+        .map(ReviewAgain::text)
+        .or_else(|| base_diff.map(|diff| diff.text(pr)));
+    for part in scope.into_iter().chain(note) {
         prompt.truncate(prompt.trim_end().len());
         prompt.push_str("\n\n");
         prompt.push_str(&part);
