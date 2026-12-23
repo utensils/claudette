@@ -8,7 +8,7 @@ use std::time::Duration;
 use claudette::db::Database;
 use claudette::factory::journal;
 use claudette::factory::recipe::default_recipe;
-use claudette::factory::runs::{self, PlanRun};
+use claudette::factory::runs::{self, PlanRun, RunOutcome};
 use claudette::factory::state::{self as fstate, NewFactory, NewTask};
 use claudette::model::factory_review_loop::{LoopThen, ReviewLoop};
 use claudette::model::{
@@ -631,21 +631,34 @@ async fn a_plan_is_compared_with_the_workflow_engine() {
     );
     let t = f.add_task("Compared", &[]);
     advance_with(&f.host, &f.factory.id).await;
-    for (kind, report) in [
-        (RoleKind::Implement, worker_ok("built")),
-        (RoleKind::Review, review_blocking("fix panic")),
-        (RoleKind::Fix, worker_ok("fixed")),
-    ] {
-        wait_for("next run", || f.active_run_of(&t.id, kind).is_some()).await;
-        let run = f.active_run_of(&t.id, kind).unwrap();
-        let session = run.chat_session_id.as_deref().unwrap();
-        f.fake.set_idle(session);
-        submit_report_with(&f.host, session, report).unwrap();
-    }
-    wait_for("owner asked", || {
-        f.task_now(&t.id).stage == TaskStage::AwaitingApproval
-    })
-    .await;
+    // Settled behind the app's back: a report would wake it on another
+    // thread, whose log is not read here.
+    let settle = |run: &str, summary: &str| {
+        let report = Some(worker_ok(summary));
+        runs::settle_run(&f.db(), run, RunOutcome::Completed { report }).unwrap();
+    };
+    let first = f.active_run_of(&t.id, RoleKind::Implement).unwrap();
+    settle(&first.id, "built");
+    let fix = PlanRun {
+        factory_id: f.factory.id.clone(),
+        task_id: Some(t.id.clone()),
+        role_kind: RoleKind::Fix,
+        role_id: "fix".into(),
+        agent: Default::default(),
+        permission: Some("full".into()),
+        deadline_at: None,
+        choice_reason: None,
+        parent_run_id: Some(first.id.clone()),
+        case_insensitive_paths: false,
+    };
+    let fix = runs::plan_run(&f.db(), fix).unwrap();
+    let workspace = first.workspace_id.as_deref().unwrap();
+    let session = first.chat_session_id.as_deref().unwrap();
+    runs::mark_running(&f.db(), &fix.id, workspace, session).unwrap();
+    settle(&fix.id, "fixed");
+    advance_with(&f.host, &f.factory.id).await;
+    // The factory did as planned all the same.
+    assert_eq!(f.task_now(&t.id).stage, TaskStage::AwaitingApproval);
     let log = String::from_utf8(lines.lock().unwrap().clone()).unwrap();
     let compared: Vec<&str> = log
         .lines()
