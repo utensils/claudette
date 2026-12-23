@@ -365,11 +365,7 @@ async fn editor_of(
         return Ok(recorded);
     }
     let Some(known) = known else { return Ok(None) };
-    if live
-        .await
-        .get(&known.session_id)
-        .is_some_and(|l| !l.idle())
-    {
+    if live.await.get(&known.session_id).is_some_and(|l| !l.idle()) {
         return Ok(Some(known));
     }
     let mut seen = lock(&turn.seen);
@@ -388,7 +384,11 @@ pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Op
             owner.pid() == std::process::id() || claudette_is_running(owner.pid())
         };
         if !session_bot(db, &row.session_id)?.is_some_and(|access| access.edits_files())
-            || !row.claimed_by.as_deref().and_then(ClaimOwner::parse).is_some_and(alive)
+            || !row
+                .claimed_by
+                .as_deref()
+                .and_then(ClaimOwner::parse)
+                .is_some_and(alive)
         {
             continue;
         }

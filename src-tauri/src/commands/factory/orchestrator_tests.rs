@@ -522,6 +522,21 @@ async fn a_run_stopped_during_setup_unlinks_its_workspace() {
     );
 }
 
+/// A brief that meets a bot editing files waits for it: the run neither
+/// fails nor gets the brief twice.
+#[tokio::test]
+async fn a_brief_waits_for_a_bot_that_edits_files() {
+    let f = fx();
+    *f.fake.busy_sends.lock().unwrap() = 1;
+    let task = f.task("t");
+    let worker = spawn_run_with(&f.host, f.spawn_input(&task)).await.unwrap();
+    assert_eq!(*f.fake.busy_sends.lock().unwrap(), 0);
+    let sends = f.sends_to(&worker.chat_session_id);
+    assert_eq!(sends.len(), 2, "refused once, then taken");
+    assert_eq!(sends[0].0, sends[1].0);
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+}
+
 /// A stop that lands while the first send is starting the agent waits for
 /// it and then stops the agent, instead of finding nothing to stop and
 /// leaving an agent running for a settled run.

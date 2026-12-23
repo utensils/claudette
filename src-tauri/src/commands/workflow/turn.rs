@@ -149,3 +149,81 @@ pub(super) fn start_watcher(app: &AppHandle) {
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    /// Every place of the app that starts a turn, or lets one start, and where
+    /// it asks. A new one has to be added here, with its own question.
+    #[test]
+    fn every_turn_start_asks_whose_turn_it_is() {
+        let code = |text: &'static str| text.split("#[cfg(test)]\nmod tests").next().unwrap();
+        let count = |source: &str, call: &str| source.matches(call).count();
+        let starts = [
+            ".send_turn(",
+            ".send_turn_with_uuid(",
+            ".start_compact(",
+            ".steer_user_message(",
+        ];
+        let send = code(include_str!("../chat/send.rs"));
+        let background = code(include_str!("../chat/send/background_tasks.rs"));
+        let detached = code(include_str!("../chat/send/detached_turns.rs"));
+        let remote = code(include_str!("../chat/remote_control.rs"));
+
+        // The steer asks before it saves anything, and so does the send.
+        let body = |source: &'static str, from: &str| &source[source.find(from).unwrap()..];
+        let steer = body(send, "pub async fn steer_queued_chat_message(");
+        let ask = steer.find("turn::begin_turn(").unwrap();
+        assert!(ask < steer.find("prepare_user_send(").unwrap());
+        let chat = body(send, "pub async fn send_chat_message(");
+        let ask = chat.find("turn::begin_turn(").unwrap();
+        for later in [
+            "wake_workspace_inner(",
+            "on_owner_send(",
+            "persist_user_send(",
+        ] {
+            assert!(ask < chat.find(later).unwrap(), "{later}");
+        }
+        // And holds the turn until the live session shows it.
+        let live = chat.find("session.active_pid = Some(spawned_pid)").unwrap();
+        assert!(live < chat.find("drop(begun);").unwrap());
+        assert_eq!(count(send, "turn::begin_turn("), 2);
+
+        let ask = background.find("turn::wait_for_turn(").unwrap();
+        assert!(ask < background.find(".send_turn_with_uuid(").unwrap());
+        assert_eq!(
+            starts.iter().map(|s| count(background, s)).sum::<usize>(),
+            1
+        );
+        assert_eq!(count(detached, "turn::begin_observed_turn("), 1);
+        assert_eq!(count(remote, "turn::begin_observed_turn("), 1);
+        let enable = remote.find("turn::begin_turn(").unwrap();
+        assert!(
+            enable
+                < remote
+                    .find("ensure_persistent_session_for_remote_control(\n")
+                    .unwrap()
+        );
+
+        // Nothing else in the app reaches an agent.
+        fn files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    files(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut all = Vec::new();
+        files(&src, &mut all);
+        let known = ["send.rs", "background_tasks.rs", "turn.rs"];
+        for path in all {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let found = starts.iter().any(|s| text.contains(s));
+            assert!(!found || known.contains(&name), "{path:?} starts a turn");
+        }
+    }
+}

@@ -1070,9 +1070,11 @@ async fn ensure_remote_control_monitor(
                     let _ = db.insert_chat_message(&msg);
                 }
                 {
-                    let _begun =
-                        crate::commands::workflow::turn::begin_observed_turn(&app, &chat_session_id)
-                            .await;
+                    let _begun = crate::commands::workflow::turn::begin_observed_turn(
+                        &app,
+                        &chat_session_id,
+                    )
+                    .await;
                     let app_state = app.state::<AppState>();
                     let mut agents = app_state.agents.write().await;
                     if let Some(session) = agents.get_mut(&chat_session_id) {

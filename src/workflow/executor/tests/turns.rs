@@ -3,7 +3,9 @@
 use super::*;
 use crate::agent_host::SessionLiveness;
 use crate::db::NewReviewLink;
-use crate::workflow::workspace_turn::{StartedTurn, TurnRefused, check_recorded, is_workspace_busy};
+use crate::workflow::workspace_turn::{
+    StartedTurn, TurnRefused, check_recorded, is_workspace_busy,
+};
 
 const BUSY: SessionLiveness = SessionLiveness {
     busy: true,
@@ -87,7 +89,10 @@ async fn an_editing_bot_waits_for_whatever_an_agent_still_does() {
         assert_eq!(f.host.calls(), [], "{live:?}");
         assert_eq!(f.waits_for(&run), Some(format!("chat:{}", f.chat)));
         assert_eq!(f.agent(&run).deadline, None, "waiting uses no time");
-        assert!(!f.chat_is_refused().await, "a bot that waits holds nobody up");
+        assert!(
+            !f.chat_is_refused().await,
+            "a bot that waits holds nobody up"
+        );
 
         f.host.set_idle(&f.chat);
         f.settle().await;
@@ -188,7 +193,11 @@ async fn two_editing_bots_never_work_at_once() {
             assert_eq!(waits, Some(format!("bot:{}", sends[0].0)));
 
             // The other one follows.
-            let winner = if f.waits_for(&first).is_none() { &f.executor } else { &other };
+            let winner = if f.waits_for(&first).is_none() {
+                &f.executor
+            } else {
+                &other
+            };
             winner.submit_report(&sends[0].0, &answer()).await.unwrap();
             f.host.set_idle(&sends[0].0);
             for _ in 0..2 {
@@ -249,7 +258,12 @@ async fn what_a_bot_leaves_behind_is_stopped() {
 #[tokio::test]
 async fn the_turn_is_released_however_the_bot_ends() {
     let ends = [
-        "stop button", "stop in tab", "time limit", "turn error", "closed tab", "closed chat",
+        "stop button",
+        "stop in tab",
+        "time limit",
+        "turn error",
+        "closed tab",
+        "closed chat",
         "archived",
     ];
     for end in ends {
@@ -327,7 +341,10 @@ async fn a_waiting_bot_can_be_stopped() {
     let f = Fixture::with_writers();
     let run = f.waiting().await;
     f.executor.stop_run(&run).await.unwrap();
-    assert_eq!((f.status(&run), f.agent(&run).status), (R::Stopped, A::Cancelled));
+    assert_eq!(
+        (f.status(&run), f.agent(&run).status),
+        (R::Stopped, A::Cancelled)
+    );
     f.host.set_idle(&f.chat);
     f.settle().await;
     f.executor.drive(None).await;

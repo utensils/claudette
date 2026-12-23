@@ -13,6 +13,7 @@ import { useAppStore } from "../../../stores/useAppStore";
 import { cleanupUi, renderUi } from "../../ui/test-render";
 import { ChatPanel } from "../ChatPanel";
 import { BOTS_OPEN, composeBotMessage, parseBotMessage } from "./botMessage";
+import { editorBlocking } from "./workspaceTurn";
 import { CHAT, listed, run, runAgent, session, workspace, WS } from "./fixtures";
 
 type Args = Record<string, unknown>;
@@ -31,6 +32,14 @@ vi.mock("../OverlayScrollbar", () => ({ OverlayScrollbar: () => null }));
 
 const REVIEWER = { handle: "reviewer", name: "Reviewer" };
 let startBot: (args: Args) => Promise<unknown>;
+/** The bot that edits files, as the backend knows it. */
+let editor: { run_id: string; session_id: string; bot: string } | null;
+const FIXER = { run_id: "run-9", session_id: "tab-fixer", bot: "Fixer" };
+const setEditor = (next: typeof editor) =>
+  act(async () => {
+    editor = next;
+    useAppStore.getState().setWorkspaceEditor(WS, next);
+  });
 /** Holds the settings a pinned prompt writes before it is sent. */
 let savePin: () => Promise<void>;
 const PIN = {
@@ -96,6 +105,7 @@ describe("where a chat message goes", () => {
   beforeEach(() => {
     startBot = async () => ({ run_id: "run-1" });
     savePin = async () => {};
+    editor = null;
     mocks.invoke.mockReset().mockImplementation(async (cmd, args) => {
       switch (cmd) {
         case "list_bots":
@@ -119,8 +129,12 @@ describe("where a chat message goes", () => {
           return savePin();
         case "get_app_setting":
         case "send_chat_message":
+          if (editor) throw `workspace_busy: the bot "${editor.bot}" is editing files`;
+          return null;
         case "steer_queued_chat_message":
           return null;
+        case "get_workspace_turn":
+          return editor;
         default:
           return [];
       }
@@ -133,6 +147,7 @@ describe("where a chat message goes", () => {
       sessionsLoadedByWorkspace: { [WS]: true },
       chatMessages: { [CHAT]: [], "chat-2": [] },
       chatDrafts: {},
+      workspaceEditors: {},
       composerBots: {},
       composerDocRefs: {},
       pendingAttachmentsBySession: {},
@@ -241,6 +256,74 @@ describe("where a chat message goes", () => {
     expect(document.body.textContent).toContain(i18n.t("chat:bot_error_edits_alone"));
     expect(toAgent()).toEqual([]);
     expect(queue()).toEqual([]);
+  });
+
+  it("queues a message while a bot edits files, says why, and sends it afterwards", async () => {
+    await open();
+    await setEditor(FIXER);
+    expect(document.body.textContent).toContain(i18n.t("chat:bot_editing_notice", { name: "Fixer" }));
+    await type("carry on");
+    await press("Enter");
+    await settle();
+    expect(queue().map((m) => m.content)).toEqual(["carry on"]);
+    expect(toAgent()).toEqual([]);
+
+    await setEditor(null);
+    await settle();
+    expect(toAgent().map((a) => a.content)).toEqual(["carry on"]);
+    expect(queue()).toEqual([]);
+    expect(document.body.textContent).not.toContain("Fixer");
+  });
+
+  it("keeps a message the backend refused, and sends it once", async () => {
+    await open();
+    // The window has not heard of the bot yet.
+    editor = FIXER;
+    await type("carry on");
+    await press("Enter");
+    await settle();
+    expect(toAgent()).toHaveLength(1);
+    expect(queue().map((m) => m.content)).toEqual(["carry on"]);
+    expect(useAppStore.getState().chatMessages[CHAT]).toEqual([]);
+    const chat = useAppStore.getState().sessionsByWorkspace[WS].find((s) => s.id === CHAT);
+    expect(chat?.agent_status).toBe("Idle");
+
+    await setEditor(null);
+    await settle();
+    expect(toAgent()).toHaveLength(2);
+    expect(queue()).toEqual([]);
+  });
+
+  it("holds a refused message when nobody can say whose turn it is", async () => {
+    await open();
+    editor = FIXER;
+    const usual = mocks.invoke.getMockImplementation()!;
+    mocks.invoke.mockImplementation(async (cmd, args) => {
+      if (cmd === "get_workspace_turn") throw new Error("database is locked");
+      return usual(cmd, args);
+    });
+    await type("carry on");
+    await press("Enter");
+    await settle();
+    expect(toAgent()).toHaveLength(1);
+    expect(queue().map((m) => m.content)).toEqual(["carry on"]);
+    expect(useAppStore.getState().queuedMessageAutoDispatchPaused[CHAT]).toBe(true);
+  });
+
+  it("lets the editing bot's own tab and a read-only bot's go on", async () => {
+    const reader = run({ agents: [runAgent("reviewer", {
+      chat_session_id: "chat-2",
+      bot_config: { bot: { permission: "readonly" } } as never,
+    })] });
+    useAppStore.setState({
+      workflowRuns: { [WS]: [reader] },
+      workspaceEditors: { [WS]: { ...FIXER, session_id: "tab-fixer" } },
+    });
+    const state = useAppStore.getState();
+    expect(editorBlocking(state, "chat-2")).toBeNull();
+    expect(editorBlocking(state, CHAT)?.bot).toBe("Fixer");
+    useAppStore.setState({ workspaceEditors: { [WS]: { ...FIXER, session_id: CHAT } } });
+    expect(editorBlocking(useAppStore.getState(), CHAT)).toBeNull();
   });
 
   it("does not send attachments to a bot, nor the message without them", async () => {

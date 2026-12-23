@@ -572,9 +572,8 @@ impl Executor {
         let live = live.unwrap_or_default();
         // The bot gave its result. It may finish its turn, within its time, but
         // what it left in the background would keep everybody else out.
-        let late = row.is_none_or(|r| {
-            deadline_state(r.deadline.as_deref(), now) == DeadlineState::Passed
-        });
+        let late =
+            row.is_none_or(|r| deadline_state(r.deadline.as_deref(), now) == DeadlineState::Passed);
         if !live.idle() && (!live.busy || live.needs_attention || late) {
             self.stop_session(&editor.session_id).await;
         }
