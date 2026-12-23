@@ -30,6 +30,9 @@ pub mod store;
 
 use std::fmt;
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 pub use approval::ApprovalStatus;
 pub use effective::{BotList, BotSource, ListedBot};
 pub use entry::{BotEntry, RepoBots};

@@ -181,7 +181,7 @@ impl Executor {
         Ok(run)
     }
 
-    fn check_start(&self, start: &StartBots) -> Started<(Place, Vec<RunnableBot>)> {
+    pub(super) fn check_start(&self, start: &StartBots) -> Started<(Place, Vec<RunnableBot>)> {
         let db = self.open()?;
         let workspaces = db.list_workspaces()?;
         let workspace = workspaces
@@ -226,7 +226,7 @@ impl Executor {
         Ok((place, runnable))
     }
 
-    async fn copy_bot(&self, place: &Place, runnable: &RunnableBot) -> Started<BotCopy> {
+    pub(super) async fn copy_bot(&self, place: &Place, runnable: &RunnableBot) -> Started<BotCopy> {
         let bot = runnable.bot();
         let handle = || bot.handle.clone();
         let agent = self.usable_agent(runnable).await?;
@@ -323,7 +323,7 @@ impl Executor {
 /// A workflow with one step that runs the bots together, and ends whatever
 /// they answer. No retry and no question: a bot that fails ends the run with
 /// the reason, and calling it again is the owner's choice.
-fn one_step(copies: &[BotCopy]) -> Started<Workflow> {
+pub(super) fn one_step(copies: &[BotCopy]) -> Started<Workflow> {
     let report = report::step_report(copies.iter().map(|c| c.bot.answer_format));
     let on: serde_json::Map<_, _> = report
         .outcomes()
