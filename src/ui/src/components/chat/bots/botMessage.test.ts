@@ -43,8 +43,8 @@ describe("the bots the picker offers", () => {
       listed("off", "Off", { access: null }),
       listed("unread", "Unread", { bot: null }),
     ]);
-    expect(offered.map((b) => b.handle)).toEqual(["ok", "review"]);
-    expect(matchBots(offered, "O", [{ handle: "OK", name: "Ok" }])).toEqual([]);
+    expect(offered.map((b) => b.handle)).toEqual(["ok", "review", "editor"]);
+    expect(matchBots(offered, "K", [{ handle: "OK", name: "Ok" }])).toEqual([]);
     expect(matchBots(offered, "rev", []).map((b) => b.handle)).toEqual(["review"]);
   });
 });

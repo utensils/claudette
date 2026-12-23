@@ -441,7 +441,7 @@ impl ClaimOwner {
         self.pid
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    pub(super) fn parse(text: &str) -> Option<Self> {
         let (pid, launch) = text.split_once('/')?;
         Some(Self {
             pid: pid.parse().ok()?,

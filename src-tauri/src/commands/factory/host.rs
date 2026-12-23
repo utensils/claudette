@@ -35,7 +35,7 @@ pub(crate) struct CreatedWorkspace {
 pub(crate) use claudette::factory::worker_restore::{RestoreError, RestoredWorkspace};
 
 pub(crate) use claudette::agent_host::{
-    AgentHost, BackendCheck, LivenessInput, SendSpec, SessionLiveness, SessionLocks,
+    AgentHost, BackendCheck, SendSpec, SessionLiveness, SessionLocks,
 };
 
 /// The scheduler dispatch options for a factory prompt (D21): the level,
@@ -291,6 +291,10 @@ impl AgentHost for TauriHost {
         .await
     }
 
+    async fn stop_background(&self, chat_session_id: &str) -> Result<(), String> {
+        crate::commands::chat::background_stop::stop_background(&self.app, chat_session_id).await
+    }
+
     async fn archive_session(&self, chat_session_id: &str) -> Result<(), String> {
         crate::commands::chat::session::archive_chat_session(
             self.app.clone(),
@@ -303,26 +307,7 @@ impl AgentHost for TauriHost {
     }
 
     async fn live_sessions(&self) -> HashMap<String, SessionLiveness> {
-        let state = self.app.state::<AppState>();
-        let agents = state.agents.read().await;
-        agents
-            .iter()
-            .map(|(id, s)| {
-                (
-                    id.clone(),
-                    SessionLiveness::of(LivenessInput {
-                        active_pid: s.active_pid,
-                        needs_attention: s.needs_attention,
-                        running_background_tasks: s.running_background_tasks.len(),
-                        background_wake_active: s.background_wake_active,
-                        steer_capable: s
-                            .persistent_session
-                            .as_ref()
-                            .is_some_and(|p| p.capabilities().steer_turn),
-                    }),
-                )
-            })
-            .collect()
+        crate::commands::workflow::turn::live_sessions(&self.app.state::<AppState>()).await
     }
 
     fn skills(&self, repo_path: &Path) -> Vec<SlashCommand> {
@@ -551,6 +536,7 @@ pub(crate) mod fake;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use claudette::agent_host::LivenessInput;
 
     /// The parameter names of `fn_name` in `source`, in order.
     fn params(source: &str, fn_name: &str) -> Vec<String> {

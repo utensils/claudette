@@ -57,6 +57,10 @@ pub trait AgentHost: Send + Sync + 'static {
     /// Steer `prompt` into the session's running turn, as the composer's
     /// steer does. Fails when the session has no steerable turn.
     async fn steer_prompt(&self, chat_session_id: &str, prompt: &str) -> Result<(), String>;
+    /// End what the session's agent left running in the background, once no
+    /// turn is in flight. [`Self::stop_agent`] is about the turn and leaves
+    /// that alone. When this returns the background work is gone.
+    async fn stop_background(&self, chat_session_id: &str) -> Result<(), String>;
     /// Stop the session's agent through the ordinary Stop path.
     async fn stop_agent(&self, chat_session_id: &str) -> Result<(), String>;
     /// Archive a session tab (reversible), without opening a replacement.

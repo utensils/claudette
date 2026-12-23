@@ -34,6 +34,7 @@ const BUSY: SessionLiveness = SessionLiveness {
     needs_attention: false,
     background: false,
     steerable: false,
+    remote_control: false,
 };
 
 const DONE: TurnEnd = TurnEnd {

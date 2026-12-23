@@ -1,4 +1,5 @@
 pub mod attachments;
+pub(crate) mod background_stop;
 pub mod checkpoint;
 pub mod child_processes;
 pub(crate) mod child_runs;

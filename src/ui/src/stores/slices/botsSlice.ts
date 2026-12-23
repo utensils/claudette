@@ -4,7 +4,7 @@ import {
   sameBot,
   type BotRef,
 } from "../../components/chat/bots/botMessage";
-import type { WorkflowRunDetail } from "../../types/workflowRuns";
+import type { WorkflowRunDetail, WorkspaceEditor } from "../../types/workflowRuns";
 import type { AppState } from "../useAppStore";
 import type { QueuedMessage } from "./agentInteractionSlice";
 
@@ -23,9 +23,9 @@ export interface BotsSlice {
   /** Why the last bot message of a session did not start its bots. */
   botSendErrors: Record<string, string>;
   setBotSendError: (sessionId: string, error: string | null) => void;
-  /** Put a queued message whose bots did not start back at the front, and
-   *  hold the queue so that it does not try again by itself. */
-  returnQueuedMessage: (sessionId: string, message: QueuedMessage) => void;
+  /** Put a queued message that was not sent back at the front, and hold the
+   *  queue so that it does not try again by itself, unless `hold` is false. */
+  returnQueuedMessage: (sessionId: string, message: QueuedMessage, hold?: boolean) => void;
 
   /** Runs whose answer went to the chat's agent, or is on its way, per chat.
    *  An answer that waits in the queue is not here: see `botAnswerUsed`. In
@@ -39,6 +39,10 @@ export interface BotsSlice {
   /** Workspaces whose runs could not be read. */
   workflowRunsFailed: Record<string, boolean>;
   setWorkflowRunsFailed: (workspaceId: string, failed: boolean) => void;
+
+  /** The bot that edits files in each workspace, if one does. */
+  workspaceEditors: Record<string, WorkspaceEditor>;
+  setWorkspaceEditor: (workspaceId: string, editor: WorkspaceEditor | null) => void;
 }
 
 function without<T>(record: Record<string, T>, key: string): Record<string, T> {
@@ -89,7 +93,7 @@ export const createBotsSlice: StateCreator<AppState, [], [], BotsSlice> = (set, 
           ? without(s.botSendErrors, sessionId)
           : { ...s.botSendErrors, [sessionId]: error },
     })),
-  returnQueuedMessage: (sessionId, message) =>
+  returnQueuedMessage: (sessionId, message, hold = true) =>
     set((s) => ({
       queuedMessages: {
         ...s.queuedMessages,
@@ -97,7 +101,7 @@ export const createBotsSlice: StateCreator<AppState, [], [], BotsSlice> = (set, 
       },
       queuedMessageAutoDispatchPaused: {
         ...s.queuedMessageAutoDispatchPaused,
-        [sessionId]: true,
+        [sessionId]: hold,
       },
     })),
 
@@ -121,6 +125,16 @@ export const createBotsSlice: StateCreator<AppState, [], [], BotsSlice> = (set, 
         (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at),
       );
       return { workflowRuns: { ...s.workflowRuns, [workspaceId]: next } };
+    }),
+  workspaceEditors: {},
+  setWorkspaceEditor: (workspaceId, editor) =>
+    set((s) => {
+      if (editor === null && !s.workspaceEditors[workspaceId]) return s;
+      return {
+        workspaceEditors: editor
+          ? { ...s.workspaceEditors, [workspaceId]: editor }
+          : without(s.workspaceEditors, workspaceId),
+      };
     }),
   workflowRunsFailed: {},
   setWorkflowRunsFailed: (workspaceId, failed) =>

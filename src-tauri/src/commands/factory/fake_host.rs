@@ -95,6 +95,8 @@ pub(crate) struct FakeHost {
     pub on_workspace_setup: Mutex<Option<Hook>>,
     /// Runs at the start of every send, before the session goes live.
     pub on_send: Mutex<Option<Hook>>,
+    /// How many sends a bot that edits files still refuses.
+    pub busy_sends: Mutex<u32>,
     /// Runs when the orchestrator stops an agent, after the call is logged:
     /// stands in for the turn end the stop causes.
     pub on_stop: Mutex<Option<Hook>>,
@@ -153,6 +155,7 @@ impl FakeHost {
             on_create_workspace: Mutex::default(),
             on_workspace_setup: Mutex::default(),
             on_send: Mutex::default(),
+            busy_sends: Mutex::default(),
             on_stop: Mutex::default(),
             on_live_sessions: Mutex::default(),
             owner_sends: Mutex::default(),
@@ -298,6 +301,16 @@ impl AgentHost for FakeHost {
         }
         let delay = *self.send_delay.lock().unwrap();
         tokio::time::sleep(delay).await;
+        {
+            let mut busy = self.busy_sends.lock().unwrap();
+            if *busy > 0 {
+                *busy -= 1;
+                return Err(format!(
+                    "{} the bot \"Fixer\" is editing files",
+                    claudette::workflow::workspace_turn::WORKSPACE_BUSY
+                ));
+            }
+        }
         if self.fails("send")
             || spec
                 .backend_id
@@ -326,6 +339,13 @@ impl AgentHost for FakeHost {
             hook(self.me()).await;
         }
         self.set_idle(chat_session_id);
+        Ok(())
+    }
+
+    async fn stop_background(&self, chat_session_id: &str) -> Result<(), String> {
+        if let Some(live) = self.live.lock().unwrap().get_mut(chat_session_id) {
+            live.background = false;
+        }
         Ok(())
     }
 

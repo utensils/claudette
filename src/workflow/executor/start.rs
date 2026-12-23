@@ -8,11 +8,11 @@ use serde_json::json;
 
 use super::super::Workflow;
 use super::super::store::{self, Bots, NewRun, StoreError};
-use super::bot::{BotCopy, read_only_level};
+use super::bot::BotCopy;
 use super::{Executor, Place, report};
 use crate::agent_host::BackendCheck;
 use crate::bots::model::handle_key;
-use crate::bots::{self, BotPermission, BotRefusal, BotSource, RunnableBot, WorkspaceTrust};
+use crate::bots::{self, BotRefusal, BotSource, RunnableBot, WorkspaceTrust};
 use crate::factory::briefs::builtin_brief;
 use crate::factory::command_prompts::command_name;
 use crate::factory::recipe::{APPEND_BUILTIN_PREFIX, SkillLookup, non_empty};
@@ -54,9 +54,14 @@ pub enum StartError {
     /// Neither a message nor a quote.
     NothingAsked,
     Refused(BotRefusal),
-    EditsFiles {
+    /// It edits files, and the workspace was made to review a pull request,
+    /// where every session is read-only.
+    ReviewWorkspace {
         handle: String,
-        permission: BotPermission,
+    },
+    /// It edits files, so it runs on its own.
+    EditsWithOthers {
+        handle: String,
     },
     /// The skill or command it uses does not exist, or this agent cannot run
     /// it.
@@ -88,7 +93,8 @@ impl StartError {
                 BotRefusal::ApprovalOutdated { .. } => "bot_approval_outdated",
                 BotRefusal::Unreadable { .. } => "bots_unreadable",
             },
-            Self::EditsFiles { .. } => "bot_edits_files",
+            Self::ReviewWorkspace { .. } => "bot_review_workspace",
+            Self::EditsWithOthers { .. } => "bot_edits_alone",
             Self::Instructions { .. } => "bot_instructions",
             Self::AgentUnavailable { .. } => "bot_agent_unavailable",
             Self::Store(e) => e.code(),
@@ -108,10 +114,13 @@ impl fmt::Display for StartError {
             Self::DuplicateBot { handle } => write!(f, "bot {handle:?} is named twice"),
             Self::NothingAsked => write!(f, "there is no message for the bot"),
             Self::Refused(refusal) => write!(f, "{refusal}"),
-            Self::EditsFiles { handle, permission } => write!(
+            Self::ReviewWorkspace { handle } => write!(
                 f,
-                "bot {handle:?} has {} access, and bots that edit files cannot run yet",
-                permission.as_level()
+                "bot {handle:?} edits files, and this workspace is for reviewing a pull request"
+            ),
+            Self::EditsWithOthers { handle } => write!(
+                f,
+                "bot {handle:?} edits files, so it cannot be called together with other bots"
             ),
             Self::Instructions { handle, message } => {
                 write!(f, "bot {handle:?} cannot get its instructions: {message}")
@@ -219,11 +228,14 @@ impl Executor {
             }
             let bot = bots::check_run(&db, &place.workspace, handle, start.trust)
                 .map_err(StartError::Refused)?;
-            if read_only_level(bot.permission()).is_none() {
-                return Err(StartError::EditsFiles {
-                    handle: bot.bot().handle.clone(),
-                    permission: bot.permission(),
-                });
+            if bot.permission().edits_files() {
+                let handle = bot.bot().handle.clone();
+                if db.reviewed_pr_for_session(&chat.id)?.is_some() {
+                    return Err(StartError::ReviewWorkspace { handle });
+                }
+                if start.handles.len() > 1 {
+                    return Err(StartError::EditsWithOthers { handle });
+                }
             }
             runnable.push(bot);
         }
@@ -339,6 +351,8 @@ pub(super) fn one_step(copies: &[BotCopy]) -> Started<Workflow> {
         .map(|outcome| (outcome.to_string(), json!("done")))
         .collect();
     let handles: Vec<&str> = copies.iter().map(|c| c.bot.handle.as_str()).collect();
+    let edits = copies.iter().any(BotCopy::edits_files);
+    let access = if edits { "write" } else { "read" };
     let definition = json!({
         "version": 1,
         "id": "bots",
@@ -346,7 +360,7 @@ pub(super) fn one_step(copies: &[BotCopy]) -> Started<Workflow> {
         "defaults": { "failed": { "retry": 0, "then": "failed" } },
         "steps": {
             "ask": { "type": "agents", "stage": "in_flight", "use": handles,
-                     "access": "read", "report": report, "on": on },
+                     "access": access, "report": report, "on": on },
             "done": { "type": "end", "stage": "done" },
             "failed": { "type": "end", "stage": "done" },
         }

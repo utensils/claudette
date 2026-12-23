@@ -376,6 +376,16 @@ fn expect_one(changed: usize) -> rusqlite::Result<()> {
     }
 }
 
+/// An agent at work, for whoever needs to know whose turn it is.
+pub(crate) struct AgentAtWork {
+    pub run_id: String,
+    pub action_id: String,
+    pub session_id: String,
+    pub claimed_by: Option<String>,
+    /// The bot's name, or its handle without one.
+    pub bot: String,
+}
+
 impl Database {
     pub(crate) fn workflow_tx(&self) -> rusqlite::Result<WorkflowTx<'_>> {
         let tx = retry_on_busy(|| {
@@ -562,6 +572,41 @@ impl Database {
                 read_agent,
             )
             .optional()
+    }
+
+    /// The agents of a workspace that were given a session and have not
+    /// finished, except those whose run waits for something first.
+    pub(crate) fn workflow_agents_at_work(
+        &self,
+        workspace_id: &str,
+    ) -> rusqlite::Result<Vec<AgentAtWork>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT a.run_id, a.action_id, a.chat_session_id, x.claimed_by,
+                    CASE WHEN json_valid(a.bot_json)
+                         THEN json_extract(a.bot_json, '$.bot.name') END,
+                    a.bot
+             FROM workflow_runs r
+             JOIN workflow_run_agents a ON a.run_id = r.id
+             JOIN workflow_actions x ON x.run_id = a.run_id AND x.action_id = a.action_id
+             WHERE r.workspace_id = ?1 AND r.ended_at IS NULL AND r.waiting_for IS NULL
+               AND a.chat_session_id IS NOT NULL AND a.finished_at IS NULL
+               AND x.status = 'claimed'
+             ORDER BY r.created_at, r.id",
+        )?;
+        stmt.query_map([workspace_id], |row| {
+            let name: Option<String> = row.get::<_, Option<String>>(4).unwrap_or_default();
+            Ok(AgentAtWork {
+                run_id: row.get(0)?,
+                action_id: row.get(1)?,
+                session_id: row.get(2)?,
+                claimed_by: row.get(3)?,
+                bot: match name.filter(|n| !n.trim().is_empty()) {
+                    Some(name) => name,
+                    None => row.get(5)?,
+                },
+            })
+        })?
+        .collect()
     }
 
     /// One try of one agent.

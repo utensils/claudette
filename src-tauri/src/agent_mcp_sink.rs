@@ -850,15 +850,21 @@ fn spawn_monitor_tailer(
                 }
             }
             if !lines.is_empty() {
-                wait_for_session_idle(&app, &chat_session_id).await;
                 let prompt = monitor_event_prompt(&task_id, until.as_deref(), &lines);
-                if let Err(err) = crate::commands::scheduling::dispatch_prompt_to_session(
-                    app.clone(),
-                    chat_session_id.clone(),
-                    prompt,
-                )
-                .await
-                {
+                // The lines are read only once, so a bot that edits files in
+                // the workspace must not cost the agent its event.
+                let sent = crate::commands::workflow::turn::retry_while_busy(|| {
+                    let (app, session) = (app.clone(), chat_session_id.clone());
+                    let prompt = prompt.clone();
+                    async move {
+                        wait_for_session_idle(&app, &session).await;
+                        crate::commands::scheduling::dispatch_prompt_to_session(
+                            app, session, prompt,
+                        )
+                        .await
+                    }
+                });
+                if let Err(err) = sent.await {
                     tracing::warn!(
                         target: "claudette::scheduling",
                         workspace_id = %workspace_id,

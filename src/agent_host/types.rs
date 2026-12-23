@@ -35,6 +35,9 @@ pub struct SessionLiveness {
     /// A turn is in flight in a persistent session whose harness can steer
     /// it, so a message can be steered into it (a nudge).
     pub steerable: bool,
+    /// Claude Remote Control is on: a turn may begin at any time, from outside
+    /// Claudette. Says nothing about a turn being in flight.
+    pub remote_control: bool,
 }
 
 impl SessionLiveness {
@@ -58,6 +61,7 @@ impl SessionLiveness {
             needs_attention: agent.needs_attention,
             background: agent.running_background_tasks > 0 || agent.background_wake_active,
             steerable: agent.active_pid.is_some() && agent.steer_capable,
+            remote_control: agent.remote_control,
         }
     }
 }
@@ -73,6 +77,7 @@ pub struct LivenessInput {
     /// The session has a persistent agent process whose harness can steer
     /// a running turn (Claude Code, Codex app-server; not ACP).
     pub steer_capable: bool,
+    pub remote_control: bool,
 }
 
 /// What [`AgentHost::check_agent`](super::AgentHost::check_agent) found.
