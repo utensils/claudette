@@ -76,9 +76,8 @@ pub struct SessionFactoryInfo {
     /// into it, from anyone, is capped at the `review` level (D31).
     pub reviewer: bool,
     /// The access of the workflow bot the session belongs to, which caps
-    /// every send into it. Set by [`send_level`] and by the app, which knows
-    /// without a read that most sessions are no bot's; not by
-    /// [`session_info`].
+    /// every send into it. [`send_level`] and the app set it, each from a read
+    /// of the database; [`session_info`] does not.
     pub bot: Option<BotPermission>,
 }
 
