@@ -22,12 +22,18 @@ use crate::model::{ChatRole, PromptSource};
 #[derive(Default)]
 struct TestEnv {
     updated: Mutex<Vec<String>>,
+    /// Runs once, at the next update of a run.
+    on_update: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     closing: AtomicBool,
 }
 
 impl WorkflowEnv for TestEnv {
     fn run_updated(&self, run_id: &str) {
         self.updated.lock().unwrap().push(run_id.into());
+        let once = self.on_update.lock().unwrap().take();
+        if let Some(once) = once {
+            once();
+        }
     }
     fn bind_selection(&self, _: &str, _: &SendSpec) {}
     fn lacks_slash_commands(&self, _: &RecipeAgent) -> bool {
@@ -718,6 +724,36 @@ async fn passes_that_overlap_start_each_bot_once() {
         pass.unwrap();
     }
     assert_eq!((f.created(), f.sends().len()), (2, 2));
+}
+
+/// The bot has its task, and then the database fails once.
+#[tokio::test]
+async fn a_failed_read_after_the_send_does_not_send_again() {
+    let f = Fixture::new();
+    let run = f.saved(&["talker"]).await;
+    let path = f.path.clone();
+    *f.env.on_update.lock().unwrap() = Some(Box::new(move || {
+        let db = Database::open(&path).unwrap();
+        db.execute_batch("UPDATE workflow_run_agents SET status = 'broken'")
+            .unwrap();
+    }));
+    f.executor.drive(None).await;
+    assert_eq!(f.sends().len(), 1);
+    let action = store::open_actions(&f.db()).unwrap().remove(0).action_id;
+    f.db().get_workflow_run_agent(&run, &action).unwrap_err();
+    f.db()
+        .execute_batch("UPDATE workflow_run_agents SET status = 'running'")
+        .unwrap();
+
+    f.executor.tick(Utc::now()).await.unwrap();
+    f.executor.drive(None).await;
+    assert_eq!(f.sends().len(), 1, "the agent was sent a second message");
+    let agent = f.agent(&run);
+    f.executor
+        .submit_report(session(&agent), &answer())
+        .await
+        .unwrap();
+    assert_eq!(f.status(&run), R::Done);
 }
 
 // ----- ending early -----

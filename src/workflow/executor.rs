@@ -47,6 +47,7 @@ mod start;
 #[cfg(test)]
 mod tests;
 
+use runtime::Busy;
 pub use runtime::WorkflowRuntime;
 pub use start::{StartBots, StartError};
 
@@ -357,10 +358,7 @@ impl Executor {
         }
         match &action.kind {
             ActionKind::RunAgent { agent, .. } => {
-                if self.launch(&open.run_id, &action, agent).await? {
-                    busy.sent();
-                }
-                Ok(())
+                self.launch(&open.run_id, &action, agent, &busy).await
             }
             ActionKind::Cancel { target } => {
                 let agent = self.open()?.get_workflow_run_agent(&open.run_id, target)?;
@@ -380,8 +378,8 @@ impl Executor {
 
     // ----- one agent -----
 
-    /// Give a claimed agent its task. True when it is at work.
-    async fn launch(&self, run_id: &str, action: &Action, bot: &str) -> Done<bool> {
+    /// Give a claimed agent its task.
+    async fn launch(&self, run_id: &str, action: &Action, bot: &str, busy: &Busy<'_>) -> Done {
         let (run, copy, row, place) = {
             let db = self.open()?;
             let copy = store::load(&db, run_id)?.bots.get(bot).map(BotCopy::read);
@@ -390,22 +388,21 @@ impl Executor {
             (run, copy, row, self.place(&db, run_id)?)
         };
         let (Some(run), Some(row)) = (run, row.filter(|r| r.finished_at.is_none())) else {
-            return Ok(false);
+            return Ok(());
         };
         let Some(place) = place else {
             self.stop_run_later(run_id)?;
-            return Ok(false);
+            return Ok(());
         };
         let ready = copy
             .unwrap_or_else(|| Err("the run has no copy of its bot".into()))
             .and_then(|copy| Ok((copy.send_spec()?, copy)));
         let (spec, copy) = match ready {
             Ok(ready) => ready,
-            Err(e) => return self.fail(run_id, &action.id, &e).map(|()| false),
+            Err(e) => return self.fail(run_id, &action.id, &e),
         };
         if out_of_time(&row, Utc::now()) {
-            let done = self.fail(run_id, &action.id, reason::TIME_LIMIT);
-            return done.map(|()| false);
+            return self.fail(run_id, &action.id, reason::TIME_LIMIT);
         }
 
         let mut prompt = self.first_prompt(&run, action, &copy, &place).await;
@@ -420,7 +417,7 @@ impl Executor {
                 let name = copy.session_name();
                 match self.host.create_session(&run.workspace_id, &name).await {
                     Ok(session) => session,
-                    Err(e) => return self.fail(run_id, &action.id, &e).map(|()| false),
+                    Err(e) => return self.fail(run_id, &action.id, &e),
                 }
             }
         };
@@ -446,13 +443,15 @@ impl Executor {
             }
         }
         match sent? {
-            Sent::Refused => return Ok(false),
+            Sent::Refused => return Ok(()),
             Sent::Failed(e) => {
                 self.fail(run_id, &action.id, &e)?;
                 self.stop_session(&session).await;
-                return Ok(false);
+                return Ok(());
             }
-            Sent::Yes => {}
+            // Before anything that can fail: an action that is not marked as
+            // sent gets its task again.
+            Sent::Yes => busy.sent(),
         }
         self.env.run_updated(run_id);
         // A stop waits only so long for a send. If it gave up, nobody else
@@ -461,7 +460,7 @@ impl Executor {
         if row.is_none_or(|r| r.finished_at.is_some() && r.report.is_none()) {
             self.stop_session(&session).await;
         }
-        Ok(true)
+        Ok(())
     }
 
     async fn first_prompt(
