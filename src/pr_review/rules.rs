@@ -33,8 +33,8 @@ fn reading(gh_number: Option<&str>) -> String {
         "- Except for posting, a shell command can be refused unless it has this form. {}\n\
          - To see the pull request's diff, run {first}the `git diff` command from the review \
          prompt or, if it has none, `git diff origin/<base>...HEAD` with the pull request's base \
-         branch for `<base>`. The base branch here is only as new as this repository's last \
-         fetch. If it is missing, or the diff has changes that don't belong to the pull request, \
+         branch for `<base>`. The base branch is updated when a review starts, if that \
+         works. If it is missing, or the diff has changes that don't belong to the pull request, \
          {fallback}say so in your review.\n\
          - When the review prompt asks only about new commits, `<from>..<to>`, run `git diff \
          <from>..<to>`.\n\

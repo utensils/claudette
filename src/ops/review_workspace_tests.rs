@@ -660,7 +660,7 @@ async fn a_second_review_of_the_same_pull_request_cannot_be_restored() {
 /// Two fetches that write the same ref fail on its lock, so this one writes
 /// only its own, also when the user's remote maps pull requests to branches.
 #[tokio::test]
-async fn a_review_writes_no_remote_tracking_branch() {
+async fn a_review_writes_no_remote_tracking_branch_for_the_pull_request() {
     let f = Fixture::new();
     let sha = f.push_pr(7, "one");
     let refs = f.clone_dir().join(".git/refs/remotes/origin/pr");
@@ -733,7 +733,7 @@ async fn the_prompt_uses_the_values_looked_up_for_this_call() {
         ),
         Some(
             "7|Add $(touch pwned)|https://h.test/pull/7|a|main; touch pwned|main|{x}\n\n\
-             The diff against the base branch as this repository last fetched it: \
+             The diff against the base branch: \
              `git diff origin/main...HEAD`\n\n\
              Mind {title}"
                 .to_string()
@@ -767,7 +767,7 @@ async fn nothing_to_start_has_no_prompt() {
 /// Only commits on top of a finished review narrow the next one.
 #[tokio::test]
 async fn a_re_review_asks_only_about_commits_on_top_of_the_reviewed_one() {
-    const WHOLE: &str = "R\n\nThe diff against the base branch as this repository last fetched it: \
+    const WHOLE: &str = "R\n\nThe diff against the base branch: \
                          `git diff origin/main...HEAD`";
     let f = Fixture::new();
     let one = f.push_pr(7, "one");
@@ -803,27 +803,144 @@ async fn a_re_review_asks_only_about_commits_on_top_of_the_reviewed_one() {
     assert_eq!(review(&five).await.0, WHOLE);
 }
 
-/// The prompt names the diff command only when it runs in the workspace: the
-/// base branch may be one this repository never fetched.
+/// The commits and lines the diff command of `out` is about.
+fn seen(out: &ReviewWorkspaceOutput) -> (String, String) {
+    let command = &out.base_diff.as_ref().expect("a diff command").command;
+    let args: Vec<&str> = command.split(' ').skip(1).collect();
+    let dir = Path::new(&out.worktree_path);
+    let range = args[1].replace("...", "..");
+    (
+        git_out(dir, &["log", "--format=%s", &range]),
+        git_out(dir, &args),
+    )
+}
+
+/// `answer` for a pull request into `base`.
+fn answer_into(number: u64, sha: &str, base: &str) -> serde_json::Value {
+    let mut pr = answer(number, sha);
+    pr["base"] = json!(base);
+    pr
+}
+
+/// Commits others merged since the last fetch are not part of the review, the
+/// first time or again. The user's own `main` stays where it is.
 #[tokio::test]
-async fn the_diff_command_needs_the_base_branch_here() {
+async fn an_old_base_branch_is_updated_first() {
+    let f = Fixture::new();
+    let local = git_out(&f.clone_dir(), &["rev-parse", "refs/heads/main"]);
+    for round in ["one", "two"] {
+        let other = f.push_ref("refs/heads/main", &format!("other {round}"));
+        let sha = f.push_pr(7, round);
+        let out = f.create(&Host::with([answer(7, &sha)]), 7).await.unwrap();
+        assert!(!out.base_diff.as_ref().unwrap().stale);
+        let (commits, diff) = seen(&out);
+        assert_eq!(commits, round);
+        assert!(diff.contains(&format!("-other {round}")), "{diff}");
+        let tracking = git_out(&f.clone_dir(), &["rev-parse", "refs/remotes/origin/main"]);
+        assert_eq!(tracking, other);
+    }
+    let now = git_out(&f.clone_dir(), &["rev-parse", "refs/heads/main"]);
+    assert_eq!(now, local);
+}
+
+/// A fork's pull request too: its base is a branch of this repository.
+#[tokio::test]
+async fn a_base_branch_never_fetched_before_is_fetched() {
+    let f = Fixture::new();
+    f.push_ref("refs/heads/feat/mobile", "mobile");
+    let sha = f.push_pr(7, "one");
+    let mut pr = answer_into(7, &sha, "feat/mobile");
+    pr["is_fork"] = json!(true);
+    let out = f.create(&Host::with([pr]), 7).await.unwrap();
+    assert_eq!(out.is_fork, Some(true));
+    assert_eq!(seen(&out).0, "one");
+    assert!(
+        out.prompt("R", None)
+            .unwrap()
+            .ends_with("The diff against the base branch: `git diff origin/feat/mobile...HEAD`")
+    );
+    assert_eq!(git_out(&f.clone_dir(), &["branch", "--list", "feat/*"]), "");
+}
+
+#[tokio::test]
+async fn a_failed_base_fetch_still_starts_the_review() {
     let f = Fixture::new();
     let sha = f.push_pr(7, "one");
-    f.push_ref("refs/heads/feat/mobile", "mobile");
-    let review = async |base: &str| {
-        let mut pr = answer(7, &sha);
-        pr["base"] = json!(base);
-        f.create(&Host::with([pr]), 7).await.unwrap()
+    // Known here, gone from the remote.
+    git_out(
+        &f.clone_dir(),
+        &["update-ref", "refs/remotes/origin/old", "main"],
+    );
+    let out = f
+        .create(&Host::with([answer_into(7, &sha, "old")]), 7)
+        .await
+        .unwrap();
+    assert_eq!(out.outcome, ReviewOutcome::Created);
+    assert!(out.base_diff.as_ref().unwrap().stale);
+    let prompt = out.prompt("R", None).unwrap();
+    assert!(prompt.contains("could not be updated"), "{prompt}");
+
+    // Never here either: no command that can't run.
+    let out = f
+        .create(&Host::with([answer_into(7, &sha, "gone")]), 7)
+        .await
+        .unwrap();
+    assert_eq!(out.outcome, ReviewOutcome::Refreshed);
+    assert_eq!(out.prompt("R", None).unwrap(), "R");
+}
+
+#[tokio::test]
+async fn a_hostile_base_name_fetches_nothing() {
+    let f = Fixture::new();
+    let sha = f.push_pr(7, "one");
+    f.push_ref("refs/heads/main", "moved");
+    let refs = || {
+        git_out(
+            &f.clone_dir(),
+            &["for-each-ref", "refs/heads/main", "refs/remotes"],
+        )
     };
-    assert_eq!(review("feat/mobile").await.diff_command, None);
+    let before = refs();
+    for base in [
+        "main:refs/heads/main",
+        "HEAD",
+        "head",
+        "--upload-pack=touch",
+        "main --stat",
+        "main;id",
+        "../../heads/main",
+        "*",
+        "",
+    ] {
+        let host = Host::with([answer_into(7, &sha, base)]);
+        let out = f.create(&host, 7).await.unwrap();
+        assert_eq!(out.base_diff, None, "{base:?}");
+        assert_eq!(refs(), before, "{base:?}");
+    }
+}
 
-    git_out(&f.clone_dir(), &["fetch", "origin"]);
-    let out = review("feat/mobile").await;
-    let command = out.diff_command.clone().unwrap();
-    assert_eq!(command, "git diff origin/feat/mobile...HEAD");
-    let args: Vec<&str> = command.split(' ').skip(1).collect();
-    git_out(Path::new(&out.worktree_path), &args);
-    assert!(out.prompt("R", None).unwrap().contains(&command));
-
-    assert_eq!(review("main --stat").await.diff_command, None);
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn three_reviews_with_one_base_start_together() {
+    let f = Fixture::new();
+    for round in 0..3 {
+        f.push_ref("refs/heads/main", &format!("other {round}"));
+        let shas: Vec<String> = (7..10)
+            .map(|n| f.push_pr(n, &format!("{round} for {n}")))
+            .collect();
+        let hosts: Vec<Host> = (7..10)
+            .zip(&shas)
+            .map(|(n, sha)| Host::with([answer(n, sha)]))
+            .collect();
+        let outs = tokio::join!(
+            f.create(&hosts[0], 7),
+            f.create(&hosts[1], 8),
+            f.create(&hosts[2], 9),
+        );
+        for (out, sha) in [outs.0, outs.1, outs.2].into_iter().zip(&shas) {
+            let out = out.unwrap();
+            assert_eq!(out.head_sha.as_ref(), Some(sha));
+            assert!(!out.base_diff.as_ref().unwrap().stale, "round {round}");
+            assert!(!seen(&out).0.contains("other"));
+        }
+    }
 }

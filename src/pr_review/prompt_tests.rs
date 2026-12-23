@@ -200,6 +200,13 @@ fn a_value_can_not_start_a_slash_command() {
 const OLD: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "2222222222222222222222222222222222222222";
 
+fn whole(stale: bool) -> BaseDiff {
+    BaseDiff {
+        command: "git diff origin/feat/mobile...HEAD".to_string(),
+        stale,
+    }
+}
+
 #[test]
 fn a_second_review_asks_only_about_the_new_commits() {
     let again = ReviewAgain::since(OLD, NEW, true).unwrap();
@@ -207,7 +214,7 @@ fn a_second_review_asks_only_about_the_new_commits() {
         "Review {number}.\n",
         &PR,
         Some(&again),
-        Some("git diff origin/main...HEAD"),
+        Some(&whole(false)),
         None,
     );
     assert!(
@@ -253,10 +260,25 @@ fn the_note_comes_last_as_typed() {
 
 #[test]
 fn a_whole_review_names_its_diff_command_before_the_note() {
-    let command = "git diff origin/feat/mobile...HEAD";
     assert_eq!(
-        build_review_prompt("R\n", &PR, None, Some(command), Some("Mind x")),
-        "R\n\nThe diff against the base branch as this repository last fetched it: \
-         `git diff origin/feat/mobile...HEAD`\n\nMind x"
+        build_review_prompt("R\n", &PR, None, Some(&whole(false)), Some("Mind x")),
+        "R\n\nThe diff against the base branch: `git diff origin/feat/mobile...HEAD`\n\nMind x"
     );
+}
+
+#[test]
+fn an_old_base_branch_is_never_passed_off_as_current() {
+    assert_eq!(
+        build_review_prompt("R", &PR, None, Some(&whole(true)), None),
+        "R\n\nThe base branch could not be updated, so `git diff origin/feat/mobile...HEAD` may \
+         show changes that don't belong to this pull request. Go by `gh pr diff 1342` instead. If \
+         you can't, say so in your review."
+    );
+    // `gh` can't read a GitLab merge request.
+    let mr = PullRequestVars {
+        url: "https://gitlab.com/o/r/-/merge_requests/1342",
+        ..PR
+    };
+    let out = build_review_prompt("R", &mr, None, Some(&whole(true)), None);
+    assert!(out.ends_with("this pull request. Say so in your review."));
 }

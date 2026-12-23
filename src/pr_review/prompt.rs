@@ -20,6 +20,8 @@
 
 use serde::Serialize;
 
+use crate::permissions::is_pull_request_url;
+
 /// The prompt used when neither the user nor the repository set one.
 pub const DEFAULT_REVIEW_PROMPT: &str = "\
 Review pull request {number}: {title}
@@ -43,10 +45,31 @@ pub struct PullRequestVars<'a> {
     pub base: &'a str,
 }
 
-/// Where the diff is, for a review of the whole pull request. `command` comes
-/// from [`crate::permissions::base_diff_command`].
-fn diff_text(command: &str) -> String {
-    format!("The diff against the base branch as this repository last fetched it: `{command}`")
+/// How to see the whole diff of a pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BaseDiff {
+    /// From [`crate::permissions::base_diff_command`].
+    pub command: String,
+    /// The base branch could not be brought up to date.
+    pub stale: bool,
+}
+
+impl BaseDiff {
+    fn text(&self, pr: &PullRequestVars<'_>) -> String {
+        let command = &self.command;
+        if !self.stale {
+            return format!("The diff against the base branch: `{command}`");
+        }
+        let instead = if is_pull_request_url(pr.url, pr.number) {
+            format!("Go by `gh pr diff {}` instead. If you can't, s", pr.number)
+        } else {
+            "S".to_string()
+        };
+        format!(
+            "The base branch could not be updated, so `{command}` may show changes that don't \
+             belong to this pull request. {instead}ay so in your review."
+        )
+    }
 }
 
 impl PullRequestVars<'_> {
@@ -99,21 +122,21 @@ impl ReviewAgain {
 }
 
 /// The message that starts a review: `template` with the pull request's values
-/// in it, then what changed since the last review or else the command that
-/// shows the whole diff, then `note`, the user's own words for this one review.
+/// in it, then what changed since the last review or else how to see
+/// the whole diff, then `note`, the user's own words for this one review.
 /// Only `template` has variables.
 pub fn build_review_prompt(
     template: &str,
     pr: &PullRequestVars<'_>,
     again: Option<&ReviewAgain>,
-    diff_command: Option<&str>,
+    base_diff: Option<&BaseDiff>,
     note: Option<&str>,
 ) -> String {
     let mut prompt = substitute(template, pr);
     let note = note.and_then(|n| super::set_text(Some(n)));
     let scope = again
         .map(ReviewAgain::text)
-        .or_else(|| diff_command.map(diff_text));
+        .or_else(|| base_diff.map(|diff| diff.text(pr)));
     for part in scope.into_iter().chain(note) {
         prompt.truncate(prompt.trim_end().len());
         prompt.push_str("\n\n");

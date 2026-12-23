@@ -30,12 +30,12 @@ use crate::agent_backend::AgentBackendRuntimeHarness;
 use crate::db::{Database, NewReviewLink, ReviewWorkspaceLink, WorkspaceScmLinkRow};
 use crate::git;
 use crate::model::{AgentStatus, CodeTrust, Repository, Workspace, WorkspaceStatus};
-use crate::permissions::base_diff_command;
 use crate::pr_review::model::harness_allowed;
-use crate::pr_review::prompt::{PullRequestVars, ReviewAgain, build_review_prompt};
+use crate::pr_review::prompt::{BaseDiff, PullRequestVars, ReviewAgain, build_review_prompt};
 use crate::workspace_alloc::allocate_workspace_name;
 
 use super::code_trust::{StopSessions, replace_with_untrusted};
+use super::review_base::refresh_base;
 use super::workspace::validate_repository_inputs;
 // Named by the module docs.
 use super::{NotificationEvent, OpsError, OpsHooks, WorkspaceChangeKind};
@@ -101,9 +101,9 @@ pub struct ReviewWorkspaceOutput {
     pub pull_request: Option<PullRequestText>,
     /// Set when only the commits since the last review need reviewing.
     pub review_again: Option<ReviewAgain>,
-    /// The command that shows the pull request's diff, when the repository has
-    /// its base branch and a reviewer may run it. See [`base_diff`].
-    pub diff_command: Option<String>,
+    /// How to see the pull request's diff, when the repository has its base
+    /// branch and a reviewer may run the command.
+    pub base_diff: Option<BaseDiff>,
 }
 
 /// What a pull request's author wrote: untrusted, for the prompt's variables.
@@ -135,7 +135,7 @@ impl ReviewWorkspaceOutput {
             template,
             &vars,
             self.review_again.as_ref(),
-            self.diff_command.as_deref(),
+            self.base_diff.as_ref(),
             note,
         ))
     }
@@ -253,12 +253,13 @@ pub(super) fn pull_refs(provider: &str, number: u64) -> (String, String) {
 }
 
 /// Look the pull request up and fetch its head, until the fetched commit is
-/// the one the provider named.
-async fn fetch_head(
+/// the one the provider named. Its base branch is fetched beside it, so it
+/// rarely costs time; only the head has to arrive.
+async fn fetch_commits(
     host: &dyn ReviewHost,
     repo: &Repository,
     params: &ReviewWorkspaceParams<'_>,
-) -> Result<(PrHead, String), OpsError> {
+) -> Result<(PrHead, String, Option<BaseDiff>), OpsError> {
     let number = params.number;
     let (remote_ref, local_ref) = pull_refs(params.provider, number);
     let refspec = format!("+{remote_ref}:{local_ref}");
@@ -268,9 +269,13 @@ async fn fetch_head(
         })?;
         let pr = PrHead::parse(value, number)?;
         let expected = pr.head()?.to_ascii_lowercase();
-        git::fetch_refspec(&repo.path, repo.default_remote.as_deref(), &refspec).await?;
+        let (fetched, base_diff) = tokio::join!(
+            git::fetch_refspec(&repo.path, repo.default_remote.as_deref(), &refspec),
+            refresh_base(repo, pr.base.as_deref()),
+        );
+        fetched?;
         if git::resolve_commit(&repo.path, &local_ref).await? == expected {
-            return Ok((pr, expected));
+            return Ok((pr, expected, base_diff));
         }
     }
     Err(OpsError::Repo(format!(
@@ -306,7 +311,7 @@ pub async fn create_review_workspace(
     // Before the fetch and the worktree, like `ops::workspace::create`.
     let inputs =
         validate_repository_inputs(&repo, params.input_values).map_err(OpsError::Validation)?;
-    let (pr, head) = fetch_head(host, &repo, &params).await?;
+    let (pr, head, base_diff) = fetch_commits(host, &repo, &params).await?;
     let ws = add_worktree(db, &repo, &params, worktree_base, &head, pr.code_trust()).await?;
 
     let inserted = db
@@ -346,7 +351,7 @@ pub async fn create_review_workspace(
     }
 
     let mut created = output(db, &ws.id, ReviewOutcome::Created, Some((&pr, head)))?;
-    created.diff_command = base_diff(&repo, pr.base.as_deref()).await;
+    created.base_diff = base_diff;
     created.pull_request = Some(pr.into_text());
     hooks.workspace_changed(&ws.id, WorkspaceChangeKind::Created);
     hooks.notification(NotificationEvent::SessionStart);
@@ -438,7 +443,7 @@ async fn refresh(
             current.workspace.name
         )));
     }
-    let (pr, head) = fetch_head(host, repo, params).await?;
+    let (pr, head, base_diff) = fetch_commits(host, repo, params).await?;
     check_nothing_lost(&current, link.head_sha.as_deref(), &head).await?;
     // The fetch can take a while; a turn may have started in the meantime.
     if host.is_busy(id).await {
@@ -484,30 +489,10 @@ async fn refresh(
         None => None,
     };
     let mut refreshed = output(db, id, ReviewOutcome::Refreshed, Some((&pr, head)))?;
-    refreshed.diff_command = base_diff(repo, pr.base.as_deref()).await;
+    refreshed.base_diff = base_diff;
     refreshed.pull_request = Some(pr.into_text());
     refreshed.review_again = review_again;
     Ok(refreshed)
-}
-
-/// The command that shows the diff against `base`. `None` when the repository
-/// never fetched that branch. Nothing here fetches it, so it can also be behind
-/// the remote; the review rules tell the agent so.
-async fn base_diff(repo: &Repository, base: Option<&str>) -> Option<String> {
-    let base = base?;
-    let remote = match &repo.default_remote {
-        Some(remote) => remote.clone(),
-        None => git::list_remotes(&repo.path)
-            .await
-            .ok()?
-            .into_iter()
-            .next()?,
-    };
-    let command = base_diff_command(&remote, base)?;
-    git::resolve_commit(&repo.path, &format!("refs/remotes/{remote}/{base}"))
-        .await
-        .ok()?;
-    Some(command)
 }
 
 /// The commits since the last finished review. `None`, so the whole pull
@@ -584,7 +569,7 @@ fn output(
         head_sha: looked_up.map(|(_, head)| head),
         pull_request: None,
         review_again: None,
-        diff_command: None,
+        base_diff: None,
     })
 }
 
