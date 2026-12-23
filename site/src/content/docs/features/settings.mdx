@@ -400,6 +400,11 @@ See [CLI Client](/claudette/features/cli-client/) for what the `claudette` comma
 | Environment providers | Toggle bundled Lua environment activators such as direnv, mise, dotenv, and Nix devshell. | Enabled |
 | Env provider — Timeout (each env provider) | Maximum seconds to wait for a single env-provider invocation (`direnv export`, `mise env`, `nix print-dev-env`, etc.). Bumped from 30s to 120s in 0.24 — cold Nix flakes routinely run 60–120s. Range 5–600s. | 120 seconds |
 | Language grammars | Toggle bundled grammar plugins used by editor/chat highlighting. | Enabled |
+| Decisions | Toggle [decision plugins](/claudette/features/decision-plugins/), which choose bots for a change. Nothing in the app asks one yet. | Enabled |
+| Review router — Bots for docs-only changes | Bot handles, separated by commas. | `docs-reviewer` |
+| Review router — Bots for ordinary changes | Bot handles, separated by commas. | `reviewer` |
+| Review router — Bots for risky changes | Bot handles, separated by commas. Used when a change touches sensitive code, is large, or has a file whose lines cannot be counted. | `reviewer, security-reviewer` |
+| Review router — Large change | A change with at least this many added and removed lines counts as risky. Minimum 1. | 500 lines |
 | Reload bundled plugins | Reseed bundled plugin files from the app bundle, preserving user-modified plugin files. | — |
 
 ### Diagnostics
