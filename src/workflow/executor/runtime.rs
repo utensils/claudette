@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
 use super::super::store::ClaimOwner;
+use super::super::workspace_turn::WorkspaceTurns;
 use crate::bots::BotPermission;
 use crate::db::Database;
 
@@ -14,6 +15,7 @@ pub struct WorkflowRuntime {
     owner: ClaimOwner,
     sessions: Mutex<Sessions>,
     work: Mutex<HashMap<Key, Phase>>,
+    pub turns: WorkspaceTurns,
 }
 
 /// A run and one of its actions.

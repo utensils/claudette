@@ -20,12 +20,15 @@ use crate::factory::orchestration::{
 use crate::model::workflow::{WorkflowAgentStatus as A, WorkflowRunStatus as R};
 use crate::model::{ChatRole, PromptSource};
 
+mod turns;
+
 #[derive(Default)]
 struct TestEnv {
     updated: Mutex<Vec<String>>,
     /// Runs once, at the next update of a run.
     on_update: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     closing: AtomicBool,
+    turns: Mutex<Vec<String>>,
 }
 
 impl WorkflowEnv for TestEnv {
@@ -39,6 +42,9 @@ impl WorkflowEnv for TestEnv {
     fn bind_selection(&self, _: &str, _: &SendSpec) {}
     fn lacks_slash_commands(&self, _: &RecipeAgent) -> bool {
         false
+    }
+    fn turn_changed(&self, workspace_id: &str) {
+        self.turns.lock().unwrap().push(workspace_id.into());
     }
     fn closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
@@ -216,6 +222,14 @@ fn text_bot(handle: &str, answer_format: AnswerFormat) -> Bot {
         answer_format,
         ..Bot::default()
     }
+}
+
+fn add_writer(db: &Database, handle: &str) {
+    let bot = Bot {
+        permission: BotPermission::Standard,
+        ..text_bot(handle, AnswerFormat::Text)
+    };
+    add_app_bot(db, bot);
 }
 
 fn session(agent: &WorkflowRunAgent) -> &str {
@@ -1006,12 +1020,10 @@ async fn a_bot_that_may_not_run_is_refused_before_anything_is_saved() {
     assert_eq!(f.refused(&["talker", "Talker"]).await.code(), "invalid");
     assert_eq!(f.refused(&[]).await.code(), "invalid");
 
-    let writer = Bot {
-        permission: BotPermission::Standard,
-        ..text_bot("writer", AnswerFormat::Text)
-    };
-    add_app_bot(&f.db(), writer);
-    assert_eq!(f.refused(&["writer"]).await.code(), "bot_edits_files");
+    // One that edits files runs alone.
+    add_writer(&f.db(), "writer");
+    let together = f.refused(&["talker", "writer"]).await;
+    assert_eq!(together.code(), "bot_edits_alone");
     assert_eq!(f.host.calls(), []);
 }
 

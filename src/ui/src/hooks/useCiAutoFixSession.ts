@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import i18n from "../i18n";
+import { isWorkspaceBusyError, loadWorkspaceTurn } from "../components/chat/bots/workspaceTurn";
 import { shouldDisable1mContext } from "../components/chat/chatHelpers";
 import { getChatSession, sendChatMessage } from "../services/tauri";
 import { useAppStore } from "../stores/useAppStore";
@@ -65,6 +66,13 @@ export function useCiAutoFixSession() {
             store.addToast(i18n.t("settings:ci_auto_fix_session_created"));
           }
         } catch (e) {
+          if (isWorkspaceBusyError(e)) {
+            // A bot edits files there. The prompt goes out when it is done.
+            if (model) store.setSelectedModel(session_id, model, backend_id ?? undefined);
+            const known = await loadWorkspaceTurn(workspace_id);
+            store.returnQueuedMessage(session_id, { id: crypto.randomUUID(), content: prompt }, !known);
+            return;
+          }
           console.error("CI auto-fix session creation failed:", e);
         }
       },

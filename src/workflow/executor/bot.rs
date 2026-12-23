@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::agent_host::SendSpec;
-use crate::bots::{AnswerFormat, Bot, BotPermission, BotSource};
+use crate::bots::{AnswerFormat, Bot, BotSource};
 use crate::diff;
 use crate::factory::briefs::{REVIEWER_REPORT_INSTRUCTIONS, WORKER_REPORT_INSTRUCTIONS};
 use crate::factory::recipe::non_empty;
@@ -29,14 +29,6 @@ pub struct BotCopy {
     pub instructions: String,
 }
 
-/// The level a bot may be sent at. One that edits files may not run yet.
-pub(super) fn read_only_level(permission: BotPermission) -> Option<&'static str> {
-    match permission {
-        BotPermission::Readonly | BotPermission::Review => Some(permission.as_level()),
-        BotPermission::Standard | BotPermission::Full => None,
-    }
-}
-
 impl BotCopy {
     pub(super) fn read(stored: &Value) -> Result<Self, String> {
         Self::deserialize(stored).map_err(|e| format!("the run's bot cannot be read: {e}"))
@@ -44,17 +36,20 @@ impl BotCopy {
 
     /// How the bot is sent to. The only place its sends get a level from, so
     /// none can go without.
-    pub(super) fn send_spec(&self) -> Result<SendSpec, String> {
-        let level =
-            read_only_level(self.bot.permission).ok_or("bots that edit files cannot run yet")?;
-        Ok(SendSpec {
-            permission: level.into(),
+    pub(super) fn send_spec(&self) -> SendSpec {
+        SendSpec {
+            permission: self.bot.permission.as_level().into(),
             backend_id: self.agent.backend_id.clone(),
             model: self.agent.model.clone(),
             effort: self.agent.effort.clone(),
             quiet_completion: false,
             plan_mode: None,
-        })
+        }
+    }
+
+    /// Whether it works alone in the workspace.
+    pub(super) fn edits_files(&self) -> bool {
+        self.bot.permission.edits_files()
     }
 
     pub(super) fn session_name(&self) -> String {
@@ -113,12 +108,18 @@ pub(super) fn first_prompt(copy: &BotCopy, request: &Request) -> String {
     if !copy.instructions.contains(&finish) {
         parts.push(finish);
     }
-    parts.push(
+    let access = if copy.edits_files() {
+        "You may change files in this workspace, and no other agent works in it until you are \
+         done. Leave your changes uncommitted unless you were asked to commit, and leave nothing \
+         running in the background."
+    } else {
+        "You have read-only access: do not change files, commit or push."
+    };
+    parts.push(format!(
         "## Request\n\nThe owner of this workspace called you from a chat. You see what follows, \
-         not the rest of that chat. You have read-only access: do not change files, commit or \
-         push. If you need an answer to go on, ask; the question reaches the owner."
-            .into(),
-    );
+         not the rest of that chat. {access} If you need an answer to go on, ask; the question \
+         reaches the owner."
+    ));
     if let Some(message) = non_empty(&request.message) {
         parts.push(format!("### Message\n\n{}", fenced(message, "")));
     }

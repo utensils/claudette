@@ -92,6 +92,11 @@ pub async fn set_claude_remote_control(
         backend_id,
     };
     let startup = state.session_startup.acquire(&chat_session_id).await;
+    // From here on the other side may begin turns. Held until the status says so.
+    let _begun = match enabled {
+        true => Some(crate::commands::workflow::turn::begin_turn(&state, &chat_session_id).await?),
+        false => None,
+    };
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     let chat_session = db
         .get_chat_session(&chat_session_id)
@@ -1065,6 +1070,11 @@ async fn ensure_remote_control_monitor(
                     let _ = db.insert_chat_message(&msg);
                 }
                 {
+                    let _begun = crate::commands::workflow::turn::begin_observed_turn(
+                        &app,
+                        &chat_session_id,
+                    )
+                    .await;
                     let app_state = app.state::<AppState>();
                     let mut agents = app_state.agents.write().await;
                     if let Some(session) = agents.get_mut(&chat_session_id) {

@@ -751,6 +751,8 @@ async fn handle_send_chat_message(
         .map_err(|e| e.to_string())?
         .ok_or("Chat session not found")?;
     let workspace_id = chat_session.workspace_id.clone();
+    // The app may share this database and run a bot that edits files here.
+    claudette::workflow::workspace_turn::check_recorded(&db, &chat_session_id)?;
 
     let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
     let ws = workspaces
@@ -1297,7 +1299,7 @@ pub fn spawn_turn_event_bridge(
                     }
                 };
                 if let Some(queued) = next_queued
-                    && let Err(e) = dispatch_queued_message(
+                    && let Err(e) = dispatch_queued_when_free(
                         Arc::clone(&state),
                         chat_session_id_for_stream.clone(),
                         queued,
@@ -1667,6 +1669,41 @@ pub async fn handle_steer_queued_chat_message(
         "queued": true,
         "queue_depth": session.pending_message_queue.len(),
     }))
+}
+
+/// [`dispatch_queued_message`], once no bot of the app edits files in the
+/// workspace. The client was told that the message is queued, so it waits
+/// here instead of failing. A wait does not hold up the caller.
+async fn dispatch_queued_when_free(
+    state: Arc<ServerState>,
+    chat_session_id: String,
+    queued: QueuedMessage,
+) -> Result<(), String> {
+    let held = |state: &ServerState| {
+        let db = open_db(state)?;
+        match claudette::workflow::workspace_turn::check_recorded(&db, &chat_session_id) {
+            Err(claudette::workflow::workspace_turn::TurnRefused::Busy { .. }) => Ok(true),
+            other => other.map(|()| false).map_err(String::from),
+        }
+    };
+    if !held(&state)? {
+        return dispatch_queued_message(state, chat_session_id, queued).await;
+    }
+    tokio::spawn(async move {
+        let held = || {
+            let db = open_db(&state).ok()?;
+            let turn = claudette::workflow::workspace_turn::check_recorded(&db, &chat_session_id);
+            turn.err()
+        };
+        while held().is_some() {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+        let sent = dispatch_queued_message(Arc::clone(&state), chat_session_id.clone(), queued);
+        if let Err(e) = sent.await {
+            tracing::warn!(target: "claudette::ws", error = %e, "failed to dispatch a message that waited for a bot");
+        }
+    });
+    Ok(())
 }
 
 /// Send a previously-queued user message into the active persistent

@@ -23,6 +23,7 @@ import { CurrentTurnTaskProgress } from "./CurrentTurnTaskProgress";
 import { MessagesWithTurns } from "./MessagesWithTurns";
 import { OverlayScrollbar } from "./OverlayScrollbar";
 import { QueuedMessagesPopover } from "./QueuedMessagesPopover";
+import { WorkspaceTurnNotice } from "./bots/WorkspaceTurnNotice";
 import { ScrollContext } from "./ScrollContext";
 import { ScrollToBottomPill } from "./ScrollToBottomPill";
 import { WorkflowStatusPill } from "./WorkflowStatusPill";
@@ -429,6 +430,8 @@ export function ChatPanelSessionView({
           }
         />
       )}
+
+      {activeSessionId && <WorkspaceTurnNotice sessionId={activeSessionId} />}
 
       {selectedWorkspaceId && activeSessionId && (
         <ChatInputArea

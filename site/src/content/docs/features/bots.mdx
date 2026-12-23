@@ -25,6 +25,7 @@ One message makes one card, also when you ask several bots. The card is still th
 
 | State | Meaning |
 |---|---|
+| Waiting | The bot edits files and waits for its turn. The card says what it waits for. **Stop** ends the wait. |
 | Working | The bot is starting or running. **Stop** ends every bot in the card. |
 | Needs you | The bot asked a question. **Answer** opens its tab, where the question is waiting. |
 | Done | The answer is in the card. |
@@ -32,6 +33,20 @@ One message makes one card, also when you ask several bots. The card is still th
 | Stopped | It was stopped before it answered. |
 
 **Open session** shows everything the bot did, for as long as its tab is open.
+
+## Bots that edit files
+
+A bot whose access is **Edit files** or **Full access** changes files in the same workspace as the chat. Only one agent at a time does that, so the bot takes turns with the others:
+
+- **The bot waits** until every other agent in the workspace is idle, including their background tasks. A chat with Remote Control on counts as working. The bot still waits after you restart Claudette.
+- **Your messages wait** while the bot works. The message box says which bot is editing, and what you send stays in the queue and goes out when the bot is done. Scheduled messages wait too. A message sent with the `claudette` CLI gets an error instead, so send it again later.
+- **Two of these bots never work at the same time** in one workspace.
+
+The turn ends when the bot answers, fails, is stopped, or runs out of time. A command that the bot left running in the background is stopped then. The bot's changes stay in the workspace, where you can review them in the diff view.
+
+Mention a bot that edits files on its own: a message to several bots can have only bots without edit access. It cannot be used in a workspace made for a pull request review.
+
+Bots without edit access do not wait, and nobody waits for them.
 
 ## Send an answer to the chat
 
@@ -62,7 +77,7 @@ Each bot works in its own tab in the same workspace. These stop a bot that is st
 
 The list has only the bots that can run now:
 
-- **Bots that edit files** (access **Edit files** or **Full access**) cannot be mentioned yet. A bot without edit access cannot change files or documents.
+- **Bots that edit files** (access **Edit files** or **Full access**) are left out in pull request review workspaces. A bot without edit access cannot change files or documents.
 - **A repository's bots**, defined in [`.claudette.json`](/claudette/features/per-repo-settings/#bots), need your approval. They are also off for now, because Claudette cannot yet tell whether a workspace is trusted.
 - **Remote workspaces** offer no bots.
 - **Bots cannot call other bots**, so a bot's own tab offers none.

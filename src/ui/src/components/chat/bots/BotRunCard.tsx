@@ -25,6 +25,7 @@ import styles from "./Bots.module.css";
 
 const GLYPH: Record<BotRunState, AgentStatusState> = {
   working: "running",
+  waiting: "idle",
   needs_you: "needs-you",
   done: "done",
   failed: "stopped",
@@ -33,6 +34,7 @@ const GLYPH: Record<BotRunState, AgentStatusState> = {
 
 const STATE_KEY = {
   working: "bot_state_working",
+  waiting: "bot_state_waiting",
   needs_you: "bot_state_needs_you",
   done: "bot_state_done",
   failed: "bot_state_failed",
@@ -53,6 +55,23 @@ function failureText(reason: string | null, t: TFunction<"chat">): string {
     default:
       return t("bot_failed_reason", { reason });
   }
+}
+
+/** What an editing bot waits for before it may begin. */
+function WaitingFor({ run }: { run: WorkflowRunDetail }) {
+  const { t } = useTranslation("chat");
+  const [, kind, session] = /^(\w+):(.*)$/s.exec(run.waiting_for ?? "") ?? [];
+  const name = useAppStore(
+    (s) => s.sessionsByWorkspace[run.workspace_id]?.find((x) => x.id === session)?.name ?? null,
+  );
+  const here = session === run.origin_session_id;
+  let text = t("bot_waits_workspace");
+  if (kind === "chat" && here) text = t("bot_waits_this_chat");
+  else if (kind === "chat" && name) text = t("bot_waits_chat", { name });
+  else if (kind === "bot" && name) text = t("bot_waits_bot", { name });
+  else if (kind === "remote_control" && here) text = t("bot_waits_remote_control_here");
+  else if (kind === "remote_control" && name) text = t("bot_waits_remote_control", { name });
+  return <p className={styles.problem}>{text}</p>;
 }
 
 /** What the bots called by one message are doing, and their answers. */
@@ -150,6 +169,7 @@ export function BotRunCard({
           resolveFilePath={resolveFilePath}
         />
       ))}
+      {state === "waiting" && <WaitingFor run={run} />}
       {runProblem && <p className={styles.problem}>{runProblem}</p>}
       {error && (
         <p className={styles.error} role="alert">

@@ -16,6 +16,8 @@
 //! - [`store`] keeps runs in the database and applies events to them there.
 //! - [`executor`] starts runs, carries out their actions through an
 //!   `AgentHost`, and brings the results back as events.
+//! - [`workspace_turn`] decides who may work in a workspace now: a bot that
+//!   edits files works there alone. Every turn start asks it.
 //!
 //! Not to be confused with Claude Code's own Workflow tool, whose runs the
 //! chat shows.
@@ -32,6 +34,7 @@ pub mod shadow;
 pub mod state;
 pub mod store;
 pub mod validate;
+pub mod workspace_turn;
 
 pub use engine::{Transition, apply};
 pub use error::DefinitionError;

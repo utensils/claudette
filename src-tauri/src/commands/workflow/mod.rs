@@ -29,6 +29,8 @@ use crate::commands::factory::manage::{CmdResult, CommandError};
 use crate::commands::factory::orchestrator::TurnObserver;
 use crate::state::{APP_SHUTTING_DOWN, AppState};
 
+pub(crate) mod turn;
+
 /// Emitted with [`WorkflowRunUpdated`] whenever a run or one of its agents
 /// changes.
 pub const WORKFLOW_RUN_UPDATED_EVENT: &str = "workflow-run-updated";
@@ -88,6 +90,10 @@ impl WorkflowEnv for AppEnv {
         })
     }
 
+    fn turn_changed(&self, workspace_id: &str) {
+        turn::emit_turn_changed(&self.app, workspace_id);
+    }
+
     fn closing(&self) -> bool {
         shutting_down()
     }
@@ -107,6 +113,7 @@ fn executor(app: &AppHandle) -> Executor {
 /// Pick up what the last run of the app left, then look every 30 s. Call once
 /// from app setup.
 pub(crate) fn start_supervisor(app: &AppHandle) {
+    turn::start_watcher(app);
     let executor = executor(app);
     tauri::async_runtime::spawn(async move {
         if let Err(e) = executor.startup().await {

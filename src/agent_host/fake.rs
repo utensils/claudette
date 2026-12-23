@@ -34,6 +34,9 @@ pub(crate) enum Call {
     Stop {
         session: String,
     },
+    StopBackground {
+        session: String,
+    },
     Archive {
         session: String,
     },
@@ -49,6 +52,7 @@ pub(crate) enum Call {
 pub(crate) enum Op {
     CreateSession,
     Send,
+    StopBackground,
 }
 
 /// Sessions are rows of the database at `db_path`; everything else is
@@ -196,7 +200,29 @@ impl AgentHost for FakeAgentHost {
         });
         // As the app's Stop does: a drained prompt can no longer be answered.
         self.pending.lock().unwrap().remove(chat_session_id);
-        self.set_idle(chat_session_id);
+        // It ends the turn and nothing else.
+        if let Some(live) = self.live.lock().unwrap().get_mut(chat_session_id) {
+            *live = SessionLiveness {
+                background: live.background,
+                remote_control: live.remote_control,
+                ..Default::default()
+            };
+        }
+        Ok(())
+    }
+
+    async fn stop_background(&self, chat_session_id: &str) -> Result<(), String> {
+        self.log(Call::StopBackground {
+            session: chat_session_id.into(),
+        });
+        if self.fails(Op::StopBackground) {
+            return Err("it does not end".into());
+        }
+        if let Some(live) = self.live.lock().unwrap().get_mut(chat_session_id)
+            && !live.busy
+        {
+            live.background = false;
+        }
         Ok(())
     }
 

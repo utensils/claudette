@@ -13,10 +13,9 @@ import { isBotSession } from "./botRunModel";
 const NONE: Bot[] = [];
 
 /**
- * The bots that would start if called now. Mirrors `bots::check_run` and the
- * executor's `read_only_level`: one with problems or behind another of the
- * same handle never runs, one that edits files may not run yet, and a
- * repository's are off while nothing says the workspace is trusted.
+ * The bots that would start if called now. Mirrors `bots::check_run`: one with
+ * problems or behind another of the same handle never runs, and a repository's
+ * are off while nothing says the workspace is trusted.
  */
 export function runnableBots(listed: readonly ListedBot[]): Bot[] {
   return listed.flatMap((entry) =>
@@ -24,7 +23,7 @@ export function runnableBots(listed: readonly ListedBot[]): Bot[] {
     entry.issues.length === 0 &&
     entry.shadowed_by === null &&
     entry.source !== "repository" &&
-    (entry.access === "readonly" || entry.access === "review")
+    entry.access !== null
       ? [entry.bot]
       : [],
   );

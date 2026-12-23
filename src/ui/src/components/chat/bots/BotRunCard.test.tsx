@@ -84,6 +84,30 @@ describe("the card of a bot run", () => {
     if (state === "failed") expect(card().textContent).toContain(t("bot_failed_time_limit"));
   });
 
+  it("says what an editing bot waits for, and can stop it", async () => {
+    useAppStore.setState({
+      sessionsByWorkspace: { [WS]: [session(CHAT), { ...session("chat-2"), name: "Other chat" }] },
+    });
+    const waiting = (waiting_for: string) =>
+      run({ waiting_for, agents: [runAgent("reviewer", { status: "pending", chat_session_id: null })] });
+    const text = (key: string, name = "") =>
+      i18n.t(`chat:${key}` as never, { name } as never) as unknown as string;
+    for (const [waits, expected] of [
+      [`chat:${CHAT}`, text("bot_waits_this_chat")],
+      ["chat:chat-2", text("bot_waits_chat", "Other chat")],
+      ["remote_control:chat-2", text("bot_waits_remote_control", "Other chat")],
+      ["bot:chat-2", text("bot_waits_bot", "Other chat")],
+      ["bot:gone", text("bot_waits_workspace")],
+      ["something new", text("bot_waits_workspace")],
+    ]) {
+      await show(waiting(waits));
+      expect(card().dataset.state).toBe("waiting");
+      expect(card().textContent).toContain(t("bot_state_waiting"));
+      expect(card().textContent).toContain(expected);
+      expect(button("bot_stop")).toBeDefined();
+    }
+  });
+
   it("goes from the bot's pending question to the card, and from the card to the question", async () => {
     await show(run());
     expect(button("bot_answer_question")).toBeUndefined();

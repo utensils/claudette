@@ -370,7 +370,13 @@ impl Database {
             .collect()
     }
 
-    pub fn next_agent_schedule_fire_at(&self) -> Result<Option<String>, rusqlite::Error> {
+    /// When the next task fires, leaving out the tasks in `held`: due ones
+    /// that the scheduler keeps back for now.
+    pub fn next_agent_schedule_fire_at(
+        &self,
+        held: &[String],
+    ) -> Result<Option<String>, rusqlite::Error> {
+        let held = serde_json::to_string(held).unwrap_or_else(|_| "[]".into());
         self.conn
             .query_row(
                 "SELECT t.next_fire_at
@@ -379,6 +385,7 @@ impl Database {
                  LEFT JOIN workspaces w ON w.id = t.workspace_id
                  WHERE t.enabled = 1
                    AND t.next_fire_at IS NOT NULL
+                   AND t.id NOT IN (SELECT value FROM json_each(?1))
                    AND (
                        t.create_new_workspace = 1
                        OR (
@@ -391,7 +398,7 @@ impl Database {
                    )
                  ORDER BY t.next_fire_at
                  LIMIT 1",
-                [],
+                params![held],
                 |row| row.get(0),
             )
             .optional()
@@ -1134,7 +1141,7 @@ mod tests {
         // Asleep: not due, and not the scheduler's next deadline (a past
         // deadline would spin the scheduler loop at its 250ms floor).
         assert!(db.due_agent_scheduled_tasks(now).unwrap().is_empty());
-        assert!(db.next_agent_schedule_fire_at().unwrap().is_none());
+        assert!(db.next_agent_schedule_fire_at(&[]).unwrap().is_none());
         // ...and not disabled either: sleep only holds the task.
         let disabled = db
             .disable_due_agent_scheduled_tasks_without_worktrees(now, "workspace_unavailable", "x")
@@ -1207,7 +1214,7 @@ mod tests {
             "invalid scheduled tasks must not keep returning as due",
         );
         assert!(
-            db.next_agent_schedule_fire_at().unwrap().is_none(),
+            db.next_agent_schedule_fire_at(&[]).unwrap().is_none(),
             "invalid scheduled tasks must not keep the scheduler deadline in the past",
         );
 
@@ -1373,7 +1380,7 @@ mod tests {
         let due = db.due_agent_scheduled_tasks(now).unwrap();
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].id, wakeup.id);
-        assert!(db.next_agent_schedule_fire_at().unwrap().is_some());
+        assert!(db.next_agent_schedule_fire_at(&[]).unwrap().is_some());
 
         // Must NOT be disabled by the missing-worktree sweep.
         let disabled = db

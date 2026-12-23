@@ -1336,6 +1336,7 @@ fn main() {
             commands::workflow::stop_workflow_run,
             commands::workflow::get_workflow_run,
             commands::workflow::list_workflow_runs,
+            commands::workflow::turn::get_workspace_turn,
             commands::factory::list_factories,
             commands::factory::get_factory,
             commands::factory::list_factory_tasks,
