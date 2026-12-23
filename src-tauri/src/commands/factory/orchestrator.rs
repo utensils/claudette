@@ -1679,6 +1679,7 @@ impl TurnObserver {
     /// Report the turn end in the background; never blocks the stream. A
     /// session in no factory spawns nothing.
     pub(crate) fn finish(self, app: &AppHandle, chat_session_id: &str) {
+        crate::commands::workflow::on_turn_end(app, chat_session_id, &self);
         if !is_member(super::host::app_runtime(), chat_session_id) {
             return;
         }
@@ -1706,14 +1707,6 @@ pub(crate) fn is_member(runtime: &super::host::FactoryRuntime, chat_session_id: 
     runtime.membership.may_have_run(chat_session_id)
 }
 
-/// Fast path for checks that care about any session that is or has ever been
-/// in a factory (e.g., the review approval ceiling): `false` only once
-/// membership has loaded and no factory run has ever existed.
-pub(crate) fn may_have_factory_session(chat_session_id: &str) -> bool {
-    let runtime = super::host::app_runtime();
-    runtime.membership.may_have_any_run() || is_member(runtime, chat_session_id)
-}
-
 /// A send's factory read found an unsettled run in this session: make it a
 /// member, so a run another process wrote gets its hooks from this send on.
 /// One call line in `send_chat_message`; no extra read.
@@ -1738,15 +1731,19 @@ pub(crate) fn note_factory_session_in(
 // ----- environment -----
 
 /// What `send_chat_message` needs to know about the session it sends into,
-/// from one indexed read: the level ceiling (D31: a session that has had a
-/// review run is capped at `review` for every send, from anyone) and the
-/// run for the environment. A failed read fails the send rather than risk
-/// an uncapped reviewer.
+/// from indexed reads: the level ceiling (D31: a session that has had a
+/// review run is capped at `review` for every send, from anyone; a bot's
+/// session at the bot's own level) and the run for the environment. A failed
+/// read fails the send rather than risk an uncapped reviewer or bot.
 pub(crate) fn factory_session(
     db: &Database,
     chat_session_id: &str,
 ) -> Result<orch::SessionFactoryInfo, String> {
-    orch::session_info(db, chat_session_id).map_err(|e| e.to_string())
+    let info = orch::session_info(db, chat_session_id).map_err(|e| e.to_string())?;
+    Ok(orch::SessionFactoryInfo {
+        bot: crate::commands::workflow::session_bot(db, chat_session_id)?,
+        ..info
+    })
 }
 
 /// The level a send into the session runs at: the requested one (`full`

@@ -31,6 +31,8 @@ export type BotIssue =
   | { issue: "duplicate_handle"; handle: string }
   | { issue: "no_instructions" }
   | { issue: "unknown_builtin"; name: string }
+  | { issue: "instructions_missing"; name: string }
+  | { issue: "instructions_unreadable"; name: string; message: string }
   | { issue: "zero_timeout" }
   | { issue: "prompt_on_agent" }
   /** A warning. `fallback` is a 0-based position; absent for the main agent. */

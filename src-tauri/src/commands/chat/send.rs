@@ -1290,7 +1290,8 @@ pub async fn send_chat_message(
         );
     }
     let allowed_tools = tools_for_level(level);
-    let codex_permission_level = CodexPermissionLevel::from_claudette_level(level);
+    let codex_permission_level =
+        factory_session.gated_level(CodexPermissionLevel::from_claudette_level(level));
 
     // Resolve custom instructions: .claudette.json > repo settings > none.
     // Only resolved on the first turn — cached in the session for subsequent turns.

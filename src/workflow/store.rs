@@ -187,6 +187,22 @@ pub fn create_run(db: &Database, run: &NewRun<'_>) -> Stored<String> {
     Ok(id)
 }
 
+/// [`create_run`] and [`Event::Start`] in one transaction: after an error there
+/// is no run.
+pub fn start_run(db: &Database, run: &NewRun<'_>) -> Stored<String> {
+    // Held on `db`'s own connection, so `create_run` writes inside it.
+    let tx = db.workflow_tx()?;
+    let id = create_run(db, run)?;
+    let stored = tx.stored_run(&id)?.ok_or_else(|| no_such_run(&id))?;
+    if let Applied::Ignored(why) = advance(&tx, &id, &stored, &Event::Start, None)? {
+        return Err(StoreError::Inconsistent {
+            message: format!("a new run did not start: {why:?}"),
+        });
+    }
+    tx.commit()?;
+    Ok(id)
+}
+
 /// The parts of a run the engine works on. When something other than the
 /// workflow ended the run, `state` is where it was then; `ended_at` of
 /// [`Database::get_workflow_run`] says whether it is over.
@@ -421,6 +437,10 @@ impl ClaimOwner {
         Self { pid, ..Self::new() }
     }
 
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
     fn parse(text: &str) -> Option<Self> {
         let (pid, launch) = text.split_once('/')?;
         Some(Self {
@@ -448,6 +468,38 @@ pub fn pending_actions(db: &Database, run_id: &str) -> Stored<Vec<Action>> {
     rows.iter()
         .map(|(run, _, json)| read_action(db, run, json))
         .collect()
+}
+
+/// An action that is not closed, of any run.
+#[derive(Debug)]
+pub struct OpenAction {
+    pub run_id: String,
+    pub action_id: String,
+    /// An error when it could not be read; its run has then ended.
+    pub action: Stored<Action>,
+    pub claimed: bool,
+    /// Whose work it is: who claimed it or, for a `cancel`, who claimed the
+    /// action it cancels. `None` when nobody did.
+    pub holder: Option<ClaimOwner>,
+}
+
+/// Every open action of every run, in the order to carry them out: `pending`
+/// ones, and `claimed` ones whoever holds them. A `cancel` stays open after its
+/// run ends, so this is how one is found after a restart.
+pub fn open_actions(db: &Database) -> Stored<Vec<OpenAction>> {
+    let rows = db.open_workflow_actions()?;
+    let open = rows.into_iter().map(|row| {
+        let (run_id, action_id, json) = row.action;
+        let holder = row.claimed_by.or(row.target_claimed_by);
+        OpenAction {
+            action: read_action(db, &run_id, &json),
+            run_id,
+            action_id,
+            claimed: row.claimed,
+            holder: holder.as_deref().and_then(ClaimOwner::parse),
+        }
+    });
+    Ok(open.collect())
 }
 
 /// Take an action to carry it out. Of all callers, one gets it; `None` for the

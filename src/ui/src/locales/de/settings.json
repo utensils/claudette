@@ -955,6 +955,8 @@
   "bots_issue_format_version": "Er nutzt die Formatversion {{version}}, die diese Claudette-Version nicht lesen kann.",
   "bots_issue_duplicate_handle": "Ein früherer Bot in derselben Liste hat das Kürzel „{{handle}}“ bereits.",
   "bots_issue_prompt_on_agent": "Einer seiner Agenten hat einen eigenen Prompt. Der Prompt eines Bots gehört in seine Anweisungen.",
+  "bots_issue_instructions_missing": "Das Repository hat keinen Skill oder Befehl namens {{name}}.",
+  "bots_issue_instructions_unreadable": "Die Datei von {{name}} kann nicht verwendet werden: {{message}}",
   "bots_issue_unknown": "Er hat ein Problem: {{issue}}",
   "bots_part_inline": "Text",
   "bots_part_skill": "Skill",
@@ -965,7 +967,7 @@
   "bots_review_intro": "Dieser Bot stammt aus {{repository}}. Wer dieses Repository ändern kann, kann also seine Anweisungen schreiben. Lies sie, bevor du ihn freigibst.",
   "bots_review_outdated": "Dieser Bot wurde nach deiner Freigabe geändert und kann erst nach erneuter Freigabe wieder laufen.",
   "bots_review_changed_now": "Dieser Bot wurde geändert, während du ihn gelesen hast, daher wurde nichts freigegeben. Dies ist die neue Version.",
-  "bots_review_by_name": "Du gibst nur den Namen des Skills oder Befehls frei. Sein Text wird beim Lauf gelesen, und eine Änderung daran verlangt keine neue Freigabe.",
+  "bots_review_by_name": "Du gibst den Text des Skills oder Befehls in seiner jetzigen Fassung frei, also lies auch die Datei im Repository. Ändert sich die Datei, braucht der Bot erneut deine Freigabe.",
   "bots_approve": "Freigeben",
   "bots_approve_update": "Freigabe aktualisieren",
   "bots_approve_failed": "Der Bot konnte nicht freigegeben werden: {{message}}"

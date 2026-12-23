@@ -138,6 +138,15 @@ fn read_action(row: &Row<'_>) -> rusqlite::Result<StoredAction> {
     Ok((row.get(0)?, row.get(1)?, stored_text(row, 2)?))
 }
 
+/// An action that is not closed.
+pub(crate) struct OpenActionRow {
+    pub action: StoredAction,
+    pub claimed: bool,
+    pub claimed_by: Option<String>,
+    /// For a `cancel`: who claimed the action it cancels, if anybody did.
+    pub target_claimed_by: Option<String>,
+}
+
 pub(crate) struct NewRunRow<'a> {
     pub id: &'a str,
     pub workspace_id: &'a str,
@@ -430,7 +439,7 @@ impl Database {
         let mut stmt = self.conn.prepare(
             "SELECT id FROM workflow_runs WHERE ended_at IS NULL ORDER BY created_at, id",
         )?;
-        stmt.query_map([], |row| row.get(0))?.collect()
+        stmt.query_map([], |row| row.get::<_, String>(0))?.collect()
     }
 
     /// Every try of every agent of a run, in the order they were asked for.
@@ -512,6 +521,161 @@ impl Database {
              WHERE run_id = ?1 AND status = 'pending' ORDER BY seq",
         )?;
         stmt.query_map([run_id], read_action)?.collect()
+    }
+
+    /// Every action of every run that is not closed, in the order they were
+    /// asked for. Also of runs that are over: a `cancel` outlives its run.
+    pub(crate) fn open_workflow_actions(&self) -> rusqlite::Result<Vec<OpenActionRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT a.run_id, a.action_id, a.action_json, a.status = 'claimed', a.claimed_by,
+                    t.claimed_by
+             FROM workflow_actions a
+             LEFT JOIN workflow_actions t
+                 ON a.kind = 'cancel' AND t.run_id = a.run_id
+                AND a.action_id = 'cancel/' || t.action_id
+             WHERE a.status IN ('pending', 'claimed') ORDER BY a.seq",
+        )?;
+        stmt.query_map([], |row| {
+            Ok(OpenActionRow {
+                action: read_action(row)?,
+                claimed: row.get(3)?,
+                claimed_by: row.get(4)?,
+                target_claimed_by: row.get(5)?,
+            })
+        })?
+        .collect()
+    }
+
+    /// The agent at work in a chat session, if one is.
+    pub fn working_workflow_agent(
+        &self,
+        chat_session_id: &str,
+    ) -> rusqlite::Result<Option<WorkflowRunAgent>> {
+        self.conn
+            .query_row(
+                &format!(
+                    "SELECT {AGENT_COLUMNS} FROM workflow_run_agents
+                     WHERE chat_session_id = ?1 AND finished_at IS NULL
+                     ORDER BY created_at DESC LIMIT 1"
+                ),
+                [chat_session_id],
+                read_agent,
+            )
+            .optional()
+    }
+
+    /// One try of one agent.
+    pub fn get_workflow_run_agent(
+        &self,
+        run_id: &str,
+        action_id: &str,
+    ) -> rusqlite::Result<Option<WorkflowRunAgent>> {
+        self.conn
+            .query_row(
+                &format!(
+                    "SELECT {AGENT_COLUMNS} FROM workflow_run_agents
+                     WHERE run_id = ?1 AND action_id = ?2"
+                ),
+                [run_id, action_id],
+                read_agent,
+            )
+            .optional()
+    }
+
+    /// The copied configuration of the last bot that worked in a chat session,
+    /// exactly as stored. `None` for a session no bot worked in.
+    pub(crate) fn workflow_session_bot(
+        &self,
+        chat_session_id: &str,
+    ) -> rusqlite::Result<Option<StoredText>> {
+        self.conn
+            .query_row(
+                "SELECT bot_json FROM workflow_run_agents WHERE chat_session_id = ?1
+                 ORDER BY created_at DESC LIMIT 1",
+                [chat_session_id],
+                |row| stored_text(row, 0),
+            )
+            .optional()
+    }
+
+    /// Note, once per agent, that it was told `what`. True for the caller that
+    /// may tell it; false when it was told before or is over.
+    pub(crate) fn claim_workflow_agent_note(
+        &self,
+        run_id: &str,
+        action_id: &str,
+        what: &str,
+    ) -> rusqlite::Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE workflow_run_agents
+             SET extra_json = json_set(COALESCE(extra_json, '{}'), '$.' || ?3, 1)
+             WHERE run_id = ?1 AND action_id = ?2 AND finished_at IS NULL
+               AND json_extract(COALESCE(extra_json, '{}'), '$.' || ?3) IS NULL",
+            params![run_id, action_id, what],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Every chat session a bot ever worked in, and every chat an active run
+    /// was started from.
+    pub(crate) fn workflow_sessions(&self) -> rusqlite::Result<(Vec<String>, Vec<String>)> {
+        let ids = |sql: &str| -> rusqlite::Result<Vec<String>> {
+            let mut stmt = self.conn.prepare(sql)?;
+            stmt.query_map([], |row| row.get(0))?.collect()
+        };
+        Ok((
+            ids("SELECT DISTINCT chat_session_id FROM workflow_run_agents
+                 WHERE chat_session_id IS NOT NULL")?,
+            ids("SELECT DISTINCT origin_session_id FROM workflow_runs
+                 WHERE ended_at IS NULL AND origin_session_id IS NOT NULL")?,
+        ))
+    }
+
+    /// The active runs that need a chat session: the ones started from it, and
+    /// the ones with an agent at work in it.
+    pub(crate) fn active_workflow_runs_of_session(
+        &self,
+        chat_session_id: &str,
+    ) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM workflow_runs r WHERE ended_at IS NULL
+               AND (origin_session_id = ?1
+                    OR EXISTS (SELECT 1 FROM workflow_run_agents a
+                               WHERE a.run_id = r.id AND a.chat_session_id = ?1
+                                 AND a.finished_at IS NULL))
+             ORDER BY created_at, id",
+        )?;
+        stmt.query_map([chat_session_id], |row| row.get(0))?
+            .collect()
+    }
+
+    pub(crate) fn active_workflow_runs_of_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM workflow_runs WHERE ended_at IS NULL AND workspace_id = ?1
+             ORDER BY created_at, id",
+        )?;
+        stmt.query_map([workspace_id], |row| row.get(0))?.collect()
+    }
+
+    /// Active runs whose workspace, whose chat, or the chat of an agent still
+    /// at work was archived.
+    pub(crate) fn abandoned_workflow_runs(&self) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM workflow_runs r WHERE ended_at IS NULL
+               AND (EXISTS (SELECT 1 FROM workspaces w
+                            WHERE w.id = r.workspace_id AND w.status = 'archived')
+                    OR EXISTS (SELECT 1 FROM chat_sessions s
+                               WHERE s.id = r.origin_session_id AND s.status = 'archived')
+                    OR EXISTS (SELECT 1 FROM workflow_run_agents a
+                               JOIN chat_sessions s ON s.id = a.chat_session_id
+                               WHERE a.run_id = r.id AND a.finished_at IS NULL
+                                 AND s.status = 'archived'))
+             ORDER BY created_at, id",
+        )?;
+        stmt.query_map([], |row| row.get(0))?.collect()
     }
 
     /// Everyone who holds a claim.

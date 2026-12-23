@@ -4,7 +4,7 @@
 
 pub(crate) mod agent_tools;
 mod done_workers;
-mod host;
+pub(crate) mod host;
 pub mod insights;
 pub mod ipc;
 mod lead_ceiling;

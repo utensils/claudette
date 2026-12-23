@@ -19,6 +19,13 @@ export function botIssueText(issue: BotIssue, t: T): string {
       return t("bots_error_instructions_missing");
     case "unknown_builtin":
       return t("bots_error_unknown_builtin", { name: issue.name });
+    case "instructions_missing":
+      return t("bots_issue_instructions_missing", { name: issue.name });
+    case "instructions_unreadable":
+      return t("bots_issue_instructions_unreadable", {
+        name: issue.name,
+        message: issue.message,
+      });
     case "zero_timeout":
       return t("bots_error_timeout_zero");
     case "prompt_on_agent":

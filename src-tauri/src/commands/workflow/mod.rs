@@ -1,0 +1,516 @@
+//! Workflow runs in the app: the commands the window calls, and the hooks the
+//! chat calls. Everything that decides is in `claudette::workflow::executor`.
+//!
+//! Only the window starts bots. No agent tool, IPC method or paired client
+//! reaches [`start_bot_run`]; a test in the core crate checks that.
+
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use claudette::agent_host::turn::TurnEnd;
+use claudette::agent_host::{AgentHost, SendSpec};
+use claudette::agent_mcp::protocol::{BridgePayload, BridgeResponse};
+use claudette::bots::{BotPermission, WorkspaceTrust};
+use claudette::db::Database;
+use claudette::model::RecipeAgent;
+use claudette::model::workflow::{WorkflowRun, WorkflowRunAgent};
+use claudette::workflow::executor::{
+    Executor, ReportError, StartBots, WorkflowEnv, WorkflowRuntime,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::commands::agent_backends;
+use crate::commands::factory::host::TauriHost;
+use crate::commands::factory::manage::{CmdResult, CommandError};
+use crate::commands::factory::orchestrator::TurnObserver;
+use crate::state::{APP_SHUTTING_DOWN, AppState};
+
+/// Emitted with [`WorkflowRunUpdated`] whenever a run or one of its agents
+/// changes.
+pub const WORKFLOW_RUN_UPDATED_EVENT: &str = "workflow-run-updated";
+
+const TICK: Duration = Duration::from_secs(30);
+const REPORT_TOOL: &str = "report_submit";
+
+static RUNTIME: LazyLock<Arc<WorkflowRuntime>> = LazyLock::new(Arc::default);
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkflowRunUpdated {
+    pub run_id: String,
+    /// `None` when the run could not be read.
+    pub workspace_id: Option<String>,
+}
+
+struct AppEnv {
+    app: AppHandle,
+}
+
+impl AppEnv {
+    fn open(&self) -> Result<Database, String> {
+        Database::open(&self.app.state::<AppState>().db_path).map_err(|e| e.to_string())
+    }
+}
+
+impl WorkflowEnv for AppEnv {
+    fn run_updated(&self, run_id: &str) {
+        let run = self.open().ok().and_then(|db| {
+            let run = db.get_workflow_run(run_id);
+            run.ok().flatten()
+        });
+        let payload = WorkflowRunUpdated {
+            run_id: run_id.into(),
+            workspace_id: run.map(|r| r.workspace_id),
+        };
+        let _ = self.app.emit(WORKFLOW_RUN_UPDATED_EVENT, &payload);
+    }
+
+    fn bind_selection(&self, chat_session_id: &str, spec: &SendSpec) {
+        let bound = self.open().and_then(|db| {
+            let (backend, model) = (spec.backend_id.as_deref(), spec.model.as_deref());
+            let identity = agent_backends::agent_identity(&db, backend, model)?;
+            claudette::factory::session_identity::write_selection(&db, chat_session_id, &identity)
+                .map_err(|e| e.to_string())
+        });
+        if let Err(e) = bound {
+            // The send names its model itself; only the tab's picker is off.
+            tracing::warn!(target: "claudette::workflow", chat_session_id, error = %e, "could not record a bot's model");
+        }
+    }
+
+    fn lacks_slash_commands(&self, agent: &RecipeAgent) -> bool {
+        self.open().is_ok_and(|db| {
+            let (backend, model) = (agent.backend_id.as_deref(), agent.model.as_deref());
+            agent_backends::lacks_slash_commands(&db, backend, model)
+        })
+    }
+
+    fn closing(&self) -> bool {
+        shutting_down()
+    }
+}
+
+/// Set before the exit handler kills the agents, so every turn end the kill
+/// causes comes after it.
+fn shutting_down() -> bool {
+    APP_SHUTTING_DOWN.load(Ordering::SeqCst)
+}
+
+fn executor(app: &AppHandle) -> Executor {
+    let host: Arc<dyn AgentHost> = TauriHost::for_app(app);
+    Executor::new(host, RUNTIME.clone(), Arc::new(AppEnv { app: app.clone() }))
+}
+
+/// Pick up what the last run of the app left, then look every 30 s. Call once
+/// from app setup.
+pub(crate) fn start_supervisor(app: &AppHandle) {
+    let executor = executor(app);
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = executor.startup().await {
+            tracing::warn!(target: "claudette::workflow", error = %e, "workflow startup failed");
+        }
+        loop {
+            // On its own task: a slow launch must not hold up the time limits
+            // of other runs. Passes may overlap.
+            let pass = executor.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = pass.tick(chrono::Utc::now()).await {
+                    tracing::warn!(target: "claudette::workflow", error = %e, "workflow pass failed");
+                }
+                pass.drive(None).await;
+            });
+            tokio::time::sleep(TICK).await;
+        }
+    });
+}
+
+// ----- commands -----
+
+#[derive(Debug, Deserialize)]
+pub struct StartBotRunInput {
+    pub workspace_id: String,
+    pub chat_session_id: String,
+    pub chat_message_id: Option<String>,
+    pub message: Option<String>,
+    pub quote: Option<String>,
+    pub handles: Vec<String>,
+}
+
+/// A run and its agents.
+#[derive(Debug, Serialize)]
+pub struct WorkflowRunDetail {
+    #[serde(flatten)]
+    pub run: WorkflowRun,
+    pub agents: Vec<WorkflowRunAgent>,
+}
+
+fn internal(e: impl std::fmt::Display) -> CommandError {
+    CommandError::new("internal", e.to_string())
+}
+
+fn detail(db: &Database, run: WorkflowRun) -> CmdResult<WorkflowRunDetail> {
+    let agents = db.list_workflow_run_agents(&run.id).map_err(internal)?;
+    Ok(WorkflowRunDetail { run, agents })
+}
+
+fn read_run(state: &AppState, run_id: &str) -> CmdResult<WorkflowRunDetail> {
+    let db = Database::open(&state.db_path).map_err(internal)?;
+    let run = db.get_workflow_run(run_id).map_err(internal)?;
+    let run = run.ok_or_else(|| CommandError::new("not_found", "the run does not exist"))?;
+    detail(&db, run)
+}
+
+/// The answer of [`start_bot_run`].
+#[derive(Debug, Serialize)]
+pub struct StartedBotRun {
+    pub run_id: String,
+}
+
+/// Start the named bots together, about one message. Returns once the run is
+/// saved; the bots begin in the background. An error means that nothing was
+/// saved, so nothing after the save may fail: a caller that tries again would
+/// start the bots twice. [`get_workflow_run`] reads the rest.
+#[tauri::command]
+pub async fn start_bot_run(input: StartBotRunInput, app: AppHandle) -> CmdResult<StartedBotRun> {
+    let executor = executor(&app);
+    let start = StartBots {
+        workspace_id: input.workspace_id,
+        chat_session_id: input.chat_session_id,
+        chat_message_id: input.chat_message_id,
+        message: input.message,
+        quote: input.quote,
+        handles: input.handles,
+        // Nothing records trust yet, so a repository's bots stay off.
+        trust: WorkspaceTrust::Unknown,
+    };
+    let started = executor.start_bots(start).await;
+    let run_id = started.map_err(|e| CommandError::new(e.code(), e.to_string()))?;
+    let run = run_id.clone();
+    tauri::async_runtime::spawn(async move { executor.drive(Some(&run)).await });
+    Ok(StartedBotRun { run_id })
+}
+
+/// Stop a run and its bots. One that is over stays as it is.
+#[tauri::command]
+pub async fn stop_workflow_run(
+    run_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<WorkflowRunDetail> {
+    read_run(&state, &run_id)?;
+    let stopped = executor(&app).stop_run(&run_id).await;
+    stopped.map_err(|e| CommandError::new(e.code(), e.to_string()))?;
+    read_run(&state, &run_id)
+}
+
+#[tauri::command]
+pub async fn get_workflow_run(
+    run_id: String,
+    state: State<'_, AppState>,
+) -> CmdResult<WorkflowRunDetail> {
+    read_run(&state, &run_id)
+}
+
+#[tauri::command]
+pub async fn list_workflow_runs(
+    workspace_id: String,
+    state: State<'_, AppState>,
+) -> CmdResult<Vec<WorkflowRunDetail>> {
+    let db = Database::open(&state.db_path).map_err(internal)?;
+    let runs = db.list_workflow_runs(&workspace_id).map_err(internal)?;
+    runs.into_iter().map(|run| detail(&db, run)).collect()
+}
+
+// ----- hooks -----
+
+/// A turn ended. Runs in the background; nothing happens for a session no bot
+/// worked in, nor for a turn that ended because the app is quitting. The
+/// executor checks the latter again just before it settles anything.
+pub(crate) fn on_turn_end(app: &AppHandle, chat_session_id: &str, turn: &TurnObserver) {
+    if shutting_down() || !RUNTIME.may_be_bot(chat_session_id) {
+        return;
+    }
+    let host = TauriHost::for_app(app);
+    let executor = executor(app);
+    let session = chat_session_id.to_string();
+    let end: TurnEnd = turn.turn_end(false);
+    tauri::async_runtime::spawn(async move {
+        let live = host.session(&session).await;
+        let end = TurnEnd {
+            needs_attention: live.is_some_and(|s| s.needs_attention),
+            ..end
+        };
+        executor.on_turn_end(&session, end).await;
+    });
+}
+
+/// The owner pressed Stop; call it before the turn is interrupted.
+pub(crate) async fn on_user_stop(app: &AppHandle, chat_session_id: &str) {
+    if RUNTIME.may_be_bot(chat_session_id) {
+        executor(app).on_user_stop(chat_session_id).await;
+    }
+}
+
+/// A chat is about to be archived.
+pub(crate) async fn on_session_closed(app: &AppHandle, chat_session_id: &str) {
+    if RUNTIME.may_be_needed(chat_session_id) {
+        executor(app).on_session_closed(chat_session_id).await;
+    }
+}
+
+/// A workspace is about to be archived.
+pub(crate) async fn on_workspace_archived(app: &AppHandle, workspace_id: &str) {
+    executor(app).on_workspace_archived(workspace_id).await;
+}
+
+/// The access of the bot `chat_session_id` belongs to, or `None` for any other
+/// session. It limits the session, so it is always read from `db`: another
+/// app process may have started the bot, and this one's memory would say no.
+pub(crate) fn session_bot(
+    db: &Database,
+    chat_session_id: &str,
+) -> Result<Option<BotPermission>, String> {
+    RUNTIME
+        .session_bot(db, chat_session_id)
+        .map_err(|e| e.to_string())
+}
+
+/// A check found a bot's session without [`session_bot`]: the hooks apply to
+/// it from now on.
+pub(crate) fn note_bot_session(chat_session_id: &str) {
+    RUNTIME.add_bot(chat_session_id);
+}
+
+/// Answers what a bot's session asks of the MCP bridge differently from an
+/// ordinary chat: it reports there, and gets none of the tools
+/// [`refused_to_bots`] names. `Err` hands the payload back.
+pub(crate) async fn bot_payload(
+    app: &AppHandle,
+    chat_session_id: &str,
+    payload: BridgePayload,
+) -> Result<BridgeResponse, Box<BridgePayload>> {
+    match is_bots(&app.state::<AppState>().db_path, chat_session_id, &payload) {
+        Ok(true) => {}
+        Ok(false) => return Err(Box::new(payload)),
+        Err(e) => {
+            return Ok(BridgeResponse::err(format!(
+                "could not check whether this session may use the tool: {e}"
+            )));
+        }
+    }
+    match payload {
+        BridgePayload::FactoryToolList => {
+            Ok(BridgeResponse::data("bot tools", report_tool_listing()))
+        }
+        BridgePayload::FactoryTool { name, arguments } if name == REPORT_TOOL => {
+            let report = report_argument(arguments);
+            let executor = executor(app);
+            let taken = executor.submit_report(chat_session_id, &report).await;
+            tauri::async_runtime::spawn(async move { executor.drive(None).await });
+            Ok(match taken {
+                Ok(()) => BridgeResponse::data(REPORT_TOOL, json!({ "status": "reported" })),
+                Err(e) => BridgeResponse::err(report_error(&e)),
+            })
+        }
+        other if refused_to_bots(&other) => Ok(BridgeResponse::err(
+            "a bot's session cannot use this tool; finish with report_submit",
+        )),
+        other => Err(Box::new(other)),
+    }
+}
+
+/// Whether [`bot_payload`] answers `payload`: a bot's session asks for one of
+/// the tools that differ for bots. Reads no database for any other payload,
+/// such as a hook event for every tool call of every chat.
+fn is_bots(db_path: &Path, chat_session_id: &str, payload: &BridgePayload) -> Result<bool, String> {
+    if !matches!(payload, BridgePayload::FactoryToolList) && !refused_to_bots(payload) {
+        return Ok(false);
+    }
+    let db = Database::open(db_path).map_err(|e| e.to_string())?;
+    Ok(session_bot(&db, chat_session_id)?.is_some())
+}
+
+/// The tools that would start work in the bot's session after its turn, or
+/// work anywhere else. `report_submit` is answered before this is asked.
+fn refused_to_bots(payload: &BridgePayload) -> bool {
+    matches!(
+        payload,
+        BridgePayload::FactoryTool { .. }
+            | BridgePayload::ProposeFactory { .. }
+            | BridgePayload::ScheduleWakeup { .. }
+            | BridgePayload::CronCreate { .. }
+            | BridgePayload::CronList
+            | BridgePayload::CronDelete { .. }
+            | BridgePayload::Monitor { .. }
+    )
+}
+
+fn report_tool_listing() -> Value {
+    let tools = claudette::agent_mcp::tools::factory::definitions();
+    let report = tools.iter().filter(|t| t.name == REPORT_TOOL);
+    Value::Array(report.map(|t| t.listing()).collect())
+}
+
+fn report_error(e: &ReportError) -> String {
+    json!({ "code": e.code(), "message": e.to_string() }).to_string()
+}
+
+/// The `report` argument. Some models send the object as JSON text.
+fn report_argument(mut arguments: Value) -> Value {
+    let report = arguments
+        .get_mut("report")
+        .map(Value::take)
+        .unwrap_or_default();
+    match &report {
+        Value::String(text) => serde_json::from_str(text).unwrap_or(report),
+        _ => report,
+    }
+}
+
+/// What the app does at its start: from here on the memory answers for every
+/// session, also for those it does not know.
+#[cfg(test)]
+pub(crate) fn load_sessions_for_test(db: &Database) {
+    RUNTIME.load_sessions(db).unwrap();
+}
+
+#[cfg(test)]
+pub(crate) fn is_bots_for_test(
+    db_path: &Path,
+    chat_session_id: &str,
+    payload: &BridgePayload,
+) -> Result<bool, String> {
+    is_bots(db_path, chat_session_id, payload)
+}
+
+#[cfg(test)]
+pub(crate) fn may_be_bot_for_test(chat_session_id: &str) -> bool {
+    RUNTIME.may_be_bot(chat_session_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bots_session_is_offered_the_report_tool_and_no_other() {
+        let listed = report_tool_listing();
+        let tools = listed.as_array().unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["name"], REPORT_TOOL);
+    }
+
+    #[test]
+    fn a_bot_cannot_schedule_watch_or_start_work() {
+        let refused = [
+            BridgePayload::Monitor {
+                task_id: "t".into(),
+                until: None,
+            },
+            BridgePayload::ScheduleWakeup {
+                delay_seconds: Some(60),
+                fire_at: None,
+                prompt: "p".into(),
+                reason: None,
+            },
+            BridgePayload::CronCreate {
+                name: None,
+                cron_expr: "* * * * *".into(),
+                prompt: "p".into(),
+                recurring: true,
+            },
+            BridgePayload::CronList,
+            BridgePayload::CronDelete { id: "c".into() },
+            BridgePayload::ProposeFactory {
+                arguments: Value::Null,
+            },
+            BridgePayload::FactoryTool {
+                name: "run_spawn".into(),
+                arguments: Value::Null,
+            },
+        ];
+        for payload in refused {
+            assert!(refused_to_bots(&payload), "{payload:?}");
+        }
+        // Its questions still reach the owner.
+        let question = BridgePayload::AskUser {
+            questions: json!([]),
+        };
+        assert!(!refused_to_bots(&question));
+    }
+
+    #[test]
+    fn a_check_that_cannot_read_the_database_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory is no database file.
+        let monitor = BridgePayload::Monitor {
+            task_id: "t".into(),
+            until: None,
+        };
+        assert!(is_bots(dir.path(), "s", &monitor).is_err());
+        // What no bot is refused needs no database.
+        let question = BridgePayload::AskUser {
+            questions: json!([]),
+        };
+        assert_eq!(is_bots(dir.path(), "s", &question), Ok(false));
+    }
+
+    #[test]
+    fn a_report_sent_as_json_text_is_read() {
+        let object = json!({"text": "fine"});
+        let text = json!({"report": object.to_string()});
+        assert_eq!(report_argument(text), object);
+        assert_eq!(report_argument(json!({"report": object})), object);
+        assert_eq!(report_argument(json!({"report": "plain"})), json!("plain"));
+        assert_eq!(report_argument(json!({})), Value::Null);
+    }
+
+    /// Every place the chat tells the executor something. A missing one leaves
+    /// a run open, or a bot at a level nobody chose.
+    #[test]
+    fn the_chat_calls_every_hook() {
+        let count = |source: &str, call: &str| source.matches(call).count();
+        let turns = include_str!("../factory/orchestrator.rs");
+        assert_eq!(count(turns, "commands::workflow::on_turn_end("), 1);
+        // Every send asks `factory_session` for its level; tests there check it.
+        assert_eq!(count(turns, "commands::workflow::session_bot("), 1);
+        let stop = include_str!("../chat/lifecycle.rs");
+        let hook = stop.find("commands::workflow::on_user_stop(").unwrap();
+        assert!(hook < stop.find("halt_turn_then_end(\n").unwrap());
+        let close = include_str!("../chat/session.rs");
+        let hook = close
+            .find("commands::workflow::on_session_closed(")
+            .unwrap();
+        assert!(hook < close.find("archive_chat_session_only(").unwrap());
+        let archive = include_str!("../workspace.rs");
+        let body = &archive[archive.find("async fn archive_workspace_inner(").unwrap()..];
+        let hook = body
+            .find("commands::workflow::on_workspace_archived(")
+            .unwrap();
+        assert!(hook < body.find("agent::stop_agent(").unwrap());
+        let sink = include_str!("../../agent_mcp_sink.rs");
+        assert_eq!(count(sink, "commands::workflow::bot_payload("), 1);
+        // Approvals: the ceiling asks the database about every session, and
+        // Codex-mapped levels are gated.
+        let approvals = include_str!("../chat/interaction.rs");
+        let start = approvals.find("fn check_review_approval_ceiling(").unwrap();
+        let ceiling = &approvals[start..][..approvals[start..].find("\n}\n").unwrap()];
+        assert_eq!(
+            count(ceiling, "review_approval_refusal(&db, session_id)"),
+            1
+        );
+        assert_eq!(count(ceiling, "commands::workflow::note_bot_session("), 1);
+        assert_eq!(count(ceiling, "return"), 0);
+        let send = include_str!("../chat/send.rs");
+        let gated =
+            "factory_session.gated_level(CodexPermissionLevel::from_claudette_level(level))";
+        assert_eq!(count(send, gated), 1);
+        assert_eq!(
+            count(send, "CodexPermissionLevel::from_claudette_level("),
+            1
+        );
+    }
+}

@@ -1230,6 +1230,8 @@
   "bots_issue_format_version": "It uses format version {{version}}, which this version of Claudette cannot read.",
   "bots_issue_duplicate_handle": "An earlier bot in the same list already has the handle \"{{handle}}\".",
   "bots_issue_prompt_on_agent": "One of its agents has its own prompt. A bot's prompt belongs in its instructions.",
+  "bots_issue_instructions_missing": "The repository has no skill or command called {{name}}.",
+  "bots_issue_instructions_unreadable": "The file of {{name}} cannot be used: {{message}}",
   "bots_issue_unknown": "It has a problem: {{issue}}",
   "bots_part_inline": "Text",
   "bots_part_skill": "Skill",
@@ -1240,7 +1242,7 @@
   "bots_review_intro": "This bot comes from {{repository}}, so anyone who can change that repository can write its instructions. Read them before you approve.",
   "bots_review_outdated": "This bot changed after you approved it, so it cannot run until you approve it again.",
   "bots_review_changed_now": "This bot changed while you were reading it, so nothing was approved. This is the new version.",
-  "bots_review_by_name": "You approve only the name of the skill or command. Its text is read when the bot runs, and a change to it does not ask for your approval again.",
+  "bots_review_by_name": "You approve the text of the skill or command as it is now, so read its file in the repository too. If the file changes, the bot needs your approval again.",
   "bots_approve": "Approve",
   "bots_approve_update": "Update approval",
   "bots_approve_failed": "The bot could not be approved: {{message}}"

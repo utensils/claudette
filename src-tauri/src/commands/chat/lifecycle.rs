@@ -121,6 +121,7 @@ pub async fn stop_agent(
 
     // Settle a factory run `stopped` before the interrupt ends its turn.
     crate::commands::factory::orchestrator::on_user_stop(&app, &chat_session_id).await;
+    crate::commands::workflow::on_user_stop(&app, &chat_session_id).await;
     if let Some(drained) = to_deny_stop {
         deny_drained_permissions(state.inner(), drained, "Session stopped by user.").await;
     }

@@ -7,6 +7,7 @@
 //!   rest.
 //! - [`builtin`] is the set the app ships.
 //! - [`effective`] merges the three sources for a repository.
+//! - [`instructions`] reads the skill or command file a repository bot names.
 //! - [`approval`] records the owner's approval of a repository bot.
 //! - [`run_check`] decides whether a bot may run in a workspace.
 //! - [`role`] reads a factory recipe role as an unnamed bot.
@@ -21,6 +22,7 @@ pub mod approval;
 pub mod builtin;
 pub mod effective;
 pub mod entry;
+pub mod instructions;
 pub mod model;
 pub mod role;
 pub mod run_check;
@@ -28,9 +30,13 @@ pub mod store;
 
 use std::fmt;
 
+#[cfg(test)]
+pub(crate) mod test_support;
+
 pub use approval::ApprovalStatus;
 pub use effective::{BotList, BotSource, ListedBot};
 pub use entry::{BotEntry, RepoBots};
+pub use instructions::InstructionFile;
 pub use model::{AnswerFormat, Bot, BotIssue, BotPermission, BotPicture};
 pub use run_check::{BotRefusal, RunnableBot, WorkspaceTrust, check_run};
 

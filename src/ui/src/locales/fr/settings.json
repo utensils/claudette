@@ -1230,6 +1230,8 @@
   "bots_issue_format_version": "Il utilise la version de format {{version}}, que cette version de Claudette ne peut pas lire.",
   "bots_issue_duplicate_handle": "Un bot précédent de la même liste a déjà l'identifiant « {{handle}} ».",
   "bots_issue_prompt_on_agent": "Un de ses agents a son propre prompt. Le prompt d'un bot va dans ses instructions.",
+  "bots_issue_instructions_missing": "Le dépôt n'a pas de skill ou de commande nommé {{name}}.",
+  "bots_issue_instructions_unreadable": "Le fichier de {{name}} est inutilisable : {{message}}",
   "bots_issue_unknown": "Il a un problème : {{issue}}",
   "bots_part_inline": "Texte",
   "bots_part_skill": "Skill",
@@ -1240,7 +1242,7 @@
   "bots_review_intro": "Ce bot vient de {{repository}} : toute personne pouvant modifier ce dépôt peut écrire ses instructions. Lisez-les avant d'approuver.",
   "bots_review_outdated": "Ce bot a changé après votre approbation : il ne peut pas s'exécuter tant que vous ne l'avez pas approuvé de nouveau.",
   "bots_review_changed_now": "Ce bot a changé pendant votre lecture : rien n'a été approuvé. Voici la nouvelle version.",
-  "bots_review_by_name": "Vous n'approuvez que le nom du skill ou de la commande. Son texte est lu à l'exécution, et sa modification ne redemande pas votre approbation.",
+  "bots_review_by_name": "Vous approuvez le texte actuel du skill ou de la commande : lisez donc aussi son fichier dans le dépôt. Si le fichier change, le bot aura de nouveau besoin de votre approbation.",
   "bots_approve": "Approuver",
   "bots_approve_update": "Mettre à jour l'approbation",
   "bots_approve_failed": "Impossible d'approuver le bot : {{message}}"
