@@ -11,6 +11,7 @@
 //!   randomness or I/O.
 //! - [`combine`] joins the reports of a step's reviewers. The engine does not
 //!   call it.
+//! - [`store`] keeps runs in the database and applies events to them there.
 //!
 //! Not to be confused with Claude Code's own Workflow tool, whose runs the
 //! chat shows. Nothing in the app calls this module yet.
@@ -22,6 +23,7 @@ pub mod event;
 pub mod format;
 mod graph;
 pub mod state;
+pub mod store;
 pub mod validate;
 
 pub use engine::{Transition, apply};
