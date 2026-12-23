@@ -162,14 +162,18 @@ fn read_run(state: &AppState, run_id: &str) -> CmdResult<WorkflowRunDetail> {
     detail(&db, run)
 }
 
+/// The answer of [`start_bot_run`].
+#[derive(Debug, Serialize)]
+pub struct StartedBotRun {
+    pub run_id: String,
+}
+
 /// Start the named bots together, about one message. Returns once the run is
-/// saved; the bots begin in the background.
+/// saved; the bots begin in the background. An error means that nothing was
+/// saved, so nothing after the save may fail: a caller that tries again would
+/// start the bots twice. [`get_workflow_run`] reads the rest.
 #[tauri::command]
-pub async fn start_bot_run(
-    input: StartBotRunInput,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> CmdResult<WorkflowRunDetail> {
+pub async fn start_bot_run(input: StartBotRunInput, app: AppHandle) -> CmdResult<StartedBotRun> {
     let executor = executor(&app);
     let start = StartBots {
         workspace_id: input.workspace_id,
@@ -185,7 +189,7 @@ pub async fn start_bot_run(
     let run_id = started.map_err(|e| CommandError::new(e.code(), e.to_string()))?;
     let run = run_id.clone();
     tauri::async_runtime::spawn(async move { executor.drive(Some(&run)).await });
-    read_run(&state, &run_id)
+    Ok(StartedBotRun { run_id })
 }
 
 /// Stop a run and its bots. One that is over stays as it is.

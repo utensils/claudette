@@ -1100,6 +1100,24 @@ fn bots_are_started_only_from_the_app_window() {
     assert!(!hooks.contains("start_bot"));
 }
 
+/// An error tells the caller to try again, which would start the bots twice.
+#[test]
+fn the_start_command_cannot_fail_after_a_run_is_saved() {
+    let path = "src-tauri/src/commands/workflow/mod.rs";
+    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap();
+    let body = &source[source.find("pub async fn start_bot_run(").unwrap()..];
+    let body = &body[..body.find("\n}\n").unwrap()];
+    let saved = "started.map_err(|e| CommandError::new(e.code(), e.to_string()))?;";
+    let after = &body[body.find(saved).unwrap() + saved.len()..];
+    assert!(
+        after.trim_end().ends_with("Ok(StartedBotRun { run_id })"),
+        "{after}"
+    );
+    for fallible in ["?", "return", "Err(", "read_run"] {
+        assert!(!after.contains(fallible), "{after}");
+    }
+}
+
 // ----- ordinary chats -----
 
 /// With the database gone, a hook that read it would log or fail; these calls
