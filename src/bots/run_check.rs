@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use super::approval::ApprovalStatus;
 use super::effective::{self, BotSource};
+use super::instructions::InstructionFile;
 use super::model::{self, Bot, BotIssue, BotPermission, DEFAULT_TIMEOUT_MINUTES};
 use crate::db::Database;
 use crate::model::Workspace;
@@ -93,6 +94,7 @@ impl std::error::Error for BotRefusal {}
 pub struct RunnableBot {
     bot: Bot,
     source: BotSource,
+    instruction_file: Option<InstructionFile>,
 }
 
 impl RunnableBot {
@@ -104,6 +106,13 @@ impl RunnableBot {
 
     pub fn source(&self) -> BotSource {
         self.source
+    }
+
+    /// The text of the repository's skill or command the bot's instructions
+    /// name, as the owner approved it. Send this, never the name: the agent
+    /// would look the name up again, in the workspace's own files.
+    pub fn instruction_text(&self) -> Option<String> {
+        self.instruction_file.as_ref().map(InstructionFile::text)
     }
 
     pub fn permission(&self) -> BotPermission {
@@ -160,5 +169,6 @@ pub fn check_run(
             ..bot.clone()
         },
         source: listed.source,
+        instruction_file: listed.instruction_file.clone(),
     })
 }

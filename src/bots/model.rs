@@ -48,6 +48,21 @@ impl BotPermission {
     pub fn from_level(level: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|p| p.as_level() == level)
     }
+
+    pub fn edits_files(self) -> bool {
+        matches!(self, Self::Standard | Self::Full)
+    }
+
+    /// The level a send into a session of a bot with this access runs at: the
+    /// requested one, but never more than the bot's, which is also what no
+    /// request means. A level nobody knows is the lowest.
+    pub fn cap(self, requested: Option<&str>) -> &'static str {
+        let level = match requested.map(str::trim).filter(|r| !r.is_empty()) {
+            None => self,
+            Some(name) => Self::from_level(name).unwrap_or(Self::Readonly).min(self),
+        };
+        level.as_level()
+    }
 }
 
 /// The shape of a bot's answer. The names match a workflow step's `report`.
@@ -151,6 +166,15 @@ pub enum BotIssue {
     UnknownBuiltin {
         name: String,
     },
+    /// A repository bot names a skill or command the repository does not have.
+    InstructionsMissing {
+        name: String,
+    },
+    /// The repository's skill or command file cannot be used.
+    InstructionsUnreadable {
+        name: String,
+        message: String,
+    },
     /// `timeout_minutes` is 0.
     ZeroTimeout,
     /// `agent` or a fallback has its own prompt; a bot has only
@@ -193,6 +217,12 @@ impl fmt::Display for BotIssue {
             Self::NoInstructions => write!(f, "it has no instructions"),
             Self::UnknownBuiltin { name } => {
                 write!(f, "it names unknown built-in brief {name:?}")
+            }
+            Self::InstructionsMissing { name } => {
+                write!(f, "the repository has no skill or command {name:?}")
+            }
+            Self::InstructionsUnreadable { name, message } => {
+                write!(f, "the file of {name:?} cannot be used: {message}")
             }
             Self::ZeroTimeout => write!(f, "its time limit is 0 minutes"),
             Self::PromptOnAgent => write!(

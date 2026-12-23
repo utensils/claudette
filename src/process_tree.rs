@@ -121,6 +121,21 @@ pub fn descendants(root_pid: u32) -> std::io::Result<Vec<ProcessInfo>> {
     }
 }
 
+/// The executable name of a running process, as in [`ProcessInfo::name`].
+/// `Ok(None)` when no such process is running; `Err` when the process list
+/// could not be read, or on an unsupported OS.
+pub fn process_name(pid: u32) -> std::io::Result<Option<String>> {
+    #[cfg(target_os = "linux")]
+    let all = linux::list_all()?;
+    #[cfg(target_os = "macos")]
+    let all = macos::list_all()?;
+    #[cfg(windows)]
+    let all = windows::list_all()?;
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    let all: Vec<ProcessInfo> = return Err(std::io::ErrorKind::Unsupported.into());
+    Ok(all.into_iter().find(|p| p.pid == pid).map(|p| p.name))
+}
+
 /// Start time of one process in milliseconds since the Unix epoch, or
 /// `None` when it is not running, not inspectable, or the OS is
 /// unsupported. Comparable with [`ProcessInfo::started_at_ms`] from

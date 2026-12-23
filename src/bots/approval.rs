@@ -2,6 +2,7 @@
 //!
 //! An approval belongs to one repository, handle and content: it stores the
 //! fingerprint of the bot the owner was shown, so any edit needs a new one.
+//! When its instructions are a skill or command, that file's text counts too.
 //! It also stores the access the owner grants, which is what the bot gets;
 //! the level in `.claudette.json` is only a request.
 //!
@@ -15,6 +16,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::instructions::{self, InstructionFile};
 use super::model::{Bot, BotPermission, handle_key};
 use super::{BotError, settings_error};
 use crate::db::Database;
@@ -50,9 +52,14 @@ fn setting_key(repository_id: &str, handle: &str) -> String {
     )
 }
 
-/// A digest of every field of the bot.
-pub fn fingerprint(bot: &Bot) -> String {
-    let json = serde_json::to_vec(bot).expect("a bot serializes");
+/// A digest of every field of the bot, and of the skill or command file its
+/// instructions name.
+pub fn fingerprint(bot: &Bot, file: Option<&InstructionFile>) -> String {
+    let json = match file {
+        None => serde_json::to_vec(bot),
+        Some(file) => serde_json::to_vec(&(bot, &file.raw)),
+    }
+    .expect("a bot serializes");
     format!("{:x}", Sha256::digest(&json))
 }
 
@@ -63,6 +70,7 @@ pub(super) fn status(
     db: &Database,
     repository_id: &str,
     bot: &Bot,
+    fingerprint: &str,
 ) -> Result<(ApprovalStatus, Option<BotPermission>), BotError> {
     let stored = db
         .get_app_setting(&setting_key(repository_id, &bot.handle))
@@ -70,7 +78,7 @@ pub(super) fn status(
         .and_then(|text| serde_json::from_str::<Approval>(&text).ok());
     Ok(match stored {
         None => (ApprovalStatus::Needed, None),
-        Some(a) if a.fingerprint != fingerprint(bot) => (ApprovalStatus::Outdated, None),
+        Some(a) if a.fingerprint != fingerprint => (ApprovalStatus::Outdated, None),
         Some(a) => (ApprovalStatus::Approved, Some(a.access.min(bot.permission))),
     })
 }
@@ -105,7 +113,9 @@ pub fn approve(
     let bot = entry
         .usable()
         .ok_or_else(|| BotError::Invalid(entry.issues.clone()))?;
-    if fingerprint(bot) != shown_fingerprint {
+    let file = instructions::read(Path::new(&repo.path), &bot.instructions)
+        .map_err(|issue| BotError::Invalid(vec![issue]))?;
+    if fingerprint(bot, file.as_ref()) != shown_fingerprint {
         return Err(BotError::ContentChanged(handle.to_string()));
     }
     let approval = Approval {

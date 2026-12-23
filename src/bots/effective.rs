@@ -3,16 +3,17 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::approval::{self, ApprovalStatus};
 use super::entry::{BotEntry, RepoBots};
+use super::instructions::{self, InstructionFile};
 use super::model::{BotPermission, handle_key};
 use super::{BotError, builtin, settings_error, store};
 use crate::db::Database;
 
 /// Where a bot comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BotSource {
     App,
@@ -32,6 +33,10 @@ pub struct ListedBot {
     pub access: Option<BotPermission>,
     /// What to pass back when approving this repository bot.
     pub fingerprint: Option<String>,
+    /// The skill or command file of a repository bot, as `fingerprint` covers
+    /// it.
+    #[serde(skip)]
+    pub instruction_file: Option<InstructionFile>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -53,18 +58,19 @@ impl BotList {
     }
 }
 
-fn repository_bots(db: &Database, repository_id: &str) -> Result<RepoBots, BotError> {
+fn repository_bots(db: &Database, repository_id: &str) -> Result<(RepoBots, String), BotError> {
     let repo = db
         .get_repository(repository_id)
         .map_err(settings_error)?
         .ok_or_else(|| BotError::RepositoryNotFound(repository_id.to_string()))?;
-    Ok(match crate::config::load_config(Path::new(&repo.path)) {
+    let bots = match crate::config::load_config(Path::new(&repo.path)) {
         Ok(config) => config.unwrap_or_default().bots,
         Err(problem) => RepoBots {
             entries: Vec::new(),
             problem: Some(problem),
         },
-    })
+    };
+    Ok((bots, repo.path))
 }
 
 /// Every bot, marked by source. Without a repository, only app and built-in
@@ -77,9 +83,9 @@ pub fn list(db: &Database, repository_id: Option<&str>) -> Result<BotList, BotEr
         bot: Some(bot),
         issues: Vec::new(),
     });
-    let repo = match repository_id {
+    let (repo, repo_path) = match repository_id {
         Some(id) => repository_bots(db, id)?,
-        None => RepoBots::default(),
+        None => Default::default(),
     };
 
     let sources = app
@@ -90,14 +96,24 @@ pub fn list(db: &Database, repository_id: Option<&str>) -> Result<BotList, BotEr
 
     let mut holders: HashMap<String, BotSource> = HashMap::new();
     let mut bots = Vec::new();
-    for (source, entry) in sources {
+    for (source, mut entry) in sources {
         let shadowed_by = (!entry.handle.is_empty())
             .then(|| *holders.entry(handle_key(&entry.handle)).or_insert(source))
             .filter(|holder| *holder != source);
+        let mut instruction_file = None;
+        if source == BotSource::Repository
+            && let Some(bot) = entry.usable()
+        {
+            match instructions::read(Path::new(&repo_path), &bot.instructions) {
+                Ok(file) => instruction_file = file,
+                Err(issue) => entry.issues.push(issue),
+            }
+        }
         let (approval, access, fingerprint) = match (source, repository_id, entry.usable()) {
             (BotSource::Repository, Some(id), Some(bot)) => {
-                let (status, access) = approval::status(db, id, bot)?;
-                (status, access, Some(approval::fingerprint(bot)))
+                let fingerprint = approval::fingerprint(bot, instruction_file.as_ref());
+                let (status, access) = approval::status(db, id, bot, &fingerprint)?;
+                (status, access, Some(fingerprint))
             }
             (BotSource::Repository, ..) => (ApprovalStatus::Needed, None, None),
             (_, _, bot) => (ApprovalStatus::NotNeeded, bot.map(|b| b.permission), None),
@@ -109,6 +125,7 @@ pub fn list(db: &Database, repository_id: Option<&str>) -> Result<BotList, BotEr
             approval,
             access,
             fingerprint,
+            instruction_file,
         });
     }
     Ok(BotList {

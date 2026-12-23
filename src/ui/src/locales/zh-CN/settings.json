@@ -827,6 +827,8 @@
   "bots_issue_format_version": "它使用格式版本 {{version}}，此版本的 Claudette 无法读取。",
   "bots_issue_duplicate_handle": "同一列表中较早的机器人已使用标识名“{{handle}}”。",
   "bots_issue_prompt_on_agent": "其中一个智能体带有自己的提示词。机器人的提示词应写在指令中。",
+  "bots_issue_instructions_missing": "仓库中没有名为 {{name}} 的技能或命令。",
+  "bots_issue_instructions_unreadable": "无法使用 {{name}} 的文件：{{message}}",
   "bots_issue_unknown": "存在问题：{{issue}}",
   "bots_part_inline": "文本",
   "bots_part_skill": "技能",
@@ -837,7 +839,7 @@
   "bots_review_intro": "此机器人来自 {{repository}}，任何能更改该仓库的人都可以编写它的指令。请先阅读再批准。",
   "bots_review_outdated": "此机器人在你批准后已更改，重新批准前无法运行。",
   "bots_review_changed_now": "此机器人在你阅读期间发生了更改，因此未批准任何内容。这是新版本。",
-  "bots_review_by_name": "你批准的只是技能或命令的名称。其内容在机器人运行时读取，内容更改后不会再次请求你批准。",
+  "bots_review_by_name": "你批准的是技能或命令当前的内容，因此请同时阅读仓库中的对应文件。文件更改后，机器人需要你重新批准。",
   "bots_approve": "批准",
   "bots_approve_update": "更新批准",
   "bots_approve_failed": "无法批准机器人：{{message}}"

@@ -90,7 +90,7 @@ A bot is one agent you set up once: its instructions, model and access. The sect
 | View | Shows everything a built-in bot, or a repository bot that cannot be approved, is set up to do. | — |
 | Repository | Whose repository bots to show. Only repositories on this machine are listed. | The open workspace's repository |
 | Reload | Reads the bots again, for example after you edit `.claudette.json`. | — |
-| Review | Shows a repository bot's instructions, agent and the access it asks for, then lets you approve it. A repository bot cannot run until you approve it, and an edited one is marked **Changed, needs approval again**. Approval covers what is in `.claudette.json`: for a skill or slash command that is its name, not its text. | Not approved |
+| Review | Shows a repository bot's instructions, agent and the access it asks for, then lets you approve it. A repository bot cannot run until you approve it, and an edited one is marked **Changed, needs approval again**. Approval covers the bot's entry in `.claudette.json` and, for a skill or slash command, the text of the repository's file as it is now. If that file changes, the bot needs approval again; if it is missing or cannot be read, the bot does not run. Other files beside a skill's `SKILL.md` are not covered. | Not approved |
 | Access you grant | In the review, what the approved bot may do. You can grant less than it asks for, never more. | Read-only review, or Read-only if that is all it asks for |
 | Withdraw approval | Stops an approved repository bot from running until you approve it again. | — |
 
