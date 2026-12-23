@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::approval::{self, ApprovalStatus};
 use super::entry::{BotEntry, RepoBots};
@@ -13,7 +13,7 @@ use super::{BotError, builtin, settings_error, store};
 use crate::db::Database;
 
 /// Where a bot comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BotSource {
     App,

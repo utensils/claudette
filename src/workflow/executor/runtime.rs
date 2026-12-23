@@ -1,0 +1,115 @@
+//! What an executor remembers while the app runs. Nothing here has to survive
+//! a restart: the database says what is left to do.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, MutexGuard};
+
+use super::super::store::ClaimOwner;
+use crate::db::Database;
+
+/// One per app process.
+#[derive(Default)]
+pub struct WorkflowRuntime {
+    owner: ClaimOwner,
+    sessions: Mutex<Sessions>,
+    work: Mutex<HashMap<Key, Phase>>,
+}
+
+/// A run and one of its actions.
+type Key = (String, String);
+
+#[derive(Default)]
+struct Sessions {
+    loaded: bool,
+    /// Every session a bot works or worked in.
+    bots: HashSet<String>,
+    /// Chats a run was started from.
+    origins: HashSet<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Somebody is carrying the action out right now.
+    Busy,
+    /// The agent got its task from this process, and its turn end will tell.
+    Sent,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl WorkflowRuntime {
+    pub(super) fn owner(&self) -> &ClaimOwner {
+        &self.owner
+    }
+
+    /// Learn the sessions of the runs in the database. Until this worked once,
+    /// every session may be a bot's and the hooks look in the database.
+    pub fn load_sessions(&self, db: &Database) -> rusqlite::Result<()> {
+        let (bots, origins) = db.workflow_sessions()?;
+        let mut sessions = lock(&self.sessions);
+        sessions.bots.extend(bots);
+        sessions.origins.extend(origins);
+        sessions.loaded = true;
+        Ok(())
+    }
+
+    /// Whether a bot may have worked in this session. Never a false "no": a
+    /// session is added before the write that makes it a bot's.
+    pub fn may_be_bot(&self, chat_session_id: &str) -> bool {
+        let sessions = lock(&self.sessions);
+        !sessions.loaded || sessions.bots.contains(chat_session_id)
+    }
+
+    /// Whether an active run may need this session.
+    pub fn may_be_needed(&self, chat_session_id: &str) -> bool {
+        self.may_be_bot(chat_session_id) || lock(&self.sessions).origins.contains(chat_session_id)
+    }
+
+    pub(super) fn add_bot(&self, chat_session_id: &str) {
+        lock(&self.sessions).bots.insert(chat_session_id.into());
+    }
+
+    pub(super) fn add_origin(&self, chat_session_id: &str) {
+        lock(&self.sessions).origins.insert(chat_session_id.into());
+    }
+
+    /// Take an action to work on it. `None` when this process already does or
+    /// did: a claim says which process has an action, this says which task.
+    pub(super) fn begin(&self, run: &str, action: &str) -> Option<Busy<'_>> {
+        let key = (run.to_string(), action.to_string());
+        let mut work = lock(&self.work);
+        if work.contains_key(&key) {
+            return None;
+        }
+        work.insert(key.clone(), Phase::Busy);
+        Some(Busy { runtime: self, key })
+    }
+
+    /// Forget the agents of a run that is over.
+    pub(super) fn forget(&self, run: &str) {
+        lock(&self.work).retain(|(of, _), phase| of != run || *phase == Phase::Busy);
+    }
+}
+
+/// Dropped before [`Self::sent`], the action can be taken again.
+pub(super) struct Busy<'a> {
+    runtime: &'a WorkflowRuntime,
+    key: Key,
+}
+
+impl Busy<'_> {
+    pub fn sent(&self) {
+        lock(&self.runtime.work).insert(self.key.clone(), Phase::Sent);
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        let mut work = lock(&self.runtime.work);
+        if work.get(&self.key) == Some(&Phase::Busy) {
+            work.remove(&self.key);
+        }
+    }
+}

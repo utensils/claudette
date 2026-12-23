@@ -1,0 +1,764 @@
+//! Carries out what runs ask for, over an [`AgentHost`], and brings results
+//! back as events. The one launcher for every run, whatever started it.
+//!
+//! The database decides, this module acts:
+//!
+//! - **Exactly once.** An action is claimed in the database before anything is
+//!   done for it, and [`WorkflowRuntime`] keeps two tasks of this process from
+//!   working on one claim.
+//! - **Settle first, then stop.** A run or an agent is over in the database
+//!   before its session is stopped, so the turn end that causes changes
+//!   nothing.
+//! - **A session is recorded before its first message** ([`Executor::launch`]).
+//!   After a restart, an agent without one never began, and its action is
+//!   carried out as if new. One with a session goes on in that session: with
+//!   the request if the chat is empty, and otherwise with a message to
+//!   continue. It never gets a second session.
+//!
+//! What a quit leaves behind, [`Executor::tick`] and [`Executor::drive`] pick
+//! up: runs that never started, claims, agents out of time, `cancel` actions,
+//! and runs whose chat or workspace was archived. The one thing nobody cleans
+//! up is an empty chat tab, when the app dies between creating it and
+//! recording it.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+
+use self::bot::BotCopy;
+use super::event::{Action, ActionKind, Event, Ignored};
+use super::state::Position;
+use super::store::{self, Applied, OpenAction, StoreError};
+use crate::agent_host::deadline::{DeadlineState, deadline_after, deadline_state};
+use crate::agent_host::turn::{self, RunPhase, TurnAction, TurnEnd};
+use crate::agent_host::{AgentHost, SendSpec, SessionLiveness};
+use crate::bots::BotPermission;
+use crate::bots::model::DEFAULT_TIMEOUT_MINUTES;
+use crate::db::Database;
+use crate::model::workflow::{WorkflowRun, WorkflowRunAgent};
+use crate::model::{RecipeAgent, Workspace, WorkspaceStatus};
+
+mod bot;
+mod report;
+mod runtime;
+mod start;
+#[cfg(test)]
+mod tests;
+
+pub use runtime::WorkflowRuntime;
+pub use start::{StartBots, StartError};
+
+/// Why an agent gave no result. The `error` of its row.
+pub mod reason {
+    pub const TIME_LIMIT: &str = "time_limit";
+    pub const TURN_ERROR: &str = "turn_error";
+    pub const MISSING_REPORT: &str = "missing_report";
+    /// Followed by what was wrong with the last one.
+    pub const INVALID_REPORT: &str = "invalid_report";
+}
+
+/// Things an agent is told at most once, kept with its row.
+const REMINDED: &str = "reminded";
+const REPORT_RETURNED: &str = "report_returned";
+
+/// What the app does around a run.
+pub trait WorkflowEnv: Send + Sync + 'static {
+    /// The run changed: a screen that shows it should read it again.
+    fn run_updated(&self, run_id: &str);
+    /// Make `spec`'s backend and model the ones the session's tab shows.
+    fn bind_selection(&self, chat_session_id: &str, spec: &SendSpec);
+    /// Whether `agent` would only see a slash command as text.
+    fn lacks_slash_commands(&self, agent: &RecipeAgent) -> bool;
+}
+
+type Done<T = ()> = Result<T, StoreError>;
+
+/// Why a report was not taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportError {
+    /// No bot is at work in the session.
+    NotWorking,
+    /// `again` says whether the bot may correct it. If not, its try is over.
+    Invalid {
+        message: String,
+        again: bool,
+    },
+    Failed(String),
+}
+
+impl ReportError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotWorking => "no_active_run",
+            Self::Invalid { .. } => "invalid_report",
+            Self::Failed(_) => "internal",
+        }
+    }
+}
+
+impl std::fmt::Display for ReportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotWorking => write!(f, "this session has no open run to report for"),
+            Self::Invalid { message, again } => {
+                let next = match again {
+                    true => "Correct it and call report_submit once more.",
+                    false => "The run is over; do not call report_submit again.",
+                };
+                write!(f, "the report is not valid: {message}. {next}")
+            }
+            Self::Failed(message) => write!(f, "the report could not be saved: {message}"),
+        }
+    }
+}
+
+/// Where a run works.
+struct Place {
+    workspace: Workspace,
+    worktree: String,
+    repo_path: String,
+    base_branch: Option<String>,
+    remote: Option<String>,
+}
+
+impl Place {
+    /// `None` when the workspace is archived or has no worktree.
+    fn of(db: &Database, workspace: Workspace) -> rusqlite::Result<Option<Self>> {
+        let worktree = match (&workspace.status, &workspace.worktree_path) {
+            (WorkspaceStatus::Active, Some(path)) => path.clone(),
+            _ => return Ok(None),
+        };
+        let repo = db.get_repository(&workspace.repository_id)?;
+        Ok(repo.map(|repo| Self {
+            workspace,
+            worktree,
+            repo_path: repo.path,
+            base_branch: repo.base_branch,
+            remote: repo.default_remote,
+        }))
+    }
+
+    async fn base_branch(&self) -> String {
+        match &self.base_branch {
+            Some(branch) => branch.clone(),
+            None => crate::git::default_branch(&self.repo_path, self.remote.as_deref())
+                .await
+                .unwrap_or_else(|_| "main".into()),
+        }
+    }
+}
+
+/// Cheap to clone and to make: what lasts is in the [`WorkflowRuntime`].
+#[derive(Clone)]
+pub struct Executor {
+    host: Arc<dyn AgentHost>,
+    runtime: Arc<WorkflowRuntime>,
+    env: Arc<dyn WorkflowEnv>,
+}
+
+impl Executor {
+    pub fn new(
+        host: Arc<dyn AgentHost>,
+        runtime: Arc<WorkflowRuntime>,
+        env: Arc<dyn WorkflowEnv>,
+    ) -> Self {
+        Self { host, runtime, env }
+    }
+
+    /// Never kept across an await: a connection cannot be shared.
+    fn open(&self) -> rusqlite::Result<Database> {
+        Database::open(self.host.db_path())
+    }
+
+    fn apply(&self, run_id: &str, event: &Event, result: Option<&Value>) -> Done<Applied> {
+        let applied = store::apply_event(&self.open()?, run_id, event, result);
+        let (changed, over) = match &applied {
+            Ok(Applied::Changed(change)) => (true, change.state.is_over()),
+            Ok(Applied::Ignored(why)) => (false, *why == Ignored::RunOver),
+            Err(e) => (e.ends_run(), e.ends_run()),
+        };
+        if over {
+            self.runtime.forget(run_id);
+        }
+        if changed {
+            self.env.run_updated(run_id);
+        }
+        applied
+    }
+
+    // ----- picking up what is left to do -----
+
+    /// Once at launch, before [`Self::tick`]: learn the sessions of earlier
+    /// runs, and begin the runs that were saved but not started.
+    pub async fn startup(&self) -> Done {
+        let runs = {
+            let db = self.open()?;
+            self.runtime.load_sessions(&db)?;
+            db.active_workflow_run_ids()?
+        };
+        for run in runs {
+            if let Err(e) = self.begin_if_new(&run).await {
+                warn(&run, "could not start a saved run", &e);
+            }
+        }
+        Ok(())
+    }
+
+    async fn begin_if_new(&self, run_id: &str) -> Done {
+        let (state, place) = {
+            let db = self.open()?;
+            let state = store::load(&db, run_id)?.state;
+            (state, self.place(&db, run_id)?)
+        };
+        if state.position != Position::NotStarted {
+            return Ok(());
+        }
+        let Some(place) = place else {
+            return self.stop_run(run_id).await;
+        };
+        self.apply(run_id, &Event::Start, None)?;
+        // The branch may have moved since the run was saved. No agent has
+        // begun, so this only replaces what they are asked about.
+        let base = place.base_branch().await;
+        let (commit, _) = self.host.branch_shas(&place.worktree, &base).await;
+        self.apply(run_id, &Event::CommitChanged { commit }, None)?;
+        Ok(())
+    }
+
+    fn place(&self, db: &Database, run_id: &str) -> Done<Option<Place>> {
+        let Some(run) = db.get_workflow_run(run_id)? else {
+            return Ok(None);
+        };
+        let workspaces = db.list_workspaces()?;
+        let workspace = workspaces.into_iter().find(|w| w.id == run.workspace_id);
+        Ok(match workspace {
+            Some(workspace) => Place::of(db, workspace)?,
+            None => None,
+        })
+    }
+
+    /// Take over claims a quit left behind, and settle agents out of time and
+    /// runs nobody can see any more. Follow it with [`Self::drive`].
+    pub async fn tick(&self, now: DateTime<Utc>) -> Done {
+        let (abandoned, overdue) = {
+            let db = self.open()?;
+            for claim in store::recover_claims(&db, self.runtime.owner(), claudette_is_running)? {
+                if let Err(e) = claim.action {
+                    warn(&claim.run_id, "could not read a recovered action", &e);
+                }
+            }
+            (db.abandoned_workflow_runs()?, self.overdue(&db, now)?)
+        };
+        let stops = abandoned.iter().map(|run| self.stop_run(run));
+        let limits = overdue.iter().map(|agent| self.time_out(agent));
+        let (stops, limits) = futures::join!(
+            futures::future::join_all(stops),
+            futures::future::join_all(limits)
+        );
+        let runs = abandoned.iter().chain(overdue.iter().map(|a| &a.run_id));
+        for (run, done) in runs.zip(stops.into_iter().chain(limits)) {
+            if let Err(e) = done {
+                warn(run, "could not settle a run", &e);
+            }
+        }
+        Ok(())
+    }
+
+    /// The agents this process answers for whose time is up.
+    fn overdue(&self, db: &Database, now: DateTime<Utc>) -> Done<Vec<WorkflowRunAgent>> {
+        let mut overdue = Vec::new();
+        for open in store::open_actions(db)? {
+            if !open.claimed || open.holder.as_ref() != Some(self.runtime.owner()) {
+                continue;
+            }
+            // One row that cannot be read must not keep the others running.
+            match db.get_workflow_run_agent(&open.run_id, &open.action_id) {
+                Ok(Some(agent)) if out_of_time(&agent, now) => overdue.push(agent),
+                Ok(_) => {}
+                Err(e) => warn(&open.run_id, "could not read an agent", &e.into()),
+            }
+        }
+        Ok(overdue)
+    }
+
+    async fn time_out(&self, agent: &WorkflowRunAgent) -> Done {
+        self.fail(&agent.run_id, &agent.action_id, reason::TIME_LIMIT)?;
+        if let Some(session) = &agent.chat_session_id {
+            self.stop_session(session).await;
+        }
+        Ok(())
+    }
+
+    /// Carry out every open action of `run_id`, or of every run. Agents of one
+    /// step begin at the same time.
+    pub async fn drive(&self, run_id: Option<&str>) {
+        self.drive_except(run_id, None).await;
+    }
+
+    /// `stopping` is a session whose caller is stopping it already.
+    async fn drive_except(&self, run_id: Option<&str>, stopping: Option<&str>) {
+        let mut tried = HashSet::new();
+        loop {
+            // Listed again each time, because a result can ask for more.
+            let open = match self.open().map_err(StoreError::from) {
+                Ok(db) => store::open_actions(&db),
+                Err(e) => Err(e),
+            };
+            let mut open = match open {
+                Ok(open) => open,
+                Err(e) => return warn(run_id.unwrap_or("all"), "could not list actions", &e),
+            };
+            open.retain(|a| {
+                run_id.is_none_or(|run| run == a.run_id)
+                    && tried.insert((a.run_id.clone(), a.action_id.clone()))
+            });
+            if open.is_empty() {
+                return;
+            }
+            let work = open.into_iter().map(|a| self.carry_out(a, stopping));
+            futures::future::join_all(work).await;
+        }
+    }
+
+    async fn carry_out(&self, open: OpenAction, stopping: Option<&str>) {
+        let run_id = open.run_id.clone();
+        if let Err(e) = self.try_carry_out(open, stopping).await {
+            // The claim stays, so the next pass tries again.
+            warn(&run_id, "could not carry out an action", &e);
+        }
+    }
+
+    async fn try_carry_out(&self, open: OpenAction, stopping: Option<&str>) -> Done {
+        let action = open.action?;
+        let me = self.runtime.owner();
+        // Another running Claudette has the agent; only that one can stop it.
+        if let Some(holder) = &open.holder
+            && holder != me
+            && holder.pid() != std::process::id()
+            && claudette_is_running(holder.pid())
+        {
+            return Ok(());
+        }
+        if open.claimed && open.holder.as_ref() != Some(me) {
+            return Ok(());
+        }
+        let Some(busy) = self.runtime.begin(&open.run_id, &open.action_id) else {
+            return Ok(());
+        };
+        if !open.claimed
+            && store::claim_action(&self.open()?, &open.run_id, &open.action_id, me)?.is_none()
+        {
+            return Ok(());
+        }
+        match &action.kind {
+            ActionKind::RunAgent { agent, .. } => {
+                if self.launch(&open.run_id, &action, agent).await? {
+                    busy.sent();
+                }
+                Ok(())
+            }
+            ActionKind::Cancel { target } => {
+                let agent = self.open()?.get_workflow_run_agent(&open.run_id, target)?;
+                if let Some(session) = agent.and_then(|a| a.chat_session_id)
+                    && stopping != Some(session.as_str())
+                {
+                    self.stop_session(&session).await;
+                }
+                store::finish_cancel(&self.open()?, &open.run_id, &open.action_id, me)?;
+                Ok(())
+            }
+            // No run asks for these yet. A failure is better than a run that
+            // waits for good.
+            _ => self.fail(&open.run_id, &open.action_id, "not_supported"),
+        }
+    }
+
+    // ----- one agent -----
+
+    /// Give a claimed agent its task. True when it is at work.
+    async fn launch(&self, run_id: &str, action: &Action, bot: &str) -> Done<bool> {
+        let (run, copy, row, place) = {
+            let db = self.open()?;
+            let copy = store::load(&db, run_id)?.bots.get(bot).map(BotCopy::read);
+            let row = db.get_workflow_run_agent(run_id, &action.id)?;
+            let run = db.get_workflow_run(run_id)?;
+            (run, copy, row, self.place(&db, run_id)?)
+        };
+        let (Some(run), Some(row)) = (run, row.filter(|r| r.finished_at.is_none())) else {
+            return Ok(false);
+        };
+        let Some(place) = place else {
+            self.stop_run_later(run_id)?;
+            return Ok(false);
+        };
+        let ready = copy
+            .unwrap_or_else(|| Err("the run has no copy of its bot".into()))
+            .and_then(|copy| Ok((copy.send_spec()?, copy)));
+        let (spec, copy) = match ready {
+            Ok(ready) => ready,
+            Err(e) => return self.fail(run_id, &action.id, &e).map(|()| false),
+        };
+        if out_of_time(&row, Utc::now()) {
+            let done = self.fail(run_id, &action.id, reason::TIME_LIMIT);
+            return done.map(|()| false);
+        }
+
+        let mut prompt = self.first_prompt(&run, action, &copy, &place).await;
+        let session = match &row.chat_session_id {
+            Some(session) => {
+                if self.open()?.count_chat_messages_for_session(session)? > 0 {
+                    prompt = bot::resume_prompt(&prompt);
+                }
+                session.clone()
+            }
+            None => {
+                let name = copy.session_name();
+                match self.host.create_session(&run.workspace_id, &name).await {
+                    Ok(session) => session,
+                    Err(e) => return self.fail(run_id, &action.id, &e).map(|()| false),
+                }
+            }
+        };
+        self.runtime.add_bot(&session);
+
+        let minutes = copy.bot.timeout_minutes.unwrap_or(DEFAULT_TIMEOUT_MINUTES);
+        let deadline = row
+            .deadline
+            .clone()
+            .or_else(|| deadline_after(Some(minutes), Utc::now()));
+        let record = |db: &Database| {
+            let me = self.runtime.owner();
+            let deadline = deadline.as_deref();
+            store::set_agent_session(db, run_id, &action.id, me, &session, deadline)
+        };
+        let sent = self.send_if(&session, &prompt, &spec, record).await;
+        if !matches!(sent, Ok(Sent::Yes)) && row.chat_session_id.is_none() {
+            // Nothing is in the new tab unless the send itself was tried.
+            if !matches!(sent, Ok(Sent::Failed(_)))
+                && let Err(e) = self.host.archive_session(&session).await
+            {
+                tracing::warn!(target: "claudette::workflow", run_id, error = %e, "could not close an unused bot tab");
+            }
+        }
+        match sent? {
+            Sent::Refused => return Ok(false),
+            Sent::Failed(e) => {
+                self.fail(run_id, &action.id, &e)?;
+                self.stop_session(&session).await;
+                return Ok(false);
+            }
+            Sent::Yes => {}
+        }
+        self.env.run_updated(run_id);
+        // A stop waits only so long for a send. If it gave up, nobody else
+        // will stop what just started.
+        let row = self.open()?.get_workflow_run_agent(run_id, &action.id)?;
+        if row.is_none_or(|r| r.finished_at.is_some() && r.report.is_none()) {
+            self.stop_session(&session).await;
+        }
+        Ok(true)
+    }
+
+    async fn first_prompt(
+        &self,
+        run: &WorkflowRun,
+        action: &Action,
+        copy: &BotCopy,
+        place: &Place,
+    ) -> String {
+        let base_branch = place.base_branch().await;
+        let request = bot::Request {
+            message: run.message.clone(),
+            quote: run.quote.clone(),
+            branch: place.workspace.branch_name.clone(),
+            commit: action.commit.clone(),
+            diff: bot::read_diff(&place.worktree, &base_branch).await,
+            base_branch,
+        };
+        bot::first_prompt(copy, &request)
+    }
+
+    /// Send into a bot's session if `may_send` still says so. The session's
+    /// send lock is held from that check until the turn has begun, so a stop
+    /// either comes first and is seen, or waits and finds the agent.
+    async fn send_if(
+        &self,
+        session: &str,
+        prompt: &str,
+        spec: &SendSpec,
+        may_send: impl FnOnce(&Database) -> Done<bool>,
+    ) -> Done<Sent> {
+        let lock = self.host.session_locks().send_lock(session);
+        let _sending = lock.lock().await;
+        if !may_send(&self.open()?)? {
+            return Ok(Sent::Refused);
+        }
+        self.env.bind_selection(session, spec);
+        Ok(match self.host.send_prompt(session, prompt, spec).await {
+            Ok(()) => Sent::Yes,
+            Err(e) => Sent::Failed(e),
+        })
+    }
+
+    fn fail(&self, run_id: &str, action: &str, reason: &str) -> Done {
+        let event = Event::Failed {
+            action: action.into(),
+            reason: reason.into(),
+        };
+        self.apply(run_id, &event, None).map(drop)
+    }
+
+    /// Stop a session's agent, if it is doing anything.
+    async fn stop_session(&self, session: &str) {
+        self.host.session_locks().wait_for_send(session).await;
+        let live = self.host.session(session).await;
+        if live.is_none_or(SessionLiveness::idle) {
+            return;
+        }
+        if let Err(e) = self.host.stop_agent(session).await {
+            tracing::warn!(target: "claudette::workflow", chat_session_id = %session, error = %e, "could not stop a bot");
+        }
+    }
+
+    // ----- what the agent does -----
+
+    /// The bot in `session` submits its report. A valid one settles its try.
+    /// The first invalid one is refused so that the bot can correct it, and
+    /// the second ends its try.
+    pub async fn submit_report(&self, session: &str, report: &Value) -> Result<(), ReportError> {
+        if !self.runtime.may_be_bot(session) {
+            return Err(ReportError::NotWorking);
+        }
+        let lock = self.host.session_locks().turn_end_lock(session);
+        let _acting = lock.lock().await;
+        self.take_report(session, report)
+    }
+
+    fn take_report(&self, session: &str, report: &Value) -> Result<(), ReportError> {
+        let failed = |e: StoreError| ReportError::Failed(e.to_string());
+        let db = self.open().map_err(|e| failed(e.into()))?;
+        let row = db.working_workflow_agent(session);
+        let row = row
+            .map_err(|e| failed(e.into()))?
+            .ok_or(ReportError::NotWorking)?;
+        let (run_id, action) = (&row.run_id, &row.action_id);
+        let copy = BotCopy::read(&row.bot_config).map_err(ReportError::Failed)?;
+        let workflow = store::load(&db, run_id).map_err(failed)?.workflow;
+        let step = match workflow.definition().steps.get(&row.step) {
+            Some(super::format::Step::Agents(step)) => step.report(),
+            _ => return Err(ReportError::NotWorking),
+        };
+        let outcome = match report::check(copy.bot.answer_format, step, report) {
+            Ok(outcome) => outcome,
+            Err(message) => {
+                let again = db
+                    .claim_workflow_agent_note(run_id, action, REPORT_RETURNED)
+                    .map_err(|e| failed(e.into()))?;
+                if !again {
+                    let reason = format!("{}: {message}", reason::INVALID_REPORT);
+                    self.fail(run_id, action, &reason).map_err(failed)?;
+                }
+                return Err(ReportError::Invalid { message, again });
+            }
+        };
+        let event = Event::Finished {
+            action: action.clone(),
+            outcome: outcome.into(),
+            // The commit it was asked about. With a newer one the engine would
+            // drop the answer and ask again, in a chat that is waiting for it.
+            commit: row.commit.clone(),
+        };
+        match self.apply(run_id, &event, Some(report)).map_err(failed)? {
+            Applied::Changed(_) => Ok(()),
+            Applied::Ignored(Ignored::UnknownOutcome { outcome, .. }) => Err(ReportError::Failed(
+                format!("the workflow does not know the outcome {outcome:?}"),
+            )),
+            Applied::Ignored(_) => Err(ReportError::NotWorking),
+        }
+    }
+
+    /// A turn ended in `session`. Does nothing, and reads nothing, for a
+    /// session no bot worked in.
+    pub async fn on_turn_end(&self, session: &str, end: TurnEnd) {
+        if !self.runtime.may_be_bot(session) {
+            return;
+        }
+        if let Err(e) = self.turn_ended(session, end).await {
+            warn(session, "could not act on a turn end", &e);
+        }
+    }
+
+    async fn turn_ended(&self, session: &str, end: TurnEnd) -> Done {
+        let lock = self.host.session_locks().turn_end_lock(session);
+        let _acting = lock.lock().await;
+        let Some(row) = self.open()?.working_workflow_agent(session)? else {
+            return Ok(());
+        };
+        let (run_id, action) = (&row.run_id, &row.action_id);
+        match turn::decide_turn_end(RunPhase::Running, end).action {
+            // The session asks its question itself, through the ordinary
+            // attention notification.
+            TurnAction::Ignore | TurnAction::MarkAttention => return Ok(()),
+            TurnAction::SettleStopped => return self.stop_run(run_id).await,
+            TurnAction::SettleFailed => {
+                if turn::newer_turn_running(self.host.session(session).await) {
+                    return Ok(());
+                }
+                self.fail(run_id, action, reason::TURN_ERROR)?;
+            }
+            TurnAction::RemindOrSettle => {
+                if !turn::may_remind(self.host.session(session).await) {
+                    return Ok(());
+                }
+                if let Some(reason) = self.remind(session, &row).await? {
+                    if turn::newer_turn_running(self.host.session(session).await) {
+                        return Ok(());
+                    }
+                    self.fail(run_id, action, &reason)?;
+                }
+            }
+        }
+        self.drive(Some(run_id)).await;
+        Ok(())
+    }
+
+    /// Ask once for the missing report. Returns why the try is over instead,
+    /// if it is.
+    async fn remind(&self, session: &str, row: &WorkflowRunAgent) -> Done<Option<String>> {
+        let ready = BotCopy::read(&row.bot_config).and_then(|c| Ok((c.send_spec()?, c.finish())));
+        let (spec, finish) = match ready {
+            Ok(ready) => ready,
+            Err(e) => return Ok(Some(e)),
+        };
+        let first_time = |db: &Database| {
+            Ok(db.claim_workflow_agent_note(&row.run_id, &row.action_id, REMINDED)?)
+        };
+        let prompt = turn::report_reminder(&finish);
+        Ok(
+            match self.send_if(session, &prompt, &spec, first_time).await? {
+                Sent::Yes => None,
+                Sent::Refused => Some(reason::MISSING_REPORT.into()),
+                Sent::Failed(e) => Some(e),
+            },
+        )
+    }
+
+    // ----- stopping -----
+
+    /// Stop a run and the agents it has at work. Does nothing to one that is
+    /// over.
+    pub async fn stop_run(&self, run_id: &str) -> Done {
+        self.stop_run_except(run_id, None).await
+    }
+
+    async fn stop_run_except(&self, run_id: &str, stopping: Option<&str>) -> Done {
+        self.stop_run_later(run_id)?;
+        self.drive_except(Some(run_id), stopping).await;
+        Ok(())
+    }
+
+    /// Settle the run. Its agents stop when its actions are carried out.
+    fn stop_run_later(&self, run_id: &str) -> Done {
+        self.apply(run_id, &Event::Stop, None).map(drop)
+    }
+
+    /// The owner pressed Stop in `session`, and the caller stops its agent.
+    /// Call it before that, so that the run is over when the turn ends.
+    pub async fn on_user_stop(&self, session: &str) {
+        if !self.runtime.may_be_bot(session) {
+            return;
+        }
+        let stopped = async {
+            match self.open()?.working_workflow_agent(session)? {
+                Some(row) => self.stop_run_except(&row.run_id, Some(session)).await,
+                None => Ok(()),
+            }
+        };
+        if let Err(e) = stopped.await {
+            warn(session, "could not stop a bot's run", &e);
+        }
+    }
+
+    /// `session` is being closed: stop the runs that need it, which are those
+    /// started from it and the one whose agent works in it.
+    pub async fn on_session_closed(&self, session: &str) {
+        if self.runtime.may_be_needed(session) {
+            self.stop_all(|db| db.active_workflow_runs_of_session(session))
+                .await;
+        }
+    }
+
+    pub async fn on_workspace_archived(&self, workspace_id: &str) {
+        self.stop_all(|db| db.active_workflow_runs_of_workspace(workspace_id))
+            .await;
+    }
+
+    async fn stop_all(&self, runs: impl FnOnce(&Database) -> rusqlite::Result<Vec<String>>) {
+        let runs = match self.open().and_then(|db| runs(&db)) {
+            Ok(runs) => runs,
+            // `tick` finds them once the chat or workspace is archived.
+            Err(e) => return warn("unknown", "could not look for runs to stop", &e.into()),
+        };
+        for run in runs {
+            if let Err(e) = self.stop_run(&run).await {
+                warn(&run, "could not stop a run", &e);
+            }
+        }
+    }
+}
+
+/// How a send went.
+enum Sent {
+    Yes,
+    /// The agent is over, or was told already. Nothing was sent.
+    Refused,
+    Failed(String),
+}
+
+fn out_of_time(agent: &WorkflowRunAgent, now: DateTime<Utc>) -> bool {
+    agent.finished_at.is_none()
+        && deadline_state(agent.deadline.as_deref(), now) == DeadlineState::Passed
+}
+
+fn warn(run_id: &str, what: &str, error: &StoreError) {
+    tracing::warn!(target: "claudette::workflow", run_id, %error, "{what}");
+}
+
+/// Whether `pid` is a running Claudette. After a restart of the machine
+/// another program may have the id, so the name counts. When the names cannot
+/// be read, any running process counts: a claim taken from a Claudette that
+/// still works on it would run the work twice.
+fn claudette_is_running(pid: u32) -> bool {
+    match crate::process_tree::process_name(pid) {
+        Ok(name) => name.is_some_and(|n| n.to_ascii_lowercase().contains("claudette")),
+        Err(_) => crate::child_run::liveness::pid_is_alive(pid),
+    }
+}
+
+/// The level a send into `session` runs at when a bot worked there: the
+/// requested one, but never more than the bot's own, which is also what no
+/// request means. `None` for any other session.
+pub fn session_level(
+    db: &Database,
+    session: &str,
+    requested: Option<&str>,
+) -> rusqlite::Result<Option<&'static str>> {
+    let Some(stored) = db.workflow_session_bot(session)? else {
+        return Ok(None);
+    };
+    let own = stored
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| BotCopy::read(&value).ok())
+        .map_or(BotPermission::Readonly, |copy| copy.bot.permission);
+    let level = match requested.map(str::trim).filter(|r| !r.is_empty()) {
+        None => own,
+        // A level nobody knows is the lowest one, as everywhere else.
+        Some(name) => BotPermission::from_level(name)
+            .unwrap_or(BotPermission::Readonly)
+            .min(own),
+    };
+    Ok(Some(level.as_level()))
+}

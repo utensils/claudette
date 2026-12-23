@@ -12,14 +12,17 @@
 //! - [`combine`] joins the reports of a step's reviewers. The engine does not
 //!   call it.
 //! - [`store`] keeps runs in the database and applies events to them there.
+//! - [`executor`] starts runs, carries out their actions through an
+//!   `AgentHost`, and brings the results back as events.
 //!
 //! Not to be confused with Claude Code's own Workflow tool, whose runs the
-//! chat shows. Nothing in the app calls this module yet.
+//! chat shows.
 
 pub mod combine;
 pub mod engine;
 pub mod error;
 pub mod event;
+pub mod executor;
 pub mod format;
 mod graph;
 pub mod state;
