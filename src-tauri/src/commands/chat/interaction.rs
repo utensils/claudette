@@ -27,9 +27,9 @@ fn notify_attention_cleared(app: Option<&AppHandle>, chat_session_id: &str, noti
 }
 
 /// Enforce the read-only permission ceiling for factory review and merge-review
-/// sessions, and those of read-only bots, on every approval path (GUI, CLI IPC, remote, and factory lead).
-/// Runs before touching `mcp_pending_replies` or `pending_permissions` so a
-/// refused approval leaves the pending prompt intact.
+/// sessions, and those of read-only bots, on every approval path (GUI, CLI IPC,
+/// remote, and factory lead). Runs before touching `mcp_pending_replies` or
+/// `pending_permissions` so a refused approval leaves the pending prompt intact.
 fn check_review_approval_ceiling(state: &AppState, session_id: &str) -> Result<(), String> {
     if !crate::commands::factory::orchestrator::may_have_factory_session(session_id)
         && !crate::commands::workflow::may_be_bot(session_id)

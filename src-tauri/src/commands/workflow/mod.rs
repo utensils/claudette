@@ -280,8 +280,8 @@ pub(crate) fn session_bot(
 }
 
 /// Answers what a bot's session asks of the MCP bridge differently from an
-/// ordinary chat: it may report and nothing else that outlives its turn.
-/// `Err` hands the payload back.
+/// ordinary chat: it reports there, and gets none of the tools
+/// [`refused_to_bots`] names. `Err` hands the payload back.
 pub(crate) async fn bot_payload(
     app: &AppHandle,
     chat_session_id: &str,
@@ -311,16 +311,26 @@ pub(crate) async fn bot_payload(
                 Err(e) => BridgeResponse::err(report_error(&e)),
             })
         }
-        BridgePayload::FactoryTool { .. }
-        | BridgePayload::ProposeFactory { .. }
-        | BridgePayload::ScheduleWakeup { .. }
-        | BridgePayload::CronCreate { .. }
-        | BridgePayload::CronList
-        | BridgePayload::CronDelete { .. } => Ok(BridgeResponse::err(
+        other if refused_to_bots(&other) => Ok(BridgeResponse::err(
             "a bot's session cannot use this tool; finish with report_submit",
         )),
         other => Err(Box::new(other)),
     }
+}
+
+/// The tools that would start work in the bot's session after its turn, or
+/// work anywhere else.
+fn refused_to_bots(payload: &BridgePayload) -> bool {
+    matches!(
+        payload,
+        BridgePayload::FactoryTool { .. }
+            | BridgePayload::ProposeFactory { .. }
+            | BridgePayload::ScheduleWakeup { .. }
+            | BridgePayload::CronCreate { .. }
+            | BridgePayload::CronList
+            | BridgePayload::CronDelete { .. }
+            | BridgePayload::Monitor { .. }
+    )
 }
 
 fn report_tool_listing() -> Value {
@@ -355,6 +365,45 @@ mod tests {
         let tools = listed.as_array().unwrap();
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0]["name"], REPORT_TOOL);
+    }
+
+    #[test]
+    fn a_bot_cannot_schedule_watch_or_start_work() {
+        let refused = [
+            BridgePayload::Monitor {
+                task_id: "t".into(),
+                until: None,
+            },
+            BridgePayload::ScheduleWakeup {
+                delay_seconds: Some(60),
+                fire_at: None,
+                prompt: "p".into(),
+                reason: None,
+            },
+            BridgePayload::CronCreate {
+                name: None,
+                cron_expr: "* * * * *".into(),
+                prompt: "p".into(),
+                recurring: true,
+            },
+            BridgePayload::CronList,
+            BridgePayload::CronDelete { id: "c".into() },
+            BridgePayload::ProposeFactory {
+                arguments: Value::Null,
+            },
+            BridgePayload::FactoryTool {
+                name: "run_spawn".into(),
+                arguments: Value::Null,
+            },
+        ];
+        for payload in refused {
+            assert!(refused_to_bots(&payload), "{payload:?}");
+        }
+        // Its questions still reach the owner.
+        let question = BridgePayload::AskUser {
+            questions: json!([]),
+        };
+        assert!(!refused_to_bots(&question));
     }
 
     #[test]
