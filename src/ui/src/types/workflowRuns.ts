@@ -1,0 +1,82 @@
+// Mirrors `src/model/workflow.rs` and the run commands in
+// `src-tauri/src/commands/workflow/mod.rs`.
+import type { Bot, BotSource } from "./bots";
+import type { RecipeAgent } from "./factory";
+
+export type WorkflowRunStatus =
+  | "pending"
+  | "running"
+  | "needs_owner"
+  | "done"
+  | "stopped"
+  | "failed";
+
+export type WorkflowAgentStatus = "pending" | "running" | "finished" | "failed" | "cancelled";
+
+/** The bot as it was when its run was created. */
+export interface BotCopy {
+  bot: Bot;
+  source: BotSource;
+  agent: RecipeAgent;
+  instructions: string;
+}
+
+/** One try of one agent. */
+export interface WorkflowRunAgent {
+  run_id: string;
+  action_id: string;
+  step: string;
+  visit: number;
+  round: number;
+  attempt: number;
+  /** The bot's handle. */
+  bot: string;
+  /** A `BotCopy`; null or anything else when it was stored damaged. */
+  bot_config: BotCopy | null;
+  chat_session_id: string | null;
+  commit: string | null;
+  result_commit: string | null;
+  status: WorkflowAgentStatus;
+  deadline: string | null;
+  outcome: string | null;
+  /** Its shape follows the bot's `answer_format`. */
+  report: unknown;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface WorkflowRunDetail {
+  id: string;
+  workspace_id: string;
+  origin_kind: "chat_session";
+  origin_session_id: string | null;
+  origin_message_id: string | null;
+  message: string | null;
+  quote: string | null;
+  status: WorkflowRunStatus;
+  waiting_for: string | null;
+  end_reason: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  ended_at: string | null;
+  agents: WorkflowRunAgent[];
+}
+
+export interface StartBotRunInput {
+  workspace_id: string;
+  chat_session_id: string;
+  chat_message_id: string | null;
+  message: string | null;
+  quote: string | null;
+  handles: string[];
+}
+
+/** The `workflow-run-updated` event. */
+export interface WorkflowRunUpdated {
+  run_id: string;
+  /** Null when the run could not be read. */
+  workspace_id: string | null;
+}

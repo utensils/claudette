@@ -1,4 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { isBotMessage } from "../components/chat/bots/botMessage";
+import { sendTakenBotMessage } from "../components/chat/bots/sendToBots";
 import { dispatchChatMessage } from "../components/chat/chatMessageDispatch";
 import { shouldAutoDispatchQueuedMessage } from "../components/chat/queuedMessageEditing";
 import { useAppStore } from "../stores/useAppStore";
@@ -20,6 +22,8 @@ export function useQueuedMessageAutoDispatch() {
   const sessionsByWorkspace = useAppStore((s) => s.sessionsByWorkspace);
   const clearQueuedMessage = useAppStore((s) => s.clearQueuedMessage);
   const removeQueuedMessage = useAppStore((s) => s.removeQueuedMessage);
+  // Bots leave the session idle, so nothing else would send the next message.
+  const [botsSent, setBotsSent] = useState(0);
   const autoDispatchQueuedIdsRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
@@ -43,20 +47,20 @@ export function useQueuedMessageAutoDispatch() {
         continue;
       }
 
-      const { id, content, mentionedFiles, attachments } = nextQueuedMessage;
+      const { id, content, mentionedFiles, attachments, answersRun } = nextQueuedMessage;
       autoDispatchQueuedIdsRef.current[sessionId] = id;
       removeQueuedMessage(sessionId, id);
+      const forBots = isBotMessage(content);
       queueMicrotask(() => {
-        dispatchChatMessage({
-          sessionId,
-          content,
-          mentionedFiles,
-          attachments,
-        }).catch((err) => {
+        const sending = forBots
+          ? sendTakenBotMessage(sessionId, nextQueuedMessage)
+          : dispatchChatMessage({ sessionId, content, mentionedFiles, attachments, answersRun });
+        sending.catch((err) => {
           console.error("Queued message auto-dispatch failed:", err);
         }).finally(() => {
           const { [sessionId]: _, ...rest } = autoDispatchQueuedIdsRef.current;
           autoDispatchQueuedIdsRef.current = rest;
+          if (forBots) setBotsSent((n) => n + 1);
         });
       });
     }
@@ -66,6 +70,7 @@ export function useQueuedMessageAutoDispatch() {
     editing,
     steering,
     sessionsByWorkspace,
+    botsSent,
     clearQueuedMessage,
     removeQueuedMessage,
   ]);

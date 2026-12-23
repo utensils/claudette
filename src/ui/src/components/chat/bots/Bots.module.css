@@ -1,0 +1,97 @@
+.sendError {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
+  color: var(--status-stopped);
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-lh);
+}
+
+.card {
+  margin: var(--space-3) 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--edge-highlight);
+  /* As the factory proposal card: `.messages` is a flex column, and a card
+   * that hides its overflow would shrink and clip its footer. */
+  flex-shrink: 0;
+  overflow: hidden;
+  font-size: var(--type-body-size);
+}
+
+.header,
+.botHeader,
+.footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.header {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: var(--type-body-strong-weight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.state {
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+  white-space: nowrap;
+}
+
+.end {
+  display: inline-flex;
+  gap: var(--space-2);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.bot + .bot {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.answer {
+  padding: 0 var(--space-3) var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.problem {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-3);
+  color: var(--text-muted);
+}
+
+.footer {
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.note {
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+}
+
+.error {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  color: var(--status-stopped);
+  font-size: var(--type-caption-size);
+}
+
+.loadError {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--type-caption-size);
+}

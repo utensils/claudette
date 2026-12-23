@@ -8,8 +8,9 @@ import {
   isQueuedEditSaveShortcut,
   resolveQueuedMentionFiles,
 } from "./queuedMessageEditing";
+import { BotPillList } from "./bots/BotPill";
 import { DocRefCountChip } from "./documents/DocRefPill";
-import { countQueuedChoices, rejoinQueuedContent, splitQueuedContent } from "./documents/queuedDocRefs";
+import { countQueuedChoices, queuedBots, rejoinQueuedContent, splitQueuedContent } from "./documents/queuedDocRefs";
 import styles from "./ChatPanel.module.css";
 
 interface QueuedMessageUpdates {
@@ -141,6 +142,7 @@ export function QueuedMessagesPopover({
       <div className={styles.queuedList}>
         {queuedMessages.map((message) => {
           const { text: typed, refCount } = splitQueuedContent(message.content);
+          const bots = queuedBots(message.content);
           const content = typed.trim();
           const fallback = message.attachments?.length
             ? message.attachments.map((attachment) => attachment.filename).join(", ")
@@ -172,6 +174,7 @@ export function QueuedMessagesPopover({
                     spellCheck={false}
                   />
                   <DocRefCountChip count={refCount} choices={countQueuedChoices(message.content)} />
+                  <BotPillList bots={bots} />
                   <div className={styles.queuedEditActions}>
                     <button
                       className={styles.queuedEditSave}
@@ -195,6 +198,7 @@ export function QueuedMessagesPopover({
               ) : (
                 <>
                   <span className={styles.queuedContent}>
+                    <BotPillList bots={bots} />
                     {content || (refCount > 0 ? null : fallback)}
                     <DocRefCountChip count={refCount} choices={countQueuedChoices(message.content)} />
                   </span>
@@ -206,19 +210,19 @@ export function QueuedMessagesPopover({
                   >
                     <Icon name="edit" size={14} />
                   </button>
-                  {!isRemote && (!isRunning || supportsMidTurnSteer) && (
+                  {!isRemote && (!isRunning || supportsMidTurnSteer || bots.length > 0) && (
                     <button
                       className={styles.queuedSteer}
                       onClick={() => onSteerMessage(message.id)}
                       disabled={isSteeringQueued}
                       aria-busy={isSteeringQueued}
-                      data-tooltip={isRunning ? steerQueuedTooltip : t("send_message")}
-                      aria-label={isRunning ? t("steer_queued") : t("send_message")}
+                      data-tooltip={isRunning && bots.length === 0 ? steerQueuedTooltip : t("send_message")}
+                      aria-label={isRunning && bots.length === 0 ? t("steer_queued") : t("send_message")}
                     >
                       {/* No spinner while steering: the button disables and the
                           pending-steer row under the composer shows it. */}
                       <Icon name="send" size={14} />
-                      <span>{isRunning ? t("steer_queued_short") : t("agent_question_send")}</span>
+                      <span>{isRunning && bots.length === 0 ? t("steer_queued_short") : t("agent_question_send")}</span>
                     </button>
                   )}
                 </>

@@ -286,21 +286,21 @@ pub(crate) fn note_bot_session(chat_session_id: &str) {
 
 /// Answers what a bot's session asks of the MCP bridge differently from an
 /// ordinary chat: it reports there, and gets none of the tools
-/// [`refused_to_bots`] names. `Err` hands the payload back.
+/// [`refusal`] names. `Err` hands the payload back.
 pub(crate) async fn bot_payload(
     app: &AppHandle,
     chat_session_id: &str,
     payload: BridgePayload,
 ) -> Result<BridgeResponse, Box<BridgePayload>> {
-    match is_bots(&app.state::<AppState>().db_path, chat_session_id, &payload) {
-        Ok(true) => {}
-        Ok(false) => return Err(Box::new(payload)),
+    let access = match bot_access(&app.state::<AppState>().db_path, chat_session_id, &payload) {
+        Ok(Some(access)) => access,
+        Ok(None) => return Err(Box::new(payload)),
         Err(e) => {
             return Ok(BridgeResponse::err(format!(
                 "could not check whether this session may use the tool: {e}"
             )));
         }
-    }
+    };
     match payload {
         BridgePayload::FactoryToolList => {
             Ok(BridgeResponse::data("bot tools", report_tool_listing()))
@@ -315,22 +315,59 @@ pub(crate) async fn bot_payload(
                 Err(e) => BridgeResponse::err(report_error(&e)),
             })
         }
-        other if refused_to_bots(&other) => Ok(BridgeResponse::err(
-            "a bot's session cannot use this tool; finish with report_submit",
-        )),
-        other => Err(Box::new(other)),
+        other => match refusal(&other, access) {
+            Some(why) => Ok(BridgeResponse::err(why)),
+            None => Err(Box::new(other)),
+        },
     }
 }
 
-/// Whether [`bot_payload`] answers `payload`: a bot's session asks for one of
-/// the tools that differ for bots. Reads no database for any other payload,
-/// such as a hook event for every tool call of every chat.
-fn is_bots(db_path: &Path, chat_session_id: &str, payload: &BridgePayload) -> Result<bool, String> {
-    if !matches!(payload, BridgePayload::FactoryToolList) && !refused_to_bots(payload) {
-        return Ok(false);
+/// Why a bot with `access` may not use the tool `payload` calls.
+fn refusal(payload: &BridgePayload, access: BotPermission) -> Option<&'static str> {
+    if refused_to_bots(payload) {
+        Some("a bot's session cannot use this tool; finish with report_submit")
+    } else if writes_documents(payload) && !may_edit(access) {
+        Some("this bot can search and read documents, but not create or change them")
+    } else {
+        None
+    }
+}
+
+/// The access of the bot that asks for `payload`, when [`bot_payload`] may
+/// have to answer it: a bot's session asks for one of the tools that differ
+/// for bots. Reads no database for any other payload, such as a hook event for
+/// every tool call of every chat.
+fn bot_access(
+    db_path: &Path,
+    chat_session_id: &str,
+    payload: &BridgePayload,
+) -> Result<Option<BotPermission>, String> {
+    let differs = matches!(payload, BridgePayload::FactoryToolList)
+        || refused_to_bots(payload)
+        || writes_documents(payload);
+    if !differs {
+        return Ok(None);
     }
     let db = Database::open(db_path).map_err(|e| e.to_string())?;
-    Ok(session_bot(&db, chat_session_id)?.is_some())
+    session_bot(&db, chat_session_id)
+}
+
+fn may_edit(access: BotPermission) -> bool {
+    match access {
+        BotPermission::Readonly | BotPermission::Review => false,
+        BotPermission::Standard | BotPermission::Full => true,
+    }
+}
+
+/// The document tools that create or change something.
+fn writes_documents(payload: &BridgePayload) -> bool {
+    matches!(
+        payload,
+        BridgePayload::DocCreate(_)
+            | BridgePayload::DocEdit(_)
+            | BridgePayload::DocReplace(_)
+            | BridgePayload::DocUpdateMeta(_)
+    )
 }
 
 /// The tools that would start work in the bot's session after its turn, or
@@ -383,7 +420,7 @@ pub(crate) fn is_bots_for_test(
     chat_session_id: &str,
     payload: &BridgePayload,
 ) -> Result<bool, String> {
-    is_bots(db_path, chat_session_id, payload)
+    bot_access(db_path, chat_session_id, payload).map(|access| access.is_some())
 }
 
 #[cfg(test)]
@@ -443,6 +480,52 @@ mod tests {
     }
 
     #[test]
+    fn a_bot_without_edit_access_only_reads_documents() {
+        use claudette::agent_mcp::tools::documents::{DocUpdateMetaArgs, DocVersionsArgs};
+        let writes = [
+            BridgePayload::DocCreate(
+                serde_json::from_value(json!({"title": "t", "html": "h"})).unwrap(),
+            ),
+            BridgePayload::DocEdit(
+                serde_json::from_value(json!({
+                    "id": "d", "base_version": 1, "edits": [], "change_summary": "c"
+                }))
+                .unwrap(),
+            ),
+            BridgePayload::DocReplace(
+                serde_json::from_value(json!({
+                    "id": "d", "base_version": 1, "html": "h", "change_summary": "c"
+                }))
+                .unwrap(),
+            ),
+            BridgePayload::DocUpdateMeta(DocUpdateMetaArgs::default()),
+        ];
+        let reads = [
+            BridgePayload::DocSearch(serde_json::from_value(json!({})).unwrap()),
+            BridgePayload::DocGuide,
+            BridgePayload::DocGet(serde_json::from_value(json!({"id": "d"})).unwrap()),
+            BridgePayload::DocVersions(DocVersionsArgs { id: "d".into() }),
+        ];
+        for access in [BotPermission::Readonly, BotPermission::Review] {
+            for payload in &writes {
+                assert!(refusal(payload, access).is_some(), "{payload:?}");
+            }
+            for payload in &reads {
+                assert_eq!(refusal(payload, access), None, "{payload:?}");
+            }
+        }
+        for payload in &writes {
+            assert_eq!(refusal(payload, BotPermission::Standard), None);
+        }
+        // Whose session it is gets asked for a write, and a check that fails
+        // refuses it.
+        let dir = tempfile::tempdir().unwrap();
+        for payload in &writes {
+            assert!(bot_access(dir.path(), "s", payload).is_err());
+        }
+    }
+
+    #[test]
     fn a_check_that_cannot_read_the_database_refuses() {
         let dir = tempfile::tempdir().unwrap();
         // A directory is no database file.
@@ -450,12 +533,12 @@ mod tests {
             task_id: "t".into(),
             until: None,
         };
-        assert!(is_bots(dir.path(), "s", &monitor).is_err());
+        assert!(bot_access(dir.path(), "s", &monitor).is_err());
         // What no bot is refused needs no database.
         let question = BridgePayload::AskUser {
             questions: json!([]),
         };
-        assert_eq!(is_bots(dir.path(), "s", &question), Ok(false));
+        assert_eq!(bot_access(dir.path(), "s", &question), Ok(None));
     }
 
     #[test]
