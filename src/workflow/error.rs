@@ -128,6 +128,9 @@ pub enum DefinitionError {
         step: String,
         gate: String,
     },
+    /// Every way to an `end` needs an approval that no answer gives with nothing
+    /// written since, so the run would go back to a gate forever.
+    NeverFinishes,
     /// `requires: []` would approve without evidence.
     EmptyRequires {
         step: String,
@@ -237,6 +240,11 @@ impl std::fmt::Display for DefinitionError {
                 f,
                 "`{step}` needs the approval from `{gate}`, but a step that writes always comes \
                  between; add an approval gate after that step"
+            ),
+            Self::NeverFinishes => write!(
+                f,
+                "the workflow can never finish: every way to an `end` needs an approval, but a \
+                 step that writes always comes after the answer; let an answer lead there directly"
             ),
             Self::EmptyRequires { step } => write!(
                 f,

@@ -148,6 +148,10 @@ pub fn validate(def: &Definition) -> Vec<DefinitionError> {
         errors.extend(unlimited_loop(def));
         errors.extend(before_any_gate(def));
         errors.extend(never_approved(def));
+        // Meaningful only for steps that pass on their own.
+        if errors.is_empty() && !can_finish(def) {
+            errors.push(DefinitionError::NeverFinishes);
+        }
     }
     errors
 }
@@ -408,6 +412,44 @@ fn never_approved(def: &Definition) -> Vec<DefinitionError> {
         }
     }
     errors
+}
+
+/// Whether some run gets to an `end`, going to a gate wherever the engine
+/// would (see `undecided` there): before a step that needs approval while no
+/// answer stands. Generous where it cannot tell: any result may happen, and
+/// failing may be the way to finish.
+fn can_finish(def: &Definition) -> bool {
+    // Each step with whether an answer about the commit stands as it begins.
+    let mut seen = BTreeSet::new();
+    let mut next = vec![(def.start.as_str(), false)];
+    while let Some((name, answered)) = next.pop() {
+        let Some(step) = def.steps.get(name) else {
+            continue; // `ask_owner`, whose retry is no new way.
+        };
+        if step.needs_approval() && !answered {
+            // Without one that covers it, the run asks where it did before.
+            let gates = def.commit_gates();
+            let covers = gates.filter(|gate| def.covered(gate, None).contains(&name));
+            next.extend(covers.map(|gate| (gate, false)));
+            continue;
+        }
+        let gate = matches!(step, Step::Gate(gate) if gate.approves_commit());
+        let answered = gate || (answered && !step.writes());
+        if !seen.insert((name, answered)) {
+            continue;
+        }
+        let failed = match step {
+            Step::End(_) => return true,
+            Step::Gate(_) => None,
+            _ => Some(def.defaults.failed.then.as_str()),
+        };
+        let targets = step.on().values().map(String::as_str);
+        // Whatever uses the limit up: a failure's target may lead back too.
+        let exhausted = step.limit().map(|(_, exhausted)| exhausted);
+        let targets = targets.chain(exhausted).chain(failed);
+        next.extend(targets.map(|target| (target, answered)));
+    }
+    false
 }
 
 /// A run that never stops must, after a while, pass only through steps whose

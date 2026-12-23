@@ -11,6 +11,8 @@
 //!   randomness or I/O.
 //! - [`combine`] joins the reports of a step's reviewers. The engine does not
 //!   call it.
+//! - `factory_pipeline` is today's factory pipeline as a definition, and
+//!   [`shadow`] compares it with what factories do, which changes nothing.
 //! - [`store`] keeps runs in the database and applies events to them there.
 //! - [`executor`] starts runs, carries out their actions through an
 //!   `AgentHost`, and brings the results back as events.
@@ -23,8 +25,10 @@ pub mod engine;
 pub mod error;
 pub mod event;
 pub mod executor;
+mod factory_pipeline;
 pub mod format;
 mod graph;
+pub mod shadow;
 pub mod state;
 pub mod store;
 pub mod validate;

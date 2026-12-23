@@ -10,6 +10,7 @@ use claudette::factory::state as fstate;
 use claudette::factory::state_machine::{self as sm, ConvergenceOutcome, NextAction};
 use claudette::factory::{FactoryError, approval, journal};
 use claudette::model::{FactoryStatus, TaskStage};
+use claudette::workflow::shadow;
 
 use super::host::Host;
 use super::orchestrator::{
@@ -62,12 +63,10 @@ pub(crate) async fn advance_with(host: &Host, factory_id: &str) -> bool {
     for _ in 0..MAX_ADVANCE_PASSES {
         let lead_busy = is_lead_busy(host, factory_id).await;
         let plan = match open(host).and_then(|db| {
-            Ok(sm::plan_next_actions(
-                &db,
-                factory_id,
-                lead_busy,
-                case_insensitive_paths(),
-            )?)
+            Ok(
+                sm::plan_next_actions(&db, factory_id, lead_busy, case_insensitive_paths())
+                    .inspect(|plan| shadow::observe(&db, factory_id, lead_busy, plan))?,
+            )
         }) {
             Ok(p) => p,
             Err(e) => {
