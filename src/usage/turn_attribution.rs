@@ -104,6 +104,17 @@ pub fn is_local_backend(kind: Option<AgentBackendKind>) -> bool {
     matches!(kind, Some(AgentBackendKind::Ollama))
 }
 
+/// Whether a harness-reported `total_cost_usd` should be ignored for `kind`.
+///
+/// Local backends (Ollama) have no marginal per-token cost. Gateway-translated
+/// OpenAI-compatible backends run through the Claude CLI, which prices turns
+/// using its own Anthropic table (or $0 for unrecognized model ids) — so we
+/// ignore its reported figure and estimate from the model's actual token
+/// counts via [`super::pricing::lookup`].
+pub fn ignore_reported_cost(kind: Option<AgentBackendKind>) -> bool {
+    is_local_backend(kind) || kind.is_some_and(AgentBackendKind::needs_gateway)
+}
+
 /// The cost to store for a turn and where it came from. See the module docs
 /// for the rule. Never guesses: no price and no tokens means no cost.
 pub fn turn_cost(
@@ -115,17 +126,25 @@ pub fn turn_cost(
     if is_local_backend(kind) {
         return (None, None);
     }
-    if let Some(cost) = reported_cost_usd {
+    if !ignore_reported_cost(kind)
+        && let Some(cost) = reported_cost_usd
+    {
         return (Some(cost), Some(CostSource::Reported));
     }
-    if tokens.input_tokens.is_none() && tokens.output_tokens.is_none() {
+    if tokens.input_tokens.is_none()
+        && tokens.output_tokens.is_none()
+        && tokens.cache_read_tokens.is_none()
+        && tokens.cache_creation_tokens.is_none()
+    {
         return (None, None);
     }
     match model.and_then(super::pricing::lookup) {
         Some(price) => (
-            Some(price.cost(
+            Some(price.cost_with_cache(
                 tokens.input_tokens.unwrap_or(0),
                 tokens.output_tokens.unwrap_or(0),
+                tokens.cache_read_tokens.unwrap_or(0),
+                tokens.cache_creation_tokens.unwrap_or(0),
             )),
             Some(CostSource::Estimated),
         ),
@@ -198,6 +217,10 @@ pub struct TurnUsageRecorder {
     /// (counted here, or dropped like the loop does), so it is never
     /// counted twice or carried into the next turn.
     pending_usage: Option<TokenUsage>,
+    /// Optional fallback anchor (the turn's user message id) used when a
+    /// turn finishes with real usage/cost but persisted no assistant text
+    /// message (e.g. a tool-only, AskUserQuestion, or plan-approval turn).
+    fallback_anchor_id: Option<String>,
 }
 
 impl TurnUsageRecorder {
@@ -207,7 +230,16 @@ impl TurnUsageRecorder {
             last_seen_message_id: None,
             turn_message_ids: Vec::new(),
             pending_usage: None,
+            fallback_anchor_id: None,
         }
+    }
+
+    /// Supply a one-shot fallback anchor message id (typically the triggering
+    /// user message) so tool-only turns that report usage or cost are still
+    /// attributed instead of silently dropped.
+    pub fn with_fallback_anchor(mut self, message_id: impl Into<String>) -> Self {
+        self.fallback_anchor_id = Some(message_id.into());
+        self
     }
 
     pub fn context(&self) -> &TurnAttributionContext {
@@ -288,10 +320,17 @@ impl TurnUsageRecorder {
         else {
             return None;
         };
-        let message_ids = std::mem::take(&mut self.turn_message_ids);
+        let mut message_ids = std::mem::take(&mut self.turn_message_ids);
         let pending_usage = self.pending_usage.take();
         if message_ids.is_empty() {
-            return None;
+            let has_data = total_cost_usd.is_some() || usage.is_some() || pending_usage.is_some();
+            if has_data && let Some(fallback) = self.fallback_anchor_id.take() {
+                message_ids.push(fallback);
+            } else {
+                return None;
+            }
+        } else {
+            self.fallback_anchor_id = None;
         }
         Some(PendingTurnUsage {
             ctx: self.ctx.clone(),
@@ -364,20 +403,27 @@ impl PendingTurnUsage {
             return Ok(None);
         };
         let tokens = match self.ctx.harness {
-            AgentBackendRuntimeHarness::CodexAppServer => {
-                let [input, output, cache_read, cache_creation] =
-                    db.chat_message_token_totals(&self.message_ids)?;
-                let persisted = TurnTokens {
-                    input_tokens: input,
-                    output_tokens: output,
-                    cache_read_tokens: cache_read,
-                    cache_creation_tokens: cache_creation,
-                };
-                match &self.pending_usage {
-                    Some(u) => persisted.plus(&TurnTokens::from_usage(u)),
-                    None => persisted,
+            AgentBackendRuntimeHarness::CodexAppServer => match &self.usage {
+                // Codex's turn-level tracker attaches the cumulative delta from
+                // `thread/tokenUsage/updated` (`total`) directly to `Result.usage`.
+                // Prefer that over per-message rows so intermediate tool-only
+                // calls are never lost.
+                Some(u) => TurnTokens::from_usage(u),
+                None => {
+                    let [input, output, cache_read, cache_creation] =
+                        db.chat_message_token_totals(&self.message_ids)?;
+                    let persisted = TurnTokens {
+                        input_tokens: input,
+                        output_tokens: output,
+                        cache_read_tokens: cache_read,
+                        cache_creation_tokens: cache_creation,
+                    };
+                    match &self.pending_usage {
+                        Some(u) => persisted.plus(&TurnTokens::from_usage(u)),
+                        None => persisted,
+                    }
                 }
-            }
+            },
             AgentBackendRuntimeHarness::ClaudeCode
             | AgentBackendRuntimeHarness::AntigravityAcp
             | AgentBackendRuntimeHarness::Acp => self
@@ -544,15 +590,47 @@ mod tests {
 
     #[test]
     fn estimate_used_when_none_reported_and_model_priced() {
-        // gpt-5.4: $2.50 / $15.00 per Mtok.
+        // gpt-5.4: $2.50 input / $15.00 output / $0.25 cache read per Mtok.
+        let t = TurnTokens {
+            input_tokens: Some(1_000_000),
+            output_tokens: Some(100_000),
+            cache_read_tokens: Some(1_000_000),
+            cache_creation_tokens: None,
+        };
         let (cost, source) = turn_cost(
             Some(AgentBackendKind::CodexNative),
             Some("gpt-5.4"),
             None,
-            &tokens(1_000_000, 100_000),
+            &t,
         );
-        assert_close(cost, 2.50 + 1.50);
+        let expected = super::super::pricing::lookup("gpt-5.4")
+            .unwrap()
+            .cost_with_cache(1_000_000, 100_000, 1_000_000, 0);
+        assert!(
+            expected > 4.0,
+            "cache reads must contribute to the estimate"
+        );
+        assert_close(cost, expected);
         assert_eq!(source, Some(CostSource::Estimated));
+    }
+
+    #[test]
+    fn gateway_backends_ignore_claude_cli_reported_cost_and_estimate_instead() {
+        let t = TurnTokens {
+            input_tokens: Some(1_000_000),
+            output_tokens: Some(100_000),
+            cache_read_tokens: Some(0),
+            cache_creation_tokens: None,
+        };
+        for kind in [
+            AgentBackendKind::OpenAiApi,
+            AgentBackendKind::CodexSubscription,
+            AgentBackendKind::CustomOpenAi,
+        ] {
+            let (cost, source) = turn_cost(Some(kind), Some("gpt-5.4"), Some(99.99), &t);
+            assert_close(cost, 2.50 + 1.50);
+            assert_eq!(source, Some(CostSource::Estimated), "{kind:?}");
+        }
     }
 
     #[test]
@@ -802,7 +880,10 @@ mod tests {
         assert_eq!(row.cache_creation_tokens, None);
         assert_eq!(row.harness.as_deref(), Some("codex_app_server"));
         assert_eq!(row.cost_source, Some(CostSource::Estimated));
-        assert_close(row.cost_usd, 2.50 + 1.50);
+        let expected = super::super::pricing::lookup("gpt-5.4")
+            .unwrap()
+            .cost_with_cache(1_000_000, 100_000, 15, 0);
+        assert_close(row.cost_usd, expected);
     }
 
     #[test]
@@ -852,9 +933,13 @@ mod tests {
             .unwrap();
         assert_eq!(row.input_tokens, Some(1_000_000));
         assert_eq!(row.output_tokens, Some(100_000));
-        // A Claude model served through Antigravity is priced: $2 / $10.
+        // A Claude model served through Antigravity is priced: $2 / $10
+        // plus cache read/write tokens.
         assert_eq!(row.cost_source, Some(CostSource::Estimated));
-        assert_close(row.cost_usd, 2.00 + 1.00);
+        let expected = super::super::pricing::lookup("claude-sonnet-5")
+            .unwrap()
+            .cost_with_cache(1_000_000, 100_000, 1, 2);
+        assert_close(row.cost_usd, expected);
     }
 
     /// Mirrors the send loop's handling of `latest_usage` for one Codex
@@ -926,7 +1011,10 @@ mod tests {
             (row.input_tokens, row.output_tokens),
             (Some(1_000_000), Some(100_000))
         );
-        assert_close(row.cost_usd, 2.50 + 1.50);
+        let expected = super::super::pricing::lookup("gpt-5.4")
+            .unwrap()
+            .cost_with_cache(1_000_000, 100_000, 1, 0);
+        assert_close(row.cost_usd, expected);
     }
 
     #[test]
@@ -942,7 +1030,10 @@ mod tests {
             (Some(1_000_000), Some(100_000))
         );
         assert_eq!(row.cost_source, Some(CostSource::Estimated));
-        assert_close(row.cost_usd, 2.50 + 1.50);
+        let expected = super::super::pricing::lookup("gpt-5.4")
+            .unwrap()
+            .cost_with_cache(1_000_000, 100_000, 1, 2);
+        assert_close(row.cost_usd, expected);
     }
 
     #[test]
@@ -960,7 +1051,10 @@ mod tests {
             (row.input_tokens, row.output_tokens),
             (Some(1_000_000), Some(100_000))
         );
-        assert_close(row.cost_usd, 2.50 + 1.50);
+        let expected = super::super::pricing::lookup("gpt-5.4")
+            .unwrap()
+            .cost_with_cache(1_000_000, 100_000, 2, 2);
+        assert_close(row.cost_usd, expected);
     }
 
     #[test]
@@ -1025,6 +1119,59 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn tool_only_turn_with_fallback_anchor_records_cost_and_tokens() {
+        let db = db_with_message("u1");
+        let mut c = ctx(Some(AgentBackendKind::Anthropic), Some("claude-sonnet-5"));
+        c.harness = AgentBackendRuntimeHarness::ClaudeCode;
+        let mut rec = TurnUsageRecorder::new(c).with_fallback_anchor("u1");
+        // No assistant text persisted, but Result carries cost and usage.
+        let row = rec
+            .finish_turn(&db, &result(Some(0.35), Some(usage(500, 100))))
+            .unwrap()
+            .expect("anchored on fallback user message");
+        assert_eq!(row.message_id, "u1");
+        assert_eq!(row.cost_usd, Some(0.35));
+        assert_eq!(row.input_tokens, Some(500));
+        // Fallback is one-shot: a later empty Result does not overwrite u1.
+        assert!(
+            rec.finish_turn(&db, &result(Some(9.0), None))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn codex_result_with_cumulative_usage_prefers_result_over_partial_messages() {
+        let db = Database::open_in_memory().unwrap();
+        // Only the final call landed on chat_messages; Result carries the
+        // full multi-tool turn total from CodexTurnUsageTracker.
+        insert_message(&db, "m1", Some((100, 10, 50)));
+        let mut rec =
+            TurnUsageRecorder::new(ctx(Some(AgentBackendKind::CodexNative), Some("gpt-5.4")));
+        rec.observe(Some("m1"));
+        let full = TokenUsage {
+            total_tokens: Some(1_500_000),
+            input_tokens: 400_000,
+            output_tokens: 100_000,
+            cache_creation_input_tokens: None,
+            cache_read_input_tokens: Some(1_000_000),
+            model_context_window: Some(400_000),
+            iterations: None,
+        };
+        let row = rec
+            .finish_turn(&db, &result(None, Some(full)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.input_tokens, Some(400_000));
+        assert_eq!(row.output_tokens, Some(100_000));
+        assert_eq!(row.cache_read_tokens, Some(1_000_000));
+        let expected = super::super::pricing::lookup("gpt-5.4")
+            .unwrap()
+            .cost_with_cache(400_000, 100_000, 1_000_000, 0);
+        assert_close(row.cost_usd, expected);
     }
 
     /// Insert a checkpoint anchored at `message_id` with `Agent` activities

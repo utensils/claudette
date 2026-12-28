@@ -1,11 +1,13 @@
-import { type RefObject, useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { getSessionCost } from "../../../services/tauri/metrics";
 import { useAppStore } from "../../../stores/useAppStore";
+import type { SessionCostSummary } from "../../../types/metrics";
 import { computeMeterState } from "../contextMeterLogic";
 import { formatTokens } from "../formatTokens";
 import { useSelectedModelEntry } from "../useSelectedModelEntry";
 import { segmentedBand, segmentedColor, stateLabel } from "./segmentedMeterLogic";
-import { estimateCost, formatCost } from "./formatCost";
+import { formatCost } from "./formatCost";
 import styles from "./ContextPopover.module.css";
 
 interface ContextPopoverProps {
@@ -35,6 +37,28 @@ export function ContextPopover({ sessionId, onClose, onCompact, onClear, trigger
 
   const model = useSelectedModelEntry(sessionId);
   const state = computeMeterState(usage, model?.contextWindowTokens);
+  const [costResult, setCostResult] = useState<{
+    sessionId: string;
+    summary: SessionCostSummary | null;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    getSessionCost(sessionId)
+      .then((summary) => {
+        if (!cancelled) {
+          setCostResult({ sessionId, summary });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCostResult({ sessionId, summary: null });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, usage]);
 
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
@@ -65,7 +89,12 @@ export function ContextPopover({ sessionId, onClose, onCompact, onClear, trigger
   const band = segmentedBand(ratio);
   const color = segmentedColor(band);
   const remaining = state.capacity - state.totalTokens;
-  const cost = estimateCost(state.totalTokens);
+  const sessionSummary =
+    costResult && costResult.sessionId === sessionId ? costResult.summary : null;
+  const sessionCostLabel =
+    sessionSummary && sessionSummary.costUsd !== null
+      ? `${sessionSummary.hasEstimated ? "~" : ""}${formatCost(sessionSummary.costUsd)}`
+      : "—";
 
   const baseSystemShare = 0.08;
   const baseFilesShare = 0.07;
@@ -127,7 +156,9 @@ export function ContextPopover({ sessionId, onClose, onCompact, onClear, trigger
         </div>
         <div className={styles.footerColRight}>
           <span className={styles.footerCaption}>{t("context_this_session")}</span>
-          <span className={styles.footerValue}>{formatCost(cost)}</span>
+          <span className={styles.footerValue} data-testid="context-session-cost">
+            {sessionCostLabel}
+          </span>
         </div>
       </div>
 

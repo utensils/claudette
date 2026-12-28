@@ -1189,9 +1189,18 @@ async fn ensure_remote_control_monitor(
                             usage.cache_creation_input_tokens,
                         );
                     }
-                    if let (Some(cost), Some(dur)) = (total_cost_usd, duration_ms) {
-                        let _ = db.update_chat_message_cost(msg_id, *cost, *dur);
-                    }
+                    let reported_cost = if claudette::usage::turn_attribution::ignore_reported_cost(
+                        turn_usage.as_ref().and_then(|u| u.backend_kind()),
+                    ) {
+                        None
+                    } else {
+                        *total_cost_usd
+                    };
+                    let _ = db.update_chat_message_cost_and_duration(
+                        msg_id,
+                        reported_cost,
+                        *duration_ms,
+                    );
                 }
 
                 let anchor_msg_id = last_assistant_msg_id

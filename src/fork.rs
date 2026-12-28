@@ -384,7 +384,11 @@ fn copy_history(
             chat_session_id: new_chat_session_id.clone(),
             role: msg.role.clone(),
             content: msg.content.clone(),
-            cost_usd: msg.cost_usd,
+            // Never copy historical spend onto a forked workspace — the fork
+            // did not re-incur the parent's API cost, and copied rows get a
+            // fresh `created_at` which would otherwise double-count spend into
+            // today's dashboard and workspace totals.
+            cost_usd: None,
             duration_ms: msg.duration_ms,
             // created_at is set by the DB default on insert.
             created_at: String::new(),
@@ -845,6 +849,23 @@ mod tests {
         assert_eq!(forked_turns.len(), 1);
         assert_eq!(forked_turns[0].activities.len(), 1);
         assert_eq!(forked_turns[0].activities[0].tool_name, "Read");
+    }
+
+    #[test]
+    fn copy_history_clears_cost_usd_so_forking_does_not_double_count_spend() {
+        let db = setup_db_with_history();
+        db.update_chat_message_cost("m2", 4.50, 1200).unwrap();
+        db.insert_workspace(&make_workspace("w-fork", "r1", "source-fork"))
+            .unwrap();
+
+        let cp1 = db.get_checkpoint("cp1").unwrap().unwrap();
+        copy_history(&db, "w1", "w-fork", &cp1).unwrap();
+
+        let forked_msgs = db.list_chat_messages("w-fork").unwrap();
+        assert!(
+            forked_msgs.iter().all(|m| m.cost_usd.is_none()),
+            "forked messages must not duplicate parent spend: {forked_msgs:?}"
+        );
     }
 
     #[test]

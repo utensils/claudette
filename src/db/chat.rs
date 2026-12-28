@@ -354,6 +354,27 @@ impl Database {
         Ok(())
     }
 
+    /// Update `cost_usd` and/or `duration_ms` independently when present,
+    /// without dropping `cost_usd` if `duration_ms` is absent (or vice versa).
+    pub fn update_chat_message_cost_and_duration(
+        &self,
+        id: &str,
+        cost_usd: Option<f64>,
+        duration_ms: Option<i64>,
+    ) -> Result<(), rusqlite::Error> {
+        if cost_usd.is_none() && duration_ms.is_none() {
+            return Ok(());
+        }
+        self.conn.execute(
+            "UPDATE chat_messages
+             SET cost_usd = COALESCE(?1, cost_usd),
+                 duration_ms = COALESCE(?2, duration_ms)
+             WHERE id = ?3",
+            params![cost_usd, duration_ms, id],
+        )?;
+        Ok(())
+    }
+
     /// Backfill per-message token usage from a `Result` event only when the
     /// message has no persisted usage at all. Updating atomically (rather than
     /// per-column `COALESCE`) avoids grafting `cache_read_tokens` /
@@ -1103,6 +1124,24 @@ mod tests {
         let msgs = db.list_chat_messages("w1").unwrap();
         assert!((msgs[0].cost_usd.unwrap() - 0.005).abs() < f64::EPSILON);
         assert_eq!(msgs[0].duration_ms.unwrap(), 2000);
+    }
+
+    #[test]
+    fn test_update_chat_message_cost_and_duration_sets_fields_independently() {
+        let db = setup_db_with_workspace();
+        db.insert_chat_message(&make_chat_msg(&db, "m1", "w1", ChatRole::Assistant, "done"))
+            .unwrap();
+        db.update_chat_message_cost_and_duration("m1", Some(0.12), None)
+            .unwrap();
+        let msgs = db.list_chat_messages("w1").unwrap();
+        assert!((msgs[0].cost_usd.unwrap() - 0.12).abs() < f64::EPSILON);
+        assert_eq!(msgs[0].duration_ms, None);
+
+        db.update_chat_message_cost_and_duration("m1", None, Some(1500))
+            .unwrap();
+        let msgs = db.list_chat_messages("w1").unwrap();
+        assert!((msgs[0].cost_usd.unwrap() - 0.12).abs() < f64::EPSILON);
+        assert_eq!(msgs[0].duration_ms, Some(1500));
     }
 
     #[test]
