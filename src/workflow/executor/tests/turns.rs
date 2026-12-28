@@ -886,6 +886,30 @@ async fn a_slow_stop_holds_up_no_other_workspace() {
     assert_eq!(f.background_stops(), 1);
 }
 
+/// The chat ends its turn when the run already waits, but its bot cannot be
+/// tried again yet: the look that follows at once finds it taken.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_while_the_bot_is_still_taken_is_seen_afterwards() {
+    let f = Fixture::with_writers();
+    let _watcher = f.watch(NEVER);
+    f.host.set_live(&f.chat, BUSY);
+    let run = f.saved(&["writer"]).await;
+    let (host, chat, executor) = (f.host.clone(), f.chat.clone(), f.executor.clone());
+    *f.env.on_update.lock().unwrap() = Some(Box::new(move || {
+        host.set_idle(&chat);
+        executor.turns().changed("w1");
+        // On its own thread, so that the watcher's look is over by then.
+        std::thread::sleep(Duration::from_millis(500));
+    }));
+    let executor = f.executor.clone();
+    let id = run.clone();
+    tokio::spawn(async move { executor.drive(Some(&id)).await })
+        .await
+        .unwrap();
+    f.sent(1).await;
+    assert_eq!(f.waits_for(&run), None);
+}
+
 /// The chat ends its turn at any moment around the bot's own look, and says so
 /// once. The bot must begin without the safety net.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

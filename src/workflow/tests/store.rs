@@ -282,6 +282,35 @@ fn creating_a_run_saves_what_started_it() {
     );
 }
 
+/// What a run waited for goes with the agent that waited, also when the run is
+/// not over: later steps must not look as if they waited.
+#[test]
+fn a_run_that_goes_on_no_longer_waits() {
+    let disk = Disk::new();
+    let run = disk.create(plan_to_pr());
+    let db = disk.open();
+    let mut agent = changed(&db, &run, &Event::Start).actions[0].id.clone();
+    let mut waited = 0;
+    loop {
+        assert!(db.set_workflow_run_waiting(&run, Some("chat:s0")).unwrap());
+        let next = changed(&db, &run, &failed(&agent));
+        waited += 1;
+        let row = db.get_workflow_run(&run).unwrap().unwrap();
+        assert_eq!(row.ended_at, None);
+        assert_eq!(row.waiting_for, None);
+        match &next.actions[0].kind {
+            ActionKind::RunAgent { .. } => agent = next.actions[0].id.clone(),
+            _ => break,
+        }
+    }
+    assert_eq!(row_status(&db, &run), R::NeedsOwner);
+    assert!(waited > 1, "a retry and the question");
+}
+
+fn row_status(db: &Database, run: &str) -> R {
+    db.get_workflow_run(run).unwrap().unwrap().status
+}
+
 #[test]
 fn agents_keep_every_try_with_its_report() {
     let disk = Disk::new();
