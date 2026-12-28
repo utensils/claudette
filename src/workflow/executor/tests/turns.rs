@@ -795,8 +795,7 @@ async fn a_waiting_bot_begins_when_a_send_failed() {
     f.sent(1).await;
 }
 
-/// Three bots in line: the first ends its turn, the second is stopped while
-/// it waits.
+/// Three bots in line. Each begins when the agent of the one before is idle.
 #[tokio::test]
 async fn the_next_bot_begins_when_the_one_before_is_done() {
     let f = Fixture::with_writers();
@@ -824,6 +823,23 @@ async fn the_next_bot_begins_when_the_one_before_is_done() {
     f.executor.turns().changed("w1");
     f.sent(3).await;
     assert_eq!(f.waits_for(&third), None);
+}
+
+/// The one that is next in line is stopped, so the one after it is next. The
+/// run says that itself.
+#[tokio::test]
+async fn a_bot_begins_when_the_one_before_it_no_longer_waits() {
+    let f = Fixture::with_writers();
+    let _watcher = f.watch(NEVER);
+    let first = f.waiting().await;
+    let second = f.saved(&["editor"]).await;
+    f.executor.drive(Some(&second)).await;
+    f.host.set_idle(&f.chat);
+    f.quiet().await;
+    assert_eq!(f.sends().len(), 0);
+    f.executor.stop_run(&first).await.unwrap();
+    f.sent(1).await;
+    assert_eq!(f.waits_for(&second), None);
 }
 
 #[tokio::test]
