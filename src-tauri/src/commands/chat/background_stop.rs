@@ -609,7 +609,7 @@ mod tests {
             (bot_session(&db, "standard"), bot_session(&db, "readonly"))
         };
         let mut agents = state.agents.write().await;
-        let mut session = agents.remove("chat").unwrap();
+        let mut session = agents.drain().next().unwrap().1;
         session.workspace_id = "w1".into();
         agents.insert(editor.clone(), session);
         for other in [&reader, "ordinary"] {
