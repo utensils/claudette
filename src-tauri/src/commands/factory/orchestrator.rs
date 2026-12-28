@@ -35,7 +35,9 @@ use claudette::model::{
 
 use super::host::{FactoryRuntime, Host, RestoreError, SendSpec, TauriHost};
 pub(super) use super::waiting_sends::send_checked;
+use super::waiting_sends::send_first;
 use super::wake;
+use claudette::factory::waiting_sends::Standby;
 
 // ----- errors -----
 
@@ -402,6 +404,7 @@ fn link_provisioning(host: &Host, run: &FactoryRun, workspace_id: &str) {
 /// `mark_running`, then send, refusing to send if the run was settled in
 /// the meantime (a stop or timeout during a slow setup). Takes the run's
 /// [`SpawningGuard`] so it cannot be dropped before the session is live.
+/// `standby`: see [`send_first`].
 pub(super) async fn start_and_send(
     host: &Host,
     guard: &SpawningGuard<'_>,
@@ -410,6 +413,7 @@ pub(super) async fn start_and_send(
     chat_session_id: &str,
     prompt: &str,
     spec: &SendSpec,
+    standby: Option<&Standby>,
 ) -> OrchResult<FactoryRun> {
     debug_assert_eq!(guard.run_id, run.id, "the guard belongs to this run");
     // A member before the run names it, so its hooks never skip it.
@@ -418,7 +422,7 @@ pub(super) async fn start_and_send(
         let db = open(host)?;
         runs::mark_running(&db, &run.id, workspace_id, chat_session_id)?
     };
-    send_checked(host, &started, chat_session_id, prompt, spec).await?;
+    send_first(host, &started, chat_session_id, prompt, spec, standby).await?;
     Ok(started)
 }
 
@@ -790,6 +794,7 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
             &session_id,
             &prompt,
             &spec,
+            None,
         )
         .await?;
         Ok(SpawnedRun {
@@ -1022,8 +1027,17 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
         };
         let prompt = render(&prompt_role, &vars, &skills)? + &note;
         let spec = send_spec(&agent, permission_for(&fix_role));
-        let started =
-            start_and_send(host, &guard, &run, &workspace_id, &session, &prompt, &spec).await?;
+        let started = start_and_send(
+            host,
+            &guard,
+            &run,
+            &workspace_id,
+            &session,
+            &prompt,
+            &spec,
+            None,
+        )
+        .await?;
         Ok(SpawnedRun {
             run: started,
             workspace_id,

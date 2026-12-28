@@ -15,6 +15,7 @@ pub(crate) struct WaitingSendRow {
     pub chat_session_id: String,
     pub prompt: String,
     pub spec_json: String,
+    pub standby_json: Option<String>,
 }
 
 /// The run of a row can still be sent to.
@@ -30,15 +31,23 @@ impl Database {
         chat_session_id: &str,
         prompt: &str,
         spec_json: &str,
+        standby_json: Option<&str>,
     ) -> rusqlite::Result<bool> {
         retry_on_busy(|| {
             let added = self.conn.execute(
                 "INSERT INTO factory_waiting_sends
-                     (run_id, chat_session_id, prompt, spec_json, created_at)
-                 SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS
+                     (run_id, chat_session_id, prompt, spec_json, created_at, standby_json)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS
                      (SELECT 1 FROM factory_runs
                       WHERE id = ?1 AND status IN ('running', 'needs_attention'))",
-                params![run_id, chat_session_id, prompt, spec_json, now()],
+                params![
+                    run_id,
+                    chat_session_id,
+                    prompt,
+                    spec_json,
+                    now(),
+                    standby_json
+                ],
             )?;
             Ok(added == 1)
         })
@@ -48,7 +57,7 @@ impl Database {
     /// oldest first.
     pub(crate) fn due_factory_waiting_sends(&self) -> rusqlite::Result<Vec<WaitingSendRow>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id, run_id, chat_session_id, prompt, spec_json
+            "SELECT id, run_id, chat_session_id, prompt, spec_json, standby_json
                FROM factory_waiting_sends
               WHERE id IN (SELECT min(id) FROM factory_waiting_sends GROUP BY run_id)
                 AND claimed_at IS NULL AND {RUN_IS_OPEN}
@@ -61,6 +70,7 @@ impl Database {
                 chat_session_id: row.get(2)?,
                 prompt: row.get(3)?,
                 spec_json: row.get(4)?,
+                standby_json: row.get(5)?,
             })
         })?;
         rows.collect()
@@ -86,6 +96,28 @@ impl Database {
             self.conn.execute(
                 "UPDATE factory_waiting_sends SET claimed_at = NULL WHERE id = ?1",
                 [id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Point a run's prompts at another session. Prompt `id` becomes `prompt`
+    /// and waits again; one statement, so never half done.
+    pub(crate) fn move_factory_waiting_sends(
+        &self,
+        id: i64,
+        chat_session_id: &str,
+        prompt: &str,
+        spec_json: &str,
+    ) -> rusqlite::Result<()> {
+        retry_on_busy(|| {
+            self.conn.execute(
+                "UPDATE factory_waiting_sends
+                    SET chat_session_id = ?2, spec_json = ?4, standby_json = NULL,
+                        prompt = CASE id WHEN ?1 THEN ?3 ELSE prompt END,
+                        claimed_at = CASE id WHEN ?1 THEN NULL ELSE claimed_at END
+                  WHERE run_id = (SELECT run_id FROM factory_waiting_sends WHERE id = ?1)",
+                params![id, chat_session_id, prompt, spec_json],
             )?;
             Ok(())
         })

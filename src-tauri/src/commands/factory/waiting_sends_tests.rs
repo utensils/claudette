@@ -301,3 +301,116 @@ async fn a_reminder_waits_too_and_later_prompts_queue_behind_it() {
     assert_eq!(sent[1], sent[2]);
     assert_eq!(sent[3].0, "next");
 }
+
+/// A round whose reviewers met a bot, by agent.
+async fn reviews_put_off(f: &Fx, agents: &[&str], fallback: &[&str]) -> Vec<SpawnedRun> {
+    by_hand(&f.fake);
+    let task = review_ready(f, agents, Some("claude"), fallback).await;
+    *f.fake.busy_sends.lock().unwrap() = agents.len() as u32;
+    let reviews = review(f, &task).await.unwrap();
+    assert_eq!(reviews.len(), agents.len());
+    assert!(reviews.iter().all(|r| waits(f, &r.run.id)));
+    for agent in agents {
+        f.fake
+            .send_fails_for
+            .lock()
+            .unwrap()
+            .insert((*agent).into());
+    }
+    reviews
+}
+
+/// D36 holds for a first prompt that waited too.
+#[tokio::test]
+async fn a_review_that_waited_and_cannot_be_sent_goes_to_its_fallback() {
+    let f = fx();
+    let review = reviews_put_off(&f, &["codex"], &["claude"]).await.remove(0);
+    try_all_now(&f.host).await;
+    let run = f.run(&review.run.id);
+    assert_eq!(run.status, RunStatus::Running, "{:?}", run.error);
+    assert_eq!(run.backend_id.as_deref(), Some("claude"));
+    let session = run.chat_session_id.unwrap();
+    assert_ne!(session, review.chat_session_id);
+    let archived =
+        |c: &Call| matches!(c, Call::Archive { session } if *session == review.chat_session_id);
+    assert_eq!(f.fake.count(archived), 1);
+    // It waits for the next pass, also across a restart.
+    assert!(waits(&f, &run.id));
+    let later = chrono::Utc::now() + chrono::Duration::minutes(5);
+    supervisor::startup(&f.host, later).await;
+    try_all_now(&f.host).await;
+    try_all_now(&f.host).await;
+    let sent = f.sends_to(&session);
+    assert_eq!(sent.len(), 1, "once");
+    assert_eq!(sent[0].1.backend_id.as_deref(), Some("claude"));
+    assert_eq!(sent[0].1.permission, "review");
+    assert!(sent[0].0.contains("## "), "the brief: {}", sent[0].0);
+    assert_eq!(f.run(&run.id).status, RunStatus::Running);
+}
+
+/// The fallback is tried once, and without a usable one the run fails.
+#[tokio::test]
+async fn a_review_that_waited_fails_when_its_fallback_does() {
+    for (fallback, broken) in [(&["claude"][..], true), (&[][..], false)] {
+        let f = fx();
+        let review = reviews_put_off(&f, &["codex"], fallback).await.remove(0);
+        if broken {
+            f.fake
+                .send_fails_for
+                .lock()
+                .unwrap()
+                .insert("claude".into());
+        }
+        for _ in 0..3 {
+            try_all_now(&f.host).await;
+        }
+        let run = f.run(&review.run.id);
+        assert_eq!(run.status, RunStatus::Failed);
+        assert!(run.error.unwrap().contains("backend unreachable"));
+        assert_eq!(f.settles(&review.run.id), 1);
+    }
+}
+
+/// Both reviewers are tried at the same moment, and there is one fallback.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_reviews_that_waited_never_take_the_same_fallback() {
+    for _ in 0..10 {
+        let f = fx();
+        let reviews = reviews_put_off(&f, &["codex", "antigravity"], &["claude"]).await;
+        try_all_now(&f.host).await;
+        let runs: Vec<_> = reviews.iter().map(|r| f.run(&r.run.id)).collect();
+        let with = |status| runs.iter().filter(|r| r.status == status).count();
+        assert_eq!((with(RunStatus::Running), with(RunStatus::Failed)), (1, 1));
+    }
+}
+
+/// The run that merges the reports has a fallback too.
+#[tokio::test]
+async fn a_merge_that_waited_and_cannot_be_sent_goes_to_its_fallback() {
+    let f = fx();
+    by_hand(&f.fake);
+    let task = review_ready(&f, &["codex", "antigravity"], Some("claude"), &["gemini"]).await;
+    let reviews = review(&f, &task).await.unwrap();
+    hold(&f.fake, &reviews[0].workspace_id);
+    for r in &reviews {
+        let report = reviewer_report("approve", "ok");
+        submit_report_with(&f.host, &r.chat_session_id, report).unwrap();
+    }
+    let merge = || runs_of(&f, RoleKind::MergeReview).pop();
+    wait_until("the merge waits", || {
+        merge().is_some_and(|m| waits(&f, &m.id))
+    })
+    .await;
+    release(&f.fake);
+    f.fake
+        .send_fails_for
+        .lock()
+        .unwrap()
+        .insert("claude".into());
+    try_all_now(&f.host).await;
+    try_all_now(&f.host).await;
+    let run = merge().unwrap();
+    assert_eq!(run.status, RunStatus::Running, "{:?}", run.error);
+    assert_eq!(run.backend_id.as_deref(), Some("gemini"));
+    assert_eq!(f.sends_to(&run.chat_session_id.unwrap()).len(), 1);
+}

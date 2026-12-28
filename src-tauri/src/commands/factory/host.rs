@@ -159,6 +159,9 @@ pub(crate) struct FactoryRuntime {
     /// (`waiting_sends.rs`), and how long it pauses.
     pub retrying: std::sync::atomic::AtomicBool,
     pub busy_retry: Mutex<Duration>,
+    /// Held from the choice of a reviewer's fallback agent until its run has
+    /// it, so that two reviewers never take the same one.
+    pub falling_back: tokio::sync::Mutex<()>,
 }
 
 impl FactoryRuntime {
@@ -176,6 +179,7 @@ impl FactoryRuntime {
             advancing: Mutex::default(),
             retrying: Default::default(),
             busy_retry: Mutex::new(super::waiting_sends::BUSY_RETRY),
+            falling_back: Default::default(),
         }
     }
 

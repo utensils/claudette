@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 
 use claudette::factory::FactoryError;
 use claudette::factory::runs::{self, RunOutcome};
-use claudette::factory::waiting_sends::{self as waiting, WaitingSend};
+use claudette::factory::waiting_sends::{self as waiting, Standby, WaitingSend};
 use claudette::model::{FactoryRun, RunStatus};
 use claudette::workflow::workspace_turn::is_workspace_busy;
 
@@ -33,6 +33,19 @@ pub(super) async fn send_checked(
     prompt: &str,
     spec: &SendSpec,
 ) -> OrchResult<()> {
+    send_first(host, run, chat_session_id, prompt, spec, None).await
+}
+
+/// [`send_checked`] for the first prompt of a run. With `standby`, a prompt
+/// that was put off and then cannot be sent goes to the role's fallback agent.
+pub(super) async fn send_first(
+    host: &Host,
+    run: &FactoryRun,
+    chat_session_id: &str,
+    prompt: &str,
+    spec: &SendSpec,
+    standby: Option<&Standby>,
+) -> OrchResult<()> {
     let lock = host.runtime().send_lock(chat_session_id);
     let _sending = lock.lock().await;
     let earlier = {
@@ -52,7 +65,7 @@ pub(super) async fn send_checked(
     }
     {
         let db = open(host)?;
-        if !waiting::put_off(&db, &run.id, chat_session_id, prompt, spec)? {
+        if !waiting::put_off(&db, &run.id, chat_session_id, prompt, spec, standby)? {
             return Err(settled(&runs::get_run(&db, &run.id)?));
         }
     }
@@ -200,6 +213,10 @@ async fn try_one(host: &Host, next: WaitingSend) -> OrchResult<()> {
         }
         Err(e) => {
             drop(sending);
+            let e = match fall_back(host, &next, e).await {
+                Ok(()) => return Ok(()),
+                Err(e) => e,
+            };
             // The caller that asked for the send is gone, so the run says it.
             let error = format!(
                 "{}: the prompt that waited for a bot was not sent: {e}",
@@ -214,4 +231,51 @@ async fn try_one(host: &Host, next: WaitingSend) -> OrchResult<()> {
         }
     }
     Ok(())
+}
+
+/// D36 for a prompt that was put off: the reviewer's run moves to the role's
+/// fallback agent, and the prompt waits for the next pass there. The claimed
+/// row stays until then, so the run is not taken for one without an agent.
+/// Gives back why the run fails when there is no such agent.
+async fn fall_back(host: &Host, next: &WaitingSend, error: String) -> Result<(), String> {
+    let Some(standby) = &next.standby else {
+        return Err(error);
+    };
+    let mut left_behind = None;
+    let moved = async {
+        let run = runs::get_run(&open(host)?, &next.run_id)?;
+        let Some(to) = super::review::move_to_fallback(
+            host,
+            &run,
+            &standby.role,
+            &standby.agent,
+            run.workspace_id.as_deref().unwrap_or_default(),
+            &next.chat_session_id,
+            &error,
+            &mut super::review::taken_at_start(&run, &standby.role),
+            &mut left_behind,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        let prompt = super::review::MemberPrompt {
+            text: standby.text.clone(),
+            without_commands: standby.without_commands.clone(),
+        };
+        let prompt = prompt.for_agent(host, &to.agent);
+        waiting::hand_over(&open(host)?, next.id, &to.session, prompt, &to.spec)?;
+        host.emit_factory_updated(&run.factory_id);
+        OrchResult::Ok(Some(()))
+    };
+    match moved.await {
+        Ok(Some(())) => Ok(()),
+        Ok(None) => Err(error),
+        Err(e) => {
+            let left = left_behind
+                .map(|what| format!(" ({what} left for inspection)"))
+                .unwrap_or_default();
+            Err(format!("{error}; its fallback did not start: {e}{left}"))
+        }
+    }
 }

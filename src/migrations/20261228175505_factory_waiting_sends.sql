@@ -7,6 +7,9 @@ CREATE TABLE IF NOT EXISTS factory_waiting_sends (
     prompt TEXT NOT NULL,
     -- How to send it (`agent_host::SendSpec`).
     spec_json TEXT NOT NULL,
+    -- For the first prompt of a reviewer: what its fallback agent needs
+    -- (`waiting_sends::Standby`).
+    standby_json TEXT,
     -- Set while it is being sent. A row that has this when the app starts may
     -- or may not have been sent, so it is never sent again.
     claimed_at TEXT,
