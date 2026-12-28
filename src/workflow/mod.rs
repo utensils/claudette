@@ -17,12 +17,14 @@
 //! - [`executor`] starts runs, carries out their actions through an
 //!   `AgentHost`, and brings the results back as events.
 //! - [`routing`] lets a plugin choose a step's bots from the change.
+//! - [`bot_tools`] says which of the app's MCP tools a bot's session may use.
 //! - [`workspace_turn`] decides who may work in a workspace now: a bot that
 //!   edits files works there alone. Every turn start asks it.
 //!
 //! Not to be confused with Claude Code's own Workflow tool, whose runs the
 //! chat shows.
 
+pub mod bot_tools;
 pub mod combine;
 pub mod engine;
 pub mod error;

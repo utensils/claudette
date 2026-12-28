@@ -883,42 +883,8 @@ mod tests {
     /// Make `session` the tab of a workflow bot in `state`'s database. The
     /// bot's copy is unreadable, which counts as read-only.
     fn make_bot_session(state: &AppState, session: &str) {
-        use claudette::db::Database;
-        use claudette::workflow::store::{
-            self, Applied, Bots, ClaimOwner, NewRun, claim_action, set_agent_session,
-        };
-        use claudette::workflow::{Event, Workflow};
-
-        let db = Database::open(&state.db_path).unwrap();
-        let workflow = Workflow::from_value(serde_json::json!({
-            "version": 1, "id": "w", "start": "ask",
-            "steps": {
-                "ask": { "type": "agents", "stage": "in_flight", "use": ["b"],
-                         "access": "read", "report": "text", "on": { "answered": "done" } },
-                "done": { "type": "end", "stage": "done" },
-            }
-        }))
-        .unwrap();
-        let bots = Bots::from([("b".to_string(), serde_json::json!({}))]);
-        let run = NewRun {
-            workspace_id: "rev-ws",
-            chat_session_id: session,
-            chat_message_id: None,
-            message: None,
-            quote: None,
-            workflow: &workflow,
-            bots: &bots,
-            commit: None,
-        };
-        let run = store::create_run(&db, &run).unwrap();
-        let Applied::Changed(change) = store::apply_event(&db, &run, &Event::Start, None).unwrap()
-        else {
-            panic!("the run did not start");
-        };
-        let action = &change.actions[0].id;
-        let owner = ClaimOwner::new();
-        claim_action(&db, &run, action, &owner).unwrap().unwrap();
-        assert!(set_agent_session(&db, &run, action, &owner, session, None).unwrap());
+        let db = claudette::db::Database::open(&state.db_path).unwrap();
+        crate::commands::workflow::make_bot_session_for_test(&db, "rev-ws", session);
     }
 
     /// A read-only bot on Codex asks to run a command or change a file; every

@@ -1540,15 +1540,17 @@ async fn handle_reset_agent_session(
     Ok(json!({ "ok": true }))
 }
 
-/// Refuse prompt-answering and attention-clearing IPC calls from any active
-/// factory session's shell (`caller_session_id` / `CLAUDETTE_SESSION_ID`):
+/// Refuse prompt-answering and attention-clearing IPC calls from the shell of
+/// a bot's session or any active factory session (`caller_session_id` /
+/// `CLAUDETTE_SESSION_ID`):
+/// - bots cannot answer for the owner, whatever their access;
 /// - subagents (workers/fixers/reviewers) cannot self-approve or clear
 ///   attention via CLI IPC;
 /// - leads must use their audited MCP `run_respond` tool rather than bypassing
 ///   audit logging and policy checks via raw CLI IPC.
 ///
-/// Owner terminal calls (no caller session id) and ordinary non-factory
-/// sessions are allowed as before.
+/// Owner terminal calls (no caller session id) and ordinary chats are allowed
+/// as before.
 fn check_interaction_caller(db: &Database, params: &serde_json::Value) -> Result<(), String> {
     let caller_id = params
         .get(crate::commands::factory::ipc::CALLER_PARAM)
@@ -1569,6 +1571,13 @@ fn check_interaction_caller(db: &Database, params: &serde_json::Value) -> Result
         return Err(
             "factory lead sessions cannot answer prompts or clear attention via raw CLI IPC; \
              use the audited MCP `run_respond` tool instead"
+                .to_string(),
+        );
+    }
+    if info.bot.is_some() {
+        return Err(
+            "a bot's session cannot answer prompts or clear attention via CLI IPC, not even its \
+             own; the owner answers them in the app"
                 .to_string(),
         );
     }
@@ -2462,6 +2471,16 @@ pub(crate) mod tests {
             )
             .is_ok()
         );
+        // A bot's session: refused, for its own prompts as for another's.
+        let bot = db.create_chat_session("w1").unwrap().id;
+        crate::commands::workflow::make_bot_session_for_test(&db, "w1", &bot);
+        for target in ["worker-s", bot.as_str()] {
+            for hint in ["caller_session_id", "CLAUDETTE_SESSION_ID"] {
+                let asked = json!({ "session_id": target, hint: bot });
+                let err = check_interaction_caller(&db, &asked).unwrap_err();
+                assert!(err.contains("a bot's session"), "{err}");
+            }
+        }
         // Factory lead session: refused (must use audited MCP `run_respond`).
         let lead_err = check_interaction_caller(
             &db,

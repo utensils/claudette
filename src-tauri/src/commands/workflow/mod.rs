@@ -17,13 +17,14 @@ use claudette::db::Database;
 use claudette::model::RecipeAgent;
 use claudette::model::workflow::WorkflowRun;
 use claudette::plugin_runtime::PluginRegistry;
+use claudette::workflow::bot_tools::{self, REPORT_TOOL};
 use claudette::workflow::event::Ignored;
 use claudette::workflow::executor::{
     Executor, ReportError, RunDetail, StartBots, WorkflowEnv, WorkflowRuntime, run_detail,
 };
 use claudette::workflow::store::Applied;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::agent_backends;
@@ -39,7 +40,6 @@ pub(crate) mod turn;
 pub const WORKFLOW_RUN_UPDATED_EVENT: &str = "workflow-run-updated";
 
 const TICK: Duration = Duration::from_secs(30);
-const REPORT_TOOL: &str = "report_submit";
 
 static RUNTIME: LazyLock<Arc<WorkflowRuntime>> = LazyLock::new(Arc::default);
 
@@ -312,15 +312,15 @@ pub(crate) fn session_bot(
         .map_err(|e| e.to_string())
 }
 
-/// A check found a bot's session without [`session_bot`]: the hooks apply to
-/// it from now on.
+/// A check found a bot's session in the database: the hooks apply to it from
+/// now on.
 pub(crate) fn note_bot_session(chat_session_id: &str) {
     RUNTIME.add_bot(chat_session_id);
 }
 
 /// Answers what a bot's session asks of the MCP bridge differently from an
 /// ordinary chat: it reports there, and gets none of the tools
-/// [`refusal`] names. `Err` hands the payload back.
+/// [`bot_tools::refusal`] names. `Err` hands the payload back.
 pub(crate) async fn bot_payload(
     app: &AppHandle,
     chat_session_id: &str,
@@ -336,11 +336,12 @@ pub(crate) async fn bot_payload(
         }
     };
     match payload {
-        BridgePayload::FactoryToolList => {
-            Ok(BridgeResponse::data("bot tools", report_tool_listing()))
-        }
+        BridgePayload::FactoryToolList => Ok(BridgeResponse::data(
+            "bot tools",
+            bot_tools::report_tool_listing(),
+        )),
         BridgePayload::FactoryTool { name, arguments } if name == REPORT_TOOL => {
-            let report = report_argument(arguments);
+            let report = bot_tools::report_argument(arguments);
             let executor = executor(app);
             let taken = executor.submit_report(chat_session_id, &report).await;
             tauri::async_runtime::spawn(async move { executor.drive(None).await });
@@ -349,21 +350,10 @@ pub(crate) async fn bot_payload(
                 Err(e) => BridgeResponse::err(report_error(&e)),
             })
         }
-        other => match refusal(&other, access) {
+        other => match bot_tools::refusal(&other, access) {
             Some(why) => Ok(BridgeResponse::err(why)),
             None => Err(Box::new(other)),
         },
-    }
-}
-
-/// Why a bot with `access` may not use the tool `payload` calls.
-fn refusal(payload: &BridgePayload, access: BotPermission) -> Option<&'static str> {
-    if refused_to_bots(payload) {
-        Some("a bot's session cannot use this tool; finish with report_submit")
-    } else if writes_documents(payload) && !may_edit(access) {
-        Some("this bot can search and read documents, but not create or change them")
-    } else {
-        None
     }
 }
 
@@ -376,69 +366,15 @@ fn bot_access(
     chat_session_id: &str,
     payload: &BridgePayload,
 ) -> Result<Option<BotPermission>, String> {
-    let differs = matches!(payload, BridgePayload::FactoryToolList)
-        || refused_to_bots(payload)
-        || writes_documents(payload);
-    if !differs {
+    if !bot_tools::differs_for_bots(payload) {
         return Ok(None);
     }
     let db = Database::open(db_path).map_err(|e| e.to_string())?;
     session_bot(&db, chat_session_id)
 }
 
-fn may_edit(access: BotPermission) -> bool {
-    match access {
-        BotPermission::Readonly | BotPermission::Review => false,
-        BotPermission::Standard | BotPermission::Full => true,
-    }
-}
-
-/// The document tools that create or change something.
-fn writes_documents(payload: &BridgePayload) -> bool {
-    matches!(
-        payload,
-        BridgePayload::DocCreate(_)
-            | BridgePayload::DocEdit(_)
-            | BridgePayload::DocReplace(_)
-            | BridgePayload::DocUpdateMeta(_)
-    )
-}
-
-/// The tools that would start work in the bot's session after its turn, or
-/// work anywhere else. `report_submit` is answered before this is asked.
-fn refused_to_bots(payload: &BridgePayload) -> bool {
-    matches!(
-        payload,
-        BridgePayload::FactoryTool { .. }
-            | BridgePayload::ProposeFactory { .. }
-            | BridgePayload::ScheduleWakeup { .. }
-            | BridgePayload::CronCreate { .. }
-            | BridgePayload::CronList
-            | BridgePayload::CronDelete { .. }
-            | BridgePayload::Monitor { .. }
-    )
-}
-
-fn report_tool_listing() -> Value {
-    let tools = claudette::agent_mcp::tools::factory::definitions();
-    let report = tools.iter().filter(|t| t.name == REPORT_TOOL);
-    Value::Array(report.map(|t| t.listing()).collect())
-}
-
 fn report_error(e: &ReportError) -> String {
     json!({ "code": e.code(), "message": e.to_string() }).to_string()
-}
-
-/// The `report` argument. Some models send the object as JSON text.
-fn report_argument(mut arguments: Value) -> Value {
-    let report = arguments
-        .get_mut("report")
-        .map(Value::take)
-        .unwrap_or_default();
-    match &report {
-        Value::String(text) => serde_json::from_str(text).unwrap_or(report),
-        _ => report,
-    }
 }
 
 /// What the app does at its start: from here on the memory answers for every
@@ -457,6 +393,46 @@ pub(crate) fn is_bots_for_test(
     bot_access(db_path, chat_session_id, payload).map(|access| access.is_some())
 }
 
+/// Make `chat_session_id` the session of a bot, as the executor does, without
+/// telling this process.
+#[cfg(test)]
+pub(crate) fn make_bot_session_for_test(db: &Database, workspace_id: &str, chat_session_id: &str) {
+    use claudette::workflow::store::{
+        self, Bots, ClaimOwner, NewRun, claim_action, set_agent_session,
+    };
+    use claudette::workflow::{Event, Workflow};
+
+    let workflow = Workflow::from_value(json!({
+        "version": 1, "id": "w", "start": "ask",
+        "steps": {
+            "ask": { "type": "agents", "stage": "in_flight", "use": ["b"],
+                     "access": "read", "report": "text", "on": { "answered": "done" } },
+            "done": { "type": "end", "stage": "done" },
+        }
+    }))
+    .unwrap();
+    let bots = Bots::from([("b".to_string(), json!({}))]);
+    let run = NewRun {
+        workspace_id,
+        chat_session_id,
+        chat_message_id: None,
+        message: None,
+        quote: None,
+        workflow: &workflow,
+        bots: &bots,
+        commit: None,
+    };
+    let run = store::create_run(db, &run).unwrap();
+    let Applied::Changed(change) = store::apply_event(db, &run, &Event::Start, None).unwrap()
+    else {
+        panic!("the run did not start");
+    };
+    let action = &change.actions[0].id;
+    let owner = ClaimOwner::new();
+    claim_action(db, &run, action, &owner).unwrap().unwrap();
+    assert!(set_agent_session(db, &run, action, &owner, chat_session_id, None).unwrap());
+}
+
 #[cfg(test)]
 pub(crate) fn may_be_bot_for_test(chat_session_id: &str) -> bool {
     RUNTIME.may_be_bot(chat_session_id)
@@ -467,99 +443,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_bots_session_is_offered_the_report_tool_and_no_other() {
-        let listed = report_tool_listing();
-        let tools = listed.as_array().unwrap();
-        assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0]["name"], REPORT_TOOL);
-    }
-
-    #[test]
-    fn a_bot_cannot_schedule_watch_or_start_work() {
-        let refused = [
-            BridgePayload::Monitor {
-                task_id: "t".into(),
-                until: None,
-            },
-            BridgePayload::ScheduleWakeup {
-                delay_seconds: Some(60),
-                fire_at: None,
-                prompt: "p".into(),
-                reason: None,
-            },
-            BridgePayload::CronCreate {
-                name: None,
-                cron_expr: "* * * * *".into(),
-                prompt: "p".into(),
-                recurring: true,
-            },
-            BridgePayload::CronList,
-            BridgePayload::CronDelete { id: "c".into() },
-            BridgePayload::ProposeFactory {
-                arguments: Value::Null,
-            },
-            BridgePayload::FactoryTool {
-                name: "run_spawn".into(),
-                arguments: Value::Null,
-            },
-        ];
-        for payload in refused {
-            assert!(refused_to_bots(&payload), "{payload:?}");
-        }
-        // Its questions still reach the owner.
-        let question = BridgePayload::AskUser {
-            questions: json!([]),
-        };
-        assert!(!refused_to_bots(&question));
-    }
-
-    #[test]
-    fn a_bot_without_edit_access_only_reads_documents() {
-        use claudette::agent_mcp::tools::documents::{DocUpdateMetaArgs, DocVersionsArgs};
-        let writes = [
-            BridgePayload::DocCreate(
-                serde_json::from_value(json!({"title": "t", "html": "h"})).unwrap(),
-            ),
-            BridgePayload::DocEdit(
-                serde_json::from_value(json!({
-                    "id": "d", "base_version": 1, "edits": [], "change_summary": "c"
-                }))
-                .unwrap(),
-            ),
-            BridgePayload::DocReplace(
-                serde_json::from_value(json!({
-                    "id": "d", "base_version": 1, "html": "h", "change_summary": "c"
-                }))
-                .unwrap(),
-            ),
-            BridgePayload::DocUpdateMeta(DocUpdateMetaArgs::default()),
-        ];
-        let reads = [
-            BridgePayload::DocSearch(serde_json::from_value(json!({})).unwrap()),
-            BridgePayload::DocGuide,
-            BridgePayload::DocGet(serde_json::from_value(json!({"id": "d"})).unwrap()),
-            BridgePayload::DocVersions(DocVersionsArgs { id: "d".into() }),
-        ];
-        for access in [BotPermission::Readonly, BotPermission::Review] {
-            for payload in &writes {
-                assert!(refusal(payload, access).is_some(), "{payload:?}");
-            }
-            for payload in &reads {
-                assert_eq!(refusal(payload, access), None, "{payload:?}");
-            }
-        }
-        for payload in &writes {
-            assert_eq!(refusal(payload, BotPermission::Standard), None);
-        }
-        // Whose session it is gets asked for a write, and a check that fails
-        // refuses it.
-        let dir = tempfile::tempdir().unwrap();
-        for payload in &writes {
-            assert!(bot_access(dir.path(), "s", payload).is_err());
-        }
-    }
-
-    #[test]
     fn a_check_that_cannot_read_the_database_refuses() {
         let dir = tempfile::tempdir().unwrap();
         // A directory is no database file.
@@ -568,21 +451,14 @@ mod tests {
             until: None,
         };
         assert!(bot_access(dir.path(), "s", &monitor).is_err());
+        // Nor is a document written then.
+        let write = BridgePayload::DocUpdateMeta(Default::default());
+        assert!(bot_access(dir.path(), "s", &write).is_err());
         // What no bot is refused needs no database.
         let question = BridgePayload::AskUser {
             questions: json!([]),
         };
         assert_eq!(bot_access(dir.path(), "s", &question), Ok(None));
-    }
-
-    #[test]
-    fn a_report_sent_as_json_text_is_read() {
-        let object = json!({"text": "fine"});
-        let text = json!({"report": object.to_string()});
-        assert_eq!(report_argument(text), object);
-        assert_eq!(report_argument(json!({"report": object})), object);
-        assert_eq!(report_argument(json!({"report": "plain"})), json!("plain"));
-        assert_eq!(report_argument(json!({})), Value::Null);
     }
 
     /// Every place the chat tells the executor something. A missing one leaves
@@ -593,7 +469,12 @@ mod tests {
         let turns = include_str!("../factory/orchestrator.rs");
         assert_eq!(count(turns, "commands::workflow::on_turn_end("), 1);
         // Every send asks `factory_session` for its level; tests there check it.
-        assert_eq!(count(turns, "commands::workflow::session_bot("), 1);
+        // It has the bot from `session_info`, and asks the database only once.
+        let start = turns.find("fn factory_session(").unwrap();
+        let send = &turns[start..][..turns[start..].find("\n}\n").unwrap()];
+        assert_eq!(count(send, "session_info(db, chat_session_id)"), 1);
+        assert_eq!(count(send, "commands::workflow::note_bot_session("), 1);
+        assert_eq!(count(turns, "session_bot("), 0);
         let stop = include_str!("../chat/lifecycle.rs");
         let hook = stop.find("commands::workflow::on_user_stop(").unwrap();
         assert!(hook < stop.find("halt_turn_then_end(\n").unwrap());
