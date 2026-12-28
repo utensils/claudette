@@ -349,6 +349,7 @@
   "bot_combined_title": "Achados combinados",
   "bot_combined_clean": "Nenhum achado bloqueante.",
   "bot_combined_blocking": "Há achados bloqueantes.",
+  "bot_combined_unexplained": "Alterações solicitadas sem indicar nenhum achado bloqueante: {{names}}.",
   "bot_combined_raised_by": "Apontado por {{names}}",
   "bot_question_agents_failed": "{{names}} não respondeu, nem na segunda tentativa. “Tentar de novo” pergunta a todos os bots outra vez.",
   "bot_question_commit_moved": "O branch recebeu novos commits toda vez que os bots trabalhavam, então as respostas não são sobre o mesmo commit. “Tentar de novo” pergunta a todos os bots sobre o commit mais recente.",

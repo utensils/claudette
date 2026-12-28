@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { withoutBotRuns } from "./botsSlice";
 import { withoutComposerState } from "./composerDraftSlice";
 import { notifyWorkspaceSelected, wakeWorkspace } from "../../services/tauri";
 import type { Workspace } from "../../types";
@@ -616,6 +617,7 @@ export const createWorkspacesSlice: StateCreator<
         activeTerminalPaneId: newActivePane,
         diffTabsByWorkspace: newDiffTabs,
         diffSelectionByWorkspace: newDiffSelection,
+        ...withoutBotRuns(s, [id]),
         ...withoutComposerState(
           s,
           (s.sessionsByWorkspace[id] ?? []).map((session) => session.id),

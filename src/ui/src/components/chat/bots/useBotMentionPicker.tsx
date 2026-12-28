@@ -12,6 +12,13 @@ import { isBotSession } from "./botRunModel";
 
 const NONE: Bot[] = [];
 
+/** What was last read, and the workspace it is for. */
+interface Loaded {
+  workspaceId: string;
+  bots: Bot[];
+  failed: boolean;
+}
+
 /**
  * The bots that would start if called now. Mirrors `bots::check_run`: one with
  * problems or behind another of the same handle never runs, and a repository's
@@ -77,8 +84,12 @@ export function useBotMentionPicker({
   const ownTab = useAppStore((s) => isBotSession(s.workflowRuns[workspaceId], sessionId));
   const enabled = mentionQuery !== null && !isRemote && !ownTab;
   const codeTrust = useAppStore((s) => s.workspaces.find((w) => w.id === workspaceId)?.code_trust);
-  const [bots, setBots] = useState<Bot[]>(NONE);
-  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  // The composer stays when another workspace is opened, so what it read for
+  // the last one is not shown while the new list loads.
+  const current = loaded?.workspaceId === workspaceId ? loaded : null;
+  const bots = current?.bots ?? NONE;
+  const failed = current?.failed ?? false;
 
   // Read again each time the picker opens: Settings may have changed them. Also
   // when the owner allows the workspace's code, or new code closes it again.
@@ -88,14 +99,12 @@ export function useBotMentionPicker({
     listBots(repoId ?? null, workspaceId)
       .then((list) => {
         if (cancelled) return;
-        setBots(runnableBots(list));
-        setFailed(false);
+        setLoaded({ workspaceId, bots: runnableBots(list), failed: false });
       })
       .catch((err: unknown) => {
         console.warn("Could not list bots:", err);
         if (cancelled) return;
-        setBots(NONE);
-        setFailed(true);
+        setLoaded({ workspaceId, bots: NONE, failed: true });
       });
     return () => {
       cancelled = true;

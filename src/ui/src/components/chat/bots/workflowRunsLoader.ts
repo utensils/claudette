@@ -10,6 +10,8 @@ export const RUN_READ_RETRY_MS = [1_000, 3_000, 10_000];
 // that was asked for last.
 let asked = 0;
 const applied = new Map<string, number>();
+/** The newest list read that has ended, per workspace. */
+const listed = new Map<string, number>();
 
 function apply(workspaceId: string, runs: readonly WorkflowRunDetail[], request: number) {
   const newer = runs.filter((run) => request > (applied.get(run.id) ?? 0));
@@ -38,12 +40,17 @@ export async function refreshWorkflowRun(runId: string, attempt = 0): Promise<vo
 
 export async function loadWorkflowRuns(workspaceId: string): Promise<void> {
   const request = ++asked;
-  const store = useAppStore.getState();
+  const ended = (failed: boolean) => {
+    // A read that was asked for later has already said how it went.
+    if (request < (listed.get(workspaceId) ?? 0)) return;
+    listed.set(workspaceId, request);
+    useAppStore.getState().setWorkflowRunsFailed(workspaceId, failed);
+  };
   try {
     apply(workspaceId, await listWorkflowRuns(workspaceId), request);
-    store.setWorkflowRunsFailed(workspaceId, false);
+    ended(false);
   } catch (err) {
     console.warn("Could not read the workspace's bot runs:", err);
-    store.setWorkflowRunsFailed(workspaceId, true);
+    ended(true);
   }
 }

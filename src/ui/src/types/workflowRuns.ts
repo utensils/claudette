@@ -111,6 +111,8 @@ export interface CombinedReview {
     | "missing_reports"
     | "no_reports";
   findings: CombinedFinding[];
+  /** Those that asked for changes without a blocking finding. */
+  unexplained: string[];
 }
 
 export interface CombinedFinding {

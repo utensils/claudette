@@ -349,6 +349,7 @@
   "bot_combined_title": "Hallazgos combinados",
   "bot_combined_clean": "No hay hallazgos bloqueantes.",
   "bot_combined_blocking": "Hay hallazgos bloqueantes.",
+  "bot_combined_unexplained": "Se pidieron cambios sin indicar ningún hallazgo bloqueante: {{names}}.",
   "bot_combined_raised_by": "Señalado por {{names}}",
   "bot_question_agents_failed": "{{names}} no respondió, tampoco en un segundo intento. «Reintentar» vuelve a preguntar a todos los bots.",
   "bot_question_commit_moved": "La rama recibió commits nuevos cada vez que los bots trabajaban, así que sus respuestas no corresponden al mismo commit. «Reintentar» pregunta a todos los bots por el último commit.",

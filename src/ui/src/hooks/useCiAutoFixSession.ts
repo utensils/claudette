@@ -69,6 +69,7 @@ export function useCiAutoFixSession() {
           if (isWorkspaceBusyError(e)) {
             // A bot edits files there. The prompt goes out when it is done.
             if (model) store.setSelectedModel(session_id, model, backend_id ?? undefined);
+            else if (backend_id) store.setSelectedModelProvider(session_id, backend_id);
             const known = await loadWorkspaceTurn(workspace_id);
             store.returnQueuedMessage(session_id, { id: crypto.randomUUID(), content: prompt }, !known);
             return;
