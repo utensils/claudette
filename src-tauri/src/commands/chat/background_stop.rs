@@ -554,4 +554,74 @@ mod tests {
         end_workspace_sessions(&state, &workspace).await;
         assert!(gone(&mut agent, command).await);
     }
+    /// Make a new chat the tab of a bot, and return the chat's id.
+    fn bot_session(db: &Database, permission: &str) -> String {
+        use claudette::workflow::store::{self, Applied, Bots, ClaimOwner, NewRun};
+        use claudette::workflow::{Event, Workflow};
+
+        let chat = db.create_chat_session("w1").unwrap().id;
+        let workflow = Workflow::from_value(serde_json::json!({
+            "version": 1, "id": "w", "start": "ask",
+            "steps": {
+                "ask": { "type": "agents", "stage": "in_flight", "use": ["b"],
+                         "access": "read", "report": "text", "on": { "answered": "done" } },
+                "done": { "type": "end", "stage": "done" },
+            }
+        }))
+        .unwrap();
+        let copy = serde_json::json!({
+            "bot": { "handle": "b", "name": "b", "permission": permission },
+            "source": "app", "agent": {}, "instructions": "x",
+        });
+        let bots = Bots::from([("b".to_string(), copy)]);
+        let run = NewRun {
+            workspace_id: "w1",
+            chat_session_id: &chat,
+            chat_message_id: None,
+            message: None,
+            quote: None,
+            workflow: &workflow,
+            bots: &bots,
+            commit: None,
+        };
+        let run = store::create_run(db, &run).unwrap();
+        let Applied::Changed(change) = store::apply_event(db, &run, &Event::Start, None).unwrap()
+        else {
+            panic!("the run did not start");
+        };
+        let (action, owner) = (&change.actions[0].id, ClaimOwner::new());
+        store::claim_action(db, &run, action, &owner)
+            .unwrap()
+            .unwrap();
+        assert!(store::set_agent_session(db, &run, action, &owner, &chat, None).unwrap());
+        chat
+    }
+
+    /// Sleep and archive end the bots that edit, and leave the other sessions
+    /// to what they did before.
+    #[tokio::test]
+    async fn the_editing_bots_of_a_workspace_are_found_and_ended() {
+        let (mut agent, command) = agent_with_command().await;
+        let (state, _dir) = state_with(&mut agent).await;
+        let (editor, reader) = {
+            let db = Database::open(&state.db_path).unwrap();
+            crate::commands::workspace_delete::tests::insert_workspace(&db);
+            (bot_session(&db, "standard"), bot_session(&db, "readonly"))
+        };
+        let mut agents = state.agents.write().await;
+        let mut session = agents.remove("chat").unwrap();
+        session.workspace_id = "w1".into();
+        agents.insert(editor.clone(), session);
+        for other in [&reader, "ordinary"] {
+            let mut session = fresh_session("sid", 1, None);
+            session.workspace_id = "w1".into();
+            agents.insert(other.to_string(), session);
+        }
+        drop(agents);
+        end_editing_bots(&state, "w1", Ending::Closed, |_| EndReason::Completed).await;
+        assert!(gone(&mut agent, command).await);
+        let agents = state.agents.read().await;
+        assert!(!agents.contains_key(&editor));
+        assert!(agents.contains_key(&reader) && agents.contains_key("ordinary"));
+    }
 }

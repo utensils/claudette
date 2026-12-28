@@ -202,7 +202,7 @@ async fn run_background_cleanup(app: AppHandle, plan: DeleteCleanupPlan) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use claudette::model::{Repository, Workspace, WorkspaceStatus};
 
@@ -246,15 +246,19 @@ mod tests {
         }
     }
 
+    pub(crate) fn insert_workspace(db: &Database) {
+        db.insert_repository(&make_repo("r1", "/tmp/repo")).unwrap();
+        let workspace = make_workspace("w1", "r1", "feat-a", Some("/tmp/wt/a"));
+        db.insert_workspace(&workspace).unwrap();
+    }
+
     #[test]
     fn commit_delete_in_db_deletes_row_and_captures_cleanup_plan() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("test.db");
         {
             let db = Database::open(&db_path).unwrap();
-            db.insert_repository(&make_repo("r1", "/tmp/repo")).unwrap();
-            db.insert_workspace(&make_workspace("w1", "r1", "feat-a", Some("/tmp/wt/a")))
-                .unwrap();
+            insert_workspace(&db);
         }
 
         let chat = {
