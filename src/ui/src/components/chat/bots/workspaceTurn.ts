@@ -33,6 +33,11 @@ export function editorBlocking(state: TurnState, sessionId: string): WorkspaceEd
   return null;
 }
 
+/** The name of that bot, or null when messages to the agent need not wait. */
+export function useEditingBot(sessionId: string | null): string | null {
+  return useAppStore((s) => (sessionId === null ? null : (editorBlocking(s, sessionId)?.bot ?? null)));
+}
+
 const asked: Record<string, number> = {};
 
 /** Read whose turn it is. False when it could not be read. */

@@ -275,6 +275,42 @@ describe("where a chat message goes", () => {
     expect(document.body.textContent).not.toContain("Fixer");
   });
 
+  it("keeps Send off for what waits for the bot, and says why", async () => {
+    await open();
+    await setEditor(FIXER);
+    await type("carry on");
+    await press("Enter");
+    await act(async () => useAppStore.getState().setQueuedMessageAutoDispatchPaused(CHAT, true));
+    const send = () =>
+      [...document.querySelectorAll("button")].find((b) => b.className.includes("queuedSteer"))!;
+    expect(send().getAttribute("aria-disabled")).toBe("true");
+    expect(send().dataset.tooltip).toBe(i18n.t("chat:bot_editing_notice", { name: "Fixer" }));
+    await act(async () => send().click());
+    await settle();
+    expect(queue()).toHaveLength(1);
+    expect(toAgent()).toEqual([]);
+
+    await setEditor(null);
+    expect(send().hasAttribute("aria-disabled")).toBe(false);
+    await act(async () => send().click());
+    await settle();
+    expect(toAgent().map((a) => a.content)).toEqual(["carry on"]);
+  });
+
+  it("leaves Send on for a queued bot message while another bot edits files", async () => {
+    await open();
+    await act(async () => useAppStore.getState().setQueuedMessageAutoDispatchPaused(CHAT, true));
+    await setEditor(FIXER);
+    await act(async () =>
+      useAppStore.getState().setQueuedMessage(CHAT, composeBotMessage("look", [REVIEWER])),
+    );
+    const send = [...document.querySelectorAll("button")].find((b) => b.className.includes("queuedSteer"))!;
+    expect(send.hasAttribute("aria-disabled")).toBe(false);
+    await act(async () => send.click());
+    await settle();
+    expect(toBots()).toMatchObject([{ message: "look" }]);
+  });
+
   it("sends a message that waited for a bot although the queue was paused", async () => {
     await open("Running");
     await type("queued before Stop");
@@ -880,6 +916,40 @@ describe("where a chat message goes", () => {
       expect(queue()).toHaveLength(1);
       expect(sendButton().disabled).toBe(true);
     }
+
+    it("waits for a bot that edits files, and never looks sent before", async () => {
+      useAppStore.setState({
+        workflowRuns: {
+          [WS]: [
+            run({
+              status: "done",
+              ended_at: "2026-12-22T10:05:00.000Z",
+              agents: [runAgent("reviewer", { status: "finished", report: { text: "All good" } })],
+            }),
+          ],
+        },
+        // An earlier Stop paused the queue.
+        queuedMessageAutoDispatchPaused: { [CHAT]: true },
+      });
+      await open();
+      await setEditor(FIXER);
+      let shown = 0;
+      const stop = useAppStore.subscribe((s) => {
+        shown = Math.max(shown, s.chatMessages[CHAT]?.length ?? 0);
+      });
+      await click(i18n.t("chat:bot_send_to_chat"));
+      await settle();
+      stop();
+      expect(shown).toBe(0);
+      expect(toAgent()).toEqual([]);
+      expect(queue()).toHaveLength(1);
+      expect(sendButton().disabled).toBe(true);
+
+      await setEditor(null);
+      await settle();
+      expect(toAgent()).toHaveLength(1);
+      expect(queue()).toEqual([]);
+    });
 
     it.each([
       ["removed from", () => useAppStore.getState().removeQueuedMessage(CHAT, queue()[0]!.id)],
