@@ -228,6 +228,17 @@ impl DocumentsNudge {
             Self::On
         }
     }
+
+    /// [`Self::from_settings`] for one chat session: `Off` in a review
+    /// session, whose document writes are refused (and when that can't be
+    /// read, which refuses them too).
+    #[must_use]
+    pub fn for_session(db: &crate::db::Database, chat_session_id: &str, claude_code: bool) -> Self {
+        match crate::factory::orchestration::document_write_refusal(db, chat_session_id) {
+            Ok(None) => Self::from_settings(db, claude_code),
+            Ok(Some(_)) | Err(_) => Self::Off,
+        }
+    }
 }
 
 /// Which optional sections [`compose_mcp_nudge`] adds. [`MCP_SCHEDULING_NUDGE`]
@@ -982,6 +993,31 @@ mod builtin_tests {
         });
         assert!(!all_off_but_docs.contains(RICH_BLOCKS_NUDGE));
         assert!(!all_off_but_docs.contains("Inline file delivery"));
+    }
+
+    /// A project-page review is refused document writes, so it isn't told to
+    /// publish one; other sessions still are.
+    #[cfg(not(windows))]
+    #[test]
+    fn docs_nudge_is_off_in_a_project_review() {
+        let db = crate::db::test_support::setup_db_with_workspace();
+        let ws = crate::db::test_support::make_workspace("rw", "r1", "review-7");
+        let link = crate::db::NewReviewLink {
+            number: 7,
+            url: "https://github.com/o/r/pull/7",
+            title: "t",
+            head_sha: "a",
+        };
+        assert_eq!(db.insert_review_workspace(&ws, link).unwrap(), None);
+        let review = db.default_session_id_for_workspace("rw").unwrap().unwrap();
+        assert_eq!(
+            DocumentsNudge::for_session(&db, &review, true),
+            DocumentsNudge::Off
+        );
+        assert_ne!(
+            DocumentsNudge::for_session(&db, "plain", true),
+            DocumentsNudge::Off
+        );
     }
 
     #[test]
