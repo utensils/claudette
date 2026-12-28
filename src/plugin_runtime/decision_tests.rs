@@ -129,6 +129,29 @@ fn vm_has_exactly_the_allowed_globals_and_libraries() {
 
 /// The deadline is checked in Luau code only. A plugin that holds a C function
 /// can use it as a comparator or metamethod and stay in C.
+/// An mlua that uses the hook itself would lose it.
+#[test]
+fn a_step_hook_already_in_use_is_an_error() {
+    unsafe extern "C-unwind" fn other(_: *mut ffi::lua_State, _: *mut ffi::lua_Debug) {}
+    let lua = Lua::new();
+    let hook = || {
+        let mut hook = None;
+        // SAFETY: reads a field of a live state.
+        unsafe { lua.exec_raw::<()>((), |s| hook = (*ffi::lua_callbacks(s)).debugstep) }.unwrap();
+        hook.map(|hook| hook as *const () as usize)
+    };
+    // SAFETY: sets a field of a live state.
+    unsafe { lua.exec_raw::<()>((), |s| (*ffi::lua_callbacks(s)).debugstep = Some(other)) }
+        .unwrap();
+    let refused = interrupt_every_instruction(&lua).unwrap_err();
+    assert!(refused.to_string().contains("already in use"), "{refused}");
+    assert_eq!(
+        hook(),
+        Some(other as *const () as usize),
+        "the other hook stays"
+    );
+}
+
 #[test]
 fn plugins_never_hold_a_c_function() {
     let lua = vm();
@@ -965,6 +988,37 @@ async fn review_router_sends_each_kind_of_diff_to_different_bots() {
         let answer = route(&f, files.clone()).await.unwrap();
         assert_eq!(answer.bots, expected, "{files:?}: {}", answer.reason);
     }
+}
+
+/// Git lists paths of up to 4,096 bytes on Linux.
+#[tokio::test]
+async fn review_router_shortens_a_long_path_in_its_reason() {
+    let f = bundled();
+    let long = |lead: usize, c: &str, end: &str| {
+        let lead = "x".repeat(lead);
+        format!("{lead}{}/{end}", c.repeat((4_000 - lead.len()) / c.len()))
+    };
+    for c in ["y", "é", "あ", "🔒"] {
+        // Each offset puts the cut at another byte of a character.
+        for lead in 0..4 {
+            let risky = file(&long(lead, c, "authentication.rs"), 1);
+            let uncounted = ChangedFile {
+                lines_added: None,
+                lines_removed: None,
+                ..file(&long(lead, c, "list.rs"), 0)
+            };
+            for (file, end) in [(risky, "authentication.rs"), (uncounted, "list.rs")] {
+                let reason = route(&f, vec![file]).await.unwrap().reason;
+                assert!(reason.len() < 600, "{}", reason.len());
+                assert!(reason.contains(&format!("{c}/{end}")), "{reason}");
+                assert!(reason.contains('…'), "{reason}");
+            }
+        }
+    }
+    // One that fits is shown whole.
+    let path = format!("{}/auth.rs", "é".repeat(196));
+    let reason = route(&f, vec![file(&path, 1)]).await.unwrap().reason;
+    assert!(reason.contains(&format!(" {path} ")), "{reason}");
 }
 
 /// A name in the plugin's default settings that no bot has would stop every run

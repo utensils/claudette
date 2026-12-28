@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::super::combine::{CombineOptions, CombinedReview, ReviewerResult, combine};
-use super::super::format::{RETRY, STOP};
+use super::super::format::{RETRY, STOP, Step};
 use super::super::routing::Choice;
 use super::super::state::{Position, Problem};
 use super::super::store;
@@ -66,21 +66,27 @@ fn choice(db: &Database, run_id: &str) -> Done<Option<Choice>> {
 /// `None` as well when it cannot be read: the run's agents are still worth
 /// showing.
 fn question(db: &Database, run_id: &str) -> Option<Question> {
-    let state = match store::load(db, run_id) {
-        Ok(run) => run.state,
+    let run = match store::load(db, run_id) {
+        Ok(run) => run,
         Err(e) => {
             warn(run_id, "could not read a run's question", &e);
             return None;
         }
     };
-    match state.position {
-        Position::AskOwner { action, .. } => Some(Question {
-            action_id: action,
-            answers: vec![RETRY.into(), STOP.into()],
-            problem: state.problem,
-        }),
-        _ => None,
-    }
+    // The same answers the engine offers and takes.
+    let (action_id, answers) = match run.state.position {
+        Position::AskOwner { action, .. } => (action, vec![RETRY.into(), STOP.into()]),
+        Position::Gate { step, action } => match run.workflow.definition().steps.get(&step)? {
+            Step::Gate(gate) => (action, gate.on.keys().cloned().collect()),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(Question {
+        action_id,
+        answers,
+        problem: run.state.problem,
+    })
 }
 
 /// The combined findings of the step the run is at or ended with.
@@ -102,9 +108,10 @@ fn combined_review(agents: &[WorkflowRunAgent]) -> Option<CombinedReview> {
     if newest.len() < 2 {
         return None;
     }
-    let commit = &newest[0].commit;
+    // One that could not be read is not the same as another.
+    let commit = Some(newest[0].commit.as_ref()?);
     let results = newest.iter().map(|agent| {
-        let current = agent.commit == *commit && agent.result_commit == *commit;
+        let current = agent.commit.as_ref() == commit && agent.result_commit.as_ref() == commit;
         if agent.status != WorkflowAgentStatus::Finished || !current {
             return None;
         }
