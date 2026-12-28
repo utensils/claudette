@@ -1,0 +1,290 @@
+//! Sends the messages that were queued during a turn, one after each turn.
+//!
+//! While a bot of the app edits files in the workspace, the next message waits
+//! for it. It stays in its session's queue until it is sent, so the messages
+//! keep their order, a stop clears those that wait like any others, and a turn
+//! that begins meanwhile sends them when it ends. One that is given up on is
+//! named in the chat.
+
+use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use claudette::workflow::workspace_turn::{TurnRefused, check_recorded};
+
+use crate::ws::{AgentSessionState, QueuedMessage, ServerState};
+
+const PAUSE: Duration = Duration::from_secs(2);
+/// How often in a row the check may fail before the messages are given up on:
+/// a minute. Until then a database that cannot be read counts as a bot.
+const FAILED_CHECKS: u32 = 30;
+
+/// Who may work in the workspace, as far as this process can tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Turn {
+    Free,
+    Busy,
+    Unknown(String),
+}
+
+fn turn_of(state: &ServerState, chat_session_id: &str) -> Turn {
+    let checked = claudette::db::Database::open(&state.db_path)
+        .map_err(|e| TurnRefused::Failed(e.to_string()))
+        .and_then(|db| check_recorded(&db, chat_session_id));
+    match checked {
+        Ok(()) => Turn::Free,
+        Err(TurnRefused::Busy { .. }) => Turn::Busy,
+        Err(e) => Turn::Unknown(String::from(e)),
+    }
+}
+
+/// The agent process of a session, by address. The queue holds on to none, as
+/// that would keep a stopped one alive.
+type Process = usize;
+
+fn process_of(session: &AgentSessionState) -> Option<Process> {
+    let process = session.persistent_session.as_ref()?;
+    Some(Arc::as_ptr(process) as usize)
+}
+
+/// The right to send a session's queue. The end of a later turn takes it over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ticket {
+    id: u64,
+    process: Option<Process>,
+}
+
+/// The session's turn ended: a ticket if messages are queued.
+pub(crate) fn turn_ended(session: &mut AgentSessionState) -> Option<Ticket> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    session.active_pid = None;
+    if session.pending_message_queue.is_empty() {
+        return None;
+    }
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    session.queue_ticket = Some(id);
+    Some(Ticket {
+        id,
+        process: process_of(session),
+    })
+}
+
+/// What the holder of a ticket finds in the session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Standing {
+    /// The same process, and no turn.
+    Idle,
+    /// Stopped, or a later turn has the queue.
+    NotOurs,
+    /// The session, or its process, is another one.
+    Gone,
+}
+
+fn standing(session: Option<&AgentSessionState>, ticket: Ticket, now: Option<Process>) -> Standing {
+    let Some(session) = session else {
+        return Standing::Gone;
+    };
+    match session.queue_ticket {
+        None => return Standing::Gone,
+        Some(id) if id != ticket.id => return Standing::NotOurs,
+        Some(_) => {}
+    }
+    // A turn that runs sends the queue when it ends. A stop, or an earlier
+    // hand-over, left nothing to send.
+    if session.active_pid.is_some() || session.pending_message_queue.is_empty() {
+        return Standing::NotOurs;
+    }
+    match now {
+        Some(process) if Some(process) == ticket.process => Standing::Idle,
+        _ => Standing::Gone,
+    }
+}
+
+/// What the queue needs from the server.
+trait Chat: Send + Sync + 'static {
+    fn turn(&self) -> Turn;
+    fn process(&self, session: &AgentSessionState) -> Option<Process>;
+    /// Give `message` to the agent. The session is marked as working already.
+    fn send(&self, message: QueuedMessage) -> impl Future<Output = Result<(), String>> + Send;
+    fn give_up(&self, messages: &[QueuedMessage], why: &str);
+}
+
+struct Queue<C> {
+    state: Arc<ServerState>,
+    chat_session_id: String,
+    ticket: Ticket,
+    chat: C,
+}
+
+enum Step {
+    Done,
+    /// A bot has the workspace, or nobody can tell.
+    Wait(Option<String>),
+}
+
+impl<C: Chat> Queue<C> {
+    /// Send the next message if the workspace is free and the session still
+    /// waits for it. `seen` keeps what is queued, in case the session goes.
+    async fn step(&self, seen: &mut Vec<QueuedMessage>) -> Step {
+        let turn = self.chat.turn();
+        // Looking and marking the session as working is one step, so no other
+        // turn starts in between.
+        let next = {
+            let mut agents = self.state.agents.write().await;
+            let session = agents.get_mut(&self.chat_session_id);
+            let process = session.as_ref().and_then(|s| self.chat.process(s));
+            match (standing(session.as_deref(), self.ticket, process), session) {
+                (Standing::Idle, Some(session)) => {
+                    match turn {
+                        Turn::Free => {}
+                        Turn::Busy | Turn::Unknown(_) => {
+                            *seen = session.pending_message_queue.iter().cloned().collect();
+                            return Step::Wait(match turn {
+                                Turn::Unknown(why) => Some(why),
+                                _ => None,
+                            });
+                        }
+                    }
+                    session.queue_ticket = None;
+                    session.active_pid = session.persistent_session.as_ref().map(|p| p.pid());
+                    session.turn_count += 1;
+                    session.pending_message_queue.pop_front()
+                }
+                (Standing::Gone, session) => {
+                    if let Some(session) = session
+                        && session.queue_ticket == Some(self.ticket.id)
+                    {
+                        session.queue_ticket = None;
+                        *seen = session.pending_message_queue.drain(..).collect();
+                    }
+                    drop(agents);
+                    self.chat.give_up(seen, "the agent session ended");
+                    return Step::Done;
+                }
+                _ => return Step::Done,
+            }
+        };
+        if let Some(message) = next
+            && let Err(e) = self.chat.send(message.clone()).await
+        {
+            // The process is no use any more, so neither are the rest.
+            let mut lost = vec![message];
+            lost.extend(self.take_rest().await);
+            self.chat.give_up(&lost, &e);
+        }
+        Step::Done
+    }
+
+    /// The send failed: the session works on nothing.
+    async fn take_rest(&self) -> Vec<QueuedMessage> {
+        let mut agents = self.state.agents.write().await;
+        let Some(session) = agents.get_mut(&self.chat_session_id) else {
+            return Vec::new();
+        };
+        if self.chat.process(session) != self.ticket.process {
+            return Vec::new();
+        }
+        session.active_pid = None;
+        session.pending_message_queue.drain(..).collect()
+    }
+
+    async fn wait(self, mut seen: Vec<QueuedMessage>, first: Option<String>, pause: Duration) {
+        let mut failed = u32::from(first.is_some());
+        loop {
+            tokio::time::sleep(pause).await;
+            let why = match self.step(&mut seen).await {
+                Step::Done => return,
+                Step::Wait(None) => {
+                    failed = 0;
+                    continue;
+                }
+                Step::Wait(Some(why)) => why,
+            };
+            failed += 1;
+            if failed >= FAILED_CHECKS {
+                let mut agents = self.state.agents.write().await;
+                if let Some(session) = agents.get_mut(&self.chat_session_id)
+                    && session.queue_ticket == Some(self.ticket.id)
+                {
+                    session.queue_ticket = None;
+                    seen = session.pending_message_queue.drain(..).collect();
+                }
+                drop(agents);
+                let why = format!("could not check whether a bot edits files: {why}");
+                self.chat.give_up(&seen, &why);
+                return;
+            }
+        }
+    }
+
+    /// Send the next message now if possible, and otherwise in the background.
+    async fn start(self, pause: Duration) {
+        let mut seen = Vec::new();
+        if let Step::Wait(failed) = self.step(&mut seen).await {
+            tokio::spawn(self.wait(seen, failed, pause));
+        }
+    }
+}
+
+struct ServerChat {
+    state: Arc<ServerState>,
+    chat_session_id: String,
+    workspace_id: String,
+}
+
+impl Chat for ServerChat {
+    fn turn(&self) -> Turn {
+        turn_of(&self.state, &self.chat_session_id)
+    }
+
+    fn process(&self, session: &AgentSessionState) -> Option<Process> {
+        process_of(session)
+    }
+
+    async fn send(&self, message: QueuedMessage) -> Result<(), String> {
+        let (state, id) = (Arc::clone(&self.state), self.chat_session_id.clone());
+        // Boxed: the turn it starts ends in `send_next` again.
+        let sent: std::pin::Pin<Box<dyn Future<Output = _> + Send>> =
+            Box::pin(crate::handler::dispatch_queued_message(state, id, message));
+        sent.await
+    }
+
+    fn give_up(&self, messages: &[QueuedMessage], why: &str) {
+        for message in messages {
+            tracing::warn!(target: "claudette::ws", chat_session_id = %self.chat_session_id, error = %why, "a queued message was not sent");
+            crate::handler::post_system_message(
+                &self.state,
+                &self.workspace_id,
+                &self.chat_session_id,
+                format!("Not sent: {why}. Your message was:\n\n{}", message.content),
+            );
+        }
+    }
+}
+
+/// Send the next queued message of the session whose turn ended. Returns once
+/// it is sent, or at once while it waits for a bot.
+pub(crate) async fn send_next(
+    state: Arc<ServerState>,
+    workspace_id: String,
+    chat_session_id: String,
+    ticket: Ticket,
+) {
+    let chat = ServerChat {
+        state: Arc::clone(&state),
+        chat_session_id: chat_session_id.clone(),
+        workspace_id,
+    };
+    let queue = Queue {
+        state,
+        chat_session_id,
+        ticket,
+        chat,
+    };
+    queue.start(PAUSE).await;
+}
+
+#[cfg(test)]
+#[path = "queued_tests.rs"]
+mod tests;
