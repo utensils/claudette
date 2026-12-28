@@ -96,6 +96,7 @@ describe("a card with several bots in one step", () => {
               raised: [raised("claude", "Empty list"), raised("codex", "No items")],
             },
           ],
+          unexplained: [],
         },
       }),
     );
@@ -111,6 +112,40 @@ describe("a card with several bots in one step", () => {
     expect(own.dataset.state).toBe("done");
     expect(own.textContent).toContain("Empty list summary");
     expect(own.textContent).not.toContain("src/a.rs");
+  });
+
+  it("names the reviewer that asked for changes without a blocking finding", async () => {
+    const report = { verdict: "changes_requested", blocking: [], nits: [], summary: "Not yet" };
+    await show(
+      run({
+        status: "done",
+        ended_at: END,
+        agents: [
+          runAgent("claude", { ...claude, status: "finished", report }),
+          runAgent("codex", { ...codex, status: "finished", report: { ...report, verdict: "approve" } }),
+        ],
+        combined: { outcome: "changes_without_findings", findings: [], unexplained: ["claude"] },
+      }),
+    );
+    const combined = document.querySelector('[data-outcome="changes_without_findings"]')!;
+    expect(combined.textContent).toContain(t("bot_combined_unexplained", { names: "Claude reviewer" }));
+    expect(combined.textContent).not.toContain("Codex reviewer");
+    expect(combined.textContent).not.toContain(t("bot_combined_blocking"));
+  });
+
+  it("shows how each bot is doing with the status glyph", async () => {
+    await show(
+      run({
+        agents: [
+          runAgent("claude", { ...claude, status: "finished", report: { text: "Fine" } }),
+          runAgent("codex", codex),
+        ],
+      }),
+    );
+    const glyph = (at: string) => document.querySelector<HTMLElement>(`${at} [data-state][data-size]`)?.dataset.state;
+    expect(glyph("header")).toBe("running");
+    expect(glyph('[data-bot="claude"]')).toBe("done");
+    expect(glyph('[data-bot="codex"]')).toBe("running");
   });
 
   it("names the bot that did not answer, and runs the step again on request", async () => {

@@ -343,6 +343,7 @@
   "bot_combined_title": "合并的问题",
   "bot_combined_clean": "没有阻塞性问题。",
   "bot_combined_blocking": "存在阻塞性问题。",
+  "bot_combined_unexplained": "{{names}} 要求修改，但没有列出阻塞性问题。",
   "bot_combined_raised_by": "提出者：{{names}}",
   "bot_question_agents_failed": "{{names}} 重试后仍未回答。“重试”会重新询问所有机器人。",
   "bot_question_commit_moved": "机器人每次工作时分支都有新提交，因此它们的回答并非针对同一提交。“重试”会就最新提交询问所有机器人。",

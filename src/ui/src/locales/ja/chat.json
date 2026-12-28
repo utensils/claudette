@@ -343,6 +343,7 @@
   "bot_combined_title": "まとめた指摘",
   "bot_combined_clean": "ブロックする指摘はありません。",
   "bot_combined_blocking": "ブロックする指摘があります。",
+  "bot_combined_unexplained": "{{names}} は変更を求めましたが、ブロックする指摘を挙げていません。",
   "bot_combined_raised_by": "指摘: {{names}}",
   "bot_question_agents_failed": "{{names}} は再試行しても回答しませんでした。「再試行」ですべてのボットにもう一度依頼します。",
   "bot_question_commit_moved": "ボットの作業中に毎回ブランチへ新しいコミットが入ったため、回答の対象がそろっていません。「再試行」で最新のコミットについてすべてのボットに依頼します。",
