@@ -159,7 +159,7 @@ async fn three_rounds_run_without_asking_then_the_owner_is_asked_once() {
     assert!(firsts[0].starts_with("# Reviewer brief"), "{}", firsts[0]);
     assert!(firsts[1].starts_with("# Reviewer brief"), "{}", firsts[1]);
     assert!(firsts[2].starts_with("/security-review\n"), "{}", firsts[2]);
-    assert!(!firsts[0].contains("### Prior review rounds"));
+    assert!(!firsts[0].contains("\n<prior_review_rounds>\n"));
     let state = loop_state(&f, &task);
     assert_eq!(state.rounds[0].opened.round, 1);
     assert_eq!(state.state(), Some(ReviewLoopState::Fixing));
@@ -179,7 +179,7 @@ async fn three_rounds_run_without_asking_then_the_owner_is_asked_once() {
     // Round 2: the reviewers see the ledger.
     let firsts = run_round(&f, &task, true).await;
     assert!(
-        firsts[0].contains("### Prior review rounds"),
+        firsts[0].contains("\n<prior_review_rounds>\n"),
         "{}",
         firsts[0]
     );
@@ -292,7 +292,7 @@ async fn a_round_without_blocking_findings_converges() {
     .await
     .unwrap();
     let (prompt, _) = f.sends_to(&fixed.chat_session_id).pop().unwrap();
-    assert!(!prompt.contains("Review ledger ids"), "{prompt}");
+    assert!(!prompt.contains("\n<review_ledger_ids>\n"), "{prompt}");
 }
 
 /// Without a loop (the default recipe), a review round leaves a record and
@@ -347,7 +347,7 @@ async fn without_a_loop_rounds_are_recorded_and_nothing_else_changes() {
     .await
     .unwrap();
     let (prompt, _) = f.sends_to(&fixed.chat_session_id).pop().unwrap();
-    assert!(!prompt.contains("Review ledger ids"), "{prompt}");
+    assert!(!prompt.contains("\n<review_ledger_ids>\n"), "{prompt}");
     submit_report_with(
         &f.host,
         &fixed.chat_session_id,
@@ -358,7 +358,7 @@ async fn without_a_loop_rounds_are_recorded_and_nothing_else_changes() {
     for _ in 0..2 {
         let r = review(&f, &task).await.unwrap().remove(0);
         let first = f.sends_to(&r.chat_session_id).remove(0).0;
-        assert!(!first.contains("### Prior review rounds"), "{first}");
+        assert!(!first.contains("\n<prior_review_rounds>\n"), "{first}");
         submit_report_with(&f.host, &r.chat_session_id, changes_requested()).unwrap();
         resolve_groups_with(&f.host, &f.factory.id).await;
     }
@@ -582,7 +582,7 @@ async fn a_codex_merge_agent_with_a_command_prompt_gets_the_merge_brief() {
     let prompt = f.sends_to(&session).remove(0).0;
     assert!(!prompt.starts_with('/'), "{prompt}");
     assert!(prompt.contains("`/security-review` covers"), "{prompt}");
-    assert!(prompt.contains("Reviewer reports"), "{prompt}");
+    assert!(prompt.contains("\n<reviewer_reports>\n"), "{prompt}");
 }
 
 /// G3: a Claude reviewer sent `/security-review` whose send fails is

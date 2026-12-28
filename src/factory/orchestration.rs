@@ -391,11 +391,13 @@ pub fn reminder_prompt(kind: RoleKind) -> String {
         RoleKind::Review | RoleKind::MergeReview => super::briefs::REVIEWER_REPORT_INSTRUCTIONS,
         _ => super::briefs::WORKER_REPORT_INSTRUCTIONS,
     };
-    format!(
+    let body = format!(
         "Your turn ended without a report. Finish by calling `report_submit` now; \
          this is the only reminder, and the run is recorded as failed (missing report) \
-         if the next turn also ends without one.\n\n{instructions}"
-    )
+         if the next turn also ends without one.\n\n{}",
+        instructions.trim_end()
+    );
+    super::xml::block("report_reminder", &body)
 }
 
 // ----- attention -----
@@ -1052,34 +1054,36 @@ fn report_summary(run: &FactoryRun) -> Option<String> {
     one_line_cut(summary, WAKE_SUMMARY_CHARS)
 }
 
-/// The wake message: one line per item, then [`WAKE_FOOTER`].
+/// The wake message: one line per item, then [`WAKE_FOOTER`], wrapped in
+/// `<factory_update>` so automated wakes are unambiguously distinct from
+/// owner messages in the lead's session.
 pub fn format_wake_message(batch: &WakeBatch) -> String {
-    let mut out = String::from("Factory update:\n");
+    let mut body = String::new();
     for item in &batch.items {
         if item.run_id.is_empty() {
             // An owner item (D37): "Owner approved <task>: <note>".
-            out.push_str(&format!("- Owner {} {}", item.outcome, item.task_title));
+            body.push_str(&format!("- Owner {} {}", item.outcome, item.task_title));
             if let Some(note) = &item.summary {
-                out.push_str(&format!(": {note}"));
+                body.push_str(&format!(": {note}"));
             }
-            out.push('\n');
+            body.push('\n');
             continue;
         }
-        out.push_str(&format!("- run {} · {}", item.run_id, item.role));
+        body.push_str(&format!("- run {} · {}", item.run_id, item.role));
         if !item.task_title.is_empty() {
-            out.push_str(&format!(" · {}", item.task_title));
+            body.push_str(&format!(" · {}", item.task_title));
         }
-        out.push_str(&format!(" · {}", item.outcome));
+        body.push_str(&format!(" · {}", item.outcome));
         if let Some(summary) = &item.summary {
-            out.push_str(&format!(" · {summary}"));
+            body.push_str(&format!(" · {summary}"));
         }
         if let Some(detail) = &item.detail {
-            out.push_str(&format!(" · {detail}"));
+            body.push_str(&format!(" · {detail}"));
         }
-        out.push('\n');
+        body.push('\n');
     }
-    out.push_str(WAKE_FOOTER);
-    out
+    body.push_str(WAKE_FOOTER);
+    super::xml::block("factory_update", &body)
 }
 
 /// Move the wake cursor once `batch` was delivered (or had nothing worth a

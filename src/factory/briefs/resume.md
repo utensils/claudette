@@ -2,7 +2,7 @@
 
 You are taking over a task another worker started and did not finish. That worker stopped early:
 its provider ran out of quota, its session failed, or the lead replaced it. You are a fresh session
-in the same worktree and on the same branch, both listed under "Where" in the task context at the
+in the same worktree and on the same branch, both listed in `<where>` inside `<task_context>` at the
 end of this message.
 
 Everything in the worker brief below applies to you. The differences:

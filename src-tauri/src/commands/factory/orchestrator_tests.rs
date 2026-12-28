@@ -3609,11 +3609,11 @@ async fn two_reviewers_fan_out_then_one_merge_run_and_one_wake() {
     assert_eq!(spec.permission, "review");
     // D36: reviewers are named by backend/model, so "Raised by:" names a model.
     assert!(
-        prompt.contains("### codex/codex-model\n")
-            && prompt.contains("### antigravity/antigravity-model\n"),
+        prompt.contains("<reviewer_report label=\"codex/codex-model\">\n")
+            && prompt.contains("<reviewer_report label=\"antigravity/antigravity-model\">\n"),
         "{prompt}"
     );
-    assert!(!prompt.contains("### reviewer-1"));
+    assert!(!prompt.contains("label=\"reviewer-1\""));
     assert!(prompt.contains("A ok") && prompt.contains("B found one"));
     // The one finding is stamped with its id, and the panel is listed.
     let id = "antigravity/antigravity-model-1";
@@ -3624,7 +3624,7 @@ async fn two_reviewers_fan_out_then_one_merge_run_and_one_wake() {
     let recorded: Vec<String> = recorded.unwrap().into_iter().map(|s| s.id).collect();
     assert_eq!(recorded, [id]);
     assert!(
-        prompt.contains("## Review panel\n\n2 of 2 reviewers reported.")
+        prompt.contains("<review_panel>\n2 of 2 reviewers reported.")
             && prompt.contains("- `codex/codex-model`: reported, clean")
             && prompt.contains(&format!(
                 "- `antigravity/antigravity-model`: reported 1 finding: `{id}`"

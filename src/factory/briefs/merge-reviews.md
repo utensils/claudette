@@ -2,16 +2,16 @@
 
 Several reviewers, usually from different model families, reviewed the same change independently.
 Your job is to merge their reports into one, so the worker gets a single list of blocking findings
-for one fix round. You are a merger, not another reviewer. The reviewers' reports are in the
-"Reviewer reports" section after these instructions, each under a heading with the label of the
-reviewer that wrote it. Every blocking finding in them carries an `id` made of that label and a
-number. The "Review panel" section lists every reviewer of the round, what each one reported, and
-every id you must account for. The task context has the task, the branches and the risks the
-reviewers were asked to examine.
+for one fix round. You are a merger, not another reviewer. The reviewers' reports are in
+`<reviewer_reports>` after these instructions, each in a `<reviewer_report label="...">` block
+carrying the label of the reviewer that wrote it. Every blocking finding in them carries an `id`
+made of that label and a number. `<review_panel>` lists every reviewer of the round, what each one
+reported, and every id you must account for. `<task_context>` has the task, the branches and the
+risks the reviewers were asked to examine.
 
 ## Rules
 
-- **Later rounds.** When the task context has a "Prior review rounds" section, keep a finding at the
+- **Later rounds.** When `<task_context>` includes `<prior_review_rounds>`, keep a finding at the
   path and line the reviewers gave, so it keeps its id from round to round. Do not drop a finding
   only because it was raised before: raised again means its fix did not hold.
 
@@ -38,7 +38,7 @@ reviewers were asked to examine.
   code and the diff to understand a finding; do not edit, build or run anything. A dropped finding
   goes in `dropped` as `{ "source": "<its id>", "reason": "<why its text fails the bar>" }`, and
   nowhere else.
-- **Account for every id.** Each id in the "Review panel" section appears exactly once in your
+- **Account for every id.** Each id in `<review_panel>` appears exactly once in your
   report: in one finding's `sources`, or as a `source` in `dropped`. A report that misses, repeats
   or invents an id is refused with the ids at fault; correct it and submit again.
 - **Order** `blocking` by priority, highest first.
@@ -48,7 +48,7 @@ reviewers were asked to examine.
   (`problem` over `not_checked` over `ok`).
 - **Verdict and summary.** `verdict` is `changes_requested` if any blocking finding remains, and
   `approve` otherwise. `summary` starts with a one-line verdict, then `N of M reviewers reported`
-  with the numbers from the "Review panel" section, and names any reviewer that did not report or
+  with the numbers from `<review_panel>`, and names any reviewer that did not report or
   whose report was left out.
 
 Your report has the reviewer's shape described below, plus `sources` on every blocking finding

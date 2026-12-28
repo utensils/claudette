@@ -892,8 +892,8 @@ fn three_reviewers_get_three_first_messages_each_with_the_report_instructions() 
     let report = crate::factory::briefs::REVIEWER_REPORT_INSTRUCTIONS.trim_end();
     for text in &texts {
         assert!(text.contains("report_submit"), "{text}");
-        let context = text.find("## Task context").expect("context block");
-        assert!(text.contains("### Task\n\nAdd refunds"));
+        let context = text.find("\n<task_context>\n").expect("context block");
+        assert!(text.contains("<task>Add refunds</task>"));
         // The context block closes the prompt, after the instructions.
         if let Some(at) = text.find(report) {
             assert!(at < context);
