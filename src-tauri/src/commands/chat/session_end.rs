@@ -86,9 +86,21 @@ pub(crate) fn end_session_on_pre_init_exit(
     };
     // The session is torn down here, so its usage launch context goes too.
     crate::commands::chat::send::turn_usage::forget([&chat_session_id.to_string()]);
-    let ended_sid = agents
-        .remove(chat_session_id)
-        .map(|session| session.session_id);
+    let ended_sid = match agents.get_mut(chat_session_id) {
+        // Its commands are still being killed, and a missing session counts as
+        // idle. Whoever kills them goes on with the entry; until then it is
+        // as good as new.
+        Some(session) if session.teardown.is_running() => {
+            session.active_pid = None;
+            session.turn_count = 0;
+            super::background_stop::drop_process(session);
+            let fresh = uuid::Uuid::new_v4().to_string();
+            Some(std::mem::replace(&mut session.session_id, fresh))
+        }
+        _ => agents
+            .remove(chat_session_id)
+            .map(|session| session.session_id),
+    };
     if let Some(db) = db {
         let _ = db.clear_chat_session_state(chat_session_id);
         if outcome == PreInitExit::Failed
@@ -443,6 +455,27 @@ mod tests {
             resume_state(&db, &other_chat.id),
             (Some("sid-other".into()), 3)
         );
+    }
+
+    /// The agent of an editing bot exits before its commands are gone. Without
+    /// an entry the session would count as idle, and the workspace as free.
+    #[test]
+    fn pre_init_exit_during_a_teardown_keeps_a_fresh_entry() {
+        for turn_running in [true, false] {
+            let db = seeded_db();
+            let (chat_id, mut agents) = chat_with(&db, live_session(&db, turn_running));
+            let guard = agents[&chat_id].teardown.begin();
+            let outcome = end_session_on_pre_init_exit(&mut agents, &chat_id, PID, Some(&db));
+            assert_ne!(outcome, PreInitExit::Ignored);
+            let session = &agents[&chat_id];
+            assert!(session.teardown.is_running());
+            assert!(session.persistent_session.is_none() && session.active_pid.is_none());
+            assert!(session.session_id != "sid-1" && session.turn_count == 0);
+            assert_eq!(resume_state(&db, &chat_id), (None, 0));
+            let reason = row(&db, "sid-1").2;
+            assert_eq!(reason.as_deref(), turn_running.then_some("error"));
+            drop(guard);
+        }
     }
 
     #[test]

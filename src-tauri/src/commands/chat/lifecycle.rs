@@ -171,9 +171,14 @@ pub async fn stop_agent(
     // won't recognise the process to forget them itself.
     if killed && let Some(session) = state.agents.write().await.get_mut(&chat_session_id) {
         drop(ending);
+        let tasks: Vec<_> = session.running_background_tasks.iter().cloned().collect();
         session.forget_background_tasks();
         if whole_tree && session.active_pid.is_none() {
             background_stop::drop_process(session);
+        }
+        if whole_tree {
+            let stopped = background_stop::mark_stopped(&state, &chat_session_id, &tasks);
+            background_stop::show_stopped(&app, stopped);
         }
     }
 
@@ -223,8 +228,7 @@ pub async fn reset_agent_session(
     // everything it started before anybody else gets the workspace.
     crate::commands::workflow::on_user_stop(&app, &chat_session_id).await;
     let ending = background_stop::Ending::MayGoOn;
-    background_stop::end_editing_bot(&state, &chat_session_id, ending, |_| EndReason::Stopped)
-        .await;
+    background_stop::end_editing_bot(&app, &chat_session_id, ending, |_| EndReason::Stopped).await;
 
     // Drain pending permissions under the lock, remove the session, capture
     // its session_id and any active PID; the deny sends, process kill,
@@ -349,7 +353,7 @@ pub async fn prepare_cross_harness_migration(
     // The switch kills the agent, so a bot at work is stopped by it.
     crate::commands::workflow::on_user_stop(&app, &session_id).await;
     let ending = background_stop::Ending::MayGoOn;
-    background_stop::end_editing_bot(&state, &session_id, ending, |_| EndReason::Stopped).await;
+    background_stop::end_editing_bot(&app, &session_id, ending, |_| EndReason::Stopped).await;
     migrate_session_harness(&state, &session_id).await?;
     crate::tray::rebuild_tray(&app);
     Ok(())
@@ -499,14 +503,14 @@ pub(crate) async fn migrate_session_harness(
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::{apply_migration_to_session, halt_turn_then_end, take_stop_snapshot};
     use crate::state::AgentSessionState;
     use claudette::agent::{AgentHarnessKind, AgentSession, CodexAppServerSession};
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    pub(in crate::commands::chat) fn fresh_session(
+    pub(crate) fn fresh_session(
         session_id: &str,
         turn_count: u32,
         pid: Option<u32>,

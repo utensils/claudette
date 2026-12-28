@@ -809,7 +809,7 @@ pub(crate) async fn archive_workspace_inner(
     // still has its worktree.
     crate::commands::workflow::stop_workspace_runs(app, id).await;
     crate::commands::chat::background_stop::end_editing_bots(
-        state,
+        app,
         id,
         crate::commands::chat::background_stop::Ending::Closed,
         |_| claudette::model::EndReason::Completed,

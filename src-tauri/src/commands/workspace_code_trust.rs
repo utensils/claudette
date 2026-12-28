@@ -234,6 +234,8 @@ impl WorkspaceSessions<'_> {
     /// Stop the agents, idle ones and what they started included. Their
     /// conversations can still be resumed. Terminals stay open.
     pub(crate) async fn stop_agents(&self, workspace_id: &str) {
+        // An editing bot keeps the workspace until its commands are gone.
+        super::chat::background_stop::end_editing_bots_quietly(self.0, workspace_id).await;
         super::workspace_sleep::kill_agent_trees(workspace_id, self.0).await;
         super::workspace_sleep::stop_workspace_agents(workspace_id, self.0).await;
     }

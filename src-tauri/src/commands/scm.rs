@@ -2342,7 +2342,7 @@ async fn auto_archive_workspace(
     // As for an archive by hand: bots stop before their worktree goes.
     crate::commands::workflow::stop_workspace_runs(handle, &ws_id).await;
     crate::commands::chat::background_stop::end_editing_bots(
-        app_state,
+        handle,
         &ws_id,
         crate::commands::chat::background_stop::Ending::Closed,
         |_| claudette::model::EndReason::Completed,

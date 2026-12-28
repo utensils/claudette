@@ -167,7 +167,7 @@ pub async fn archive_chat_session(
 
     // A bot that reported can still run commands in the background.
     let ending = background_stop::Ending::Closed;
-    background_stop::end_editing_bot(&state, &session_id, ending, |_| EndReason::Completed).await;
+    background_stop::end_editing_bot(&app, &session_id, ending, |_| EndReason::Completed).await;
 
     // Stop and remove the live agent for this session. Capture the PID under
     // the lock, then drop the lock before the async stop.

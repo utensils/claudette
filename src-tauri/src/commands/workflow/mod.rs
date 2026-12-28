@@ -679,6 +679,30 @@ mod tests {
         };
         let (stop, bot) = ("workflow::on_user_stop(", "::end_editing_bot(");
         let (runs, bots) = ("workflow::stop_workspace_runs(", "::end_editing_bots(");
+        // A login ends the agents that hold the old credentials.
+        let sweep = include_str!("../agent_backends/login_sweep.rs");
+        let steps = ["drop_chats(", stop, "end_editing_bot(app, &bot"];
+        in_order(sweep, "async fn drop_agents(", &steps);
+        let logins = include_str!("../agent_backends/mod.rs");
+        for (login, kind) in [
+            ("launch_codex_login(", "CodexAppServer"),
+            ("launch_antigravity_login(", "AntigravityAcp"),
+        ] {
+            let sweep = format!("login_sweep::drop_agents(&app, AgentHarnessKind::{kind}");
+            in_order(logins, login, &["child.wait()", &sweep]);
+        }
+        // Nothing there takes a session's agent in another way.
+        assert!(!logins.contains("persistent_session = None;"));
+        // A pull request's new code replaces that of the workspace.
+        let review = include_str!("../review_workspace.rs");
+        let steps = [runs, "put_on_agent("];
+        in_order(review, "async fn create_inner(", &steps);
+        let steps = [runs, "WorkspaceSessions(self.state)"];
+        in_order(review, "async fn stop_sessions(", &steps);
+        let trust = include_str!("../workspace_code_trust.rs");
+        let steps = ["::end_editing_bots_quietly(", "stop_workspace_agents("];
+        in_order(trust, "async fn stop_agents(", &steps);
+
         let lifecycle = include_str!("../chat/lifecycle.rs");
         let body = "async fn reset_agent_session(";
         in_order(lifecycle, body, &[stop, bot, "agents.remove("]);

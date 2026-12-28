@@ -74,7 +74,7 @@ pub(crate) async fn sleep_workspace_inner(
     // starts one again in a sleeping workspace.
     crate::commands::workflow::stop_workspace_runs(app, id).await;
     background_stop::end_editing_bots(
-        state,
+        app,
         id,
         background_stop::Ending::MayGoOn,
         claudette::model::EndReason::for_sleep,

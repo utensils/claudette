@@ -32,6 +32,7 @@ use crate::state::{
     PendingPermission,
 };
 
+use super::background_stop;
 use super::interaction::{deny_drained_permissions, drain_pending_permissions};
 use super::naming::{claim_auto_rename, try_auto_rename, try_generate_session_name};
 use super::{
@@ -40,6 +41,7 @@ use super::{
     start_bridge_and_inject_mcp,
 };
 
+mod auth_reset;
 pub(super) mod background_tasks;
 pub(super) mod detached_turns;
 mod env_restart;
@@ -447,68 +449,6 @@ fn post_agent_auth_failure_message(
             );
         }
     }
-}
-
-async fn reset_persistent_session_after_auth_failure(
-    app: &AppHandle,
-    db_path: &std::path::Path,
-    chat_session_id: &str,
-    spawned_pid: u32,
-) {
-    let app_state = app.state::<AppState>();
-    let (pid_to_stop, ended_sid) = {
-        let mut agents = app_state.agents.write().await;
-        let Some(session) = agents.get_mut(chat_session_id) else {
-            return;
-        };
-        let owns_spawned_process = session.active_pid == Some(spawned_pid)
-            || session
-                .persistent_session
-                .as_ref()
-                .is_some_and(|ps| ps.pid() == spawned_pid);
-        if !owns_spawned_process {
-            return;
-        }
-
-        let pid = session
-            .persistent_session
-            .as_ref()
-            .map(|ps| ps.pid())
-            .or(session.active_pid);
-        let ended_sid = (!session.session_id.is_empty()).then(|| session.session_id.clone());
-        session.active_pid = None;
-        session.persistent_session = None;
-        session.session_id = uuid::Uuid::new_v4().to_string();
-        session.turn_count = 0;
-        session.claude_remote_control = crate::state::ClaudeRemoteControlStatus::disabled();
-        session.claude_remote_control_monitor_pid = None;
-        session.mcp_bridge = None;
-        // The CLI process (and any background tasks it owned) is about to be
-        // killed, so their terminal notifications can never arrive. Drop the
-        // tracking state or it leaks as phantom entries — perpetual
-        // `IdleWithBackground`, and (with the continue-on-timeout wake) a wake
-        // that spins forever against a task that will never complete.
-        session.forget_background_tasks();
-        (pid, ended_sid)
-    };
-
-    if let Ok(db) = Database::open(db_path) {
-        if let Some(sid) = ended_sid.as_deref() {
-            let _ = db.end_agent_session(sid, claudette::model::EndReason::Error);
-        }
-        let _ = db.clear_chat_session_state(chat_session_id);
-    }
-    if let Some(pid) = pid_to_stop
-        && let Err(err) = agent::stop_agent(pid).await
-    {
-        tracing::warn!(
-            target: "claudette::chat",
-            pid,
-            error = %err,
-            "failed to stop Claude process after auth failure"
-        );
-    }
-    crate::tray::rebuild_tray(app);
 }
 
 fn first_user_message_text(messages: &[ChatMessage]) -> Option<String> {
@@ -1556,6 +1496,9 @@ pub async fn send_chat_message(
         );
         let to_deny_mcp = drain_pending_permissions(session);
         let stale_pid = session.persistent_session.as_ref().map(|ps| ps.pid());
+        let of_bot = stale_pid.and_then(|_| {
+            background_stop::take_from_editing_bot(&state.db_path, &chat_session_id, session)
+        });
         session.persistent_session = None;
         session.claude_remote_control = remote_control_reconnecting_status(
             &session.claude_remote_control,
@@ -1581,7 +1524,7 @@ pub async fn send_chat_message(
                 .await;
             }
             if let Some(pid) = stale_pid {
-                let _ = agent::stop_agent_graceful(pid).await;
+                background_stop::end_replaced(&app, &chat_session_id, of_bot, pid).await;
             }
             agents = state.agents.write().await;
         }
@@ -1841,6 +1784,9 @@ pub async fn send_chat_message(
         // before we kill it, so the next turn doesn't carry stale tool_use_ids.
         let to_deny_drift = drain_pending_permissions(session);
         let stale_pid = session.persistent_session.as_ref().map(|ps| ps.pid());
+        let of_bot = stale_pid.and_then(|_| {
+            background_stop::take_from_editing_bot(&state.db_path, &chat_session_id, session)
+        });
         session.persistent_session = None;
         session.claude_remote_control = remote_control_reconnecting_status(
             &session.claude_remote_control,
@@ -1869,7 +1815,7 @@ pub async fn send_chat_message(
                 .await;
             }
             if let Some(pid) = stale_pid {
-                let _ = agent::stop_agent_graceful(pid).await;
+                background_stop::end_replaced(&app, &chat_session_id, of_bot, pid).await;
             }
             agents = state.agents.write().await;
         }
@@ -2039,6 +1985,9 @@ pub async fn send_chat_message(
         );
         let to_deny_env = drain_pending_permissions(session);
         let stale_pid = session.persistent_session.as_ref().map(|ps| ps.pid());
+        let of_bot = stale_pid.and_then(|_| {
+            background_stop::take_from_editing_bot(&state.db_path, &chat_session_id, session)
+        });
         session.persistent_session = None;
         session.claude_remote_control = remote_control_reconnecting_status(
             &session.claude_remote_control,
@@ -2063,7 +2012,7 @@ pub async fn send_chat_message(
                 .await;
             }
             if let Some(pid) = stale_pid {
-                let _ = agent::stop_agent_graceful(pid).await;
+                background_stop::end_replaced(&app, &chat_session_id, of_bot, pid).await;
             }
             agents = state.agents.write().await;
         }
@@ -2396,6 +2345,12 @@ pub async fn send_chat_message(
                     error = %e,
                     "persistent session failed — respawning"
                 );
+                // The agent may still live, or leave commands behind.
+                let of_bot = background_stop::take_from_editing_bot(
+                    &state.db_path,
+                    &chat_session_id,
+                    session,
+                );
                 if session.active_pid == Some(reuse_pid) {
                     session.active_pid = None;
                 }
@@ -2409,6 +2364,9 @@ pub async fn send_chat_message(
                 // The dead process's background tasks can never report back.
                 session.forget_background_tasks();
                 drop(agents);
+                if of_bot.is_some() {
+                    background_stop::end_replaced(&app, &chat_session_id, of_bot, reuse_pid).await;
+                }
 
                 let mut respawn_settings = agent_settings.clone();
                 let (bridge, generation) = match respawn_settings.backend_runtime.harness {
@@ -3543,9 +3501,8 @@ pub async fn send_chat_message(
                 }
                 if assistant_auth_failure_seen {
                     remote_control_reenable_after_result = None;
-                    reset_persistent_session_after_auth_failure(
+                    auth_reset::reset_persistent_session_after_auth_failure(
                         &app,
-                        &db_path,
                         &chat_session_id_for_stream,
                         spawned_pid,
                     )
