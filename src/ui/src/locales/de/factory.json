@@ -40,6 +40,10 @@
   "header": {
     "pause": "Pausieren",
     "resume": "Fortsetzen",
+    "complete": "Abschließen",
+    "complete_confirm": "Diese Fabrik abschließen?",
+    "complete_yes": "Fabrik abschließen",
+    "complete_active_runs": "Aktive Läufe vor dem Abschließen abwarten oder stoppen.",
     "stats_aria": "Zusammenfassung der Fabrik",
     "agents_running_one": "Agent läuft",
     "agents_running_other": "Agenten laufen",
