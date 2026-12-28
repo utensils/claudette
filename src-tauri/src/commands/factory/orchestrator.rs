@@ -405,6 +405,7 @@ fn link_provisioning(host: &Host, run: &FactoryRun, workspace_id: &str) {
 /// the meantime (a stop or timeout during a slow setup). Takes the run's
 /// [`SpawningGuard`] so it cannot be dropped before the session is live.
 /// `standby`: see [`send_first`].
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn start_and_send(
     host: &Host,
     guard: &SpawningGuard<'_>,
