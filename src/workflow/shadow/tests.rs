@@ -307,7 +307,7 @@ impl Fx {
     /// The factory's move for the task, and the difference if there is one.
     fn compared(&self) -> (Move, Option<(Move, Reason)>) {
         let plan = self.plan();
-        let found = Shadow::default().compare(&self.db, &self.f.id, false, &plan);
+        let found = Shadow::default().compare(&self.db, &self.f.id, false, false, &plan);
         let mut found = found
             .unwrap()
             .into_iter()
@@ -547,7 +547,7 @@ async fn an_auto_approval_cut_short_is_taken_up_again_by_both() {
     // Not while the lead is busy, which is no difference.
     let busy = plan_next_actions(&fx.db, &fx.f.id, true, false).unwrap();
     assert_eq!(busy.actions, []);
-    let found = Shadow::default().compare(&fx.db, &fx.f.id, true, &busy);
+    let found = Shadow::default().compare(&fx.db, &fx.f.id, true, false, &busy);
     assert_eq!(found, Ok(vec![]));
     fx.advance();
     fx.agree(Move::Wait);
@@ -673,6 +673,32 @@ async fn a_fix_that_waits_for_a_hot_file_is_the_same_move() {
         .unwrap();
     assert_eq!(fx.plan(), AdvancePlan::default());
     fx.agree(Move::Wait);
+}
+
+/// Where paths ignore case, a fix that waits for a file in another spelling
+/// takes no worker slot, so it hides no difference of another task.
+#[tokio::test]
+async fn a_comparison_ignores_case_where_the_plan_does() {
+    let mut fx = Fx::new(auto());
+    fx.work(RoleKind::Implement, "blocked");
+    fx.fix();
+    fx.review(Verdict::Blocking).await;
+    fx.differ(Move::Wait, Move::StartFix, Reason::FixAlreadyUsed);
+    let differs = fx.t.id.clone();
+    // Another task's fix waits for the file that a third task has.
+    fx.t = add_task_with(&fx.db, &fx.f, "x", &[], &["src/Main.rs"]);
+    fx.workspace = "w2";
+    fx.implement();
+    fx.review(Verdict::Blocking).await;
+    let other = add_task_with(&fx.db, &fx.f, "o", &[], &["src/main.rs"]);
+    plan_ok(&fx.db, &fx.f, Some(&other), RoleKind::Implement);
+    for (ignore_case, expected) in [(true, vec![differs]), (false, vec![])] {
+        let plan = plan_next_actions(&fx.db, &fx.f.id, false, true).unwrap();
+        assert_eq!(plan.actions, []);
+        let found = Shadow::default().compare(&fx.db, &fx.f.id, false, ignore_case, &plan);
+        let found: Vec<_> = found.unwrap().into_iter().map(|d| d.task_id).collect();
+        assert_eq!(found, expected, "{ignore_case}");
+    }
 }
 
 /// The review passed, but the lead has it worked on first.
