@@ -144,6 +144,9 @@ fn start_retrying(host: &Host) {
 
 /// `true` as well when the database cannot be read: look again later.
 fn anything_waits(host: &Host) -> bool {
+    if !unwritten(host).is_empty() {
+        return true;
+    }
     open(host)
         .and_then(|db| Ok(!waiting::waiting_or_sending_runs(&db)?.is_empty()))
         .unwrap_or(true)
@@ -151,6 +154,10 @@ fn anything_waits(host: &Host) -> bool {
 
 /// Try each run's next prompt once, each on its own task.
 fn try_all(host: &Host) -> Vec<tauri::async_runtime::JoinHandle<()>> {
+    let ended = std::mem::take(&mut *unwritten(host));
+    for ended in ended {
+        write_or_keep(host, ended);
+    }
     let due = match open(host).and_then(|db| Ok(waiting::due(&db)?)) {
         Ok(due) => due,
         Err(e) => {
@@ -200,35 +207,90 @@ async fn try_one(host: &Host, next: WaitingSend) -> OrchResult<()> {
         Some(spec) => send(host, session, &next.prompt, spec).await,
         None => Err("its settings cannot be read".to_string()),
     };
-    match result {
-        Err(e) if is_workspace_busy(&e) => waiting::give_back(&open(host)?, next.id)?,
-        Ok(()) => {
-            let db = open(host)?;
-            waiting::sent(&db, next.id)?;
-            // Its silence counts from here.
-            runs::touch_activity(&db, &next.run_id, chrono::Utc::now())?;
-            let run = runs::get_run(&db, &next.run_id)?;
-            drop(db);
-            host.emit_factory_updated(&run.factory_id);
-        }
+    let outcome = match result {
+        Ok(()) => Outcome::Sent(chrono::Utc::now()),
+        Err(e) if is_workspace_busy(&e) => Outcome::StillBusy,
         Err(e) => {
             drop(sending);
-            let e = match fall_back(host, &next, e).await {
-                Ok(()) => return Ok(()),
-                Err(e) => e,
-            };
-            // The caller that asked for the send is gone, so the run says it.
-            let error = format!(
-                "{}: the prompt that waited for a bot was not sent: {e}",
-                codes::SEND_FAILED
-            );
-            let outcome = RunOutcome::Failed { error };
-            let result = runs::settle_run(&open(host)?, &next.run_id, outcome)?;
-            if result.newly_settled {
-                host.emit_factory_updated(&result.run.factory_id);
-                wake::enqueue_with(host, &result.run.factory_id);
+            match fall_back(host, &next, e).await {
+                Ok(moved) => moved,
+                // The caller that asked for the send is gone, so the run says
+                // it.
+                Err(e) => Outcome::Failed(format!(
+                    "{}: the prompt that waited for a bot was not sent: {e}",
+                    codes::SEND_FAILED
+                )),
             }
         }
+    };
+    write_or_keep(
+        host,
+        Ended {
+            id: next.id,
+            run_id: next.run_id,
+            outcome,
+        },
+    );
+    Ok(())
+}
+
+/// How the send of a claimed prompt ended.
+#[derive(Debug)]
+pub(crate) struct Ended {
+    id: i64,
+    run_id: String,
+    outcome: Outcome,
+}
+
+#[derive(Debug)]
+enum Outcome {
+    Sent(chrono::DateTime<chrono::Utc>),
+    /// The bot still edits files.
+    StillBusy,
+    /// The run is on its fallback agent, which gets the prompt next.
+    Moved(Box<(String, String, SendSpec)>),
+    Failed(String),
+}
+
+fn unwritten(host: &Host) -> std::sync::MutexGuard<'_, Vec<Ended>> {
+    let kept = host.runtime().unwritten.lock();
+    kept.unwrap_or_else(|e| e.into_inner())
+}
+
+/// Write how a send ended. If the database does not take it, the prompt stays
+/// claimed, so nobody sends it again, and the next pass writes it. If the app
+/// ends before that, [`recover`] fails the run.
+fn write_or_keep(host: &Host, ended: Ended) {
+    if let Err(e) = write(host, &ended) {
+        tracing::warn!(target: "claudette::factory", run_id = %ended.run_id, error = %e, "could not write how a send ended; trying again");
+        unwritten(host).push(ended);
+    }
+}
+
+fn write(host: &Host, ended: &Ended) -> OrchResult<()> {
+    let (db, id, run_id) = (open(host)?, ended.id, &ended.run_id);
+    if !waiting::is_kept(&db, id)? {
+        // The run settled meanwhile.
+        return Ok(());
+    }
+    match &ended.outcome {
+        Outcome::StillBusy => return Ok(waiting::give_back(&db, id)?),
+        Outcome::Moved(to) => waiting::hand_over(&db, id, &to.0, &to.1, &to.2)?,
+        Outcome::Sent(at) => {
+            // Its silence counts from here, so before it stops to wait.
+            runs::touch_activity(&db, run_id, *at)?;
+            waiting::sent(&db, id)?;
+        }
+        Outcome::Failed(error) => {
+            let error = error.clone();
+            let settled = runs::settle_run(&db, run_id, RunOutcome::Failed { error })?;
+            if settled.newly_settled {
+                wake::enqueue_with(host, &settled.run.factory_id);
+            }
+        }
+    }
+    if let Ok(run) = runs::get_run(&db, run_id) {
+        host.emit_factory_updated(&run.factory_id);
     }
     Ok(())
 }
@@ -237,7 +299,7 @@ async fn try_one(host: &Host, next: WaitingSend) -> OrchResult<()> {
 /// fallback agent, and the prompt waits for the next pass there. The claimed
 /// row stays until then, so the run is not taken for one without an agent.
 /// Gives back why the run fails when there is no such agent.
-async fn fall_back(host: &Host, next: &WaitingSend, error: String) -> Result<(), String> {
+async fn fall_back(host: &Host, next: &WaitingSend, error: String) -> Result<Outcome, String> {
     let Some(standby) = &next.standby else {
         return Err(error);
     };
@@ -263,13 +325,13 @@ async fn fall_back(host: &Host, next: &WaitingSend, error: String) -> Result<(),
             text: standby.text.clone(),
             without_commands: standby.without_commands.clone(),
         };
-        let prompt = prompt.for_agent(host, &to.agent);
-        waiting::hand_over(&open(host)?, next.id, &to.session, prompt, &to.spec)?;
-        host.emit_factory_updated(&run.factory_id);
-        OrchResult::Ok(Some(()))
+        let prompt = prompt.for_agent(host, &to.agent).to_string();
+        OrchResult::Ok(Some(Outcome::Moved(Box::new((
+            to.session, prompt, to.spec,
+        )))))
     };
     match moved.await {
-        Ok(Some(())) => Ok(()),
+        Ok(Some(moved)) => Ok(moved),
         Ok(None) => Err(error),
         Err(e) => {
             let left = left_behind

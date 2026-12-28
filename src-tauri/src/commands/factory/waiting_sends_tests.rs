@@ -414,3 +414,101 @@ async fn a_merge_that_waited_and_cannot_be_sent_goes_to_its_fallback() {
     assert_eq!(run.backend_id.as_deref(), Some("gemini"));
     assert_eq!(f.sends_to(&run.chat_session_id.unwrap()).len(), 1);
 }
+
+/// Run `then` at the end of each send, while the prompt is still claimed.
+fn during_sends(fake: &FakeHost, then: crate::commands::factory::host::fake::Hook) {
+    *fake.on_send.lock().unwrap() = Some(then);
+}
+
+/// A pass of the supervisor in the middle of a retry.
+#[tokio::test]
+async fn a_run_is_not_silent_while_its_prompt_is_sent() {
+    for accepted in [false, true] {
+        let f = fx();
+        let worker = put_off(&f).await;
+        let later = chrono::Utc::now() + chrono::Duration::minutes(50);
+        if accepted {
+            release(&f.fake);
+        }
+        let looked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let look = looked.clone();
+        during_sends(
+            &f.fake,
+            Arc::new(move |host: Host| {
+                let look = look.clone();
+                Box::pin(async move {
+                    watch_silence(&host, later).await.unwrap();
+                    look.store(true, std::sync::atomic::Ordering::SeqCst);
+                })
+            }),
+        );
+        try_all_now(&f.host).await;
+        assert!(looked.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(waits(&f, &worker.run.id), !accepted);
+        let events = f.db().list_factory_events(&f.factory.id).unwrap();
+        assert!(!events.iter().any(|e| e.body.contains("gone silent")));
+    }
+}
+
+/// The first write after a send fails.
+fn break_the_write(f: &Fx) {
+    let fake = f.fake.clone();
+    during_sends(
+        &f.fake,
+        Arc::new(move |_| {
+            fake.fail_db_open_in(1);
+            Box::pin(async {})
+        }),
+    );
+}
+
+#[tokio::test]
+async fn a_send_whose_end_cannot_be_written_is_written_later() {
+    let claimed = |f: &Fx, run: &str| {
+        !waits(f, run)
+            && waiting::waiting_or_sending_runs(&f.db())
+                .unwrap()
+                .contains(run)
+    };
+    // Refused: it waits on, and goes out once.
+    let f = fx();
+    let worker = put_off(&f).await;
+    let (run, session) = (&worker.run.id, &worker.chat_session_id);
+    break_the_write(&f);
+    try_all_now(&f.host).await;
+    assert!(claimed(&f, run));
+    *f.fake.on_send.lock().unwrap() = None;
+    try_all_now(&f.host).await;
+    assert!(waits(&f, run), "tried again, and refused again");
+    assert_eq!(sends(&f.fake, session), 3);
+    // Taken: never sent again, and the next prompt gets its turn.
+    release(&f.fake);
+    break_the_write(&f);
+    try_all_now(&f.host).await;
+    assert!(claimed(&f, run));
+    assert_eq!(sends(&f.fake, session), 4);
+    *f.fake.on_send.lock().unwrap() = None;
+    let spec = send_spec_for_run(&worker.run);
+    send_checked(&f.host, &worker.run, session, "next", &spec)
+        .await
+        .unwrap();
+    f.fake.set_idle(session);
+    for _ in 0..3 {
+        try_all_now(&f.host).await;
+    }
+    let sent = f.sends_to(session);
+    assert_eq!(sent.len(), 5);
+    assert_eq!(sent[4].0, "next");
+    assert!(!claimed(&f, run) && !waits(&f, run));
+    // Failed: the run says so, once.
+    let f = fx();
+    let worker = put_off(&f).await;
+    release(&f.fake);
+    f.fake.fail.lock().unwrap().insert("send");
+    break_the_write(&f);
+    try_all_now(&f.host).await;
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+    try_all_now(&f.host).await;
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Failed);
+    assert_eq!(f.settles(&worker.run.id), 1);
+}

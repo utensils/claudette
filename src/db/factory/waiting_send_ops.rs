@@ -123,6 +123,14 @@ impl Database {
         })
     }
 
+    pub(crate) fn has_factory_waiting_send(&self, id: i64) -> rusqlite::Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM factory_waiting_sends WHERE id = ?1)",
+            [id],
+            |row| row.get(0),
+        )
+    }
+
     pub(crate) fn delete_factory_waiting_send(&self, id: i64) -> rusqlite::Result<()> {
         retry_on_busy(|| {
             self.conn

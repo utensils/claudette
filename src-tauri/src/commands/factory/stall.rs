@@ -163,10 +163,11 @@ impl StallMemory {
     }
 
     /// [`Self::inputs`] with what the database adds: the threshold and the
-    /// runs whose prompt waits.
+    /// runs whose prompt waits or is being sent: until it is there, their
+    /// silence means nothing.
     pub fn inputs_from(&self, db: &Database) -> Result<StallInputs, FactoryError> {
         Ok(StallInputs {
-            waiting_runs: waiting_sends::waiting_runs(db)?,
+            waiting_runs: waiting_sends::waiting_or_sending_runs(db)?,
             ..self.inputs(stall::silence_threshold(db)?)
         })
     }

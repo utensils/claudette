@@ -8,7 +8,8 @@
 //!   reconcile that follows fails the run, which tells the lead.
 //! - The prompts of one run go out in order.
 //! - A run with a prompt that waits has no live session, or an idle one. The
-//!   app asks [`waiting_runs`] before it takes that for a failure.
+//!   app asks [`waiting_or_sending_runs`] before it takes that for a failure
+//!   or for silence.
 
 use std::collections::HashSet;
 
@@ -108,19 +109,24 @@ pub fn hand_over(
     Ok(db.move_factory_waiting_sends(id, chat_session_id, prompt, &json(spec)?)?)
 }
 
+/// Whether the prompt is still kept. It goes with its run.
+pub fn is_kept(db: &Database, id: i64) -> Result<bool> {
+    Ok(db.has_factory_waiting_send(id)?)
+}
+
 /// The prompt was sent.
 pub fn sent(db: &Database, id: i64) -> Result<()> {
     Ok(db.delete_factory_waiting_send(id)?)
 }
 
-/// The open runs whose agent has not got a prompt yet. They are neither silent
-/// nor out of work.
+/// The open runs with a prompt that waits and is not being sent. For the end of
+/// a turn: one that ends while the prompt is sent may be the prompt's own.
 pub fn waiting_runs(db: &Database) -> Result<HashSet<String>> {
     Ok(db.factory_runs_with_waiting_sends(false)?)
 }
 
 /// [`waiting_runs`], and the runs whose prompt is being sent right now: their
-/// session may not be live yet.
+/// session may not be live yet. None of them is silent or out of work.
 pub fn waiting_or_sending_runs(db: &Database) -> Result<HashSet<String>> {
     Ok(db.factory_runs_with_waiting_sends(true)?)
 }
