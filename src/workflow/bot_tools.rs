@@ -1,5 +1,6 @@
-//! What a bot's session may do over the MCP bridge. The app asks this for
-//! every payload; it reads no database.
+//! What a bot's session may do over the MCP bridge, and with the same things on
+//! the `claudette` command line. The app asks this for every payload and every
+//! command; it reads no database.
 
 use serde_json::Value;
 
@@ -22,6 +23,12 @@ enum Rule {
     Refused,
 }
 
+/// They would start work in the bot's session after its turn, or work anywhere
+/// else.
+const SCHEDULES: Rule = Rule::Refused;
+const FACTORIES: Rule = Rule::Refused;
+const DOCUMENT_CHANGES: Rule = Rule::NeedsEditAccess;
+
 /// Every kind of request, with no catch-all: a new one does not compile until
 /// somebody decides whether bots may use it.
 fn rule(payload: &BridgePayload) -> Rule {
@@ -41,16 +48,28 @@ fn rule(payload: &BridgePayload) -> Rule {
         BridgePayload::DocCreate(_)
         | BridgePayload::DocEdit(_)
         | BridgePayload::DocReplace(_)
-        | BridgePayload::DocUpdateMeta(_) => Rule::NeedsEditAccess,
-        // They would start work in the bot's session after its turn, or work
-        // anywhere else.
+        | BridgePayload::DocUpdateMeta(_) => DOCUMENT_CHANGES,
         BridgePayload::ScheduleWakeup { .. }
         | BridgePayload::CronCreate { .. }
         | BridgePayload::CronList
         | BridgePayload::CronDelete { .. }
-        | BridgePayload::Monitor { .. }
-        | BridgePayload::FactoryTool { .. }
-        | BridgePayload::ProposeFactory { .. } => Rule::Refused,
+        | BridgePayload::Monitor { .. } => SCHEDULES,
+        BridgePayload::FactoryTool { .. } | BridgePayload::ProposeFactory { .. } => FACTORIES,
+    }
+}
+
+/// The same for a method of the app's command line socket. Only schedules,
+/// factories and documents have a rule there: a bot with a shell can still
+/// send to chats, stop and reset agents, and manage workspaces.
+fn command_rule(method: &str) -> Rule {
+    match method {
+        "schedule_wakeup" => SCHEDULES,
+        "doc.search" | "doc.decisions" => Rule::Allowed,
+        // A new method of a group is refused until somebody decides.
+        m if m.starts_with("routine.") => SCHEDULES,
+        m if m.starts_with("factory_") => FACTORIES,
+        m if m.starts_with("doc.") => DOCUMENT_CHANGES,
+        _ => Rule::Allowed,
     }
 }
 
@@ -61,9 +80,23 @@ pub fn differs_for_bots(payload: &BridgePayload) -> bool {
     rule(payload) != Rule::Allowed
 }
 
+/// [`differs_for_bots`] for a command line method.
+pub fn command_differs_for_bots(method: &str) -> bool {
+    command_rule(method) != Rule::Allowed
+}
+
 /// Why a bot with `access` may not use the tool `payload` calls.
 pub fn refusal(payload: &BridgePayload, access: BotPermission) -> Option<&'static str> {
-    match rule(payload) {
+    why_not(rule(payload), access)
+}
+
+/// Why a bot with `access` may not call this command line method.
+pub fn command_refusal(method: &str, access: BotPermission) -> Option<&'static str> {
+    why_not(command_rule(method), access)
+}
+
+fn why_not(rule: Rule, access: BotPermission) -> Option<&'static str> {
+    match rule {
         Rule::Refused => Some("a bot's session cannot use this tool; finish with report_submit"),
         Rule::NeedsEditAccess if !may_edit(access) => {
             Some("this bot can search and read documents, but not create or change them")
@@ -203,6 +236,31 @@ mod tests {
         for access in [BotPermission::Standard, BotPermission::Full] {
             for payload in &writes {
                 assert_eq!(refusal(payload, access), None);
+            }
+        }
+    }
+
+    #[test]
+    fn the_command_line_refuses_what_the_tools_refuse() {
+        let refused = [
+            "schedule_wakeup",
+            "routine.list",
+            "routine.new",
+            "factory_list",
+        ];
+        for access in EVERY_ACCESS {
+            for method in refused {
+                assert!(command_differs_for_bots(method), "{method}");
+                assert!(command_refusal(method, access).is_some(), "{method}");
+            }
+            for method in ["doc.publish", "doc.meta", "doc.new"] {
+                let refused = command_refusal(method, access).is_some();
+                assert!(command_differs_for_bots(method), "{method}");
+                assert_eq!(refused, !may_edit(access), "{method}");
+            }
+            for method in ["doc.search", "doc.decisions", "send_chat_message"] {
+                assert!(!command_differs_for_bots(method), "{method}");
+                assert_eq!(command_refusal(method, access), None, "{method}");
             }
         }
     }
