@@ -3,7 +3,8 @@
   "load_error": "Não foi possível carregar a visão geral: {{message}}",
   "retry": "Tentar de novo",
   "common": {
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "close": "Fechar"
   },
   "link": {
     "needs_you_one": "{{count}} item precisa de você. Veja na Visão geral",
@@ -94,6 +95,9 @@
     "action_task": "Para {{title}}",
     "mark_done": "Marcar como feito",
     "add_note": "Adicionar uma nota",
+    "read_full": "Ler tudo",
+    "detail_action_title": "Ação necessária",
+    "waiting_for": "Aguardando há {{duration}}",
     "open_task": "Abrir a tarefa",
     "unblocks_one": "desbloqueia {{count}}",
     "unblocks_other": "desbloqueia {{count}}",

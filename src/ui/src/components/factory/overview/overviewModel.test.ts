@@ -7,6 +7,9 @@ import {
   laneView,
   leadDecisions,
   leadLine,
+  needFullText,
+  needHasMore,
+  needItemKey,
   needView,
   notRunning,
   pulseFor,
@@ -367,5 +370,39 @@ describe("leadDecisions", () => {
 
   it("returns empty when neither overview nor snapshot has decisions", () => {
     expect(leadDecisions(makeOverview({ decisions: [] }), makeSnapshot())).toEqual([]);
+  });
+});
+
+describe("need detail helpers", () => {
+  it("falls back to summary when body is absent or blank", () => {
+    expect(needFullText(makeNeed({ summary: "Short action" }))).toBe("Short action");
+    expect(needFullText(makeNeed({ summary: "Short action", body: null }))).toBe("Short action");
+    expect(needFullText(makeNeed({ summary: "Short action", body: "   " }))).toBe("Short action");
+    expect(needHasMore(makeNeed({ summary: "Short action" }))).toBe(false);
+    expect(needHasMore(makeNeed({ summary: "Short action", body: "Short action" }))).toBe(false);
+  });
+
+  it("returns the full body and flags hasMore when truncated or multi-line", () => {
+    const truncated = makeNeed({
+      summary: "Add vars: NATS_URL, NATS_…",
+      body: "Add vars: NATS_URL, NATS_NKEY_SEED, NATS_SUBJECT",
+    });
+    expect(needFullText(truncated)).toBe("Add vars: NATS_URL, NATS_NKEY_SEED, NATS_SUBJECT");
+    expect(needHasMore(truncated)).toBe(true);
+
+    const multiline = makeNeed({
+      summary: "Add the CI secret",
+      body: "Add the CI secret\nStep 1: open settings\nStep 2: paste token",
+    });
+    expect(needFullText(multiline)).toBe("Add the CI secret\nStep 1: open settings\nStep 2: paste token");
+    expect(needHasMore(multiline)).toBe(true);
+  });
+
+  it("builds stable keys preferring event_id, then run_id, then fallback tuple", () => {
+    expect(needItemKey(makeNeed({ event_id: 42, run_id: "r1" }), 0)).toBe("event:42");
+    expect(needItemKey(makeNeed({ event_id: null, run_id: "r1" }), 0)).toBe("run:r1");
+    expect(needItemKey(makeNeed({ event_id: null, run_id: null, task_id: "t1", since: "2026-12-07T09:00:00Z" }), 2)).toBe(
+      "action:t1:2026-12-07T09:00:00Z:2",
+    );
   });
 });

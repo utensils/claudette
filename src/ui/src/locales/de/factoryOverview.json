@@ -3,7 +3,8 @@
   "load_error": "Die Übersicht konnte nicht geladen werden: {{message}}",
   "retry": "Erneut versuchen",
   "common": {
-    "cancel": "Abbrechen"
+    "cancel": "Abbrechen",
+    "close": "Schließen"
   },
   "link": {
     "needs_you_one": "{{count}} Sache braucht Sie. Siehe Übersicht",
@@ -94,6 +95,9 @@
     "action_task": "Für {{title}}",
     "mark_done": "Als erledigt markieren",
     "add_note": "Notiz hinzufügen",
+    "read_full": "Vollständig lesen",
+    "detail_action_title": "Aktion erforderlich",
+    "waiting_for": "Wartet seit {{duration}}",
     "open_task": "Aufgabe öffnen",
     "unblocks_one": "gibt {{count}} frei",
     "unblocks_other": "gibt {{count}} frei",

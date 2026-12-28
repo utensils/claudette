@@ -281,6 +281,7 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
                     event: Option<&FactoryEvent>,
                     run: Option<&FactoryRun>,
                     summary: String,
+                    body: Option<String>,
                     since: &str| {
         let task = task_id.and_then(|t| task_of.get(t)).copied();
         let review = (kind == NeedKind::Approval)
@@ -305,6 +306,7 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
             run_id: run.map(|r| r.id.clone()),
             chat_session_id: run.and_then(|r| r.chat_session_id.clone()),
             summary,
+            body,
             since: since.to_string(),
             waiting_seconds: parse_time(since).map_or(0, |t| secs(t, now)),
             unblocks: task_id.map_or(0, |t| unblocks(t, &f.tasks)),
@@ -323,6 +325,7 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
                 .and_then(|c| c.pending_approval_action_id)
                 .is_some_and(|id| id == action.id)
         });
+        let trimmed = action.body.trim();
         push(
             if approval {
                 NeedKind::Approval
@@ -333,6 +336,7 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
             Some(action),
             None,
             one_line(&action.body, SUMMARY_CHARS),
+            (!trimmed.is_empty()).then(|| trimmed.to_string()),
             &action.created_at,
         );
     }
@@ -352,16 +356,19 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
             e.run_id.as_deref() == Some(run.id.as_str())
                 && data_str(e, "event") == Some(RUN_NEEDS_ATTENTION)
         });
+        let raw = note
+            .and_then(|n| data_str(n, "summary").or_else(|| data_str(n, "question")))
+            .or(f.questions.get(&run.id).map(String::as_str))
+            .or(note.map(|n| n.body.as_str()));
         push(
             NeedKind::Question,
             run.task_id.as_deref(),
             None,
             Some(run),
-            note.and_then(|n| data_str(n, "summary").or_else(|| data_str(n, "question")))
-                .or(f.questions.get(&run.id).map(String::as_str))
-                .or(note.map(|n| n.body.as_str()))
-                .map(|q| one_line(q, SUMMARY_CHARS))
-                .unwrap_or_default(),
+            raw.map(|q| one_line(q, SUMMARY_CHARS)).unwrap_or_default(),
+            raw.map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
             note.map_or(run.activity_at(), |n| n.created_at.as_str()),
         );
     }
