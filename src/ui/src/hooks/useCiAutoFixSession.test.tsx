@@ -75,3 +75,21 @@ it.each([null, "gpt-5"])("keeps the backend of a fix that waits for a bot, with 
   expect(sends()).toHaveLength(2);
   expect(sends()[1]).toMatchObject({ content: "Fix CI", backendId: "codex", model });
 });
+
+it("saves the model before the tab opens, where its toolbar loads it from", async () => {
+  await renderUi(<Hooks />);
+  const saved = () =>
+    mocks.invoke.mock.calls.filter(([c]) => c === "set_app_setting").map(([, a]) => [a?.key, a?.value]);
+  let savedWhenOpened: unknown[] | undefined;
+  const stop = useAppStore.subscribe((s) => {
+    if (s.sessionsByWorkspace[WS]?.length) savedWhenOpened ??= saved();
+  });
+  const created = mocks.handlers.get("ci-auto-fix-session-created") as Handler;
+  const payload = { workspace_id: WS, session_id: CHAT, prompt: "Fix CI", failed_checks: [] };
+  await act(async () => created({ payload: { ...payload, model: "gpt-5", backend_id: "codex" } }));
+  stop();
+  expect(savedWhenOpened).toEqual([
+    [`model:${CHAT}`, "gpt-5"],
+    [`model_provider:${CHAT}`, "codex"],
+  ]);
+});
