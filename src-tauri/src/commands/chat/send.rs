@@ -2860,7 +2860,8 @@ pub async fn send_chat_message(
         &workspace_id,
         &chat_session_id,
         &ws.repository_id,
-    );
+    )
+    .with_fallback_anchor(&user_msg_id);
     let naming_target = crate::commands::agent_backends::resolve_naming_target(
         &db,
         &agent_settings.backend_runtime,
@@ -3745,9 +3746,18 @@ pub async fn send_chat_message(
                             usage.cache_creation_input_tokens,
                         );
                     }
-                    if let (Some(cost), Some(dur)) = (total_cost_usd, duration_ms) {
-                        let _ = db.update_chat_message_cost(msg_id, *cost, *dur);
-                    }
+                    let reported_cost = if claudette::usage::turn_attribution::ignore_reported_cost(
+                        turn_usage_tracker.backend_kind(),
+                    ) {
+                        None
+                    } else {
+                        *total_cost_usd
+                    };
+                    let _ = db.update_chat_message_cost_and_duration(
+                        msg_id,
+                        reported_cost,
+                        *duration_ms,
+                    );
                 }
 
                 let anchor_msg_id = last_assistant_msg_id.as_deref().unwrap_or(&user_msg_id);

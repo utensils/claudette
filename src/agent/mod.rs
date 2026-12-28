@@ -5,6 +5,7 @@ pub mod background;
 mod binary;
 mod claude_subagents;
 pub mod codex_app_server;
+mod codex_usage;
 pub mod detached_turn;
 mod environment;
 pub mod harness;

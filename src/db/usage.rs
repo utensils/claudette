@@ -12,17 +12,16 @@ use crate::usage::local_aggregate::{self, LocalAggregate};
 const CODEX_RATE_LIMITS_KEY: &str = "codex:rate_limits:snapshot";
 
 impl Database {
-    /// Aggregate input/output/cost across every assistant message in
-    /// the given chat session. See [`local_aggregate::session_totals`].
+    /// Aggregate input/output/cost across every turn in the given chat
+    /// session. See [`local_aggregate::session_totals_unified`].
     pub fn usage_session_totals(&self, chat_session_id: &str) -> Result<LocalAggregate> {
-        local_aggregate::session_totals(&self.conn, chat_session_id)
+        local_aggregate::session_totals_unified(&self.conn, chat_session_id)
     }
 
-    /// Aggregate input/output/cost across the workspace's assistant
-    /// messages over the trailing 24 hours.
-    /// See [`local_aggregate::workspace_24h_totals`].
+    /// Aggregate input/output/cost across the workspace over the trailing
+    /// 24 hours. See [`local_aggregate::workspace_24h_totals_unified`].
     pub fn usage_workspace_24h_totals(&self, workspace_id: &str) -> Result<LocalAggregate> {
-        local_aggregate::workspace_24h_totals(&self.conn, workspace_id)
+        local_aggregate::workspace_24h_totals_unified(&self.conn, workspace_id)
     }
 
     /// Load the most recently persisted Codex rate-limits snapshot.

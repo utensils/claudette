@@ -82,6 +82,15 @@ impl TurnUsageTracker {
         }
     }
 
+    pub(super) fn with_fallback_anchor(mut self, message_id: impl Into<String>) -> Self {
+        self.recorder = self.recorder.with_fallback_anchor(message_id);
+        self
+    }
+
+    pub(crate) fn backend_kind(&self) -> Option<claudette::agent_backend::AgentBackendKind> {
+        self.recorder.context().backend_kind
+    }
+
     /// Note the event and the loop's last persisted assistant message. On
     /// `Result`, end the turn and return its usage write, which runs after
     /// the event is forwarded ([`write_after_forward`]): no database access

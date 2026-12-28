@@ -132,9 +132,14 @@ impl TurnRecorder {
                     usage.cache_creation_input_tokens,
                 );
             }
-            if let (Some(cost), Some(dur)) = (total_cost_usd, duration_ms) {
-                let _ = db.update_chat_message_cost(msg_id, *cost, *dur);
-            }
+            let reported_cost = if claudette::usage::turn_attribution::ignore_reported_cost(
+                self.turn_usage.backend_kind(),
+            ) {
+                None
+            } else {
+                *total_cost_usd
+            };
+            let _ = db.update_chat_message_cost_and_duration(msg_id, reported_cost, *duration_ms);
         }
 
         self.factory_turn.observe(&event);

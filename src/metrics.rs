@@ -270,24 +270,34 @@ fn dashboard_metrics_with(
         Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64))
     })?;
 
-    let live_cost_30d: f64 = conn.query_row(
+    let turn_usage_cost_30d: f64 = conn.query_row(
         &format!(
-            "SELECT COALESCE(SUM(cost_usd), 0) FROM chat_messages
+            "SELECT COALESCE(SUM(cost_usd), 0) FROM turn_usage
          WHERE created_at >= {month_start}"
+        ),
+        [],
+        |row| row.get(0),
+    )?;
+    let legacy_live_cost_30d: f64 = conn.query_row(
+        &format!(
+            "SELECT COALESCE(SUM(m.cost_usd), 0) FROM chat_messages m
+         WHERE m.created_at >= {month_start}
+           AND NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.message_id = m.id)"
         ),
         [],
         |row| row.get(0),
     )?;
     let deleted_cost_30d: f64 = conn.query_row(
         &format!(
-            "SELECT COALESCE(SUM(total_cost_usd), 0) FROM deleted_workspace_summaries
-         WHERE last_message_at IS NOT NULL
-           AND last_message_at >= {month_start}"
+            "SELECT COALESCE(SUM(d.total_cost_usd), 0) FROM deleted_workspace_summaries d
+         WHERE d.last_message_at IS NOT NULL
+           AND d.last_message_at >= {month_start}
+           AND NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.workspace_id = d.workspace_id)"
         ),
         [],
         |row| row.get(0),
     )?;
-    let cost_30d_usd = live_cost_30d + deleted_cost_30d;
+    let cost_30d_usd = turn_usage_cost_30d + legacy_live_cost_30d + deleted_cost_30d;
 
     let success_rate_sql = format!(
         "{MERGED_SESSIONS_CTE}
@@ -395,11 +405,16 @@ fn daily_cost_30d(conn: &Connection) -> Result<Vec<f64>, rusqlite::Error> {
     let mut stmt = conn.prepare(
         "SELECT date(created_at, 'localtime') AS d, COALESCE(SUM(cost_usd), 0)
          FROM (
-             SELECT created_at, cost_usd FROM chat_messages
+             SELECT created_at, cost_usd FROM turn_usage
              UNION ALL
-             SELECT last_message_at AS created_at, total_cost_usd AS cost_usd
-             FROM deleted_workspace_summaries
-             WHERE last_message_at IS NOT NULL
+             SELECT m.created_at, m.cost_usd
+             FROM chat_messages m
+             WHERE NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.message_id = m.id)
+             UNION ALL
+             SELECT d.last_message_at AS created_at, d.total_cost_usd AS cost_usd
+             FROM deleted_workspace_summaries d
+             WHERE d.last_message_at IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.workspace_id = d.workspace_id)
          )
          WHERE created_at >= datetime('now', 'localtime', 'start of day', '-29 days', 'utc')
          GROUP BY d",
@@ -585,16 +600,27 @@ fn repo_leaderboard(
             UNION SELECT DISTINCT repository_id FROM agent_commits
             UNION SELECT DISTINCT repository_id FROM deleted_workspace_summaries
             UNION SELECT DISTINCT w.repository_id FROM chat_messages m JOIN workspaces w ON w.id = m.workspace_id
+            UNION SELECT DISTINCT repository_id FROM turn_usage WHERE repository_id IS NOT NULL
         ),
         chat_agg AS (
             SELECT w.repository_id,
-                   COALESCE(SUM(m.cost_usd), 0) AS total_cost_usd,
+                   COALESCE(SUM(CASE
+                       WHEN NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.message_id = m.id)
+                       THEN m.cost_usd ELSE 0 END), 0) AS total_cost_usd,
                    COALESCE(SUM(COALESCE(m.input_tokens, 0)), 0) AS total_input_tokens,
                    COALESCE(SUM(COALESCE(m.output_tokens, 0)), 0) AS total_output_tokens
             FROM chat_messages m
             JOIN workspaces w ON w.id = m.workspace_id
             WHERE (?1 IS NULL OR m.created_at >= {start})
             GROUP BY w.repository_id
+        ),
+        turn_agg AS (
+            SELECT repository_id,
+                   COALESCE(SUM(cost_usd), 0) AS total_cost_usd
+            FROM turn_usage
+            WHERE repository_id IS NOT NULL
+              AND (?1 IS NULL OR created_at >= {start})
+            GROUP BY repository_id
         ),
         live AS (
             SELECT r.repository_id,
@@ -603,22 +629,25 @@ fn repo_leaderboard(
                 (SELECT COUNT(*) FROM agent_commits  c WHERE c.repository_id = r.repository_id
                     AND (?1 IS NULL OR (date(c.committed_at, 'localtime') >= date('now', 'localtime', '-' || ?1 || ' days')
                         AND date(c.committed_at, 'localtime') <= date('now', 'localtime')))) AS commits,
-                COALESCE(ca.total_cost_usd, 0) AS total_cost_usd,
+                COALESCE(ca.total_cost_usd, 0) + COALESCE(ta.total_cost_usd, 0) AS total_cost_usd,
                 COALESCE(ca.total_input_tokens, 0) AS total_input_tokens,
                 COALESCE(ca.total_output_tokens, 0) AS total_output_tokens
             FROM repo_ids r
             LEFT JOIN chat_agg ca ON ca.repository_id = r.repository_id
+            LEFT JOIN turn_agg ta ON ta.repository_id = r.repository_id
         ),
         deleted AS (
-            SELECT repository_id,
-                COALESCE(SUM(sessions_started), 0) AS sessions,
-                COALESCE(SUM(commits_made),    0) AS commits,
-                COALESCE(SUM(total_cost_usd),  0) AS total_cost_usd,
-                COALESCE(SUM(total_input_tokens),  0) AS total_input_tokens,
-                COALESCE(SUM(total_output_tokens), 0) AS total_output_tokens
-            FROM deleted_workspace_summaries
-            WHERE (?1 IS NULL OR (last_message_at IS NOT NULL AND last_message_at >= {start}))
-            GROUP BY repository_id
+            SELECT d.repository_id,
+                COALESCE(SUM(d.sessions_started), 0) AS sessions,
+                COALESCE(SUM(d.commits_made),    0) AS commits,
+                COALESCE(SUM(CASE
+                    WHEN NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.workspace_id = d.workspace_id)
+                    THEN d.total_cost_usd ELSE 0 END), 0) AS total_cost_usd,
+                COALESCE(SUM(d.total_input_tokens),  0) AS total_input_tokens,
+                COALESCE(SUM(d.total_output_tokens), 0) AS total_output_tokens
+            FROM deleted_workspace_summaries d
+            WHERE (?1 IS NULL OR (d.last_message_at IS NOT NULL AND d.last_message_at >= {start}))
+            GROUP BY d.repository_id
         ),
         merged AS (
             SELECT repository_id, sessions, commits, total_cost_usd,
@@ -1882,5 +1911,82 @@ mod tests {
         assert_eq!(v["chatCount"], 2);
         assert_eq!(v["totalTokens"], 3);
         assert_eq!(v["costUsd"], 0.5);
+    }
+
+    #[test]
+    fn spend_metrics_prefer_turn_usage_and_avoid_double_counting_live_or_deleted() {
+        let _tz_lock = local_tz_lock();
+        let (_dir, path) = setup_db();
+        let conn = Connection::open(&path).unwrap();
+        insert_repo(&conn, "r");
+        insert_workspace(&conn, "ws1", "r");
+
+        // 1. Legacy turn only in chat_messages ($1.00).
+        exec(
+            &conn,
+            "INSERT INTO chat_messages (id, workspace_id, chat_session_id, role, content, cost_usd, input_tokens, output_tokens, created_at)
+             VALUES ('legacy', 'ws1', 'ws1-sess', 'assistant', 'a', 1.0, 100, 50, datetime('now'))",
+        );
+        // 2. Modern Claude turn in both chat_messages and turn_usage ($0.50 — count once).
+        exec(
+            &conn,
+            "INSERT INTO chat_messages (id, workspace_id, chat_session_id, role, content, cost_usd, input_tokens, output_tokens, created_at)
+             VALUES ('claude1', 'ws1', 'ws1-sess', 'assistant', 'a', 0.5, 100, 50, datetime('now'))",
+        );
+        exec(
+            &conn,
+            "INSERT INTO turn_usage (message_id, chat_session_id, workspace_id, repository_id, cost_usd, cost_source, input_tokens, output_tokens, created_at)
+             VALUES ('claude1', 'ws1-sess', 'ws1', 'r', 0.5, 'reported', 100, 50, datetime('now'))",
+        );
+        // 3. Modern Codex turn: chat_messages.cost_usd is NULL, turn_usage has $0.75 estimate.
+        exec(
+            &conn,
+            "INSERT INTO chat_messages (id, workspace_id, chat_session_id, role, content, cost_usd, input_tokens, output_tokens, created_at)
+             VALUES ('codex1', 'ws1', 'ws1-sess', 'assistant', 'a', NULL, 200, 100, datetime('now'))",
+        );
+        exec(
+            &conn,
+            "INSERT INTO turn_usage (message_id, chat_session_id, workspace_id, repository_id, cost_usd, cost_source, input_tokens, output_tokens, created_at)
+             VALUES ('codex1', 'ws1-sess', 'ws1', 'r', 0.75, 'estimated', 200, 100, datetime('now'))",
+        );
+        // 4. Modern Ollama turn: stale bogus chat_messages.cost_usd ($9.99) is overridden by NULL turn_usage.
+        exec(
+            &conn,
+            "INSERT INTO chat_messages (id, workspace_id, chat_session_id, role, content, cost_usd, input_tokens, output_tokens, created_at)
+             VALUES ('ollama1', 'ws1', 'ws1-sess', 'assistant', 'a', 9.99, 50, 50, datetime('now'))",
+        );
+        exec(
+            &conn,
+            "INSERT INTO turn_usage (message_id, chat_session_id, workspace_id, repository_id, cost_usd, cost_source, input_tokens, output_tokens, created_at)
+             VALUES ('ollama1', 'ws1-sess', 'ws1', 'r', NULL, NULL, 50, 50, datetime('now'))",
+        );
+        // 5. Deleted workspace with surviving turn_usage ($2.00) AND a deleted summary ($2.00) — count once.
+        exec(
+            &conn,
+            "INSERT INTO deleted_workspace_summaries (id, workspace_id, workspace_name, repository_id, workspace_created_at, total_cost_usd, total_input_tokens, total_output_tokens, last_message_at)
+             VALUES ('d-tu', 'gone-tu', 'gone-tu', 'r', datetime('now','-5 days'), 2.0, 500, 100, datetime('now'))",
+        );
+        exec(
+            &conn,
+            "INSERT INTO turn_usage (message_id, chat_session_id, workspace_id, repository_id, cost_usd, cost_source, input_tokens, output_tokens, created_at)
+             VALUES ('gone-m1', 'gone-s1', 'gone-tu', 'r', 2.0, 'reported', 500, 100, datetime('now'))",
+        );
+
+        // Expected live ws1: 1.0 + 0.5 + 0.75 + 0.0 = 2.25. Total with gone-tu: 4.25.
+        let dash = dashboard_metrics(&path).unwrap();
+        assert!(
+            (dash.cost_30d_usd - 4.25).abs() < 1e-6,
+            "got {}",
+            dash.cost_30d_usd
+        );
+        let today_bar = *dash.cost_daily_30d.last().unwrap();
+        assert!((today_bar - 4.25).abs() < 1e-6, "today bar got {today_bar}");
+
+        let analytics = analytics_metrics(&path).unwrap();
+        assert!((analytics.repo_leaderboard[0].total_cost_usd - 4.25).abs() < 1e-6);
+
+        let totals = workspace_usage_totals(&path, &ids(&["ws1", "gone-tu"]), None).unwrap();
+        assert!((totals["ws1"].cost_usd - 2.25).abs() < 1e-6);
+        assert!((totals["gone-tu"].cost_usd - 2.0).abs() < 1e-6);
     }
 }

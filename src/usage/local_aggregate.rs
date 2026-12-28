@@ -94,6 +94,69 @@ pub fn workspace_24h_totals(
     )
 }
 
+/// Unified session totals: prefers `turn_usage` rows (accurate per-turn
+/// tokens and per-model cost) and adds any legacy pre-`turn_usage`
+/// `chat_messages` rows whose `id` is not in `turn_usage`.
+pub fn session_totals_unified(
+    conn: &Connection,
+    chat_session_id: &str,
+) -> rusqlite::Result<LocalAggregate> {
+    fetch_aggregate(
+        conn,
+        "SELECT
+            COALESCE(SUM(input_tokens),          0),
+            COALESCE(SUM(output_tokens),         0),
+            COALESCE(SUM(cache_read_tokens),     0),
+            COALESCE(SUM(cache_creation_tokens), 0),
+            COALESCE(SUM(cost_usd),              0.0),
+            COUNT(*)
+         FROM (
+            SELECT input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd
+            FROM turn_usage
+            WHERE chat_session_id = ?1
+            UNION ALL
+            SELECT m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_creation_tokens, m.cost_usd
+            FROM chat_messages m
+            WHERE m.chat_session_id = ?1
+              AND m.role = 'assistant'
+              AND NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.message_id = m.id)
+         )",
+        params![chat_session_id],
+    )
+}
+
+/// Unified trailing-24h workspace totals: prefers `turn_usage` rows and adds
+/// any legacy pre-`turn_usage` `chat_messages` rows not present in `turn_usage`.
+pub fn workspace_24h_totals_unified(
+    conn: &Connection,
+    workspace_id: &str,
+) -> rusqlite::Result<LocalAggregate> {
+    fetch_aggregate(
+        conn,
+        "SELECT
+            COALESCE(SUM(input_tokens),          0),
+            COALESCE(SUM(output_tokens),         0),
+            COALESCE(SUM(cache_read_tokens),     0),
+            COALESCE(SUM(cache_creation_tokens), 0),
+            COALESCE(SUM(cost_usd),              0.0),
+            COUNT(*)
+         FROM (
+            SELECT input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd
+            FROM turn_usage
+            WHERE workspace_id = ?1
+              AND created_at >= datetime('now', '-1 day')
+            UNION ALL
+            SELECT m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_creation_tokens, m.cost_usd
+            FROM chat_messages m
+            WHERE m.workspace_id = ?1
+              AND m.role = 'assistant'
+              AND m.created_at >= datetime('now', '-1 day')
+              AND NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.message_id = m.id)
+         )",
+        params![workspace_id],
+    )
+}
+
 fn fetch_aggregate(
     conn: &Connection,
     sql: &str,
@@ -177,7 +240,12 @@ pub fn snapshot_from_locals(
             return agg.cost_usd;
         }
         match pricing {
-            Some(p) => p.cost(agg.input_tokens, agg.output_tokens),
+            Some(p) => p.cost_with_cache(
+                agg.input_tokens,
+                agg.output_tokens,
+                agg.cache_read_tokens,
+                agg.cache_creation_tokens,
+            ),
             None => 0.0,
         }
     };

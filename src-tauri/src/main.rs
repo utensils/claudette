@@ -1291,6 +1291,7 @@ fn main() {
             commands::metrics::get_workspace_metrics_batch,
             commands::metrics::get_analytics_metrics,
             commands::metrics::get_usage_breakdown,
+            commands::metrics::get_session_cost,
             commands::metrics::get_workspace_usage_totals,
             commands::metrics::get_metric_detail,
             // Diff

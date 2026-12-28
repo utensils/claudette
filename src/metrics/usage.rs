@@ -98,30 +98,50 @@ fn workspace_usage_totals_with(
         }
     }
 
-    let (live_window, deleted_window) = match &since {
+    let (live_window, tu_window, deleted_window) = match &since {
         Some(s) => (
+            format!("AND m.created_at >= {s}"),
             format!("AND created_at >= {s}"),
-            format!("AND last_message_at IS NOT NULL AND last_message_at >= {s}"),
+            format!("AND d.last_message_at IS NOT NULL AND d.last_message_at >= {s}"),
         ),
-        None => (String::new(), String::new()),
+        None => (String::new(), String::new(), String::new()),
     };
-    let live_sql = format!(
+    // Authoritative per-turn usage (reported Claude deltas, estimated Codex /
+    // Antigravity / gateway costs, NULL for Ollama/local).
+    let turn_usage_sql = format!(
         "SELECT workspace_id,
                 COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0),
                 COALESCE(SUM(cost_usd), 0)
-         FROM chat_messages
-         WHERE workspace_id IN ({placeholders}) {live_window}
+         FROM turn_usage
+         WHERE workspace_id IN ({placeholders}) {tu_window}
          GROUP BY workspace_id"
     );
+    // Legacy chat_messages rows recorded before `turn_usage` existed.
+    // Excluding rows whose `id` exists in `turn_usage` prevents double-counting
+    // modern turns and ensures `turn_usage`'s cost (including NULL for local
+    // backends) wins over any raw `chat_messages.cost_usd`.
+    let live_sql = format!(
+        "SELECT m.workspace_id,
+                COALESCE(SUM(COALESCE(m.input_tokens, 0) + COALESCE(m.output_tokens, 0)), 0),
+                COALESCE(SUM(m.cost_usd), 0)
+         FROM chat_messages m
+         WHERE m.workspace_id IN ({placeholders}) {live_window}
+           AND NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.message_id = m.id)
+         GROUP BY m.workspace_id"
+    );
+    // Frozen summaries for workspaces deleted before `turn_usage` existed.
+    // `turn_usage` outlives deleted workspaces, so skip summaries whose
+    // workspace already has `turn_usage` rows.
     let deleted_sql = format!(
-        "SELECT workspace_id,
-                COALESCE(SUM(COALESCE(total_input_tokens, 0) + COALESCE(total_output_tokens, 0)), 0),
-                COALESCE(SUM(total_cost_usd), 0)
-         FROM deleted_workspace_summaries
-         WHERE workspace_id IN ({placeholders}) {deleted_window}
-         GROUP BY workspace_id"
+        "SELECT d.workspace_id,
+                COALESCE(SUM(COALESCE(d.total_input_tokens, 0) + COALESCE(d.total_output_tokens, 0)), 0),
+                COALESCE(SUM(d.total_cost_usd), 0)
+         FROM deleted_workspace_summaries d
+         WHERE d.workspace_id IN ({placeholders}) {deleted_window}
+           AND NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.workspace_id = d.workspace_id)
+         GROUP BY d.workspace_id"
     );
-    for sql in [live_sql, deleted_sql] {
+    for sql in [turn_usage_sql, live_sql, deleted_sql] {
         let mut stmt = conn.prepare(&sql)?;
         for row in stmt.query_map(params.as_slice(), |row| {
             Ok((
