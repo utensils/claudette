@@ -697,3 +697,39 @@ fn count_lines(path: &Path, left: &mut u64) -> std::io::Result<Option<u32>> {
     }
     Ok(lines.count())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Git cannot be started here, so an answer means that it was not needed.
+    #[tokio::test]
+    async fn git_is_not_asked_about_lines_when_no_file_has_any() {
+        let dir = tempfile::tempdir().unwrap();
+        super::super::tests::git(dir.path(), &["init"]);
+        crate::code_trust::write_marker(dir.path()).unwrap();
+        std::fs::write(dir.path().join(".git/config"), "[broken").unwrap();
+        let git = Git::in_worktree(dir.path().to_str().unwrap());
+        let index = Index {
+            git: git.await.unwrap(),
+            dir: Scratch(Some(tempfile::tempdir().unwrap())),
+        };
+        let tracked = |status, lines| Tracked {
+            file: ChangedFile {
+                path: "a".into(),
+                status,
+                previous_path: None,
+                lines_added: lines,
+                lines_removed: lines,
+            },
+            blob: b"0".into(),
+        };
+        let mut none = [
+            tracked(ChangeStatus::Deleted, Some(3)),
+            tracked(ChangeStatus::Modified, None),
+        ];
+        assert_eq!(index.drop_unordinary(&mut none).await, Ok(()));
+        let mut one = [tracked(ChangeStatus::Modified, Some(3))];
+        index.drop_unordinary(&mut one).await.unwrap_err();
+    }
+}

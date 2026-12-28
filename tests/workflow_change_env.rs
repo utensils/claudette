@@ -21,10 +21,6 @@ struct Outside {
 }
 
 impl Outside {
-    /// What each git started: one file for each process.
-    fn trace(&self) -> PathBuf {
-        self.dir.path().join("trace")
-    }
     /// Written by the programs a worktree brings.
     fn intruders(&self) -> PathBuf {
         self.dir.path().join("intruders")
@@ -46,7 +42,6 @@ fn outside() -> &'static Outside {
         let dir = tempfile::tempdir().unwrap();
         let tools = dir.path().join("tools");
         std::fs::create_dir(&tools).unwrap();
-        std::fs::create_dir(dir.path().join("trace")).unwrap();
         for tool in ["git-lfs", "claudette-test-filter"] {
             executable(&tools.join(tool), FILTER);
         }
@@ -57,7 +52,6 @@ fn outside() -> &'static Outside {
         unsafe {
             std::env::set_var("PATH", short);
             std::env::set_var("SHELL", "/usr/bin/false");
-            std::env::set_var("GIT_TRACE2_EVENT", dir.path().join("trace"));
         }
         let vars = [
             ("PATH", format!(".:bin:{}", tools.display())),
@@ -188,32 +182,4 @@ async fn an_untrusted_worktree_gets_nothing_run_through_the_users_shell() {
     );
     let ran = std::fs::read_to_string(outside.intruders()).unwrap_or_default();
     assert_eq!(ran, "");
-}
-
-/// Git processes in `dir` that ran `command`.
-fn started(dir: &Path, command: &str) -> usize {
-    let traces = std::fs::read_dir(outside().trace()).unwrap();
-    let texts = traces.map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap());
-    let texts: Vec<String> = texts.collect();
-    let lines = texts.iter().flat_map(|text| text.lines());
-    lines
-        .filter(|line| line.contains(r#""event":"start""#))
-        .filter(|line| line.contains(dir.to_str().unwrap()))
-        .filter(|line| line.contains(&format!("\"{command}\"")))
-        .count()
-}
-
-#[tokio::test]
-async fn nothing_is_looked_at_when_no_tracked_file_has_lines_to_check() {
-    outside();
-    let dir = repository();
-    let d = dir.path();
-    write(d, "new.rs", "a\n");
-    std::fs::remove_file(d.join("b.rs")).unwrap();
-    assert_eq!(read(d).await.len(), 2);
-    assert_eq!(started(d, "cat-file"), 0);
-    // It is seen when it runs.
-    write(d, "a.bin", "changed\n");
-    assert_eq!(read(d).await.len(), 3);
-    assert_eq!(started(d, "cat-file"), 1);
 }
