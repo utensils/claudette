@@ -149,7 +149,7 @@ impl Taken {
     /// The processes are gone, so the session no longer counts as working.
     /// False when a new turn began in it meanwhile: that one's tasks are its
     /// own and stay.
-    fn is_gone(self, session: &mut AgentSessionState) -> bool {
+    fn finish(self, session: &mut AgentSessionState) -> bool {
         drop(self.guard);
         if session.persistent_session.is_none() && session.active_pid.is_none() {
             session.forget_background_tasks();
@@ -199,7 +199,7 @@ async fn end_background_work(
 
     let (session_id, tasks) = (taken.session_id.clone(), taken.tasks.clone());
     if let Some(session) = state.agents.write().await.get_mut(chat_session_id) {
-        taken.is_gone(session);
+        taken.finish(session);
     }
     if !session_id.is_empty()
         && let Ok(db) = Database::open(&state.db_path)
@@ -309,7 +309,7 @@ async fn end_sessions(
                 let Some(session) = agents.get_mut(&id) else {
                     continue;
                 };
-                if taken.is_gone(session) {
+                if taken.finish(session) {
                     super::send::turn_usage::forget([&id]);
                     agents.remove(&id);
                 } else if ending == Ending::Closed {

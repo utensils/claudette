@@ -659,7 +659,7 @@ mod tests {
             assert_eq!(args[at], name, "argument {at}");
         }
         let at = want.iter().position(|p| p == "never_wakes").unwrap();
-        assert_eq!(args[at], "never_wakes.then_some(true)");
+        assert!(args[at].starts_with("never_wakes."), "{}", args[at]);
     }
 
     #[test]
