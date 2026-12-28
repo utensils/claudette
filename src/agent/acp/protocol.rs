@@ -13,7 +13,9 @@ use crate::agent_backend::AgentBackendModel;
 use crate::agent::codex_app_server::{
     CODEX_COMMAND_APPROVAL_TOOL, CODEX_FILE_CHANGE_APPROVAL_TOOL, CODEX_PERMISSIONS_APPROVAL_TOOL,
 };
-use crate::agent::{AgentEvent, ControlRequestInner, FileAttachment, StreamEvent, TokenUsage};
+use crate::agent::{
+    AgentEvent, ControlRequestInner, FileAttachment, StreamEvent, TokenUsage, TokenUsageIteration,
+};
 
 pub const ACP_PROTOCOL_VERSION: i64 = 1;
 pub const MAX_ACP_STDOUT_PREAMBLE_LINES: usize = 256;
@@ -653,6 +655,7 @@ pub(crate) fn resolve_legacy_mode_id(
 pub(crate) fn token_usage_from_prompt_result(
     result: &Value,
     last_window: Option<u64>,
+    last_context_used: Option<u64>,
 ) -> Option<TokenUsage> {
     let usage = result.get("usage")?;
     let input_tokens = usage
@@ -666,6 +669,30 @@ pub(crate) fn token_usage_from_prompt_result(
     let cache_read = usage.get("cachedReadTokens").and_then(Value::as_u64);
     let cache_write = usage.get("cachedWriteTokens").and_then(Value::as_u64);
     let total_tokens = usage.get("totalTokens").and_then(Value::as_u64);
+    let aggregate_nonzero = total_tokens.unwrap_or(0) > 0
+        || input_tokens > 0
+        || output_tokens > 0
+        || cache_read.unwrap_or(0) > 0
+        || cache_write.unwrap_or(0) > 0;
+    // ACP `session/prompt` result.usage aggregates tokens across every model
+    // call in the turn, while `usage_update.used` reports point-in-time
+    // context fill. Populate `iterations[0]` with the latest context fill so
+    // the ContextMeter and assistant-message reload fallback reflect actual
+    // context occupancy, while top-level fields remain the turn aggregate for
+    // spend attribution and TurnFooter. Ignore a startup-only `used: 0` when
+    // the turn actually consumed tokens.
+    let iterations = last_context_used
+        .filter(|&used| used > 0 || !aggregate_nonzero)
+        .map(|used| {
+            vec![TokenUsageIteration {
+                total_tokens: Some(used),
+                input_tokens: used,
+                output_tokens: 0,
+                cache_creation_input_tokens: None,
+                cache_read_input_tokens: None,
+                model_context_window: last_window,
+            }]
+        });
     Some(TokenUsage {
         total_tokens,
         input_tokens,
@@ -673,7 +700,7 @@ pub(crate) fn token_usage_from_prompt_result(
         cache_creation_input_tokens: cache_write,
         cache_read_input_tokens: cache_read,
         model_context_window: last_window,
-        iterations: None,
+        iterations,
     })
 }
 
@@ -1355,5 +1382,78 @@ mod tests {
         assert!(!acp_user_input_response_allows(&form, &answer("Allow")));
         let claude = json!({ "questions": [{ "question": "q" }] });
         assert!(!acp_user_input_response_allows(&claude, &answer("Allow")));
+    }
+
+    #[test]
+    fn token_usage_from_prompt_result_preserves_aggregate_and_sets_context_iteration() {
+        // Multi-iteration turn where `result.usage` sums every LLM call in the
+        // turn (exceeding the 1 MiB context window), while the latest
+        // `usage_update` reported the true 120k context occupancy.
+        let result = json!({
+            "stopReason": "end_turn",
+            "usage": {
+                "inputTokens": 40_000,
+                "outputTokens": 5_000,
+                "cachedReadTokens": 1_200_000,
+                "cachedWriteTokens": 0,
+                "totalTokens": 1_245_000,
+            }
+        });
+        let usage = token_usage_from_prompt_result(&result, Some(1_048_576), Some(120_000))
+            .expect("usage should parse");
+
+        // Top-level fields stay the turn aggregate for spend attribution.
+        assert_eq!(usage.total_tokens, Some(1_245_000));
+        assert_eq!(usage.input_tokens, 40_000);
+        assert_eq!(usage.output_tokens, 5_000);
+        assert_eq!(usage.cache_read_input_tokens, Some(1_200_000));
+        assert_eq!(usage.cache_creation_input_tokens, Some(0));
+        assert_eq!(usage.model_context_window, Some(1_048_576));
+
+        // `iterations[0]` carries the point-in-time context fill for the meter.
+        assert_eq!(
+            usage.iterations,
+            Some(vec![TokenUsageIteration {
+                total_tokens: Some(120_000),
+                input_tokens: 120_000,
+                output_tokens: 0,
+                cache_creation_input_tokens: None,
+                cache_read_input_tokens: None,
+                model_context_window: Some(1_048_576),
+            }])
+        );
+    }
+
+    #[test]
+    fn token_usage_from_prompt_result_omits_iteration_when_context_fill_missing_or_startup_zero() {
+        let result = json!({
+            "usage": {
+                "inputTokens": 5_000,
+                "outputTokens": 200,
+                "totalTokens": 5_200,
+            }
+        });
+        let without_update =
+            token_usage_from_prompt_result(&result, Some(1_048_576), None).unwrap();
+        assert_eq!(without_update.iterations, None);
+
+        let with_startup_zero =
+            token_usage_from_prompt_result(&result, Some(1_048_576), Some(0)).unwrap();
+        assert_eq!(with_startup_zero.iterations, None);
+
+        // Zero context fill is preserved when the turn itself reported zero tokens.
+        let zero_result = json!({
+            "usage": {
+                "inputTokens": 0,
+                "outputTokens": 0,
+                "totalTokens": 0,
+            }
+        });
+        let zero_turn =
+            token_usage_from_prompt_result(&zero_result, Some(1_048_576), Some(0)).unwrap();
+        assert_eq!(
+            zero_turn.iterations.as_ref().map(|v| v[0].total_tokens),
+            Some(Some(0))
+        );
     }
 }

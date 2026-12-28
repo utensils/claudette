@@ -354,6 +354,12 @@ impl Database {
         Ok(())
     }
 
+    /// Backfill per-message token usage from a `Result` event only when the
+    /// message has no persisted usage at all. Updating atomically (rather than
+    /// per-column `COALESCE`) avoids grafting `cache_read_tokens` /
+    /// `cache_creation_tokens` from a turn-level `Result` onto a message whose
+    /// `input_tokens` already holds an inclusive context-fill snapshot (such
+    /// as ACP `usage_update`).
     #[allow(dead_code)]
     pub fn update_chat_message_usage_if_missing(
         &self,
@@ -365,11 +371,15 @@ impl Database {
     ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "UPDATE chat_messages
-             SET input_tokens = COALESCE(input_tokens, ?1),
-                 output_tokens = COALESCE(output_tokens, ?2),
-                 cache_read_tokens = COALESCE(cache_read_tokens, ?3),
-                 cache_creation_tokens = COALESCE(cache_creation_tokens, ?4)
-             WHERE id = ?5",
+             SET input_tokens = ?1,
+                 output_tokens = ?2,
+                 cache_read_tokens = ?3,
+                 cache_creation_tokens = ?4
+             WHERE id = ?5
+               AND input_tokens IS NULL
+               AND output_tokens IS NULL
+               AND cache_read_tokens IS NULL
+               AND cache_creation_tokens IS NULL",
             params![
                 input_tokens as i64,
                 output_tokens as i64,
@@ -1175,15 +1185,35 @@ mod tests {
     #[test]
     fn test_update_chat_message_usage_if_missing_preserves_existing_values() {
         let db = setup_db_with_workspace();
+        // Mirrors an ACP assistant message persisted from `usage_update`:
+        // `input_tokens` already holds the inclusive context fill and cache
+        // columns are intentionally NULL.
         let mut msg = make_chat_msg(&db, "mt3", "w1", ChatRole::Assistant, "hello");
-        msg.input_tokens = Some(12);
+        msg.input_tokens = Some(18_709);
+        msg.output_tokens = Some(0);
         db.insert_chat_message(&msg).unwrap();
 
-        db.update_chat_message_usage_if_missing("mt3", 100, 20, Some(30), Some(40))
+        db.update_chat_message_usage_if_missing("mt3", 4_759, 92, Some(31_932), Some(0))
             .unwrap();
 
         let msgs = db.list_chat_messages("w1").unwrap();
-        assert_eq!(msgs[0].input_tokens, Some(12));
+        assert_eq!(msgs[0].input_tokens, Some(18_709));
+        assert_eq!(msgs[0].output_tokens, Some(0));
+        assert_eq!(msgs[0].cache_read_tokens, None);
+        assert_eq!(msgs[0].cache_creation_tokens, None);
+    }
+
+    #[test]
+    fn test_update_chat_message_usage_if_missing_backfills_when_all_columns_null() {
+        let db = setup_db_with_workspace();
+        let msg = make_chat_msg(&db, "mt4", "w1", ChatRole::Assistant, "hello");
+        db.insert_chat_message(&msg).unwrap();
+
+        db.update_chat_message_usage_if_missing("mt4", 100, 20, Some(30), Some(40))
+            .unwrap();
+
+        let msgs = db.list_chat_messages("w1").unwrap();
+        assert_eq!(msgs[0].input_tokens, Some(100));
         assert_eq!(msgs[0].output_tokens, Some(20));
         assert_eq!(msgs[0].cache_read_tokens, Some(30));
         assert_eq!(msgs[0].cache_creation_tokens, Some(40));
