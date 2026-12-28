@@ -111,7 +111,7 @@ mod tests {
         assert!(alive(command));
 
         // Not while a Stop is about to end it with its commands.
-        let stop = state.agents.read().await[&bot].teardown.begin();
+        let stop = state.agents.read().await[&bot].teardown.begin("w1");
         assert!(reset(&state, &bot, pid).await.is_none());
         let agents = state.agents.read().await;
         assert!(agents[&bot].persistent_session.is_some());

@@ -206,18 +206,27 @@ impl WorkflowTx<'_> {
         stored_run(self, run_id)
     }
 
+    /// Save the state that the event `seq` led to, after everything else that
+    /// follows from it. A run that moved on no longer waits. One whose agent
+    /// from before the event is still open does, for the same as before.
     pub fn save_state(
         &self,
         run_id: &str,
+        seq: i64,
         state: &str,
         status: WorkflowRunStatus,
         over: bool,
     ) -> rusqlite::Result<()> {
         let changed = self.execute(
             "UPDATE workflow_runs SET state_json = ?2, status = ?3, updated_at = ?4,
-                 ended_at = CASE WHEN ?5 THEN ?4 END
+                 ended_at = CASE WHEN ?5 THEN ?4 END,
+                 waiting_for = CASE WHEN NOT ?5 AND EXISTS (
+                     SELECT 1 FROM workflow_run_agents a
+                     JOIN workflow_actions x ON x.run_id = a.run_id AND x.action_id = a.action_id
+                     WHERE a.run_id = ?1 AND a.finished_at IS NULL AND x.event_seq < ?6
+                 ) THEN waiting_for END
              WHERE id = ?1 AND ended_at IS NULL",
-            params![run_id, state, status.as_str(), self.now, over],
+            params![run_id, state, status.as_str(), self.now, over, seq],
         )?;
         expect_one(changed)
     }
@@ -227,7 +236,7 @@ impl WorkflowTx<'_> {
     pub fn fail_run(&self, run_id: &str, reason: &str, error: &str) -> rusqlite::Result<()> {
         self.execute(
             "UPDATE workflow_runs SET status = ?2, end_reason = ?3, error = ?4,
-                 updated_at = ?5, ended_at = ?5
+                 waiting_for = NULL, updated_at = ?5, ended_at = ?5
              WHERE id = ?1 AND ended_at IS NULL",
             params![
                 run_id,

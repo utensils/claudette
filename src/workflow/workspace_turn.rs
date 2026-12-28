@@ -22,7 +22,7 @@
 //! that claimed it is alive, and after that for as long as its session still
 //! does something. Whatever ends the row (a report, Stop, the time limit, a
 //! failed send, a closed tab, an archived workspace) or the process therefore
-//! gives the turn back.
+//! gives the turn back. [`super::turn_signal`] only makes somebody look sooner.
 //!
 //! **Bots start in the order they were called.** Many tries can run at once,
 //! above all after a restart, so the order in which they come does not matter:
@@ -41,10 +41,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
-use tokio::sync::OwnedMutexGuard;
+use tokio::sync::{OwnedMutexGuard, watch};
 
-use super::executor::{claudette_is_running, session_bot, stored_access};
+use super::executor::{session_bot, stored_access};
 use super::store::{ClaimOwner, StoreError};
+use super::turn_signal::{Look, Signal};
 use crate::agent_host::SessionLiveness;
 use crate::db::Database;
 
@@ -135,12 +136,12 @@ impl Editor {
 #[derive(Default)]
 pub struct WorkspaceTurns {
     workspaces: Mutex<HashMap<String, Arc<WorkspaceTurn>>>,
-    /// Runs that found the workspace busy.
-    waiting: Mutex<HashSet<String>>,
+    signal: Arc<Signal>,
 }
 
-#[derive(Default)]
 struct WorkspaceTurn {
+    workspace_id: String,
+    signal: Arc<Signal>,
     /// Held while somebody finds out whether a turn may start.
     door: Arc<tokio::sync::Mutex<()>>,
     seen: Mutex<Seen>,
@@ -182,14 +183,25 @@ impl Drop for StartedTurn {
                 seen.starting.remove(&session);
             }
         }
+        drop(seen);
+        // It is live now, or its send failed.
+        turn.signal.changed(&turn.workspace_id);
     }
+}
+
+/// Why a bot has to wait.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Blocked {
+    pub blocker: Blocker,
+    /// What had changed in the workspace before that was found out.
+    pub seen: u64,
 }
 
 /// The turn is free, and stays so until this is dropped or recorded.
 pub(super) struct Taking {
     _door: OwnedMutexGuard<()>,
     turn: Arc<WorkspaceTurn>,
-    workspace_id: String,
+    seen: u64,
 }
 
 impl Taking {
@@ -201,13 +213,16 @@ impl Taking {
         db: &Database,
         editor: Editor,
         write: impl FnOnce(&Database) -> Result<bool, StoreError>,
-    ) -> Result<Result<bool, Blocker>, StoreError> {
+    ) -> Result<Result<bool, Blocked>, StoreError> {
         // Held on `db`'s own connection, so `write` writes inside it.
         let tx = db.workflow_tx()?;
-        if let Some(other) = recorded_editor(db, &self.workspace_id)?
+        if let Some(other) = recorded_editor(db, &self.turn.workspace_id)?
             && !other.is(&editor.run_id, &editor.action_id)
         {
-            return Ok(Err(Blocker::Bot(other.session_id)));
+            return Ok(Err(Blocked {
+                blocker: Blocker::Bot(other.session_id),
+                seen: self.seen,
+            }));
         }
         let written = write(db)?;
         if written {
@@ -225,13 +240,45 @@ impl WorkspaceTurns {
     fn of(&self, workspace_id: &str) -> Arc<WorkspaceTurn> {
         lock(&self.workspaces)
             .entry(workspace_id.to_string())
-            .or_default()
+            .or_insert_with(|| {
+                Arc::new(WorkspaceTurn {
+                    workspace_id: workspace_id.to_string(),
+                    signal: self.signal.clone(),
+                    door: Arc::default(),
+                    seen: Mutex::default(),
+                })
+            })
             .clone()
     }
 
-    /// The workspaces somebody asked about.
+    /// The workspaces something is remembered about.
     pub(super) fn known(&self) -> HashSet<String> {
-        lock(&self.workspaces).keys().cloned().collect()
+        let mut known = self.signal.known();
+        known.extend(lock(&self.workspaces).keys().cloned());
+        known
+    }
+
+    /// Something happened in the workspace that may let a waiting bot begin,
+    /// or end a bot's turn: an agent does less than before, or a run changed.
+    /// Call it after the change. [`super::executor::Executor::watch_turns`]
+    /// then looks.
+    pub fn changed(&self, workspace_id: &str) {
+        self.signal.changed(workspace_id);
+    }
+
+    /// Changes whenever a bot of this process is done, for whoever was refused
+    /// with [`TurnRefused::Busy`] and tries again.
+    pub fn freed(&self) -> watch::Receiver<u64> {
+        self.signal.freed()
+    }
+
+    /// The app shuts down: the loops that wait for [`Self::closed`] end.
+    pub fn close(&self) {
+        self.signal.close();
+    }
+
+    pub async fn closed(&self) {
+        self.signal.closed().await;
     }
 
     /// Forget a deleted workspace, unless somebody is at its door or a turn is
@@ -242,8 +289,9 @@ impl WorkspaceTurns {
         let unused = |turn: &Arc<WorkspaceTurn>| {
             Arc::strong_count(turn) == 1 && lock(&turn.seen).editor.is_none()
         };
-        if workspaces.get(workspace_id).is_some_and(unused) {
+        if workspaces.get(workspace_id).is_none_or(unused) {
             workspaces.remove(workspace_id);
+            self.signal.forget(workspace_id);
         }
     }
 
@@ -303,18 +351,21 @@ impl WorkspaceTurns {
         run_id: &str,
         action_id: &str,
         live: impl Future<Output = Live> + Send,
-    ) -> rusqlite::Result<Result<Taking, Blocker>> {
+    ) -> rusqlite::Result<Result<Taking, Blocked>> {
         let turn = self.of(workspace_id);
+        // Before the look, so that a change during it is noticed.
+        let seen = self.signal.changes(workspace_id);
+        let blocked = |blocker| Ok(Err(Blocked { blocker, seen }));
         let door = turn.door.clone().lock_owned().await;
         let starting = lock(&turn.seen).starting.keys().next().cloned();
         if let Some(session) = starting {
-            return Ok(Err(Blocker::Chat(session)));
+            return blocked(Blocker::Chat(session));
         }
         let live = live.await;
         let editor = editor_of(&turn, db_path, workspace_id, async { live.clone() }).await?;
         let has_turn = match editor {
             Some(editor) if !editor.is(run_id, action_id) => {
-                return Ok(Err(Blocker::Bot(editor.session_id)));
+                return blocked(Blocker::Bot(editor.session_id));
             }
             editor => editor.is_some(),
         };
@@ -332,31 +383,28 @@ impl WorkspaceTurns {
             if !here || reads_only(&db, session)? {
                 continue;
             }
-            return Ok(Err(match l.idle() {
+            return blocked(match l.idle() {
                 false => Blocker::Chat(session.clone()),
                 true => Blocker::RemoteControl(session.clone()),
-            }));
+            });
         }
         // One that has the turn already, and gets another message, is not
         // waiting in line.
         if !has_turn && let Some(session) = next_in_line(&db, workspace_id, run_id)? {
-            return Ok(Err(Blocker::Bot(session)));
+            return blocked(Blocker::Bot(session));
         }
         Ok(Ok(Taking {
             _door: door,
             turn,
-            workspace_id: workspace_id.to_string(),
+            seen,
         }))
     }
 
-    /// The bots this process gave a turn to, by workspace.
-    pub(super) fn editors(&self) -> Vec<(String, Editor)> {
-        let workspaces = lock(&self.workspaces);
-        let editors = workspaces.iter().filter_map(|(id, turn)| {
-            let editor = lock(&turn.seen).editor.clone()?;
-            Some((id.clone(), editor))
-        });
-        editors.collect()
+    /// The bot this process gave the workspace's turn to.
+    pub(super) fn given_to(&self, workspace_id: &str) -> Option<Editor> {
+        let turn = lock(&self.workspaces).get(workspace_id)?.clone();
+        let seen = lock(&turn.seen);
+        seen.editor.clone()
     }
 
     /// Whether to stop what the workspace's editor still does after its report.
@@ -371,32 +419,58 @@ impl WorkspaceTurns {
         !wait
     }
 
-    /// The workspaces whose turn came free since the last call.
-    pub(super) fn released(&self) -> Vec<String> {
-        let workspaces = lock(&self.workspaces);
-        let released = workspaces
-            .iter()
-            .filter(|(_, turn)| std::mem::take(&mut lock(&turn.seen).released));
-        released.map(|(id, _)| id.clone()).collect()
+    /// Whether the workspace's turn came free since the last call.
+    pub(super) fn released(&self, workspace_id: &str) -> bool {
+        let turn = lock(&self.workspaces).get(workspace_id).cloned();
+        turn.is_some_and(|turn| std::mem::take(&mut lock(&turn.seen).released))
     }
 
-    pub(super) fn wait(&self, run_id: &str) {
-        lock(&self.waiting).insert(run_id.to_string());
+    /// The run's bot was refused. Follow it with [`Self::recheck`] as soon as
+    /// the bot can be tried again.
+    pub(super) fn wait(&self, run_id: &str, workspace_id: &str, blocked: &Blocked) {
+        self.signal.wait(run_id, workspace_id, blocked.seen);
     }
 
-    /// The runs that waited, in no order: [`Self::take`] keeps that. They call
-    /// [`Self::wait`] again if they still do.
-    pub(super) fn take_waiting(&self) -> Vec<String> {
-        lock(&self.waiting).drain().collect()
+    /// The run's bot is being tried, or the run is over.
+    pub(super) fn no_longer_waits(&self, run_id: &str) {
+        self.signal.no_longer_waits(run_id);
     }
 
-    /// Whether a bot has or waits for a turn, so that somebody should look.
-    pub fn in_use(&self) -> bool {
-        !lock(&self.waiting).is_empty()
-            || lock(&self.workspaces).values().any(|turn| {
-                let seen = lock(&turn.seen);
-                seen.editor.is_some() || seen.released
-            })
+    pub(super) fn recheck(&self, run_id: &str) {
+        self.signal.recheck(run_id);
+    }
+
+    /// The runs that wait in the workspace, in no order: [`Self::take`] keeps
+    /// that.
+    pub(super) fn waiting_in(&self, workspace_id: &str) -> Vec<String> {
+        self.signal.waiting_in(workspace_id)
+    }
+
+    /// Return when [`Self::due`] may have something.
+    pub(super) async fn wait_until_due(&self) {
+        self.signal.wait_until_due().await;
+    }
+
+    /// The workspaces to look at now, except those somebody looks at.
+    pub(super) fn due(&self) -> Vec<Look> {
+        self.signal.take_due()
+    }
+
+    /// Make every workspace due where a bot has or waits for a turn.
+    pub(super) fn look_everywhere(&self) {
+        self.signal.look_at(self.in_use());
+    }
+
+    /// The workspaces where a bot has or waits for a turn.
+    pub(super) fn in_use(&self) -> HashSet<String> {
+        let mut in_use = self.signal.waited_for();
+        for (id, turn) in lock(&self.workspaces).iter() {
+            let seen = lock(&turn.seen);
+            if seen.editor.is_some() || seen.released {
+                in_use.insert(id.clone());
+            }
+        }
+        in_use
     }
 }
 
@@ -439,6 +513,9 @@ async fn editor_of(
     if seen.editor.as_ref() == Some(&known) {
         seen.editor = None;
         seen.released = true;
+        drop(seen);
+        turn.signal.free();
+        turn.signal.changed(workspace_id);
     }
     Ok(None)
 }
@@ -447,15 +524,12 @@ async fn editor_of(
 /// This is all a process without bots, such as the standalone server, needs.
 pub fn recorded_editor(db: &Database, workspace_id: &str) -> rusqlite::Result<Option<Editor>> {
     for row in db.workflow_agents_at_work(workspace_id)? {
-        let alive = |owner: ClaimOwner| {
-            owner.pid() == std::process::id() || claudette_is_running(owner.pid())
-        };
         if !session_bot(db, &row.session_id)?.is_some_and(|access| access.edits_files())
             || !row
                 .claimed_by
                 .as_deref()
                 .and_then(ClaimOwner::parse)
-                .is_some_and(alive)
+                .is_some_and(|owner| owner.is_running())
         {
             continue;
         }

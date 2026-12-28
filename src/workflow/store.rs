@@ -33,8 +33,8 @@
 //! doing a recovered action, look for what the crash left: an agent whose row
 //! has a chat session may have been sent its task, and a command or source
 //! control action may have run. "Gone" means that no running Claudette has the
-//! process id: after a restart of the machine another program may have it, and
-//! must not keep the claim.
+//! process id, or one that started at another time: after a restart of the
+//! machine another program may have it, and must not keep the claim.
 //!
 //! **Deletions.** A deleted workspace takes its runs along. A deleted chat
 //! leaves its runs without a chat, and stops those that still needed it: the
@@ -314,7 +314,7 @@ fn advance(
     }
     // Last, because it closes whatever is still open when the run is over.
     let over = next.state.is_over();
-    tx.save_state(run_id, &state_json, status_of(&next.state), over)?;
+    tx.save_state(run_id, seq, &state_json, status_of(&next.state), over)?;
     Ok(Applied::Changed(Box::new(Change {
         seq,
         state: next.state,
@@ -425,10 +425,33 @@ fn save_action(
 }
 
 /// One start of the app: who holds a claim. Make one at launch and keep it.
+///
+/// Stored as `pid/launch/start`. Earlier versions wrote `pid/launch`, and read
+/// the new form as such a claim with a longer `launch`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClaimOwner {
     pid: u32,
     launch: String,
+    /// [`crate::process_tree::start_id`] of the process, if it could be read.
+    started: Option<String>,
+}
+
+/// This process's own, read once: every claim it writes has the same.
+fn own_start() -> Option<&'static str> {
+    static OWN: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let own = OWN.get_or_init(|| crate::process_tree::start_id(std::process::id()));
+    own.as_deref()
+}
+
+/// Whether `pid` is a running Claudette. After a restart of the machine
+/// another program may have the id, so the name counts. When the name cannot
+/// be read, any running process counts: a claim taken from a Claudette that
+/// still works on it would run the work twice.
+fn claudette_is_running(pid: u32) -> bool {
+    match crate::process_tree::process_name(pid) {
+        Ok(name) => name.is_some_and(|n| n.to_ascii_lowercase().contains("claudette")),
+        Err(_) => crate::child_run::liveness::pid_is_alive(pid),
+    }
 }
 
 impl ClaimOwner {
@@ -436,13 +459,36 @@ impl ClaimOwner {
         Self {
             pid: std::process::id(),
             launch: uuid::Uuid::new_v4().to_string(),
+            started: own_start().map(str::to_string),
         }
     }
 
     /// An owner in another process.
     #[cfg(test)]
     pub(super) fn for_test(pid: u32) -> Self {
-        Self { pid, ..Self::new() }
+        Self {
+            pid,
+            started: None,
+            ..Self::new()
+        }
+    }
+
+    /// Whether the process that made this claim still runs. Another one that
+    /// got its id does not count, where the start is known on both sides. If
+    /// it is not, the claim stands: two processes must never do one work.
+    pub(super) fn is_running(&self) -> bool {
+        if self.pid == std::process::id() {
+            // This process writes the same start into all of its claims.
+            return self.started.as_deref() == own_start();
+        }
+        claudette_is_running(self.pid)
+            && !self.is_reused(crate::process_tree::start_id(self.pid).as_deref())
+    }
+
+    /// Whether the process that has the id now, which started at `now`, is
+    /// surely another one.
+    fn is_reused(&self, now: Option<&str>) -> bool {
+        matches!((self.started.as_deref(), now), (Some(then), Some(now)) if then != now)
     }
 
     pub fn pid(&self) -> u32 {
@@ -451,9 +497,14 @@ impl ClaimOwner {
 
     pub(super) fn parse(text: &str) -> Option<Self> {
         let (pid, launch) = text.split_once('/')?;
+        let (launch, started) = match launch.split_once('/') {
+            Some((launch, started)) => (launch, Some(started.to_string())),
+            None => (launch, None),
+        };
         Some(Self {
             pid: pid.parse().ok()?,
             launch: launch.to_string(),
+            started,
         })
     }
 }
@@ -466,7 +517,11 @@ impl Default for ClaimOwner {
 
 impl fmt::Display for ClaimOwner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{}", self.pid, self.launch)
+        write!(f, "{}/{}", self.pid, self.launch)?;
+        match &self.started {
+            Some(started) => write!(f, "/{started}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -576,14 +631,14 @@ pub struct Recovered {
 /// to one caller only, however many start at once. The work may already have
 /// begun: see the module's documentation.
 ///
-/// `is_alive` says whether a process id is a running Claudette, not just any
-/// process.
+/// `is_alive` says whether the owner's process still runs
+/// ([`ClaimOwner::is_running`]).
 ///
 /// On an error no claim has moved, so calling again finds them all.
 pub fn recover_claims(
     db: &Database,
     me: &ClaimOwner,
-    is_alive: impl Fn(u32) -> bool,
+    is_alive: impl Fn(&ClaimOwner) -> bool,
 ) -> Stored<Vec<Recovered>> {
     let mut dead = Vec::new();
     for name in db.workflow_claim_owners()? {
@@ -596,7 +651,7 @@ pub fn recover_claims(
             continue;
         };
         // An earlier start with this process's own id is gone too.
-        if owner != *me && (owner.pid == me.pid || !is_alive(owner.pid)) {
+        if owner != *me && (owner.pid == me.pid || !is_alive(&owner)) {
             dead.push(name);
         }
     }
@@ -757,5 +812,42 @@ fn work<'s>(state: &'s RunState, action: &str) -> Option<&'s Work> {
     match &state.position {
         Position::Working { work, .. } => work.iter().find(|w| w.action == action),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod owner_tests {
+    use super::*;
+
+    #[test]
+    fn a_claim_names_the_start_of_its_process() {
+        let me = ClaimOwner::new();
+        assert!(me.started.is_some());
+        assert_eq!(ClaimOwner::parse(&me.to_string()), Some(me.clone()));
+        assert!(me.is_running());
+        assert!(
+            ClaimOwner::new().is_running(),
+            "another one of this process"
+        );
+
+        // An earlier process had this id: with its own start, or from a
+        // version that wrote none.
+        for text in [format!("{}/launch/1", me.pid), format!("{}/launch", me.pid)] {
+            let before = ClaimOwner::parse(&text).unwrap();
+            assert_eq!(before.to_string(), text);
+            assert!(!before.is_running(), "{text}");
+        }
+    }
+
+    /// Only two known starts that differ take a claim away.
+    #[test]
+    fn an_unknown_start_never_takes_a_claim() {
+        let old = ClaimOwner::parse("7/launch").unwrap();
+        assert_eq!((old.pid, old.launch.as_str()), (7, "launch"));
+        let new = ClaimOwner::parse("7/launch/55").unwrap();
+        assert_eq!(new.launch, "launch");
+        assert!(!old.is_reused(Some("55")) && !old.is_reused(None));
+        assert!(!new.is_reused(Some("55")) && !new.is_reused(None));
+        assert!(new.is_reused(Some("56")));
     }
 }

@@ -1052,6 +1052,18 @@ async fn ensure_remote_control_monitor(
                 if text.trim().is_empty() {
                     continue;
                 }
+                // Before anything is saved for the turn. Refused, its process is
+                // gone, and Remote Control with it.
+                let Some(_begun) = crate::commands::workflow::turn::begin_observed_turn(
+                    &app,
+                    &chat_session_id,
+                    pid,
+                )
+                .await
+                else {
+                    show_disabled(&app, &workspace_id, &chat_session_id);
+                    break;
+                };
                 let msg = ChatMessage {
                     id: uuid::Uuid::new_v4().to_string(),
                     workspace_id: workspace_id.clone(),
@@ -1072,11 +1084,6 @@ async fn ensure_remote_control_monitor(
                     let _ = db.insert_chat_message(&msg);
                 }
                 {
-                    let _begun = crate::commands::workflow::turn::begin_observed_turn(
-                        &app,
-                        &chat_session_id,
-                    )
-                    .await;
                     let app_state = app.state::<AppState>();
                     let mut agents = app_state.agents.write().await;
                     if let Some(session) = agents.get_mut(&chat_session_id) {
@@ -1408,6 +1415,16 @@ async fn update_status_from_bridge_state(
         workspace_id: workspace_id.to_string(),
         chat_session_id: chat_session_id.to_string(),
         status,
+    };
+    let _ = app.emit("claude-remote-control-status", &payload);
+}
+
+/// Tell the windows that Remote Control went off with its process.
+fn show_disabled(app: &AppHandle, workspace_id: &str, chat_session_id: &str) {
+    let payload = ClaudeRemoteControlStatusPayload {
+        workspace_id: workspace_id.to_string(),
+        chat_session_id: chat_session_id.to_string(),
+        status: ClaudeRemoteControlStatus::disabled(),
     };
     let _ = app.emit("claude-remote-control-status", &payload);
 }

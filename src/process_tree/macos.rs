@@ -21,6 +21,22 @@ pub(super) fn start_time_ms(pid: u32) -> Option<u64> {
     bsd_info(pid)?.started_at_ms
 }
 
+/// Name of one process. `Ok(None)` when it is not running, or not this user's
+/// to inspect, as in [`list_all`].
+pub(super) fn process_name(pid: u32) -> io::Result<Option<String>> {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return Ok(None);
+    };
+    if let Some(info) = bsd_info(pid) {
+        return Ok(Some(info.name));
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ESRCH | libc::EPERM) => Ok(None),
+        _ => Err(error),
+    }
+}
+
 fn list_pids() -> io::Result<Vec<libc::pid_t>> {
     // SAFETY: a null buffer asks only for the current count.
     let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };

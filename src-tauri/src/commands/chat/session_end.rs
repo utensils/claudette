@@ -464,7 +464,7 @@ mod tests {
         for turn_running in [true, false] {
             let db = seeded_db();
             let (chat_id, mut agents) = chat_with(&db, live_session(&db, turn_running));
-            let guard = agents[&chat_id].teardown.begin();
+            let guard = agents[&chat_id].teardown.begin("w1");
             let outcome = end_session_on_pre_init_exit(&mut agents, &chat_id, PID, Some(&db));
             assert_ne!(outcome, PreInitExit::Ignored);
             let session = &agents[&chat_id];

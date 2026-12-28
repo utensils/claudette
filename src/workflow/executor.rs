@@ -18,7 +18,7 @@
 //! **A bot that edits files** gets every message through [`Executor::send_if`],
 //! which asks [`WorkspaceTurns`] for the workspace's turn first. While somebody
 //! else works, its action stays claimed and its run says what it waits for.
-//! [`Executor::settle_turns`] tries again.
+//! [`Executor::watch_turns`] tries again as soon as that may have changed.
 //!
 //! **A step with several agents** ends when each has an answer or is out of
 //! tries. [`step`] has what they need beyond that, and [`choose`] lets a plugin
@@ -40,8 +40,8 @@ use serde_json::Value;
 pub(super) use self::bot::BotCopy;
 use super::event::{Action, ActionKind, Event, Ignored, LateAnswer};
 use super::state::Position;
-use super::store::{self, Applied, OpenAction, StoreError};
-use super::workspace_turn::{Blocker, Editor, Taking, WorkspaceTurns};
+use super::store::{self, Applied, ClaimOwner, OpenAction, StoreError};
+use super::workspace_turn::{Blocked, Editor, Taking, WorkspaceTurns};
 use crate::agent_host::deadline::{DeadlineState, deadline_after, deadline_state};
 use crate::agent_host::turn::{self, RunPhase, TurnAction, TurnEnd};
 use crate::agent_host::{AgentHost, SendSpec};
@@ -227,7 +227,8 @@ impl Executor {
     }
 
     fn apply(&self, run_id: &str, event: &Event, result: Option<&Value>) -> Done<Applied> {
-        let applied = store::apply_event(&self.open()?, run_id, event, result);
+        let db = self.open()?;
+        let applied = store::apply_event(&db, run_id, event, result);
         let (changed, over) = match &applied {
             Ok(Applied::Changed(change)) => (true, change.state.is_over()),
             Ok(Applied::Ignored(why)) => (false, *why == Ignored::RunOver),
@@ -237,6 +238,10 @@ impl Executor {
             self.runtime.forget(run_id);
         }
         if changed {
+            // Its bot may be done, or no longer next.
+            if let Ok(Some(run)) = db.get_workflow_run(run_id) {
+                self.runtime.turns.changed(&run.workspace_id);
+            }
             self.env.run_updated(run_id);
         }
         if let Ok(Applied::Changed(change)) = &applied
@@ -303,7 +308,7 @@ impl Executor {
     pub async fn tick(&self, now: DateTime<Utc>) -> Done {
         let (abandoned, overdue) = {
             let db = self.open()?;
-            for claim in store::recover_claims(&db, self.runtime.owner(), claudette_is_running)? {
+            for claim in store::recover_claims(&db, self.runtime.owner(), ClaimOwner::is_running)? {
                 if let Err(e) = claim.action {
                     warn(&claim.run_id, "could not read a recovered action", &e);
                 }
@@ -401,6 +406,8 @@ impl Executor {
             // The claim stays, so the next pass tries again.
             warn(&run_id, "could not carry out an action", &e);
         }
+        // Nobody could try a bot that has to wait until now.
+        self.runtime.turns.recheck(&run_id);
     }
 
     async fn try_carry_out(&self, open: OpenAction, stopping: Option<&str>) -> Done {
@@ -413,7 +420,7 @@ impl Executor {
         if let Some(holder) = &open.holder
             && holder != me
             && holder.pid() != std::process::id()
-            && claudette_is_running(holder.pid())
+            && holder.is_running()
         {
             return Ok(());
         }
@@ -455,6 +462,7 @@ impl Executor {
 
     /// Give a claimed agent its task.
     async fn launch(&self, run_id: &str, action: &Action, bot: &str, busy: &Busy<'_>) -> Done {
+        self.runtime.turns.no_longer_waits(run_id);
         let (run, copy, row, place) = {
             let db = self.open()?;
             let copy = store::load(&db, run_id)?.bots.get(bot).map(BotCopy::read);
@@ -493,9 +501,9 @@ impl Executor {
         });
         // Looked at before the bot gets a tab, and again when it is sent to.
         if let Some(turn) = &turn
-            && let Err(blocker) = self.take_turn(turn).await?
+            && let Err(blocked) = self.take_turn(turn).await?
         {
-            return self.wait_for(turn, &blocker);
+            return self.wait_for(turn, &blocked);
         }
 
         let mut prompt = self.first_prompt(&run, &row, &copy, &place).await?;
@@ -542,8 +550,8 @@ impl Executor {
         match sent? {
             Sent::Refused => return Ok(()),
             Sent::NotTrusted(why) => return self.fail(run_id, &action.id, why),
-            Sent::Blocked(blocker) => {
-                return turn.map_or(Ok(()), |turn| self.wait_for(turn, &blocker));
+            Sent::Blocked(blocked) => {
+                return turn.map_or(Ok(()), |turn| self.wait_for(turn, &blocked));
             }
             Sent::Failed(e) => {
                 self.fail(run_id, &action.id, &e)?;
@@ -584,7 +592,7 @@ impl Executor {
     }
 
     /// The turn, for a bot that edits files, or what it has to wait for.
-    async fn take_turn(&self, turn: &Turn) -> Done<Result<Taking, Blocker>> {
+    async fn take_turn(&self, turn: &Turn) -> Done<Result<Taking, Blocked>> {
         let taken = self.runtime.turns.take(
             self.host.db_path(),
             &turn.workspace_id,
@@ -596,12 +604,16 @@ impl Executor {
     }
 
     /// The bot's action stays claimed, and its run says what it waits for.
-    fn wait_for(&self, turn: &Turn, blocker: &Blocker) -> Done {
-        self.runtime.turns.wait(&turn.run_id);
-        let blocker = blocker.to_string();
+    fn wait_for(&self, turn: &Turn, blocked: &Blocked) -> Done {
+        let blocker = blocked.blocker.to_string();
         let db = self.open()?;
         let known = db.get_workflow_run(&turn.run_id)?;
-        if known.is_some_and(|run| run.waiting_for.as_ref() != Some(&blocker))
+        let Some(run) = known.filter(|run| run.ended_at.is_none()) else {
+            return Ok(());
+        };
+        let turns = &self.runtime.turns;
+        turns.wait(&turn.run_id, &turn.workspace_id, blocked);
+        if run.waiting_for.as_ref() != Some(&blocker)
             && db.set_workflow_run_waiting(&turn.run_id, Some(&blocker))?
         {
             self.env.run_updated(&turn.run_id);
@@ -609,22 +621,52 @@ impl Executor {
         Ok(())
     }
 
-    /// See to the bots that edit files: let go of the turns that are over, and
-    /// try again for the runs that wait. Call it every second or so while
-    /// [`WorkspaceTurns::in_use`].
-    pub async fn settle_turns(&self, now: DateTime<Utc>) {
+    /// Look after the bots that edit files, until the app shuts down. Run it
+    /// once per process. A workspace is looked at when [`WorkspaceTurns`] says
+    /// that something changed in it, by one task at a time and each on its own,
+    /// so that a slow stop in one does not hold up another.
+    ///
+    /// Every `safety_net` it looks everywhere: another process can hold a turn,
+    /// a stop may have to be repeated, and a bot's time can be up.
+    pub async fn watch_turns(&self, safety_net: std::time::Duration) {
+        let turns = &self.runtime.turns;
+        let mut net = tokio::time::interval(safety_net);
+        net.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                () = turns.closed() => return,
+                () = turns.wait_until_due() => {}
+                _ = net.tick() => turns.look_everywhere(),
+            }
+            if self.env.closing() {
+                return;
+            }
+            for look in turns.due() {
+                let executor = self.clone();
+                tokio::spawn(async move {
+                    executor.look(&look.workspace_id, Utc::now()).await;
+                    drop(look);
+                });
+            }
+        }
+    }
+
+    /// See to the bots that edit files in the workspace: let go of the turn if
+    /// it is over, and try again for the runs that wait.
+    async fn look(&self, workspace: &str, now: DateTime<Utc>) {
         if self.env.closing() {
             return;
         }
-        for (workspace, editor) in self.runtime.turns.editors() {
-            if let Err(e) = self.settle_turn(&workspace, &editor, now).await {
-                warn(&editor.run_id, "could not see to a bot's turn", &e);
-            }
+        let turns = &self.runtime.turns;
+        if let Some(editor) = turns.given_to(workspace)
+            && let Err(e) = self.settle_turn(workspace, &editor, now).await
+        {
+            warn(&editor.run_id, "could not see to a bot's turn", &e);
         }
-        for workspace in self.runtime.turns.released() {
-            self.env.turn_changed(&workspace);
+        if turns.released(workspace) {
+            self.env.turn_changed(workspace);
         }
-        let waiting = self.runtime.turns.take_waiting();
+        let waiting = turns.waiting_in(workspace);
         futures::future::join_all(waiting.iter().map(|run| self.drive(Some(run)))).await;
     }
 
@@ -690,7 +732,7 @@ impl Executor {
             Some(turn) => {
                 let taking = match self.take_turn(turn).await? {
                     Ok(taking) => taking,
-                    Err(blocker) => return Ok(Sent::Blocked(blocker)),
+                    Err(blocked) => return Ok(Sent::Blocked(blocked)),
                 };
                 let editor = Editor {
                     run_id: turn.run_id.clone(),
@@ -700,7 +742,7 @@ impl Executor {
                 };
                 match taking.record(&self.open()?, editor, may_send)? {
                     Ok(taken) => taken,
-                    Err(blocker) => return Ok(Sent::Blocked(blocker)),
+                    Err(blocked) => return Ok(Sent::Blocked(blocked)),
                 }
             }
         };
@@ -871,8 +913,9 @@ impl Executor {
             (row, run)
         };
         // Somebody wrote in the bot's tab while it waits to go on after a
-        // restart. That turn was not the bot's.
-        if end.completed_ok && run.is_some_and(|r| r.waiting_for.is_some()) {
+        // restart. That turn was not the bot's, however it ended. Only a Stop
+        // is meant for the bot.
+        if !end.stopped_by_user && run.is_some_and(|r| r.waiting_for.is_some()) {
             return Ok(());
         }
         let (run_id, action) = (&row.run_id, &row.action_id);
@@ -1084,7 +1127,7 @@ struct Turn {
 enum Sent {
     Yes,
     /// Somebody else works in the workspace. Nothing was sent.
-    Blocked(Blocker),
+    Blocked(Blocked),
     /// The agent is over, or was told already. Nothing was sent.
     Refused,
     /// A repository's bot, in a workspace that is not trusted now. Nothing was
@@ -1114,17 +1157,6 @@ fn out_of_time(agent: &WorkflowRunAgent, now: DateTime<Utc>) -> bool {
 
 fn warn(run_id: &str, what: &str, error: &StoreError) {
     tracing::warn!(target: "claudette::workflow", run_id, %error, "{what}");
-}
-
-/// Whether `pid` is a running Claudette. After a restart of the machine
-/// another program may have the id, so the name counts. When the names cannot
-/// be read, any running process counts: a claim taken from a Claudette that
-/// still works on it would run the work twice.
-pub(super) fn claudette_is_running(pid: u32) -> bool {
-    match crate::process_tree::process_name(pid) {
-        Ok(name) => name.is_some_and(|n| n.to_ascii_lowercase().contains("claudette")),
-        Err(_) => crate::child_run::liveness::pid_is_alive(pid),
-    }
 }
 
 /// The access of the bot that works or worked in `session`, or `None` for any
