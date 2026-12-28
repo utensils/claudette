@@ -1395,7 +1395,7 @@ async fn the_lead_brief_carries_the_recipes_guidance_when_it_has_any() {
     let text = brief(&host);
     assert!(
         text.contains(&format!(
-            "### Recipe guidance\n\n{}",
+            "<recipe_guidance>\n{}\n</recipe_guidance>",
             default_recipe().guidance
         )),
         "{text}"
@@ -1413,7 +1413,7 @@ async fn the_lead_brief_carries_the_recipes_guidance_when_it_has_any() {
     )
     .await
     .unwrap();
-    assert!(!brief(&host).contains("### Recipe guidance"));
+    assert!(!brief(&host).contains("\n<recipe_guidance>\n"));
 }
 
 #[tokio::test]
@@ -1789,7 +1789,7 @@ mod start {
         .await
         .unwrap();
         let prompt = host.sent.lock().unwrap()[0].1.clone();
-        assert!(prompt.contains("## Source chat"), "{prompt}");
+        assert!(prompt.contains("<source_chat name="), "{prompt}");
         let title = fx.db().get_chat_session(&chat).unwrap().unwrap().name;
         assert!(
             prompt.contains(&format!("chat \"{}\"", title.trim())),

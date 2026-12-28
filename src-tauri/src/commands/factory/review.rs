@@ -255,7 +255,7 @@ pub(crate) async fn spawn_review_with(
     let skills = host.skills(Path::new(&repo.path));
     // Rendered now to refuse a bad prompt before anything is restored.
     let command_text = |name: &str| host.command_text(Path::new(&repo.path), name);
-    member_prompts(&role, &vars, &skills, None, &command_text)?;
+    member_prompts(&role, &vars, &skills, &command_text)?;
     if matches!(found, WorkWorkspace::Archived(_)) {
         // What would refuse the round anyway, read first: nothing is
         // restored for a review that cannot start.
@@ -288,14 +288,7 @@ pub(crate) async fn spawn_review_with(
             )?)
         })
         .map_err(&noted)?;
-    let prompts = member_prompts(
-        &role,
-        &vars,
-        &skills,
-        pr_line(&task).as_deref(),
-        &command_text,
-    )
-    .map_err(&noted)?;
+    let prompts = member_prompts(&role, &vars, &skills, &command_text).map_err(&noted)?;
     let shas = (head_sha, base_sha);
     review_in(host, factory, task, role, &workspace, prompts, shas)
         .await
@@ -323,33 +316,23 @@ impl MemberPrompt {
 }
 
 /// Each reviewer's first message, in the role's agent order: the member's
-/// own prompt when it has one (`member_prompt`), else the role's, with the
-/// PR line after. A fallback agent is sent the prompt of the member it
-/// stands in for, in the form its harness can run: for a command prompt,
-/// the command file's text (`command_text`), else the reviewer brief with
-/// the command as its focus.
+/// own prompt when it has one (`member_prompt`), else the role's. A fallback
+/// agent is sent the prompt of the member it stands in for, in the form its
+/// harness can run: for a command prompt, the command file's text
+/// (`command_text`), else the reviewer brief with the command as its focus.
 fn member_prompts(
     role: &ResolvedRole,
     vars: &PromptVars,
     skills: &dyn recipe::SkillLookup,
-    pr: Option<&str>,
     command_text: &dyn Fn(&str) -> Option<String>,
 ) -> OrchResult<Vec<MemberPrompt>> {
     let invalid =
         |e: recipe::RecipeError| OrchestratorError::new(codes::PROMPT_INVALID, e.to_string());
     (0..reviewers(role).len().max(1))
         .map(|i| {
-            let with_pr = |mut text: String| {
-                if let Some(pr) = pr {
-                    text.push_str(pr);
-                }
-                text
-            };
-            let text = with_pr(
-                recipe::render_member_prompt(role, i, vars, skills)
-                    .map_err(invalid)?
-                    .text,
-            );
+            let text = recipe::render_member_prompt(role, i, vars, skills)
+                .map_err(invalid)?
+                .text;
             let file = command_prompts::command_name(&recipe::member_prompt(role, i))
                 .and_then(|name| command_text(&name));
             let without_commands = command_prompts::render_member_prompt_without_commands(
@@ -360,7 +343,7 @@ fn member_prompts(
                 file.as_deref(),
             )
             .map_err(invalid)?
-            .map(|p| with_pr(p.text));
+            .map(|p| p.text);
             Ok(MemberPrompt {
                 text,
                 without_commands,
@@ -622,12 +605,6 @@ fn review_role_id(factory: &Factory, role_id: Option<&str>) -> OrchResult<String
                 .into()
             }),
     }
-}
-
-/// The prompt has no PR variable, so the PR goes on its own line.
-fn pr_line(task: &FactoryTask) -> Option<String> {
-    let url = task.pr_url.as_deref().filter(|u| !u.trim().is_empty())?;
-    Some(format!("\n\n## Pull request\n\n{url}"))
 }
 
 fn plan_member<'a>(
@@ -980,13 +957,16 @@ async fn merge_prompt(
         prompt.push_str("\n\n");
         prompt.push_str(&groups::panel_section(&tallies, &inputs));
         if !inputs.omitted.is_empty() {
-            prompt.push_str(&format!(
-                "\n\n## Reports left out\n\nThese reports are over the report size limit and are not included; say so in `summary`: {}",
+            let omitted = format!(
+                "These reports are over the report size limit and are not included; say so in \
+                 `summary`: {}",
                 inputs.omitted.join(", ")
+            );
+            prompt.push_str("\n\n");
+            prompt.push_str(&claudette::factory::xml::block(
+                "reports_left_out",
+                &omitted,
             ));
-        }
-        if let Some(pr) = pr_line(&task) {
-            prompt.push_str(&pr);
         }
         prompt
     };

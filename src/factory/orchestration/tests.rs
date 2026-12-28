@@ -351,9 +351,10 @@ fn a_wake_batch_lists_settles_and_attention_since_the_cursor_and_skips_the_lead(
     assert_eq!(batch.through_event_id, newest);
 
     let message = format_wake_message(&batch);
-    assert_eq!(message.lines().count(), 1 + 2 + 1);
+    assert_eq!(message.lines().count(), 1 + 2 + 1 + 1);
+    assert!(message.starts_with("<factory_update>\n"));
     assert!(message.contains(&format!("run {} · implement · Add login", run.id)));
-    assert!(message.ends_with(WAKE_FOOTER));
+    assert!(message.ends_with(&format!("{WAKE_FOOTER}\n</factory_update>")));
 
     assert!(advance_wake(&db, &batch).unwrap());
     assert!(!advance_wake(&db, &batch).unwrap(), "the cursor moves once");
@@ -981,7 +982,7 @@ fn wake_lines_are_one_line_and_short_and_batches_are_capped() {
     );
     assert_eq!(item.task_title.chars().count(), WAKE_TITLE_CHARS + 1);
     let message = format_wake_message(&batch);
-    assert_eq!(message.lines().count(), 3);
+    assert_eq!(message.lines().count(), 4);
     advance_wake(&db, &batch).unwrap();
 
     // 25 more events: the first message lists 20, the next 5.
