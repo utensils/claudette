@@ -188,6 +188,33 @@ pub fn scheduling_refusal(db: &Database, chat_session_id: &str) -> Result<Option
         .then_some(SCHEDULING_REFUSED))
 }
 
+/// Why a document write tool (`doc_create`, `doc_edit`, `doc_replace`,
+/// `doc_update_meta`) is refused in a reviewer's session.
+pub const DOCUMENT_WRITE_REFUSED: &str = "document write tools are not available in a factory \
+     review session: finish the review and call report_submit";
+
+/// The same refusal in a pull request review started from the project page,
+/// which reports in its chat and has no `report_submit`.
+pub const PROJECT_REVIEW_DOCUMENT_WRITE_REFUSED: &str = "document write tools are not available \
+     in a pull request review: give the review in this chat";
+
+/// The refusal for a document write in this session, or `None` to allow
+/// it. Factory reviewers and project-page reviews are both read-only for
+/// documents, at the `readonly` level too.
+pub fn document_write_refusal(
+    db: &Database,
+    chat_session_id: &str,
+) -> Result<Option<&'static str>> {
+    let info = session_info(db, chat_session_id)?;
+    Ok(if info.is_factory_review() {
+        Some(DOCUMENT_WRITE_REFUSED)
+    } else if info.project_review.is_some() {
+        Some(PROJECT_REVIEW_DOCUMENT_WRITE_REFUSED)
+    } else {
+        None
+    })
+}
+
 /// Why an approval (or a question answer that grants a permission) is
 /// refused in a factory review or merge-review session. The prefix is the
 /// error code clients match on.
@@ -386,7 +413,10 @@ pub fn reminder_prompt(kind: RoleKind) -> String {
         RoleKind::Review | RoleKind::MergeReview => super::briefs::REVIEWER_REPORT_INSTRUCTIONS,
         _ => super::briefs::WORKER_REPORT_INSTRUCTIONS,
     };
-    turn::report_reminder(instructions)
+    super::xml::block(
+        "report_reminder",
+        &turn::report_reminder(instructions.trim_end()),
+    )
 }
 
 // ----- attention -----
@@ -1043,34 +1073,36 @@ fn report_summary(run: &FactoryRun) -> Option<String> {
     one_line_cut(summary, WAKE_SUMMARY_CHARS)
 }
 
-/// The wake message: one line per item, then [`WAKE_FOOTER`].
+/// The wake message: one line per item, then [`WAKE_FOOTER`], wrapped in
+/// `<factory_update>` so automated wakes are unambiguously distinct from
+/// owner messages in the lead's session.
 pub fn format_wake_message(batch: &WakeBatch) -> String {
-    let mut out = String::from("Factory update:\n");
+    let mut body = String::new();
     for item in &batch.items {
         if item.run_id.is_empty() {
             // An owner item (D37): "Owner approved <task>: <note>".
-            out.push_str(&format!("- Owner {} {}", item.outcome, item.task_title));
+            body.push_str(&format!("- Owner {} {}", item.outcome, item.task_title));
             if let Some(note) = &item.summary {
-                out.push_str(&format!(": {note}"));
+                body.push_str(&format!(": {note}"));
             }
-            out.push('\n');
+            body.push('\n');
             continue;
         }
-        out.push_str(&format!("- run {} · {}", item.run_id, item.role));
+        body.push_str(&format!("- run {} · {}", item.run_id, item.role));
         if !item.task_title.is_empty() {
-            out.push_str(&format!(" · {}", item.task_title));
+            body.push_str(&format!(" · {}", item.task_title));
         }
-        out.push_str(&format!(" · {}", item.outcome));
+        body.push_str(&format!(" · {}", item.outcome));
         if let Some(summary) = &item.summary {
-            out.push_str(&format!(" · {summary}"));
+            body.push_str(&format!(" · {summary}"));
         }
         if let Some(detail) = &item.detail {
-            out.push_str(&format!(" · {detail}"));
+            body.push_str(&format!(" · {detail}"));
         }
-        out.push('\n');
+        body.push('\n');
     }
-    out.push_str(WAKE_FOOTER);
-    out
+    body.push_str(WAKE_FOOTER);
+    super::xml::block("factory_update", &body)
 }
 
 /// Move the wake cursor once `batch` was delivered (or had nothing worth a

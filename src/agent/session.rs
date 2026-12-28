@@ -51,9 +51,45 @@ impl Drop for ExternalTurnMonitorGuard {
 }
 
 #[derive(Default)]
+struct CumulativeCostTracker {
+    last_total_usd: f64,
+}
+
+impl CumulativeCostTracker {
+    /// Convert Claude Code's process-cumulative `result.total_cost_usd` into
+    /// this turn's incremental spend. Each [`PersistentSession`] owns its own
+    /// tracker, so spawning a fresh process starts again at `0.0`.
+    fn normalize(&mut self, reported: Option<f64>) -> Option<f64> {
+        let reported = reported?;
+        if !reported.is_finite() || reported < 0.0 {
+            return None;
+        }
+        if reported == 0.0 {
+            // Zero-cost / pre-call error results (e.g. "Prompt is too long")
+            // report `total_cost_usd: 0` without resetting the process total.
+            return Some(0.0);
+        }
+        const EPSILON: f64 = 1e-9;
+        if reported + EPSILON >= self.last_total_usd {
+            let delta = (reported - self.last_total_usd).max(0.0);
+            if reported > self.last_total_usd {
+                self.last_total_usd = reported;
+            }
+            Some(delta)
+        } else {
+            // Reported total dropped to a smaller positive value (e.g. an
+            // upstream CLI reset or per-turn reporting): treat as a fresh cost.
+            self.last_total_usd = reported;
+            Some(reported)
+        }
+    }
+}
+
+#[derive(Default)]
 struct RouterState {
     ownership: TurnOwnership,
     subagents: ClaudeSubagentControls,
+    cost: CumulativeCostTracker,
 }
 
 /// Single entry point for every event the persistent process produces.
@@ -92,13 +128,16 @@ impl EventRouter {
         }
     }
 
-    fn route(&self, event: AgentEvent) {
+    fn route(&self, mut event: AgentEvent) {
         if matches!(event, AgentEvent::ProcessExited(_)) {
             self.child_approvals.closed(&self.event_tx);
         }
 
         let (attribution, signals, control_delivery) = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let AgentEvent::Stream(StreamEvent::Result { total_cost_usd, .. }) = &mut event {
+                *total_cost_usd = state.cost.normalize(*total_cost_usd);
+            }
             if let Some(attribution) = state.subagents.observe_and_attribute(&event) {
                 (
                     Some(attribution),
@@ -1050,6 +1089,111 @@ mod tests {
             hosted.last(),
             Some(AgentEvent::Stream(StreamEvent::Result { .. }))
         ));
+    }
+
+    /// Regression for #1440: Claude Code's `result.total_cost_usd` is a
+    /// running total for the persistent process. `EventRouter` must convert
+    /// each turn's result into its incremental delta across hosted, detached
+    /// and broadcast consumers, and a fresh router (new process) starts at 0.
+    #[tokio::test]
+    async fn router_normalizes_cumulative_process_cost_into_per_turn_deltas() {
+        let (event_tx, mut broadcast_rx) = tokio::sync::broadcast::channel::<AgentEvent>(64);
+        let router = EventRouter::new(event_tx);
+        let (tx, mut detached) = mpsc::unbounded_channel();
+        *router.detached_tx.lock().unwrap() = Some(tx);
+
+        // Real-world sequence from #1440: 2.45, 2.55, 3.43, 3.63, 3.85, 4.32
+        // plus a zero-cost error turn in the middle that must not reset the
+        // running total.
+        let reported_sequence = [
+            ("u1", 2.45, false),
+            ("u2", 2.55, false),
+            ("u3", 0.0, true), // zero-cost error result mid-process
+            ("u4", 3.43, false),
+            ("u5", 3.63, false),
+            ("u6", 3.85, false),
+            ("u7", 4.32, false),
+        ];
+
+        let mut hosted_deltas = Vec::new();
+        for (uuid, reported, is_error) in reported_sequence {
+            let mut rx = router.reserve(uuid);
+            router.route(stream(&format!(
+                r#"{{"type":"user","message":{{"role":"user","content":"hi"}},"uuid":"{uuid}"}}"#
+            )));
+            router.route(stream(&format!(
+                r#"{{"type":"result","subtype":"success","is_error":{is_error},"total_cost_usd":{reported}}}"#
+            )));
+            let mut turn_cost = None;
+            while let Ok(ev) = rx.try_recv() {
+                if let AgentEvent::Stream(StreamEvent::Result { total_cost_usd, .. }) = ev {
+                    turn_cost = total_cost_usd;
+                }
+            }
+            hosted_deltas.push(turn_cost.expect("result carries normalized cost"));
+        }
+
+        let expected = [2.45, 0.10, 0.0, 0.88, 0.20, 0.22, 0.47];
+        for (got, want) in hosted_deltas.iter().zip(expected) {
+            assert!((got - want).abs() < 1e-9, "got {got}, want {want}");
+        }
+        let sum: f64 = hosted_deltas.iter().sum();
+        assert!((sum - 4.32).abs() < 1e-9, "sum {sum} != 4.32");
+
+        // Broadcast subscribers (e.g. Remote Control) saw the exact same deltas.
+        let mut broadcast_deltas = Vec::new();
+        while let Ok(ev) = broadcast_rx.try_recv() {
+            if let AgentEvent::Stream(StreamEvent::Result { total_cost_usd, .. }) = ev {
+                broadcast_deltas.push(total_cost_usd.unwrap());
+            }
+        }
+        assert_eq!(broadcast_deltas.len(), expected.len());
+        for (got, want) in broadcast_deltas.iter().zip(expected) {
+            assert!(
+                (got - want).abs() < 1e-9,
+                "broadcast got {got}, want {want}"
+            );
+        }
+
+        // A detached turn on the same process continues from 4.32.
+        router.route(stream(
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"bg"}]}}"#,
+        ));
+        router.route(stream(
+            r#"{"type":"result","subtype":"success","total_cost_usd":4.82}"#,
+        ));
+        let mut detached_cost = None;
+        while let Ok(sig) = detached.try_recv() {
+            if let DetachedTurnSignal::Event(AgentEvent::Stream(StreamEvent::Result {
+                total_cost_usd,
+                ..
+            })) = sig
+            {
+                detached_cost = total_cost_usd;
+            }
+        }
+        assert!(
+            (detached_cost.unwrap() - 0.50).abs() < 1e-9,
+            "detached got {detached_cost:?}"
+        );
+
+        // A new process (fresh EventRouter) starts its running total over at 0.
+        let (event_tx2, _) = tokio::sync::broadcast::channel::<AgentEvent>(16);
+        let router2 = EventRouter::new(event_tx2);
+        let mut rx2 = router2.reserve("p2-u1");
+        router2.route(stream(
+            r#"{"type":"user","message":{"role":"user","content":"hi"},"uuid":"p2-u1"}"#,
+        ));
+        router2.route(stream(
+            r#"{"type":"result","subtype":"success","total_cost_usd":1.25}"#,
+        ));
+        let mut p2_cost = None;
+        while let Ok(ev) = rx2.try_recv() {
+            if let AgentEvent::Stream(StreamEvent::Result { total_cost_usd, .. }) = ev {
+                p2_cost = total_cost_usd;
+            }
+        }
+        assert!((p2_cost.unwrap() - 1.25).abs() < 1e-9);
     }
 
     /// The doc tools reach Claude Code through `--mcp-config` (#1089): the

@@ -499,7 +499,7 @@ async fn ensure_persistent_session_for_remote_control(
             super::send::team_agent_session_tabs_enabled(&db),
             claudette::agent_mcp::rich_blocks_enabled(&db),
             // Remote-control sessions always run the Claude Code harness.
-            claudette::agent_mcp::DocumentsNudge::from_settings(&db, true),
+            claudette::agent_mcp::DocumentsNudge::for_session(&db, &chat_session_id, true),
             claudette::documents::settings::claude_artifact_opt_in(&db),
         )
     };
@@ -1208,9 +1208,18 @@ async fn ensure_remote_control_monitor(
                             usage.cache_creation_input_tokens,
                         );
                     }
-                    if let (Some(cost), Some(dur)) = (total_cost_usd, duration_ms) {
-                        let _ = db.update_chat_message_cost(msg_id, *cost, *dur);
-                    }
+                    let reported_cost = if claudette::usage::turn_attribution::ignore_reported_cost(
+                        turn_usage.as_ref().and_then(|u| u.backend_kind()),
+                    ) {
+                        None
+                    } else {
+                        *total_cost_usd
+                    };
+                    let _ = db.update_chat_message_cost_and_duration(
+                        msg_id,
+                        reported_cost,
+                        *duration_ms,
+                    );
                 }
 
                 let anchor_msg_id = last_assistant_msg_id

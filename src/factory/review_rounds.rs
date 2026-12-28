@@ -1149,7 +1149,7 @@ pub fn fix_findings(
     })
 }
 
-/// The lines a fix brief adds after the findings: each finding's ledger id
+/// The `<review_ledger_ids>` block a fix brief adds: each finding's ledger id
 /// and how to report what became of it.
 pub fn fix_ids_note(ids: &[String]) -> String {
     if ids.is_empty() {
@@ -1160,12 +1160,13 @@ pub fn fix_ids_note(ids: &[String]) -> String {
         .enumerate()
         .map(|(i, id)| format!("{}. `{id}`", i + 1))
         .collect();
-    format!(
-        "\n\n## Review ledger ids\n\nThe blocking findings above are, in order:\n{}\n\nIn your \
+    let body = format!(
+        "The blocking findings above carry these ledger ids, in order:\n{}\n\nIn your \
          report, list each in `findingsAddressed` with `outcome` `fixed` or `declined` (and a \
          `reason` when you decline one).",
         list.join("\n")
-    )
+    );
+    format!("\n\n{}", super::xml::block("review_ledger_ids", &body))
 }
 
 // ----- claiming a round at spawn -----

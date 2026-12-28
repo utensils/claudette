@@ -706,6 +706,85 @@ fn the_bridge_refuses_scheduling_before_handling_any_payload() {
     assert!(body.contains("return BridgeResponse::err(refusal);"));
 }
 
+/// A reviewer's document writes get a tool error; its document reads, and
+/// a worker's writes, do not. Same session read as the scheduling refusal.
+#[tokio::test]
+async fn a_reviewer_cannot_write_documents() {
+    use crate::agent_mcp_documents::review_write_refusal;
+    use claudette::agent_mcp::tools::documents::parse;
+    let f = fx();
+    let (task, worker) = ready_for_review(&f).await;
+    let reviewer = review(&f, &task).await.unwrap().remove(0);
+    let payload = |name: &str, args: serde_json::Value| parse(name, args).unwrap();
+    let writes = [
+        payload(
+            "doc_create",
+            serde_json::json!({"title": "t", "html": "<p>x</p>"}),
+        ),
+        payload(
+            "doc_edit",
+            serde_json::json!({"id": "d", "base_version": 1, "change_summary": "s",
+                "edits": [{"old_string": "x", "new_string": "y"}]}),
+        ),
+        payload(
+            "doc_replace",
+            serde_json::json!({"id": "d", "base_version": 1, "html": "<p>y</p>",
+                "change_summary": "s"}),
+        ),
+        payload(
+            "doc_update_meta",
+            serde_json::json!({"id": "d", "title": "u"}),
+        ),
+    ];
+    for write in &writes {
+        let refusal = review_write_refusal(write, &f.path, &reviewer.chat_session_id)
+            .unwrap_or_else(|| panic!("{write:?} was not refused"));
+        assert!(!refusal.ok);
+        assert_eq!(
+            refusal.error.as_deref(),
+            Some(orch::DOCUMENT_WRITE_REFUSED),
+            "{write:?}"
+        );
+        assert_eq!(
+            refusal.data.as_ref().unwrap()["message"],
+            orch::DOCUMENT_WRITE_REFUSED
+        );
+        assert!(review_write_refusal(write, &f.path, &worker.chat_session_id).is_none());
+    }
+    let reads = [
+        payload("doc_search", serde_json::json!({})),
+        payload("doc_guide", serde_json::json!({})),
+        payload("doc_get", serde_json::json!({"id": "d"})),
+        payload("doc_versions", serde_json::json!({"id": "d"})),
+    ];
+    for read in &reads {
+        assert!(
+            review_write_refusal(read, &f.path, &reviewer.chat_session_id).is_none(),
+            "{read:?}"
+        );
+    }
+    // An unreadable database refuses a write.
+    let bad = f.path.join("no-such-dir").join("claudette.db");
+    assert!(review_write_refusal(&writes[0], &bad, &worker.chat_session_id).is_some());
+}
+
+#[test]
+fn the_bridge_refuses_reviewer_document_writes_before_handling_them() {
+    let sink = include_str!("../../agent_mcp_sink.rs");
+    let body: String = between(
+        sink,
+        "async fn handle_payload(",
+        "BridgePayload::SendAttachment {",
+    )
+    .split_whitespace()
+    .collect();
+    let check: String = "if let Some(refusal) = crate::agent_mcp_documents::review_write_refusal(\
+         &payload, &db_path, &chat_session_id) { return refusal; } match payload {"
+        .split_whitespace()
+        .collect();
+    assert!(body.contains(&check), "{body}");
+}
+
 // ----- owner Stop in the lead tab -----
 
 /// An owner Stop in the lead's session holds wakes: pending items do not
@@ -3571,11 +3650,11 @@ async fn two_reviewers_fan_out_then_one_merge_run_and_one_wake() {
     assert_eq!(spec.permission, "review");
     // D36: reviewers are named by backend/model, so "Raised by:" names a model.
     assert!(
-        prompt.contains("### codex/codex-model\n")
-            && prompt.contains("### antigravity/antigravity-model\n"),
+        prompt.contains("<reviewer_report label=\"codex/codex-model\">\n")
+            && prompt.contains("<reviewer_report label=\"antigravity/antigravity-model\">\n"),
         "{prompt}"
     );
-    assert!(!prompt.contains("### reviewer-1"));
+    assert!(!prompt.contains("label=\"reviewer-1\""));
     assert!(prompt.contains("A ok") && prompt.contains("B found one"));
     // The one finding is stamped with its id, and the panel is listed.
     let id = "antigravity/antigravity-model-1";
@@ -3586,7 +3665,7 @@ async fn two_reviewers_fan_out_then_one_merge_run_and_one_wake() {
     let recorded: Vec<String> = recorded.unwrap().into_iter().map(|s| s.id).collect();
     assert_eq!(recorded, [id]);
     assert!(
-        prompt.contains("## Review panel\n\n2 of 2 reviewers reported.")
+        prompt.contains("<review_panel>\n2 of 2 reviewers reported.")
             && prompt.contains("- `codex/codex-model`: reported, clean")
             && prompt.contains(&format!(
                 "- `antigravity/antigravity-model`: reported 1 finding: `{id}`"

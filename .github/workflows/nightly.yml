@@ -1,17 +1,9 @@
 name: Nightly Build
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "site/**"
-      - "**/*.md"
-      - ".github/workflows/deploy-site.yml"
-      - ".github/workflows/conventional-commits.yml"
-      - ".github/workflows/update-frontend-hash.yml"
-      - ".github/workflows/release-please.yml"
-      - ".release-please-manifest.json"
-      - "CHANGELOG.md"
+  schedule:
+    # Run once a day at 00:00 UTC on the default branch (main).
+    - cron: "0 0 * * *"
   workflow_dispatch: {}
 
 concurrency:

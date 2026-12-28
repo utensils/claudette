@@ -171,7 +171,7 @@ A PR that changes only `site/**` skips every job above except `Migration guard`;
 - iOS and Android targets
 - docs updates
 
-Nightly builds every platform from each push to `main` and stamps all five `Cargo.toml` versions. Releases go through release-please (`.github/workflows/release-please.yml`).
+Nightly builds every platform once a day at 00:00 UTC from `main` (and on manual `workflow_dispatch`) and stamps all five `Cargo.toml` versions. Releases go through release-please (`.github/workflows/release-please.yml`).
 
 ## Working in parallel worktrees
 

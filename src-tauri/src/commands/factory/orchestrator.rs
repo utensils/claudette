@@ -932,6 +932,7 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
 
     let mut vars = PromptVars::for_task(&factory, &task);
     vars.blocking_findings = fix.findings.clone();
+    vars.blocking_finding_ids = fix.ids.clone();
     vars.worktree_path = found.row().worktree_path.clone().unwrap_or_default();
     vars.branch = found.row().branch_name.clone();
     let repo_base = base_branch(&repo).await;
@@ -961,7 +962,7 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
         .as_deref()
         .map(str::trim)
         .filter(|n| !n.is_empty())
-        .map(|note| format!("\n\n## Note from the lead\n\n{note}"))
+        .map(|note| format!("\n\n{}", claudette::factory::xml::block("lead_note", note)))
         .unwrap_or_default()
         + &claudette::factory::review_rounds::fix_ids_note(&fix.ids);
     // Rendered now to refuse a bad prompt before anything exists.

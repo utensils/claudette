@@ -92,6 +92,7 @@ pub mod templates;
 pub mod usage;
 pub mod waiting_sends;
 pub mod worker_restore;
+pub mod xml;
 
 pub use error::{FactoryError, FactoryErrorBody, ReportError};
 

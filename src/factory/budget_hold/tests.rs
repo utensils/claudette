@@ -240,7 +240,8 @@ fn the_final_notice_names_the_figures_and_tells_the_lead_to_stop() {
         budget_usd: 10.0,
     });
     assert!(
-        text.starts_with("Budget reached: $10.26 spent of $10.00."),
+        text.starts_with("<budget_reached>\nBudget reached: $10.26 spent of $10.00.")
+            && text.ends_with("\n</budget_reached>"),
         "{text}"
     );
     for part in [
