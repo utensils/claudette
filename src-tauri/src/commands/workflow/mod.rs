@@ -64,6 +64,7 @@ impl AppEnv {
 impl WorkflowEnv for AppEnv {
     fn run_updated(&self, run_id: &str) {
         let run = self.open().ok().and_then(|db| {
+            crate::tray::workflow_run_changed(&self.app, &db);
             let run = db.get_workflow_run(run_id);
             run.ok().flatten()
         });

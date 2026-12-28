@@ -452,6 +452,20 @@ impl Database {
         stmt.query_map([], |row| row.get::<_, String>(0))?.collect()
     }
 
+    /// The active workspaces with a run that waits for the owner, the longest
+    /// waiting first. Cheap, because few runs are not over: the tray asks this
+    /// on every change of an agent.
+    pub fn workspaces_asking_owner(&self) -> rusqlite::Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT r.workspace_id FROM workflow_runs r
+             JOIN workspaces w ON w.id = r.workspace_id AND w.status = 'active'
+             WHERE r.ended_at IS NULL AND r.status = ?1
+             GROUP BY r.workspace_id ORDER BY min(r.updated_at), r.workspace_id",
+        )?;
+        let asking = WorkflowRunStatus::NeedsOwner.as_str();
+        stmt.query_map([asking], |row| row.get(0))?.collect()
+    }
+
     /// Every try of every agent of a run, in the order they were asked for.
     pub fn list_workflow_run_agents(
         &self,
