@@ -1037,6 +1037,83 @@ describe("where a chat message goes", () => {
     });
   });
 
+  describe("the picker while the bots are read", () => {
+    const offered = () =>
+      [...document.querySelectorAll('[data-testid="bot-mention-option"]')].map((o) => o.textContent);
+    const failure = () => document.querySelector('[data-testid="bot-mention-failed"]');
+    /** Answers `list_bots` from now on. */
+    let answerList: (workspaceId: unknown) => Promise<unknown>;
+    const pending = () => new Promise<never>(() => {});
+    const listOf = (handle: string) => ({
+      bots: [listed(handle, handle)],
+      repository_problem: null,
+      workspace_trust: "trusted",
+    });
+    const goTo = async (id: string) => {
+      await act(async () => useAppStore.getState().selectWorkspace(id));
+      await settle();
+    };
+    beforeEach(() => {
+      const answer = mocks.invoke.getMockImplementation()!;
+      mocks.invoke.mockImplementation(async (cmd, args) =>
+        cmd === "list_bots" ? answerList((args as Args).workspaceId) : answer(cmd, args),
+      );
+      useAppStore.setState({
+        workspaces: [workspace(), workspace({ id: "ws-2", name: "Other" })],
+        sessionsByWorkspace: {
+          [WS]: [session(CHAT)],
+          "ws-2": [session("chat-b", { workspace_id: "ws-2" })],
+        },
+        selectedSessionIdByWorkspaceId: { [WS]: CHAT, "ws-2": "chat-b" },
+        sessionsLoadedByWorkspace: { [WS]: true, "ws-2": true },
+        chatMessages: { [CHAT]: [], "chat-b": [] },
+      });
+    });
+
+    it("shows nothing of the last workspace's bots", async () => {
+      answerList = async (id) => (id === WS ? listOf("mine") : pending());
+      await open();
+      await type("@mi");
+      await settle();
+      expect(offered()).toHaveLength(1);
+      await goTo("ws-2");
+      await type("@mi");
+      await settle();
+      expect(calls("list_bots").at(-1)).toMatchObject({ workspaceId: "ws-2" });
+      expect(offered()).toEqual([]);
+    });
+
+    it("shows nothing of the last workspace's error", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      answerList = async (id) => {
+        if (id === WS) throw { code: "internal", message: "locked" };
+        return pending();
+      };
+      await open();
+      await type("@mi");
+      await settle();
+      expect(failure()).not.toBeNull();
+      await goTo("ws-2");
+      await type("@mi");
+      await settle();
+      expect(calls("list_bots").at(-1)).toMatchObject({ workspaceId: "ws-2" });
+      expect(failure()).toBeNull();
+      warn.mockRestore();
+    });
+
+    it("keeps the list when it opens again in the same workspace", async () => {
+      answerList = async () => listOf("mine");
+      await open();
+      await type("@mi");
+      await settle();
+      await type("");
+      answerList = pending;
+      await type("@mi");
+      expect(calls("list_bots")).toHaveLength(2);
+      expect(offered()).toHaveLength(1);
+    });
+  });
+
   it("offers no bots in a remote workspace", async () => {
     useAppStore.setState({ workspaces: [workspace({ remote_connection_id: "remote-1" })] });
     await open();
