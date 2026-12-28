@@ -18,6 +18,7 @@ use tauri::{AppHandle, State};
 use claudette::db::Database;
 use claudette::ops::workspace_sleep;
 
+use crate::commands::chat::background_stop::{self, agent_pids};
 use crate::ops_hooks::TauriHooks;
 use crate::state::AppState;
 
@@ -69,6 +70,16 @@ pub(crate) async fn sleep_workspace_inner(
             .and_then(|w| w.worktree_path)
     };
 
+    // Bots first: their runs end as stopped, also those that wait, and nothing
+    // starts one again in a sleeping workspace.
+    crate::commands::workflow::stop_workspace_runs(app, id).await;
+    background_stop::end_editing_bots(
+        app,
+        id,
+        background_stop::Ending::MayGoOn,
+        claudette::model::EndReason::for_sleep,
+    )
+    .await;
     stop_workspace_agents(id, state).await;
 
     if let Some(ref wt_path) = worktree_path {
@@ -180,22 +191,4 @@ pub(super) async fn kill_agent_trees(workspace_id: &str, state: &AppState) {
         })
         .await;
     }
-}
-
-/// Every OS process an agent session can own, deduplicated.
-fn agent_pids(session: &crate::state::AgentSessionState) -> Vec<u32> {
-    let mut pids = Vec::new();
-    for pid in [
-        session.persistent_session.as_ref().map(|ps| ps.pid()),
-        session.active_pid,
-        session.claude_remote_control_monitor_pid,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if !pids.contains(&pid) {
-            pids.push(pid);
-        }
-    }
-    pids
 }

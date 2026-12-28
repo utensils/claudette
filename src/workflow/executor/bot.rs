@@ -44,6 +44,7 @@ impl BotCopy {
             effort: self.agent.effort.clone(),
             quiet_completion: false,
             plan_mode: None,
+            never_wakes: true,
         }
     }
 

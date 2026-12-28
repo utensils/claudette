@@ -102,6 +102,18 @@ impl WorkflowRuntime {
         lock(&self.sessions).origins.insert(chat_session_id.into());
     }
 
+    pub(super) fn known_sessions(&self) -> HashSet<String> {
+        let sessions = lock(&self.sessions);
+        sessions.bots.union(&sessions.origins).cloned().collect()
+    }
+
+    /// Only for a session that was deleted: a bot's must never be missing.
+    pub(super) fn forget_session(&self, chat_session_id: &str) {
+        let mut sessions = lock(&self.sessions);
+        sessions.bots.remove(chat_session_id);
+        sessions.origins.remove(chat_session_id);
+    }
+
     /// Take an action to work on it. `None` when this process already does or
     /// did: a claim says which process has an action, this says which task.
     pub(super) fn begin(&self, run: &str, action: &str) -> Option<Busy<'_>> {

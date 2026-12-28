@@ -110,6 +110,13 @@ impl WorkflowEnv for AppEnv {
         turn::emit_turn_changed(&self.app, workspace_id);
     }
 
+    async fn wake(&self, workspace_id: &str) -> Result<(), String> {
+        let state = self.app.state::<AppState>();
+        crate::commands::workspace_sleep::wake_workspace_inner(workspace_id, &self.app, &state)
+            .await
+            .map(drop)
+    }
+
     fn closing(&self) -> bool {
         shutting_down()
     }
@@ -295,9 +302,32 @@ pub(crate) async fn on_session_closed(app: &AppHandle, chat_session_id: &str) {
     }
 }
 
-/// A workspace is about to be archived.
-pub(crate) async fn on_workspace_archived(app: &AppHandle, workspace_id: &str) {
-    executor(app).on_workspace_archived(workspace_id).await;
+/// A workspace is about to be archived, or was just put to sleep. Call it
+/// before its agents are stopped, or the runs count as failed.
+pub(crate) async fn stop_workspace_runs(app: &AppHandle, workspace_id: &str) {
+    executor(app).stop_workspace_runs(workspace_id).await;
+}
+
+/// A workspace is about to be deleted. Only writes to the database; the caller
+/// ends the agents, and then calls [`forget_deleted`].
+pub(crate) fn settle_workspace_runs(app: &AppHandle, workspace_id: &str) {
+    if let Err(e) = executor(app).settle_workspace_runs(workspace_id) {
+        tracing::warn!(target: "claudette::workflow", workspace_id, error = %e, "could not settle the runs of a workspace");
+    }
+}
+
+/// Wait until no send into these sessions is on its way.
+pub(crate) async fn wait_for_sends(app: &AppHandle, sessions: &[String]) {
+    let host = TauriHost::for_app(app);
+    let locks = host.session_locks();
+    futures::future::join_all(sessions.iter().map(|s| locks.wait_for_send(s))).await;
+}
+
+/// Workspaces were deleted, and their agents ended.
+pub(crate) async fn forget_deleted(app: &AppHandle) {
+    if let Err(e) = executor(app).forget_deleted().await {
+        tracing::warn!(target: "claudette::workflow", error = %e, "could not forget deleted workspaces");
+    }
 }
 
 /// The access of the bot `chat_session_id` belongs to, or `None` for any other
@@ -605,7 +635,7 @@ mod tests {
         let archive = include_str!("../workspace.rs");
         let body = &archive[archive.find("async fn archive_workspace_inner(").unwrap()..];
         let hook = body
-            .find("commands::workflow::on_workspace_archived(")
+            .find("commands::workflow::stop_workspace_runs(")
             .unwrap();
         assert!(hook < body.find("agent::stop_agent(").unwrap());
         let sink = include_str!("../../agent_mcp_sink.rs");
@@ -632,6 +662,107 @@ mod tests {
         assert_eq!(
             count(send, "CodexPermissionLevel::from_claudette_level("),
             1
+        );
+    }
+    /// Every way a bot's session ends: its run is settled first, then the
+    /// session of an editing bot is ended with everything it started, and only
+    /// then come the steps that need that.
+    #[test]
+    fn a_bots_run_is_settled_before_its_session_ends() {
+        let in_order = |source: &str, body: &str, steps: &[&str]| {
+            let source = &source[source.find(body).unwrap_or_else(|| panic!("{body}"))..];
+            let mut from = 0;
+            for step in steps {
+                let found = source[from..].find(step);
+                from += found.unwrap_or_else(|| panic!("{body}: {step}"));
+            }
+        };
+        let (stop, bot) = ("workflow::on_user_stop(", "::end_editing_bot(");
+        let (runs, bots) = ("workflow::stop_workspace_runs(", "::end_editing_bots(");
+        // A login ends the agents that hold the old credentials.
+        let sweep = include_str!("../agent_backends/login_sweep.rs");
+        let steps = ["drop_chats(", stop, "end_editing_bot(app, &bot"];
+        in_order(sweep, "async fn drop_agents(", &steps);
+        let logins = include_str!("../agent_backends/mod.rs");
+        for (login, kind) in [
+            ("launch_codex_login(", "CodexAppServer"),
+            ("launch_antigravity_login(", "AntigravityAcp"),
+        ] {
+            let sweep = format!("login_sweep::drop_agents(&app, AgentHarnessKind::{kind}");
+            in_order(logins, login, &["child.wait()", &sweep]);
+        }
+        // Nothing there takes a session's agent in another way.
+        assert!(!logins.contains("persistent_session = None;"));
+        // A pull request's new code replaces that of the workspace.
+        let review = include_str!("../review_workspace.rs");
+        let steps = [runs, "put_on_agent("];
+        in_order(review, "async fn create_inner(", &steps);
+        let steps = [runs, "WorkspaceSessions(self.state)"];
+        in_order(review, "async fn stop_sessions(", &steps);
+        let trust = include_str!("../workspace_code_trust.rs");
+        let steps = ["::end_editing_bots_quietly(", "stop_workspace_agents("];
+        in_order(trust, "async fn stop_agents(", &steps);
+
+        let lifecycle = include_str!("../chat/lifecycle.rs");
+        let body = "async fn reset_agent_session(";
+        in_order(lifecycle, body, &[stop, bot, "agents.remove("]);
+        let body = "async fn prepare_cross_harness_migration(";
+        in_order(lifecycle, body, &[stop, bot, "migrate_session_harness("]);
+        let checkpoint = include_str!("../chat/checkpoint.rs");
+        let steps = [stop, bot, "restore_to_commit(", "apply_migration_to"];
+        in_order(checkpoint, "async fn rollback_to_checkpoint(", &steps);
+        let steps = [stop, bot, "restore_to_commit(", "agents.remove("];
+        in_order(checkpoint, "async fn clear_conversation(", &steps);
+        let close = "workflow::on_session_closed(";
+        let session = include_str!("../chat/session.rs");
+        in_order(
+            session,
+            "async fn archive_chat_session(",
+            &[close, bot, "turn_usage::forget("],
+        );
+
+        let sleep = include_str!("../workspace_sleep.rs");
+        let steps = ["set_sleeping(", runs, bots, "stop_workspace_agents(id"];
+        in_order(sleep, "async fn sleep_workspace_inner(", &steps);
+        let workspace = include_str!("../workspace.rs");
+        let steps = [runs, bots, "agents.remove(", "ops_workspace::archive("];
+        in_order(workspace, "async fn archive_workspace_inner(", &steps);
+        let steps = [runs, bots, "remove_worktree("];
+        in_order(
+            include_str!("../scm.rs"),
+            "async fn auto_archive_workspace(",
+            &steps,
+        );
+        let all = "end_workspace_sessions(";
+        let steps = [runs, all, "remove_worktree(", "forget_deleted("];
+        in_order(
+            include_str!("../repository.rs"),
+            "async fn remove_repository(",
+            &steps,
+        );
+        let delete = include_str!("../workspace_delete.rs");
+        in_order(
+            delete,
+            "async fn delete_workspace_inner(",
+            &["settle_workspace_runs("],
+        );
+        let steps = [
+            all,
+            "wait_for_sends(",
+            all,
+            "forget_deleted(",
+            "remove_worktree_and",
+        ];
+        in_order(delete, "async fn run_background_cleanup(", &steps);
+        // A bot's send that comes too late does not wake the workspace.
+        let steps = [
+            "send_wakes(ws.sleeping, never_wakes",
+            "wake_workspace_inner(",
+        ];
+        in_order(
+            include_str!("../chat/send.rs"),
+            "async fn send_chat_message(",
+            &steps,
         );
     }
 }

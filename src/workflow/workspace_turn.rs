@@ -229,6 +229,24 @@ impl WorkspaceTurns {
             .clone()
     }
 
+    /// The workspaces somebody asked about.
+    pub(super) fn known(&self) -> HashSet<String> {
+        lock(&self.workspaces).keys().cloned().collect()
+    }
+
+    /// Forget a deleted workspace, unless somebody is at its door or a turn is
+    /// on its way or a bot's own: whoever is keeps the `Arc`, which can only be
+    /// copied under the map's lock.
+    pub(super) fn forget(&self, workspace_id: &str) {
+        let mut workspaces = lock(&self.workspaces);
+        let unused = |turn: &Arc<WorkspaceTurn>| {
+            Arc::strong_count(turn) == 1 && lock(&turn.seen).editor.is_none()
+        };
+        if workspaces.get(workspace_id).is_some_and(unused) {
+            workspaces.remove(workspace_id);
+        }
+    }
+
     /// Ask for a turn in `session`. Every start of one goes through here,
     /// before anything is saved or sent for it. `live` is only awaited when it
     /// matters.

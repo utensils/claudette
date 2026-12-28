@@ -1,7 +1,7 @@
 //! The per-session locks of whoever drives agent sessions: in memory, one
 //! instance per process, never persisted.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use std::time::Duration;
 pub const SEND_WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// The send and turn-end locks of every session driven so far. A lock is
-/// made on first use and kept for the life of the process. The maps' own
+/// made on first use and kept until its session is deleted. The maps' own
 /// mutexes are held only to look a lock up, never across an await.
 pub struct SessionLocks {
     /// One lock per session with a run, held while a turn end is
@@ -68,6 +68,31 @@ impl SessionLocks {
                 chat_session_id = %chat_session_id,
                 "a send into this session is still starting; stopping without waiting"
             );
+        }
+    }
+
+    /// Every session that has a lock.
+    pub fn known(&self) -> HashSet<String> {
+        let mut known = HashSet::new();
+        for locks in [&self.sends, &self.turn_ends] {
+            let locks = locks.lock().unwrap_or_else(|e| e.into_inner());
+            known.extend(locks.keys().cloned());
+        }
+        known
+    }
+
+    /// Forget the locks of a deleted session, but none that somebody holds or
+    /// waits for: they keep the `Arc`, which can only be copied under the map's
+    /// mutex.
+    pub fn forget(&self, chat_session_id: &str) {
+        for locks in [&self.sends, &self.turn_ends] {
+            let mut locks = locks.lock().unwrap_or_else(|e| e.into_inner());
+            if locks
+                .get(chat_session_id)
+                .is_some_and(|lock| Arc::strong_count(lock) == 1)
+            {
+                locks.remove(chat_session_id);
+            }
         }
     }
 

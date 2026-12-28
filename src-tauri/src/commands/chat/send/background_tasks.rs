@@ -976,6 +976,23 @@ async fn clone_trusted_background_output_path(
     None
 }
 
+/// The wake that watched `ps` ends with nothing to wake for.
+pub(in crate::commands::chat) fn wake_ended_without_completion(
+    session: &mut crate::state::AgentSessionState,
+    ps: &std::sync::Arc<claudette::agent::AgentSession>,
+) {
+    session.background_wake_active = false;
+    // The process this wake watched is gone: forget its tasks, unless the
+    // session has already moved on to a new process whose tasks are its own.
+    let process_gone = session
+        .persistent_session
+        .as_ref()
+        .is_none_or(|current| std::sync::Arc::ptr_eq(current, ps));
+    if process_gone {
+        session.forget_background_tasks();
+    }
+}
+
 pub(super) fn schedule_background_task_wake(
     app: AppHandle,
     db_path: std::path::PathBuf,
@@ -993,6 +1010,7 @@ pub(super) fn schedule_background_task_wake(
             };
             if session.running_background_tasks.is_empty()
                 || session.background_wake_active
+                || session.teardown.is_running()
                 || session.persistent_session.is_none()
             {
                 return;
@@ -1098,17 +1116,7 @@ pub(super) fn schedule_background_task_wake(
             // and never lands here.)
             let mut agents = app_state.agents.write().await;
             if let Some(session) = agents.get_mut(&chat_session_id) {
-                session.background_wake_active = false;
-                // The process this wake watched is gone: forget its tasks,
-                // unless the session has already moved on to a new process
-                // whose tasks are its own.
-                let process_gone = session
-                    .persistent_session
-                    .as_ref()
-                    .is_none_or(|current| std::sync::Arc::ptr_eq(current, &ps));
-                if process_gone {
-                    session.forget_background_tasks();
-                }
+                wake_ended_without_completion(session, &ps);
             }
             return;
         };

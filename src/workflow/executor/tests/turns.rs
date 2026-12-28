@@ -394,7 +394,7 @@ async fn the_turn_is_released_however_the_bot_ends() {
             }
             "closed tab" => f.executor.on_session_closed(&bot).await,
             "closed chat" => f.executor.on_session_closed(&f.chat).await,
-            _ => f.executor.on_workspace_archived("w1").await,
+            _ => f.executor.stop_workspace_runs("w1").await,
         }
         assert!(f.agent(&run).finished_at.is_some(), "{end}");
         assert!(!f.chat_is_refused().await, "{end}");

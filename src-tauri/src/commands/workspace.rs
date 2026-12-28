@@ -460,6 +460,7 @@ async fn seed_fork_history_prelude(
             pending_permissions: Default::default(),
             running_background_tasks: Default::default(),
             background_wake_active: false,
+            teardown: Default::default(),
             background_task_output_paths: Default::default(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),
@@ -806,7 +807,14 @@ pub(crate) async fn archive_workspace_inner(
     // failed instead of stopped. Database writes after the worktree is gone can
     // fail too, so there is no point where the archive is both certain and
     // still has its worktree.
-    crate::commands::workflow::on_workspace_archived(app, id).await;
+    crate::commands::workflow::stop_workspace_runs(app, id).await;
+    crate::commands::chat::background_stop::end_editing_bots(
+        app,
+        id,
+        crate::commands::chat::background_stop::Ending::Closed,
+        |_| claudette::model::EndReason::Completed,
+    )
+    .await;
 
     // The user-visible "delete branch on archive" setting lives in app
     // settings; we read it sync before the op so we can pass the boolean
@@ -1426,6 +1434,8 @@ async fn delete_workspaces_bulk_body(
             }
         }
 
+        crate::commands::chat::background_stop::end_workspace_sessions(state, id).await;
+
         // Stop any agents running against this workspace's chat
         // sessions. Acquire-release the write lock per row instead of
         // holding it across the whole batch so concurrent agent
@@ -1472,6 +1482,7 @@ async fn delete_workspaces_bulk_body(
     // contending with agent/metrics writers throughout the run. Best-effort
     // and post-commit, so it can't affect any row's reported outcome.
     db.run_post_delete_housekeeping(owed_housekeeping);
+    crate::commands::workflow::forget_deleted(app).await;
 
     // Env-watcher unregister + env-cache invalidate batched at the
     // end so we acquire the watcher read lock once instead of
@@ -2375,6 +2386,7 @@ mod tests {
             pending_permissions: HashMap::new(),
             running_background_tasks: Default::default(),
             background_wake_active: false,
+            teardown: Default::default(),
             background_task_output_paths: HashMap::new(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),

@@ -1657,9 +1657,8 @@ fn cleanup_subprocesses_on_exit(app_state: &state::AppState) {
 
     if let Ok(agents) = app_state.agents.try_read() {
         for ag in agents.values() {
-            if let Some(sess) = &ag.persistent_session {
-                roots.push(sess.pid() as i32);
-            }
+            let pids = commands::chat::background_stop::agent_pids(ag);
+            roots.extend(pids.into_iter().map(|pid| pid as i32));
         }
     }
 

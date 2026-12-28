@@ -2,8 +2,9 @@ use tauri::{AppHandle, State};
 
 use claudette::agent;
 use claudette::db::Database;
-use claudette::model::ChatSession;
+use claudette::model::{ChatSession, EndReason};
 
+use super::background_stop;
 use crate::state::{AgentSessionState, AppState};
 
 /// Overlay live runtime fields (agent_status, needs_attention, attention_kind)
@@ -164,6 +165,10 @@ pub async fn archive_chat_session(
     let workspace_id = session.workspace_id.clone();
     crate::commands::workflow::on_session_closed(&app, &session_id).await;
 
+    // A bot that reported can still run commands in the background.
+    let ending = background_stop::Ending::Closed;
+    background_stop::end_editing_bot(&app, &session_id, ending, |_| EndReason::Completed).await;
+
     // Stop and remove the live agent for this session. Capture the PID under
     // the lock, then drop the lock before the async stop.
     //
@@ -306,6 +311,7 @@ mod tests {
                 .map(|task| (*task).to_string())
                 .collect(),
             background_wake_active: false,
+            teardown: Default::default(),
             background_task_output_paths: std::collections::HashMap::new(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),

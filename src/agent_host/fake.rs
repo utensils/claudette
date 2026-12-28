@@ -168,6 +168,17 @@ impl AgentHost for FakeAgentHost {
         if self.fails(Op::Send) {
             return Err("backend unreachable".into());
         }
+        // As in the app, which looks at the workspace just before it saves.
+        let db = Database::open(&self.db_path).map_err(|e| e.to_string())?;
+        if let Ok(Some(chat)) = db.get_chat_session(chat_session_id) {
+            let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
+            let of_chat = workspaces.iter().find(|w| w.id == chat.workspace_id);
+            let sleeping = of_chat.is_some_and(|w| w.sleeping);
+            if crate::ops::workspace_sleep::send_wakes(sleeping, spec.never_wakes)? {
+                db.set_workspace_sleeping(&chat.workspace_id, false)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
         // The turn is running now.
         self.set_live(
             chat_session_id,

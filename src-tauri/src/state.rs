@@ -130,6 +130,28 @@ impl ClaudeRemoteControlStatus {
     }
 }
 
+/// Says that somebody is killing a session's processes, and that it must not
+/// count as idle: the agent is gone at once, but its commands may take a while.
+///
+/// Only the [`TeardownGuard`] of whoever kills ends it. What else happens to
+/// the session, such as the clean-up after its agent exited, cannot.
+#[derive(Default)]
+pub struct Teardown(std::sync::Arc<()>);
+
+/// Keep it until the processes are gone.
+#[must_use = "the session counts as idle once this is dropped"]
+pub struct TeardownGuard(#[allow(dead_code)] std::sync::Arc<()>);
+
+impl Teardown {
+    pub fn begin(&self) -> TeardownGuard {
+        TeardownGuard(self.0.clone())
+    }
+
+    pub fn is_running(&self) -> bool {
+        std::sync::Arc::strong_count(&self.0) > 1
+    }
+}
+
 /// Per-session agent state managed on the Rust side. One of these per
 /// active chat session (i.e. per tab). The parent workspace is tracked so
 /// tray/notification code can aggregate across sessions in the same worktree.
@@ -213,6 +235,8 @@ pub struct AgentSessionState {
     /// True while Claudette has an internal wake turn queued/running to let
     /// Claude Code drain task-notification messages for background jobs.
     pub background_wake_active: bool,
+    /// Whether the session's processes are being killed. See [`Teardown`].
+    pub teardown: Teardown,
     /// Trusted output files reported by Claude Code's Bash tool result when a
     /// background task is bound. Task notifications can echo an output-file
     /// path, but the wake-up prompt only reads paths that were first observed

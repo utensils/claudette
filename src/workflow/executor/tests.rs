@@ -20,6 +20,7 @@ use crate::factory::orchestration::{
 use crate::model::workflow::{WorkflowAgentStatus as A, WorkflowRunStatus as R};
 use crate::model::{ChatRole, PromptSource};
 
+mod ending;
 mod prompt;
 mod routing;
 mod step;
@@ -33,6 +34,8 @@ struct TestEnv {
     on_update: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     closing: AtomicBool,
     turns: Mutex<Vec<String>>,
+    /// The database [`WorkflowEnv::wake`] writes to.
+    db_path: Mutex<PathBuf>,
     asked: Mutex<Vec<String>>,
 }
 
@@ -45,6 +48,7 @@ impl Default for TestEnv {
             on_update: Mutex::default(),
             closing: AtomicBool::default(),
             turns: Mutex::default(),
+            db_path: Mutex::default(),
             asked: Mutex::default(),
         }
     }
@@ -68,6 +72,11 @@ impl WorkflowEnv for TestEnv {
     }
     fn turn_changed(&self, workspace_id: &str) {
         self.turns.lock().unwrap().push(workspace_id.into());
+    }
+    async fn wake(&self, workspace_id: &str) -> Result<(), String> {
+        let db = Database::open(&self.db_path.lock().unwrap()).unwrap();
+        db.set_workspace_sleeping(workspace_id, false).unwrap();
+        Ok(())
     }
     fn closing(&self) -> bool {
         self.closing.load(Ordering::SeqCst)
@@ -112,6 +121,7 @@ impl Fixture {
         let host = FakeAgentHost::new(&path);
         *host.shas.lock().unwrap() = (Some("c1".into()), Some("base".into()));
         let env = Arc::new(TestEnv::default());
+        *env.db_path.lock().unwrap() = path.clone();
         let executor = executor(&host, &env);
         executor.runtime.load_sessions(&db).unwrap();
         Self {
@@ -929,7 +939,7 @@ async fn a_finished_run_is_left_alone() {
     f.executor.on_session_closed(s).await;
     f.executor.on_user_stop(s).await;
     f.executor.on_session_closed(&f.chat).await;
-    f.executor.on_workspace_archived("w1").await;
+    f.executor.stop_workspace_runs("w1").await;
     f.executor.stop_run(&run).await.unwrap();
     assert_eq!(f.status(&run), R::Done);
     assert_eq!(f.stops(), [] as [String; 0]);
@@ -939,7 +949,7 @@ async fn a_finished_run_is_left_alone() {
 async fn archiving_the_workspace_stops_its_runs() {
     let f = Fixture::new();
     let (run, agents) = f.running(&["talker"]).await;
-    f.executor.on_workspace_archived("w1").await;
+    f.executor.stop_workspace_runs("w1").await;
     assert_eq!(f.status(&run), R::Stopped);
     assert_eq!(f.stops(), [session(&agents[0])]);
 }

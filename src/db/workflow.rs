@@ -742,12 +742,13 @@ impl Database {
     }
 
     /// Active runs whose workspace, whose chat, or the chat of an agent still
-    /// at work was archived.
+    /// at work was archived, or whose workspace is asleep.
     pub(crate) fn abandoned_workflow_runs(&self) -> rusqlite::Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT id FROM workflow_runs r WHERE ended_at IS NULL
                AND (EXISTS (SELECT 1 FROM workspaces w
-                            WHERE w.id = r.workspace_id AND w.status = 'archived')
+                            WHERE w.id = r.workspace_id
+                              AND (w.status = 'archived' OR w.sleeping = 1))
                     OR EXISTS (SELECT 1 FROM chat_sessions s
                                WHERE s.id = r.origin_session_id AND s.status = 'archived')
                     OR EXISTS (SELECT 1 FROM workflow_run_agents a
