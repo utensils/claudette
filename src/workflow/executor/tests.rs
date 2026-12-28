@@ -243,6 +243,14 @@ fn executor(host: &Arc<FakeAgentHost>, env: &Arc<TestEnv>) -> Executor {
     Executor::new(host.clone(), Arc::default(), env.clone())
 }
 
+impl Executor {
+    /// One look at every workspace where a bot has or waits for a turn.
+    async fn settle_turns(&self, now: DateTime<Utc>) {
+        let in_use = self.turns().in_use();
+        futures::future::join_all(in_use.iter().map(|w| self.look(w, now))).await;
+    }
+}
+
 fn text_bot(handle: &str, answer_format: AnswerFormat) -> Bot {
     Bot {
         handle: handle.into(),

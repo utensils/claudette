@@ -3,6 +3,7 @@
 
 mod agent_mcp_documents;
 mod agent_mcp_sink;
+mod agents;
 mod app_info;
 mod boot_probation;
 mod claude_teammate_bridge;
@@ -1685,6 +1686,7 @@ fn shutdown_runtime_handler(_app: &tauri::AppHandle, _event: tauri::RunEvent) {
         tauri::RunEvent::Exit => {
             let app_state = _app.state::<state::AppState>();
             state::APP_SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+            commands::workflow::shut_down();
 
             // Kill all spawned children (PTY shells + Claude CLI agent
             // subprocesses) before our process dies, otherwise they

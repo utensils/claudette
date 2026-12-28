@@ -138,8 +138,13 @@ fn executor(app: &AppHandle) -> Executor {
     Executor::new(host, RUNTIME.clone(), Arc::new(AppEnv { app: app.clone() }))
 }
 
-/// Pick up what the last run of the app left, then look every 30 s. Call once
-/// from app setup.
+/// End the loops of [`start_supervisor`]. Set `APP_SHUTTING_DOWN` first.
+pub(crate) fn shut_down() {
+    RUNTIME.turns.close();
+}
+
+/// Pick up what the last run of the app left, then look every 30 s, until the
+/// app shuts down. Call once from app setup.
 pub(crate) fn start_supervisor(app: &AppHandle) {
     turn::start_watcher(app);
     let executor = executor(app);
@@ -157,7 +162,10 @@ pub(crate) fn start_supervisor(app: &AppHandle) {
                 }
                 pass.drive(None).await;
             });
-            tokio::time::sleep(TICK).await;
+            tokio::select! {
+                () = RUNTIME.turns.closed() => return,
+                () = tokio::time::sleep(TICK) => {}
+            }
         }
     });
 }

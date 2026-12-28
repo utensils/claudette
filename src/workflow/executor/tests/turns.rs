@@ -261,7 +261,7 @@ async fn a_bot_that_reported_keeps_the_turn_until_its_agent_is_idle() {
     f.settle().await;
     assert!(!f.chat_is_refused().await);
     assert_eq!(*f.env.turns.lock().unwrap(), ["w1"], "the window is told");
-    assert!(!f.executor.turns().in_use());
+    assert!(f.executor.turns().in_use().is_empty());
 }
 
 #[tokio::test]
@@ -400,7 +400,7 @@ async fn the_turn_is_released_however_the_bot_ends() {
         assert!(!f.chat_is_refused().await, "{end}");
         check_recorded(&f.db(), &f.chat).unwrap();
         f.settle().await;
-        assert!(!f.executor.turns().in_use(), "{end}");
+        assert!(f.executor.turns().in_use().is_empty(), "{end}");
     }
 }
 
@@ -626,7 +626,7 @@ async fn bots_that_wait_start_in_the_order_they_were_called() {
             assert_eq!(f.order(&runs), expected, "restarted: {restarted}");
             f.next().await;
         }
-        assert!(!f.executor.turns().in_use());
+        assert!(f.executor.turns().in_use().is_empty());
     }
 }
 
@@ -712,4 +712,183 @@ async fn a_bot_at_work_does_not_go_back_in_line() {
     f.turn_ends(&bot).await;
     let sends = f.sends();
     assert_eq!((sends.len(), &sends[1].0), (2, &bot));
+}
+
+/// Longer than any test: what happens before it was not found by the safety
+/// net.
+const NEVER: Duration = Duration::from_secs(3600);
+
+impl Fixture {
+    fn watch(&self, safety_net: Duration) -> tokio::task::JoinHandle<()> {
+        let executor = self.executor.clone();
+        tokio::spawn(async move { executor.watch_turns(safety_net).await })
+    }
+
+    /// Give the watcher the time to do what it can.
+    async fn quiet(&self) {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+
+    async fn sent(&self, count: usize) {
+        soon(|| self.sends().len() == count).await;
+    }
+
+    /// A workspace with a writer that waits for its chat.
+    async fn second_workspace(&self) -> (String, String) {
+        let db = self.db();
+        let mut other = make_workspace("w2", "r1", "other");
+        other.worktree_path = Some(self.dir.path().join("repo").to_str().unwrap().into());
+        db.insert_workspace(&other).unwrap();
+        let chat = db.default_session_id_for_workspace("w2").unwrap().unwrap();
+        self.host.set_live(&chat, BUSY);
+        let start = StartBots {
+            workspace_id: "w2".into(),
+            chat_session_id: chat.clone(),
+            chat_message_id: None,
+            ..self.request(&["writer"])
+        };
+        let run = self.executor.start_bots(start).await.unwrap();
+        self.executor.drive(Some(&run)).await;
+        assert_eq!(self.waits_for(&run), Some(format!("chat:{chat}")));
+        (run, chat)
+    }
+}
+
+async fn soon(done: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("it did not happen");
+}
+
+#[tokio::test]
+async fn a_waiting_bot_begins_when_an_agent_does_less() {
+    let f = Fixture::with_writers();
+    let watcher = f.watch(NEVER);
+    f.waiting().await;
+    f.host.set_idle(&f.chat);
+    f.quiet().await;
+    assert_eq!(f.sends().len(), 0, "nobody said so");
+    f.executor.turns().changed("w1");
+    f.sent(1).await;
+
+    // The end of the app ends the loop.
+    f.executor.turns().close();
+    let ended = tokio::time::timeout(Duration::from_secs(5), watcher).await;
+    ended.expect("the loop ends").unwrap();
+}
+
+#[tokio::test]
+async fn a_waiting_bot_begins_when_a_send_failed() {
+    let f = Fixture::with_writers();
+    let _watcher = f.watch(NEVER);
+    let starting = f.begin(&f.chat).await.unwrap();
+    let run = f.saved(&["writer"]).await;
+    f.executor.drive(Some(&run)).await;
+    assert!(f.waits_for(&run).is_some());
+    f.quiet().await;
+    assert_eq!(f.sends().len(), 0);
+    drop(starting);
+    f.sent(1).await;
+}
+
+/// Three bots in line: the first ends its turn, the second is stopped while
+/// it waits.
+#[tokio::test]
+async fn the_next_bot_begins_when_the_one_before_is_done() {
+    let f = Fixture::with_writers();
+    add_writer(&f.db(), "third");
+    let _watcher = f.watch(NEVER);
+    let mut freed = f.executor.turns().freed();
+    let (_, bot) = f.editing().await;
+    let second = f.saved(&["editor"]).await;
+    let third = f.saved(&["third"]).await;
+    f.executor.drive(None).await;
+    assert!(f.waits_for(&second).is_some() && f.waits_for(&third).is_some());
+
+    f.executor.submit_report(&bot, &answer()).await.unwrap();
+    f.quiet().await;
+    assert_eq!(f.sends().len(), 1, "its agent still ends its turn");
+    assert!(!freed.has_changed().unwrap());
+    f.host.set_idle(&bot);
+    f.executor.turns().changed("w1");
+    f.sent(2).await;
+    assert_eq!(f.waits_for(&second), None);
+    let told = tokio::time::timeout(Duration::from_secs(5), freed.changed()).await;
+    told.expect("whoever was refused is told").unwrap();
+
+    f.executor.stop_run(&second).await.unwrap();
+    f.executor.turns().changed("w1");
+    f.sent(3).await;
+    assert_eq!(f.waits_for(&third), None);
+}
+
+#[tokio::test]
+async fn the_safety_net_finds_what_nobody_said() {
+    let f = Fixture::with_writers();
+    f.waiting().await;
+    let _watcher = f.watch(Duration::from_millis(50));
+    f.host.set_idle(&f.chat);
+    f.sent(1).await;
+}
+
+/// The stop waits for a send that hangs. Nobody looks at that workspace a
+/// second time meanwhile, and another one goes on.
+#[tokio::test]
+async fn a_slow_stop_holds_up_no_other_workspace() {
+    let f = Fixture::with_writers();
+    let (_, bot) = f.editing().await;
+    let (_, other_chat) = f.second_workspace().await;
+    f.executor.submit_report(&bot, &answer()).await.unwrap();
+    let background = SessionLiveness {
+        background: true,
+        ..Default::default()
+    };
+    f.host.set_live(&bot, background);
+    let lock = f.host.session_locks().send_lock(&bot);
+    let sending = lock.lock().await;
+    let _watcher = f.watch(NEVER);
+    f.executor.turns().changed("w1");
+    f.quiet().await;
+    assert_eq!(f.background_stops(), 0, "it waits for the send");
+
+    f.host.set_idle(&other_chat);
+    f.executor.turns().changed("w2");
+    f.sent(2).await;
+
+    for _ in 0..5 {
+        f.executor.turns().changed("w1");
+        f.quiet().await;
+        assert!(f.executor.turns().due().is_empty(), "somebody looks at it");
+    }
+    drop(sending);
+    soon(|| f.background_stops() == 1).await;
+    soon(|| !f.executor.turns().in_use().contains("w1")).await;
+    assert_eq!(f.background_stops(), 1);
+}
+
+/// The chat ends its turn at any moment around the bot's own look, and says so
+/// once. The bot must begin without the safety net.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_end_of_a_turn_is_missed() {
+    for delay in 0..16 {
+        let f = Fixture::with_writers();
+        let _watcher = f.watch(NEVER);
+        f.host.set_live(&f.chat, BUSY);
+        let run = f.saved(&["writer"]).await;
+        let ends = async {
+            tokio::time::sleep(Duration::from_micros(delay * 600)).await;
+            f.host.set_idle(&f.chat);
+            f.executor.turns().changed("w1");
+        };
+        let executor = f.executor.clone();
+        let drive = tokio::spawn(async move { executor.drive(Some(&run)).await });
+        ends.await;
+        drive.await.unwrap();
+        f.sent(1).await;
+        f.executor.turns().close();
+    }
 }

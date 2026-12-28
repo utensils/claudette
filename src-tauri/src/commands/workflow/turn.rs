@@ -3,51 +3,38 @@
 
 use std::time::Duration;
 
-use claudette::agent_host::{LivenessInput, SessionLiveness};
 use claudette::workflow::workspace_turn::{Editor, Live, StartedTurn};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::{CmdResult, RUNTIME, executor, internal};
-use crate::commands::factory::host::TauriHost;
-use crate::state::{AppState, ClaudeRemoteControlLifecycle};
+use crate::agents::liveness;
+use crate::commands::chat::background_stop;
+use crate::state::AppState;
 
 /// Emitted with [`WorkspaceTurnChanged`] when a bot that edits files begins or
 /// is done.
 const WORKSPACE_TURN_CHANGED_EVENT: &str = "workspace-turn-changed";
 
-/// How soon a bot notices that the workspace is idle, and everybody else that
-/// a bot is done.
-const LOOK_EVERY: Duration = Duration::from_secs(1);
+/// How soon a turn that another process gave back is noticed. For this one's
+/// own, [`may_be_free`] and the executor say so at once.
+const SAFETY_NET: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Serialize)]
 struct WorkspaceTurnChanged<'a> {
     workspace_id: &'a str,
 }
 
+/// Something in the workspace may let a waiting bot begin. `AppState.agents`
+/// calls it for everything an agent stops doing.
+pub(crate) fn may_be_free(workspace_id: &str) {
+    RUNTIME.turns.changed(workspace_id);
+}
+
 /// Every session with a live agent entry.
 pub(crate) async fn live_sessions(state: &AppState) -> Live {
     let agents = state.agents.read().await;
-    let live = agents.iter().map(|(id, s)| {
-        let input = LivenessInput {
-            active_pid: s.active_pid,
-            needs_attention: s.needs_attention,
-            running_background_tasks: s.running_background_tasks.len(),
-            background_wake_active: s.background_wake_active || s.teardown.is_running(),
-            steer_capable: s
-                .persistent_session
-                .as_ref()
-                .is_some_and(|p| p.capabilities().steer_turn),
-            remote_control: matches!(
-                s.claude_remote_control.state,
-                ClaudeRemoteControlLifecycle::Enabling
-                    | ClaudeRemoteControlLifecycle::Ready
-                    | ClaudeRemoteControlLifecycle::Connected
-                    | ClaudeRemoteControlLifecycle::Reconnecting
-            ),
-        };
-        (id.clone(), SessionLiveness::of(input))
-    });
+    let live = agents.iter().map(|(id, s)| (id.clone(), liveness(s)));
     live.collect()
 }
 
@@ -63,36 +50,51 @@ pub(crate) async fn begin_turn(
     begun.await.map_err(String::from)
 }
 
-/// [`begin_turn`] for a turn that an agent began by itself, so that it can only
-/// be stopped. An editing bot waits for background tasks and Remote Control, so
-/// there should be none while it works.
+/// [`begin_turn`] for a turn that the process `pid` of the session began by
+/// itself, so that it can only be stopped. After `None` that process is gone,
+/// and the caller must not go on as if there was a turn. An editing bot waits
+/// for background tasks and Remote Control, so there should be none while it
+/// works.
 pub(crate) async fn begin_observed_turn(
     app: &AppHandle,
     chat_session_id: &str,
+    pid: u32,
 ) -> Option<StartedTurn> {
     match begin_turn(&app.state::<AppState>(), chat_session_id).await {
         Ok(turn) => Some(turn),
         Err(e) => {
             tracing::warn!(target: "claudette::workflow", chat_session_id, error = %e, "stopping a turn that began while a bot edits files");
-            let host = TauriHost::for_app(app);
-            let session = chat_session_id.to_string();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = host.stop_agent(&session).await {
-                    tracing::warn!(target: "claudette::workflow", chat_session_id = %session, error = %e, "could not stop it");
-                }
-            });
+            background_stop::end_process(app, chat_session_id, pid).await;
             None
         }
     }
 }
 
+/// Waits for the next moment at which a bot may be done.
+struct NextTry(tokio::sync::watch::Receiver<u64>);
+
+impl NextTry {
+    /// Call it before each try, so that a bot that is done right after a
+    /// refusal is not missed.
+    fn trying(&mut self) {
+        self.0.borrow_and_update();
+    }
+
+    async fn after_refusal(&mut self) {
+        // The bot may be another process's, which tells nobody here.
+        let _ = tokio::time::timeout(SAFETY_NET, self.0.changed()).await;
+    }
+}
+
 /// [`begin_turn`], waiting for as long as a bot edits files.
 pub(crate) async fn wait_for_turn(state: &AppState, chat_session_id: &str) -> Option<StartedTurn> {
+    let mut next = NextTry(RUNTIME.turns.freed());
     loop {
+        next.trying();
         match begin_turn(state, chat_session_id).await {
             Ok(turn) => return Some(turn),
             Err(e) if claudette::workflow::workspace_turn::is_workspace_busy(&e) => {
-                tokio::time::sleep(LOOK_EVERY).await;
+                next.after_refusal().await;
             }
             Err(e) => {
                 tracing::warn!(target: "claudette::workflow", chat_session_id, error = %e, "a turn was dropped");
@@ -108,10 +110,18 @@ pub(crate) async fn retry_while_busy<F>(send: impl Fn() -> F) -> Result<(), Stri
 where
     F: Future<Output = Result<(), String>>,
 {
+    retry_at(NextTry(RUNTIME.turns.freed()), send).await
+}
+
+async fn retry_at<F>(mut next: NextTry, send: impl Fn() -> F) -> Result<(), String>
+where
+    F: Future<Output = Result<(), String>>,
+{
     loop {
+        next.trying();
         match send().await {
             Err(e) if claudette::workflow::workspace_turn::is_workspace_busy(&e) => {
-                tokio::time::sleep(LOOK_EVERY).await;
+                next.after_refusal().await;
             }
             done => return done,
         }
@@ -147,23 +157,12 @@ pub(super) fn emit_turn_changed(app: &AppHandle, workspace_id: &str) {
     app.state::<AppState>().scheduler_notify.notify_one();
 }
 
-/// Looks after the bots that edit files, for as long as there are any. Every
-/// way a turn can end is seen here, so none needs a call of its own.
+/// Looks after the bots that edit files until the app shuts down. Every way a
+/// turn can end is seen by `AppState.agents` or the executor, so none needs a
+/// call of its own.
 pub(super) fn start_watcher(app: &AppHandle) {
     let executor = executor(app);
-    tauri::async_runtime::spawn(async move {
-        loop {
-            if RUNTIME.turns.in_use() {
-                // On its own task: a bot that is starting must not hold up the
-                // release of another workspace.
-                let look = executor.clone();
-                tauri::async_runtime::spawn(async move {
-                    look.settle_turns(chrono::Utc::now()).await;
-                });
-            }
-            tokio::time::sleep(LOOK_EVERY).await;
-        }
-    });
+    tauri::async_runtime::spawn(async move { executor.watch_turns(SAFETY_NET).await });
 }
 
 #[cfg(test)]
@@ -176,17 +175,25 @@ mod tests {
     /// any other failure is not tried again.
     #[tokio::test]
     async fn a_send_without_an_owner_waits_for_the_bot() {
+        let began = std::time::Instant::now();
         for (last, expected) in [(Ok(()), Ok(())), (Err("gone"), Err("gone".to_string()))] {
             let tries = AtomicUsize::new(0);
-            let sent = super::retry_while_busy(|| {
+            let (freed, next) = tokio::sync::watch::channel(0);
+            let sent = super::retry_at(super::NextTry(next), || {
                 std::future::ready(match tries.fetch_add(1, Ordering::SeqCst) {
-                    0 => Err(format!("{WORKSPACE_BUSY} the bot is editing files")),
+                    0 => {
+                        // The bot is done right after the refusal.
+                        freed.send_replace(1);
+                        Err(format!("{WORKSPACE_BUSY} the bot is editing files"))
+                    }
                     _ => last.map_err(String::from),
                 })
             });
             assert_eq!(sent.await, expected);
             assert_eq!(tries.load(Ordering::SeqCst), 2);
         }
+        // Not found by the safety net.
+        assert!(began.elapsed() < super::SAFETY_NET / 2);
         let monitor = include_str!("../../agent_mcp_sink.rs");
         let tailer = &monitor[monitor.find("fn spawn_monitor_tailer(").unwrap()..];
         let send = tailer.find("dispatch_prompt_to_session(").unwrap();
@@ -237,6 +244,14 @@ mod tests {
         );
         assert_eq!(count(detached, "turn::begin_observed_turn("), 1);
         assert_eq!(count(remote, "turn::begin_observed_turn("), 1);
+        // One that was refused is over: neither goes on to mark it as live.
+        for source in [detached, remote] {
+            let observed = body(source, "turn::begin_observed_turn(");
+            let refused = observed.find("else {").unwrap();
+            assert!(refused < observed.find("active_pid = Some(pid)").unwrap());
+        }
+        let observed = body(remote, "let Some(_begun)");
+        assert!(observed.contains("insert_chat_message(&msg)"));
         let enable = remote.find("turn::begin_turn(").unwrap();
         assert!(
             enable

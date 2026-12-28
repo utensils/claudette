@@ -557,7 +557,7 @@ fn a_dead_owners_claim_passes_to_one_caller() {
     let (dead, live) = (owner(1), owner(2));
     claim_action(&db, &run, &actions[0].id, &dead).unwrap();
     claim_action(&db, &run, &actions[1].id, &live).unwrap();
-    let alive = |pid: u32| pid != 1;
+    let alive = |owner: &ClaimOwner| owner.pid() != 1;
 
     let set = |id: &str, owner: &ClaimOwner| {
         set_agent_session(

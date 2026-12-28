@@ -143,6 +143,7 @@ impl WorkflowRuntime {
 
     /// Forget the agents of a run that is over.
     pub(super) fn forget(&self, run: &str) {
+        self.turns.no_longer_waits(run);
         lock(&self.changes).remove(run);
         lock(&self.work).retain(|(of, _), phase| of != run || *phase == Phase::Busy);
     }

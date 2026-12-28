@@ -128,7 +128,7 @@ pub(crate) fn only_editing_bots(db_path: &Path, mut sessions: Vec<String>) -> Ve
 /// goes on counting as working, and the bot's watcher ends the session.
 pub(super) fn mark_ending(session: &mut AgentSessionState) -> TeardownGuard {
     session.background_wake_active = true;
-    session.teardown.begin()
+    session.teardown.begin(&session.workspace_id)
 }
 
 /// The session's process is gone or about to be: the next turn starts a new
@@ -295,6 +295,47 @@ pub(super) async fn end_taken(
     let events = mark_stopped(state, chat_session_id, &taken.tasks);
     if let Some(session) = state.agents.write().await.get_mut(chat_session_id) {
         taken.finish(session);
+    }
+    events
+}
+
+/// End the process `pid` of a session, with everything it started, for a turn
+/// that it began by itself and must not. The conversation is kept: the next
+/// turn goes on with it in a new process. Unlike a Stop this needs no turn
+/// that is marked as live, and says nothing in the chat.
+pub(crate) async fn end_process(app: &AppHandle, chat_session_id: &str, pid: u32) {
+    let state = app.state::<AppState>();
+    let events = end_process_of(&state, chat_session_id, pid).await;
+    show_stopped(app, events);
+    crate::tray::rebuild_tray(app);
+}
+
+async fn end_process_of(
+    state: &AppState,
+    chat_session_id: &str,
+    pid: u32,
+) -> Vec<AgentBackgroundTaskEvent> {
+    let taken = {
+        let mut agents = state.agents.write().await;
+        // A newer process of the session is none of this one's business.
+        let session = agents.get_mut(chat_session_id).filter(|s| {
+            let process = s.persistent_session.as_ref();
+            process.is_some_and(|ps| ps.pid() == pid)
+        });
+        session.and_then(Taken::from)
+    };
+    let Some(taken) = taken else {
+        if let Err(e) = kill_trees(vec![pid]).await {
+            tracing::warn!(target: "claudette::chat", chat_session_id, error = %e, "could not end an agent's process");
+        }
+        return Vec::new();
+    };
+    let session_id = taken.session_id.clone();
+    let events = end_taken(state, chat_session_id, taken).await;
+    if !session_id.is_empty()
+        && let Ok(db) = Database::open(&state.db_path)
+    {
+        let _ = db.end_agent_session(&session_id, EndReason::for_sleep(false));
     }
     events
 }
@@ -642,6 +683,38 @@ pub(crate) mod tests {
         ] {
             from += stop[from..].find(step).unwrap_or_else(|| panic!("{step}"));
         }
+    }
+
+    /// A turn that an agent began by itself while a bot edits files: nothing
+    /// marks it as live, and it ends all the same, with its commands.
+    #[tokio::test]
+    async fn a_turn_nobody_allowed_ends_with_its_process() {
+        let (mut agent, command) = agent_with_command().await;
+        let (state, _dir) = state_with(&mut agent).await;
+        let pid = agent.id().unwrap();
+        assert_eq!(state.agents.read().await["chat"].active_pid, None);
+        end_process_of(&state, "chat", pid).await;
+        assert!(gone(&mut agent, command).await);
+        assert!(idle(&state).await);
+        let agents = state.agents.read().await;
+        assert!(agents["chat"].persistent_session.is_none());
+        assert_eq!(agents["chat"].session_id, "sid", "the chat can go on");
+        drop(agents);
+
+        // The session has another process by now, which is left alone.
+        let (mut old, old_command) = agent_with_command().await;
+        let (mut new, new_command) = agent_with_command().await;
+        let (state, _dir) = state_with(&mut new).await;
+        end_process_of(&state, "chat", old.id().unwrap()).await;
+        assert!(gone(&mut old, old_command).await);
+        assert!(alive(new_command));
+        assert!(
+            state.agents.read().await["chat"]
+                .persistent_session
+                .is_some()
+        );
+        end_process_of(&state, "chat", new.id().unwrap()).await;
+        assert!(gone(&mut new, new_command).await);
     }
 
     #[tokio::test]
