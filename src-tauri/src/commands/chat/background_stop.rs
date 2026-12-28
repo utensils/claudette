@@ -1,9 +1,20 @@
-//! End what an agent left running in the background once its turn is over.
+//! End what an agent started, together with the agent.
 //!
 //! The ordinary Stop is about the turn: it interrupts it and leaves background
 //! commands alone. A bot that edits files must not keep a workspace for as
-//! long as a dev server it started runs, so its background work has to end.
+//! long as a dev server it started runs, so its background work has to end
+//! with it. Whatever ends such a session goes through here: [`stop_background`]
+//! keeps the session, and [`end_editing_bot`], [`end_editing_bots`] and
+//! [`end_workspace_sessions`] remove it from `AppState.agents`.
+//!
+//! Two orders matter. A session missing from `AppState.agents` counts as idle,
+//! so it stays there until its processes are gone. And an agent exits when its
+//! stdin closes, after which nobody can tell which commands were its own, so
+//! its handle ([`Taken`]) is dropped after the kill.
 
+use std::sync::Arc;
+
+use claudette::agent::AgentSession;
 use claudette::agent::background::{AgentBackgroundTaskEvent, AgentBackgroundTaskEventKind};
 use claudette::db::Database;
 use claudette::model::EndReason;
@@ -80,6 +91,68 @@ pub(super) async fn kill_trees(roots: Vec<u32>) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+/// Every OS process an agent session can own, deduplicated.
+pub(crate) fn agent_pids(session: &AgentSessionState) -> Vec<u32> {
+    let mut pids = Vec::new();
+    for pid in [
+        session.persistent_session.as_ref().map(|ps| ps.pid()),
+        session.active_pid,
+        session.claude_remote_control_monitor_pid,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !pids.contains(&pid) {
+            pids.push(pid);
+        }
+    }
+    pids
+}
+
+/// What a session ran, taken from it to be killed. Drop it after the kill.
+struct Taken {
+    roots: Vec<u32>,
+    tasks: Vec<String>,
+    mid_turn: bool,
+    session_id: String,
+    _process: Option<Arc<AgentSession>>,
+    _bridge: Option<Arc<claudette::agent_mcp::bridge::McpBridgeSession>>,
+}
+
+impl Taken {
+    /// The session does not count as idle until [`Self::is_gone`].
+    fn from(session: &mut AgentSessionState) -> Self {
+        let taken = Self {
+            roots: agent_pids(session),
+            tasks: session.running_background_tasks.iter().cloned().collect(),
+            mid_turn: session.active_pid.take().is_some(),
+            session_id: session.session_id.clone(),
+            _process: session.persistent_session.take(),
+            _bridge: session.mcp_bridge.take(),
+        };
+        drop_process(session);
+        mark_ending(session);
+        taken
+    }
+
+    /// The processes are gone, so the session no longer counts as working.
+    /// False when a new turn began in it meanwhile: that one's tasks are its
+    /// own and stay.
+    fn is_gone(&self, session: &mut AgentSessionState) -> bool {
+        if session.persistent_session.is_none() && session.active_pid.is_none() {
+            session.forget_background_tasks();
+            return true;
+        }
+        for task in &self.tasks {
+            session.running_background_tasks.remove(task);
+            session.background_task_output_paths.remove(task);
+        }
+        // It was set for the old process: no wake begins while it is.
+        session.background_wake_active = false;
+        false
+    }
+}
+
 /// Kill the session's idle agent process with everything it started, and
 /// return the tasks that ended with it. Does nothing while a turn is in
 /// flight. The conversation is kept: the next turn resumes it in a new
@@ -91,7 +164,7 @@ async fn end_background_work(
     state: &AppState,
     chat_session_id: &str,
 ) -> Result<Vec<String>, String> {
-    let (roots, tasks, ended) = {
+    let taken = {
         let mut agents = state.agents.write().await;
         let Some(session) = agents.get_mut(chat_session_id) else {
             return Ok(Vec::new());
@@ -101,59 +174,153 @@ async fn end_background_work(
         {
             return Ok(Vec::new());
         }
-        let agent = session.persistent_session.as_ref().map(|ps| ps.pid());
-        let monitor = session.claude_remote_control_monitor_pid;
-        let roots: Vec<u32> = [agent, monitor].into_iter().flatten().collect();
-        drop_process(session);
-        let tasks: Vec<String> = session.running_background_tasks.iter().cloned().collect();
-        (roots, tasks, session.session_id.clone())
+        Taken::from(session)
     };
-    let killed = kill_trees(roots).await;
+    let killed = kill_trees(taken.roots.clone()).await;
 
     if let Some(session) = state.agents.write().await.get_mut(chat_session_id) {
-        if session.persistent_session.is_none() {
-            session.forget_background_tasks();
-        } else {
-            // A new turn began in this tab meanwhile. Its tasks are its own.
-            for task in &tasks {
-                session.running_background_tasks.remove(task);
-                session.background_task_output_paths.remove(task);
-            }
-        }
+        taken.is_gone(session);
     }
-    if !ended.is_empty()
+    if !taken.session_id.is_empty()
         && let Ok(db) = Database::open(&state.db_path)
     {
         // The turn was over, as for a chat that is put to sleep.
-        let _ = db.end_agent_session(&ended, EndReason::for_sleep(false));
+        let _ = db.end_agent_session(&taken.session_id, EndReason::for_sleep(false));
     }
-    killed.map(|()| tasks)
+    killed.map(|()| taken.tasks.clone())
+}
+
+/// What becomes of a session that is ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ending {
+    /// It can go on, so a turn that begins in it meanwhile is left alone.
+    MayGoOn,
+    /// It is closed or deleted. A turn that begins meanwhile ends too.
+    Closed,
+}
+
+/// End the session of a bot that edits files, with everything it started, and
+/// only then remove it from `AppState.agents`. Does nothing for any other
+/// session. Settle the bot's run first (`commands::workflow`), or the end of
+/// its turn counts as a failure.
+///
+/// `reason` closes the session's row; it is told whether a turn was in flight.
+pub(crate) async fn end_editing_bot(
+    state: &AppState,
+    chat_session_id: &str,
+    ending: Ending,
+    reason: impl Fn(bool) -> EndReason,
+) {
+    let edits = Database::open(&state.db_path).is_ok_and(|db| is_editing_bot(&db, chat_session_id));
+    if edits {
+        end_sessions(state, vec![chat_session_id.to_string()], ending, reason).await;
+    }
+}
+
+/// [`end_editing_bot`] for every one of a workspace.
+pub(crate) async fn end_editing_bots(
+    state: &AppState,
+    workspace_id: &str,
+    ending: Ending,
+    reason: impl Fn(bool) -> EndReason,
+) {
+    let mut sessions = sessions_of(state, workspace_id).await;
+    match Database::open(&state.db_path) {
+        Ok(db) => sessions.retain(|session| is_editing_bot(&db, session)),
+        Err(_) => return,
+    }
+    end_sessions(state, sessions, ending, reason).await;
+}
+
+/// End every session of a workspace whose files are about to be deleted, with
+/// everything they started. Also after its rows are gone.
+pub(crate) async fn end_workspace_sessions(state: &AppState, workspace_id: &str) {
+    let sessions = sessions_of(state, workspace_id).await;
+    end_sessions(state, sessions, Ending::Closed, |_| EndReason::Completed).await;
+}
+
+async fn sessions_of(state: &AppState, workspace_id: &str) -> Vec<String> {
+    let agents = state.agents.read().await;
+    let sessions = agents
+        .iter()
+        .filter(|(_, s)| s.workspace_id == workspace_id);
+    sessions.map(|(id, _)| id.clone()).collect()
+}
+
+async fn end_sessions(
+    state: &AppState,
+    mut sessions: Vec<String>,
+    ending: Ending,
+    reason: impl Fn(bool) -> EndReason,
+) {
+    while !sessions.is_empty() {
+        let taken: Vec<(String, Taken)> = {
+            let mut agents = state.agents.write().await;
+            let take = |id: String| {
+                let taken = Taken::from(agents.get_mut(&id)?);
+                Some((id, taken))
+            };
+            sessions.drain(..).filter_map(take).collect()
+        };
+        let roots = taken.iter().flat_map(|(_, t)| t.roots.clone()).collect();
+        if let Err(e) = kill_trees(roots).await {
+            tracing::warn!(target: "claudette::chat", error = %e, "could not end an agent's processes");
+        }
+        {
+            let mut agents = state.agents.write().await;
+            for (id, taken) in &taken {
+                let Some(session) = agents.get_mut(id) else {
+                    continue;
+                };
+                if taken.is_gone(session) {
+                    super::send::turn_usage::forget([id]);
+                    agents.remove(id);
+                } else if ending == Ending::Closed {
+                    sessions.push(id.clone());
+                }
+            }
+        }
+        for (id, _) in &taken {
+            state.drain_mcp_replies_for_session(id).await;
+        }
+        if let Ok(db) = Database::open(&state.db_path) {
+            for (_, taken) in taken.iter().filter(|(_, t)| !t.session_id.is_empty()) {
+                let _ = db.end_agent_session(&taken.session_id, reason(taken.mid_turn));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Child, Stdio};
-    use std::sync::Arc;
+    use std::process::Stdio;
+    use std::time::Duration;
 
-    use claudette::agent::{AgentSession, CodexAppServerSession};
+    use claudette::agent::CodexAppServerSession;
     use claudette::plugin_runtime::PluginRegistry;
+    use tokio::process::Child;
 
     use super::*;
     use crate::commands::chat::lifecycle::{take_stop_snapshot, tests::fresh_session};
 
     /// An agent process with a command in the background, and that command.
-    fn agent_with_command() -> (Child, i32) {
-        let mut agent = claudette::process::std_command("/bin/sh")
-            .args(["-c", "sleep 600 & echo $!; wait"])
-            .stdin(Stdio::null())
+    /// Like the real ones, it exits when its stdin closes and leaves the
+    /// command behind. The command ignores SIGTERM, so that a kill takes the
+    /// whole grace period and the time before it is over can be looked at.
+    async fn agent_with_command() -> (Child, i32) {
+        let script = "(trap '' TERM; exec sleep 60) & echo $!; read line";
+        let mut agent = claudette::process::command("/bin/sh")
+            .args(["-c", script])
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            .stderr(Stdio::null())
             .spawn()
             .unwrap();
         let mut line = String::new();
-        BufReader::new(agent.stdout.take().unwrap())
-            .read_line(&mut line)
+        let mut out = tokio::io::BufReader::new(agent.stdout.take().unwrap());
+        tokio::io::AsyncBufReadExt::read_line(&mut out, &mut line)
+            .await
             .unwrap();
         (agent, line.trim().parse().unwrap())
     }
@@ -162,16 +329,35 @@ mod tests {
         unsafe { libc::kill(pid, 0) == 0 }
     }
 
-    async fn state_with(agent: u32) -> (AppState, tempfile::TempDir) {
+    /// Whether both are gone soon. Kills what is left.
+    async fn gone(agent: &mut Child, command: i32) -> bool {
+        let mut gone = false;
+        for _ in 0..50 {
+            // The command is reaped by init, soon after the kill.
+            gone = agent.try_wait().unwrap().is_some() && !alive(command);
+            if gone {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if !gone {
+            let roots = [command, agent.id().unwrap_or(0) as i32];
+            crate::subprocess_cleanup::kill_processes_with_descendants(&roots, 0);
+        }
+        gone
+    }
+
+    /// The session holds the agent's stdin, as in the app.
+    async fn state_with(agent: &mut Child) -> (AppState, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("t.db");
         Database::open(&path).unwrap();
         let plugins = PluginRegistry::discover(dir.path());
         let state = AppState::new(path, dir.path().join("worktrees"), plugins);
         let mut session = fresh_session("sid", 3, None);
-        session.persistent_session = Some(Arc::new(AgentSession::from_codex_app_server(
-            CodexAppServerSession::new_for_test(agent),
-        )));
+        let process = CodexAppServerSession::new_for_test(agent.id().unwrap())
+            .with_stdin_for_test(agent.stdin.take().unwrap());
+        session.persistent_session = Some(Arc::new(AgentSession::from_codex_app_server(process)));
         session.running_background_tasks.insert("task".into());
         let mut agents = state.agents.write().await;
         agents.insert("chat".into(), session);
@@ -185,8 +371,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_with_only_background_work_is_ended() {
-        let (mut agent, command) = agent_with_command();
-        let (state, _dir) = state_with(agent.id()).await;
+        let (mut agent, command) = agent_with_command().await;
+        let (state, _dir) = state_with(&mut agent).await;
         // The ordinary Stop has nothing to interrupt or kill here.
         let mut agents = state.agents.write().await;
         let (_, interrupt, pid, _) = take_stop_snapshot(agents.get_mut("chat").unwrap());
@@ -196,16 +382,10 @@ mod tests {
 
         let stopped = end_background_work(&state, "chat").await.unwrap();
         assert_eq!(stopped, ["task"]);
-        // Both were killed; the command is reaped by init, soon after.
-        for _ in 0..50 {
-            if agent.try_wait().unwrap().is_some() && !alive(command) {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let ended = agent.try_wait().unwrap().is_some() && !alive(command);
-        crate::subprocess_cleanup::kill_processes_with_descendants(&[command], 0);
-        assert!(ended, "the agent and its command are gone");
+        assert!(
+            gone(&mut agent, command).await,
+            "the agent and its command are gone"
+        );
         assert!(idle(&state).await);
         let agents = state.agents.read().await;
         let session = &agents["chat"];
@@ -228,27 +408,19 @@ mod tests {
     /// the commands of the turn are gone too.
     #[tokio::test]
     async fn a_stopped_turn_ends_with_its_commands() {
-        let (mut agent, command) = agent_with_command();
-        let (state, _dir) = state_with(agent.id()).await;
+        let (mut agent, command) = agent_with_command().await;
+        let (state, _dir) = state_with(&mut agent).await;
         let mut agents = state.agents.write().await;
         let session = agents.get_mut("chat").unwrap();
         session.running_background_tasks.clear();
-        session.active_pid = Some(agent.id());
+        session.active_pid = agent.id();
         let (_, _, pid, _) = take_stop_snapshot(session);
         mark_ending(session);
         drop(agents);
         assert!(!idle(&state).await);
 
         kill_trees(vec![pid.unwrap()]).await.unwrap();
-        for _ in 0..50 {
-            if agent.try_wait().unwrap().is_some() && !alive(command) {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let ended = agent.try_wait().unwrap().is_some() && !alive(command);
-        crate::subprocess_cleanup::kill_processes_with_descendants(&[command], 0);
-        assert!(ended);
+        assert!(gone(&mut agent, command).await);
 
         // The app's Stop needs a running app, so read that it does the same,
         // and in this order.
@@ -272,10 +444,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_turn_in_flight_is_left_alone() {
-        let (mut agent, command) = agent_with_command();
-        let (state, _dir) = state_with(agent.id()).await;
+        let (mut agent, command) = agent_with_command().await;
+        let (state, _dir) = state_with(&mut agent).await;
         let mut agents = state.agents.write().await;
-        agents.get_mut("chat").unwrap().active_pid = Some(agent.id());
+        agents.get_mut("chat").unwrap().active_pid = agent.id();
         drop(agents);
         assert!(
             end_background_work(&state, "chat")
@@ -289,7 +461,97 @@ mod tests {
                 .running_background_tasks
                 .is_empty()
         );
-        crate::subprocess_cleanup::kill_processes_with_descendants(&[agent.id() as i32], 0);
-        agent.wait().unwrap();
+        crate::subprocess_cleanup::kill_processes_with_descendants(
+            &[agent.id().unwrap() as i32],
+            0,
+        );
+        agent.wait().await.unwrap();
+    }
+
+    /// Until the commands are gone the session is there and at work, so nobody
+    /// else gets the workspace. Then it is removed.
+    async fn is_ended_with_its_commands(ending: Ending, workspace: bool) {
+        let (mut agent, command) = agent_with_command().await;
+        let (state, _dir) = state_with(&mut agent).await;
+        let workspace_id = {
+            let mut agents = state.agents.write().await;
+            let session = agents.get_mut("chat").unwrap();
+            session.active_pid = agent.id();
+            session.workspace_id.clone()
+        };
+        let end = async {
+            match workspace {
+                true => end_workspace_sessions(&state, &workspace_id).await,
+                false => {
+                    let chat = vec!["chat".to_string()];
+                    end_sessions(&state, chat, ending, |_| EndReason::Stopped).await
+                }
+            }
+        };
+        tokio::pin!(end);
+        let brief = Duration::from_millis(GRACE_MS / 2);
+        assert!(tokio::time::timeout(brief, &mut end).await.is_err());
+        assert!(alive(command) && !idle(&state).await);
+        end.await;
+        assert!(!state.agents.read().await.contains_key("chat"));
+        assert!(gone(&mut agent, command).await);
+    }
+
+    #[tokio::test]
+    async fn a_session_is_there_until_its_commands_are_gone() {
+        is_ended_with_its_commands(Ending::MayGoOn, false).await;
+        is_ended_with_its_commands(Ending::Closed, false).await;
+    }
+
+    #[tokio::test]
+    async fn the_sessions_of_a_deleted_workspace_end_with_their_commands() {
+        is_ended_with_its_commands(Ending::Closed, true).await;
+    }
+
+    /// A turn that begins while the old process is killed: it goes on after a
+    /// reset, and ends too when the session is closed.
+    #[tokio::test]
+    async fn a_turn_that_begins_meanwhile_only_survives_if_the_session_does() {
+        for ending in [Ending::MayGoOn, Ending::Closed] {
+            let (mut old, old_command) = agent_with_command().await;
+            let (state, _dir) = state_with(&mut old).await;
+            let (mut new, new_command) = agent_with_command().await;
+            let end = end_sessions(&state, vec!["chat".into()], ending, |_| EndReason::Stopped);
+            let begin = async {
+                tokio::time::sleep(Duration::from_millis(GRACE_MS / 2)).await;
+                let mut agents = state.agents.write().await;
+                let session = agents.get_mut("chat").unwrap();
+                session.active_pid = new.id();
+                session.running_background_tasks.insert("new".into());
+            };
+            futures::join!(end, begin);
+            assert!(gone(&mut old, old_command).await);
+            let agents = state.agents.read().await;
+            if ending == Ending::Closed {
+                assert!(!agents.contains_key("chat"));
+                assert!(gone(&mut new, new_command).await);
+                continue;
+            }
+            let session = &agents["chat"];
+            assert_eq!(session.active_pid, new.id());
+            assert!(!session.background_wake_active);
+            assert!(session.running_background_tasks.iter().eq(["new"]));
+            assert!(alive(new_command));
+            let roots = [new.id().unwrap() as i32];
+            crate::subprocess_cleanup::kill_processes_with_descendants(&roots, 0);
+            assert!(gone(&mut new, new_command).await);
+        }
+    }
+
+    /// An ordinary chat keeps what it left running when it is reset.
+    #[tokio::test]
+    async fn only_editing_bots_are_ended_this_way() {
+        let (mut agent, command) = agent_with_command().await;
+        let (state, _dir) = state_with(&mut agent).await;
+        end_editing_bot(&state, "chat", Ending::Closed, |_| EndReason::Stopped).await;
+        assert!(alive(command) && state.agents.read().await.contains_key("chat"));
+        let workspace = state.agents.read().await["chat"].workspace_id.clone();
+        end_workspace_sessions(&state, &workspace).await;
+        assert!(gone(&mut agent, command).await);
     }
 }
