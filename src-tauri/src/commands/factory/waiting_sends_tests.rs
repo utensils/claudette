@@ -512,3 +512,56 @@ async fn a_send_whose_end_cannot_be_written_is_written_later() {
     assert_eq!(f.run(&worker.run.id).status, RunStatus::Failed);
     assert_eq!(f.settles(&worker.run.id), 1);
 }
+
+/// Another prompt waits, and one was being sent when the app ended.
+#[tokio::test]
+async fn a_recovery_that_fails_is_tried_again_before_anything_is_sent() {
+    let f = fx();
+    let left = put_off(&f).await;
+    let next = waiting::due(&f.db()).unwrap().remove(0);
+    assert!(waiting::claim(&f.db(), next.id).unwrap());
+    *f.fake.busy_sends.lock().unwrap() = 1;
+    let (_, waits_on) = f.spawned("other").await;
+    let session = &waits_on.chat_session_id;
+
+    let fake = FakeHost::new(&f.path);
+    by_hand(&fake);
+    let host = fake.host();
+    let later = chrono::Utc::now() + chrono::Duration::minutes(5);
+    fake.fail_db_open_in(1);
+    supervisor::startup(&host, later).await;
+    assert_eq!(f.run(&left.run.id).status, RunStatus::Running, "not known");
+    fake.fail_db_open_in(1);
+    try_all_now(&host).await;
+    assert_eq!(fake.sends().len(), 0, "nothing goes out before it");
+    supervisor::tick(&host, later).await;
+    let run = f.run(&left.run.id);
+    assert_eq!(run.status, RunStatus::Failed);
+    assert_eq!(run.error.as_deref(), Some(runs::SESSION_GONE));
+    try_all_now(&host).await;
+    assert_eq!(sends(&fake, session), 1);
+    assert_eq!(sends(&fake, &left.chat_session_id), 0);
+}
+
+/// The supervisor starts, and ticks, while this process sends a prompt.
+#[tokio::test]
+async fn a_recovery_never_takes_a_claim_of_this_process() {
+    let f = fx();
+    let worker = put_off(&f).await;
+    during_sends(
+        &f.fake,
+        Arc::new(|host: Host| {
+            Box::pin(async move {
+                supervisor::startup(&host, chrono::Utc::now()).await;
+                supervisor::tick(&host, chrono::Utc::now()).await;
+            })
+        }),
+    );
+    try_all_now(&f.host).await;
+    assert!(waits(&f, &worker.run.id), "refused, and it still waits");
+    *f.fake.on_send.lock().unwrap() = None;
+    release(&f.fake);
+    try_all_now(&f.host).await;
+    assert_eq!(sends(&f.fake, &worker.chat_session_id), 3);
+    assert_eq!(f.run(&worker.run.id).status, RunStatus::Running);
+}

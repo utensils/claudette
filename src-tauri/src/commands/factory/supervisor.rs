@@ -120,6 +120,7 @@ pub(crate) async fn tick(host: &Host, now: DateTime<Utc>) {
     log(super::stall::flush_activity(host), "activity flush");
     log(time_out_overdue(host, now).await, "deadline check");
     log(sync_attention(host).await, "attention sync");
+    log(super::waiting_sends::recover(host), "waiting prompts");
     log(reconcile_now(host, now).await, "reconcile");
     log(super::waiting_sends::resume(host), "waiting prompts");
     super::review::resolve_all_groups(host, false).await;

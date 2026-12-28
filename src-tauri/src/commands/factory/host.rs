@@ -159,6 +159,9 @@ pub(crate) struct FactoryRuntime {
     /// (`waiting_sends.rs`), and how long it pauses.
     pub retrying: std::sync::atomic::AtomicBool,
     pub busy_retry: Mutex<Duration>,
+    /// Whether the prompts that an earlier app process left claimed are dealt
+    /// with. This process claims none before that.
+    pub recovered: Mutex<bool>,
     /// How sends of such prompts ended, while the database would not take it.
     pub unwritten: Mutex<Vec<super::waiting_sends::Ended>>,
     /// Held from the choice of a reviewer's fallback agent until its run has
@@ -181,6 +184,7 @@ impl FactoryRuntime {
             advancing: Mutex::default(),
             retrying: Default::default(),
             busy_retry: Mutex::new(super::waiting_sends::BUSY_RETRY),
+            recovered: Mutex::default(),
             unwritten: Mutex::default(),
             falling_back: Default::default(),
         }

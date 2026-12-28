@@ -98,9 +98,18 @@ pub(super) fn is_waiting(host: &Host, run_id: &str) -> OrchResult<bool> {
     Ok(waiting::waiting_runs(&open(host)?)?.contains(run_id))
 }
 
-/// When the app starts, before runs are reconciled.
+/// Drop, once, what an earlier app process left claimed. Before runs are
+/// reconciled, and again on each pass until it has worked. Every pass that
+/// sends comes here first, so a claim of this process is never taken for one
+/// left behind.
 pub(super) fn recover(host: &Host) -> OrchResult<()> {
+    let recovered = host.runtime().recovered.lock();
+    let mut recovered = recovered.unwrap_or_else(|e| e.into_inner());
+    if *recovered {
+        return Ok(());
+    }
     let dropped = waiting::recover(&open(host)?)?;
+    *recovered = true;
     if dropped > 0 {
         tracing::warn!(target: "claudette::factory", dropped, "dropped prompts that may have been sent before the app ended");
     }
@@ -154,6 +163,10 @@ fn anything_waits(host: &Host) -> bool {
 
 /// Try each run's next prompt once, each on its own task.
 fn try_all(host: &Host) -> Vec<tauri::async_runtime::JoinHandle<()>> {
+    if let Err(e) = recover(host) {
+        tracing::warn!(target: "claudette::factory", error = %e, "could not recover the prompts that waited before the app started");
+        return Vec::new();
+    }
     let ended = std::mem::take(&mut *unwritten(host));
     for ended in ended {
         write_or_keep(host, ended);
