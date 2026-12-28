@@ -8,7 +8,7 @@ import type { BotCopy, WorkflowRunDetail } from "../../../types/workflowRuns";
 import { cleanupUi, renderUi } from "../../ui/test-render";
 import { answerForChat } from "./botAnswer";
 import { BotRunCard } from "./BotRunCard";
-import { bot, run, runAgent, WS } from "./fixtures";
+import { bot, run, runAgent, workspace, WS } from "./fixtures";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
@@ -63,7 +63,12 @@ const asks = (problem: NonNullable<WorkflowRunDetail["question"]>["problem"]) =>
 describe("a card with several bots in one step", () => {
   beforeEach(() => {
     mocks.invoke.mockReset().mockResolvedValue(null);
-    useAppStore.setState({ sessionsByWorkspace: {}, botAnswersSent: {}, queuedMessages: {} });
+    useAppStore.setState({
+      workspaces: [workspace()],
+      sessionsByWorkspace: {},
+      botAnswersSent: {},
+      queuedMessages: {},
+    });
   });
   afterEach(cleanupUi);
 

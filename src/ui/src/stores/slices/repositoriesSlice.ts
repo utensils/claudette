@@ -1,4 +1,5 @@
 import type { StateCreator } from "zustand";
+import { withoutBotRuns } from "./botsSlice";
 import { withoutComposerState } from "./composerDraftSlice";
 import type { Repository } from "../../types";
 import type { AppState } from "../useAppStore";
@@ -82,6 +83,7 @@ export const createRepositoriesSlice: StateCreator<
         activeTerminalPaneId: newActivePane,
         diffTabsByWorkspace: newDiffTabs,
         diffSelectionByWorkspace: newDiffSelection,
+        ...withoutBotRuns(s, removedWsIds),
         ...withoutComposerState(
           s,
           [...removedWsIds].flatMap((wsId) =>

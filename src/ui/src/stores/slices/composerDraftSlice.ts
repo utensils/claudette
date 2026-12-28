@@ -57,6 +57,7 @@ const PER_SESSION = [
   "composerBots",
   "composerDocRefs",
   "composerPastedTextBySession",
+  "botsStarting",
   "botSendErrors",
   "botAnswersSent",
 ] as const satisfies readonly (keyof AppState)[];
