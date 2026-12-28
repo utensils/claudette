@@ -37,6 +37,7 @@ pub(super) async fn drop_agents(app: &AppHandle, kind: AgentHarnessKind, login: 
         })
         .await;
     }
+    crate::tray::rebuild_tray(app);
 }
 
 /// Take the agents of this kind from their chats, and return them for the

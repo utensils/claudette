@@ -434,14 +434,13 @@ async fn end_sessions(
         for (id, taken) in &taken {
             events.extend(mark_stopped(state, id, &taken.tasks));
         }
-        let ended: Vec<_> = taken
-            .iter()
-            .map(|(id, t)| (id.clone(), t.session_id.clone(), t.mid_turn))
-            .collect();
+        let mut ended = Vec::new();
         {
             let mut agents = state.agents.write().await;
             for (id, taken) in taken {
+                let of_session = (id.clone(), taken.session_id.clone(), taken.mid_turn);
                 let Some(session) = agents.get_mut(&id) else {
+                    ended.push(of_session);
                     continue;
                 };
                 if taken.finish(session) {
@@ -449,7 +448,12 @@ async fn end_sessions(
                     agents.remove(&id);
                 } else if ending == Ending::Closed {
                     sessions.push(id);
+                } else {
+                    // A new turn goes on in this session. Its questions and its
+                    // audit row are its own.
+                    continue;
                 }
+                ended.push(of_session);
             }
         }
         for (id, ..) in &ended {
@@ -717,6 +721,17 @@ pub(crate) mod tests {
             let (mut old, old_command) = agent_with_command().await;
             let (state, _dir) = state_with(&mut old).await;
             let (mut new, new_command) = agent_with_command().await;
+            let db = Database::open(&state.db_path).unwrap();
+            crate::commands::workspace_delete::tests::insert_workspace(&db);
+            let repo = db.list_workspaces().unwrap()[0].repository_id.clone();
+            db.insert_agent_session("sid", "w1", &repo).unwrap();
+            let is_open = || {
+                db.get_agent_session_end("sid")
+                    .unwrap()
+                    .unwrap()
+                    .0
+                    .is_none()
+            };
             let end = end_sessions(&state, vec!["chat".into()], ending, |_| EndReason::Stopped);
             let begin = async {
                 tokio::time::sleep(Duration::from_millis(GRACE_MS / 2)).await;
@@ -731,8 +746,10 @@ pub(crate) mod tests {
             if ending == Ending::Closed {
                 assert!(!agents.contains_key("chat"));
                 assert!(gone(&mut new, new_command).await);
+                assert!(!is_open());
                 continue;
             }
+            assert!(is_open(), "the new turn goes on under the same id");
             let session = &agents["chat"];
             assert_eq!(session.active_pid, new.id());
             assert!(!session.background_wake_active);
