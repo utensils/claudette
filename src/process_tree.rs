@@ -122,18 +122,45 @@ pub fn descendants(root_pid: u32) -> std::io::Result<Vec<ProcessInfo>> {
 }
 
 /// The executable name of a running process, as in [`ProcessInfo::name`].
-/// `Ok(None)` when no such process is running; `Err` when the process list
-/// could not be read, or on an unsupported OS.
+/// `Ok(None)` when no such process is running, or it is one that
+/// [`descendants`] would not see either, such as another user's on macOS.
+/// `Err` when it could not be found out, or on an unsupported OS. Asks only
+/// about this process, so it is cheap.
 pub fn process_name(pid: u32) -> std::io::Result<Option<String>> {
+    if pid == 0 {
+        return Ok(None);
+    }
     #[cfg(target_os = "linux")]
-    let all = linux::list_all()?;
+    {
+        linux::process_name(pid)
+    }
     #[cfg(target_os = "macos")]
-    let all = macos::list_all()?;
+    {
+        macos::process_name(pid)
+    }
     #[cfg(windows)]
-    let all = windows::list_all()?;
+    {
+        windows::process_name(pid)
+    }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    let all: Vec<ProcessInfo> = return Err(std::io::ErrorKind::Unsupported.into());
-    Ok(all.into_iter().find(|p| p.pid == pid).map(|p| p.name))
+    {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// What tells a process from every other one that has or had its pid, or
+/// `None` when that cannot be read. Always the same for one process, also when
+/// the clock of the machine is set, which moves [`start_time_ms`] on Linux.
+/// Only good for a comparison.
+pub fn start_id(pid: u32) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::start_id(pid)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        start_time_ms(pid).map(|ms| ms.to_string())
+    }
 }
 
 /// Start time of one process in milliseconds since the Unix epoch, or
@@ -346,6 +373,67 @@ mod tests {
         let _ = child.wait();
         assert_eq!(start_time_ms(root), None);
         assert_eq!(start_time_ms(0), None);
+    }
+
+    /// The same answer as the whole list gives, without reading it.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn one_process_is_looked_up_without_the_others() {
+        #[cfg(target_os = "linux")]
+        use linux as os;
+        #[cfg(target_os = "macos")]
+        use macos as os;
+
+        let mut child = crate::process::std_command("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        // Until the exec it has this process's name.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while process_name(pid).unwrap().as_deref() != Some("sleep") {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let me = std::process::id();
+        for pid in [pid, me] {
+            let all = os::list_all().unwrap();
+            let listed = all.into_iter().find(|p| p.pid == pid).unwrap();
+            assert_eq!(process_name(pid).unwrap(), Some(listed.name));
+        }
+        assert!(start_id(pid).is_some());
+        assert_eq!(start_id(pid), start_id(pid));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(process_name(pid).unwrap(), None);
+        assert_eq!(start_id(pid), None);
+        assert_eq!(process_name(0).unwrap(), None);
+
+        for source in [
+            include_str!("process_tree/linux.rs"),
+            include_str!("process_tree/macos.rs"),
+        ] {
+            let lookup = &source[source.find("fn process_name(").unwrap()..];
+            let lookup = &lookup[..lookup.find("\n}\n").unwrap()];
+            assert!(!lookup.contains("list_"), "{lookup}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn one_process_is_looked_up_by_itself() {
+        let me = std::process::id();
+        let all = windows::list_all().unwrap();
+        let listed = all.into_iter().find(|p| p.pid == me).unwrap();
+        assert_eq!(process_name(me).unwrap(), Some(listed.name));
+        assert!(start_id(me).is_some());
+        let mut child = crate::process::std_command("cmd")
+            .args(["/C", "exit"])
+            .spawn()
+            .unwrap();
+        child.wait().unwrap();
+        // The handle in `child` keeps the exited process known to Windows.
+        assert_eq!(process_name(child.id()).unwrap(), None);
     }
 
     #[test]

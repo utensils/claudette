@@ -37,6 +37,36 @@ pub(super) fn start_time_ms(pid: u32) -> Option<u64> {
     parse_stat(pid, &stat, Clock::read())?.started_at_ms
 }
 
+/// `comm` of one process. `Ok(None)` when it is not running.
+pub(super) fn process_name(pid: u32) -> io::Result<Option<String>> {
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => match parse_stat(pid, &stat, Clock::read()) {
+            Some(info) => Ok(Some(info.name)),
+            None => Err(io::ErrorKind::InvalidData.into()),
+        },
+        // ESRCH: it exited between the open and the read.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.raw_os_error() == Some(libc::ESRCH) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The boot and the clock tick in it at which the process started. Unlike
+/// [`start_time_ms`] this does not change with the wall clock, which `btime`
+/// follows.
+pub(super) fn start_id(pid: u32) -> Option<String> {
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let ticks = start_ticks(&stat)?;
+    Some(format!("{}-{ticks}", boot.trim()))
+}
+
+/// Field 22 of `/proc/<pid>/stat`.
+fn start_ticks(stat: &str) -> Option<u64> {
+    let after_comm = stat.get(stat.rfind(')')? + 1..)?;
+    after_comm.split_whitespace().nth(19)?.parse().ok()
+}
+
 /// `/proc/<pid>/cmdline` split on NUL; empty when unreadable.
 pub(super) fn read_argv(pid: u32) -> Vec<String> {
     let Ok(raw) = fs::read(format!("/proc/{pid}/cmdline")) else {
@@ -112,6 +142,7 @@ mod tests {
         let p = parse_stat(4242, stat, clock).unwrap();
         assert_eq!(p.name, "we ird) name");
         assert_eq!(p.ppid, 77);
+        assert_eq!(start_ticks(stat), Some(250));
         assert_eq!(p.started_at_ms, Some(1_000_000 + 2_500));
     }
 
