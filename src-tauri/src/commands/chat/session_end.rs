@@ -174,6 +174,7 @@ mod tests {
             pending_permissions: Default::default(),
             running_background_tasks: Default::default(),
             background_wake_active: false,
+            teardown: Default::default(),
             background_task_output_paths: Default::default(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),

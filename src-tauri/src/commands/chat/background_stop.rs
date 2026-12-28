@@ -20,10 +20,13 @@ use claudette::db::Database;
 use claudette::model::EndReason;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::state::{AgentSessionState, AppState, ClaudeRemoteControlStatus};
+use crate::state::{AgentSessionState, AppState, ClaudeRemoteControlStatus, TeardownGuard};
 
 /// How long the processes get to end by themselves.
 const GRACE_MS: u64 = 500;
+
+/// How soon to look again whether somebody else's kill is over.
+const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// End the session's background tasks, and tell the windows.
 pub(crate) async fn stop_background(app: &AppHandle, chat_session_id: &str) -> Result<(), String> {
@@ -65,10 +68,11 @@ pub(super) fn is_editing_bot(db: &Database, chat_session_id: &str) -> bool {
 }
 
 /// Keep a session whose turn was just taken from counting as idle, until its
-/// processes are gone and [`AgentSessionState::forget_background_tasks`] says
-/// so. If that never happens, the bot's watcher ends the session.
-pub(super) fn mark_ending(session: &mut AgentSessionState) {
+/// processes are gone and the guard is dropped. If they cannot be killed, it
+/// goes on counting as working, and the bot's watcher ends the session.
+pub(super) fn mark_ending(session: &mut AgentSessionState) -> TeardownGuard {
     session.background_wake_active = true;
+    session.teardown.begin()
 }
 
 /// The session's process is gone or about to be: the next turn starts a new
@@ -117,11 +121,18 @@ struct Taken {
     session_id: String,
     _process: Option<Arc<AgentSession>>,
     _bridge: Option<Arc<claudette::agent_mcp::bridge::McpBridgeSession>>,
+    guard: TeardownGuard,
 }
 
 impl Taken {
-    /// The session does not count as idle until [`Self::is_gone`].
-    fn from(session: &mut AgentSessionState) -> Self {
+    /// The session does not count as idle until [`Self::is_gone`]. `None` while
+    /// somebody else kills what it ran: there would be nothing to take, and the
+    /// caller would believe that everything is gone.
+    fn from(session: &mut AgentSessionState) -> Option<Self> {
+        if session.teardown.is_running() {
+            return None;
+        }
+        let guard = mark_ending(session);
         let taken = Self {
             roots: agent_pids(session),
             tasks: session.running_background_tasks.iter().cloned().collect(),
@@ -129,25 +140,27 @@ impl Taken {
             session_id: session.session_id.clone(),
             _process: session.persistent_session.take(),
             _bridge: session.mcp_bridge.take(),
+            guard,
         };
         drop_process(session);
-        mark_ending(session);
-        taken
+        Some(taken)
     }
 
     /// The processes are gone, so the session no longer counts as working.
     /// False when a new turn began in it meanwhile: that one's tasks are its
     /// own and stay.
-    fn is_gone(&self, session: &mut AgentSessionState) -> bool {
+    fn is_gone(self, session: &mut AgentSessionState) -> bool {
+        drop(self.guard);
         if session.persistent_session.is_none() && session.active_pid.is_none() {
             session.forget_background_tasks();
-            return true;
+            // A turn that began meanwhile may be being stopped itself.
+            return !session.teardown.is_running();
         }
         for task in &self.tasks {
             session.running_background_tasks.remove(task);
             session.background_task_output_paths.remove(task);
         }
-        // It was set for the old process: no wake begins while it is.
+        // It was set for the old process.
         session.background_wake_active = false;
         false
     }
@@ -164,30 +177,37 @@ async fn end_background_work(
     state: &AppState,
     chat_session_id: &str,
 ) -> Result<Vec<String>, String> {
-    let taken = {
-        let mut agents = state.agents.write().await;
-        let Some(session) = agents.get_mut(chat_session_id) else {
-            return Ok(Vec::new());
-        };
-        if session.active_pid.is_some()
-            || (session.running_background_tasks.is_empty() && !session.background_wake_active)
+    let taken = loop {
         {
-            return Ok(Vec::new());
+            let mut agents = state.agents.write().await;
+            let Some(session) = agents.get_mut(chat_session_id) else {
+                return Ok(Vec::new());
+            };
+            let background = !session.running_background_tasks.is_empty()
+                || session.background_wake_active
+                || session.teardown.is_running();
+            if session.active_pid.is_some() || !background {
+                return Ok(Vec::new());
+            }
+            if let Some(taken) = Taken::from(session) {
+                break taken;
+            }
         }
-        Taken::from(session)
+        tokio::time::sleep(LOOK_AGAIN).await;
     };
     let killed = kill_trees(taken.roots.clone()).await;
 
+    let (session_id, tasks) = (taken.session_id.clone(), taken.tasks.clone());
     if let Some(session) = state.agents.write().await.get_mut(chat_session_id) {
         taken.is_gone(session);
     }
-    if !taken.session_id.is_empty()
+    if !session_id.is_empty()
         && let Ok(db) = Database::open(&state.db_path)
     {
         // The turn was over, as for a chat that is put to sleep.
-        let _ = db.end_agent_session(&taken.session_id, EndReason::for_sleep(false));
+        let _ = db.end_agent_session(&session_id, EndReason::for_sleep(false));
     }
-    killed.map(|()| taken.tasks.clone())
+    killed.map(|()| tasks)
 }
 
 /// What becomes of a session that is ended.
@@ -256,36 +276,53 @@ async fn end_sessions(
     while !sessions.is_empty() {
         let taken: Vec<(String, Taken)> = {
             let mut agents = state.agents.write().await;
-            let take = |id: String| {
-                let taken = Taken::from(agents.get_mut(&id)?);
-                Some((id, taken))
-            };
-            sessions.drain(..).filter_map(take).collect()
+            let mut taken = Vec::new();
+            sessions.retain(|id| {
+                let Some(session) = agents.get_mut(id) else {
+                    return false;
+                };
+                match Taken::from(session) {
+                    Some(of_session) => taken.push((id.clone(), of_session)),
+                    None => return true,
+                }
+                false
+            });
+            taken
         };
+        if taken.is_empty() {
+            if !sessions.is_empty() {
+                tokio::time::sleep(LOOK_AGAIN).await;
+            }
+            continue;
+        }
         let roots = taken.iter().flat_map(|(_, t)| t.roots.clone()).collect();
         if let Err(e) = kill_trees(roots).await {
             tracing::warn!(target: "claudette::chat", error = %e, "could not end an agent's processes");
         }
+        let ended: Vec<_> = taken
+            .iter()
+            .map(|(id, t)| (id.clone(), t.session_id.clone(), t.mid_turn))
+            .collect();
         {
             let mut agents = state.agents.write().await;
-            for (id, taken) in &taken {
-                let Some(session) = agents.get_mut(id) else {
+            for (id, taken) in taken {
+                let Some(session) = agents.get_mut(&id) else {
                     continue;
                 };
                 if taken.is_gone(session) {
-                    super::send::turn_usage::forget([id]);
-                    agents.remove(id);
+                    super::send::turn_usage::forget([&id]);
+                    agents.remove(&id);
                 } else if ending == Ending::Closed {
-                    sessions.push(id.clone());
+                    sessions.push(id);
                 }
             }
         }
-        for (id, _) in &taken {
+        for (id, ..) in &ended {
             state.drain_mcp_replies_for_session(id).await;
         }
         if let Ok(db) = Database::open(&state.db_path) {
-            for (_, taken) in taken.iter().filter(|(_, t)| !t.session_id.is_empty()) {
-                let _ = db.end_agent_session(&taken.session_id, reason(taken.mid_turn));
+            for (_, session_id, mid_turn) in ended.iter().filter(|(_, sid, _)| !sid.is_empty()) {
+                let _ = db.end_agent_session(session_id, reason(*mid_turn));
             }
         }
     }
@@ -365,6 +402,23 @@ mod tests {
         (state, dir)
     }
 
+    /// What a wake that watched the agent does once that exits, which is
+    /// before its commands are gone.
+    async fn wake_loop_ends(state: &AppState, process: &Arc<AgentSession>) {
+        let mut agents = state.agents.write().await;
+        let session = agents.get_mut("chat").unwrap();
+        crate::commands::chat::send::background_tasks::wake_ended_without_completion(
+            session, process,
+        );
+        assert!(!session.background_wake_active && session.running_background_tasks.is_empty());
+    }
+
+    /// The bot's process, as a wake holds it.
+    async fn process(state: &AppState) -> Arc<AgentSession> {
+        let agents = state.agents.read().await;
+        agents["chat"].persistent_session.clone().unwrap()
+    }
+
     async fn idle(state: &AppState) -> bool {
         crate::commands::workflow::turn::live_sessions(state).await["chat"].idle()
     }
@@ -415,11 +469,17 @@ mod tests {
         session.running_background_tasks.clear();
         session.active_pid = agent.id();
         let (_, _, pid, _) = take_stop_snapshot(session);
-        mark_ending(session);
+        let ending = mark_ending(session);
+        let process = session.persistent_session.clone().unwrap();
         drop(agents);
+        assert!(!idle(&state).await);
+        // The agent is gone, its commands are not, and the wake cleans up.
+        wake_loop_ends(&state, &process).await;
         assert!(!idle(&state).await);
 
         kill_trees(vec![pid.unwrap()]).await.unwrap();
+        drop(ending);
+        assert!(idle(&state).await);
         assert!(gone(&mut agent, command).await);
 
         // The app's Stop needs a running app, so read that it does the same,
@@ -431,10 +491,11 @@ mod tests {
         for step in [
             "background_stop::is_editing_bot(",
             "take_stop_snapshot(session)",
-            "background_stop::mark_ending(session)",
+            "ending = Some(background_stop::mark_ending(session))",
             "commands::workflow::on_user_stop(",
             ".filter(|_| !whole_tree)",
             "background_stop::kill_trees(vec![pid])",
+            "drop(ending)",
             "session.forget_background_tasks()",
             "background_stop::drop_process(session)",
         ] {
@@ -479,6 +540,7 @@ mod tests {
             session.active_pid = agent.id();
             session.workspace_id.clone()
         };
+        let process = process(&state).await;
         let end = async {
             match workspace {
                 true => end_workspace_sessions(&state, &workspace_id).await,
@@ -491,6 +553,8 @@ mod tests {
         tokio::pin!(end);
         let brief = Duration::from_millis(GRACE_MS / 2);
         assert!(tokio::time::timeout(brief, &mut end).await.is_err());
+        assert!(alive(command) && !idle(&state).await);
+        wake_loop_ends(&state, &process).await;
         assert!(alive(command) && !idle(&state).await);
         end.await;
         assert!(!state.agents.read().await.contains_key("chat"));
@@ -541,6 +605,46 @@ mod tests {
             crate::subprocess_cleanup::kill_processes_with_descendants(&roots, 0);
             assert!(gone(&mut new, new_command).await);
         }
+    }
+
+    /// The bot's watcher ends its background work.
+    #[tokio::test]
+    async fn a_wake_that_ends_does_not_free_a_session_that_is_being_ended() {
+        let (mut agent, command) = agent_with_command().await;
+        let (state, _dir) = state_with(&mut agent).await;
+        let process = process(&state).await;
+        let end = end_background_work(&state, "chat");
+        tokio::pin!(end);
+        let brief = Duration::from_millis(GRACE_MS / 2);
+        assert!(tokio::time::timeout(brief, &mut end).await.is_err());
+        wake_loop_ends(&state, &process).await;
+        assert!(alive(command) && !idle(&state).await);
+        assert_eq!(end.await.unwrap(), ["task"]);
+        assert!(idle(&state).await);
+        assert!(gone(&mut agent, command).await);
+    }
+
+    /// A second one, such as a reset during a stop, has nothing left to kill.
+    /// It must not take that for the end.
+    #[tokio::test]
+    async fn two_at_once_both_wait_until_the_commands_are_gone() {
+        let (mut agent, command) = agent_with_command().await;
+        let (state, _dir) = state_with(&mut agent).await;
+        let first = end_background_work(&state, "chat");
+        let chat = || vec!["chat".to_string()];
+        let second = end_sessions(&state, chat(), Ending::Closed, |_| EndReason::Stopped);
+        let third = end_background_work(&state, "chat");
+        tokio::pin!(first, second, third);
+        let brief = Duration::from_millis(GRACE_MS / 4);
+        assert!(tokio::time::timeout(brief, &mut first).await.is_err());
+        assert!(tokio::time::timeout(brief, &mut second).await.is_err());
+        assert!(tokio::time::timeout(brief, &mut third).await.is_err());
+        assert!(alive(command) && !idle(&state).await);
+        let (first, (), third) = futures::join!(first, second, third);
+        assert_eq!(first.unwrap(), ["task"]);
+        assert!(third.unwrap().is_empty());
+        assert!(!state.agents.read().await.contains_key("chat"));
+        assert!(gone(&mut agent, command).await);
     }
 
     /// An ordinary chat keeps what it left running when it is reset.

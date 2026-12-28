@@ -20,6 +20,9 @@ pub struct SendSpec {
     /// Plan-mode override for this turn (`Some(true)` keeps/enters plan mode,
     /// `Some(false)` / `None` runs normally).
     pub plan_mode: Option<bool>,
+    /// Refuse the send when the workspace is asleep, instead of waking it: only
+    /// the owner's call of a bot wakes one, and not what the bot is sent.
+    pub never_wakes: bool,
 }
 
 /// What the host knows about a session with a live agent entry.

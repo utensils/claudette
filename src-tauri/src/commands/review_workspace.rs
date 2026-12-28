@@ -419,6 +419,7 @@ fn session_is_busy(chat_session_id: &str, session: &AgentSessionState) -> bool {
     session.active_pid.is_some()
         || !session.running_background_tasks.is_empty()
         || session.background_wake_active
+        || session.teardown.is_running()
         || REVIEWS.has_live_children(chat_session_id, Instant::now())
 }
 

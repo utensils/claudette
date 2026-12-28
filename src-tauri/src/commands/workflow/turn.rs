@@ -33,7 +33,7 @@ pub(crate) async fn live_sessions(state: &AppState) -> Live {
             active_pid: s.active_pid,
             needs_attention: s.needs_attention,
             running_background_tasks: s.running_background_tasks.len(),
-            background_wake_active: s.background_wake_active,
+            background_wake_active: s.background_wake_active || s.teardown.is_running(),
             steer_capable: s
                 .persistent_session
                 .as_ref()

@@ -187,6 +187,7 @@ pub(super) fn send_spec_for_run(run: &FactoryRun) -> SendSpec {
         effort: run.effort.clone(),
         quiet_completion: false,
         plan_mode: None,
+        never_wakes: false,
     }
 }
 
@@ -215,6 +216,7 @@ pub(super) fn send_spec(agent: &RecipeAgent, permission: String) -> SendSpec {
         effort: agent.effort.clone(),
         quiet_completion: false,
         plan_mode: None,
+        never_wakes: false,
     }
 }
 

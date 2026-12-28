@@ -40,7 +40,7 @@ use super::{
     start_bridge_and_inject_mcp,
 };
 
-mod background_tasks;
+pub(super) mod background_tasks;
 pub(super) mod detached_turns;
 mod env_restart;
 mod team_agents;
@@ -1183,6 +1183,9 @@ pub async fn send_chat_message(
     // for this turn while still notifying on `Error` (autonomous factory lead
     // wakes).
     quiet_completion: Option<bool>,
+    // When `Some(true)`, refuse the message if the workspace is asleep instead
+    // of waking it (what the executor sends to a bot).
+    never_wakes: Option<bool>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
@@ -1233,15 +1236,8 @@ pub async fn send_chat_message(
         .clone();
     // A turn starting in a sleeping workspace (a CLI or remote send) wakes
     // it, so the flag never claims "asleep" while an agent runs there.
-    if ws.sleeping {
-        // Its bots are being stopped. The owner's next message wakes it.
-        if db
-            .working_workflow_agent(&chat_session_id)
-            .map_err(|e| e.to_string())?
-            .is_some()
-        {
-            return Err("The workspace was put to sleep, which stops its bots.".into());
-        }
+    // One that belongs to a bot is refused instead.
+    if claudette::ops::workspace_sleep::send_wakes(ws.sleeping, never_wakes.unwrap_or(false))? {
         crate::commands::workspace_sleep::wake_workspace_inner(&workspace_id, &app, &state).await?;
     }
 
@@ -1402,6 +1398,7 @@ pub async fn send_chat_message(
                 pending_permissions: std::collections::HashMap::new(),
                 running_background_tasks: std::collections::HashSet::new(),
                 background_wake_active: false,
+                teardown: Default::default(),
                 background_task_output_paths: std::collections::HashMap::new(),
                 session_exited_plan: false,
                 session_resolved_env: Default::default(),
@@ -1436,6 +1433,7 @@ pub async fn send_chat_message(
             pending_permissions: std::collections::HashMap::new(),
             running_background_tasks: std::collections::HashSet::new(),
             background_wake_active: false,
+            teardown: Default::default(),
             background_task_output_paths: std::collections::HashMap::new(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),
@@ -3850,6 +3848,7 @@ mod tests {
             running_background_tasks: Default::default(),
             background_task_output_paths: Default::default(),
             background_wake_active: false,
+            teardown: Default::default(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),
             session_resolved_env_signature: String::new(),

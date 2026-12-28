@@ -26,6 +26,7 @@ fn spec() -> SendSpec {
         effort: None,
         quiet_completion: false,
         plan_mode: None,
+        never_wakes: false,
     }
 }
 

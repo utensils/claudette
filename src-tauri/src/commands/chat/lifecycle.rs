@@ -116,13 +116,14 @@ pub async fn stop_agent(
     // Drain pending permissions and snapshot the cleanup state synchronously
     // under the lock; deny sends, the kill, and the DB session-end happen
     // after we release it.
+    let mut ending = None;
     let (to_deny_stop, interrupt_session, pid_to_kill, ended_sid) = {
         let mut agents = state.agents.write().await;
         match agents.get_mut(&chat_session_id) {
             Some(session) => {
                 let snapshot = take_stop_snapshot(session);
                 if whole_tree && snapshot.2.is_some() {
-                    background_stop::mark_ending(session);
+                    ending = Some(background_stop::mark_ending(session));
                 }
                 snapshot
             }
@@ -169,6 +170,7 @@ pub async fn stop_agent(
     // `take_stop_snapshot` already cleared `active_pid`, so the exit handler
     // won't recognise the process to forget them itself.
     if killed && let Some(session) = state.agents.write().await.get_mut(&chat_session_id) {
+        drop(ending);
         session.forget_background_tasks();
         if whole_tree && session.active_pid.is_none() {
             background_stop::drop_process(session);
@@ -448,6 +450,7 @@ pub(crate) async fn migrate_session_harness(
                 pending_permissions: Default::default(),
                 running_background_tasks: Default::default(),
                 background_wake_active: false,
+                teardown: Default::default(),
                 background_task_output_paths: Default::default(),
                 session_exited_plan: false,
                 session_resolved_env: Default::default(),
@@ -531,6 +534,7 @@ pub(super) mod tests {
             pending_permissions: HashMap::new(),
             running_background_tasks: Default::default(),
             background_wake_active: false,
+            teardown: Default::default(),
             background_task_output_paths: std::collections::HashMap::new(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),

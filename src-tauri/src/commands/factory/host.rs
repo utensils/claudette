@@ -50,6 +50,7 @@ pub(crate) fn dispatch_options(spec: &SendSpec) -> DispatchOptions {
         scheduled_task_id: None,
         announce_session: None,
         quiet_completion: spec.quiet_completion,
+        never_wakes: spec.never_wakes,
     }
 }
 
@@ -607,6 +608,7 @@ mod tests {
             effort: Some("high".into()),
             quiet_completion: false,
             plan_mode: None,
+            never_wakes: false,
         };
         let o = dispatch_options(&spec);
         assert_eq!(o.permission_level.as_deref(), Some("review"));
@@ -615,15 +617,16 @@ mod tests {
         assert_eq!(o.effort.as_deref(), Some("high"));
         assert_eq!(o.plan_mode, None);
         assert!(o.scheduled_task_id.is_none() && o.announce_session.is_none());
-        assert!(!o.quiet_completion);
+        assert!(!o.quiet_completion && !o.never_wakes);
 
         let quiet_spec = SendSpec {
             quiet_completion: true,
             plan_mode: Some(true),
+            never_wakes: true,
             ..spec
         };
         let quiet_opts = dispatch_options(&quiet_spec);
-        assert!(quiet_opts.quiet_completion);
+        assert!(quiet_opts.quiet_completion && quiet_opts.never_wakes);
         assert_eq!(quiet_opts.plan_mode, Some(true));
     }
 
@@ -655,6 +658,8 @@ mod tests {
             let at = want.iter().position(|p| p == name).unwrap();
             assert_eq!(args[at], name, "argument {at}");
         }
+        let at = want.iter().position(|p| p == "never_wakes").unwrap();
+        assert_eq!(args[at], "never_wakes.then_some(true)");
     }
 
     #[test]

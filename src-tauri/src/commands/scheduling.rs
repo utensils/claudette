@@ -845,6 +845,8 @@ pub(crate) struct DispatchOptions {
     /// Suppress clean `Finished` completion notifications (still alerts on
     /// `Error`). Used for autonomous factory lead wake turns.
     pub quiet_completion: bool,
+    /// Refuse the send when the workspace is asleep, instead of waking it.
+    pub never_wakes: bool,
 }
 
 /// The scheduler's dispatch path with every override exposed, for other
@@ -865,6 +867,7 @@ pub(crate) async fn dispatch_prompt_with(
         scheduled_task_id,
         announce_session,
         quiet_completion,
+        never_wakes,
     } = opts;
     let state = app.state::<AppState>();
     let message_id = uuid::Uuid::new_v4().to_string();
@@ -889,6 +892,7 @@ pub(crate) async fn dispatch_prompt_with(
             None,
             scheduled_task_id.clone(),
             quiet_completion.then_some(true),
+            never_wakes.then_some(true),
             app.clone(),
             state,
         ),

@@ -130,6 +130,29 @@ async fn a_launch_overtaken_by_sleep_sends_nothing() {
     assert_eq!((f.status(&run), f.sends().len()), (R::Stopped, 1));
 }
 
+/// Sleep comes after the last look, while the app is about to save the
+/// message. The run is stopped at once, so its row no longer says that a bot is
+/// at work.
+#[tokio::test]
+async fn a_send_overtaken_by_sleep_does_not_wake_the_workspace() {
+    let f = Fixture::new();
+    let run = f.saved(&["talker"]).await;
+    *f.host.send_delay.lock().unwrap() = Duration::from_millis(300);
+    let launch = f.executor.drive(Some(&run));
+    let sleep = async {
+        while f.sends().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        f.sleeps(true);
+        f.executor.stop_workspace_runs("w1").await;
+    };
+    futures::join!(launch, sleep);
+    f.look().await;
+    assert!(f.is_asleep());
+    assert_eq!((f.status(&run), f.sends().len()), (R::Stopped, 1));
+    assert!(f.host.live.lock().unwrap().is_empty(), "no turn began");
+}
+
 #[tokio::test]
 async fn the_owners_call_wakes_a_sleeping_workspace() {
     let f = Fixture::new();

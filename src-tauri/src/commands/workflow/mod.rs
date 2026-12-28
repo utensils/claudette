@@ -732,8 +732,7 @@ mod tests {
         in_order(delete, "async fn run_background_cleanup(", &steps);
         // A bot's send that comes too late does not wake the workspace.
         let steps = [
-            "if ws.sleeping {",
-            "working_workflow_agent(",
+            "send_wakes(ws.sleeping, never_wakes",
             "wake_workspace_inner(",
         ];
         in_order(
