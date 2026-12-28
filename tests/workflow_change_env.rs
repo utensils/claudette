@@ -81,7 +81,7 @@ fn outside() -> &'static Outside {
 }
 
 fn git(dir: &Path, args: &[&str]) {
-    let done = std::process::Command::new("git")
+    let done = claudette::process::std_command("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
         .args(["-c", "commit.gpgsign=false"])
         .args(args)
