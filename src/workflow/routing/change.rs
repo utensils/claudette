@@ -47,8 +47,18 @@
 //! - **The rest of `.git`** (`info/attributes`, `info/exclude`, the config) and
 //!   the user's own files like it are not in a commit and are believed. An
 //!   attribute there can take a count away, never make one smaller.
+//!
+//! **Nothing is left behind.** Git has to store the content it compares. It
+//! does so in a folder beside the copied index, and reads what the repository
+//! already has from there ([`Git::store_apart`]).
+//!
+//! **The user's `PATH`, and nothing else of their shell.** A filter such as
+//! git-lfs is often found only there. Other variables of a shell can point git
+//! at another repository, index or config, and `git_guard` would not have seen
+//! the drivers such a config names.
 
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -88,7 +98,7 @@ pub async fn read(worktree: &str, base_branch: &str) -> Result<Vec<ChangedFile>,
     let base = diff::merge_base(worktree, "HEAD", base_branch)
         .await
         .map_err(|e| format!("the change could not be compared with {base_branch}: {e}"))?;
-    let index = Index::collect(worktree).await?;
+    let index = Index::collect(Git::in_worktree(worktree).await?).await?;
     let mut files = index.compare(&base).await?;
     let untracked = ["ls-files", "--others", "--exclude-standard", "-z"];
     let untracked = index.git(&untracked, b"").await?;
@@ -96,34 +106,70 @@ pub async fn read(worktree: &str, base_branch: &str) -> Result<Vec<ChangedFile>,
     for path in entries(&untracked) {
         paths.push(text(path)?);
     }
-    let count = files.len() + paths.len();
-    if count > MAX_FILES {
-        return Err(format!(
-            "the change has {count} files, and a plugin can be given at most {MAX_FILES}"
-        ));
-    }
+    check_count(files.len() + paths.len())?;
     let root = PathBuf::from(worktree);
-    let read = tokio::task::spawn_blocking(move || read_untracked(&root, paths));
-    files.extend(read.await.map_err(|e| e.to_string())??);
+    files.extend(blocking(move || read_untracked(&root, paths)).await??);
     files.sort_by(|a, b| (&a.path, a.status as u8).cmp(&(&b.path, b.status as u8)));
     Ok(files)
 }
 
-/// A copy of the worktree's index that holds every tracked file as it is on
-/// disk. Gone when dropped.
-struct Index<'a> {
-    worktree: &'a str,
-    dir: tempfile::TempDir,
+fn check_count(files: usize) -> Result<(), String> {
+    if files > MAX_FILES {
+        return Err(format!(
+            "the change has {files} files, and a plugin can be given at most {MAX_FILES}"
+        ));
+    }
+    Ok(())
 }
 
-impl<'a> Index<'a> {
-    async fn collect(worktree: &'a str) -> Result<Self, String> {
-        let failed = |e: std::io::Error| format!("the change could not be read: {e}");
-        let real = run(worktree, None, &["rev-parse", "--git-path", "index"], b"").await?;
-        let real = Path::new(worktree).join(text(real.trim_ascii_end())?);
-        let dir = tempfile::tempdir().map_err(failed)?;
-        copy_index(&real, &dir.path().join("index")).map_err(failed)?;
-        let index = Self { worktree, dir };
+/// Work with files, away from the threads that must not wait.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.map_err(|e| format!("the change could not be read: {e}"))
+}
+
+/// A folder that goes away when dropped, also when reading is given up.
+struct Scratch(Option<tempfile::TempDir>);
+
+impl Scratch {
+    fn path(&self) -> &Path {
+        self.0.as_ref().expect("only drop takes it").path()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // It can hold thousands of files. If the runtime ends before it gets to
+        // this, it drops the folder, which removes it as well.
+        let dir = self.0.take();
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn_blocking(move || drop(dir));
+        }
+    }
+}
+
+/// A copy of the worktree's index that holds every tracked file as it is on
+/// disk. Gone when dropped.
+struct Index {
+    git: Git,
+    dir: Scratch,
+}
+
+impl Index {
+    async fn collect(mut git: Git) -> Result<Self, String> {
+        let real = git.path_of("index").await?;
+        let objects = git.path_of("objects").await?;
+        let made = blocking(move || {
+            let dir = tempfile::tempdir()?;
+            std::fs::create_dir(dir.path().join("objects"))?;
+            copy_index(&real, &dir.path().join("index"))?;
+            Ok(Scratch(Some(dir)))
+        });
+        let dir = made.await?.map_err(failed)?;
+        git.store_apart(&dir.path().join("objects"), &objects);
+        let index = Self { git, dir };
         index.clear_flags().await?;
         index.git(&["add", "-u", "--sparse"], b"").await?;
         let mut left = index.left().await?;
@@ -168,16 +214,17 @@ impl<'a> Index<'a> {
                 assumed.extend_from_slice(path);
                 assumed.push(0);
             }
-            if tag.eq_ignore_ascii_case(&b'S')
-                && Path::new(self.worktree)
-                    .join(text(path)?)
-                    .symlink_metadata()
-                    .is_ok()
-            {
-                skipped.extend_from_slice(path);
-                skipped.push(0);
+            if tag.eq_ignore_ascii_case(&b'S') {
+                skipped.push(text(path)?);
             }
         }
+        if !skipped.is_empty() {
+            let root = PathBuf::from(&self.git.worktree);
+            let on_disk = move |path: &String| root.join(path).symlink_metadata().is_ok();
+            skipped = blocking(move || skipped.into_iter().filter(on_disk).collect()).await?;
+        }
+        let skipped = skipped.iter().flat_map(|path| [path.as_bytes(), b"\0"]);
+        let skipped = skipped.collect::<Vec<_>>().concat();
         // One at a time: given both, git heeds only the last.
         for (flag, paths) in [
             ("--no-assume-unchanged", assumed),
@@ -222,8 +269,10 @@ impl<'a> Index<'a> {
         // Not with an index: git would read a file on disk instead of what it
         // stores when the index says that the two are the same.
         let none = self.dir.path().join("none");
-        let diff = run(self.worktree, Some(&none), &diff, b"").await?;
+        let diff = self.git.run(Some(&none), &diff, b"").await?;
         let mut tracked = parse_tracked(&diff)?;
+        // Before the content of each is looked at.
+        check_count(tracked.len())?;
         self.drop_converted(&mut tracked).await?;
         self.drop_unordinary(&mut tracked).await?;
         Ok(tracked.into_iter().map(|t| t.file).collect())
@@ -268,6 +317,9 @@ impl<'a> Index<'a> {
                 && !matches!((t.file.lines_added, t.file.lines_removed), (None, _) | (Some(0), Some(0)))
         };
         let mut tracked: Vec<&mut Tracked> = tracked.iter_mut().filter(counted).collect();
+        if tracked.is_empty() {
+            return Ok(());
+        }
         let mut wanted = Vec::new();
         for t in &tracked {
             wanted.extend_from_slice(&t.blob);
@@ -275,9 +327,8 @@ impl<'a> Index<'a> {
         }
         let index = self.dir.path().join("index");
         let args = ["cat-file", "--batch"];
-        let mut child = start(self.worktree, Some(&index), &args, Stdio::null()).await?;
+        let mut child = self.git.start(Some(&index), &args, Stdio::null()).await?;
         let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
-        let failed = |e: std::io::Error| format!("the change could not be read: {e}");
         let read = async {
             let mut output = BufReader::new(stdout.ok_or("git has no output")?);
             let mut left = MAX_BYTES;
@@ -321,13 +372,8 @@ impl<'a> Index<'a> {
     }
 
     async fn git(&self, args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
-        run(
-            self.worktree,
-            Some(&self.dir.path().join("index")),
-            args,
-            input,
-        )
-        .await
+        let index = self.dir.path().join("index");
+        self.git.run(Some(&index), args, input).await
     }
 }
 
@@ -365,25 +411,112 @@ fn too_much(what: &str) -> String {
     format!("the {what} are larger than {limit} MB together")
 }
 
-async fn start(
-    worktree: &str,
-    index: Option<&Path>,
-    args: &[&str],
-    stderr: Stdio,
-) -> Result<Child, String> {
-    let failed = |e: std::io::Error| format!("the change could not be read: {e}");
-    let mut command = git_guard::command_in(worktree).await.map_err(failed)?;
-    if let Some(index) = index {
-        command.env("GIT_INDEX_FILE", index);
-        // The copy stands alone, and its files are looked at anew.
-        command.args(["-c", "core.splitIndex=false", "-c", "core.fsmonitor=false"]);
-        // Not a reason to stop: nothing is committed.
-        command.args(["-c", "core.safecrlf=false"]);
+fn failed(error: std::io::Error) -> String {
+    format!("the change could not be read: {error}")
+}
+
+/// How git is run here.
+pub(super) struct Git {
+    worktree: String,
+    vars: Vec<(&'static str, OsString)>,
+    config: Vec<OsString>,
+}
+
+impl Git {
+    pub(super) async fn in_worktree(worktree: &str) -> Result<Self, String> {
+        // Just after the start of the app it may not be known yet.
+        crate::env::wait_for_shell_env_probe().await;
+        let path = blocking(|| absolute_only(&crate::env::enriched_path())).await?;
+        Ok(Self {
+            worktree: worktree.into(),
+            vars: path.map(|path| ("PATH", path)).into_iter().collect(),
+            config: Vec::new(),
+        })
     }
-    command.args(args).kill_on_drop(true);
-    command.stdin(Stdio::piped());
-    command.stdout(Stdio::piped()).stderr(stderr);
-    command.spawn().map_err(failed)
+
+    /// Where git keeps `name`, which linked worktrees may share.
+    async fn path_of(&self, name: &str) -> Result<PathBuf, String> {
+        let path = ["rev-parse", "--git-path", name];
+        let path = self.run(None, &path, b"").await?;
+        let path = text(path.trim_ascii_end())?;
+        Ok(Path::new(&self.worktree).join(path))
+    }
+
+    /// From here on, write new objects to the folder `to`, and read those in
+    /// `from` too. Git follows the alternates that `from` has itself.
+    fn store_apart(&mut self, to: &Path, from: &Path) {
+        const ALTERNATES: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
+        // In quotes, a path may hold what separates it from the next.
+        let from = from.to_string_lossy();
+        let from = from.replace('\\', "\\\\").replace('"', "\\\"");
+        let mut alternates = OsString::from(format!("\"{from}\""));
+        if let Some(more) = std::env::var_os(ALTERNATES) {
+            alternates.push(if cfg!(windows) { ";" } else { ":" });
+            alternates.push(more);
+        }
+        self.vars.push(("GIT_OBJECT_DIRECTORY", to.into()));
+        self.vars.push((ALTERNATES, alternates));
+        // git-lfs keeps a copy of each file it is given, in a place of its own.
+        let mut storage = OsString::from("lfs.storage=");
+        storage.push(to.with_file_name("lfs"));
+        self.config = vec!["-c".into(), storage];
+    }
+
+    async fn start(
+        &self,
+        index: Option<&Path>,
+        args: &[&str],
+        stderr: Stdio,
+    ) -> Result<Child, String> {
+        let command = git_guard::command_in(&self.worktree).await;
+        let mut command = command.map_err(failed)?;
+        command.envs(self.vars.iter().map(|(name, value)| (name, value)));
+        command.args(&self.config);
+        if let Some(index) = index {
+            command.env("GIT_INDEX_FILE", index);
+            // The copy stands alone, and its files are looked at anew.
+            command.args(["-c", "core.splitIndex=false", "-c", "core.fsmonitor=false"]);
+            // Not a reason to stop: nothing is committed.
+            command.args(["-c", "core.safecrlf=false"]);
+        }
+        command.args(args).kill_on_drop(true);
+        command.stdin(Stdio::piped());
+        command.stdout(Stdio::piped()).stderr(stderr);
+        command.spawn().map_err(failed)
+    }
+
+    pub(super) async fn run(
+        &self,
+        index: Option<&Path>,
+        args: &[&str],
+        input: &[u8],
+    ) -> Result<Vec<u8>, String> {
+        let mut child = self.start(index, args, Stdio::piped()).await?;
+        let stdin = child.stdin.take();
+        // At the same time, or both could wait for the other with a full pipe.
+        let ((), output) = tokio::join!(feed(stdin, input), child.wait_with_output());
+        let output = output.map_err(failed)?;
+        if output.status.success() {
+            return Ok(output.stdout);
+        }
+        let message = String::from_utf8_lossy(&output.stderr);
+        let message = message.lines().next().unwrap_or_default();
+        Err(if output.status.code() == Some(UNKNOWN_OPTION) {
+            format!(
+                "the change could not be read: this needs git 2.41 or newer, and the git \
+                 installed here said {message:?}"
+            )
+        } else {
+            format!("the change could not be read: {message}")
+        })
+    }
+}
+
+/// `path` without relative entries. Git runs in the worktree, so one of those
+/// would let the code under review bring its own `git-lfs`.
+fn absolute_only(path: &OsStr) -> Option<OsString> {
+    let entries = std::env::split_paths(path).filter(|dir| dir.is_absolute());
+    std::env::join_paths(entries).ok()
 }
 
 async fn feed(stdin: Option<ChildStdin>, input: &[u8]) {
@@ -391,33 +524,6 @@ async fn feed(stdin: Option<ChildStdin>, input: &[u8]) {
         // Git may end early, and then its own message says why.
         let _ = stdin.write_all(input).await;
     }
-}
-
-pub(super) async fn run(
-    worktree: &str,
-    index: Option<&Path>,
-    args: &[&str],
-    input: &[u8],
-) -> Result<Vec<u8>, String> {
-    let failed = |e: std::io::Error| format!("the change could not be read: {e}");
-    let mut child = start(worktree, index, args, Stdio::piped()).await?;
-    let stdin = child.stdin.take();
-    // At the same time, or both could wait for the other with a full pipe.
-    let ((), output) = tokio::join!(feed(stdin, input), child.wait_with_output());
-    let output = output.map_err(failed)?;
-    if output.status.success() {
-        return Ok(output.stdout);
-    }
-    let message = String::from_utf8_lossy(&output.stderr);
-    let message = message.lines().next().unwrap_or_default();
-    Err(if output.status.code() == Some(UNKNOWN_OPTION) {
-        format!(
-            "the change could not be read: this needs git 2.41 or newer, and the git installed \
-             here said {message:?}"
-        )
-    } else {
-        format!("the change could not be read: {message}")
-    })
 }
 
 fn text(path: &[u8]) -> Result<String, String> {
