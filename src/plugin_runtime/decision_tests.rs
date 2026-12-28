@@ -127,8 +127,6 @@ fn vm_has_exactly_the_allowed_globals_and_libraries() {
     }
 }
 
-/// The deadline is checked in Luau code only. A plugin that holds a C function
-/// can use it as a comparator or metamethod and stay in C.
 /// An mlua that uses the hook itself would lose it.
 #[test]
 fn a_step_hook_already_in_use_is_an_error() {
@@ -152,6 +150,8 @@ fn a_step_hook_already_in_use_is_an_error() {
     );
 }
 
+/// The deadline is checked in Luau code only. A plugin that holds a C function
+/// can use it as a comparator or metamethod and stay in C.
 #[test]
 fn plugins_never_hold_a_c_function() {
     let lua = vm();
