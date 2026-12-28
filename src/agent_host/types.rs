@@ -7,7 +7,7 @@ use serde_json::Value;
 /// How a prompt is sent into a session. `permission` is not optional:
 /// `send_chat_message` treats a missing level as `full`, so every send here
 /// names its level, a reviewer's above all.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SendSpec {
     pub permission: String,
     pub backend_id: Option<String>,
@@ -16,6 +16,7 @@ pub struct SendSpec {
     /// Suppress clean `Finished` completion notifications (still alerts on
     /// `Error`). For autonomous turns nobody is waiting on, such as waking a
     /// factory's lead.
+    #[serde(default)]
     pub quiet_completion: bool,
     /// Plan-mode override for this turn (`Some(true)` keeps/enters plan mode,
     /// `Some(false)` / `None` runs normally).

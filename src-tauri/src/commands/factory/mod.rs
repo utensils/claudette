@@ -24,6 +24,7 @@ pub(crate) mod state_machine;
 pub(crate) mod subagent_prompts;
 pub mod supervisor;
 pub(crate) mod task_restart;
+mod waiting_sends;
 pub mod wake;
 
 use claudette::db::Database;

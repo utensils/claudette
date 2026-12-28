@@ -97,6 +97,8 @@ pub(crate) struct FakeHost {
     pub on_send: Mutex<Option<Hook>>,
     /// How many sends a bot that edits files still refuses.
     pub busy_sends: Mutex<u32>,
+    /// Workspaces where a bot edits files: every send there is refused.
+    pub busy_workspaces: Mutex<HashSet<String>>,
     /// Runs when the orchestrator stops an agent, after the call is logged:
     /// stands in for the turn end the stop causes.
     pub on_stop: Mutex<Option<Hook>>,
@@ -156,6 +158,7 @@ impl FakeHost {
             on_workspace_setup: Mutex::default(),
             on_send: Mutex::default(),
             busy_sends: Mutex::default(),
+            busy_workspaces: Mutex::default(),
             on_stop: Mutex::default(),
             on_live_sessions: Mutex::default(),
             owner_sends: Mutex::default(),
@@ -303,8 +306,14 @@ impl AgentHost for FakeHost {
         tokio::time::sleep(delay).await;
         {
             let mut busy = self.busy_sends.lock().unwrap();
-            if *busy > 0 {
-                *busy -= 1;
+            let held = self.busy_workspaces.lock().unwrap();
+            let workspace = Database::open(&self.db_path)
+                .ok()
+                .filter(|_| !held.is_empty())
+                .and_then(|db| db.get_chat_session(chat_session_id).ok()?)
+                .map(|chat| chat.workspace_id);
+            if *busy > 0 || workspace.is_some_and(|ws| held.contains(&ws)) {
+                *busy = busy.saturating_sub(1);
                 return Err(format!(
                     "{} the bot \"Fixer\" is editing files",
                     claudette::workflow::workspace_turn::WORKSPACE_BUSY

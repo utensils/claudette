@@ -155,6 +155,10 @@ pub(crate) struct FactoryRuntime {
     pub auto_advance: bool,
     /// One lock per factory held while `state_machine::advance_with` runs.
     advancing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Whether the loop that tries prompts waiting for a bot again runs
+    /// (`waiting_sends.rs`), and how long it pauses.
+    pub retrying: std::sync::atomic::AtomicBool,
+    pub busy_retry: Mutex<Duration>,
 }
 
 impl FactoryRuntime {
@@ -170,6 +174,8 @@ impl FactoryRuntime {
             stall: Default::default(),
             auto_advance: true,
             advancing: Mutex::default(),
+            retrying: Default::default(),
+            busy_retry: Mutex::new(super::waiting_sends::BUSY_RETRY),
         }
     }
 

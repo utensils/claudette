@@ -409,4 +409,9 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261222232738_workflow_runs.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261228175505_factory_waiting_sends",
+        sql: include_str!("20261228175505_factory_waiting_sends.sql"),
+        legacy_version: None,
+    },
 ];

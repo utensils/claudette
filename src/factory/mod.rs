@@ -90,6 +90,7 @@ pub mod status;
 pub mod task_restart;
 pub mod templates;
 pub mod usage;
+pub mod waiting_sends;
 pub mod worker_restore;
 
 pub use error::{FactoryError, FactoryErrorBody, ReportError};
