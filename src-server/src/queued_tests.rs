@@ -328,3 +328,56 @@ async fn a_reset_names_the_messages_that_wait() {
     assert_eq!((f.fake.sent().len(), f.queued().await), (0, 0));
     assert_eq!(f.fake.given_up(), [""; 0], "told once");
 }
+
+/// Through the bridge of the turn, as the process ends in the middle of it.
+#[tokio::test]
+async fn a_process_that_ends_during_a_turn_names_what_was_queued() {
+    let f = fx(Turn::Free, &["one", "two"], false).await;
+    let mut events = f.state.events.subscribe();
+    let (agent, event_rx) = tokio::sync::mpsc::channel(1);
+    let turn = claudette::agent::TurnHandle { event_rx, pid: 7 };
+    let context = crate::handler::TurnBridgeContext {
+        workspace_id: "w".into(),
+        chat_session_id: "s".into(),
+        worktree_path: String::new(),
+        user_msg_id: "m".into(),
+    };
+    crate::handler::spawn_turn_event_bridge(Arc::clone(&f.state), context, turn);
+    let exited = claudette::agent::AgentEvent::ProcessExited(Some(1));
+    agent.send(exited).await.unwrap();
+    drop(agent);
+    let mut told = Vec::new();
+    while told.len() < 2 {
+        let next = tokio::time::timeout(Duration::from_secs(20), events.recv());
+        let event = next.await.expect("told").unwrap();
+        if event["event"] == "chat-system-message" {
+            told.push(event["payload"]["content"].as_str().unwrap().to_string());
+        }
+    }
+    assert!(
+        told[0].ends_with("one") && told[1].ends_with("two"),
+        "{told:?}"
+    );
+    assert!(told[0].contains("process ended"));
+    assert!(!f.state.agents.read().await.contains_key("s"));
+}
+
+/// The wait names them, also one that came after its last look, and once.
+#[tokio::test]
+async fn a_process_that_ends_while_messages_wait_leaves_them_to_the_wait() {
+    let f = fx(Turn::Busy, &["one"], false).await;
+    f.end_turn().await;
+    let mut events = f.state.events.subscribe();
+    f.session(|s| s.pending_message_queue.push_back(message("two")))
+        .await;
+    *f.fake.0.process.lock().unwrap() = None;
+    process_ended(&f.state, "s").await;
+    f.until(|fake| !fake.given_up().is_empty()).await;
+    f.settled().await;
+    let told = [
+        "one: the agent session ended",
+        "two: the agent session ended",
+    ];
+    assert_eq!(f.fake.given_up(), told);
+    assert!(events.try_recv().is_err(), "not named twice");
+}

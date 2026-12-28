@@ -95,6 +95,28 @@ pub(crate) fn tell_not_sent(
     }
 }
 
+/// The agent process of a session ended: drop the session, and name the messages
+/// that were queued for it. While messages wait after a turn, the holder of the
+/// ticket names them, so then only the process is taken out.
+pub(crate) async fn process_ended(state: &ServerState, chat_session_id: &str) {
+    let mut agents = state.agents.write().await;
+    if let Some(session) = agents.get_mut(chat_session_id)
+        && waits(session)
+    {
+        session.persistent_session = None;
+        session.active_pid = None;
+        session.pending_permissions.clear();
+        return;
+    }
+    let ended = agents.remove(chat_session_id);
+    drop(agents);
+    if let Some(session) = ended {
+        let queued: Vec<_> = session.pending_message_queue.into();
+        let why = "the agent process ended";
+        tell_not_sent(state, &session.workspace_id, chat_session_id, &queued, why);
+    }
+}
+
 /// What the holder of a ticket finds in the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Standing {

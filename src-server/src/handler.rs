@@ -1272,8 +1272,7 @@ pub fn spawn_turn_event_bridge(
                     exit_code = ?code,
                     "claude subprocess exited — dropping session entry"
                 );
-                let mut agents = state.agents.write().await;
-                agents.remove(&chat_session_id_for_stream);
+                crate::queued::process_ended(&state, &chat_session_id_for_stream).await;
             }
 
             // Track per-assistant-message cumulative usage as the CLI streams
