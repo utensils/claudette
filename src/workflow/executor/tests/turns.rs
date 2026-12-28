@@ -441,6 +441,53 @@ async fn a_crash_releases_the_turn_and_the_bot_goes_on_after_it() {
     assert!(f.chat_is_refused().await);
 }
 
+/// The owner's own turn in the tab of a bot that waits says nothing about the
+/// bot, unless the owner stops it.
+#[tokio::test]
+async fn a_turn_in_a_waiting_bots_tab_only_ends_it_by_a_stop() {
+    for stopped_by_user in [false, true] {
+        let mut f = Fixture::with_writers();
+        let (run, bot) = f.editing().await;
+        f.restart();
+        f.host.set_live(&f.chat, BUSY);
+        f.open_app().await;
+        assert!(f.waits_for(&run).is_some());
+        let failed = TurnEnd {
+            completed_ok: false,
+            stopped_by_user,
+            ..OK
+        };
+        f.executor.on_turn_end(&bot, failed).await;
+        let expected = match stopped_by_user {
+            true => (R::Stopped, A::Cancelled),
+            false => (R::Running, A::Running),
+        };
+        assert_eq!((f.status(&run), f.agent(&run).status), expected);
+        assert_eq!(f.waits_for(&run).is_some(), !stopped_by_user);
+    }
+}
+
+/// A bot that is refused before it gets its turn leaves nothing behind that
+/// says the run waits.
+#[tokio::test]
+async fn a_run_that_moves_on_no_longer_waits() {
+    let f = Fixture::with_writers();
+    let run = f.waiting().await;
+    let waits = f.waits_for(&run);
+    // The branch moves under the bot, which waits as before.
+    let moved = Event::CommitChanged {
+        commit: Some("c9".into()),
+    };
+    let applied = f.executor.apply(&run, &moved, None).unwrap();
+    assert!(matches!(applied, Applied::Changed(c) if c.actions.is_empty()));
+    assert_eq!(f.waits_for(&run), waits);
+
+    let action = f.agent(&run).action_id;
+    f.executor.fail(&run, &action, reason::TURN_ERROR).unwrap();
+    assert_eq!(f.agents(&run)[0].status, A::Failed);
+    assert_eq!(f.waits_for(&run), None);
+}
+
 #[tokio::test]
 async fn a_waiting_bot_can_be_stopped() {
     let f = Fixture::with_writers();

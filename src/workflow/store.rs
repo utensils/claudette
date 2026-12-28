@@ -314,7 +314,7 @@ fn advance(
     }
     // Last, because it closes whatever is still open when the run is over.
     let over = next.state.is_over();
-    tx.save_state(run_id, &state_json, status_of(&next.state), over)?;
+    tx.save_state(run_id, seq, &state_json, status_of(&next.state), over)?;
     Ok(Applied::Changed(Box::new(Change {
         seq,
         state: next.state,

@@ -871,8 +871,9 @@ impl Executor {
             (row, run)
         };
         // Somebody wrote in the bot's tab while it waits to go on after a
-        // restart. That turn was not the bot's.
-        if end.completed_ok && run.is_some_and(|r| r.waiting_for.is_some()) {
+        // restart. That turn was not the bot's, however it ended. Only a Stop
+        // is meant for the bot.
+        if !end.stopped_by_user && run.is_some_and(|r| r.waiting_for.is_some()) {
             return Ok(());
         }
         let (run_id, action) = (&row.run_id, &row.action_id);
