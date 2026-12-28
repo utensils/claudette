@@ -52,6 +52,11 @@ fn outside() -> &'static Outside {
         unsafe {
             std::env::set_var("PATH", short);
             std::env::set_var("SHELL", "/usr/bin/false");
+            // Where git-lfs is installed, the machine's settings name a
+            // `filter.lfs.process`. Git would prefer it to the filters here,
+            // which do not speak its protocol, and wait for them forever.
+            std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+            std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
         }
         let vars = [
             ("PATH", format!(".:bin:{}", tools.display())),
