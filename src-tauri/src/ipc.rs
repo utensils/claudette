@@ -424,7 +424,7 @@ async fn handle_connection(
             Ok(req) if req.token != expected_token => {
                 RpcResponse::err(req.request.id.clone(), "unauthorized")
             }
-            Ok(req) => match refuse_bot_caller(&app, &req) {
+            Ok(req) => match refuse_caller(&app, &req) {
                 Ok(()) => dispatch(&app, req.request).await,
                 Err(why) => RpcResponse::err(req.request.id, why),
             },
@@ -453,14 +453,14 @@ struct TokenedRequest {
 }
 
 /// Refuse a bot's session on the command line what it is refused over MCP
-/// (`claudette::workflow::bot_tools`), before any method is dispatched. The
-/// caller is a hint and not a security boundary (D34): a process can leave it
+/// (`claudette::workflow::bot_tools`), and an agent of a factory answers to
+/// prompts, before any method is dispatched. The caller is a hint and not a security boundary (D34): a process can leave it
 /// out. Without one, and for any other chat, everything works as before.
-fn refuse_bot_caller(app: &AppHandle, req: &TokenedRequest) -> Result<(), String> {
-    check_bot_caller(&app_state(app)?.db_path, req)
+fn refuse_caller(app: &AppHandle, req: &TokenedRequest) -> Result<(), String> {
+    check_caller(&app_state(app)?.db_path, req)
 }
 
-fn check_bot_caller(db_path: &std::path::Path, req: &TokenedRequest) -> Result<(), String> {
+fn check_caller(db_path: &std::path::Path, req: &TokenedRequest) -> Result<(), String> {
     let method = &req.request.method;
     if !bot_tools::command_differs_for_bots(method) {
         return Ok(());
@@ -476,10 +476,16 @@ fn check_bot_caller(db_path: &std::path::Path, req: &TokenedRequest) -> Result<(
         .map_err(|e| e.to_string())
         .and_then(|db| crate::commands::workflow::session_bot(&db, caller))
         .map_err(|e| format!("could not check whether this session may do that: {e}"))?;
-    match access.and_then(|access| bot_tools::command_refusal(method, access)) {
-        Some(why) => Err(why.to_string()),
-        None => Ok(()),
+    if let Some(why) = access.and_then(|access| bot_tools::command_refusal(method, access)) {
+        return Err(why.to_string());
     }
+    // The handlers check the caller that the parameters name, whatever this
+    // one is.
+    if bot_tools::answers_a_prompt(method) {
+        let db = Database::open(db_path).map_err(|e| e.to_string())?;
+        check_interaction_session(&db, caller)?;
+    }
+    Ok(())
 }
 
 /// The agent session a call names in its parameters.
@@ -1599,10 +1605,16 @@ async fn handle_reset_agent_session(
 ///
 /// Owner terminal calls (no caller session id) and ordinary chats are allowed
 /// as before.
+///
+/// The caller named beside the parameters is checked in [`check_caller`].
 fn check_interaction_caller(db: &Database, params: &serde_json::Value) -> Result<(), String> {
-    let Some(caller_id) = caller_in(params) else {
-        return Ok(());
-    };
+    match caller_in(params) {
+        Some(caller_id) => check_interaction_session(db, caller_id),
+        None => Ok(()),
+    }
+}
+
+fn check_interaction_session(db: &Database, caller_id: &str) -> Result<(), String> {
     let info = claudette::factory::orchestration::session_info(db, caller_id)
         .map_err(|e| e.to_string())?;
     if info
@@ -1617,11 +1629,7 @@ fn check_interaction_caller(db: &Database, params: &serde_json::Value) -> Result
         );
     }
     if info.bot.is_some() {
-        return Err(
-            "a bot's session cannot answer prompts or clear attention via CLI IPC, not even its \
-             own; the owner answers them in the app"
-                .to_string(),
-        );
+        return Err(bot_tools::OWNER_ANSWERS.to_string());
     }
     if info.reviewer || info.active_run.is_some() {
         return Err(
@@ -2463,7 +2471,7 @@ pub(crate) mod tests {
             let line_map = line.as_object_mut().unwrap();
             line_map.extend(envelope.as_object().unwrap().clone());
             // As it comes over the socket.
-            check_bot_caller(&path, &serde_json::from_value(line).unwrap())
+            check_caller(&path, &serde_json::from_value(line).unwrap())
         };
         let from = |session: &str| json!({ "caller_session_id": session });
 
@@ -2500,7 +2508,7 @@ pub(crate) mod tests {
         let src = include_str!("ipc.rs");
         let body = &src[src.find("async fn handle_connection(").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
-        let check = body.find("match refuse_bot_caller(&app, &req)").unwrap();
+        let check = body.find("match refuse_caller(&app, &req)").unwrap();
         assert!(check < body.find("dispatch(&app, ").unwrap());
         assert_eq!(body.matches("dispatch(&app, ").count(), 1);
     }
@@ -2513,7 +2521,9 @@ pub(crate) mod tests {
         use claudette::factory::state::{NewFactory, NewTask, create_task};
         use claudette::model::RoleKind;
 
-        let db = Database::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claudette.db");
+        let db = Database::open(&path).unwrap();
         add_workspaces(&db);
         let (f, _) = create_factory_with_lead(
             &db,
@@ -2615,6 +2625,37 @@ pub(crate) mod tests {
             )
             .is_err()
         );
+
+        // `claudette rpc` names the caller only beside the parameters.
+        let check = |method: &str, envelope: &str, params: serde_json::Value| {
+            let line = json!({ "token": "t", "id": 1, "method": method, "params": params,
+                               "caller_session_id": envelope });
+            check_caller(&path, &serde_json::from_value(line).unwrap())
+        };
+        for method in [
+            "clear_attention",
+            "submit_agent_answer",
+            "submit_agent_approval",
+            "submit_plan_approval",
+        ] {
+            for (caller, why) in [
+                (bot.as_str(), "a bot's session"),
+                ("worker-s", "factory subagents"),
+                ("lead-s", "run_respond"),
+            ] {
+                // Naming another caller in the parameters does not help.
+                for params in [json!({}), json!({ "caller_session_id": "plain-s" })] {
+                    let err = check(method, caller, params).unwrap_err();
+                    assert!(err.contains(why), "{method} from {caller}: {err}");
+                }
+            }
+            for caller in ["plain-s", ""] {
+                assert_eq!(check(method, caller, json!({})), Ok(()), "{method}");
+            }
+            let unnamed = json!({ "token": "t", "id": 1, "method": method, "params": {} });
+            let unnamed = serde_json::from_value(unnamed).unwrap();
+            assert_eq!(check_caller(&path, &unnamed), Ok(()), "{method}");
+        }
     }
 
     /// Every IPC method that answers a prompt or clears attention refuses a

@@ -20,6 +20,8 @@ enum Rule {
     AnsweredDifferently,
     /// Only for a bot that may edit files.
     NeedsEditAccess,
+    /// The owner answers it in the app.
+    OwnerAnswers,
     Refused,
 }
 
@@ -58,11 +60,19 @@ fn rule(payload: &BridgePayload) -> Rule {
     }
 }
 
-/// The same for a method of the app's command line socket. Only schedules,
-/// factories and documents have a rule there: a bot with a shell can still
+/// Why a bot may not answer a prompt.
+pub const OWNER_ANSWERS: &str = "a bot's session cannot answer prompts or clear attention via \
+     CLI IPC, not even its own; the owner answers them in the app";
+
+/// The same for a method of the app's command line socket. Only prompts,
+/// schedules, factories and documents have a rule there: a bot with a shell can still
 /// send to chats, stop and reset agents, and manage workspaces.
 fn command_rule(method: &str) -> Rule {
     match method {
+        "clear_attention"
+        | "submit_agent_answer"
+        | "submit_agent_approval"
+        | "submit_plan_approval" => Rule::OwnerAnswers,
         "schedule_wakeup" => SCHEDULES,
         "doc.search" | "doc.decisions" => Rule::Allowed,
         // A new method of a group is refused until somebody decides.
@@ -85,6 +95,12 @@ pub fn command_differs_for_bots(method: &str) -> bool {
     command_rule(method) != Rule::Allowed
 }
 
+/// Whether a command line method answers a prompt or clears attention, which
+/// agents of a factory may not do either.
+pub fn answers_a_prompt(method: &str) -> bool {
+    command_rule(method) == Rule::OwnerAnswers
+}
+
 /// Why a bot with `access` may not use the tool `payload` calls.
 pub fn refusal(payload: &BridgePayload, access: BotPermission) -> Option<&'static str> {
     why_not(rule(payload), access)
@@ -97,6 +113,7 @@ pub fn command_refusal(method: &str, access: BotPermission) -> Option<&'static s
 
 fn why_not(rule: Rule, access: BotPermission) -> Option<&'static str> {
     match rule {
+        Rule::OwnerAnswers => Some(OWNER_ANSWERS),
         Rule::Refused => Some("a bot's session cannot use this tool; finish with report_submit"),
         Rule::NeedsEditAccess if !may_edit(access) => {
             Some("this bot can search and read documents, but not create or change them")
@@ -248,7 +265,17 @@ mod tests {
             "routine.new",
             "factory_list",
         ];
+        let answers = [
+            "clear_attention",
+            "submit_agent_answer",
+            "submit_agent_approval",
+            "submit_plan_approval",
+        ];
         for access in EVERY_ACCESS {
+            for method in answers {
+                assert!(command_differs_for_bots(method) && answers_a_prompt(method));
+                assert_eq!(command_refusal(method, access), Some(OWNER_ANSWERS));
+            }
             for method in refused {
                 assert!(command_differs_for_bots(method), "{method}");
                 assert!(command_refusal(method, access).is_some(), "{method}");
