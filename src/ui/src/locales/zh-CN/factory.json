@@ -40,6 +40,10 @@
   "header": {
     "pause": "暂停",
     "resume": "恢复",
+    "complete": "标记完成",
+    "complete_confirm": "要将此工厂标记为完成吗？",
+    "complete_yes": "完成工厂",
+    "complete_active_runs": "请等待或停止正在运行的任务后再标记完成。",
     "stats_aria": "工厂概览",
     "agents_running_one": "个智能体运行中",
     "agents_running_other": "个智能体运行中",

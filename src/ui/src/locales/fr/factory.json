@@ -40,6 +40,10 @@
   "header": {
     "pause": "Mettre en pause",
     "resume": "Reprendre",
+    "complete": "Terminer",
+    "complete_confirm": "Terminer cette fabrique ?",
+    "complete_yes": "Terminer la fabrique",
+    "complete_active_runs": "Attendez la fin des exécutions actives ou arrêtez-les avant de terminer.",
     "stats_aria": "Résumé de la fabrique",
     "agents_running_one": "agent en cours",
     "agents_running_other": "agents en cours",
