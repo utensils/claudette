@@ -476,6 +476,24 @@ fn env_drift_requires_reset(
     has_running_process && turn_count > 0 && spawned_env != current_env
 }
 
+/// Start over with a new conversation in the new environment. Messages queued
+/// for the old one are named in the chat, as nothing sends them any more.
+pub(crate) fn reset_for_new_env(
+    state: &ServerState,
+    chat_session_id: &str,
+    session: &mut crate::ws::AgentSessionState,
+) {
+    session.session_id = uuid::Uuid::new_v4().to_string();
+    session.turn_count = 0;
+    session.active_pid = None;
+    session.session_resolved_env = Default::default();
+    session.persistent_session = None;
+    session.pending_permissions.clear();
+    let queued: Vec<_> = session.pending_message_queue.drain(..).collect();
+    let why = "the agent was restarted because the environment changed";
+    crate::queued::tell_not_sent(state, &session.workspace_id, chat_session_id, &queued, why);
+}
+
 /// Fingerprint of the spawn-time agent flags; a change forces a respawn.
 #[allow(clippy::too_many_arguments)]
 fn worktree_path_for_session(db: &Database, session_id: &str) -> Option<std::path::PathBuf> {
@@ -774,26 +792,6 @@ async fn handle_send_chat_message(
     let session_rules = claudette::pr_review::rules::session_rules(&db, &chat_session_id)
         .map_err(|e| e.to_string())?;
 
-    // Save user message.
-    let user_msg = ChatMessage {
-        id: message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-        workspace_id: workspace_id.clone(),
-        chat_session_id: chat_session_id.clone(),
-        role: ChatRole::User,
-        content: content.to_string(),
-        cost_usd: None,
-        duration_ms: None,
-        created_at: now_iso(),
-        thinking: None,
-        input_tokens: None,
-        output_tokens: None,
-        cache_read_tokens: None,
-        cache_creation_tokens: None,
-        scheduled_task_id: None,
-    };
-    db.insert_chat_message(&user_msg)
-        .map_err(|e| e.to_string())?;
-
     let level = capped_level.as_str();
     let allowed_tools = tools_for_level(level);
 
@@ -849,6 +847,40 @@ async fn handle_send_chat_message(
     }
 
     let mut agents = state.agents.write().await;
+    // Messages of an earlier turn still wait: this one goes behind them.
+    // Under the lock that also starts the turn, and before it is saved, as the
+    // queue saves what it sends.
+    if let Some(session) = agents.get_mut(&chat_session_id)
+        && crate::queued::waits(session)
+    {
+        session.pending_message_queue.push_back(QueuedMessage {
+            content: content.to_string(),
+            message_id,
+            mentioned_files: mentioned_files.unwrap_or_default(),
+        });
+        return Ok(json!(null));
+    }
+
+    // Save user message.
+    let user_msg = ChatMessage {
+        id: message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+        workspace_id: workspace_id.clone(),
+        chat_session_id: chat_session_id.clone(),
+        role: ChatRole::User,
+        content: content.to_string(),
+        cost_usd: None,
+        duration_ms: None,
+        created_at: now_iso(),
+        thinking: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        cache_creation_tokens: None,
+        scheduled_task_id: None,
+    };
+    db.insert_chat_message(&user_msg)
+        .map_err(|e| e.to_string())?;
+
     let workspace_id_owned = workspace_id.clone();
     let session = agents.entry(chat_session_id.clone()).or_insert_with(|| {
         let instructions = {
@@ -879,6 +911,7 @@ async fn handle_send_chat_message(
             persistent_session: None,
             pending_permissions: std::collections::HashMap::new(),
             pending_message_queue: std::collections::VecDeque::new(),
+            queue_ticket: None,
             spawn_signature: String::new(),
             session_allowed_tools: Vec::new(),
             session_plan_mode: false,
@@ -923,13 +956,7 @@ async fn handle_send_chat_message(
             vars_after = resolved_env.vars.len(),
             "env-provider output changed — resetting session"
         );
-        session.session_id = uuid::Uuid::new_v4().to_string();
-        session.turn_count = 0;
-        session.active_pid = None;
-        session.session_resolved_env = Default::default();
-        session.persistent_session = None;
-        session.pending_permissions.clear();
-        session.pending_message_queue.clear();
+        reset_for_new_env(state, &chat_session_id, session);
     }
 
     let additional_dirs =
@@ -1245,8 +1272,7 @@ pub fn spawn_turn_event_bridge(
                     exit_code = ?code,
                     "claude subprocess exited — dropping session entry"
                 );
-                let mut agents = state.agents.write().await;
-                agents.remove(&chat_session_id_for_stream);
+                crate::queued::process_ended(&state, &chat_session_id_for_stream).await;
             }
 
             // Track per-assistant-message cumulative usage as the CLI streams
@@ -1289,28 +1315,15 @@ pub fn spawn_turn_event_bridge(
                 // the queued-message queue if the client steered while the
                 // turn was running. This mirrors the desktop's
                 // `process_pending_message_queue` post-turn handoff.
-                let next_queued = {
+                let ticket = {
                     let mut agents = state.agents.write().await;
-                    if let Some(session) = agents.get_mut(&chat_session_id_for_stream) {
-                        session.active_pid = None;
-                        session.pending_message_queue.pop_front()
-                    } else {
-                        None
-                    }
+                    agents
+                        .get_mut(&chat_session_id_for_stream)
+                        .and_then(crate::queued::turn_ended)
                 };
-                if let Some(queued) = next_queued
-                    && let Err(e) = dispatch_queued_when_free(
-                        Arc::clone(&state),
-                        chat_session_id_for_stream.clone(),
-                        queued,
-                    )
-                    .await
-                {
-                    tracing::warn!(
-                        target: "claudette::ws",
-                        error = %e,
-                        "failed to dispatch queued message after turn end"
-                    );
+                if let Some(ticket) = ticket {
+                    let (state, session) = (Arc::clone(&state), chat_session_id_for_stream.clone());
+                    crate::queued::send_next(state, ws_id.clone(), session, ticket).await;
                 }
 
                 if let (Some(cost), Some(dur)) = (total_cost_usd, duration_ms)
@@ -1671,39 +1684,36 @@ pub async fn handle_steer_queued_chat_message(
     }))
 }
 
-/// [`dispatch_queued_message`], once no bot of the app edits files in the
-/// workspace. The client was told that the message is queued, so it waits
-/// here instead of failing. A wait does not hold up the caller.
-async fn dispatch_queued_when_free(
-    state: Arc<ServerState>,
-    chat_session_id: String,
-    queued: QueuedMessage,
-) -> Result<(), String> {
-    let held = |state: &ServerState| {
-        let db = open_db(state)?;
-        match claudette::workflow::workspace_turn::check_recorded(&db, &chat_session_id) {
-            Err(claudette::workflow::workspace_turn::TurnRefused::Busy { .. }) => Ok(true),
-            other => other.map(|()| false).map_err(String::from),
-        }
+/// Tell the clients something in a chat, and keep it there if the database can
+/// be written.
+pub(crate) fn post_system_message(
+    state: &ServerState,
+    workspace_id: &str,
+    chat_session_id: &str,
+    content: String,
+) {
+    let message = ChatMessage {
+        id: uuid::Uuid::new_v4().to_string(),
+        workspace_id: workspace_id.to_string(),
+        chat_session_id: chat_session_id.to_string(),
+        role: ChatRole::System,
+        content,
+        cost_usd: None,
+        duration_ms: None,
+        created_at: now_iso(),
+        thinking: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        cache_creation_tokens: None,
+        scheduled_task_id: None,
     };
-    if !held(&state)? {
-        return dispatch_queued_message(state, chat_session_id, queued).await;
+    let saved =
+        open_db(state).and_then(|db| db.insert_chat_message(&message).map_err(|e| e.to_string()));
+    if let Err(e) = saved {
+        tracing::warn!(target: "claudette::ws", error = %e, "could not save a system message");
     }
-    tokio::spawn(async move {
-        let held = || {
-            let db = open_db(&state).ok()?;
-            let turn = claudette::workflow::workspace_turn::check_recorded(&db, &chat_session_id);
-            turn.err()
-        };
-        while held().is_some() {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        }
-        let sent = dispatch_queued_message(Arc::clone(&state), chat_session_id.clone(), queued);
-        if let Err(e) = sent.await {
-            tracing::warn!(target: "claudette::ws", error = %e, "failed to dispatch a message that waited for a bot");
-        }
-    });
-    Ok(())
+    state.emit(json!({"event": "chat-system-message", "payload": message}));
 }
 
 /// Send a previously-queued user message into the active persistent
@@ -1720,7 +1730,9 @@ async fn dispatch_queued_when_free(
 /// client and can be answered via `submit_agent_answer` /
 /// `submit_plan_approval`. Before the helper was extracted, queued
 /// turns silently dropped those prompts.
-async fn dispatch_queued_message(
+///
+/// [`crate::queued`] calls this, with the session already marked as working.
+pub(crate) async fn dispatch_queued_message(
     state: Arc<ServerState>,
     chat_session_id: String,
     queued: QueuedMessage,
@@ -1782,14 +1794,6 @@ async fn dispatch_queued_message(
     )
     .await;
     let turn_handle = ps_arc.send_turn(&prompt, &[]).await?;
-
-    {
-        let mut agents = state.agents.write().await;
-        if let Some(session) = agents.get_mut(&chat_session_id) {
-            session.active_pid = Some(ps_arc.pid());
-            session.turn_count += 1;
-        }
-    }
 
     spawn_turn_event_bridge(
         Arc::clone(&state),
@@ -2683,6 +2687,7 @@ mod tests {
                     persistent_session: None,
                     pending_permissions,
                     pending_message_queue: std::collections::VecDeque::new(),
+                    queue_ticket: None,
                     spawn_signature: String::new(),
                     session_allowed_tools: Vec::new(),
                     session_plan_mode: false,

@@ -34,7 +34,10 @@ use claudette::model::{
 };
 
 use super::host::{FactoryRuntime, Host, RestoreError, SendSpec, TauriHost};
+pub(super) use super::waiting_sends::send_checked;
+use super::waiting_sends::send_first;
 use super::wake;
+use claudette::factory::waiting_sends::Standby;
 
 // ----- errors -----
 
@@ -403,6 +406,8 @@ fn link_provisioning(host: &Host, run: &FactoryRun, workspace_id: &str) {
 /// `mark_running`, then send, refusing to send if the run was settled in
 /// the meantime (a stop or timeout during a slow setup). Takes the run's
 /// [`SpawningGuard`] so it cannot be dropped before the session is live.
+/// `standby`: see [`send_first`].
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn start_and_send(
     host: &Host,
     guard: &SpawningGuard<'_>,
@@ -411,6 +416,7 @@ pub(super) async fn start_and_send(
     chat_session_id: &str,
     prompt: &str,
     spec: &SendSpec,
+    standby: Option<&Standby>,
 ) -> OrchResult<FactoryRun> {
     debug_assert_eq!(guard.run_id, run.id, "the guard belongs to this run");
     // A member before the run names it, so its hooks never skip it.
@@ -419,61 +425,8 @@ pub(super) async fn start_and_send(
         let db = open(host)?;
         runs::mark_running(&db, &run.id, workspace_id, chat_session_id)?
     };
-    send_checked(host, &started, chat_session_id, prompt, spec).await?;
+    send_first(host, &started, chat_session_id, prompt, spec, standby).await?;
     Ok(started)
-}
-
-/// Send into a run's session if the run is still unsettled. The session's
-/// send lock is held from the check until the send returns, so a stop that
-/// settles the run meanwhile waits for the agent to start, then stops it.
-/// While a bot edits files in the workspace, the brief waits for it.
-pub(super) async fn send_checked(
-    host: &Host,
-    run: &FactoryRun,
-    chat_session_id: &str,
-    prompt: &str,
-    spec: &SendSpec,
-) -> OrchResult<()> {
-    loop {
-        match send_if_unsettled(host, run, chat_session_id, prompt, spec).await {
-            // A bot edits files in the workspace. The lock is free meanwhile,
-            // so a stop settles the run and the next try sees that.
-            Err(e) if claudette::workflow::workspace_turn::is_workspace_busy(&e.message) => {
-                tokio::time::sleep(BUSY_RETRY).await;
-            }
-            done => return done,
-        }
-    }
-}
-
-/// How soon a send that found a bot editing files is tried again.
-const BUSY_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
-
-async fn send_if_unsettled(
-    host: &Host,
-    run: &FactoryRun,
-    chat_session_id: &str,
-    prompt: &str,
-    spec: &SendSpec,
-) -> OrchResult<()> {
-    let lock = host.runtime().send_lock(chat_session_id);
-    let _sending = lock.lock().await;
-    let current = runs::get_run(&open(host)?, &run.id)?;
-    if !matches!(
-        current.status,
-        RunStatus::Running | RunStatus::NeedsAttention
-    ) {
-        return Err(FactoryError::IllegalRunStatus {
-            run_id: run.id.clone(),
-            status: current.status,
-            action: "send to",
-        }
-        .into());
-    }
-    super::run_identity::bind_selection(host, chat_session_id, spec);
-    not_the_owner(host.send_prompt(chat_session_id, prompt, spec))
-        .await
-        .map_err(|e| OrchestratorError::new(codes::SEND_FAILED, e))
 }
 
 /// A task's attached workspace as a run finds it. One rule for every kind
@@ -844,6 +797,7 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
             &session_id,
             &prompt,
             &spec,
+            None,
         )
         .await?;
         Ok(SpawnedRun {
@@ -1076,8 +1030,17 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
         };
         let prompt = render(&prompt_role, &vars, &skills)? + &note;
         let spec = send_spec(&agent, permission_for(&fix_role));
-        let started =
-            start_and_send(host, &guard, &run, &workspace_id, &session, &prompt, &spec).await?;
+        let started = start_and_send(
+            host,
+            &guard,
+            &run,
+            &workspace_id,
+            &session,
+            &prompt,
+            &spec,
+            None,
+        )
+        .await?;
         Ok(SpawnedRun {
             run: started,
             workspace_id,
@@ -1255,6 +1218,13 @@ async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> Or
             }
             Ok(())
         }
+        // A turn of somebody else's: the run's own prompt still waits for a bot.
+        action
+            if action != TurnEndAction::SettleStopped
+                && super::waiting_sends::is_waiting(host, &run.id)? =>
+        {
+            Ok(())
+        }
         action => {
             if plan.clear_attention {
                 orch::set_attention(&open(host)?, &run.id, false)?;
@@ -1289,7 +1259,7 @@ async fn session_busy(host: &Host, chat_session_id: &str) -> bool {
 }
 
 /// Send the one report reminder. Returns `true` when the run should stay
-/// open (the reminder went out, or another turn already started), `false`
+/// open (the reminder went out or waits for a bot, or another turn already started), `false`
 /// when it should settle now.
 async fn remind(host: &Host, run: &FactoryRun, chat_session_id: &str) -> OrchResult<bool> {
     if !turn::may_remind(host.session(chat_session_id).await) {
@@ -1774,10 +1744,10 @@ pub(crate) fn factory_session(
     chat_session_id: &str,
 ) -> Result<orch::SessionFactoryInfo, String> {
     let info = orch::session_info(db, chat_session_id).map_err(|e| e.to_string())?;
-    Ok(orch::SessionFactoryInfo {
-        bot: crate::commands::workflow::session_bot(db, chat_session_id)?,
-        ..info
-    })
+    if info.bot.is_some() {
+        crate::commands::workflow::note_bot_session(chat_session_id);
+    }
+    Ok(info)
 }
 
 /// The level a send into the session runs at: the requested one (`full`

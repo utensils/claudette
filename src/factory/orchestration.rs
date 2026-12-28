@@ -67,7 +67,8 @@ pub const STOPPED_BY_USER: &str = "stopped by user";
 
 // ----- sessions -----
 
-/// What a chat session is to the factory, from one indexed read.
+/// What a chat session is to the factory and to workflow bots, from indexed
+/// reads ([`session_info`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionFactoryInfo {
     /// The session's newest unsettled run.
@@ -76,8 +77,8 @@ pub struct SessionFactoryInfo {
     /// into it, from anyone, is capped at the `review` level (D31).
     pub reviewer: bool,
     /// The access of the workflow bot the session belongs to, which caps
-    /// every send into it. [`send_level`] and the app set it, each from a read
-    /// of the database; [`session_info`] does not.
+    /// every send into it. [`session_info`] reads it from the database, so its
+    /// callers need not ask again.
     pub bot: Option<BotPermission>,
     /// The pull request the session's workspace was made to review from the
     /// project page (`ops::review_workspace`). Capped like `reviewer`; kept

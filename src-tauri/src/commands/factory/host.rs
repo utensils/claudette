@@ -156,6 +156,18 @@ pub(crate) struct FactoryRuntime {
     pub auto_advance: bool,
     /// One lock per factory held while `state_machine::advance_with` runs.
     advancing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Whether the loop that tries prompts waiting for a bot again runs
+    /// (`waiting_sends.rs`), and how long it pauses.
+    pub retrying: std::sync::atomic::AtomicBool,
+    pub busy_retry: Mutex<Duration>,
+    /// Whether the prompts that an earlier app process left claimed are dealt
+    /// with. This process claims none before that.
+    pub recovered: Mutex<bool>,
+    /// How sends of such prompts ended, while the database would not take it.
+    pub unwritten: Mutex<Vec<super::waiting_sends::Ended>>,
+    /// Held from the choice of a reviewer's fallback agent until its run has
+    /// it, so that two reviewers never take the same one.
+    pub falling_back: tokio::sync::Mutex<()>,
 }
 
 impl FactoryRuntime {
@@ -171,6 +183,11 @@ impl FactoryRuntime {
             stall: Default::default(),
             auto_advance: true,
             advancing: Mutex::default(),
+            retrying: Default::default(),
+            busy_retry: Mutex::new(super::waiting_sends::BUSY_RETRY),
+            recovered: Mutex::default(),
+            unwritten: Mutex::default(),
+            falling_back: Default::default(),
         }
     }
 

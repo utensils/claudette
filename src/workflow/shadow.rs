@@ -80,10 +80,17 @@ pub struct Difference {
 }
 
 /// Compare `plan`, which `plan_next_actions` just made from `db`, with the
-/// engine, and log what is new. Never panics, and never changes anything.
-pub fn observe(db: &Database, factory_id: &str, lead_busy: bool, plan: &AdvancePlan) {
+/// engine, and log what is new. `lead_busy` and `case_insensitive_paths` are
+/// what `plan` was made with. Never panics, and never changes anything.
+pub fn observe(
+    db: &Database,
+    factory_id: &str,
+    lead_busy: bool,
+    case_insensitive_paths: bool,
+    plan: &AdvancePlan,
+) {
     static SEEN: LazyLock<Shadow> = LazyLock::new(Shadow::default);
-    SEEN.observe(db, factory_id, lead_busy, plan);
+    SEEN.observe(db, factory_id, lead_busy, case_insensitive_paths, plan);
 }
 
 /// Why a comparison gave no answer. Never the error's own text, which may
@@ -168,8 +175,15 @@ impl<T: Clone + Eq + Hash> Recent<T> {
 }
 
 impl Shadow {
-    fn observe(&self, db: &Database, factory_id: &str, lead_busy: bool, plan: &AdvancePlan) {
-        match self.compare(db, factory_id, lead_busy, plan) {
+    fn observe(
+        &self,
+        db: &Database,
+        factory_id: &str,
+        lead_busy: bool,
+        case_insensitive_paths: bool,
+        plan: &AdvancePlan,
+    ) {
+        match self.compare(db, factory_id, lead_busy, case_insensitive_paths, plan) {
             Ok(new) => new.iter().for_each(log),
             Err(failure) => log_failure(factory_id, failure),
         }
@@ -181,6 +195,7 @@ impl Shadow {
         db: &Database,
         factory_id: &str,
         lead_busy: bool,
+        case_insensitive_paths: bool,
         plan: &AdvancePlan,
     ) -> Result<Vec<Difference>, Failure> {
         let found = guarded(db, |db| {
@@ -198,7 +213,7 @@ impl Shadow {
             }
             // Something may have happened since `plan` was made. Only what a
             // plan made from this same snapshot disagrees with counts.
-            let plan = plan_next_actions(db, factory_id, lead_busy, false)?;
+            let plan = plan_next_actions(db, factory_id, lead_busy, case_insensitive_paths)?;
             differences(db, &factory, lead_busy, &plan)
         })?;
         Ok(found.into_iter().filter(|d| self.is_new(d)).collect())

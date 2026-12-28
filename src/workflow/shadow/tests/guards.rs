@@ -40,7 +40,7 @@ async fn a_comparison_changes_nothing() {
     let (plan, rows) = (fx.plan(), dump(&fx.db));
     assert!(rows.len() > 10);
     let given = plan.clone();
-    let found = Shadow::default().compare(&fx.db, &fx.f.id, false, &given);
+    let found = Shadow::default().compare(&fx.db, &fx.f.id, false, false, &given);
     assert_eq!(found.unwrap().len(), 1);
     assert_eq!(given, plan);
     assert_eq!(dump(&fx.db), rows);
@@ -76,7 +76,7 @@ async fn a_panic_is_caught_and_the_factory_goes_on() {
         panic!("on purpose");
     }));
     assert!(poison.is_err() && shadow.seen.is_poisoned());
-    let found = shadow.compare(&fx.db, &fx.f.id, false, &plan);
+    let found = shadow.compare(&fx.db, &fx.f.id, false, false, &plan);
     assert_eq!(found.unwrap().len(), 1);
     fx.advance();
 }
@@ -93,8 +93,8 @@ async fn an_error_is_logged_once_and_the_factory_goes_on() {
     rename("factory_runs", "gone_too");
     let shadow = Shadow::default();
     let log = logged(|| {
-        shadow.observe(&fx.db, &fx.f.id, false, &plan);
-        shadow.observe(&fx.db, &fx.f.id, false, &plan);
+        shadow.observe(&fx.db, &fx.f.id, false, false, &plan);
+        shadow.observe(&fx.db, &fx.f.id, false, false, &plan);
     });
     assert_eq!(log.lines().count(), 1, "{log}");
     assert!(
@@ -137,7 +137,7 @@ async fn a_difference_is_logged_once_with_ids_and_no_text() {
     let shadow = Shadow::default();
     let log = logged(|| {
         for _ in 0..3 {
-            shadow.observe(&fx.db, &fx.f.id, false, &fx.plan());
+            shadow.observe(&fx.db, &fx.f.id, false, false, &fx.plan());
             // Something happens, and the difference is still there.
             crate::factory::journal::record_lesson(&fx.db, &fx.f.id, None, PRIVATE).unwrap();
         }
@@ -232,7 +232,7 @@ async fn an_outdated_plan_is_no_difference() {
     fx.implement();
     let outdated = fx.plan();
     fx.review(Verdict::Clean).await;
-    let found = Shadow::default().compare(&fx.db, &fx.f.id, false, &outdated);
+    let found = Shadow::default().compare(&fx.db, &fx.f.id, false, false, &outdated);
     assert_eq!(found, Ok(vec![]));
 }
 
@@ -273,7 +273,7 @@ async fn comparisons_at_once_report_a_difference_once() {
     let compare = |busy: bool| {
         let db = open(path);
         start.wait();
-        shadow.compare(&db, id, busy, &plan).unwrap().len()
+        shadow.compare(&db, id, busy, false, &plan).unwrap().len()
     };
     let compare = &compare;
     let new: usize = std::thread::scope(|scope| {

@@ -63,9 +63,11 @@ pub(crate) async fn advance_with(host: &Host, factory_id: &str) -> bool {
     for _ in 0..MAX_ADVANCE_PASSES {
         let lead_busy = is_lead_busy(host, factory_id).await;
         let plan = match open(host).and_then(|db| {
+            let ignore_case = case_insensitive_paths();
             Ok(
-                sm::plan_next_actions(&db, factory_id, lead_busy, case_insensitive_paths())
-                    .inspect(|plan| shadow::observe(&db, factory_id, lead_busy, plan))?,
+                sm::plan_next_actions(&db, factory_id, lead_busy, ignore_case).inspect(|plan| {
+                    shadow::observe(&db, factory_id, lead_busy, ignore_case, plan)
+                })?,
             )
         }) {
             Ok(p) => p,

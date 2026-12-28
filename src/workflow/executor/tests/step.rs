@@ -339,7 +339,10 @@ async fn the_owner_can_end_a_run_that_asks() {
         let kept = review(json!([found(1, "P1", "kept")]));
         f.answers(&run, "claude", kept.clone()).await.unwrap();
         f.breaks(&run, "codex").await;
+        assert!(f.db().workspaces_asking_owner().unwrap().is_empty());
         f.breaks(&run, "codex").await;
+        // What the tray shows, for as long as the card asks.
+        assert_eq!(f.db().workspaces_asking_owner().unwrap().len(), 1);
         if stop_button {
             f.executor.stop_run(&run).await.unwrap();
         } else {
@@ -350,6 +353,7 @@ async fn the_owner_can_end_a_run_that_asks() {
             f.executor.drive(None).await;
         }
         assert_eq!(f.status(&run), R::Stopped);
+        assert!(f.db().workspaces_asking_owner().unwrap().is_empty());
         assert!(store::open_actions(&f.db()).unwrap().is_empty());
         assert_eq!(f.newest(&run, "claude").report, Some(kept));
         assert_eq!(f.detail(&run).combined, None);

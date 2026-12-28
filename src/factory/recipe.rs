@@ -323,7 +323,7 @@ impl fmt::Display for RecipeIssue {
 }
 
 /// A role with its kind's defaults applied: what a run is spawned with.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedRole {
     pub id: String,
     pub kind: RoleKind,
@@ -342,7 +342,7 @@ pub struct ResolvedRole {
     pub fallback: Vec<RecipeAgent>,
     pub use_when: String,
     /// The role's review loop; `None` means one review and one fix round.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_loop: Option<ReviewLoop>,
 }
 

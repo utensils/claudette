@@ -21,6 +21,9 @@ use crate::commands::factory::review::{SpawnReviewInput, spawn_review_with};
 use crate::commands::factory::supervisor;
 use crate::commands::factory::wake::{self, Delivery};
 
+#[path = "waiting_sends_tests.rs"]
+mod waiting_sends;
+
 // ----- fixture -----
 
 struct Fx {
@@ -522,14 +525,25 @@ async fn a_run_stopped_during_setup_unlinks_its_workspace() {
     );
 }
 
-/// A brief that meets a bot editing files waits for it: the run neither
-/// fails nor gets the brief twice.
+/// A brief that meets a bot editing files waits for it, and goes out by
+/// itself: the run neither fails nor gets the brief twice.
 #[tokio::test]
 async fn a_brief_waits_for_a_bot_that_edits_files() {
     let f = fx();
+    *f.host.runtime().busy_retry.lock().unwrap() = Duration::from_millis(10);
     *f.fake.busy_sends.lock().unwrap() = 1;
     let task = f.task("t");
     let worker = spawn_run_with(&f.host, f.spawn_input(&task)).await.unwrap();
+    wait_until("the brief is taken", || {
+        f.sends_to(&worker.chat_session_id).len() == 2
+    })
+    .await;
+    // The loop found nothing more to do, and stopped.
+    let retrying = &f.host.runtime().retrying;
+    wait_until("the retries end", || {
+        !retrying.load(std::sync::atomic::Ordering::SeqCst)
+    })
+    .await;
     assert_eq!(*f.fake.busy_sends.lock().unwrap(), 0);
     let sends = f.sends_to(&worker.chat_session_id);
     assert_eq!(sends.len(), 2, "refused once, then taken");

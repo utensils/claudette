@@ -2,6 +2,7 @@ pub mod auth;
 pub mod handler;
 pub mod host;
 pub mod mdns;
+mod queued;
 pub mod snapshot;
 pub mod tls;
 pub mod ws;
