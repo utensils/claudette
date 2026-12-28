@@ -47,6 +47,21 @@ local function risky_word(path)
   return nil
 end
 
+-- A reason may have 2,000 bytes, and a path can be longer than that. Keeps the
+-- end, which has the file's name, and begins at a whole UTF-8 character.
+local MAX_SHOWN = 400
+
+local function shown(path)
+  if #path <= MAX_SHOWN then
+    return path
+  end
+  local first = #path - MAX_SHOWN + 1
+  while first <= #path and bit32.band(path:byte(first), 0xC0) == 0x80 do
+    first += 1
+  end
+  return "…" .. path:sub(first)
+end
+
 -- A rename counts for both of its paths.
 local function paths_of(file)
   return { file.path, file.previous_path }
@@ -83,7 +98,7 @@ function M.agents(args)
         docs_only = false
         local word = risky_word(path)
         if word and not risk then
-          risk = `{file.path} touches sensitive code ({word})`
+          risk = `{shown(file.path)} touches sensitive code ({word})`
         end
       end
     end
@@ -91,7 +106,7 @@ function M.agents(args)
 
   -- Also for a document: its name says nothing about what is in it.
   if uncounted then
-    risk = risk or `the lines of {uncounted} cannot be counted`
+    risk = risk or `the lines of {shown(uncounted)} cannot be counted`
   elseif docs_only then
     return { use = bots("docs_bots"), reason = "Only documentation changed." }
   end

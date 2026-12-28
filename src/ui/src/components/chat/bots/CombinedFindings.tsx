@@ -25,12 +25,15 @@ export function CombinedFindings({
     [raised.scenario, raised.fix.trim() && t("bot_answer_fix", { fix: raised.fix })]
       .filter(Boolean)
       .join("\n\n");
+  let outcome = t("bot_combined_blocking");
+  if (combined.outcome === "clean") outcome = t("bot_combined_clean");
+  else if (combined.outcome === "changes_without_findings") {
+    outcome = t("bot_combined_unexplained", { names: combined.unexplained.map(nameOf).join(", ") });
+  }
   return (
     <section className={styles.combined} aria-label={t("bot_combined_title")} data-outcome={combined.outcome}>
       <h4 className={styles.combinedTitle}>{t("bot_combined_title")}</h4>
-      <p className={styles.note}>
-        {t(combined.outcome === "clean" ? "bot_combined_clean" : "bot_combined_blocking")}
-      </p>
+      <p className={styles.note}>{outcome}</p>
       {findings.length > 0 && (
         <ol className={styles.findings}>
           {findings.map((finding) => (

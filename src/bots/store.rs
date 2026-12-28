@@ -3,8 +3,6 @@
 //! Every write keeps the stored values it does not change byte for byte, so
 //! a bot this version cannot read (from a newer one, say) survives.
 
-use std::sync::Mutex;
-
 use serde::Serialize;
 use serde_json::value::RawValue;
 
@@ -16,10 +14,6 @@ use crate::model::RecipeAgent;
 
 /// App setting holding the app bots.
 pub const APP_BOTS_SETTING_KEY: &str = "app_bots";
-
-/// Serializes read-modify-write cycles in this process, so two saves at once
-/// cannot lose one of them. No other process writes this setting.
-static STORE_LOCK: Mutex<()> = Mutex::new(());
 
 /// A saved bot and the warnings about it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -43,6 +37,22 @@ fn save_raw(db: &Database, raws: &[Box<RawValue>]) -> Result<(), BotError> {
     let json = serde_json::to_string(raws).map_err(|e| BotError::Settings(e.to_string()))?;
     db.set_app_setting(APP_BOTS_SETTING_KEY, &json)
         .map_err(settings_error)
+}
+
+/// Read the list, let `change` edit it, and save it if that succeeds.
+///
+/// The transaction takes the database's write lock before the read, so nobody
+/// can save in between: not another thread, and not another process that has
+/// the database open. Dropped without a commit, it leaves the list as it was.
+fn change(
+    db: &Database,
+    change: impl FnOnce(&mut Vec<Box<RawValue>>) -> Result<(), BotError>,
+) -> Result<(), BotError> {
+    let tx = db.immediate_tx().map_err(settings_error)?;
+    let mut raws = load_raw(db)?;
+    change(&mut raws)?;
+    save_raw(db, &raws)?;
+    tx.commit().map_err(settings_error)
 }
 
 fn position(raws: &[Box<RawValue>], handle: &str) -> Option<usize> {
@@ -86,15 +96,13 @@ pub fn create(
     lacks_commands: &dyn Fn(&RecipeAgent) -> bool,
 ) -> Result<SavedBot, BotError> {
     let raw = checked(&bot)?;
-    {
-        let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut raws = load_raw(db)?;
-        if position(&raws, &bot.handle).is_some() {
-            return Err(BotError::HandleTaken(bot.handle));
+    change(db, |raws| {
+        if position(raws, &bot.handle).is_some() {
+            return Err(BotError::HandleTaken(bot.handle.clone()));
         }
         raws.push(raw);
-        save_raw(db, &raws)?;
-    }
+        Ok(())
+    })?;
     let warnings = model::check_command_native(&bot, lacks_commands);
     Ok(SavedBot { bot, warnings })
 }
@@ -107,16 +115,14 @@ pub fn update(
     lacks_commands: &dyn Fn(&RecipeAgent) -> bool,
 ) -> Result<SavedBot, BotError> {
     let raw = checked(&bot)?;
-    {
-        let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let mut raws = load_raw(db)?;
-        let at = position(&raws, handle).ok_or_else(|| missing(handle))?;
-        if position(&raws, &bot.handle).is_some_and(|other| other != at) {
-            return Err(BotError::HandleTaken(bot.handle));
+    change(db, |raws| {
+        let at = position(raws, handle).ok_or_else(|| missing(handle))?;
+        if position(raws, &bot.handle).is_some_and(|other| other != at) {
+            return Err(BotError::HandleTaken(bot.handle.clone()));
         }
         raws[at] = raw;
-        save_raw(db, &raws)?;
-    }
+        Ok(())
+    })?;
     let warnings = model::check_command_native(&bot, lacks_commands);
     Ok(SavedBot { bot, warnings })
 }
@@ -124,9 +130,9 @@ pub fn update(
 /// Delete the app bot named `handle`, usable or not. A built-in it replaced
 /// is back in effect.
 pub fn delete(db: &Database, handle: &str) -> Result<(), BotError> {
-    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut raws = load_raw(db)?;
-    let at = position(&raws, handle).ok_or_else(|| missing(handle))?;
-    raws.remove(at);
-    save_raw(db, &raws)
+    change(db, |raws| {
+        let at = position(raws, handle).ok_or_else(|| missing(handle))?;
+        raws.remove(at);
+        Ok(())
+    })
 }

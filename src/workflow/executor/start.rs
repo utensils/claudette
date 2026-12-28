@@ -229,14 +229,13 @@ impl Executor {
             }
             let bot = bots::check_run(&db, &place.workspace, handle, trust)
                 .map_err(StartError::Refused)?;
-            if bot.permission().edits_files() {
+            if bots::refused_in_review(&db, &place.workspace.id, bot.permission())? {
                 let handle = bot.bot().handle.clone();
-                if db.reviewed_pr_for_session(&chat.id)?.is_some() {
-                    return Err(StartError::ReviewWorkspace { handle });
-                }
-                if start.handles.len() > 1 {
-                    return Err(StartError::EditsWithOthers { handle });
-                }
+                return Err(StartError::ReviewWorkspace { handle });
+            }
+            if bot.permission().edits_files() && start.handles.len() > 1 {
+                let handle = bot.bot().handle.clone();
+                return Err(StartError::EditsWithOthers { handle });
             }
             runnable.push(bot);
         }

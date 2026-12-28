@@ -8,7 +8,7 @@ import type { BotCopy, WorkflowRunDetail } from "../../../types/workflowRuns";
 import { cleanupUi, renderUi } from "../../ui/test-render";
 import { answerForChat } from "./botAnswer";
 import { BotRunCard } from "./BotRunCard";
-import { bot, run, runAgent, WS } from "./fixtures";
+import { bot, run, runAgent, workspace, WS } from "./fixtures";
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
@@ -63,7 +63,12 @@ const asks = (problem: NonNullable<WorkflowRunDetail["question"]>["problem"]) =>
 describe("a card with several bots in one step", () => {
   beforeEach(() => {
     mocks.invoke.mockReset().mockResolvedValue(null);
-    useAppStore.setState({ sessionsByWorkspace: {}, botAnswersSent: {}, queuedMessages: {} });
+    useAppStore.setState({
+      workspaces: [workspace()],
+      sessionsByWorkspace: {},
+      botAnswersSent: {},
+      queuedMessages: {},
+    });
   });
   afterEach(cleanupUi);
 
@@ -96,6 +101,7 @@ describe("a card with several bots in one step", () => {
               raised: [raised("claude", "Empty list"), raised("codex", "No items")],
             },
           ],
+          unexplained: [],
         },
       }),
     );
@@ -111,6 +117,40 @@ describe("a card with several bots in one step", () => {
     expect(own.dataset.state).toBe("done");
     expect(own.textContent).toContain("Empty list summary");
     expect(own.textContent).not.toContain("src/a.rs");
+  });
+
+  it("names the reviewer that asked for changes without a blocking finding", async () => {
+    const report = { verdict: "changes_requested", blocking: [], nits: [], summary: "Not yet" };
+    await show(
+      run({
+        status: "done",
+        ended_at: END,
+        agents: [
+          runAgent("claude", { ...claude, status: "finished", report }),
+          runAgent("codex", { ...codex, status: "finished", report: { ...report, verdict: "approve" } }),
+        ],
+        combined: { outcome: "changes_without_findings", findings: [], unexplained: ["claude"] },
+      }),
+    );
+    const combined = document.querySelector('[data-outcome="changes_without_findings"]')!;
+    expect(combined.textContent).toContain(t("bot_combined_unexplained", { names: "Claude reviewer" }));
+    expect(combined.textContent).not.toContain("Codex reviewer");
+    expect(combined.textContent).not.toContain(t("bot_combined_blocking"));
+  });
+
+  it("shows how each bot is doing with the status glyph", async () => {
+    await show(
+      run({
+        agents: [
+          runAgent("claude", { ...claude, status: "finished", report: { text: "Fine" } }),
+          runAgent("codex", codex),
+        ],
+      }),
+    );
+    const glyph = (at: string) => document.querySelector<HTMLElement>(`${at} [data-state][data-size]`)?.dataset.state;
+    expect(glyph("header")).toBe("running");
+    expect(glyph('[data-bot="claude"]')).toBe("done");
+    expect(glyph('[data-bot="codex"]')).toBe("running");
   });
 
   it("names the bot that did not answer, and runs the step again on request", async () => {

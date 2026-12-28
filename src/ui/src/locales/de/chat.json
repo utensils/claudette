@@ -421,6 +421,7 @@
   "bot_combined_title": "Gemeinsame Befunde",
   "bot_combined_clean": "Keine blockierenden Befunde.",
   "bot_combined_blocking": "Es gibt blockierende Befunde.",
+  "bot_combined_unexplained": "Änderungen verlangt, aber kein blockierender Befund genannt: {{names}}.",
   "bot_combined_raised_by": "Gemeldet von {{names}}",
   "bot_question_agents_failed": "{{names}} hat auch beim zweiten Versuch nicht geantwortet. „Erneut versuchen“ fragt alle Bots noch einmal.",
   "bot_question_commit_moved": "Der Branch bekam jedes Mal neue Commits, während die Bots arbeiteten, daher passen ihre Antworten nicht zusammen. „Erneut versuchen“ fragt alle Bots zum neuesten Commit.",

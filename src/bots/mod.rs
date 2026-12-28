@@ -39,8 +39,8 @@ pub use effective::{BotList, BotSource, ListedBot};
 pub use entry::{BotEntry, RepoBots};
 pub use instructions::InstructionFile;
 pub use model::{AnswerFormat, Bot, BotIssue, BotPermission, BotPicture};
-pub(crate) use run_check::check_run;
 pub use run_check::{BotRefusal, RunnableBot, WorkspaceTrust};
+pub(crate) use run_check::{check_run, refused_in_review};
 
 /// Why a bot operation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
