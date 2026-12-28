@@ -60,9 +60,9 @@ pub(crate) async fn handle_document_payload(
 }
 
 /// The error for a document write (`doc_create`, `doc_edit`, `doc_replace`,
-/// `doc_update_meta`) in a factory reviewer's session, or `None` to handle
-/// it. Reads are `None`. Mirrors the scheduling refusal: the same session
-/// read, and a failed read refuses (fail closed).
+/// `doc_update_meta`) in a review session (a factory reviewer's, or a pull
+/// request review from the project page), or `None` to handle it. Reads are
+/// `None`. A failed read refuses (fail closed).
 pub(crate) fn review_write_refusal(
     payload: &BridgePayload,
     db_path: &Path,

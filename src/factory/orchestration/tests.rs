@@ -813,7 +813,12 @@ fn a_review_workspace_pins_every_session_in_it() {
         assert_eq!(info.post_url(), Some(link.url));
         assert_eq!(review_approval_refusal(&db, session).unwrap(), None);
         assert_eq!(scheduling_refusal(&db, session).unwrap(), None);
+        assert_eq!(
+            document_write_refusal(&db, session).unwrap(),
+            Some(PROJECT_REVIEW_DOCUMENT_WRITE_REFUSED)
+        );
     }
+    assert_eq!(document_write_refusal(&db, "plain").unwrap(), None);
 
     // A factory reviewer never gets the posting exception, not even in here.
     let t = add_task(&db, &f, "t");
@@ -829,6 +834,10 @@ fn a_review_workspace_pins_every_session_in_it() {
     assert_eq!(
         review_approval_refusal(&db, &second).unwrap(),
         Some(REVIEW_APPROVAL_REFUSED)
+    );
+    assert_eq!(
+        document_write_refusal(&db, &second).unwrap(),
+        Some(DOCUMENT_WRITE_REFUSED)
     );
     // Nor does one in an ordinary workspace have a pull request.
     let plain = session_info(&db, "plain").unwrap();

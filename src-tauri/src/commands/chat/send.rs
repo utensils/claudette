@@ -1616,8 +1616,9 @@ pub async fn send_chat_message(
                     send_to_user: send_to_user_enabled,
                     interaction: interaction_enabled,
                     rich_blocks: rich_blocks_enabled,
-                    documents: claudette::agent_mcp::DocumentsNudge::from_settings(
+                    documents: claudette::agent_mcp::DocumentsNudge::for_session(
                         &db,
+                        &chat_session_id,
                         backend_runtime.harness == AgentBackendRuntimeHarness::ClaudeCode,
                     ),
                 },

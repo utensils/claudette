@@ -343,8 +343,9 @@ pub(super) fn build_settings_json(
                 progress::CLAUDE_TOOL_NAME.to_string(),
                 factory::REPORT_SUBMIT_CLAUDE_TOOL.to_string(),
             ];
-            // A review session gets no doc tools: a call reaches the
-            // reviewer deny route, as every other off-list tool does.
+            // A review session (factory or project page) gets no doc tools:
+            // a call reaches the reviewer deny route, as every other
+            // off-list tool does.
             if !review_session {
                 allow.extend(crate::agent_mcp::tools::documents::claude_preapproved(
                     settings.mcp_config.as_deref(),
@@ -650,8 +651,8 @@ mod tests {
         assert!(allow(true, "/somewhere/else").is_null());
     }
 
-    /// A factory review session keeps main's grant with documents on: only
-    /// the two report tools are pre-approved, so a `doc_*` call reaches the
+    /// A review session (factory or project page) with documents on: only the
+    /// two report tools are pre-approved, so a `doc_*` call reaches the
     /// reviewer deny route. Either review signal alone is enough.
     #[test]
     fn review_sessions_get_no_doc_tools_with_documents_enabled() {

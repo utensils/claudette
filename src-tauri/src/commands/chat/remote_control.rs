@@ -493,7 +493,7 @@ async fn ensure_persistent_session_for_remote_control(
             super::send::team_agent_session_tabs_enabled(&db),
             claudette::agent_mcp::rich_blocks_enabled(&db),
             // Remote-control sessions always run the Claude Code harness.
-            claudette::agent_mcp::DocumentsNudge::from_settings(&db, true),
+            claudette::agent_mcp::DocumentsNudge::for_session(&db, &chat_session_id, true),
             claudette::documents::settings::claude_artifact_opt_in(&db),
         )
     };
