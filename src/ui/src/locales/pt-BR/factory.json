@@ -40,6 +40,10 @@
   "header": {
     "pause": "Pausar",
     "resume": "Retomar",
+    "complete": "Concluir",
+    "complete_confirm": "Concluir esta fábrica?",
+    "complete_yes": "Concluir fábrica",
+    "complete_active_runs": "Aguarde ou interrompa as execuções ativas antes de concluir.",
     "stats_aria": "Resumo da fábrica",
     "agents_running_one": "agente em execução",
     "agents_running_other": "agentes em execução",

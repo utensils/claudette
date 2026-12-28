@@ -1318,6 +1318,7 @@ fn an_overview_row_from_before_the_health_fields_still_parses() {
     // A need item and a story from before the round-two fields.
     let need: NeedItem = serde_json::from_str(r#"{"kind":"approval"}"#).unwrap();
     assert!(!need.merge_after_approval && !need.budget_reached);
+    assert_eq!(need.body, None);
     let story = r#"{"task_id":"t","factory_id":"f","title":"T","stage":"backlog",
         "risk":"routine","next":{"kind":"implement","owner_asked":true}}"#;
     let story: TaskStory = serde_json::from_str(story).unwrap();
@@ -1784,4 +1785,57 @@ fn overview_decisions_are_newest_first_untruncated_and_split_reason() {
     assert_eq!(newest.reason.as_deref(), Some("because ".repeat(30).trim()));
     assert_eq!(o.decisions[1].reason, None);
     assert_eq!(o.decisions[1].text, "short decision");
+}
+
+#[test]
+fn needs_you_carries_full_untruncated_body_alongside_one_line_summary() {
+    let (db, f) = db_with_factory();
+    let t = add_task(&db, &f, "Env setup");
+    let long_first_line = format!(
+        "Add the new variables to apps/ssk-web/.env.example. Names: {}",
+        (1..=12)
+            .map(|i| format!("NATS_CONFIG_VAR_{i}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    assert!(long_first_line.chars().count() > SUMMARY_CHARS);
+    let full_action = format!("{long_first_line}\n\nKeep the existing entries untouched.");
+    let action = add_owner_action(&db, &f.id, None, &full_action).unwrap();
+
+    // Also verify a long multi-line question preserves its full body.
+    let asking = start(&db, &f, &t, RoleKind::Implement, "w1");
+    let full_question = format!(
+        "Should we migrate the existing rows? {}\nOption A: backfill in place\nOption B: lazy read",
+        "context ".repeat(25).trim()
+    );
+    crate::factory::orchestration::set_attention_for_prompt(
+        &db,
+        &asking.id,
+        &crate::factory::orchestration::AttentionPrompt {
+            request_id: "req-1".into(),
+            kind: "question".into(),
+            tool_name: "AskUserQuestion".into(),
+            summary: full_question.clone(),
+        },
+    )
+    .unwrap();
+
+    let o = overview(&db, &f);
+    let action_need = o
+        .needs_you
+        .iter()
+        .find(|n| n.event_id == Some(action.id))
+        .unwrap();
+    assert!(action_need.summary.ends_with('…'));
+    assert_eq!(action_need.summary.chars().count(), SUMMARY_CHARS);
+    assert_eq!(action_need.body.as_deref(), Some(full_action.as_str()));
+
+    let question_need = o
+        .needs_you
+        .iter()
+        .find(|n| n.run_id.as_deref() == Some(asking.id.as_str()))
+        .unwrap();
+    assert!(question_need.summary.ends_with('…'));
+    assert_eq!(question_need.summary.chars().count(), SUMMARY_CHARS);
+    assert_eq!(question_need.body.as_deref(), Some(full_question.as_str()));
 }

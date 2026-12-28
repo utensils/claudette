@@ -738,6 +738,113 @@ describe("FactoryOverview", () => {
       await click(button("Open task"));
       expect(useAppStore.getState().factoryViewTab["f1"]).toBe("board");
     });
+
+    it("clicking a truncated owner action or Read full opens the full body modal and resolves it in place", async () => {
+      mocks.completeFactoryOwnerAction.mockResolvedValue({});
+      const fullBody =
+        "Add the new variables to apps/ssk-web/.env.example. Agents are blocked from reading that file.\n" +
+        "Names: NATS_URL, NATS_NKEY_SEED, NATS_SUBJECT, NATS_TIMEOUT_MS";
+      await render(
+        makeOverview({
+          needs_you: [
+            makeNeed({
+              event_id: 21,
+              summary: "Add the new variables to apps/ssk-web/.env.example. Agents are blocked from…",
+              body: fullBody,
+              waiting_seconds: 37,
+              unblocks: 2,
+            }),
+          ],
+        }),
+      );
+
+      const needs = panel("Needs you");
+      expect(button("Read full", needs)).not.toBeNull();
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+      // Clicking the action heading itself opens the detail modal.
+      await click(needs.querySelector<HTMLButtonElement>("[data-open-need-detail]"));
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dialog).not.toBeNull();
+      expect(dialog.querySelector('[data-testid="need-detail-body"]')?.textContent).toBe(fullBody);
+      expect(dialog.textContent).toContain("Waiting 37 s");
+      expect(dialog.textContent).toContain("unblocks 2");
+
+      // Closing via Close button works; Read full re-opens it.
+      await click(button("Close", dialog));
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+      await click(button("Read full", needs));
+      const reopened = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(reopened).not.toBeNull();
+      await click(button("Add a note", reopened));
+      await type(reopened.querySelector("textarea")!, "Added all four vars");
+      await click(button("Mark done with note", reopened));
+      expect(mocks.completeFactoryOwnerAction).toHaveBeenCalledWith("f1", 21, "Added all four vars");
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    });
+
+    it("short actions omit Read full but still open the modal on click and navigate to linked tasks", async () => {
+      await render(
+        makeOverview({
+          needs_you: [
+            makeNeed({
+              event_id: 22,
+              task_id: "t-env",
+              task_title: "Configure NATS",
+              summary: "Rotate the staging seed",
+              body: "Rotate the staging seed",
+            }),
+          ],
+        }),
+      );
+
+      const needs = panel("Needs you");
+      expect(button("Read full", needs)).toBeNull();
+      await click(needs.querySelector<HTMLButtonElement>("[data-open-need-detail]"));
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dialog.querySelector('[data-testid="need-detail-body"]')?.textContent).toBe("Rotate the staging seed");
+
+      await click(button("For Configure NATS", dialog));
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+      expect(useAppStore.getState().requestedTaskByFactory.f1).toBe("t-env");
+      expect(useAppStore.getState().factoryViewTab.f1).toBe("board");
+    });
+
+    it("clicking a truncated question opens the full text modal and Open session opens the worker session", async () => {
+      useAppStore.setState({
+        sessionsByWorkspace: { "ws-q2": [{ id: "sess-q2" } as never] },
+      });
+      const fullQuestion = "Which pagination cursor should this endpoint return?\nOption A: opaque base64\nOption B: timestamp+id";
+      await render(
+        makeOverview({
+          needs_you: [
+            makeNeed({
+              kind: "question",
+              event_id: null,
+              run_id: "rq2",
+              chat_session_id: "sess-q2",
+              task_id: "t2",
+              task_title: "Order history",
+              summary: "Which pagination cursor should this endpoint return?",
+              body: fullQuestion,
+            }),
+          ],
+        }),
+        makeSnapshot({}, { active_runs: [makeRunSummary("rq2", "t2", { workspace_id: "ws-q2", chat_session_id: "sess-q2", status: "needs_attention" })] }),
+      );
+
+      const needs = panel("Needs you");
+      expect(button("Read full", needs)).not.toBeNull();
+      await click(needs.querySelector<HTMLButtonElement>("[data-open-need-detail]"));
+      const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dialog.querySelector('[data-testid="need-detail-body"]')?.textContent).toBe(fullQuestion);
+
+      await click(button("Open session", dialog));
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+      expect(useAppStore.getState().selectedWorkspaceId).toBe("ws-q2");
+      expect(useAppStore.getState().selectedSessionIdByWorkspaceId["ws-q2"]).toBe("sess-q2");
+    });
   });
 
   describe("stall actions", () => {

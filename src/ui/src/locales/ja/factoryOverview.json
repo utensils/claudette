@@ -3,7 +3,8 @@
   "load_error": "概要を読み込めませんでした: {{message}}",
   "retry": "再試行",
   "common": {
-    "cancel": "キャンセル"
+    "cancel": "キャンセル",
+    "close": "閉じる"
   },
   "link": {
     "needs_you_one": "{{count}} 件があなたの対応を待っています。概要で確認",
@@ -94,6 +95,9 @@
     "action_task": "{{title}} 向け",
     "mark_done": "完了にする",
     "add_note": "メモを追加",
+    "read_full": "全文を読む",
+    "detail_action_title": "対応が必要",
+    "waiting_for": "待機中 {{duration}}",
     "open_task": "タスクを開く",
     "unblocks_one": "{{count}} 件を解除",
     "unblocks_other": "{{count}} 件を解除",
