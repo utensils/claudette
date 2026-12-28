@@ -694,7 +694,7 @@ mod tests {
         in_order(
             session,
             "async fn archive_chat_session(",
-            &[close, bot, "agents.remove("],
+            &[close, bot, "turn_usage::forget("],
         );
 
         let sleep = include_str!("../workspace_sleep.rs");
