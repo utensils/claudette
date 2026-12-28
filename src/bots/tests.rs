@@ -9,7 +9,8 @@ use super::model::{self, BotIssue};
 use super::role::{RoleBotError, role_as_bot};
 use super::*;
 use crate::config::load_config;
-use crate::db::Database;
+use crate::db::test_support::make_workspace;
+use crate::db::{Database, NewReviewLink};
 use crate::factory::recipe;
 use crate::model::{
     AgentStatus, PromptSource, Recipe, RecipeAgent, RecipeRole, Repository, RoleKind, Workspace,
@@ -1025,6 +1026,66 @@ fn app_and_builtin_bots_do_not_depend_on_trust() {
         f.check_trusted(""),
         Err(BotRefusal::UnknownBot { handle: "".into() })
     );
+}
+
+// ----- pull request reviews -----
+
+#[test]
+fn a_review_workspace_lists_no_bot_that_can_edit_files() {
+    let f = fixture();
+    let with = |handle: &str, permission| Bot {
+        permission,
+        ..bot(handle)
+    };
+    create(&f.db, with("fixer", BotPermission::Standard)).unwrap();
+    create(&f.db, with("root", BotPermission::Full)).unwrap();
+    create(&f.db, with("reader", BotPermission::Readonly)).unwrap();
+    // It holds the built-in's handle, so neither may be called by it.
+    create(&f.db, with("reviewer", BotPermission::Full)).unwrap();
+    let asks_to_edit = |handle: &str| {
+        let mut bot = repo_bot(handle);
+        bot["permission"] = json!("standard");
+        bot
+    };
+    f.write_bots(json!([
+        asks_to_edit("patch"),
+        asks_to_edit("look"),
+        repo_bot("new")
+    ]));
+    // What the owner granted decides, not what the file asks for.
+    f.approve("patch", BotPermission::Standard);
+    f.approve("look", BotPermission::Review);
+
+    f.db.insert_workspace(&make_workspace("plain", REPO, "plain"))
+        .unwrap();
+    let link = NewReviewLink {
+        number: 7,
+        url: "https://github.com/o/r/pull/7",
+        title: "t",
+        head_sha: "abc",
+    };
+    f.db.insert_review_workspace(&make_workspace("review", REPO, "review-7"), link)
+        .unwrap();
+    let list = |workspace: &str| {
+        effective::list_for_workspace(&f.db, Some(REPO), workspace)
+            .unwrap()
+            .bots
+    };
+
+    let all = f.list().bots;
+    assert_eq!(list("plain"), all);
+    let mut expected = all;
+    expected.retain(|b| {
+        let gone = ["fixer", "root", "patch"].contains(&b.entry.handle.as_str())
+            || (b.source == BotSource::App && b.entry.handle == "reviewer");
+        !gone
+    });
+    let shown = list("review");
+    assert_eq!(shown, expected);
+    let has = |handle: &str| shown.iter().any(|b| b.entry.handle == handle);
+    assert!(has("reader") && has("look") && has("new") && has("planner"));
+    let builtin = shown.iter().find(|b| b.entry.handle == "reviewer").unwrap();
+    assert_eq!(builtin.shadowed_by, Some(BotSource::App));
 }
 
 // ----- recipe roles -----
