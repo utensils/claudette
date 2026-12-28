@@ -38,7 +38,8 @@ async fn reset(
                 .persistent_session
                 .as_ref()
                 .is_some_and(|ps| ps.pid() == spawned_pid);
-        if !owns_spawned_process {
+        // A Stop that is ending it needs the agent to find its commands.
+        if !owns_spawned_process || session.teardown.is_running() {
             return None;
         }
 
@@ -108,6 +109,13 @@ mod tests {
         let pid = agent.id().unwrap();
         assert!(reset(&state, &bot, pid + 1).await.is_none());
         assert!(alive(command));
+
+        // Not while a Stop is about to end it with its commands.
+        let stop = state.agents.read().await[&bot].teardown.begin();
+        assert!(reset(&state, &bot, pid).await.is_none());
+        let agents = state.agents.read().await;
+        assert!(agents[&bot].persistent_session.is_some());
+        drop((agents, stop));
 
         let end = reset(&state, &bot, pid);
         tokio::pin!(end);

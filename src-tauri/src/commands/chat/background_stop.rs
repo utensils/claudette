@@ -299,6 +299,13 @@ pub(super) async fn end_taken(
     events
 }
 
+async fn is_ending(state: &AppState, chat_session_id: &str) -> bool {
+    let agents = state.agents.read().await;
+    agents
+        .get(chat_session_id)
+        .is_some_and(|session| session.teardown.is_running())
+}
+
 /// End the process that a new one replaces: an editing bot's with everything
 /// it started, as nobody could find that later, any other one by itself.
 pub(super) async fn end_replaced(
@@ -307,11 +314,14 @@ pub(super) async fn end_replaced(
     taken: Option<Taken>,
     pid: u32,
 ) {
+    let state = app.state::<AppState>();
     match taken {
         Some(taken) => {
-            let state = app.state::<AppState>();
             show_stopped(app, end_taken(&state, chat_session_id, taken).await);
         }
+        // A Stop is ending it with all it started. Without the agent, that
+        // could not find its commands any more.
+        None if is_ending(&state, chat_session_id).await => {}
         None => {
             let _ = claudette::agent::stop_agent_graceful(pid).await;
         }
@@ -924,6 +934,7 @@ pub(crate) mod tests {
             assert!(session.persistent_session.is_some());
             take_from_editing_bot(&state.db_path, &bot, session).unwrap()
         };
+        assert!(is_ending(&state, &bot).await && !is_ending(&state, "ordinary").await);
         let end = end_taken(&state, &bot, taken);
         tokio::pin!(end);
         let brief = Duration::from_millis(GRACE_MS / 2);
@@ -931,7 +942,11 @@ pub(crate) mod tests {
         assert!(alive(command) && !busy_is_over(&state, &bot).await);
         assert_eq!(end.await.len(), 1);
         assert!(gone(&mut agent, command).await);
-        assert!(busy_is_over(&state, &bot).await);
+        assert!(busy_is_over(&state, &bot).await && !is_ending(&state, &bot).await);
+        let source = include_str!("background_stop.rs");
+        let replaced = &source[source.find("async fn end_replaced(").unwrap()..];
+        let waits = replaced.find("None if is_ending(").unwrap();
+        assert!(waits < replaced.find("stop_agent_graceful(").unwrap());
 
         // Every place where a turn replaces the process does this.
         let send = include_str!("send.rs");
@@ -969,7 +984,9 @@ pub(crate) mod tests {
             agents.insert(other.to_string(), session);
         }
         drop(agents);
-        end_editing_bots_quietly(&state, "w1").await;
+        let sessions = sessions_of(&state, "w1").await;
+        assert_eq!(sessions.len(), 3);
+        end_bots_among(&state, sessions, Ending::Closed, |_| EndReason::Completed).await;
         assert!(gone(&mut agent, command).await);
         let agents = state.agents.read().await;
         assert!(!agents.contains_key(&editor));
