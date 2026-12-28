@@ -1234,6 +1234,14 @@ pub async fn send_chat_message(
     // A turn starting in a sleeping workspace (a CLI or remote send) wakes
     // it, so the flag never claims "asleep" while an agent runs there.
     if ws.sleeping {
+        // Its bots are being stopped. The owner's next message wakes it.
+        if db
+            .working_workflow_agent(&chat_session_id)
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            return Err("The workspace was put to sleep, which stops its bots.".into());
+        }
         crate::commands::workspace_sleep::wake_workspace_inner(&workspace_id, &app, &state).await?;
     }
 

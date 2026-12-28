@@ -662,6 +662,10 @@ mod tests {
     fn every_agent_teardown_forgets_the_launch_context() {
         let files = [
             ("chat/session.rs", include_str!("../session.rs")),
+            (
+                "chat/background_stop.rs",
+                include_str!("../background_stop.rs"),
+            ),
             ("chat/lifecycle.rs", include_str!("../lifecycle.rs")),
             ("chat/checkpoint.rs", include_str!("../checkpoint.rs")),
             // The stream task's pre-init teardown lives in session_end.rs.

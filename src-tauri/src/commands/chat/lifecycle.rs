@@ -217,6 +217,13 @@ pub async fn reset_agent_session(
         .map_err(|e| e.to_string())?
         .and_then(|session| session.session_id);
 
+    // A bot's run is stopped, not failed, and an editing bot ends with
+    // everything it started before anybody else gets the workspace.
+    crate::commands::workflow::on_user_stop(&app, &chat_session_id).await;
+    let ending = background_stop::Ending::MayGoOn;
+    background_stop::end_editing_bot(&state, &chat_session_id, ending, |_| EndReason::Stopped)
+        .await;
+
     // Drain pending permissions under the lock, remove the session, capture
     // its session_id and any active PID; the deny sends, process kill,
     // and DB session-end happen after release.
@@ -337,6 +344,10 @@ pub async fn prepare_cross_harness_migration(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    // The switch kills the agent, so a bot at work is stopped by it.
+    crate::commands::workflow::on_user_stop(&app, &session_id).await;
+    let ending = background_stop::Ending::MayGoOn;
+    background_stop::end_editing_bot(&state, &session_id, ending, |_| EndReason::Stopped).await;
     migrate_session_harness(&state, &session_id).await?;
     crate::tray::rebuild_tray(&app);
     Ok(())

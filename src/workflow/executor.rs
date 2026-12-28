@@ -27,7 +27,7 @@
 //!
 //! What a quit leaves behind, [`Executor::tick`] and [`Executor::drive`] pick
 //! up: runs that never started, claims, agents out of time, `cancel` actions,
-//! and runs whose chat or workspace was archived. The one thing nobody cleans
+//! and runs whose chat or workspace was archived or put to sleep. The one thing nobody cleans
 //! up is an empty chat tab, when the app dies between creating it and
 //! recording it.
 
@@ -103,6 +103,9 @@ pub trait WorkflowEnv: Send + Sync + 'static {
     fn lacks_slash_commands(&self, agent: &RecipeAgent) -> bool;
     /// A bot that edits files began in the workspace, or its turn is over.
     fn turn_changed(&self, workspace_id: &str);
+    /// Wake the workspace, as a chat message does. Does nothing to one that is
+    /// awake. Only for a call of the owner.
+    async fn wake(&self, workspace_id: &str) -> Result<(), String>;
     /// Whether the app is quitting. That kills the agents, so from then on a
     /// failure says nothing about a bot, and the next launch goes on with it.
     fn closing(&self) -> bool;
@@ -161,8 +164,17 @@ struct Place {
 }
 
 impl Place {
-    /// `None` when the workspace is archived or has no worktree.
+    /// `None` when nothing may run there: the workspace is archived, asleep or
+    /// has no worktree. A bot never wakes a workspace.
     fn of(db: &Database, workspace: Workspace) -> rusqlite::Result<Option<Self>> {
+        match workspace.sleeping {
+            true => Ok(None),
+            false => Self::awake_or_not(db, workspace),
+        }
+    }
+
+    /// [`Self::of`] for the owner's call, which wakes the workspace.
+    fn awake_or_not(db: &Database, workspace: Workspace) -> rusqlite::Result<Option<Self>> {
         let worktree = match (&workspace.status, &workspace.worktree_path) {
             (WorkspaceStatus::Active, Some(path)) => path.clone(),
             _ => return Ok(None),
@@ -313,6 +325,9 @@ impl Executor {
             if let Err(e) = done {
                 warn(run, "could not settle a run", &e);
             }
+        }
+        if let Err(e) = self.forget_deleted().await {
+            warn("all", "could not forget what was deleted", &e);
         }
         Ok(())
     }
@@ -660,6 +675,10 @@ impl Executor {
         let _sending = lock.lock().await;
         let mut not_trusted = None;
         let may_send = |db: &Database| {
+            // It went to sleep during the wait, and the send would wake it.
+            if asleep(db, session)? {
+                return Ok(false);
+            }
             not_trusted = trust::refusal_in(db, copy, session);
             if not_trusted.is_some() {
                 return Ok(false);
@@ -700,10 +719,15 @@ impl Executor {
     }
 
     /// Settle a try as failed, unless the app is quitting: then the failure is
-    /// most likely the quit's, and settling would lose the run.
+    /// most likely the quit's, and settling would lose the run. In a workspace
+    /// that was put to sleep or archived it is that one's, so the run is
+    /// stopped and nothing is tried again.
     fn fail(&self, run_id: &str, action: &str, reason: &str) -> Done {
         if self.env.closing() {
             return Ok(());
+        }
+        if self.place(&self.open()?, run_id)?.is_none() {
+            return self.stop_run_later(run_id);
         }
         let event = Event::Failed {
             action: action.into(),
@@ -975,9 +999,62 @@ impl Executor {
         }
     }
 
-    pub async fn on_workspace_archived(&self, workspace_id: &str) {
+    /// Stop every run of a workspace that is being archived or put to sleep,
+    /// also those that wait.
+    pub async fn stop_workspace_runs(&self, workspace_id: &str) {
         self.stop_all(|db| db.active_workflow_runs_of_workspace(workspace_id))
             .await;
+    }
+
+    /// [`Self::stop_workspace_runs`] without waiting for the agents, for a
+    /// workspace about to be deleted: the caller ends their sessions. If the
+    /// delete fails, the next [`Self::drive`] stops them.
+    pub fn settle_workspace_runs(&self, workspace_id: &str) -> Done {
+        for run in self
+            .open()?
+            .active_workflow_runs_of_workspace(workspace_id)?
+        {
+            if let Err(e) = self.stop_run_later(&run) {
+                warn(&run, "could not stop a run", &e);
+            }
+        }
+        Ok(())
+    }
+
+    /// Forget the sessions and workspaces that were deleted. One whose agent is
+    /// live, or whose lock somebody holds, is left for the next time.
+    pub async fn forget_deleted(&self) -> Done {
+        // What is remembered first, then what exists: an id is never used
+        // again, so one that is added in between cannot be lost.
+        let locks = self.host.session_locks();
+        let mut sessions = self.runtime.known_sessions();
+        sessions.extend(locks.known());
+        let mut workspaces = self.runtime.turns.known();
+        let live = self.host.live_sessions().await;
+        {
+            let db = self.open()?;
+            for session in sessions {
+                if !live.contains_key(&session) && db.get_chat_session(&session)?.is_none() {
+                    self.runtime.forget_session(&session);
+                    locks.forget(&session);
+                }
+            }
+            for workspace in db.list_workspaces()? {
+                workspaces.remove(&workspace.id);
+            }
+        }
+        for workspace in workspaces {
+            let turns = &self.runtime.turns;
+            let live = async { live.clone() };
+            if turns
+                .editor(self.host.db_path(), &workspace, live)
+                .await?
+                .is_none()
+            {
+                turns.forget(&workspace);
+            }
+        }
+        Ok(())
     }
 
     async fn stop_all(&self, runs: impl FnOnce(&Database) -> rusqlite::Result<Vec<String>>) {
@@ -1014,6 +1091,16 @@ enum Sent {
     /// sent. Comes with the [`reason`].
     NotTrusted(&'static str),
     Failed(String),
+}
+
+/// Whether the session's workspace is asleep.
+fn asleep(db: &Database, session: &str) -> rusqlite::Result<bool> {
+    let Some(chat) = db.get_chat_session(session)? else {
+        return Ok(false);
+    };
+    let workspaces = db.list_workspaces()?;
+    let mut of_chat = workspaces.iter().filter(|w| w.id == chat.workspace_id);
+    Ok(of_chat.any(|w| w.sleeping))
 }
 
 fn asks_owner(action: &Action) -> bool {

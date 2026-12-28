@@ -107,7 +107,13 @@ Each bot works in its own tab in the same workspace. These stop a bot that is st
 
 - closing the chat you called it from
 - closing the bot's tab
-- archiving the workspace
+- resetting the bot's tab, clearing or rolling back its conversation, or switching it to a model of another agent
+- putting the workspace to sleep
+- archiving or deleting the workspace
+
+Putting a workspace to sleep also stops the bots that wait for their turn. The card then says **Stopped**, and they do not go on when the workspace wakes, so call them again. A bot never wakes a workspace by itself. Calling one does, as sending a chat message does. After a delete, the card is gone with the chat.
+
+A bot that edits files ends together with every command it started, also those in the background, before anybody else can work in the workspace.
 
 ## Which bots you can mention
 

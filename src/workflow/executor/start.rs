@@ -72,6 +72,8 @@ pub enum StartError {
         handle: String,
         message: String,
     },
+    /// The workspace could not be woken.
+    StillAsleep(String),
     Store(StoreError),
 }
 
@@ -80,7 +82,7 @@ impl StartError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::WorkspaceNotFound | Self::ChatNotFound => "not_found",
-            Self::WorkspaceUnavailable => "workspace_unavailable",
+            Self::WorkspaceUnavailable | Self::StillAsleep(_) => "workspace_unavailable",
             Self::ChatClosed => "chat_closed",
             Self::CalledFromBot => "bot_called_from_bot",
             Self::NoBots | Self::DuplicateBot { .. } | Self::NothingAsked => "invalid",
@@ -127,6 +129,7 @@ impl fmt::Display for StartError {
             Self::AgentUnavailable { handle, message } => {
                 write!(f, "bot {handle:?} has no agent it can run on: {message}")
             }
+            Self::StillAsleep(e) => write!(f, "the workspace could not be woken: {e}"),
             Self::Store(e) => write!(f, "{e}"),
         }
     }
@@ -172,6 +175,9 @@ impl Executor {
             })?;
             bots.insert(copy.bot.handle.clone(), json);
         }
+        // Before the run is saved: a run in a sleeping workspace is stopped.
+        let woken = self.env.wake(&start.workspace_id).await;
+        woken.map_err(StartError::StillAsleep)?;
         self.runtime.add_origin(&start.chat_session_id);
         let run = {
             let db = self.open()?;
@@ -200,7 +206,7 @@ impl Executor {
             .into_iter()
             .find(|w| w.id == start.workspace_id)
             .ok_or(StartError::WorkspaceNotFound)?;
-        let place = Place::of(&db, workspace)?.ok_or(StartError::WorkspaceUnavailable)?;
+        let place = Place::awake_or_not(&db, workspace)?.ok_or(StartError::WorkspaceUnavailable)?;
         let chat = db
             .get_chat_session(&start.chat_session_id)?
             .filter(|c| c.workspace_id == start.workspace_id)

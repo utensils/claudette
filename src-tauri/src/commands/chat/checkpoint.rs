@@ -9,6 +9,7 @@ use claudette::{agent, git, snapshot};
 
 use crate::state::{AgentSessionState, AppState};
 
+use super::background_stop;
 use super::interaction::deny_drained_permissions;
 use super::lifecycle::apply_migration_to_session;
 
@@ -72,6 +73,12 @@ pub async fn rollback_to_checkpoint(
             return Err("Cannot rollback while the agent is running".into());
         }
     }
+
+    // A bot cannot go on in a conversation that was rolled back.
+    crate::commands::workflow::on_user_stop(&app, &chat_session_id).await;
+    let ending = background_stop::Ending::MayGoOn;
+    background_stop::end_editing_bot(&state, &chat_session_id, ending, |_| EndReason::RolledBack)
+        .await;
 
     // Attempt file restore BEFORE any destructive DB writes so that a
     // failure does not leave the DB truncated while the frontend still shows
@@ -240,6 +247,12 @@ pub async fn clear_conversation(
             return Err("Cannot clear conversation while the agent is running".into());
         }
     }
+
+    // A bot cannot go on in a conversation that was cleared.
+    crate::commands::workflow::on_user_stop(&app, &chat_session_id).await;
+    let ending = background_stop::Ending::MayGoOn;
+    background_stop::end_editing_bot(&state, &chat_session_id, ending, |_| EndReason::RolledBack)
+        .await;
 
     // Optionally restore files to the merge-base before clearing.
     if restore_files {
