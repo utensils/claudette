@@ -179,6 +179,21 @@ async fn the_step_ends_with_the_last_answer_and_combines_them() {
     assert_eq!(evidence.commit.as_deref(), Some("c1"));
 }
 
+/// Two commits that git could not read may be two different ones.
+#[tokio::test]
+async fn reviews_of_an_unreadable_commit_are_not_combined() {
+    let f = Fixture::with_reviewers();
+    let (run, _) = f.running(&TWO).await;
+    for bot in TWO {
+        f.answers(&run, bot, review(json!([]))).await.unwrap();
+    }
+    assert!(f.detail(&run).combined.is_some());
+    f.db()
+        .execute_batch("UPDATE workflow_run_agents SET commit_sha = NULL, result_commit_sha = NULL")
+        .unwrap();
+    assert_eq!(f.detail(&run).combined, None);
+}
+
 /// The step's outcome comes from the engine, and the card's from `combine`.
 #[test]
 fn the_worst_outcome_is_the_combined_one() {

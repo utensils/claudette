@@ -5,11 +5,11 @@
 //! are idiomatic Rust; the public method paths resolve identically to a
 //! single-block layout.
 
-use rusqlite::params;
+use rusqlite::{Transaction, TransactionBehavior, params};
 
 use serde::{Deserialize, Serialize};
 
-use super::Database;
+use super::{Database, retry_on_busy};
 
 /// A saved MCP server configuration for a repository.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,6 +25,12 @@ pub struct RepositoryMcpServer {
 
 impl Database {
     // --- App Settings ---
+
+    /// Take the write lock now, for a setting that is read, changed and written
+    /// back. Until the transaction ends, no other connection can write.
+    pub(crate) fn immediate_tx(&self) -> Result<Transaction<'_>, rusqlite::Error> {
+        retry_on_busy(|| Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate))
+    }
 
     #[allow(dead_code)]
     pub fn get_app_setting(&self, key: &str) -> Result<Option<String>, rusqlite::Error> {

@@ -178,6 +178,12 @@ async fn a_change_that_cannot_be_told_in_full_is_an_error() {
     assert!(many.contains("10001 files"), "{many}");
     std::fs::remove_file(dir.path().join("0")).unwrap();
     assert_eq!(read(dir.path()).await.len(), change::MAX_FILES);
+    // Too many that git tracks: the rest is not looked at, so not counted.
+    std::fs::write(dir.path().join("0"), "").unwrap();
+    git(dir.path(), &["add", "."]);
+    std::fs::write(dir.path().join("untracked"), "").unwrap();
+    let many = change::read(&path, "main").await.unwrap_err();
+    assert!(many.contains("10001 files"), "{many}");
 }
 
 // ----- what the reviewed branch can do to hide its size -----
@@ -362,10 +368,13 @@ async fn a_mode_change_and_a_file_that_became_a_link_are_listed() {
 async fn an_older_git_is_an_error() {
     let dir = repository(&[]);
     let path = dir.path().to_str().unwrap();
-    let old = change::run(path, None, &["--no-such-source=x", "diff"], b"").await;
+    let git = change::Git::in_worktree(path).await.unwrap();
+    let old = git.run(None, &["--no-such-source=x", "diff"], b"").await;
     let old = old.unwrap_err();
     assert!(old.contains("needs git 2.41 or newer"), "{old}");
-    let other = change::run(path, None, &["rev-parse", "--verify", "nothing"], b"").await;
+    let other = git
+        .run(None, &["rev-parse", "--verify", "nothing"], b"")
+        .await;
     let other = other.unwrap_err();
     assert!(!other.contains("2.41"), "{other}");
 }
@@ -441,4 +450,75 @@ async fn more_text_than_can_be_looked_at_is_an_error() {
     git(d, &["-c", "core.compression=0", "add", "."]);
     let tracked = change::read(path, "main").await.unwrap_err();
     assert!(tracked.contains("changed files are larger"), "{tracked}");
+}
+
+/// Every file below `dir`.
+fn files_in(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    let mut left = vec![dir.to_path_buf()];
+    while let Some(dir) = left.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                left.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Content that git has to store to compare it stays out of the repository,
+/// wherever the repository keeps its own.
+#[tokio::test]
+async fn reading_a_change_leaves_no_objects_behind() {
+    // On Unix a path may hold what separates two paths, and quotes.
+    let odd = if cfg!(unix) {
+        "a \"b\\c:d;é"
+    } else {
+        "a b;é"
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let origin = dir.path().join(odd);
+    std::fs::create_dir(&origin).unwrap();
+    git(&origin, &["init", "-b", "main"]);
+    write(&origin, "a.rs", "a\n");
+    write(&origin, "sub/b.rs", LONG);
+    git(&origin, &["add", "."]);
+    git(&origin, &["commit", "-m", "base"]);
+
+    // Every object is in the other repository.
+    let shared = dir.path().join("shared");
+    let origin_name = format!("./{odd}");
+    git(dir.path(), &["clone", "--shared", &origin_name, "shared"]);
+    // Git takes a relative one as from the folder with the objects.
+    let relative = dir.path().join("relative");
+    git(dir.path(), &["clone", "--shared", "shared", "relative"]);
+    write(
+        &relative,
+        ".git/objects/info/alternates",
+        "../../../shared/.git/objects\n",
+    );
+    let linked = dir.path().join("linked");
+    let add = ["worktree", "add", "-b", "linked"];
+    git(&shared, &[&add[..], &[linked.to_str().unwrap()]].concat());
+
+    for d in [&origin, &shared, &relative, &linked] {
+        write(d, "a.rs", "a\nnew\n");
+        write(d, "new.rs", "new and staged\n");
+        git(d, &["add", "new.rs"]);
+        write(d, "sub/b.rs", format!("{LONG}more\n"));
+        write(d, "untracked.rs", "x\n");
+        let before = files_in(dir.path());
+        let expected = [
+            file("a.rs", S::Modified, Some((1, 0))),
+            file("new.rs", S::Added, Some((1, 0))),
+            file("sub/b.rs", S::Modified, Some((1, 0))),
+            file("untracked.rs", S::Added, Some((1, 0))),
+        ];
+        assert_eq!(read(d).await, expected, "{d:?}");
+        assert_eq!(files_in(dir.path()), before, "{d:?}");
+    }
 }

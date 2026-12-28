@@ -1,7 +1,7 @@
 {
   "name": "review-router",
   "display_name": "Review router",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Choose which bots review a change: one set for docs, one for ordinary code, and one for risky code",
   "kind": "decision",
   "operations": ["agents"],

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -321,6 +322,54 @@ fn app_bots_are_created_read_updated_and_deleted() {
         store::delete(&db, "renamed"),
         Err(BotError::NotFound("renamed".into()))
     );
+}
+
+/// Every writer has its own connection, as another process would.
+#[test]
+fn changes_at_the_same_moment_are_all_kept() {
+    const WRITERS: usize = 8;
+    const EACH: usize = 10;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+    let db = Database::open(&path).unwrap();
+    for w in 0..WRITERS {
+        create(&db, bot(&format!("old-{w}"))).unwrap();
+        create(&db, bot(&format!("edited-{w}"))).unwrap();
+    }
+    let start = std::sync::Barrier::new(WRITERS);
+    std::thread::scope(|scope| {
+        for w in 0..WRITERS {
+            let (path, start) = (&path, &start);
+            scope.spawn(move || {
+                let db = Database::open(path).unwrap();
+                start.wait();
+                for n in 0..EACH {
+                    create(&db, bot(&format!("new-{w}-{n}"))).unwrap();
+                }
+                store::delete(&db, &format!("old-{w}")).unwrap();
+                let (from, to) = (format!("edited-{w}"), format!("renamed-{w}"));
+                store::update(&db, &from, bot(&to), &runs_commands).unwrap();
+            });
+        }
+    });
+    let handles = store::load(&db).unwrap().into_iter().map(|e| e.handle);
+    let handles: BTreeSet<String> = handles.collect();
+    let renamed = (0..WRITERS).map(|w| format!("renamed-{w}"));
+    let new = (0..WRITERS).flat_map(|w| (0..EACH).map(move |n| format!("new-{w}-{n}")));
+    assert_eq!(handles, renamed.chain(new).collect());
+}
+
+#[test]
+fn a_refused_change_leaves_the_database_free() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db");
+    let db = Database::open(&path).unwrap();
+    create(&db, bot("alpha")).unwrap();
+    create(&db, bot("alpha")).unwrap_err();
+    store::delete(&db, "nobody").unwrap_err();
+    let other = Database::open(&path).unwrap();
+    create(&other, bot("beta")).unwrap();
+    assert_eq!(store::load(&db).unwrap().len(), 2);
 }
 
 #[test]

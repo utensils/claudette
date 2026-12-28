@@ -109,7 +109,6 @@ pub async fn ask(
 pub fn check(
     db: &Database,
     workspace: &Workspace,
-    run: &WorkflowRun,
     (name, step): (&str, &AgentsStep),
     copies: &Bots,
     chosen: &[String],
@@ -141,8 +140,8 @@ pub fn check(
                     "the bot {handle:?} can edit files, and this step only reads"
                 ));
             }
-            let chat = run.origin_session_id.as_deref().unwrap_or_default();
-            let reviewed = db.reviewed_pr_for_session(chat);
+            // By the workspace: a run need not come from a chat.
+            let reviewed = db.review_link_row(&workspace.id);
             if reviewed.map_err(|e| e.to_string())?.is_some() {
                 return Err(format!(
                     "the bot {handle:?} edits files, and this workspace is for reviewing a pull \

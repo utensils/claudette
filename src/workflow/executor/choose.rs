@@ -69,7 +69,6 @@ impl Executor {
             routing::check(
                 &db,
                 &place.workspace,
-                &run,
                 (&action.step, step),
                 &stored.bots,
                 &bots,

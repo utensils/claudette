@@ -273,7 +273,7 @@ pub fn standalone_host() -> Arc<StandaloneHost> {
     // matching the Tauri binary's startup behavior. Failures are
     // non-fatal: the registry just runs with manifest defaults.
     if let Ok(db) = claudette::db::Database::open(&db_path) {
-        hydrate_plugin_registry_from_db(&plugins, &db);
+        plugins.hydrate_from_db(&db);
     }
 
     Arc::new(StandaloneHost {
@@ -317,50 +317,8 @@ pub async fn run(options: ServerOptions) -> Result<(), Box<dyn std::error::Error
     Ok(())
 }
 
-fn hydrate_plugin_registry_from_db(
-    plugins: &claudette::plugin_runtime::PluginRegistry,
-    db: &claudette::db::Database,
-) {
-    if let Ok(entries) = db.list_app_settings_with_prefix("plugin:") {
-        for (key, value) in entries {
-            let rest = &key["plugin:".len()..];
-            if let Some((plugin_name, tail)) = rest.split_once(':') {
-                if tail == "enabled" && value == "false" {
-                    plugins.set_disabled(plugin_name, true);
-                } else if let Some(setting_key) = tail.strip_prefix("setting:")
-                    && let Ok(json_value) = serde_json::from_str::<serde_json::Value>(&value)
-                {
-                    plugins.set_setting(plugin_name, setting_key, Some(json_value));
-                }
-            }
-        }
-    }
-
-    if let Ok(entries) = db.list_app_settings_with_prefix("repo:") {
-        for (key, value) in entries {
-            let rest = &key["repo:".len()..];
-            let Some((repo_id, tail)) = rest.split_once(':') else {
-                continue;
-            };
-            let Some(rest) = tail.strip_prefix("plugin:") else {
-                continue;
-            };
-            let Some((plugin_name, tail)) = rest.split_once(':') else {
-                continue;
-            };
-            if let Some(setting_key) = tail.strip_prefix("setting:")
-                && let Ok(json_value) = serde_json::from_str::<serde_json::Value>(&value)
-            {
-                plugins.set_repo_setting(repo_id, plugin_name, setting_key, Some(json_value));
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::hydrate_plugin_registry_from_db;
-
     fn write_settings_plugin(dir: &std::path::Path) {
         let plugin_dir = dir.join("env-settings");
         std::fs::create_dir_all(&plugin_dir).unwrap();
@@ -408,7 +366,7 @@ mod tests {
         )
         .unwrap();
 
-        hydrate_plugin_registry_from_db(&plugins, &db);
+        plugins.hydrate_from_db(&db);
 
         assert!(plugins.is_disabled("env-settings"));
         assert_eq!(
@@ -457,7 +415,7 @@ mod tests {
         db.set_app_setting("repo:repo-a:plugin:missing:setting:mode", "\"ignored\"")
             .unwrap();
 
-        hydrate_plugin_registry_from_db(&plugins, &db);
+        plugins.hydrate_from_db(&db);
 
         let ws_info = claudette::plugin_runtime::host_api::WorkspaceInfo {
             repo_id: Some("repo-a".to_string()),

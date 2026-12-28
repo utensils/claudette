@@ -161,6 +161,43 @@ impl Executor {
     }
 }
 
+// ----- an approval gate -----
+
+#[tokio::test]
+async fn a_run_at_a_gate_shows_its_question() {
+    let f = Fixture::new();
+    let workflow = json!({
+        "version": 1, "id": "gated", "start": "approve",
+        "steps": {
+            "approve": {"type": "gate", "stage": "in_review",
+                "on": {"approve": "done", "drop_it": "dropped"}},
+            "done": {"type": "end", "stage": "done"},
+            "dropped": {"type": "end", "stage": "backlog"},
+        },
+    });
+    let run = f.save_with(&Workflow::from_value(workflow).unwrap(), &Bots::new());
+    let detail = || {
+        let db = f.db();
+        run_detail(&db, db.get_workflow_run(&run).unwrap().unwrap()).unwrap()
+    };
+    let asked = detail();
+    assert_eq!(asked.run.status, R::NeedsOwner);
+    let question = asked.question.unwrap();
+    assert_eq!(question.answers, ["approve", "drop_it"]);
+    assert_eq!(question.problem, None);
+
+    // Its answer is taken, and then there is no question.
+    let answer = |answer| {
+        let action = &question.action_id;
+        f.executor
+            .answer_run_question(&run, action, answer)
+            .unwrap()
+    };
+    answer("drop_it");
+    let answered = detail();
+    assert_eq!((answered.run.status, answered.question), (R::Done, None));
+}
+
 // ----- choosing -----
 
 #[tokio::test]
@@ -183,7 +220,7 @@ async fn docs_and_risky_changes_get_different_reviewers() {
         assert_eq!(choice.bots, bots);
         assert!(choice.reason.contains(why), "{}", choice.reason);
         assert_eq!(choice.chooser.plugin, ROUTER);
-        assert_eq!(choice.chooser.version.as_deref(), Some("1.0.0"));
+        assert_eq!(choice.chooser.version.as_deref(), Some("1.0.1"));
         assert_eq!(choice.commit.as_deref(), Some("c1"));
         for agent in f.agents(&run) {
             f.executor
@@ -400,7 +437,16 @@ async fn a_bot_that_edits_files_is_not_chosen_where_a_pull_request_is_reviewed()
         )
         .unwrap();
     let step = json!({"access": "write", "report": "text", "on": {"answered": "done"}});
-    let run = f.run_routed("judge", step).await;
+    let run = f.save_routed(&routed("judge", step)).await;
+    // Only the workspace says so: a run need not come from a chat.
+    // The trigger ends the runs of a chat that is deleted, which this is not.
+    f.db()
+        .execute_batch(
+            "DROP TRIGGER workflow_run_origin_session_deleted;
+             UPDATE workflow_runs SET origin_session_id = NULL",
+        )
+        .unwrap();
+    f.executor.drive(Some(&run)).await;
     f.assert_no_choice(&run, "reviewing a pull request");
 }
 
