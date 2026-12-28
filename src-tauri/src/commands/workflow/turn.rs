@@ -245,12 +245,13 @@ mod tests {
         assert_eq!(count(detached, "turn::begin_observed_turn("), 1);
         assert_eq!(count(remote, "turn::begin_observed_turn("), 1);
         // One that was refused is over: neither goes on to mark it as live.
-        for source in [detached, remote] {
-            let observed = body(source, "turn::begin_observed_turn(");
-            let refused = observed.find("else {").unwrap();
-            assert!(refused < observed.find("active_pid = Some(pid)").unwrap());
+        for (source, leaves) in [(detached, "return false;"), (remote, "break;")] {
+            let observed = body(source, "let Some(_begun) =");
+            let (ask, after) = observed.split_once("};").unwrap();
+            assert!(ask.contains("turn::begin_observed_turn(") && ask.contains(leaves));
+            assert!(after.contains("active_pid = Some(pid)"));
         }
-        let observed = body(remote, "let Some(_begun)");
+        let observed = body(remote, "let Some(_begun) =");
         assert!(observed.contains("insert_chat_message(&msg)"));
         let enable = remote.find("turn::begin_turn(").unwrap();
         assert!(
