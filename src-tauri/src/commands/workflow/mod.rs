@@ -462,6 +462,16 @@ mod tests {
         assert_eq!(bot_access(dir.path(), "s", &question), Ok(None));
     }
 
+    /// The tray counts bot cards that ask, and only hears of them here.
+    #[test]
+    fn a_changed_run_reaches_the_tray() {
+        let source = include_str!("mod.rs");
+        let body = &source[source.find("fn run_updated(").unwrap()..];
+        let body = &body[..body.find("\n    }\n").unwrap()];
+        let call = "crate::tray::workflow_run_changed(&self.app, &db);";
+        assert_eq!(body.matches(call).count(), 1);
+    }
+
     /// Every place the chat tells the executor something. A missing one leaves
     /// a run open, or a bot at a level nobody chose.
     #[test]
