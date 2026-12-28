@@ -296,7 +296,7 @@ function BotResult({
   return (
     <div className={styles.bot} data-bot={agent.bot} data-state={state}>
       <div className={styles.botHeader}>
-        {single && <AgentStatus state={GLYPH[state]} decorative />}
+        <AgentStatus state={GLYPH[state]} decorative />
         <BotPictureView picture={botPicture(agent)} />
         <bdi className={styles.title}>{botName(agent)}</bdi>
         <span className={styles.state} role={single ? "status" : undefined}>
