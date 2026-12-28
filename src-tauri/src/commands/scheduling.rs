@@ -12,6 +12,7 @@ use claudette::scheduling::{
 };
 
 use claudette::scheduling_calendar::{ScheduleCalendar, build_calendar, parse_range};
+use claudette::workflow::workspace_turn::is_workspace_busy;
 
 use crate::state::AppState;
 
@@ -553,6 +554,9 @@ fn scheduled_workspace(state: &AppState, task: &ScheduledTask) -> Option<String>
     Some(session.workspace_id)
 }
 
+/// The source of a run that the scheduler began.
+const SCHEDULED: &str = "scheduled";
+
 /// How soon a prompt that a bot kept out is tried again.
 const HELD_RETRY: chrono::Duration = chrono::Duration::seconds(15);
 
@@ -571,17 +575,15 @@ async fn mark_and_dispatch_due_task(
             return Ok(());
         }
     }
-    let result = match dispatch_task_prompt(app.clone(), task.clone(), "scheduled").await {
+    let result = match dispatch_task_prompt(app.clone(), task.clone(), SCHEDULED).await {
         Ok(()) => Ok(()),
         Err(err) => {
             let state = app.state::<AppState>();
             if let Ok(db) = Database::open(&state.db_path) {
-                let result = if claudette::workflow::workspace_turn::is_workspace_busy(&err) {
+                let result = if is_workspace_busy(&err) {
                     // A bot began just now. The task was marked as fired, and a
                     // wakeup fires only once, so it has to be put back.
-                    let now = Utc::now();
-                    db.resume_agent_scheduled_task(&task.id, now + HELD_RETRY, now)
-                        .map(|_| 1)
+                    db.put_off_agent_scheduled_task(&task, now, Utc::now() + HELD_RETRY)
                 } else if is_terminal_scheduled_task_error(&err) {
                     db.disable_agent_scheduled_task_after_failure(
                         &task.id,
@@ -610,6 +612,13 @@ async fn mark_and_dispatch_due_task(
     result
 }
 
+/// Whether the scheduler tries the prompt again by itself, because a bot edits
+/// files where it goes. That is no run, and no failed one. Whoever pressed
+/// "run now" is told instead.
+fn is_put_off(source: &str, result: &Result<(), String>) -> bool {
+    source == SCHEDULED && result.as_ref().is_err_and(|e| is_workspace_busy(e))
+}
+
 pub async fn dispatch_task_prompt(
     app: AppHandle,
     task: ScheduledTask,
@@ -618,6 +627,9 @@ pub async fn dispatch_task_prompt(
     let task_id = task.id.clone();
     let (workspace_id, session_id, result) =
         dispatch_task_prompt_inner(app.clone(), task, source).await;
+    if is_put_off(source, &result) {
+        return result;
+    }
     let recorded = Database::open(&app.state::<AppState>().db_path).and_then(|db| {
         db.record_agent_scheduled_task_run(
             &task_id,
@@ -1031,6 +1043,28 @@ fn resolve_fire_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A scheduled prompt that met a bot leaves no failed entry in the task's
+    /// history, and is put off without turning the task on.
+    #[test]
+    fn a_prompt_that_is_put_off_is_no_failed_run() {
+        use claudette::workflow::workspace_turn::WORKSPACE_BUSY;
+        let busy = || Err(format!("{WORKSPACE_BUSY} the bot is editing files"));
+        assert!(is_put_off(SCHEDULED, &busy()));
+        assert!(!is_put_off("manual", &busy()));
+        assert!(!is_put_off(SCHEDULED, &Err("gone".into())));
+        assert!(!is_put_off(SCHEDULED, &Ok(())));
+
+        let source = include_str!("scheduling.rs");
+        let dispatch = &source[source.find("pub async fn dispatch_task_prompt(").unwrap()..];
+        let asked = dispatch.find("if is_put_off(source, &result)").unwrap();
+        let recorded = dispatch.find("record_agent_scheduled_task_run(").unwrap();
+        assert!(asked < recorded);
+        let due = &source[source.find("async fn mark_and_dispatch_due_task(").unwrap()..];
+        let due = &due[..due.find("fn is_put_off(").unwrap()];
+        assert!(due.contains("put_off_agent_scheduled_task("));
+        assert!(!due.contains("resume_agent_scheduled_task("));
+    }
 
     fn task(kind: ScheduledTaskKind) -> ScheduledTask {
         ScheduledTask {
