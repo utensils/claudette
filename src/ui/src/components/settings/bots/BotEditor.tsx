@@ -457,7 +457,7 @@ export function BotEditor({ editing, appHandles, builtinHandles, onSaved, onClos
           <Button type="submit" variant="primary" data-field="save" aria-disabled={saving}>
             {saving ? t("bots_saving") : t("bots_save")}
           </Button>
-          <Button data-field="close" onClick={onClose}>
+          <Button data-field="close" onClick={() => (isChanged() && !saving ? ask(null) : onClose())}>
             {saved ? t("bots_done") : t("bots_cancel")}
           </Button>
           <span role="status" className={styles.hint}>
