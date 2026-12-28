@@ -70,6 +70,31 @@ pub(crate) fn turn_ended(session: &mut AgentSessionState) -> Option<Ticket> {
     })
 }
 
+/// Whether messages wait after a turn, and the holder of the ticket sends them.
+/// A ticket never outlives its holder, so nothing waits for nobody.
+pub(crate) fn waits(session: &AgentSessionState) -> bool {
+    session.queue_ticket.is_some() && !session.pending_message_queue.is_empty()
+}
+
+/// Name messages that were given up on in the chat.
+pub(crate) fn tell_not_sent(
+    state: &ServerState,
+    workspace_id: &str,
+    chat_session_id: &str,
+    messages: &[QueuedMessage],
+    why: &str,
+) {
+    for message in messages {
+        tracing::warn!(target: "claudette::ws", chat_session_id = %chat_session_id, error = %why, "a queued message was not sent");
+        crate::handler::post_system_message(
+            state,
+            workspace_id,
+            chat_session_id,
+            format!("Not sent: {why}. Your message was:\n\n{}", message.content),
+        );
+    }
+}
+
 /// What the holder of a ticket finds in the session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Standing {
@@ -162,7 +187,13 @@ impl<C: Chat> Queue<C> {
                     self.chat.give_up(seen, "the agent session ended");
                     return Step::Done;
                 }
-                _ => return Step::Done,
+                (_, Some(session)) => {
+                    if session.queue_ticket == Some(self.ticket.id) {
+                        session.queue_ticket = None;
+                    }
+                    return Step::Done;
+                }
+                (_, None) => return Step::Done,
             }
         };
         if let Some(message) = next
@@ -251,15 +282,13 @@ impl Chat for ServerChat {
     }
 
     fn give_up(&self, messages: &[QueuedMessage], why: &str) {
-        for message in messages {
-            tracing::warn!(target: "claudette::ws", chat_session_id = %self.chat_session_id, error = %why, "a queued message was not sent");
-            crate::handler::post_system_message(
-                &self.state,
-                &self.workspace_id,
-                &self.chat_session_id,
-                format!("Not sent: {why}. Your message was:\n\n{}", message.content),
-            );
-        }
+        tell_not_sent(
+            &self.state,
+            &self.workspace_id,
+            &self.chat_session_id,
+            messages,
+            why,
+        );
     }
 }
 

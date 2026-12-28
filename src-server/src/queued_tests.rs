@@ -218,6 +218,12 @@ async fn a_stop_ends_the_wait() {
     f.fake.set(Turn::Free);
     f.settled().await;
     assert_eq!(f.fake.sent(), [""; 0]);
+    // A message queued now would not join the wait that ended.
+    let later = |s: &mut AgentSessionState| {
+        s.pending_message_queue.push_back(message("later"));
+        waits(s)
+    };
+    assert!(!f.session(later).await);
 }
 
 #[tokio::test]
@@ -246,6 +252,8 @@ async fn a_turn_that_begins_meanwhile_sends_the_queue_when_it_ends() {
     f.fake.set(Turn::Free);
     f.settled().await;
     assert_eq!((f.fake.sent().len(), f.queued().await), (0, 1));
+    // Nobody holds the ticket any more, so nothing may join the queue.
+    assert!(!f.session(|s| waits(s)).await);
     f.end_turn().await;
     assert_eq!(f.fake.sent(), ["one"]);
 }
@@ -298,4 +306,25 @@ fn a_database_that_cannot_be_opened_is_no_free_workspace() {
     // A directory is no database file.
     let state = ServerState::new(dir.path().to_path_buf(), dir.path().join("w"));
     assert!(matches!(turn_of(&state, "s"), Turn::Unknown(_)));
+}
+
+/// A new environment starts a new conversation, and what was queued for the old
+/// one is told rather than dropped.
+#[tokio::test]
+async fn a_reset_names_the_messages_that_wait() {
+    let f = fx(Turn::Busy, &["one", "two"], false).await;
+    f.end_turn().await;
+    let mut events = f.state.events.subscribe();
+    f.session(|s| crate::handler::reset_for_new_env(&f.state, "s", s))
+        .await;
+    for words in ["one", "two"] {
+        let event = events.try_recv().unwrap();
+        assert_eq!(event["event"], "chat-system-message");
+        let content = event["payload"]["content"].as_str().unwrap();
+        assert!(content.ends_with(words) && content.contains("environment changed"));
+    }
+    f.fake.set(Turn::Free);
+    f.settled().await;
+    assert_eq!((f.fake.sent().len(), f.queued().await), (0, 0));
+    assert_eq!(f.fake.given_up(), [""; 0], "told once");
 }

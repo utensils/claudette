@@ -476,6 +476,24 @@ fn env_drift_requires_reset(
     has_running_process && turn_count > 0 && spawned_env != current_env
 }
 
+/// Start over with a new conversation in the new environment. Messages queued
+/// for the old one are named in the chat, as nothing sends them any more.
+pub(crate) fn reset_for_new_env(
+    state: &ServerState,
+    chat_session_id: &str,
+    session: &mut crate::ws::AgentSessionState,
+) {
+    session.session_id = uuid::Uuid::new_v4().to_string();
+    session.turn_count = 0;
+    session.active_pid = None;
+    session.session_resolved_env = Default::default();
+    session.persistent_session = None;
+    session.pending_permissions.clear();
+    let queued: Vec<_> = session.pending_message_queue.drain(..).collect();
+    let why = "the agent was restarted because the environment changed";
+    crate::queued::tell_not_sent(state, &session.workspace_id, chat_session_id, &queued, why);
+}
+
 /// Fingerprint of the spawn-time agent flags; a change forces a respawn.
 #[allow(clippy::too_many_arguments)]
 fn worktree_path_for_session(db: &Database, session_id: &str) -> Option<std::path::PathBuf> {
@@ -774,26 +792,6 @@ async fn handle_send_chat_message(
     let session_rules = claudette::pr_review::rules::session_rules(&db, &chat_session_id)
         .map_err(|e| e.to_string())?;
 
-    // Save user message.
-    let user_msg = ChatMessage {
-        id: message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-        workspace_id: workspace_id.clone(),
-        chat_session_id: chat_session_id.clone(),
-        role: ChatRole::User,
-        content: content.to_string(),
-        cost_usd: None,
-        duration_ms: None,
-        created_at: now_iso(),
-        thinking: None,
-        input_tokens: None,
-        output_tokens: None,
-        cache_read_tokens: None,
-        cache_creation_tokens: None,
-        scheduled_task_id: None,
-    };
-    db.insert_chat_message(&user_msg)
-        .map_err(|e| e.to_string())?;
-
     let level = capped_level.as_str();
     let allowed_tools = tools_for_level(level);
 
@@ -849,6 +847,40 @@ async fn handle_send_chat_message(
     }
 
     let mut agents = state.agents.write().await;
+    // Messages of an earlier turn still wait: this one goes behind them.
+    // Under the lock that also starts the turn, and before it is saved, as the
+    // queue saves what it sends.
+    if let Some(session) = agents.get_mut(&chat_session_id)
+        && crate::queued::waits(session)
+    {
+        session.pending_message_queue.push_back(QueuedMessage {
+            content: content.to_string(),
+            message_id,
+            mentioned_files: mentioned_files.unwrap_or_default(),
+        });
+        return Ok(json!(null));
+    }
+
+    // Save user message.
+    let user_msg = ChatMessage {
+        id: message_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+        workspace_id: workspace_id.clone(),
+        chat_session_id: chat_session_id.clone(),
+        role: ChatRole::User,
+        content: content.to_string(),
+        cost_usd: None,
+        duration_ms: None,
+        created_at: now_iso(),
+        thinking: None,
+        input_tokens: None,
+        output_tokens: None,
+        cache_read_tokens: None,
+        cache_creation_tokens: None,
+        scheduled_task_id: None,
+    };
+    db.insert_chat_message(&user_msg)
+        .map_err(|e| e.to_string())?;
+
     let workspace_id_owned = workspace_id.clone();
     let session = agents.entry(chat_session_id.clone()).or_insert_with(|| {
         let instructions = {
@@ -924,13 +956,7 @@ async fn handle_send_chat_message(
             vars_after = resolved_env.vars.len(),
             "env-provider output changed — resetting session"
         );
-        session.session_id = uuid::Uuid::new_v4().to_string();
-        session.turn_count = 0;
-        session.active_pid = None;
-        session.session_resolved_env = Default::default();
-        session.persistent_session = None;
-        session.pending_permissions.clear();
-        session.pending_message_queue.clear();
+        reset_for_new_env(state, &chat_session_id, session);
     }
 
     let additional_dirs =
