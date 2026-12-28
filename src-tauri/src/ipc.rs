@@ -453,8 +453,9 @@ struct TokenedRequest {
 }
 
 /// Refuse a bot's session on the command line what it is refused over MCP
-/// (`claudette::workflow::bot_tools`), and an agent of a factory answers to
-/// prompts, before any method is dispatched. The caller is a hint and not a security boundary (D34): a process can leave it
+/// (`claudette::workflow::bot_tools`), before any method is dispatched. The
+/// agents of a factory may not answer prompts or clear attention either. The
+/// caller is a hint and not a security boundary (D34): a process can leave it
 /// out. Without one, and for any other chat, everything works as before.
 fn refuse_caller(app: &AppHandle, req: &TokenedRequest) -> Result<(), String> {
     check_caller(&app_state(app)?.db_path, req)

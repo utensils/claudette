@@ -13,6 +13,7 @@ fn spec() -> SendSpec {
         effort: Some("high".into()),
         quiet_completion: true,
         plan_mode: Some(false),
+        never_wakes: false,
     }
 }
 

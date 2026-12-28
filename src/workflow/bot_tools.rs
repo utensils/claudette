@@ -65,8 +65,8 @@ pub const OWNER_ANSWERS: &str = "a bot's session cannot answer prompts or clear 
      CLI IPC, not even its own; the owner answers them in the app";
 
 /// The same for a method of the app's command line socket. Only prompts,
-/// schedules, factories and documents have a rule there: a bot with a shell can still
-/// send to chats, stop and reset agents, and manage workspaces.
+/// schedules, factories and documents have a rule there: a bot with a shell
+/// can still send to chats, stop and reset agents, and manage workspaces.
 fn command_rule(method: &str) -> Rule {
     match method {
         "clear_attention"
