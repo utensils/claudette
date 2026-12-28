@@ -1085,6 +1085,8 @@ export interface NeedItem {
   run_id: string | null;
   chat_session_id: string | null;
   summary: string;
+  /** Full text of the action or question, with newlines intact. Absent from older backends. */
+  body?: string | null;
   since: string;
   waiting_seconds: number;
   unblocks: number;

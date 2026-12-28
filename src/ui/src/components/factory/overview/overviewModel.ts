@@ -576,6 +576,28 @@ export function needTitle(item: NeedItem, tasks: readonly FactoryTask[]): string
   return item.task_title ?? tasks.find((t) => t.id === item.task_id)?.title ?? null;
 }
 
+/** Stable key for a need row, used both by React and to keep an open detail dialog synced across refreshes. */
+export function needItemKey(
+  item: Pick<NeedItem, "kind" | "event_id" | "run_id" | "task_id" | "since">,
+  index: number,
+): string {
+  if (item.event_id !== null) return `event:${item.event_id}`;
+  if (item.run_id !== null) return `run:${item.run_id}`;
+  return `${item.kind}:${item.task_id ?? "none"}:${item.since}:${index}`;
+}
+
+/** Full text of a need, falling back to the one-line summary for older backends. */
+export function needFullText(item: Pick<NeedItem, "summary" | "body">): string {
+  const body = item.body?.trim();
+  return body || item.summary;
+}
+
+/** True when the full body carries more text than the one-line summary (truncated or multi-line). */
+export function needHasMore(item: Pick<NeedItem, "summary" | "body">): boolean {
+  const body = item.body?.trim();
+  return Boolean(body && body !== item.summary.trim());
+}
+
 /** Tasks waiting on something outside the factory: how many, and the first reason. */
 export function blockedOutside(upNext: readonly NextItem[]): { count: number; reason: string } | null {
   const blocked = upNext.flatMap((n) => (n.waits_on.kind === "blocked" ? [n.waits_on.reason] : []));

@@ -177,6 +177,10 @@ pub struct NeedItem {
     /// At most 160 characters.
     #[serde(default)]
     pub summary: String,
+    /// Full text of the action or question, preserving newlines and without
+    /// the 160-character summary cap. Absent from older backends (`None`).
+    #[serde(default)]
+    pub body: Option<String>,
     /// When it started waiting, RFC 3339.
     #[serde(default)]
     pub since: String,

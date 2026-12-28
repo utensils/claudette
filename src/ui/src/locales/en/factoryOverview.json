@@ -3,7 +3,8 @@
   "load_error": "Could not load the overview: {{message}}",
   "retry": "Retry",
   "common": {
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "close": "Close"
   },
   "link": {
     "needs_you_one": "{{count}} thing needs you. See it in Overview",
@@ -94,6 +95,9 @@
     "action_task": "For {{title}}",
     "mark_done": "Mark done",
     "add_note": "Add a note",
+    "read_full": "Read full",
+    "detail_action_title": "Action required",
+    "waiting_for": "Waiting {{duration}}",
     "open_task": "Open task",
     "unblocks_one": "unblocks {{count}}",
     "unblocks_other": "unblocks {{count}}",

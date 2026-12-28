@@ -3,7 +3,8 @@
   "load_error": "No se pudo cargar el resumen: {{message}}",
   "retry": "Reintentar",
   "common": {
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "close": "Cerrar"
   },
   "link": {
     "needs_you_one": "{{count}} cosa te necesita. Ver en Resumen",
@@ -94,6 +95,9 @@
     "action_task": "Para {{title}}",
     "mark_done": "Marcar como hecho",
     "add_note": "Añadir una nota",
+    "read_full": "Leer completo",
+    "detail_action_title": "Acción requerida",
+    "waiting_for": "Esperando {{duration}}",
     "open_task": "Abrir la tarea",
     "unblocks_one": "desbloquea {{count}}",
     "unblocks_other": "desbloquea {{count}}",

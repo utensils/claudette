@@ -3,7 +3,8 @@
   "load_error": "无法加载概览：{{message}}",
   "retry": "重试",
   "common": {
-    "cancel": "取消"
+    "cancel": "取消",
+    "close": "关闭"
   },
   "link": {
     "needs_you_one": "{{count}} 件事项需要你处理。在概览中查看",
@@ -94,6 +95,9 @@
     "action_task": "针对 {{title}}",
     "mark_done": "标记为完成",
     "add_note": "添加备注",
+    "read_full": "查看全文",
+    "detail_action_title": "需要操作",
+    "waiting_for": "已等待 {{duration}}",
     "open_task": "打开任务",
     "unblocks_one": "解除 {{count}} 个阻塞",
     "unblocks_other": "解除 {{count}} 个阻塞",
