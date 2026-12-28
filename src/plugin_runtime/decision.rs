@@ -519,15 +519,27 @@ fn interrupt_every_instruction(lua: &Lua) -> mlua::Result<()> {
             }
         }
     }
-    // SAFETY: both calls only set fields of a live state, and leave its stack
-    // as it was. mlua 0.10.5 does not use `debugstep`; look
-    // again when upgrading it.
+    // mlua 0.10.5 does not use `debugstep`. A version that does would lose its
+    // own hook here, so that is an error.
+    let mut taken = false;
+    // SAFETY: this only reads and sets fields of a live state, and leaves its
+    // stack as it was.
     unsafe {
-        lua.exec_raw((), |state| {
-            (*ffi::lua_callbacks(state)).debugstep = Some(step);
-            ffi::lua_singlestep(state, 1);
-        })
+        lua.exec_raw::<()>((), |state| {
+            let callbacks = ffi::lua_callbacks(state);
+            taken = (*callbacks).debugstep.is_some();
+            if !taken {
+                (*callbacks).debugstep = Some(step);
+                ffi::lua_singlestep(state, 1);
+            }
+        })?;
     }
+    if taken {
+        return Err(mlua::Error::runtime(
+            "the time limit cannot be enforced: the Lua step hook is already in use",
+        ));
+    }
+    Ok(())
 }
 
 fn keep_only(table: &Table, allowed: &[&str]) -> mlua::Result<()> {

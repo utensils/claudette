@@ -51,6 +51,26 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+/** A read can end after its workspace was removed, and must not bring its
+ *  entries back. */
+const isGone = (s: AppState, workspaceId: string) =>
+  !s.workspaces.some((w) => w.id === workspaceId);
+
+/** What the store holds of the bot runs of workspaces that are being removed,
+ *  without them. For the `set` that removes the workspaces. */
+export function withoutBotRuns(
+  s: AppState,
+  workspaceIds: readonly string[],
+): Pick<BotsSlice, "workflowRuns" | "workflowRunsFailed" | "workspaceEditors"> {
+  const drop = <T>(record: Record<string, T>) =>
+    workspaceIds.reduce((rest, id) => without(rest, id), record);
+  return {
+    workflowRuns: drop(s.workflowRuns),
+    workflowRunsFailed: drop(s.workflowRunsFailed),
+    workspaceEditors: drop(s.workspaceEditors),
+  };
+}
+
 /** The pills after the owner added or removed one. Another draft comes with
  *  its own pills: `replaceComposerDraft`. */
 const withBots = (sessionId: string, bots: readonly BotRef[]) => (s: AppState) => ({
@@ -119,6 +139,7 @@ export const createBotsSlice: StateCreator<AppState, [], [], BotsSlice> = (set, 
   workflowRuns: {},
   upsertWorkflowRuns: (workspaceId, runs) =>
     set((s) => {
+      if (isGone(s, workspaceId)) return s;
       const byId = new Map((s.workflowRuns[workspaceId] ?? []).map((r) => [r.id, r]));
       for (const run of runs) byId.set(run.id, run);
       const next = [...byId.values()].sort(
@@ -129,6 +150,7 @@ export const createBotsSlice: StateCreator<AppState, [], [], BotsSlice> = (set, 
   workspaceEditors: {},
   setWorkspaceEditor: (workspaceId, editor) =>
     set((s) => {
+      if (isGone(s, workspaceId)) return s;
       if (editor === null && !s.workspaceEditors[workspaceId]) return s;
       return {
         workspaceEditors: editor
@@ -139,7 +161,7 @@ export const createBotsSlice: StateCreator<AppState, [], [], BotsSlice> = (set, 
   workflowRunsFailed: {},
   setWorkflowRunsFailed: (workspaceId, failed) =>
     set((s) =>
-      (s.workflowRunsFailed[workspaceId] ?? false) === failed
+      isGone(s, workspaceId) || (s.workflowRunsFailed[workspaceId] ?? false) === failed
         ? s
         : {
             workflowRunsFailed: failed

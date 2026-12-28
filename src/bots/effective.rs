@@ -138,16 +138,29 @@ pub fn list(db: &Database, repository_id: Option<&str>) -> Result<BotList, BotEr
     })
 }
 
-/// [`list`] for one of the repository's workspaces, with its trust.
+/// [`list`] for one of the repository's workspaces, with its trust. Leaves out
+/// the bots that would edit files where a pull request is reviewed.
 pub fn list_for_workspace(
     db: &Database,
     repository_id: Option<&str>,
     workspace_id: &str,
 ) -> Result<BotList, BotError> {
-    Ok(BotList {
-        workspace_trust: Some(super::trust::of_workspace(db, workspace_id)),
-        ..list(db, repository_id)?
-    })
+    let mut list = list(db, repository_id)?;
+    // After `list` marked the shadowed bots: a bot left out here still holds
+    // its handle, so the one behind it is not offered in its place.
+    let mut bots = Vec::with_capacity(list.bots.len());
+    for bot in list.bots {
+        let refused = match bot.access {
+            Some(access) => super::refused_in_review(db, workspace_id, access),
+            None => Ok(false),
+        };
+        if !refused.map_err(settings_error)? {
+            bots.push(bot);
+        }
+    }
+    list.bots = bots;
+    list.workspace_trust = Some(super::trust::of_workspace(db, workspace_id));
+    Ok(list)
 }
 
 /// The bot `handle` names in a repository.

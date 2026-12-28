@@ -124,6 +124,17 @@ impl RunnableBot {
     }
 }
 
+/// Whether a bot with this access is refused in `workspace_id` because that
+/// was made for a pull request review, where no bot edits files. Asked when a
+/// workspace's bots are listed and again when one is called.
+pub(crate) fn refused_in_review(
+    db: &Database,
+    workspace_id: &str,
+    access: BotPermission,
+) -> rusqlite::Result<bool> {
+    Ok(access.edits_files() && db.review_link_row(workspace_id)?.is_some())
+}
+
 /// Whether the bot `handle` names may run in `workspace`, and with what
 /// access. Only repository bots depend on `trust` and on approval. `trust` comes
 /// from [`super::trust::of_workspace`]; only this crate can ask, so the app

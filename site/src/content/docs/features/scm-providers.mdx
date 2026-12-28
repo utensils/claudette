@@ -134,4 +134,4 @@ The merged environment is cached per worktree and invalidated when watched files
 
 Drop your own env-provider into `~/.claudette/plugins/<name>/` (one `plugin.json` + one `init.lua`) and Claudette discovers it at startup.
 
-A third kind, the [decision plugin](/claudette/features/decision-plugins/), chooses bots for a change and has none of the host functions that run commands or read files.
+There are two more plugin kinds. A **language-grammar** plugin adds syntax highlighting and holds no Lua code. A [decision plugin](/claudette/features/decision-plugins/) chooses bots for a change and has none of the host functions that run commands or read files.

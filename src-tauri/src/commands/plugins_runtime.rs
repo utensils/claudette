@@ -262,42 +262,7 @@ pub async fn reseed_bundled_plugins(state: State<'_, AppState>) -> Result<Vec<St
     // hydrated from app_settings below so user preferences survive.
     let new_registry = claudette::plugin_runtime::PluginRegistry::discover(&plugin_dir);
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    if let Ok(entries) = db.list_app_settings_with_prefix("plugin:") {
-        for (key, value) in entries {
-            let rest = &key["plugin:".len()..];
-            if let Some((plugin_name, tail)) = rest.split_once(':') {
-                if tail == "enabled" && value == "false" {
-                    new_registry.set_disabled(plugin_name, true);
-                } else if let Some(setting_key) = tail.strip_prefix("setting:")
-                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(&value)
-                {
-                    new_registry.set_setting(plugin_name, setting_key, Some(v));
-                }
-            }
-        }
-    }
-    // Re-hydrate per-repo overrides too — keep the same shape as
-    // startup hydration in `main.rs` so reseed leaves no setting
-    // category behind.
-    if let Ok(entries) = db.list_app_settings_with_prefix("repo:") {
-        for (key, value) in entries {
-            let rest = &key["repo:".len()..];
-            let Some((repo_id, tail)) = rest.split_once(':') else {
-                continue;
-            };
-            let Some(rest) = tail.strip_prefix("plugin:") else {
-                continue;
-            };
-            let Some((plugin_name, tail)) = rest.split_once(':') else {
-                continue;
-            };
-            if let Some(setting_key) = tail.strip_prefix("setting:")
-                && let Ok(v) = serde_json::from_str::<serde_json::Value>(&value)
-            {
-                new_registry.set_repo_setting(repo_id, plugin_name, setting_key, Some(v));
-            }
-        }
-    }
+    new_registry.hydrate_from_db(&db);
     // Swap the `Arc<PluginRegistry>`, not the registry itself, so any
     // env-resolve / scm call currently holding a snapshot keeps
     // working against the old registry until it drops. Holds the

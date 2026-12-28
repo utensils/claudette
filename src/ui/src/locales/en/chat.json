@@ -807,6 +807,7 @@
   "bot_combined_title": "Combined findings",
   "bot_combined_clean": "No blocking findings.",
   "bot_combined_blocking": "There are blocking findings.",
+  "bot_combined_unexplained": "{{names}} asked for changes but listed no blocking finding.",
   "bot_combined_raised_by": "Raised by {{names}}",
   "bot_question_agents_failed": "{{names}} did not answer, also after a second try. Try again asks every bot once more.",
   "bot_question_commit_moved": "The branch got new commits each time the bots worked, so their answers do not belong together. Try again asks every bot about the latest commit.",

@@ -787,6 +787,7 @@
   "bot_combined_title": "Constats réunis",
   "bot_combined_clean": "Aucun constat bloquant.",
   "bot_combined_blocking": "Il y a des constats bloquants.",
+  "bot_combined_unexplained": "Modifications demandées sans constat bloquant : {{names}}.",
   "bot_combined_raised_by": "Signalé par {{names}}",
   "bot_question_agents_failed": "{{names}} n'a pas répondu, même au deuxième essai. « Réessayer » interroge de nouveau tous les bots.",
   "bot_question_commit_moved": "La branche a reçu de nouveaux commits à chaque passage des bots, leurs réponses ne portent donc pas sur le même commit. « Réessayer » interroge tous les bots sur le dernier commit.",

@@ -128,6 +128,30 @@ describe.each(MOVES)("leaving the bot form through %s", (_name, move, there) => 
   });
 });
 
+describe("Cancel", () => {
+  it("asks first when there are unsaved changes, and Keep editing keeps them", async () => {
+    await change();
+    await click(mustField("close"));
+    expect(document.activeElement).toBe(mustField("discard.keep"));
+    await click(mustField("discard.keep"));
+    expect(field("discard")).toBeNull();
+    expect(mustField<HTMLInputElement>("name").value).toBe("Sec");
+  });
+
+  it("closes the form after Discard", async () => {
+    await change();
+    await click(mustField("close"));
+    await click(mustField("discard.confirm"));
+    expect(field("save")).toBeNull();
+    expect(place()).toEqual(HERE);
+  });
+
+  it("closes an unchanged form at once", async () => {
+    await click(mustField("close"));
+    expect(field("save")).toBeNull();
+  });
+});
+
 it("puts focus back in the search field after Discard, so typing goes on", async () => {
   await change();
   search().focus();
