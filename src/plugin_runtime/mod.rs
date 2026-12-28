@@ -1,5 +1,6 @@
 pub mod decision;
 pub mod host_api;
+mod hydrate;
 pub mod manifest;
 pub mod seed;
 

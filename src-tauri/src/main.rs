@@ -614,44 +614,7 @@ fn main() {
         // marker — the source-key absence IS the marker.
         migrate_legacy_env_provider_trust(&db);
 
-        if let Ok(entries) = db.list_app_settings_with_prefix("plugin:") {
-            for (key, value) in entries {
-                let rest = &key["plugin:".len()..];
-                if let Some((plugin_name, tail)) = rest.split_once(':') {
-                    if tail == "enabled" && value == "false" {
-                        plugins.set_disabled(plugin_name, true);
-                    } else if let Some(setting_key) = tail.strip_prefix("setting:")
-                        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&value)
-                    {
-                        plugins.set_setting(plugin_name, setting_key, Some(v));
-                    }
-                }
-            }
-        }
-        // Per-repo plugin setting overrides
-        // (`repo:{repo_id}:plugin:{name}:setting:{key} = <json>`). Parsed
-        // into the registry's `repo_setting_overrides` map so the next
-        // env-resolve in that repo sees the override before the user
-        // re-opens Repo Settings.
-        if let Ok(entries) = db.list_app_settings_with_prefix("repo:") {
-            for (key, value) in entries {
-                let rest = &key["repo:".len()..];
-                let Some((repo_id, tail)) = rest.split_once(':') else {
-                    continue;
-                };
-                let Some(rest) = tail.strip_prefix("plugin:") else {
-                    continue;
-                };
-                let Some((plugin_name, tail)) = rest.split_once(':') else {
-                    continue;
-                };
-                if let Some(setting_key) = tail.strip_prefix("setting:")
-                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(&value)
-                {
-                    plugins.set_repo_setting(repo_id, plugin_name, setting_key, Some(v));
-                }
-            }
-        }
+        plugins.hydrate_from_db(&db);
     }
 
     let sweep_trash_base = peer_instances.is_empty().then(|| worktree_base_dir.clone());
