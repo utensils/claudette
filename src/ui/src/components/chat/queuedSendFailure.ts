@@ -13,6 +13,24 @@ export function isRemoteRefusal(error: unknown): boolean {
 }
 
 /**
+ * The refusal shown for a message now held in the queue, by session. Only
+ * those: after another failure the queue goes on at once, and clearing the
+ * reason when the next message goes through would hide it unread.
+ */
+const shown = new Map<string, string>();
+
+/** A queued message went through, so the queue is no longer held by a refusal. */
+export function clearQueuedSendFailure(sessionId: string): void {
+  const reason = shown.get(sessionId);
+  shown.delete(sessionId);
+  const store = useAppStore.getState();
+  // The line is shared with the composer's bots, whose reasons stay.
+  if (reason !== undefined && store.botSendErrors[sessionId] === reason) {
+    store.setBotSendError(sessionId, null);
+  }
+}
+
+/**
  * A message the queue sent on its own did not go through. Nobody pressed Send,
  * so the reason is shown above the composer. A refused message leaves the chat,
  * where it would look sent, and goes back to the front of the queue, held. After
@@ -35,6 +53,7 @@ export function handleQueuedSendFailure(
       (store.chatMessages[sessionId] ?? []).filter((m) => m.id !== messageId),
     );
     store.returnQueuedMessage(sessionId, message);
+    shown.set(sessionId, text);
   }
   store.setBotSendError(sessionId, text);
 }

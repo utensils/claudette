@@ -2,8 +2,8 @@
 //!
 //! Every prompt, steer, answer and approval that a paired device or a
 //! relayed session sends is recorded with its author in
-//! `chat_attributions`, and so is a chat renamed by one that is not acting
-//! as the owner. The local user (the GUI, the CLI, the scheduler)
+//! `chat_attributions`, and so is a chat renamed by one that is not the
+//! owner's. The local user (the GUI, the CLI, the scheduler)
 //! records nothing: an action without a row is theirs, which is also how
 //! everything from before this table reads.
 //!
@@ -314,6 +314,23 @@ fn row_for(author: &Author, chat: &str, action: Action) -> AttributionRow {
     row
 }
 
+/// Whether what `row` records is the machine owner's own doing, to be
+/// quoted as their word: one of their own relay devices, or a paired device
+/// that was acting as the owner at the time.
+///
+/// Never another relay account, even one that was an Owner of the whole
+/// machine (D101). That role lets it act as the owner while it has it; what
+/// it wrote stays after it is removed, and would be read as the owner's by
+/// a factory started later. An author kind this release does not know is
+/// never the owner either.
+pub fn is_the_owners(row: &AttributionRow) -> bool {
+    match author_of_row(row) {
+        Author::Relay { own_account, .. } => own_account,
+        Author::PairedDevice { .. } => row.owner_acting,
+        Author::Other => false,
+    }
+}
+
 /// The author a stored row names. A kind this release does not know is
 /// [`Author::Other`], never mistaken for a known one.
 pub fn author_of_row(row: &AttributionRow) -> Author {
@@ -345,10 +362,10 @@ fn is_missing_chat(e: &rusqlite::Error) -> bool {
 /// host acts on, read as that host reads it. Prompts and steers record
 /// their author now, before the message exists, so the message is never
 /// seen without it; answers and approvals are recorded by
-/// [`Pending::finish`] once they succeeded. A rename by anyone not acting
-/// as the owner is recorded now too, and refused when it can't be: the
-/// title would pass for the owner's. `Ok(None)`: nothing left to record
-/// (or no chat named, which the host refuses anyway).
+/// [`Pending::finish`] once they succeeded. A rename by anyone but the
+/// owner ([`is_the_owners`]) is recorded now too, and refused when it
+/// can't be: the title would pass for the owner's. `Ok(None)`: nothing
+/// left to record (or no chat named, which the host refuses anyway).
 pub fn claim(
     db_path: &Path,
     caller: &CallerContext,
@@ -367,7 +384,7 @@ pub fn claim(
     row.session_id = Some(caller.session_id.clone());
     row.owner_acting = caller.is_owner_acting();
     if action == Action::Rename {
-        if !row.owner_acting {
+        if !is_the_owners(&row) {
             // Not a tool call, but the table wants a key: one row for each
             // session that renamed the chat. It stays if the rename then
             // fails; an earlier one may have worked.

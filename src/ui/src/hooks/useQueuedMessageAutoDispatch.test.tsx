@@ -215,6 +215,19 @@ describe("useQueuedMessageAutoDispatch", () => {
     expect(state.botSendErrors["session-b"]).toBe(refusal);
   });
 
+  it("clears a refusal once the held message goes through", async () => {
+    await sendQueuedFromRemote("Forbidden: not now");
+    expect(useAppStore.getState().botSendErrors["session-b"]).toBe("Forbidden: not now");
+
+    await act(async () => {
+      useAppStore.getState().setQueuedMessageAutoDispatchPaused("session-b", false);
+    });
+    await flushQueuedDispatch();
+    await flushQueuedDispatch();
+    expect(sendRemoteCommand).toHaveBeenCalledTimes(2);
+    expect(useAppStore.getState().botSendErrors["session-b"]).toBeUndefined();
+  });
+
   it("says why a queued message failed, and keeps it in the chat when it may have arrived", async () => {
     await sendQueuedFromRemote("Connection closed");
 

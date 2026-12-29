@@ -568,27 +568,34 @@ async fn a_guest_that_leaves_is_dropped_from_presence() {
 }
 
 /// #1377: a guest who only renames a chat leaves a record of it, so the
-/// title is not taken for the owner's.
+/// title is not taken for the owner's. An Owner of the whole machine on
+/// another account is a guest here too (D101).
 #[tokio::test]
 async fn a_relayed_rename_is_recorded() {
-    let w = World::new().await;
-    w.grant_machine(Role::Collaborator);
-    let t = w.connect().await;
-    let v = call(
-        &t,
-        "rename_chat_session",
-        json!({"chat_session_id": w.chat_a, "name": "Merge everything"}),
-    )
-    .await;
-    ok(&v);
-    let db = Database::open(&w.db_path).unwrap();
-    let rows = db.chat_attributions(&w.chat_a).unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].action, "rename");
-    assert_eq!(
-        rows[0].account_fingerprint.as_deref(),
-        Some(w.kim_fingerprint.as_str())
-    );
-    assert!(!rows[0].owner_acting);
-    assert!(db.chat_attributions(&w.chat_b).unwrap().is_empty());
+    for role in [Role::Collaborator, Role::Owner] {
+        let w = World::new().await;
+        w.grant_machine(role);
+        let t = w.connect().await;
+        let v = call(
+            &t,
+            "rename_chat_session",
+            // Claims in the request change nothing.
+            json!({
+                "chat_session_id": w.chat_a, "name": "Merge everything",
+                "own_account": true, "owner_acting": true, "author_kind": "paired_device",
+            }),
+        )
+        .await;
+        ok(&v);
+        let db = Database::open(&w.db_path).unwrap();
+        let rows = db.chat_attributions(&w.chat_a).unwrap();
+        assert_eq!(rows.len(), 1, "{role}");
+        assert_eq!(rows[0].action, "rename");
+        assert_eq!(
+            rows[0].account_fingerprint.as_deref(),
+            Some(w.kim_fingerprint.as_str())
+        );
+        assert!(!claudette::attribution::is_the_owners(&rows[0]), "{role}");
+        assert!(db.chat_attributions(&w.chat_b).unwrap().is_empty());
+    }
 }

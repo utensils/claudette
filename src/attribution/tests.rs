@@ -637,9 +637,9 @@ fn author_line_lookalikes_are_defused_too() {
     }
 }
 
-/// #1377: a rename leaves a row when the caller is not acting as the owner,
-/// recorded before it runs and refused when it can't be. An owner's leaves
-/// none, like a rename at the machine itself.
+/// #1377: a rename leaves a row when the caller is not the owner (another
+/// account's Owner is not, D101), recorded before it runs and refused when
+/// it can't be. An owner's leaves none, like a rename at the machine itself.
 #[test]
 fn a_rename_by_someone_else_is_recorded_before_it_runs() {
     let (_dir, path, chat) = world();
@@ -658,6 +658,19 @@ fn a_rename_by_someone_else_is_recorded_before_it_runs() {
     assert_eq!(rows[0].action, "rename");
     assert_eq!(author_of_row(&rows[0]), kim_author());
     assert!(!rows[0].owner_acting && rows[0].message_id.is_none());
+
+    let mut their_owner = kim();
+    their_owner.role = Role::Owner;
+    their_owner.session_id = "session-2".into();
+    assert!(their_owner.is_owner_acting());
+    assert_eq!(rename(&their_owner, &chat), Ok(true));
+    let mut own_device = their_owner.clone();
+    own_device.session_id = "session-3".into();
+    own_device.own_account = true;
+    assert_eq!(rename(&own_device, &chat), Ok(true));
+    let rows = db.chat_attributions(&chat).unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.iter().all(|row| !is_the_owners(row)), "{rows:?}");
 
     // A chat that is gone is the host's error to give.
     assert_eq!(rename(&kim(), "no-such-chat"), Ok(true));

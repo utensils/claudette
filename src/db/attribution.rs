@@ -29,7 +29,8 @@ pub struct AttributionRow {
     pub own_account: bool,
     /// The author acted as this machine's owner
     /// ([`crate::remote_access::CallerContext::is_owner_acting`]). `false`
-    /// on rows from before this was recorded.
+    /// on rows from before this was recorded. Not enough to quote the row as
+    /// the owner's word: see [`crate::attribution::is_the_owners`].
     pub owner_acting: bool,
 }
 

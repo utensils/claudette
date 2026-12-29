@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::db::{AttributionRow, Database};
-use crate::model::{Author, ChatMessage, ChatRole, DeliveryMode};
+use crate::model::{ChatMessage, ChatRole, DeliveryMode};
 
 use super::state::{
     NewTask, check_budget, check_delivery_options, check_max_workers, clean_factory_name,
@@ -220,19 +220,6 @@ pub fn check_source_chat(db: &Database, chat_session_id: &str, repository_id: &s
     Ok(())
 }
 
-/// Whether a recorded action was the owner's: one of the owner's own relay
-/// devices, or a device that was acting as the owner. An author kind this
-/// release does not know is never the owner.
-fn by_the_owner(row: &AttributionRow) -> bool {
-    match crate::attribution::author_of_row(row) {
-        Author::Relay {
-            own_account: true, ..
-        } => true,
-        Author::Relay { .. } | Author::PairedDevice { .. } => row.owner_acting,
-        Author::Other => false,
-    }
-}
-
 /// The messages that do not count as the owner's conversation, given what
 /// others did in the chat (`theirs`, with its time): their user rows, and
 /// the agent's rows after one of those, or after their answer or verdict,
@@ -281,24 +268,24 @@ fn not_the_owners<'m>(
 /// chat is gone or has no text: a missing chat never fails a start.
 ///
 /// The lead reads a `**Owner:**` row as the owner's word, so only rows
-/// from someone acting as the owner get that label: this machine, the
-/// owner's own relay devices, and a device that had the Owner role over the
-/// whole machine when it wrote (`chat_attributions.owner_acting`). Any
-/// other device's user rows are left out. So is what the agent said after
-/// one, or after such a device answered or decided something, until the
-/// owner next writes: it can repeat what it was told. A chat where one ever
-/// wrote, answered, approved or renamed also loses its title. If the
-/// authors cannot be read there is no section.
+/// the owner wrote get that label ([`crate::attribution::is_the_owners`]):
+/// from this machine, their own relay devices and their paired devices.
+/// Another account's rows never do, whatever its role (D101). Any other
+/// user row is left out. So is what the agent said after one, or after its
+/// author answered or decided something, until the owner next writes: it
+/// can repeat what it was told. A chat where someone else ever wrote,
+/// answered, approved or renamed also loses its title. If the authors
+/// cannot be read there is no section.
 pub fn source_chat_section(db: &Database, chat_session_id: &str) -> Option<String> {
     let session = db.get_chat_session(chat_session_id).ok()??;
     let messages = db.list_chat_messages_for_session(chat_session_id).ok()?;
-    // Everything done in the chat by anyone not acting as the owner, over
-    // its whole history: messages, answers, verdicts and renames.
+    // Everything done in the chat by anyone but the owner, over its
+    // whole history: messages, answers, verdicts and renames.
     let theirs: Vec<_> = db
         .chat_attributions_with_time(chat_session_id)
         .ok()?
         .into_iter()
-        .filter(|(_, row)| !by_the_owner(row))
+        .filter(|(_, row)| !crate::attribution::is_the_owners(row))
         .collect();
     let left_out = not_the_owners(&messages, &theirs);
     let mut picked: Vec<String> = Vec::new();
@@ -340,12 +327,9 @@ pub fn source_chat_section(db: &Database, chat_session_id: &str) -> Option<Strin
     let left_out = match (cut, !left_out.is_empty()) {
         (false, false) => "",
         (true, false) => " (earlier ones left out)",
-        (false, true) => {
-            " (ones from other devices without the owner's access, and replies to them, left out)"
-        }
+        (false, true) => " (ones that are not the owner's, and replies to them, left out)",
         (true, true) => {
-            " (earlier ones, ones from other devices without the owner's access, and replies to \
-             them, left out)"
+            " (earlier ones, ones that are not the owner's, and replies to them, left out)"
         }
     };
     // The title goes in the text and on the tag, or in neither.

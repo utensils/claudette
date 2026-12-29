@@ -4,7 +4,7 @@ import { sendTakenBotMessage } from "../components/chat/bots/sendToBots";
 import { editorBlocking } from "../components/chat/bots/workspaceTurn";
 import { dispatchChatMessage } from "../components/chat/chatMessageDispatch";
 import { shouldAutoDispatchQueuedMessage } from "../components/chat/queuedMessageEditing";
-import { handleQueuedSendFailure } from "../components/chat/queuedSendFailure";
+import { clearQueuedSendFailure, handleQueuedSendFailure } from "../components/chat/queuedSendFailure";
 import { useAppStore } from "../stores/useAppStore";
 import type { AppState } from "../stores/useAppStore";
 
@@ -69,7 +69,7 @@ export function useQueuedMessageAutoDispatch() {
               messageId,
               answersRun,
             });
-        sending.catch((err) => {
+        sending.then(() => clearQueuedSendFailure(sessionId), (err) => {
           console.error("Queued message auto-dispatch failed:", err);
           handleQueuedSendFailure(sessionId, nextQueuedMessage, messageId, err);
         }).finally(() => {
