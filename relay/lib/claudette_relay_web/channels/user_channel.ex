@@ -10,7 +10,7 @@ defmodule ClaudetteRelayWeb.UserChannel do
 
   alias ClaudetteRelay.Protocol.Encoding
   alias ClaudetteRelay.Realtime.DeviceRegistry
-  alias ClaudetteRelayWeb.{Errors, Presence}
+  alias ClaudetteRelayWeb.{ActiveDevice, Errors, Presence}
 
   @doc "Internal topic on which a device channel tells this channel its `connectable`."
   def control_topic(device_id), do: "internal:presence:" <> Encoding.b64(device_id)
@@ -18,10 +18,12 @@ defmodule ClaudetteRelayWeb.UserChannel do
   @impl true
   def join("user:" <> account_id, payload, socket) do
     if account_id == socket.assigns.account_id do
-      version = payload["app_version"]
-      version = if is_binary(version) and byte_size(version) in 1..64, do: version, else: nil
-      send(self(), :after_join)
-      {:ok, assign(socket, :app_version, version)}
+      with :ok <- ActiveDevice.check_join(socket) do
+        version = payload["app_version"]
+        version = if is_binary(version) and byte_size(version) in 1..64, do: version, else: nil
+        send(self(), :after_join)
+        {:ok, assign(socket, :app_version, version)}
+      end
     else
       {:error, %{code: "unauthorized_topic", message: Errors.message(:unauthorized_topic)}}
     end

@@ -401,6 +401,12 @@ defmodule ClaudetteRelayWeb.PushTest do
         inc: [log_epoch: 1]
       )
 
+      # The waking device is in the new epoch, or its own event is refused.
+      Repo.update_all(
+        from(d in ClaudetteRelay.Schemas.Device, where: d.device_id == ^ctx.root.ed_pub),
+        inc: [epoch: 1]
+      )
+
       assert Push.registration(ctx.phone.ed_pub)
       wake(ctx)
       no_deliveries()
