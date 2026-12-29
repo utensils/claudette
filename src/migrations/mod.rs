@@ -484,4 +484,14 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("20261228175505_factory_waiting_sends.sql"),
         legacy_version: None,
     },
+    Migration {
+        id: "20261229142400_attribution_owner_acting",
+        sql: include_str!("20261229142400_attribution_owner_acting.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261229191806_chat_message_app_sent",
+        sql: include_str!("20261229191806_chat_message_app_sent.sql"),
+        legacy_version: None,
+    },
 ];

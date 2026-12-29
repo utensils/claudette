@@ -352,10 +352,10 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
             let value = ipc::call(
                 &info,
                 "steer_queued_chat_message",
-                serde_json::json!({
+                agent_hint(serde_json::json!({
                     "session_id": session,
                     "content": content,
-                }),
+                })),
             )
             .await?;
             output::print_json(&value)?;

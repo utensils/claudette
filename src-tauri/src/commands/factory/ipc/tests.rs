@@ -89,10 +89,11 @@ impl ManageHost for Rec {
     }
     async fn create_lead_workspace(
         &self,
-        repository_id: &str,
+        hold: &claudette::factory::workspace_hold::WorkspaceHold,
         _: &str,
         _: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace> {
+        let repository_id = hold.repository_id();
         self.log(format!("create_lead_workspace {repository_id}"));
         Err(CommandError::new("workspace_create_failed", "test host"))
     }

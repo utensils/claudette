@@ -92,6 +92,8 @@ export interface QueuedMessage {
   attachments?: AttachmentInput[];
   /** The bot run whose answer this message gives to the chat's agent. */
   answersRun?: string;
+  /** The app sends this by itself, so it is not saved as the owner's words. */
+  appSent?: boolean;
 }
 
 let queuedMessageFallbackCounter = 0;
@@ -173,6 +175,7 @@ export interface AgentInteractionSlice {
     mentionedFiles?: string[],
     attachments?: AttachmentInput[],
     answersRun?: string,
+    appSent?: boolean,
   ) => void;
   updateQueuedMessage: (
     sessionId: string,
@@ -302,7 +305,7 @@ export const createAgentInteractionSlice: StateCreator<
   queuedMessageEditing: {},
   queuedMessageSteering: {},
   queuedMessageSteeringContent: {},
-  setQueuedMessage: (sessionId, content, mentionedFiles, attachments, answersRun) =>
+  setQueuedMessage: (sessionId, content, mentionedFiles, attachments, answersRun, appSent) =>
     set((s) => ({
       queuedMessages: {
         ...s.queuedMessages,
@@ -314,6 +317,7 @@ export const createAgentInteractionSlice: StateCreator<
             mentionedFiles,
             attachments,
             ...(answersRun === undefined ? {} : { answersRun }),
+            ...(appSent ? { appSent } : {}),
           },
         ],
       },

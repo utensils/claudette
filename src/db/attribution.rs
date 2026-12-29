@@ -27,6 +27,11 @@ pub struct AttributionRow {
     pub device_id: Option<String>,
     pub display_name: Option<String>,
     pub own_account: bool,
+    /// The author acted as this machine's owner
+    /// ([`crate::remote_access::CallerContext::is_owner_acting`]). `false`
+    /// on rows from before this was recorded. Not enough to quote the row as
+    /// the owner's word: see [`crate::attribution::is_the_owners`].
+    pub owner_acting: bool,
 }
 
 /// Why a message attribution was not claimed.
@@ -45,7 +50,14 @@ impl From<rusqlite::Error> for ClaimMessageError {
 
 /// The actions a row may record. The table has no CHECK on `action`, so
 /// [`Database`] validates it here.
-pub const ACTIONS: &[&str] = &["prompt", "steer", "answer", "approval", "plan_approval"];
+pub const ACTIONS: &[&str] = &[
+    "prompt",
+    "steer",
+    "answer",
+    "approval",
+    "plan_approval",
+    "rename",
+];
 
 /// The author kinds a row may record. `agent` and `factory` are reserved
 /// for factory and agent attribution; nothing writes them yet. The table
@@ -58,7 +70,8 @@ fn invalid(what: &str, value: &str) -> rusqlite::Error {
 }
 
 const COLS: &str = "chat_session_id, action, message_id, tool_use_id, author_kind, session_id, \
-     device_name, account_id, account_fingerprint, device_id, display_name, own_account";
+     device_name, account_id, account_fingerprint, device_id, display_name, own_account, \
+     owner_acting";
 
 fn parse_row(row: &rusqlite::Row) -> rusqlite::Result<AttributionRow> {
     Ok(AttributionRow {
@@ -74,6 +87,7 @@ fn parse_row(row: &rusqlite::Row) -> rusqlite::Result<AttributionRow> {
         device_id: row.get(9)?,
         display_name: row.get(10)?,
         own_account: row.get::<_, i64>(11)? != 0,
+        owner_acting: row.get::<_, i64>(12)? != 0,
     })
 }
 
@@ -93,7 +107,7 @@ impl Database {
         self.conn.execute(
             &format!(
                 "{verb} INTO chat_attributions ({COLS}) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
             ),
             params![
                 row.chat_session_id,
@@ -108,6 +122,7 @@ impl Database {
                 row.device_id,
                 row.display_name,
                 i64::from(row.own_account),
+                i64::from(row.owner_acting),
             ],
         )
     }
@@ -146,8 +161,9 @@ impl Database {
         Ok(())
     }
 
-    /// Record who answered or approved a tool call. The first record for
-    /// a tool call and action wins.
+    /// Record who answered or approved a tool call, or renamed the chat
+    /// (`tool_use_id` is then `crate::attribution`'s key for the rename).
+    /// The first record for a key and action wins.
     pub fn record_tool_attribution(&self, row: &AttributionRow) -> rusqlite::Result<()> {
         self.insert_attribution(row, true)?;
         Ok(())
@@ -179,10 +195,23 @@ impl Database {
         &self,
         chat_session_id: &str,
     ) -> rusqlite::Result<Vec<AttributionRow>> {
+        let rows = self.chat_attributions_with_time(chat_session_id)?;
+        Ok(rows.into_iter().map(|(_, row)| row).collect())
+    }
+
+    /// [`Self::chat_attributions`], each with when it was recorded: the
+    /// database's clock and format, as in `chat_messages.created_at`.
+    pub fn chat_attributions_with_time(
+        &self,
+        chat_session_id: &str,
+    ) -> rusqlite::Result<Vec<(String, AttributionRow)>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {COLS} FROM chat_attributions WHERE chat_session_id = ?1 ORDER BY id"
+            "SELECT {COLS}, created_at FROM chat_attributions
+              WHERE chat_session_id = ?1 ORDER BY id"
         ))?;
-        let rows = stmt.query_map(params![chat_session_id], parse_row)?;
+        let rows = stmt.query_map(params![chat_session_id], |row| {
+            Ok((row.get("created_at")?, parse_row(row)?))
+        })?;
         rows.collect()
     }
 }
