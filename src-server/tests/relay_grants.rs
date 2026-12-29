@@ -33,7 +33,7 @@ use claudette_server::RpcHost;
 use claudette_server::host::StandaloneHost;
 use claudette_server::relay::start_acceptor;
 use claudette_server::relay_direct::DirectListenerConfig;
-use claudette_server::ws::ServerState;
+use claudette_server::ws::{AgentSessionState, QueuedMessage, ServerState};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -1328,6 +1328,75 @@ async fn a_second_spelling_naming_another_chat_is_not_stopped() {
         "{:?}",
         w.calls_of("stop_agent")
     );
+}
+
+/// #1149: the relay is untrusted, so a root it made up ends a teammate's
+/// session but must not kill the work it started. Only a verified
+/// revocation or the host user taking access away does that.
+#[tokio::test]
+async fn a_forged_root_ends_a_teammates_session_but_not_their_agent() {
+    let w = World::new().await;
+    w.grant_machine(Role::Collaborator);
+    let t = w.connect().await.unwrap();
+    let v = call(
+        &t,
+        "send_chat_message",
+        json!({"chat_session_id": w.chat_a, "content": "hi"}),
+    )
+    .await;
+    assert!(!refused(&v), "{v}");
+    assert_eq!(
+        w.acceptor.registry().all()[0].prompted_chats(),
+        vec![w.chat_a.clone()]
+    );
+    // Her turn runs (a stand-in process), with a prompt queued behind it.
+    let mut turn = claudette::process::command("sleep")
+        .arg("60")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    w.state.agents.write().await.insert(
+        w.chat_a.clone(),
+        AgentSessionState {
+            workspace_id: "wa".into(),
+            session_id: "s".into(),
+            turn_count: 1,
+            active_pid: turn.id(),
+            custom_instructions: None,
+            session_resolved_env: Default::default(),
+            persistent_session: None,
+            pending_permissions: Default::default(),
+            pending_message_queue: [QueuedMessage {
+                content: "next".into(),
+                message_id: None,
+                mentioned_files: Vec::new(),
+            }]
+            .into(),
+            spawn_signature: String::new(),
+            session_allowed_tools: Vec::new(),
+            session_plan_mode: false,
+            session_exited_plan: false,
+        },
+    );
+
+    // The relay swaps Kim's log for one under its own key and says so.
+    let m = identity();
+    w.relay.set_log(
+        w.kim_account,
+        vec![root_entry(&m, w.kim_account, DeviceKind::Desktop, "Kim's laptop", 1).unwrap()],
+    );
+    w.relay.announce_log_updated(w.kim_account);
+    assert_eq!(
+        ended_reason(&t).await.as_deref(),
+        Some(end_reason::DEVICE_LOG_ROLLBACK)
+    );
+    assert!(w.acceptor.registry().list().is_empty());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(w.calls_of("stop_agent").is_empty(), "the agent goes on");
+    assert!(turn.try_wait().unwrap().is_none(), "the turn still runs");
+    let agents = w.state.agents.read().await;
+    assert_eq!(agents[&w.chat_a].active_pid, turn.id());
+    assert_eq!(agents[&w.chat_a].pending_message_queue.len(), 1, "queue");
 }
 
 /// A teammate's (cross-account) session counts its path on the guest,

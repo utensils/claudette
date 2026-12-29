@@ -62,10 +62,18 @@ export function RelaySettings() {
       )}
       {status.log_problem && (
         <div className={`${styles.banner} ${styles.warning}`} role="status">
-          <span>
+          <div>
             <span className={styles.bannerTitle}>{t("relay_log_problem_title")}</span>{" "}
             {relayLogProblemText(t, status.log_problem)}
-          </span>
+            {status.log_problem.identity && (
+              <dl className={styles.identities} data-testid="relay-identities">
+                <dt>{t("relay_identity_pinned")}</dt>
+                <dd>{status.log_problem.identity.pinned}</dd>
+                <dt>{t("relay_identity_presented")}</dt>
+                <dd>{status.log_problem.identity.presented}</dd>
+              </dl>
+            )}
+          </div>
         </div>
       )}
 

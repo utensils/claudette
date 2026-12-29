@@ -24,9 +24,9 @@
 //! answers with a log that does not verify, is a rollback
 //! (`device_log_rollback`, §6.6): the connecting session is refused and
 //! every live session of that account ends, since the relay is shown to
-//! be withholding that account's log. A log under another root is handled
-//! alike, with `access_revoked` (§6.7): otherwise a relay could serve a
-//! made-up root to get around the rollback rule.
+//! be withholding that account's log. A log under another root (§6.7) is
+//! handled alike: otherwise a relay could serve a made-up root to get
+//! around the rollback rule. Neither stops the agents a session started.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -650,13 +650,10 @@ async fn establish(
                     floors.record(account, seq, hash);
                 }
                 tracing::warn!(target: "claudette::relay", %account, ?refused, "a guest reported a log head the relay will not serve; ending the account's sessions");
-                let reason = refused
-                    .refusal_reason()
-                    .unwrap_or(end_reason::DEVICE_LOG_ROLLBACK);
                 for s in registry.sessions_of_account(&account) {
-                    registry.end(&s, reason);
+                    registry.end(&s, end_reason::DEVICE_LOG_ROLLBACK);
                 }
-                registry.end(&session, reason);
+                registry.end(&session, end_reason::DEVICE_LOG_ROLLBACK);
             }
             Ok(refused) => {
                 tracing::info!(target: "claudette::relay", %account, ?refused, "could not verify a guest's log head; refusing the session");
@@ -771,7 +768,10 @@ pub(crate) async fn recheck_account(
                 continue;
             }
             GuestStatus::Revoked => end_reason::DEVICE_REVOKED,
-            GuestStatus::IdentityChanged => end_reason::ACCESS_REVOKED,
+            GuestStatus::NotPinned => end_reason::ACCESS_REVOKED,
+            // Not `access_revoked`: that stops the agents the session
+            // started, which an untrusted relay must not be able to do.
+            GuestStatus::IdentityChanged => end_reason::DEVICE_LOG_ROLLBACK,
         };
         for s in sessions.iter().filter(|s| s.guest.device_id == device) {
             if registry.end(s, reason) {

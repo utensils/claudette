@@ -99,10 +99,17 @@ export function relayErrorText(t: TFunction<"settings">, error: RelayUiError): s
 
 /** What is wrong with this device's own account list. A changed identity
  *  gets its own text here: the shared one is about two fingerprints the
- *  user compared, and says nothing about recovering the account. */
+ *  user compared, and says nothing about what to do first. */
 export function relayLogProblemText(t: TFunction<"settings">, problem: RelayUiError): string {
   if (problem.code === "identity_changed") return String(t("relay_log_problem_identity_changed"));
   return relayErrorText(t, problem);
+}
+
+/** Why connecting to a machine failed. The user compared no fingerprints
+ *  here, so a changed identity is the relay's doing, not a mismatch. */
+export function relayConnectErrorText(t: TFunction<"settings">, error: RelayUiError): string {
+  if (error.code === "identity_changed") return String(t("relay_connect_identity_changed"));
+  return relayErrorText(t, error);
 }
 
 /** The remote connection id of a relayed session to `deviceId`

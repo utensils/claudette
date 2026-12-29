@@ -20,7 +20,11 @@ pub struct RelayUiError {
     /// named): both, for the user to compare and, if the person really
     /// changed identity, forget the binding (#1268). Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fingerprints: Option<ErrorFingerprints>,
+    pub fingerprints: Option<Box<ErrorFingerprints>>,
+    /// For an account the relay serves under another root than the pinned
+    /// one (§6.7): both account fingerprints, for the user to read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity: Option<Box<IdentityFingerprints>>,
     /// For `share_unconfirmed`: the send that may be live, for the UI to
     /// offer withdrawing it. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -36,12 +40,22 @@ pub struct ErrorFingerprints {
     pub served: String,
 }
 
+/// The two identities of an account whose root changed (§6.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IdentityFingerprints {
+    /// The identity this device verified before.
+    pub pinned: String,
+    /// The identity the relay presents now.
+    pub presented: String,
+}
+
 impl RelayUiError {
     pub fn new(code: &str, message: impl Into<String>) -> Self {
         Self {
             code: code.to_string(),
             message: message.into(),
             fingerprints: None,
+            identity: None,
             send_id: None,
         }
     }
@@ -156,17 +170,29 @@ impl From<RelayError> for RelayUiError {
         };
         let fingerprints = match &e {
             RelayError::Trust(TrustError::FingerprintMismatch { expected, actual }) => {
-                Some(ErrorFingerprints {
+                Some(Box::new(ErrorFingerprints {
                     bound: crate::relay::device_log::format_fingerprint(expected),
                     served: crate::relay::device_log::format_fingerprint(actual),
-                })
+                }))
             }
+            _ => None,
+        };
+        let identity = match &e {
+            RelayError::Trust(TrustError::IdentityChanged {
+                pinned_fingerprint,
+                served_fingerprint,
+                ..
+            }) => Some(Box::new(IdentityFingerprints {
+                pinned: pinned_fingerprint.clone(),
+                presented: served_fingerprint.clone(),
+            })),
             _ => None,
         };
         Self {
             code: c,
             message,
             fingerprints,
+            identity,
             send_id: None,
         }
     }
@@ -198,6 +224,7 @@ impl From<SessionError> for RelayUiError {
             code: c,
             message,
             fingerprints: None,
+            identity: None,
             send_id: None,
         }
     }

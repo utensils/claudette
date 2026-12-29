@@ -24,7 +24,14 @@ use super::error::RelayError;
 /// [`TrustError::IdentityChanged`] only if the relay now serves a complete
 /// log that passes every rule of §6.3 under a root other than the pinned
 /// one. In every other case (the same root, a log that does not verify, a
-/// fetch that failed) `refused` stands.
+/// fetch that failed or took too long) `refused` stands.
+///
+/// This second fetch gets one reply timeout (10 s by default): sessions
+/// that must end wait for the answer. With the first fetch, a check takes
+/// at most four (40 s).
+///
+/// A rollback with a `served_seq` is not looked into: only a relay that did
+/// not answer from the entry it was asked for produces one.
 pub(super) async fn explain_refusal(
     inner: &Inner,
     ch: &ChannelsClient,
@@ -33,12 +40,20 @@ pub(super) async fn explain_refusal(
 ) -> RelayError {
     if !matches!(
         refused,
-        RelayError::Trust(TrustError::Fork { .. } | TrustError::Rollback { .. })
+        RelayError::Trust(
+            TrustError::Fork { .. }
+                | TrustError::Rollback {
+                    served_seq: None,
+                    ..
+                }
+        )
     ) {
         return refused;
     }
-    let change = fetch_log_with(inner, ch, account, 0)
+    let full = fetch_log_with(inner, ch, account, 0);
+    let change = tokio::time::timeout(inner.channels_config.reply_timeout, full)
         .await
+        .unwrap_or(Err(RelayError::Timeout))
         .and_then(|full| inner.pins.identity_change(account, &full));
     match change {
         Ok(Some(change)) => RelayError::Trust(TrustError::IdentityChanged {

@@ -8,6 +8,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use super::client::{Device, add_record, ready_host_a};
+use super::control;
 use super::fake::FakePhoenix;
 use super::{device_a, device_b, device_c, device_mallory};
 use crate::relay::RelayClient;
@@ -158,6 +159,61 @@ async fn only_a_verified_other_root_is_an_identity_change() {
     a.client.shutdown().await;
 }
 
+/// A relay that answers from entry 0 whatever it was asked proves nothing
+/// about the root: its answer is refused, never an identity change.
+#[tokio::test]
+async fn a_relay_that_ignores_since_seq_makes_no_identity_change() {
+    let phoenix = FakePhoenix::start().await;
+    let (a, account, log) = two_entry_own_pin(&phoenix).await;
+    phoenix.relay.lock().ignore_since = true;
+    for served in [
+        rewritten(account, 1),
+        rewritten(account, 2),
+        rewritten(account, 3),
+        log.clone(),
+    ] {
+        serve(&phoenix, account, &served);
+        let e = a.client.refresh_own_log().await.unwrap_err();
+        assert!(
+            matches!(
+                e,
+                RelayError::Trust(TrustError::Rollback { .. } | TrustError::Invalid(_))
+            ),
+            "{} entries: {e:?}",
+            served.len()
+        );
+    }
+    assert_eq!(a.client.own_pin().unwrap().unwrap().head().0, 1);
+    phoenix.relay.lock().ignore_since = false;
+    a.client.refresh_own_log().await.unwrap();
+    a.client.shutdown().await;
+}
+
+/// A pin of one entry is always asked from 0, and follows the same rule.
+#[tokio::test]
+async fn a_one_entry_pin_needs_a_verified_other_root_too() {
+    let phoenix = FakePhoenix::start().await;
+    let (a, account) = ready_host_a(&phoenix, "i5i5i5i5i5i5i5i5").await;
+    let pinned = a.client.own_pin().unwrap().unwrap();
+    for bad in 0..2 {
+        let mut log = rewritten(account, 2);
+        log[bad].signature[0] ^= 1;
+        serve(&phoenix, account, &log);
+        let e = a.client.refresh_own_log().await.unwrap_err();
+        assert!(
+            matches!(e, RelayError::Trust(TrustError::Invalid(_))),
+            "{e:?}"
+        );
+    }
+    serve(&phoenix, account, &rewritten(account, 2));
+    let e = a.client.refresh_own_log().await.unwrap_err();
+    assert!(
+        is_change_to_mallory(&e, account, &pinned.log().account_fingerprint()),
+        "{e:?}"
+    );
+    a.client.shutdown().await;
+}
+
 /// A guest reports a head the relay answers with another root: told apart
 /// from a rollback, and from an account that is simply not pinned.
 #[tokio::test]
@@ -171,11 +227,12 @@ async fn a_hello_head_answered_with_another_root_is_a_root_change() {
     let r = Signaling::check_peer_head(&a.client, other, 2, newer.hash()).await;
     assert!(matches!(r, PeerHead::RootChanged(_)), "{r:?}");
     assert!(!r.allows_session());
-    assert_eq!(r.refusal_reason(), Some("access_revoked"));
+    assert_eq!(r.refusal_reason(), Some("device_log_rollback"));
     a.client.shutdown().await;
 }
 
-/// The own log's problem reaches the UI as `identity_changed`.
+/// While the own root is rewritten the client is not ready, and what it
+/// finds is the identity change; the genuine log brings it back.
 #[tokio::test]
 async fn the_client_is_not_ready_while_the_own_root_is_rewritten() {
     let phoenix = FakePhoenix::start().await;
@@ -192,9 +249,77 @@ async fn the_client_is_not_ready_while_the_own_root_is_rewritten() {
         a.client.wait_ready(Duration::from_millis(800)).await,
         Err(RelayError::Timeout)
     );
+    let pinned = device_a().public_identity().fingerprint.clone();
+    let e = a.client.refresh_own_log().await.unwrap_err();
+    assert!(is_change_to_mallory(&e, account, &pinned), "{e:?}");
     // The genuine log again: the pin never moved, so it still holds.
     serve(&phoenix, account, &log);
     phoenix.drop_all();
     a.client.wait_ready(Duration::from_secs(5)).await.unwrap();
+    a.client.shutdown().await;
+}
+
+/// The state the UI shows: `log_problem` says `identity_changed` and
+/// carries both identities (§6.7).
+#[tokio::test]
+async fn the_status_shows_both_identities_of_a_rewritten_own_account() {
+    let phoenix = FakePhoenix::start().await;
+    let a = control::root(&phoenix, "i6i6i6i6i6i6i6i6").await;
+    let _b = control::join(&phoenix, &a, "i7i7i7i7i7i7i7i7", "Laptop").await;
+    let s = control::wait_for(&a.control, "two devices", |s| s.devices.len() == 2).await;
+    let account = s.account.unwrap();
+    let id = Uuid::parse_str(&account.account_id).unwrap();
+    serve(&phoenix, id, &rewritten(id, 2));
+    phoenix.drop_all();
+    let s = control::wait_for(&a.control, "the problem", |s| s.log_problem.is_some()).await;
+    assert!(!s.ready);
+    let problem = s.log_problem.unwrap();
+    assert_eq!(problem.code, "identity_changed");
+    let identity = problem.identity.expect("both identities");
+    assert_eq!(identity.pinned, account.fingerprint);
+    assert_eq!(
+        identity.presented,
+        device_mallory().public_identity().fingerprint
+    );
+    a.control.shutdown().await;
+}
+
+/// A relay that trickles a log cannot hold up the check: the fetch takes
+/// at most three reply timeouts, and looking for another root one more.
+#[tokio::test]
+async fn a_trickled_log_is_bounded() {
+    let phoenix = FakePhoenix::start().await;
+    let (a, account, log) = two_entry_own_pin(&phoenix).await;
+    let reply = super::client::client_config().reply_timeout;
+    {
+        let mut st = phoenix.relay.lock();
+        st.log_page_size = Some(1);
+        st.log_reply_delay = Some(reply * 2 / 5);
+    }
+    // From the pinned head: ten pages, four reply timeouts.
+    let mut long = log.clone();
+    for i in 2..11u64 {
+        let id = super::identity([i as u8; 32], [0x70 + i as u8; 32]);
+        let prev = long.last().unwrap().hash();
+        long.push(add_record(account, &device_a(), &id, i, prev, "X"));
+    }
+    serve(&phoenix, account, &long);
+    let start = std::time::Instant::now();
+    assert_eq!(
+        a.client.refresh_own_log().await.unwrap_err(),
+        RelayError::Timeout
+    );
+    assert!(start.elapsed() < reply * 7 / 2, "{:?}", start.elapsed());
+
+    // Two pages show a fork; the whole log has three, too many for the
+    // second fetch. The fork stands.
+    serve(&phoenix, account, &rewritten(account, 3));
+    assert_eq!(
+        a.client.refresh_own_log().await.unwrap_err(),
+        RelayError::Trust(TrustError::Fork { seq: 1 })
+    );
+    phoenix.relay.lock().log_reply_delay = None;
+    let e = a.client.refresh_own_log().await.unwrap_err();
+    assert_eq!(e.code(), Some("identity_changed"));
     a.client.shutdown().await;
 }

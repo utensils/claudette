@@ -113,7 +113,7 @@ async fn another_root_at_hello_ends_every_session_and_sets_the_floor() {
     for t in [&phone, &live] {
         assert_eq!(
             wait_for("the session's end", || t.ended_reason()).await,
-            end_reason::ACCESS_REVOKED
+            end_reason::DEVICE_LOG_ROLLBACK
         );
     }
     assert!(acceptor.registry().list().is_empty());

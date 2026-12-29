@@ -313,12 +313,19 @@ describe("RelaySettings", () => {
     const c = await render(
       makeStatus({
         ready: false,
-        log_problem: { code: "identity_changed", message: "changed" },
+        log_problem: {
+          code: "identity_changed",
+          message: "changed",
+          identity: { pinned: "11111 22222", presented: "33333 44444" },
+        },
       }),
     );
     expect(c.textContent).toContain("relay_log_problem_title");
     expect(c.textContent).toContain("relay_log_problem_identity_changed");
     expect(c.textContent).not.toContain("relay_error_identity_changed");
+    expect(c.querySelector("[data-testid='relay-identities']")?.textContent).toBe(
+      "relay_identity_pinned11111 22222relay_identity_presented33333 44444",
+    );
   });
 
   it("shows rollback and unavailable logs as localized problems", async () => {
