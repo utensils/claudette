@@ -136,7 +136,7 @@
 }
 
 /* Unavailable but focusable (`aria-disabled`); looks like `:disabled`. */
-.blocked {
+button.blocked {
   opacity: 0.5;
   cursor: not-allowed;
 }
