@@ -321,7 +321,8 @@ fn an_upgraded_database_reads_old_messages_as_the_local_users() {
     let db = Database::open_in_memory().unwrap();
     db.execute_batch(
         "DROP TABLE chat_attributions;
-         DELETE FROM schema_migrations WHERE id = '20261209204519_chat_attributions';",
+         DELETE FROM schema_migrations WHERE id IN
+             ('20261209204519_chat_attributions', '20261229142400_attribution_owner_acting');",
     )
     .unwrap();
     db.insert_repository(&make_repo("r1", "/tmp/repo1", "repo1"))
@@ -494,6 +495,7 @@ fn unknown_author_kinds_read_as_another_device() {
         device_id: None,
         display_name: None,
         own_account: false,
+        owner_acting: false,
     };
     assert_eq!(author_of_row(&row), Author::Other);
     assert!(
@@ -525,6 +527,8 @@ fn the_table_takes_later_author_kinds_and_rust_validates_them() {
         .unwrap();
     let rows = db.message_attributions(&["m-agent"]).unwrap();
     assert_eq!(rows["m-agent"].device_name, "");
+    // As a row an older release writes, which does not name the column.
+    assert!(!rows["m-agent"].owner_acting);
     assert_eq!(author_of_row(&rows["m-agent"]), Author::Other);
     // Writing through Rust refuses kinds and actions it does not know.
     let mut row = rows["m-agent"].clone();
@@ -630,5 +634,63 @@ fn author_line_lookalikes_are_defused_too() {
         "[Claudette",
     ] {
         assert!(!looks_like_context_line(plain), "{plain:?}");
+    }
+}
+
+/// #1377: a rename leaves a row when the caller is not acting as the owner,
+/// recorded before it runs and refused when it can't be. An owner's leaves
+/// none, like a rename at the machine itself.
+#[test]
+fn a_rename_by_someone_else_is_recorded_before_it_runs() {
+    let (_dir, path, chat) = world();
+    let db = Database::open(&path).unwrap();
+    let params = json!({ "chat_session_id": chat, "name": "New" });
+    let rename = |caller: &CallerContext, chat: &str| {
+        claim(&path, caller, "rename_chat_session", &params, Some(chat)).map(|p| p.is_none())
+    };
+    assert_eq!(rename(&phone(), &chat), Ok(true));
+    assert!(db.chat_attributions(&chat).unwrap().is_empty());
+
+    assert_eq!(rename(&kim(), &chat), Ok(true));
+    assert_eq!(rename(&kim(), &chat), Ok(true));
+    let rows = db.chat_attributions(&chat).unwrap();
+    assert_eq!(rows.len(), 1, "one row for each session: {rows:?}");
+    assert_eq!(rows[0].action, "rename");
+    assert_eq!(author_of_row(&rows[0]), kim_author());
+    assert!(!rows[0].owner_acting && rows[0].message_id.is_none());
+
+    // A chat that is gone is the host's error to give.
+    assert_eq!(rename(&kim(), "no-such-chat"), Ok(true));
+    db.conn()
+        .execute("DROP TABLE chat_attributions", [])
+        .unwrap();
+    assert!(matches!(
+        rename(&kim(), &chat),
+        Err(ClaimError::Unrecorded(_))
+    ));
+}
+
+/// Whether an author acted as the owner is the caller's role over the whole
+/// machine when it acted, never a request field.
+#[test]
+fn a_row_records_whether_its_author_acted_as_the_owner() {
+    let (_dir, path, chat) = world();
+    let db = Database::open(&path).unwrap();
+    let mut cleanup = phone();
+    cleanup.host_cleanup = true;
+    for (id, caller, owner) in [
+        ("a", phone(), true),
+        ("b", kim(), false),
+        ("c", cleanup, false),
+    ] {
+        let params = json!({
+            "chat_session_id": chat, "message_id": id, "owner_acting": true,
+        });
+        claim(&path, &caller, "send_chat_message", &params, Some(&chat)).unwrap();
+        assert_eq!(
+            db.message_attributions(&[id]).unwrap()[id].owner_acting,
+            owner,
+            "{id}"
+        );
     }
 }

@@ -27,6 +27,7 @@ use claudette::factory::recipe::{
 use claudette::factory::runs::{self, RunOutcome};
 use claudette::factory::state::{self, FactorySettingsPatch, NewFactory, NewTask, TaskPatch};
 use claudette::factory::usage::FactoryUsage;
+use claudette::factory::workspace_hold::WorkspaceHold;
 use claudette::factory::{FactoryError, journal, status};
 use claudette::mcp_supervisor::McpSupervisor;
 use claudette::model::{
@@ -280,9 +281,11 @@ pub(crate) trait FactoryHost {
     /// Create a workspace with `name` preserved (no branch auto-rename),
     /// running the repository's setup. When `branch_name_override` is `Some`,
     /// checks out that exact branch name (used for integration-branch mode).
+    /// Created in the repository `hold` holds; keep the hold until the
+    /// factory's rows name the workspace.
     async fn create_lead_workspace(
         &self,
-        repository_id: &str,
+        hold: &WorkspaceHold,
         name: &str,
         branch_name_override: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace>;
@@ -709,13 +712,10 @@ pub(crate) async fn create_factory_with<H: FactoryHost>(
     // The lead's workspace and chat exist, while the setup script runs,
     // before the factory's rows name them: held as the factory's until then,
     // so nobody but the owner can prompt the chat remotely meanwhile.
-    let hold = claudette::factory::workspace_hold::WorkspaceHold::begin(
-        host.db_path(),
-        &input.repository_id,
-    )?;
+    let hold = WorkspaceHold::begin(host.db_path(), &input.repository_id)?;
     let ws = host
         .create_lead_workspace(
-            &input.repository_id,
+            &hold,
             &lead_workspace_name(&plan.name),
             branch_name_override.as_deref(),
         )
@@ -998,12 +998,12 @@ impl FactoryHost for TauriHost<'_> {
 
     async fn create_lead_workspace(
         &self,
-        repository_id: &str,
+        hold: &WorkspaceHold,
         name: &str,
         branch_name_override: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace> {
         let created = crate::commands::workspace::create_workspace_inner(
-            repository_id,
+            hold.repository_id(),
             name,
             false,
             true,

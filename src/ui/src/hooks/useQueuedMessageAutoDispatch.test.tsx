@@ -98,6 +98,7 @@ describe("useQueuedMessageAutoDispatch", () => {
       queuedMessageEditing: {},
       queuedMessageSteering: {},
       queuedMessageSteeringContent: {},
+      botSendErrors: {},
       chatMessages: {},
       chatAttachments: {},
       promptStartTime: {},
@@ -184,6 +185,43 @@ describe("useQueuedMessageAutoDispatch", () => {
         content: "remote follow up",
       }),
     );
+  });
+
+  async function sendQueuedFromRemote(error: unknown) {
+    vi.mocked(sendRemoteCommand).mockRejectedValueOnce(error);
+    useAppStore.setState({
+      workspaces: [makeWorkspace("ws-a"), makeWorkspace("ws-b", "remote-1")],
+    });
+    useAppStore.getState().setQueuedMessage("session-b", "first");
+    useAppStore.getState().setQueuedMessage("session-b", "second");
+    await mountHook();
+    await act(async () => {
+      useAppStore.getState().updateChatSession("session-b", { agent_status: "Idle" });
+    });
+    await flushQueuedDispatch();
+    await flushQueuedDispatch();
+  }
+
+  it("puts a message the other machine refused back in the queue, held, and says why", async () => {
+    const refusal =
+      "Forbidden: this chat belongs to a factory, and only the Owner of this machine can prompt a factory's agents; this device is a Collaborator";
+    await sendQueuedFromRemote(refusal);
+
+    const state = useAppStore.getState();
+    expect(sendRemoteCommand).toHaveBeenCalledTimes(1);
+    expect(state.chatMessages["session-b"] ?? []).toEqual([]);
+    expect(state.queuedMessages["session-b"].map((m) => m.content)).toEqual(["first", "second"]);
+    expect(state.queuedMessageAutoDispatchPaused["session-b"]).toBe(true);
+    expect(state.botSendErrors["session-b"]).toBe(refusal);
+  });
+
+  it("says why a queued message failed, and keeps it in the chat when it may have arrived", async () => {
+    await sendQueuedFromRemote("Connection closed");
+
+    const state = useAppStore.getState();
+    expect(state.chatMessages["session-b"].map((m) => m.content)).toContain("first");
+    expect((state.queuedMessages["session-b"] ?? []).map((m) => m.content)).not.toContain("first");
+    expect(state.botSendErrors["session-b"]).toBe("Connection closed");
   });
 
   it("does not dispatch a queued message while that session is paused, edited, or steering", async () => {

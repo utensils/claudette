@@ -17,6 +17,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 use claudette::db::Database;
+use claudette::factory::workspace_hold::WorkspaceHold;
 use claudette::slash_commands::SlashCommand;
 
 use crate::commands::scheduling::DispatchOptions;
@@ -80,10 +81,11 @@ pub(crate) trait FactoryHost: AgentHost {
     /// setup script, returning once it is ready. When `base_branch_override`
     /// is `Some`, cuts the branch from that ref (e.g. a factory's integration branch).
     /// `on_row_created` gets the workspace id once its row exists, before
-    /// the UI hears of it and before setup runs.
+    /// the UI hears of it and before setup runs. Created in the repository
+    /// `hold` holds; keep the hold until a run names the workspace's chat.
     async fn create_workspace(
         &self,
-        repo_id: &str,
+        hold: &WorkspaceHold,
         name: &str,
         base_branch_override: Option<&str>,
         on_row_created: &OnRowCreated<'_>,
@@ -445,7 +447,7 @@ impl FactoryHost for TauriHost {
 
     async fn create_workspace(
         &self,
-        repo_id: &str,
+        hold: &WorkspaceHold,
         name: &str,
         base_branch_override: Option<&str>,
         on_row_created: &OnRowCreated<'_>,
@@ -453,7 +455,7 @@ impl FactoryHost for TauriHost {
         let state = self.app.state::<AppState>();
         let flags = WORKER_WORKSPACE;
         let out = crate::commands::workspace::create_workspace_inner(
-            repo_id,
+            hold.repository_id(),
             name,
             flags.skip_setup,
             flags.preserve_supplied_name,

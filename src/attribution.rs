@@ -2,7 +2,8 @@
 //!
 //! Every prompt, steer, answer and approval that a paired device or a
 //! relayed session sends is recorded with its author in
-//! `chat_attributions`. The local user (the GUI, the CLI, the scheduler)
+//! `chat_attributions`, and so is a chat renamed by one that is not acting
+//! as the owner. The local user (the GUI, the CLI, the scheduler)
 //! records nothing: an action without a row is theirs, which is also how
 //! everything from before this table reads.
 //!
@@ -43,6 +44,7 @@ pub enum Action {
     Answer,
     Approval,
     PlanApproval,
+    Rename,
 }
 
 impl Action {
@@ -53,6 +55,7 @@ impl Action {
             Action::Answer => "answer",
             Action::Approval => "approval",
             Action::PlanApproval => "plan_approval",
+            Action::Rename => "rename",
         }
     }
 
@@ -64,12 +67,12 @@ impl Action {
             "submit_agent_answer" => Some(Action::Answer),
             "submit_agent_approval" => Some(Action::Approval),
             "submit_plan_approval" => Some(Action::PlanApproval),
+            "rename_chat_session" => Some(Action::Rename),
             _ => None,
         }
     }
 
-    /// Prompts and steers create a chat message; the others resolve a
-    /// tool call.
+    /// Prompts and steers create a chat message; the others do not.
     fn creates_message(self) -> bool {
         matches!(self, Action::Prompt | Action::Steer)
     }
@@ -287,6 +290,7 @@ fn row_for(author: &Author, chat: &str, action: Action) -> AttributionRow {
         device_id: None,
         display_name: None,
         own_account: false,
+        owner_acting: false,
     };
     match author {
         Author::PairedDevice { device_name } => row.device_name = device_name.clone(),
@@ -329,12 +333,22 @@ pub fn author_of_row(row: &AttributionRow) -> Author {
     }
 }
 
+/// Whether recording failed because the chat does not exist (its foreign
+/// key): the host refuses the call too, so let it give its own error. Any
+/// other constraint failure is an error.
+fn is_missing_chat(e: &rusqlite::Error) -> bool {
+    e.sqlite_error()
+        .is_some_and(|e| e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY)
+}
+
 /// Start attributing an authorized remote call. `chat` is the chat the
 /// host acts on, read as that host reads it. Prompts and steers record
 /// their author now, before the message exists, so the message is never
 /// seen without it; answers and approvals are recorded by
-/// [`Pending::finish`] once they succeeded. `Ok(None)`: not an attributed
-/// call (or no chat named, which the host refuses anyway).
+/// [`Pending::finish`] once they succeeded. A rename by anyone not acting
+/// as the owner is recorded now too, and refused when it can't be: the
+/// title would pass for the owner's. `Ok(None)`: nothing left to record
+/// (or no chat named, which the host refuses anyway).
 pub fn claim(
     db_path: &Path,
     caller: &CallerContext,
@@ -351,6 +365,22 @@ pub fn claim(
     let author = Author::from_caller(caller);
     let mut row = row_for(&author, chat, action);
     row.session_id = Some(caller.session_id.clone());
+    row.owner_acting = caller.is_owner_acting();
+    if action == Action::Rename {
+        if !row.owner_acting {
+            // Not a tool call, but the table wants a key: one row for each
+            // session that renamed the chat. It stays if the rename then
+            // fails; an earlier one may have worked.
+            row.tool_use_id = Some(format!("rename:{}", caller.session_id));
+            let recorded = Database::open(db_path).and_then(|db| db.record_tool_attribution(&row));
+            match recorded {
+                Ok(()) => {}
+                Err(e) if is_missing_chat(&e) => {}
+                Err(e) => return Err(ClaimError::Unrecorded(e.to_string())),
+            }
+        }
+        return Ok(None);
+    }
     if action.creates_message() {
         let Some(message_id) = str_of(params, "message_id") else {
             // `normalize_params` always sets one; fail closed.
@@ -361,14 +391,7 @@ pub fn claim(
         match db.claim_message_attribution(&row) {
             Ok(()) => {}
             Err(ClaimMessageError::Taken) => return Err(ClaimError::MessageIdTaken),
-            // A chat that does not exist fails its foreign key: the host
-            // refuses the call too, so let it give its own error. Any
-            // other constraint failure is an error.
-            Err(ClaimMessageError::Db(rusqlite::Error::SqliteFailure(e, _)))
-                if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY =>
-            {
-                return Ok(None);
-            }
+            Err(ClaimMessageError::Db(e)) if is_missing_chat(&e) => return Ok(None),
             Err(ClaimMessageError::Db(e)) => return Err(ClaimError::Unrecorded(e.to_string())),
         }
     } else {

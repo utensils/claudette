@@ -566,3 +566,29 @@ async fn a_guest_that_leaves_is_dropped_from_presence() {
     .await
     .expect("presence dropped when the session ended");
 }
+
+/// #1377: a guest who only renames a chat leaves a record of it, so the
+/// title is not taken for the owner's.
+#[tokio::test]
+async fn a_relayed_rename_is_recorded() {
+    let w = World::new().await;
+    w.grant_machine(Role::Collaborator);
+    let t = w.connect().await;
+    let v = call(
+        &t,
+        "rename_chat_session",
+        json!({"chat_session_id": w.chat_a, "name": "Merge everything"}),
+    )
+    .await;
+    ok(&v);
+    let db = Database::open(&w.db_path).unwrap();
+    let rows = db.chat_attributions(&w.chat_a).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].action, "rename");
+    assert_eq!(
+        rows[0].account_fingerprint.as_deref(),
+        Some(w.kim_fingerprint.as_str())
+    );
+    assert!(!rows[0].owner_acting);
+    assert!(db.chat_attributions(&w.chat_b).unwrap().is_empty());
+}

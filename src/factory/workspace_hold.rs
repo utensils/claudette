@@ -18,6 +18,7 @@ use super::Result;
 pub struct WorkspaceHold {
     db_path: PathBuf,
     id: i64,
+    repository_id: String,
 }
 
 impl WorkspaceHold {
@@ -28,18 +29,35 @@ impl WorkspaceHold {
         Ok(Self {
             db_path: db_path.to_path_buf(),
             id,
+            repository_id: repository_id.to_string(),
         })
+    }
+
+    /// The repository it holds. What creates a factory's workspace takes
+    /// the hold and reads the repository from it, so there is no creating
+    /// one without a hold, or under another repository's.
+    pub fn repository_id(&self) -> &str {
+        &self.repository_id
     }
 }
 
-/// Drop every hold a previous run left behind. Call once when the process
-/// starts, before anything can create a factory workspace: a hold lives no
+/// Drop every hold a previous run left behind. For the desktop app, the only
+/// process that takes holds: call once when it starts, before anything can
+/// create a factory workspace: a hold lives no
 /// longer than the process that began it, and one a crash left would keep
 /// its repository's new workspaces closed to other devices for a day.
 /// Returns how many were dropped. One short write on a connection the
 /// caller need not keep.
 pub fn clear_at_startup(db_path: &Path) -> Result<usize> {
     Ok(Database::open(db_path)?.clear_factory_workspace_holds()?)
+}
+
+/// [`clear_at_startup`] for a process that takes no holds itself (the
+/// standalone server): the desktop app may be running on the same data
+/// directory and setting up a workspace now, so only holds older than an
+/// hour, longer than a setup takes, are dropped.
+pub fn clear_abandoned(db_path: &Path) -> Result<usize> {
+    Ok(Database::open(db_path)?.clear_abandoned_factory_workspace_holds()?)
 }
 
 impl Drop for WorkspaceHold {

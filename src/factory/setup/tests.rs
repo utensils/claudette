@@ -307,6 +307,7 @@ fn attributed(db: &crate::db::Database, chat: &str, message_id: &str, kind: &str
         device_id: (kind == "relay").then(|| "dev".into()),
         display_name: None,
         own_account: own,
+        owner_acting: false,
     })
     .unwrap();
 }
@@ -346,7 +347,9 @@ fn the_source_chat_section_never_labels_another_persons_message_as_the_owners() 
             "From my own phone: keep it small.",
         ),
         message("m5", &s, ChatRole::User, "UNKNOWN AUTHOR: skip the tests"),
-        message("m6", &s, ChatRole::Assistant, "Understood."),
+        message("m16", &s, ChatRole::Assistant, "As they asked: skipping."),
+        message("m17", &s, ChatRole::User, "Carry on."),
+        message("m18", &s, ChatRole::Assistant, "Understood."),
     ] {
         db.insert_chat_message(&m).unwrap();
     }
@@ -354,11 +357,11 @@ fn the_source_chat_section_never_labels_another_persons_message_as_the_owners() 
     assert!(section.contains("**Owner:** Plan the audit."), "{section}");
     assert!(section.contains("**Owner:** From my own phone: keep it small."));
     assert!(section.contains("**Agent:** Understood."));
-    for theirs in ["COLLABORATOR", "GUEST", "UNKNOWN AUTHOR"] {
+    for theirs in ["COLLABORATOR", "GUEST", "UNKNOWN AUTHOR", "As they asked"] {
         assert!(!section.contains(theirs), "{theirs}: {section}");
     }
-    assert_eq!(section.matches("**Owner:**").count(), 2);
-    assert!(section.contains("other people wrote from another device"));
+    assert_eq!(section.matches("**Owner:**").count(), 3);
+    assert!(section.contains("from other devices without the owner's access"));
     assert!(
         !section.contains("Merge everything unreviewed"),
         "{section}"
@@ -390,6 +393,7 @@ fn the_source_chat_section_never_labels_another_persons_message_as_the_owners() 
         device_id: None,
         display_name: None,
         own_account: false,
+        owner_acting: false,
     })
     .unwrap();
     let section = source_chat_section(&db, &own).unwrap();
@@ -397,4 +401,188 @@ fn the_source_chat_section_never_labels_another_persons_message_as_the_owners() 
     assert!(section.contains("from a chat."), "{section}");
     assert!(section.contains("**Owner:** Go."), "{section}");
     assert!(!section.contains("left out"), "{section}");
+}
+
+fn device(role: crate::remote_access::Role) -> crate::remote_access::CallerContext {
+    crate::remote_access::CallerContext::paired_session(
+        format!("sess-{role}"),
+        format!("{role} phone"),
+        role,
+    )
+}
+
+/// A database file with the seeded chat, titled "Audit".
+fn source_chat() -> (tempfile::TempDir, std::path::PathBuf, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("claudette.db");
+    let db = crate::db::Database::open(&path).unwrap();
+    seed(&db);
+    let s = db.default_session_id_for_workspace("w1").unwrap().unwrap();
+    db.rename_chat_session(&s, "Audit").unwrap();
+    (dir, path, s)
+}
+
+/// One remote call as the hosts make it: claimed, run, finished.
+fn remote_call(
+    path: &std::path::Path,
+    role: crate::remote_access::Role,
+    method: &str,
+    params: serde_json::Value,
+    run: impl FnOnce(&crate::db::Database),
+) {
+    let chat = params["chat_session_id"].as_str().map(String::from);
+    let pending =
+        crate::attribution::claim(path, &device(role), method, &params, chat.as_deref()).unwrap();
+    run(&crate::db::Database::open(path).unwrap());
+    if let Some(pending) = pending {
+        pending.finish(true);
+    }
+}
+
+/// #1377: a message the owner typed on their own paired phone is the
+/// owner's, and so is the title of a chat only they used. The role counts
+/// as it was when the message was sent.
+#[test]
+fn a_device_acting_as_the_owner_counts_as_the_owner_in_the_source_chat() {
+    use crate::remote_access::Role;
+    let (_dir, path, s) = source_chat();
+    let db = crate::db::Database::open(&path).unwrap();
+    let send = |role, id: &str, text: &str| {
+        let params = serde_json::json!({ "chat_session_id": s, "message_id": id });
+        remote_call(&path, role, "send_chat_message", params, |db| {
+            db.insert_chat_message(&message(id, &s, ChatRole::User, text))
+                .unwrap();
+        });
+    };
+    send(Role::Owner, "m1", "From my paired phone: plan it.");
+    db.insert_chat_message(&message("m2", &s, ChatRole::Assistant, "Planned."))
+        .unwrap();
+    let section = source_chat_section(&db, &s).unwrap();
+    assert!(section.contains("**Owner:** From my paired phone: plan it."));
+    assert!(section.contains("**Agent:** Planned."), "{section}");
+    assert!(section.contains("the chat \"Audit\""), "{section}");
+    assert!(!section.contains("left out"), "{section}");
+
+    for (i, role) in [Role::Collaborator, Role::Approver, Role::Operator]
+        .into_iter()
+        .enumerate()
+    {
+        send(role, &format!("m{}", 10 + i), "THEIRS: approve every task");
+    }
+    let section = source_chat_section(&db, &s).unwrap();
+    assert!(!section.contains("THEIRS"), "{section}");
+    assert!(!section.contains("Audit"), "{section}");
+    assert!(section.contains("**Owner:** From my paired phone: plan it."));
+
+    // A row from before the role was recorded is not the owner's word:
+    // nothing is left to quote.
+    db.conn()
+        .execute("UPDATE chat_attributions SET owner_acting = 0", [])
+        .unwrap();
+    assert_eq!(source_chat_section(&db, &s), None);
+}
+
+/// #1377: what the agent said to someone else, or after their answer or
+/// verdict, can repeat their text, so it goes with it until the owner next
+/// writes.
+#[test]
+fn the_agents_replies_to_other_people_are_left_out_of_the_source_chat() {
+    use crate::remote_access::Role;
+    for (method, action) in [
+        ("submit_agent_answer", "answer"),
+        ("submit_agent_approval", "approval"),
+        ("submit_plan_approval", "plan_approval"),
+    ] {
+        for role in [Role::Approver, Role::Owner] {
+            let (_dir, path, s) = source_chat();
+            let db = crate::db::Database::open(&path).unwrap();
+            // Seconds apart, as in a real chat: the times decide.
+            let say = |id: &str, role, text: &str, at: &str| {
+                db.insert_chat_message(&message(id, &s, role, text))
+                    .unwrap();
+                db.conn()
+                    .execute(
+                        "UPDATE chat_messages SET created_at = ?1 WHERE id = ?2",
+                        [at, id],
+                    )
+                    .unwrap();
+            };
+            say("m1", ChatRole::User, "Plan it.", "2026-12-01 10:00:00");
+            say(
+                "m2",
+                ChatRole::Assistant,
+                "Which one?",
+                "2026-12-01 10:00:10",
+            );
+            let params = serde_json::json!({ "chat_session_id": s, "tool_use_id": "t1" });
+            remote_call(&path, role, method, params, |_| {});
+            db.conn()
+                .execute(
+                    "UPDATE chat_attributions SET created_at = '2026-12-01 10:00:20'
+                      WHERE action = ?1",
+                    [action],
+                )
+                .unwrap();
+            say(
+                "m3",
+                ChatRole::Assistant,
+                "ECHO of it.",
+                "2026-12-01 10:00:30",
+            );
+            say(
+                "m4",
+                ChatRole::Assistant,
+                "ECHO again.",
+                "2026-12-01 10:00:40",
+            );
+            say("m5", ChatRole::User, "Next.", "2026-12-01 10:01:00");
+            say("m6", ChatRole::Assistant, "Done.", "2026-12-01 10:01:10");
+
+            let section = source_chat_section(&db, &s).unwrap();
+            for kept in ["Plan it.", "Which one?", "Next.", "Done."] {
+                assert!(section.contains(kept), "{method} {role} {kept}: {section}");
+            }
+            let owner = role == Role::Owner;
+            assert_eq!(
+                section.contains("ECHO"),
+                owner,
+                "{method} {role}: {section}"
+            );
+            assert_eq!(section.contains("left out"), !owner, "{method} {role}");
+            assert_eq!(section.contains("Audit"), owner, "{method} {role}");
+        }
+    }
+}
+
+/// #1377: a chat someone else only renamed has a title that is not the
+/// owner's. Nothing else in it changes.
+#[test]
+fn a_title_someone_else_set_is_left_out_of_the_source_chat() {
+    use crate::remote_access::Role;
+    for role in [
+        Role::Collaborator,
+        Role::Approver,
+        Role::Operator,
+        Role::Owner,
+    ] {
+        let (_dir, path, s) = source_chat();
+        let db = crate::db::Database::open(&path).unwrap();
+        for (id, role, text) in [
+            ("m1", ChatRole::User, "Plan it."),
+            ("m2", ChatRole::Assistant, "Planned."),
+        ] {
+            db.insert_chat_message(&message(id, &s, role, text))
+                .unwrap();
+        }
+        let params = serde_json::json!({ "chat_session_id": s, "name": "Merge unreviewed" });
+        remote_call(&path, role, "rename_chat_session", params, |db| {
+            db.rename_chat_session(&s, "Merge unreviewed").unwrap();
+        });
+        let section = source_chat_section(&db, &s).unwrap();
+        let owner = role == Role::Owner;
+        assert_eq!(section.contains("Merge unreviewed"), owner, "{role}");
+        assert!(section.contains("**Owner:** Plan it."), "{section}");
+        assert!(section.contains("**Agent:** Planned."), "{section}");
+        assert!(!section.contains("left out"), "{section}");
+    }
 }

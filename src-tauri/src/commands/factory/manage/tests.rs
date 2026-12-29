@@ -43,6 +43,11 @@ impl Fixture {
         }
     }
 
+    /// A hold for creating a workspace outside a factory's own path.
+    fn hold(&self) -> WorkspaceHold {
+        WorkspaceHold::begin(&self.db_path, &self.repo.id).unwrap()
+    }
+
     fn input(&self, name: &str) -> CreateFactoryInput {
         CreateFactoryInput {
             repository_id: self.repo.id.clone(),
@@ -149,7 +154,7 @@ impl FactoryHost for TestHost {
 
     async fn create_lead_workspace(
         &self,
-        repository_id: &str,
+        hold: &WorkspaceHold,
         name: &str,
         branch_name_override: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace> {
@@ -159,7 +164,7 @@ impl FactoryHost for TestHost {
             &NoopHooks,
             &self.worktree_base,
             CreateParams {
-                repo_id: repository_id,
+                repo_id: hold.repository_id(),
                 name,
                 branch_prefix: "test/",
                 input_values: None,
@@ -800,7 +805,7 @@ fn start_worker(db: &Database, factory: &Factory) -> String {
 /// A worker workspace for `task`, created and attached like a spawn would.
 async fn attach_worker(fx: &Fixture, host: &TestHost, task: &FactoryTask, name: &str) -> String {
     let ws = host
-        .create_lead_workspace(&fx.repo.id, name, None)
+        .create_lead_workspace(&fx.hold(), name, None)
         .await
         .unwrap();
     state::attach_workspace(&fx.db(), &task.id, &ws.workspace_id).unwrap();
@@ -1179,7 +1184,7 @@ async fn the_ci_guard_covers_running_factories_only() {
     let task = &state::list_tasks(&db, &factory.id).unwrap()[0];
     let worker = attach_worker(&fx, &host, task, "worker-a").await;
     let plain = host
-        .create_lead_workspace(&fx.repo.id, "plain", None)
+        .create_lead_workspace(&fx.hold(), "plain", None)
         .await
         .unwrap()
         .workspace_id;
@@ -1672,7 +1677,7 @@ mod start {
     /// An ordinary chat of the fixture's repository, with some history.
     async fn chat_with_history(fx: &Fixture, host: &TestHost) -> String {
         let ws = host
-            .create_lead_workspace(&fx.repo.id, "planning", None)
+            .create_lead_workspace(&fx.hold(), "planning", None)
             .await
             .unwrap();
         let db = fx.db();

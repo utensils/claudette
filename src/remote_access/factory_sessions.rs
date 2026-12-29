@@ -698,6 +698,65 @@ mod tests {
         assert_eq!(clear_at_startup(&path).unwrap(), 0);
     }
 
+    /// The standalone server may start on the desktop app's data directory
+    /// while the app is setting a workspace up: it drops only holds too old
+    /// to be in use (#1377).
+    #[test]
+    fn a_server_starting_beside_the_app_leaves_its_live_holds() {
+        use crate::factory::workspace_hold::{WorkspaceHold, clear_abandoned};
+        let (_dir, path, _) = fx();
+        let db = Database::open(&path).unwrap();
+        let caller = paired(Role::Collaborator);
+        std::mem::forget(WorkspaceHold::begin(&path, "r2").unwrap());
+        db.conn()
+            .execute(
+                "UPDATE factory_workspace_holds SET created_at = datetime('now', '-61 minutes')",
+                [],
+            )
+            .unwrap();
+        let live = WorkspaceHold::begin(&path, "r1").unwrap();
+        db.conn()
+            .execute(
+                "UPDATE factory_workspace_holds SET created_at = datetime('now', '-50 minutes')
+                  WHERE repository_id = 'r1'",
+                [],
+            )
+            .unwrap();
+        let chat = new_workspace_chat(&db, "setting-up", "r1");
+        assert_eq!(clear_abandoned(&path).unwrap(), 1);
+        assert!(!check(&caller, &path, "send_chat_message", &chat));
+        assert!(!db.factory_is_creating_workspace_in("r2").unwrap());
+        drop(live);
+        assert!(check(&caller, &path, "send_chat_message", &chat));
+    }
+
+    /// A factory's workspace is closed without a gap: by the hold it was
+    /// created under, then by the run that names its chat, whichever way the
+    /// two overlap. (The desktop's hosts can only create one from a hold:
+    /// their `create_workspace` takes it.)
+    #[test]
+    fn a_hold_hands_over_to_the_run_that_names_the_chat() {
+        use crate::factory::workspace_hold::WorkspaceHold;
+        let (_dir, path, factory_id) = fx();
+        let db = Database::open(&path).unwrap();
+        let caller = paired(Role::Operator);
+        let closed = |chat: &str| !check(&caller, &path, "send_chat_message", chat);
+        let factory = crate::factory::state::get_factory(&db, &factory_id).unwrap();
+        let task = add_task(&db, &factory, "t3");
+        let run = plan_ok(&db, &factory, Some(&task), RoleKind::Implement);
+
+        let hold = WorkspaceHold::begin(&path, "r1").unwrap();
+        assert_eq!(hold.repository_id(), "r1");
+        let chat = new_workspace_chat(&db, "fresh", hold.repository_id());
+        assert_eq!(factory_closure(&db, &chat).unwrap(), Some(Closed::Setup));
+        mark_running(&db, &run.id, "fresh", &chat).unwrap();
+        assert_eq!(factory_closure(&db, &chat).unwrap(), Some(Closed::Factory));
+        assert!(closed(&chat));
+        drop(hold);
+        assert!(closed(&chat));
+        assert_eq!(factory_closure(&db, &chat).unwrap(), Some(Closed::Factory));
+    }
+
     fn confined(
         caller: &CallerContext,
         path: &Path,
