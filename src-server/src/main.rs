@@ -176,14 +176,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             print_devices(&config.paired_devices());
         }
         Some(Commands::SetRole { device, role }) => {
-            let device = ServerConfig::edit_file(&config_path, |config| {
+            let device = ServerConfig::edit_existing_file(&config_path, |config| {
                 config.set_device_role(device, *role)
             })??;
             println!("{} ({}) is now {}.", device.name, device.id, device.role);
         }
         Some(Commands::Revoke { device }) => {
-            let device =
-                ServerConfig::edit_file(&config_path, |config| config.revoke_device(device))??;
+            let device = ServerConfig::edit_existing_file(&config_path, |config| {
+                config.revoke_device(device)
+            })??;
             println!("Revoked {} ({}).", device.name, device.id);
         }
         None => {

@@ -131,7 +131,7 @@ A paired device is always checked against `server.toml`. If the file is deleted 
 Editing `server.toml` by hand has two traps:
 
 - **An edit that doesn't parse does nothing and is overwritten.** If you remove a device or lower its role and make a syntax error in the same save, the last valid version comes back and the device keeps the access it had. Save the edit again without the error, then check it with `claudette-server devices`. The `revoke` and `set-role` subcommands avoid this.
-- **The server doesn't restore an old list over a newer one.** If a subcommand changed the file and it was then lost or broken before the server read the change, the server leaves it alone and refuses paired devices. Put a valid file back, or delete it and restart the server, after which every device has to pair again.
+- **The server doesn't restore an old list over a newer one.** If a subcommand changed the file and it was then lost or broken before the server read the change, the server leaves it alone and refuses paired devices. Put a valid file back, or delete it and restart the server, after which every device has to pair again. The server can only tell while `server.toml.lock` is in place: if both files are deleted, it restores what it last read.
 
 ## Security
 

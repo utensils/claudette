@@ -228,16 +228,35 @@ impl ServerConfig {
         Ok((result, stamp))
     }
 
+    /// [`Self::edit_file`] for a change to one device, which only an existing
+    /// config can hold. Fails when there is none: a running server would take
+    /// a new, empty one as every device revoked.
+    pub fn edit_existing_file<R>(
+        path: &Path,
+        edit: impl FnOnce(&mut ServerConfig) -> R,
+    ) -> Result<R, Box<dyn std::error::Error>> {
+        Self::require_file(path)?;
+        let mut lock = lock_config(path, Instant::now() + CONFIG_LOCK_WAIT)?;
+        let mut config = Self::parse(&std::fs::read_to_string(path)?, path)?;
+        let result = edit(&mut config);
+        lock.save(path, &toml::to_string_pretty(&config)?)?;
+        Ok(result)
+    }
+
+    fn require_file(path: &Path) -> Result<(), String> {
+        if path.exists() {
+            return Ok(());
+        }
+        Err(format!(
+            "no server config at {} (start claudette-server once to create it)",
+            path.display()
+        ))
+    }
+
     /// Read the config at `path` under the cross-process lock, without
     /// creating or changing anything. Fails when there is no config yet.
     pub fn read_file(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        if !path.exists() {
-            return Err(format!(
-                "no server config at {} (start claudette-server once to create it)",
-                path.display()
-            )
-            .into());
-        }
+        Self::require_file(path)?;
         let _lock = lock_config(path, Instant::now() + CONFIG_LOCK_WAIT)?;
         Ok(Self::parse(&std::fs::read_to_string(path)?, path)?)
     }

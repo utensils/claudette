@@ -823,6 +823,70 @@ async fn a_repair_that_could_not_be_saved_works_later() {
     returns_and_is_served(&f, &token).await.unwrap();
 }
 
+/// A valid hand edit counts even when the server can't save its own form of
+/// the file: a removed device or a lower role ends the connection, and a
+/// repair once saving works again does not bring the old access back.
+#[tokio::test]
+async fn a_removal_by_hand_counts_while_nothing_can_be_saved() {
+    // A directory where the temporary file goes fails every save, for root
+    // and on Windows too; a read-only directory is how it really happens.
+    for read_only in [false, cfg!(unix)] {
+        let f = setup().await;
+        let (a, kept) = pair(&f, "laptop").await;
+        let (b, removed) = pair(&f, "phone").await;
+        let laptop = f.device_id("laptop").await;
+        let mut edited = f.on_disk();
+        assert!(edited.revoke_session(&removed));
+        edited.set_device_role(&laptop, Role::Viewer).unwrap();
+        // Not what the server would write itself.
+        let edited = format!(
+            "# edited by hand\n{}",
+            toml::to_string_pretty(&edited).unwrap()
+        );
+        let block = |on: bool| {
+            let dir = f.config_path.parent().unwrap();
+            if read_only {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = if on { 0o555 } else { 0o755 };
+                    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+                }
+            } else if on {
+                std::fs::create_dir(dir.join("server.toml.tmp")).unwrap();
+            } else {
+                std::fs::remove_dir(dir.join("server.toml.tmp")).unwrap();
+            }
+        };
+        block(true);
+        std::fs::write(&f.config_path, &edited).unwrap();
+        let mut ended = Vec::new();
+        for t in [&a, &b] {
+            let mut closed = t.closed();
+            let wait = closed.wait_for(|c| *c);
+            ended.push(
+                tokio::time::timeout(Duration::from_secs(5), wait)
+                    .await
+                    .is_ok(),
+            );
+        }
+        let not_saved = std::fs::read_to_string(&f.config_path).unwrap() == edited;
+        damage(&f, Some(b"not toml ["));
+        let while_broken = returns_and_is_served(&f, &removed).await;
+        block(false);
+        let after = returns_and_is_served(&f, &removed).await;
+
+        assert_eq!(ended, [true, true], "{read_only}: still connected");
+        assert!(while_broken.is_err() && after.is_err(), "{read_only}");
+        assert!(not_saved || read_only, "the save was meant to fail");
+        assert_eq!(f.on_disk().sessions.len(), 1, "{read_only}");
+        let back = connect(&f).await;
+        back.authenticate_session(&kept).await.unwrap();
+        let resp = send(&back, "spawn_pty", json!({})).await;
+        assert_eq!(resp["error"]["data"]["role"], "viewer", "{resp}");
+    }
+}
+
 /// While the lock is stuck, a removal made by hand still ends the device's
 /// connection, and a repair afterwards does not bring the device back.
 #[tokio::test]
@@ -841,6 +905,27 @@ async fn a_removal_by_hand_counts_while_the_config_lock_is_stuck() {
     assert!(back.is_err(), "a repair brought the device back");
     assert!(ended.is_ok(), "the removed device stayed connected");
     returns_and_is_served(&f, &kept).await.unwrap();
+}
+
+/// With `server.toml` gone, a subcommand about one device must not create
+/// an empty one: a running server would take it as every device revoked.
+#[tokio::test]
+async fn a_subcommand_about_a_device_does_not_create_a_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("server.toml");
+    for args in [&["revoke", "abc"][..], &["set-role", "abc", "viewer"]] {
+        let out = claudette::process::std_command(env!("CARGO_BIN_EXE_claudette-server"))
+            .arg("--config")
+            .arg(&config)
+            .args(args)
+            .env("CLAUDETTE_LOG_DIR", dir.path().join("logs"))
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
+        assert!(!config.exists(), "{args:?} created a config");
+        assert!(err.contains("no server config at"), "{args:?}: {err}");
+    }
 }
 
 /// A subcommand that fails says what file and what to do, in plain words,

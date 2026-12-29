@@ -272,14 +272,13 @@ impl Pairing {
             return;
         };
         tracing::warn!(target: "claudette::ws", error = %e, "pairing config sync failed");
-        if matches!(e, StoreError::Lock(_)) {
-            self.read_unlocked().await;
-        }
+        self.read_unlocked().await;
     }
 
-    /// Pick up a valid file without the lock, when the lock can't be had. A
-    /// device removed by hand must not stay connected, or come back with a
-    /// later repair, because some process sits on the lock.
+    /// Pick up a valid file without the lock or a save, when either can't be
+    /// had. A device removed by hand must not stay connected, or come back
+    /// with a later repair, because some process sits on the lock or the disk
+    /// is full.
     async fn read_unlocked(&self) {
         let mut loaded = self.loaded.lock().await;
         let path = self.path.clone();
