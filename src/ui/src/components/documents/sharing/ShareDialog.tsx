@@ -261,6 +261,7 @@ export function ShareDialog({
                   </li>
                 ))}
               </ul>
+              <span className={styles.hint}>{t("share.result_sent_hint")}</span>
               <span className={styles.hint}>{t("share.relay_expires", { date: expires.date })}</span>
             </div>
           )}
