@@ -50,6 +50,9 @@ pub struct TeamsFake {
     /// Tell a member who leaves nothing: no `team_member_left` push and no
     /// `phx_close` of its team topic (a relay that only answers).
     pub silent_leave: bool,
+    /// Refuse every `team_leave` as if the caller were not a member, and
+    /// change nothing.
+    pub deny_leave: bool,
 }
 
 fn frame(topic: &str, event: &str, payload: Value) -> Message {
@@ -270,6 +273,9 @@ pub fn handle(
             Ok(json!({}))
         }
         "team_leave" => {
+            if st.teams_fake.deny_leave {
+                return Err("unauthorized");
+            }
             let team = member_of(st, &s("team_id"), me.account)?;
             drop_member(st, team, me.account, "left");
             Ok(json!({}))

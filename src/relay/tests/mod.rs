@@ -33,6 +33,7 @@ mod sign_out;
 mod signaling;
 mod teams;
 mod teams_invites;
+mod teams_leave;
 mod tokens;
 mod vectors;
 
