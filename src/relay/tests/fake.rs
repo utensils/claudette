@@ -89,6 +89,8 @@ pub struct FakeState {
     /// Page size for `device_log_get` (the relay pages at 1000).
     pub log_page_size: Option<usize>,
     pub log_get_calls: usize,
+    /// Refuse every `device_log_get` with this code.
+    pub log_get_error: Option<&'static str>,
     /// Serve from seq 0 whatever `since_seq` asks for.
     pub ignore_since: bool,
     /// Tamper with the tokens the refresh and device-key endpoints issue.
@@ -985,6 +987,9 @@ fn handle_push(
             let account = Uuid::parse_str(payload["account_id"].as_str().unwrap_or("")).unwrap();
             let since = payload["since_seq"].as_u64().unwrap_or(0) as usize;
             st.log_get_calls += 1;
+            if let Some(code) = st.log_get_error {
+                return Err(code);
+            }
             let log = match st.served_logs.get(&account) {
                 Some(o) => o.clone(),
                 None => st

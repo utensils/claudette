@@ -996,3 +996,109 @@ async fn an_outright_refusal_keeps_the_binding_against_a_forged_log() {
     a.client.shutdown().await;
     b.client.shutdown().await;
 }
+
+/// The cached list alone keeps a hidden team in the pre-redeem snapshot:
+/// Home is not among the known teams here (another process on the same
+/// database removed it), and the relay hides it from the redeem's own list.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hidden_team_only_in_the_cached_list_is_not_left() {
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    let (a, _sean_id) = sean(&phoenix).await;
+    let (b, kim_id) = kim(&phoenix).await;
+    let home = b.client.create_team("Home").await.unwrap();
+    let team = a.client.create_team("Platform").await.unwrap();
+    let invite = a.client.create_link_invite(team, None).await.unwrap();
+    let link = InviteLink::parse(invite.url.as_ref().unwrap().expose()).unwrap();
+    b.client.inner.teams.synced().await;
+    // No sync runs from here on, so none drops Home from the cache or
+    // remembers it again.
+    b.client.inner.teams.stop_worker();
+    b.client.inner.pins.forget_known_team(home).unwrap();
+    let cached = b.client.teams_snapshot();
+    assert!(cached.teams.iter().any(|t| t.team_id == home));
+
+    let redeemed = Arc::new(AtomicBool::new(false));
+    {
+        let mut st = phoenix.relay.lock();
+        let flag = Arc::clone(&redeemed);
+        st.teams_fake.tamper_redeem = Some(Box::new(move |r| {
+            flag.store(true, Ordering::SeqCst);
+            r["team_id"] = json!("not-a-uuid");
+        }));
+        let flag = Arc::clone(&redeemed);
+        let hidden = json!(home.to_string());
+        st.teams_fake.tamper_list = Some(Box::new(move |r| {
+            if !flag.load(Ordering::SeqCst) {
+                let teams = r["teams"].as_array_mut().unwrap();
+                teams.retain(|t| t["team_id"] != hidden);
+            }
+        }));
+    }
+    b.client.redeem_invite_link(&link).await.unwrap_err();
+    let quarantined = b.client.inner.pins.quarantined().unwrap();
+    assert!(!quarantined.contains(&home), "{quarantined:?}");
+    assert!(quarantined.contains(&team), "the link's team is");
+    let members = phoenix.relay.lock().teams_fake.teams[&home].members.clone();
+    assert_eq!(members, vec![kim_id], "Kim is still in Home");
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}
+
+/// Kim joined through a targeted invite, and then a check could not be
+/// run: the relay limits the rate of log reads (§15). Nothing failed a
+/// check, so the membership is kept, as on a transport error (§12.3).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_targeted_accept_keeps_the_team_when_the_log_read_is_rate_limited() {
+    targeted_accept_with_an_unrun_check(false).await;
+}
+
+/// The same when the local database cannot store the inviter's pin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_targeted_accept_keeps_the_team_on_a_database_error() {
+    targeted_accept_with_an_unrun_check(true).await;
+}
+
+async fn targeted_accept_with_an_unrun_check(database: bool) {
+    let phoenix = FakePhoenix::start().await;
+    enable_teams(&phoenix);
+    let (a, _sean_id) = sean(&phoenix).await;
+    let (b, kim_id) = kim(&phoenix).await;
+    let team = a.client.create_team("Platform").await.unwrap();
+    let invite = a
+        .client
+        .create_targeted_invite(team, kim_id, None)
+        .await
+        .unwrap();
+    wait_teams(&b, "the invite", |s| {
+        s.invites.iter().any(|i| i.invite_id == invite.invite_id)
+    })
+    .await;
+    if database {
+        rusqlite::Connection::open(b.client.inner.pins.db_path())
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER no_pins BEFORE INSERT ON relay_pins
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .unwrap();
+    } else {
+        phoenix.relay.lock().log_get_error = Some("rate_limited");
+    }
+    let err = b
+        .client
+        .accept_team_invite(invite.invite_id)
+        .await
+        .unwrap_err();
+    if database {
+        assert!(matches!(err, RelayError::Db(_)), "{err:?}");
+    } else {
+        assert_eq!(err.remote_code(), Some(&ErrorCode::RateLimited), "{err:?}");
+    }
+    let quarantined = b.client.inner.pins.quarantined().unwrap();
+    assert!(!quarantined.contains(&team), "quarantined after {err:?}");
+    let members = phoenix.relay.lock().teams_fake.teams[&team].members.clone();
+    assert!(members.contains(&kim_id), "left after {err:?}");
+    a.client.shutdown().await;
+    b.client.shutdown().await;
+}

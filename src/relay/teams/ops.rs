@@ -17,11 +17,22 @@ use super::wire::TeamList;
 use super::{Contact, ForgetBinding, Proposal, TeamsSnapshot, pin_teammate};
 use crate::relay::device_log::{Pin, TrustError, check_fingerprint};
 use crate::relay::encoding::b64;
-use crate::relay::error::RelayError;
+use crate::relay::error::{ErrorCode, RelayError};
 use crate::relay::pins::VerifiedBy;
 use crate::relay::signaling::{PendingConnect, build_connect_request};
 use crate::relay::{AccountStatus, RelayClient};
 use crate::remote_access::Role;
+
+/// Whether `e` says that a targeted invite's checks could not be run, not
+/// that one failed: the relay did not answer, it limits the rate of our
+/// requests (§15, log reads above all), or the local database failed. A
+/// relay that answers `rate_limited` on purpose gains nothing over one that
+/// does not answer.
+fn check_not_run(e: &RelayError) -> bool {
+    e.is_transport()
+        || matches!(e, RelayError::Db(_))
+        || e.remote_code() == Some(&ErrorCode::RateLimited)
+}
 
 /// A team this device just joined through an invite.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -302,7 +313,9 @@ impl RelayClient {
     /// A transport error (a dropped reply, a network blip) is not a failed
     /// check: the membership is kept and the next sync pins the inviter on
     /// first use as for any teammate (#1256). A targeted invite carries no
-    /// fingerprint (D66), so leaving would protect nothing.
+    /// fingerprint (D66), so leaving would protect nothing. The same holds
+    /// for the other errors that only say a check could not be run
+    /// ([`check_not_run`]).
     pub async fn accept_team_invite(&self, invite_id: Uuid) -> Result<JoinedTeam, RelayError> {
         let own = self.teams_account().await?;
         let _hold = self.inner.teams.begin_redeem();
@@ -322,7 +335,7 @@ impl RelayClient {
         };
         match checked {
             Ok(j) => self.after_redeem(j),
-            Err(e) if e.is_transport() => {
+            Err(e) if check_not_run(&e) => {
                 tracing::warn!(target: "claudette::relay", error = %e, "could not finish accepting a team invite; keeping the membership");
                 Err(e)
             }
