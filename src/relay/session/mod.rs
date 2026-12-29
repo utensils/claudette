@@ -367,10 +367,10 @@ pub(crate) fn parse_head(hello: &Value) -> Result<(Uuid, u64, [u8; 32]), Session
 
 /// The `head` of this device's own hello (§10.5). A device with no own pin
 /// has none to report and must not send a null one: it gets `NotEnrolled`
-/// and starts no session.
+/// (or the error that kept the pin from being read) and starts no session.
 pub(crate) fn hello_head(signaling: &dyn Signaling) -> Result<Value, SessionError> {
     let pin = signaling
-        .own_pin()
+        .own_pin()?
         .ok_or(SessionError::Relay(crate::relay::RelayError::NotEnrolled))?;
     let (seq, hash) = pin.head();
     Ok(json!({

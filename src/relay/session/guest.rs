@@ -245,8 +245,9 @@ async fn connect_impl(
     // pinned contact's.
     let checked = match (host_account, signaling.own_pin()) {
         (Some(account), _) => verify_peer_head(signaling, account, &host_hello).await,
-        (None, Some(pin)) => verify_peer_head(signaling, pin.account_id(), &host_hello).await,
-        (None, None) => Err(SessionError::Relay(crate::relay::RelayError::NotEnrolled)),
+        (None, Ok(Some(pin))) => verify_peer_head(signaling, pin.account_id(), &host_hello).await,
+        (None, Ok(None)) => Err(SessionError::Relay(crate::relay::RelayError::NotEnrolled)),
+        (None, Err(e)) => Err(SessionError::Relay(e)),
     };
     let refused = match checked {
         Ok(PeerHead::Current) => None,

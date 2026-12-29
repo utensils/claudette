@@ -43,9 +43,9 @@ impl Signaling for SlowVerify {
     fn identity(&self) -> Arc<DeviceIdentity> {
         self.inner.identity()
     }
-    fn own_pin(&self) -> Option<Pin> {
+    fn own_pin(&self) -> Result<Option<Pin>, RelayError> {
         if self.pinless {
-            return None;
+            return Ok(None);
         }
         self.inner.own_pin()
     }
