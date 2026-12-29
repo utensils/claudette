@@ -85,6 +85,20 @@ pub struct WorkspaceInfo {
     /// before the repo is wired); the runtime treats `None` as "no
     /// repo overrides apply".
     pub repo_id: Option<String>,
+    /// Whether the workspace's code may run. `None` (repo-level and test
+    /// contexts) leaves the decision to the marker at `worktree_path`.
+    /// Workspace call sites pass [`crate::code_trust::for_workspace`].
+    pub code_trust: Option<crate::model::CodeTrust>,
+}
+
+impl WorkspaceInfo {
+    /// The state every gate acts on.
+    pub fn effective_code_trust(&self) -> crate::model::CodeTrust {
+        crate::code_trust::effective(
+            self.code_trust.unwrap_or(crate::model::CodeTrust::Trusted),
+            std::path::Path::new(&self.worktree_path),
+        )
+    }
 }
 
 /// Default per-`host.exec` and per-operation timeout when neither the
@@ -571,6 +585,12 @@ async fn host_exec_streaming(
     command.args(&args);
     command.current_dir(&ctx.workspace_info.worktree_path);
     apply_hermetic_env(&mut command, ctx);
+    // `gh` and `glab` run git here themselves.
+    crate::code_trust::git_guard::guard_command_env(
+        &mut command,
+        std::path::Path::new(&ctx.workspace_info.worktree_path),
+    )
+    .await;
     command.kill_on_drop(true);
     command.stdout(std::process::Stdio::piped());
     command.stderr(std::process::Stdio::piped());
@@ -774,6 +794,12 @@ async fn host_exec(
     // implemented in the shared [`apply_hermetic_env`] helper so
     // host.exec and host.exec_streaming stay in sync.
     apply_hermetic_env(&mut command, ctx);
+    // `gh` and `glab` run git here themselves.
+    crate::code_trust::git_guard::guard_command_env(
+        &mut command,
+        std::path::Path::new(&ctx.workspace_info.worktree_path),
+    )
+    .await;
     command.kill_on_drop(true);
     command.stdout(std::process::Stdio::piped());
     command.stderr(std::process::Stdio::piped());
@@ -966,6 +992,35 @@ mod tests {
             "expected `cargo --version` stdout to start with \"cargo \", got: {stdout:?}",
         );
         assert_eq!(result.get::<i32>("code").unwrap(), 0);
+    }
+
+    /// `gh` and `glab` run git themselves, so a plugin's command in an
+    /// untrusted worktree must carry the git overrides.
+    #[tokio::test]
+    async fn exec_in_an_untrusted_worktree_carries_the_git_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let wt = dir.path().to_string_lossy().into_owned();
+        let init = crate::process::command("git")
+            .args(["init", "-q", &wt])
+            .status()
+            .await
+            .unwrap();
+        assert!(init.success());
+        let mut ctx = make_test_ctx();
+        ctx.allowed_clis = vec!["git".to_string()];
+        ctx.workspace_info.worktree_path = wt;
+        let lua = create_lua_vm(ctx).unwrap();
+        for call in ["exec", "exec_streaming"] {
+            let run = format!(
+                r#"return host.{call}("git", {{"config", "--get", "submodule.recurse"}}).stdout"#
+            );
+            std::fs::remove_file(dir.path().join(".git/claudette-untrusted")).ok();
+            let trusted: String = lua.load(&run).eval_async().await.unwrap();
+            assert_ne!(trusted.trim(), "false", "{call}");
+            crate::code_trust::write_marker(dir.path()).unwrap();
+            let untrusted: String = lua.load(&run).eval_async().await.unwrap();
+            assert_eq!(untrusted.trim(), "false", "{call}");
+        }
     }
 
     #[tokio::test]

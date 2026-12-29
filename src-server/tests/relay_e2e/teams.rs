@@ -46,6 +46,7 @@ fn seed_two_workspaces(account: &Account) -> (String, String, String) {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: claudette::model::CodeTrust::Trusted,
     };
     let (wa, wb) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
     db.insert_workspace(&ws(&wa, &repo_a.id, "alpha")).unwrap();

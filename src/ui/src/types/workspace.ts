@@ -29,6 +29,10 @@ export interface Workspace {
    *  Optional because a paired server from an older release omits it;
    *  absent means awake. */
   sleeping?: boolean;
+  /** `untrusted` while the workspace holds a stranger's code (a fork PR)
+   *  the user has not allowed. Optional for the same reason as `sleeping`;
+   *  read it through `isCodeUntrusted`. */
+  code_trust?: "trusted" | "untrusted";
   /** Non-null when this workspace belongs to a remote connection. */
   remote_connection_id: string | null;
 }

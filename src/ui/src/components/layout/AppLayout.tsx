@@ -5,6 +5,8 @@ import {
 } from "../../stores/useAppStore";
 import { selectTerminalViewActive } from "../../stores/slices/terminalSlice";
 import { Sidebar } from "../sidebar/Sidebar";
+import { AllowCodeRequestDialog } from "./AllowCodeRequestDialog";
+import { UntrustedCodeBanner } from "./UntrustedCodeBanner";
 import { ChatPanel } from "../chat/ChatPanel";
 import { FactoryWorkspaceFrame } from "../factory/FactoryWorkspaceFrame";
 import { DiffViewer } from "../diff/DiffViewer";
@@ -36,6 +38,7 @@ import { useAutoUpdater } from "../../hooks/useAutoUpdater";
 import { useWorkspaceFileWatcher } from "../../hooks/useWorkspaceFileWatcher";
 import { useWorkspaceEnvironmentPreparation } from "../../hooks/useWorkspaceEnvironmentPreparation";
 import { useQueuedMessageAutoDispatch } from "../../hooks/useQueuedMessageAutoDispatch";
+import { useWorkspaceTurns } from "../chat/bots/workspaceTurn";
 import { useDocumentsSync } from "../../hooks/useDocumentsSync";
 import styles from "./AppLayout.module.css";
 
@@ -70,6 +73,7 @@ export function AppLayout() {
   useAutoUpdater();
   useWorkspaceFileWatcher();
   useWorkspaceEnvironmentPreparation();
+  useWorkspaceTurns();
   useQueuedMessageAutoDispatch();
   useDocumentsSync();
 
@@ -214,6 +218,9 @@ export function AppLayout() {
                 <TerminalView workspaceId={schedulerOpen ? null : selectedWorkspaceId} />
               </div>
             </div>
+            {!schedulerOpen && !documentsOpen && selectedWorkspaceId && (
+              <UntrustedCodeBanner key={selectedWorkspaceId} workspaceId={selectedWorkspaceId} />
+            )}
           </div>
           {!schedulerOpen && !documentsOpen && selectedWorkspaceId && documentPane && (
             <DocumentPane
@@ -248,6 +255,7 @@ export function AppLayout() {
         </div>
       </div>
       <ModalRouter />
+      <AllowCodeRequestDialog />
       {fuzzyFinderOpen && <FuzzyFinder />}
       {commandPaletteOpen && <CommandPalette />}
       <ToastContainer />

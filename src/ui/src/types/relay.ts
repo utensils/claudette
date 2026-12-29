@@ -123,6 +123,9 @@ export interface RelayUiError {
   /** A log whose fingerprint contradicts the one a link bound: both, for
    *  the user to compare and forget the binding (issue 1268). */
   fingerprints?: { bound: string; served: string };
+  /** An account the relay serves under another identity than the one this
+   *  device verified (`identity_changed`, §6.7): both fingerprints. */
+  identity?: { pinned: string; presented: string };
   /** With `share_unconfirmed`: the send that may be live, to withdraw. */
   send_id?: string;
 }

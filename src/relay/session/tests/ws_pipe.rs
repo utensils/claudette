@@ -200,3 +200,35 @@ async fn an_unknown_pipe_endpoint_fails_cleanly() {
         .unwrap_err();
     assert!(err.to_string().contains("4001"), "{err}");
 }
+
+/// The relay's close code on a paired pipe is there once the pipe ends.
+#[tokio::test]
+async fn a_paired_pipe_keeps_the_relays_close_code() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/pipe/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+        let _ = ws.next().await;
+        let paired = json!({"status": "paired", "pipe_id": Uuid::new_v4().to_string()});
+        ws.send(Message::Text(paired.to_string().into()))
+            .await
+            .unwrap();
+        let _ = ws
+            .close(Some(tokio_tungstenite::tungstenite::protocol::CloseFrame {
+                code: 4010.into(),
+                reason: "revoked".into(),
+            }))
+            .await;
+        // Keep the socket until the client answered the close.
+        while let Some(Ok(_)) = ws.next().await {}
+    });
+    let mut pipe = open_ws_pipe(&url, &Secret::new("t"), PipeTimings::default())
+        .await
+        .unwrap();
+    let end = tokio::time::timeout(Duration::from_secs(20), pipe.rx.recv())
+        .await
+        .expect("the pipe ends");
+    assert_eq!(end, None);
+    assert_eq!(pipe.close.code(), Some(4010));
+}

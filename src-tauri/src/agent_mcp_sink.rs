@@ -125,6 +125,16 @@ async fn handle_payload(
     ) {
         return BridgeResponse::err(refusal);
     }
+    let payload =
+        match crate::commands::workflow::bot_payload(&app, &chat_session_id, payload).await {
+            Ok(answered) => return answered,
+            Err(payload) => *payload,
+        };
+    if let Some(refusal) =
+        crate::agent_mcp_documents::review_write_refusal(&payload, &db_path, &chat_session_id)
+    {
+        return refusal;
+    }
     match payload {
         payload @ (BridgePayload::DocSearch(_)
         | BridgePayload::DocGuide
@@ -845,15 +855,21 @@ fn spawn_monitor_tailer(
                 }
             }
             if !lines.is_empty() {
-                wait_for_session_idle(&app, &chat_session_id).await;
                 let prompt = monitor_event_prompt(&task_id, until.as_deref(), &lines);
-                if let Err(err) = crate::commands::scheduling::dispatch_prompt_to_session(
-                    app.clone(),
-                    chat_session_id.clone(),
-                    prompt,
-                )
-                .await
-                {
+                // The lines are read only once, so a bot that edits files in
+                // the workspace must not cost the agent its event.
+                let sent = crate::commands::workflow::turn::retry_while_busy(|| {
+                    let (app, session) = (app.clone(), chat_session_id.clone());
+                    let prompt = prompt.clone();
+                    async move {
+                        wait_for_session_idle(&app, &session).await;
+                        crate::commands::scheduling::dispatch_prompt_to_session(
+                            app, session, prompt,
+                        )
+                        .await
+                    }
+                });
+                if let Err(err) = sent.await {
                     tracing::warn!(
                         target: "claudette::scheduling",
                         workspace_id = %workspace_id,

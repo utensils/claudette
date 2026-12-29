@@ -55,6 +55,9 @@ pub struct StallInputs {
     /// their completion turn about to be injected). Their runs are waiting
     /// on their own work, not silent.
     pub background_sessions: HashSet<String>,
+    /// Runs whose prompt waits for a bot that edits files in the workspace.
+    /// Their agent has nothing to do yet, so they are not silent.
+    pub waiting_runs: HashSet<String>,
     /// Newest in-memory activity observed per chat session. May be ahead of
     /// the run's persisted `last_activity_at` until the supervisor flushes it.
     pub session_activity: HashMap<String, DateTime<Utc>>,
@@ -69,6 +72,7 @@ impl Default for StallInputs {
             steerable_sessions: HashSet::new(),
             busy_sessions: HashSet::new(),
             background_sessions: HashSet::new(),
+            waiting_runs: HashSet::new(),
             session_activity: HashMap::new(),
             case_insensitive_paths: cfg!(any(target_os = "macos", windows)),
         }
@@ -234,7 +238,7 @@ pub fn silent_seconds_with(
 /// active, the silence reached the threshold, its session has no background
 /// task still running, and a lead run is mid-turn.
 pub fn silence(run: &FactoryRun, ctx: &StallContext<'_>) -> Option<i64> {
-    if !ctx.moving() {
+    if !ctx.moving() || ctx.inputs.waiting_runs.contains(&run.id) {
         return None;
     }
     if run

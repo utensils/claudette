@@ -5,7 +5,11 @@ import {
   approveKey,
   blockedOutside,
   laneView,
+  leadDecisions,
   leadLine,
+  needFullText,
+  needHasMore,
+  needItemKey,
   needView,
   notRunning,
   pulseFor,
@@ -16,7 +20,7 @@ import {
   tilesFor,
   waitsView,
 } from "./overviewModel";
-import { makeHealth, makeLaneRun, makeLanes, makeNeed, makeNext, makeOverview, makeStall } from "./overviewFixtures";
+import { makeDecision, makeHealth, makeLaneRun, makeLanes, makeNeed, makeNext, makeOverview, makeStall } from "./overviewFixtures";
 
 const pulse = (over: Partial<FactoryOverview>) => pulseFor(makeOverview(over));
 
@@ -336,5 +340,69 @@ describe("blockedOutside", () => {
     expect(
       blockedOutside([makeNext("a", { kind: "blocked", reason: "x" }), makeNext("b", { kind: "blocked", reason: "y" })]),
     ).toEqual({ count: 2, reason: "x" });
+  });
+});
+
+describe("leadDecisions", () => {
+  it("prefers full overview decisions when present", () => {
+    const full = [makeDecision(5, { text: "Full text", reason: "Because" }), makeDecision(4)];
+    const snap = makeSnapshot({}, { recent_decisions: [{ event_id: 1, seq: 1, task_id: null, summary: "Old", created_at: "2026-12-07T08:00:00Z" }] });
+    expect(leadDecisions(makeOverview({ decisions: full }), snap)).toEqual(full);
+  });
+
+  it("falls back to snapshot recent_decisions sorted newest first for older backends", () => {
+    const snap = makeSnapshot(
+      {},
+      {
+        recent_decisions: [
+          { event_id: 2, seq: 2, task_id: null, summary: "Second", created_at: "2026-12-07T08:00:00Z" },
+          { event_id: 5, seq: 5, task_id: null, summary: "Fifth", created_at: "2026-12-07T10:00:00Z" },
+          { event_id: 3, seq: 3, task_id: null, summary: "Third", created_at: "2026-12-07T09:00:00Z" },
+        ],
+      },
+    );
+    expect(leadDecisions(makeOverview(), snap).map((d) => [d.seq, d.text, d.reason])).toEqual([
+      [5, "Fifth", null],
+      [3, "Third", null],
+      [2, "Second", null],
+    ]);
+  });
+
+  it("returns empty when neither overview nor snapshot has decisions", () => {
+    expect(leadDecisions(makeOverview({ decisions: [] }), makeSnapshot())).toEqual([]);
+  });
+});
+
+describe("need detail helpers", () => {
+  it("falls back to summary when body is absent or blank", () => {
+    expect(needFullText(makeNeed({ summary: "Short action" }))).toBe("Short action");
+    expect(needFullText(makeNeed({ summary: "Short action", body: null }))).toBe("Short action");
+    expect(needFullText(makeNeed({ summary: "Short action", body: "   " }))).toBe("Short action");
+    expect(needHasMore(makeNeed({ summary: "Short action" }))).toBe(false);
+    expect(needHasMore(makeNeed({ summary: "Short action", body: "Short action" }))).toBe(false);
+  });
+
+  it("returns the full body and flags hasMore when truncated or multi-line", () => {
+    const truncated = makeNeed({
+      summary: "Add vars: NATS_URL, NATS_…",
+      body: "Add vars: NATS_URL, NATS_NKEY_SEED, NATS_SUBJECT",
+    });
+    expect(needFullText(truncated)).toBe("Add vars: NATS_URL, NATS_NKEY_SEED, NATS_SUBJECT");
+    expect(needHasMore(truncated)).toBe(true);
+
+    const multiline = makeNeed({
+      summary: "Add the CI secret",
+      body: "Add the CI secret\nStep 1: open settings\nStep 2: paste token",
+    });
+    expect(needFullText(multiline)).toBe("Add the CI secret\nStep 1: open settings\nStep 2: paste token");
+    expect(needHasMore(multiline)).toBe(true);
+  });
+
+  it("builds stable keys preferring event_id, then run_id, then fallback tuple", () => {
+    expect(needItemKey(makeNeed({ event_id: 42, run_id: "r1" }), 0)).toBe("event:42");
+    expect(needItemKey(makeNeed({ event_id: null, run_id: "r1" }), 0)).toBe("run:r1");
+    expect(needItemKey(makeNeed({ event_id: null, run_id: null, task_id: "t1", since: "2026-12-07T09:00:00Z" }), 2)).toBe(
+      "action:t1:2026-12-07T09:00:00Z:2",
+    );
   });
 });

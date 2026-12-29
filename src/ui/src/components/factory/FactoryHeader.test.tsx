@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   pauseFactory: vi.fn(),
   resumeFactory: vi.fn(),
+  completeFactory: vi.fn(),
   getFactory: vi.fn(),
   listFactoryTasks: vi.fn(),
   listFactoryRuns: vi.fn(),
@@ -254,10 +255,88 @@ describe("FactoryHeader", () => {
     expect(mocks.resumeFactory).toHaveBeenCalledWith("f1");
   });
 
-  it("offers neither Pause nor Resume once the factory is completed", async () => {
-    await render(makeSnapshot({}, { status: "completed" }));
-    expect(container.textContent).not.toContain("header.pause");
-    expect(container.textContent).not.toContain("header.resume");
+  it("offers neither Pause, Resume nor Complete once the factory is completed or archived", async () => {
+    for (const status of ["completed", "archived"] as const) {
+      await render(makeSnapshot({}, { status }), undefined, "board", { status });
+      expect(container.textContent).not.toContain("header.pause");
+      expect(container.textContent).not.toContain("header.resume");
+      expect(container.querySelector('[data-testid="factory-complete-btn"]')).toBeNull();
+    }
+  });
+
+  it("asks to confirm before completing a factory, supports cancel, and refreshes on confirm", async () => {
+    mocks.completeFactory.mockResolvedValue(makeFactory("f1", { status: "completed" }));
+    await render(makeSnapshot({}, { active_runs: [makeRunSummary("lead", null, { role_kind: "lead" })] }));
+
+    const completeBtn = () => container.querySelector<HTMLButtonElement>('[data-testid="factory-complete-btn"]');
+    const confirmBtn = () => container.querySelector<HTMLButtonElement>('[data-testid="factory-complete-confirm"]');
+
+    expect(completeBtn()?.disabled).toBe(false);
+    await act(async () => {
+      completeBtn()!.click();
+    });
+    expect(mocks.completeFactory).not.toHaveBeenCalled();
+    expect(confirmBtn()).not.toBeNull();
+
+    // Cancel dismisses the inline confirmation without completing.
+    const cancel = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "common.cancel",
+    )!;
+    await act(async () => {
+      cancel.click();
+    });
+    expect(mocks.completeFactory).not.toHaveBeenCalled();
+    expect(confirmBtn()).toBeNull();
+
+    // Confirming calls completeFactory once and refreshes.
+    await act(async () => {
+      completeBtn()!.click();
+    });
+    await act(async () => {
+      confirmBtn()!.click();
+    });
+    expect(mocks.completeFactory).toHaveBeenCalledWith("f1");
+    expect(mocks.getFactory).toHaveBeenCalledWith("f1");
+  });
+
+  it("disables Complete while any non-lead run is active and explains why", async () => {
+    await render(
+      makeSnapshot(
+        {},
+        {
+          active_runs: [
+            makeRunSummary("lead", null, { role_kind: "lead" }),
+            makeRunSummary("w1", "t1", { role_kind: "implement" }),
+          ],
+        },
+      ),
+    );
+    const completeBtn = container.querySelector<HTMLButtonElement>('[data-testid="factory-complete-btn"]')!;
+    expect(completeBtn.disabled).toBe(true);
+    expect(completeBtn.title).toBe("header.complete_active_runs");
+  });
+
+  it("shows a failed complete as the command's message and prevents double submit", async () => {
+    let rejectComplete: (err: unknown) => void = () => {};
+    mocks.completeFactory.mockReturnValue(new Promise((_, reject) => (rejectComplete = reject)));
+    await render(makeSnapshot());
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="factory-complete-btn"]')!.click();
+    });
+    const confirm = container.querySelector<HTMLButtonElement>('[data-testid="factory-complete-confirm"]')!;
+    await act(async () => {
+      confirm.click();
+      confirm.click();
+    });
+    expect(mocks.completeFactory).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      rejectComplete({ code: "factory_has_active_runs", message: "factory f1 has 1 unsettled run(s); settle them first" });
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "factory f1 has 1 unsettled run(s); settle them first",
+    );
   });
 
   it("shows a failed pause as the command's message", async () => {

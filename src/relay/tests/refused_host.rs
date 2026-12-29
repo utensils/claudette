@@ -98,7 +98,9 @@ async fn a_refused_host_ends_a_revoked_guests_session_once_it_is_back() {
             server_name: "Host".into(),
             app_version: "test".into(),
             timings: SessionTimings {
-                recheck: Duration::from_millis(50),
+                // Each re-check verifies a log, which is slow in a debug
+                // build: much closer together, they starve this runtime.
+                recheck: Duration::from_millis(500),
                 ..SessionTimings::default()
             },
             direct: None,
@@ -138,7 +140,7 @@ async fn a_refused_host_ends_a_revoked_guests_session_once_it_is_back() {
         .unwrap()
     });
     // Several re-checks run, and none can reach the relay.
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
     assert!(!session.is_ended(), "a failed re-check ends nothing");
 
     phoenix.relay.lock().refuse_sockets = None;

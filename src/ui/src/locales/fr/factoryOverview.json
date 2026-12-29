@@ -3,7 +3,8 @@
   "load_error": "Impossible de charger la vue d'ensemble : {{message}}",
   "retry": "Réessayer",
   "common": {
-    "cancel": "Annuler"
+    "cancel": "Annuler",
+    "close": "Fermer"
   },
   "link": {
     "needs_you_one": "{{count}} élément a besoin de vous. Voir dans Vue d'ensemble",
@@ -94,6 +95,9 @@
     "action_task": "Pour {{title}}",
     "mark_done": "Marquer comme fait",
     "add_note": "Ajouter une note",
+    "read_full": "Tout lire",
+    "detail_action_title": "Action requise",
+    "waiting_for": "En attente depuis {{duration}}",
     "open_task": "Ouvrir la tâche",
     "unblocks_one": "débloque {{count}}",
     "unblocks_other": "débloque {{count}}",
@@ -119,6 +123,8 @@
     "stalled": "Le lead semble bloqué.",
     "no_decisions": "Aucune décision pour l'instant.",
     "decision_no": "D-{{seq}}",
+    "decisions_aria": "Décisions du lead",
+    "decision_reason": "Raison : {{reason}}",
     "ask_placeholder": "Demandez ou dites quelque chose au lead…",
     "ask_aria": "Écrire au lead",
     "no_session": "Le lead n'a pas encore de session à qui écrire.",

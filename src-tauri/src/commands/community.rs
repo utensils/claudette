@@ -292,7 +292,7 @@ pub async fn community_list_installed(
 
     // Plugins. The wire `kind` lives in `.install_meta.json` so the
     // listing always returns a valid wire form (theme | plugin:scm |
-    // plugin:env-provider | plugin:language-grammar) even when the
+    // plugin:env-provider | plugin:language-grammar | plugin:decision) even when the
     // on-disk plugin.json is missing or unparseable. Display fields
     // (name/author/license) still come from the manifest when readable
     // and fall back to the directory name otherwise.
@@ -578,32 +578,15 @@ async fn resolve_install_roots(state: &State<'_, AppState>) -> Result<InstallRoo
     })
 }
 
-async fn rehydrate_plugin_registry(state: &State<'_, AppState>) -> Result<(), String> {
+async fn rehydrate_plugin_registry(state: &AppState) -> Result<(), String> {
     let plugin_dir = {
         let r = state.plugins.read().await;
         r.plugin_dir.clone()
     };
     let new_registry = claudette::plugin_runtime::PluginRegistry::discover(&plugin_dir);
 
-    // Restore disabled state + setting overrides — same shape as
-    // reseed_bundled_plugins. This is the documented hydration
-    // pattern; if we add another reload site we should factor it
-    // into a helper on PluginRegistry.
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    if let Ok(entries) = db.list_app_settings_with_prefix("plugin:") {
-        for (key, value) in entries {
-            let rest = &key["plugin:".len()..];
-            if let Some((plugin_name, tail)) = rest.split_once(':') {
-                if tail == "enabled" && value == "false" {
-                    new_registry.set_disabled(plugin_name, true);
-                } else if let Some(setting_key) = tail.strip_prefix("setting:")
-                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(&value)
-                {
-                    new_registry.set_setting(plugin_name, setting_key, Some(v));
-                }
-            }
-        }
-    }
+    new_registry.hydrate_from_db(&db);
     // Swap the `Arc<PluginRegistry>` so in-flight snapshots from
     // concurrent reads keep working against the old registry — see
     // [`AppState::plugins_snapshot`] for the lock-hold-time rationale.
@@ -632,6 +615,7 @@ fn plugin_kind_to_wire(k: claudette::plugin_runtime::manifest::PluginKind) -> Pl
         PluginKind::Scm => PluginKindWire::Scm,
         PluginKind::EnvProvider => PluginKindWire::EnvProvider,
         PluginKind::LanguageGrammar => PluginKindWire::LanguageGrammar,
+        PluginKind::Decision => PluginKindWire::Decision,
     }
 }
 
@@ -659,6 +643,41 @@ fn read_theme_manifest(dir: &std::path::Path) -> Result<ThemeManifestLite, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every install, removal and grant ends with this.
+    #[tokio::test]
+    async fn a_community_install_keeps_what_the_user_chose() {
+        use claudette::plugin_runtime::{PluginRegistry, seed::seed_bundled_plugins};
+        let dir = tempfile::tempdir().unwrap();
+        let plugins = dir.path().join("plugins");
+        assert!(seed_bundled_plugins(&plugins).is_empty());
+        let db_path = dir.path().join("claudette.db");
+        let registry = PluginRegistry::discover(&plugins);
+        let state = AppState::new(db_path.clone(), dir.path().join("worktrees"), registry);
+        let db = Database::open(&db_path).unwrap();
+        for (key, value) in [
+            ("plugin:env-mise:enabled", "false"),
+            ("plugin:review-router:setting:risky_lines", "7"),
+            ("repo:r1:plugin:review-router:setting:risky_lines", "9"),
+        ] {
+            db.set_app_setting(key, value).unwrap();
+        }
+
+        rehydrate_plugin_registry(&state).await.unwrap();
+
+        let registry = state.plugins.read().await;
+        assert!(registry.is_disabled("env-mise"));
+        let lines = |repo: Option<&str>| {
+            let place = claudette::plugin_runtime::host_api::WorkspaceInfo {
+                repo_id: repo.map(Into::into),
+                ..Default::default()
+            };
+            registry.effective_config_for_invocation("review-router", &place)["risky_lines"].clone()
+        };
+        assert_eq!(lines(None), 7);
+        assert_eq!(lines(Some("r1")), 9);
+        assert_eq!(lines(Some("r2")), 7);
+    }
 
     /// codeload URL is built from the repo + a single commit SHA;
     /// constructing the URL is a pure function and the only place we

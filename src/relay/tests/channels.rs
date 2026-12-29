@@ -9,6 +9,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
+use tokio_tungstenite::tungstenite::{Message, protocol::CloseFrame};
 use uuid::Uuid;
 
 use super::fake::FakePhoenix;
@@ -17,7 +18,7 @@ use super::{account, device_b};
 use crate::device_identity::DeviceIdentity;
 use crate::relay::channels::{
     AuthFailure, ChannelEvent, ChannelsClient, ChannelsConfig, ConnectionState, SocketAuth,
-    SocketTarget, StopReason,
+    SocketLink, SocketTarget, StopReason,
 };
 use crate::relay::encoding::{b64, b64_decode_fixed};
 use crate::relay::error::{ErrorCode, RelayError};
@@ -123,6 +124,10 @@ struct Rig {
 }
 
 async fn rig() -> Rig {
+    rig_with(fast_config()).await
+}
+
+async fn rig_with(config: ChannelsConfig) -> Rig {
     let phoenix = FakePhoenix::start().await;
     let b = device_b();
     let token = {
@@ -141,7 +146,7 @@ async fn rig() -> Rig {
         prepared: AtomicU32::new(0),
         blip: Mutex::new(None),
     });
-    let client = ChannelsClient::start(fast_config(), auth.clone());
+    let client = ChannelsClient::start(config, auth.clone());
     let events = client.subscribe();
     wait_state(&client, |s| *s == ConnectionState::Connected).await;
     Rig {
@@ -383,6 +388,99 @@ async fn device_revoked_at_upgrade_stops_reconnecting() {
         r.phoenix.relay.lock().socket_rejections,
         vec!["device_revoked".to_string()]
     );
+}
+
+/// The close code of a revocation stays readable while the socket is down,
+/// a plain drop gives none, and a new socket clears it.
+#[tokio::test]
+async fn the_link_keeps_the_close_code_until_a_socket_opens() {
+    let wait = Duration::from_secs(20);
+    // The next attempt is too far away to clear the code.
+    let r = rig_with(ChannelsConfig {
+        backoff_min: Duration::from_secs(36_000),
+        backoff_max: Duration::from_secs(36_000),
+        ..fast_config()
+    })
+    .await;
+    let mut link = r.client.link().socket;
+    tokio::time::timeout(wait, link.wait_for(|l| *l == SocketLink::Open))
+        .await
+        .unwrap()
+        .unwrap();
+    {
+        let me = device_b().public_identity().ed25519_public;
+        let st = r.phoenix.relay.lock();
+        let close = CloseFrame {
+            code: 4010.into(),
+            reason: "token_revoked".into(),
+        };
+        st.sockets[&me].send(Message::Close(Some(close))).unwrap();
+    }
+    tokio::time::timeout(wait, link.wait_for(|l| *l == SocketLink::Down(Some(4010))))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let r = rig().await;
+    let mut link = r.client.link().socket;
+    tokio::time::timeout(wait, link.wait_for(|l| *l == SocketLink::Open))
+        .await
+        .unwrap()
+        .unwrap();
+    link.mark_unchanged();
+    r.phoenix.drop_all();
+    tokio::time::timeout(wait, link.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!matches!(
+        *link.borrow_and_update(),
+        SocketLink::Down(Some(4010))
+    ));
+    tokio::time::timeout(wait, link.wait_for(|l| *l == SocketLink::Open))
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+/// The socket was down when the device was revoked, so no close said why.
+/// The relay refusing the next one does.
+#[tokio::test]
+async fn the_link_says_when_the_relay_refuses_a_revoked_device() {
+    let r = rig().await;
+    let me = device_b().public_identity().ed25519_public;
+    r.phoenix.relay.lock().revoked_devices.insert(me);
+    r.phoenix.drop_all();
+    wait_state(&r.client, |s| {
+        *s == ConnectionState::Stopped(StopReason::DeviceRevoked)
+    })
+    .await;
+    assert_eq!(*r.client.link().socket.borrow(), SocketLink::Refused);
+}
+
+/// Leaving holds until a socket opens again; a failed attempt takes it back
+/// at once only while the socket is open.
+#[tokio::test]
+async fn leaving_lasts_until_a_socket_opens() {
+    let r = rig().await;
+    let link = r.client.link();
+    link.set_leaving();
+    assert!(r.client.link().is_leaving());
+    link.leaving_failed();
+    assert!(!link.is_leaving(), "still connected: nothing happened");
+
+    link.set_leaving();
+    let mut socket = link.socket.clone();
+    socket.mark_unchanged();
+    r.phoenix.drop_all();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        // Down, then open again. Either may be seen first.
+        socket.changed().await.unwrap();
+        socket.wait_for(|l| *l == SocketLink::Open).await.unwrap();
+    })
+    .await
+    .unwrap();
+    assert!(!link.is_leaving(), "the relay took this device back");
 }
 
 #[tokio::test]

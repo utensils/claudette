@@ -3,6 +3,7 @@
 
 mod agent_mcp_documents;
 mod agent_mcp_sink;
+mod agents;
 mod app_info;
 mod boot_probation;
 mod claude_teammate_bridge;
@@ -628,44 +629,7 @@ fn main() {
         // marker — the source-key absence IS the marker.
         migrate_legacy_env_provider_trust(&db);
 
-        if let Ok(entries) = db.list_app_settings_with_prefix("plugin:") {
-            for (key, value) in entries {
-                let rest = &key["plugin:".len()..];
-                if let Some((plugin_name, tail)) = rest.split_once(':') {
-                    if tail == "enabled" && value == "false" {
-                        plugins.set_disabled(plugin_name, true);
-                    } else if let Some(setting_key) = tail.strip_prefix("setting:")
-                        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&value)
-                    {
-                        plugins.set_setting(plugin_name, setting_key, Some(v));
-                    }
-                }
-            }
-        }
-        // Per-repo plugin setting overrides
-        // (`repo:{repo_id}:plugin:{name}:setting:{key} = <json>`). Parsed
-        // into the registry's `repo_setting_overrides` map so the next
-        // env-resolve in that repo sees the override before the user
-        // re-opens Repo Settings.
-        if let Ok(entries) = db.list_app_settings_with_prefix("repo:") {
-            for (key, value) in entries {
-                let rest = &key["repo:".len()..];
-                let Some((repo_id, tail)) = rest.split_once(':') else {
-                    continue;
-                };
-                let Some(rest) = tail.strip_prefix("plugin:") else {
-                    continue;
-                };
-                let Some((plugin_name, tail)) = rest.split_once(':') else {
-                    continue;
-                };
-                if let Some(setting_key) = tail.strip_prefix("setting:")
-                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(&value)
-                {
-                    plugins.set_repo_setting(repo_id, plugin_name, setting_key, Some(v));
-                }
-            }
-        }
+        plugins.hydrate_from_db(&db);
     }
 
     let sweep_trash_base = peer_instances.is_empty().then(|| worktree_base_dir.clone());
@@ -1014,6 +978,7 @@ fn main() {
             // the same chat-send path as user-entered prompts.
             commands::scheduling::start_scheduler(app.handle().clone());
             commands::factory::supervisor::start(app.handle());
+            commands::workflow::start_supervisor(app.handle());
 
             // Build the env-provider fs watcher now that the AppHandle
             // exists. On a change: invalidate the matching cache entry
@@ -1192,9 +1157,14 @@ fn main() {
             commands::repository::update_repository_required_inputs,
             // Workspace
             commands::workspace::create_workspace,
+            commands::review_state::list_review_changes,
+            commands::review_workspace::create_review_workspace,
             commands::workspace::fork_workspace_at_checkpoint,
             commands::workspace::run_workspace_setup,
             commands::workspace::archive_workspace,
+            commands::workspace_code_trust::allow_workspace_code,
+            commands::workspace_code_trust::workspace_code_head,
+            commands::workspace_code_trust::answer_allow_code_request,
             commands::workspace_sleep::sleep_workspace,
             commands::workspace_sleep::wake_workspace,
             commands::workspace::restore_workspace,
@@ -1281,6 +1251,10 @@ fn main() {
             commands::chat::checkpoint::save_turn_tool_activities,
             commands::chat::checkpoint::update_turn_tool_activity_progress,
             commands::chat::checkpoint::update_turn_agent_activity,
+            commands::review_settings::get_review_settings,
+            commands::review_settings::set_review_prompt,
+            commands::review_settings::set_review_model,
+            commands::review_settings::reset_review_settings,
             commands::subagent_model::resolve_subagent_model,
             commands::chat::checkpoint::resolve_stale_workflow_activities,
             commands::chat::checkpoint::load_completed_turns,
@@ -1297,6 +1271,7 @@ fn main() {
             commands::chat::session::reorder_chat_sessions,
             commands::chat::session::archive_chat_session,
             commands::chat::session::restore_chat_session,
+            commands::chat::session::set_selected_chat_session,
             // Plan
             commands::plan::read_plan_file,
             // Agent-managed files (plans, memory, …)
@@ -1306,6 +1281,7 @@ fn main() {
             commands::metrics::get_workspace_metrics_batch,
             commands::metrics::get_analytics_metrics,
             commands::metrics::get_usage_breakdown,
+            commands::metrics::get_session_cost,
             commands::metrics::get_workspace_usage_totals,
             commands::metrics::get_metric_detail,
             // Diff
@@ -1339,6 +1315,19 @@ fn main() {
             commands::scheduling::pause_scheduled_routine,
             commands::scheduling::resume_scheduled_routine,
             commands::scheduling::list_scheduled_task_runs,
+            commands::bots::list_bots,
+            commands::bots::get_bot,
+            commands::bots::create_bot,
+            commands::bots::update_bot,
+            commands::bots::delete_bot,
+            commands::bots::approve_repository_bot,
+            commands::bots::revoke_repository_bot_approval,
+            commands::workflow::start_bot_run,
+            commands::workflow::stop_workflow_run,
+            commands::workflow::answer_workflow_run,
+            commands::workflow::get_workflow_run,
+            commands::workflow::list_workflow_runs,
+            commands::workflow::turn::get_workspace_turn,
             commands::factory::list_factories,
             commands::factory::get_factory,
             commands::factory::list_factory_tasks,
@@ -1573,6 +1562,7 @@ fn main() {
             // SCM Plugins
             commands::scm::list_scm_providers,
             commands::scm::get_scm_provider,
+            commands::repo_web::get_repo_web_url,
             commands::scm::set_scm_provider,
             commands::scm::load_scm_detail,
             commands::scm::scm_create_pr,
@@ -1758,9 +1748,8 @@ fn cleanup_subprocesses_on_exit(app_state: &state::AppState) {
 
     if let Ok(agents) = app_state.agents.try_read() {
         for ag in agents.values() {
-            if let Some(sess) = &ag.persistent_session {
-                roots.push(sess.pid() as i32);
-            }
+            let pids = commands::chat::background_stop::agent_pids(ag);
+            roots.extend(pids.into_iter().map(|pid| pid as i32));
         }
     }
 
@@ -1787,6 +1776,7 @@ fn shutdown_runtime_handler(_app: &tauri::AppHandle, _event: tauri::RunEvent) {
         tauri::RunEvent::Exit => {
             let app_state = _app.state::<state::AppState>();
             state::APP_SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+            commands::workflow::shut_down();
 
             // Tell relayed guests the session ended before their
             // terminals are killed below.

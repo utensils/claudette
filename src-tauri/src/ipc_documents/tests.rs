@@ -52,6 +52,7 @@ impl Fixture {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         })
         .unwrap();
         Self {
@@ -591,4 +592,16 @@ fn doc_decisions_lists_decisions_through_the_router() {
     let err = decisions(&f.db(), f.root(), json!({ "kind": "x" })).unwrap_err();
     assert_eq!(error_body(&err)["error"], "invalid");
     assert!(f.search(json!({})).unwrap().get("kind").is_none());
+}
+
+/// Factory IPC dispatch runs before [`check_caller`], which is only safe
+/// while no factory method is a `doc.*` method.
+#[test]
+fn no_factory_ipc_method_is_a_doc_method() {
+    let factory = crate::commands::factory::ipc::METHODS
+        .iter()
+        .chain(crate::commands::factory::start::ipc_methods());
+    for method in factory {
+        assert!(!method.starts_with("doc."), "{method}");
+    }
 }

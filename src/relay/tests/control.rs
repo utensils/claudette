@@ -569,26 +569,6 @@ async fn a_refused_device_removes_the_relay_locally() {
         .revoke_device(&b64(&b_id), RevokeReason::Retired)
         .await
         .unwrap();
-    {
-        let mut st = phoenix.relay.lock();
-        st.revoked_devices.insert(b_id);
-        let families: Vec<u64> = st
-            .access
-            .values()
-            .filter(|r| r.device == Some(b_id))
-            .map(|r| r.family)
-            .chain(
-                st.refresh
-                    .values()
-                    .filter(|r| r.device == Some(b_id))
-                    .map(|r| r.family),
-            )
-            .collect();
-        st.revoked_families.extend(families);
-        if let Some(tx) = st.sockets.get(&b_id) {
-            let _ = tx.send(tokio_tungstenite::tungstenite::Message::Close(None));
-        }
-    }
     wait_for(&b.control, "B offline", |s| {
         s.connection != ConnectionView::Connected
     })
@@ -798,9 +778,13 @@ async fn enrolling_into_a_former_teammate_account_survives_a_restart() {
 
 /// Revoking a device in the log, then the relay's push, makes the revoked
 /// device forget its account; signing out revokes this device in the log.
+/// The relay here does not cut B off, so B can still fetch the log that
+/// confirms the push; `a_device_revoked_by_another_keeps_its_account` has
+/// the relay that does.
 #[tokio::test]
 async fn revoke_device_and_sign_out() {
     let phoenix = FakePhoenix::start().await;
+    phoenix.relay.lock().revokes_without_cut_off = true;
     let a = root(&phoenix, "2222222222222222").await;
     let b = join(&phoenix, &a, "3333333333333333", "Laptop").await;
     let c = join(&phoenix, &a, "4444444444444444", "Server").await;
@@ -839,6 +823,108 @@ async fn revoke_device_and_sign_out() {
     let s = c.control.status();
     assert_eq!(s.phase, RelayPhase::SignedOut);
     assert!(s.account.is_none());
+    a.control.shutdown().await;
+}
+
+/// How the relay cuts B off in [`keeps_its_account`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Cut {
+    /// A revoked B; the relay acts on it as the real one does.
+    Revoked,
+    /// The same push, close and refused tokens, but nobody revoked B.
+    Lie,
+    /// A lie with the `4010` close and refused tokens only, no push.
+    LieUnannounced,
+}
+
+/// Cut B off, then check it is offline with the reason while its pin and
+/// its key are untouched.
+async fn keeps_its_account(cut: Cut) {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "9191919191919191").await;
+    let b = join(&phoenix, &a, "9292929292929292", "Laptop").await;
+    let before = b.control.status();
+    let client = b.control.client_for_test().unwrap();
+    let key_item = origin_account(&b.identity_account, &phoenix.relay.origin);
+    let key = b.store.get(&key_item).unwrap().unwrap().to_vec();
+    let pins = || {
+        Database::open(&b.db_path)
+            .unwrap()
+            .relay_own_pins()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(pins(), 1);
+
+    let b_id = device_bytes(&before);
+    match cut {
+        Cut::Revoked => a
+            .control
+            .revoke_device(&b64(&b_id), RevokeReason::Lost)
+            .await
+            .unwrap(),
+        Cut::Lie => phoenix.relay.lock().cut_off(&b_id),
+        Cut::LieUnannounced => phoenix.relay.lock().cut_off_unannounced(&b_id),
+    }
+    let s = wait_for(&b.control, "offline as revoked", |s| {
+        s.connection == ConnectionView::Offline
+            && (s.error.as_ref().is_some_and(|e| e.code == "device_revoked")
+                || s.stop_reason == Some(crate::relay::control::StopView::DeviceRevoked))
+    })
+    .await;
+
+    assert_eq!(s.phase, RelayPhase::Enrolled, "still enrolled here");
+    assert_eq!(s.account, before.account);
+    assert_eq!(s.device_id, before.device_id);
+    assert!(!crate::relay::control::revoked_in_pin(&client));
+    assert_eq!(pins(), 1, "the pin stays");
+    assert_eq!(
+        b.store.get(&key_item).unwrap().unwrap().to_vec(),
+        key,
+        "the key stays"
+    );
+    b.control.shutdown().await;
+    a.control.shutdown().await;
+}
+
+/// A removes B, and the relay cuts B off before B can read the log that
+/// shows it (§6.5). B goes offline with the reason and keeps its account.
+#[tokio::test]
+async fn a_device_revoked_by_another_keeps_its_account() {
+    keeps_its_account(Cut::Revoked).await;
+}
+
+/// A `4010` close with everything the relay can say around it is still only
+/// its word (§6.5, D99): it wipes no key, forgets no pin and marks nothing
+/// revoked.
+#[tokio::test]
+async fn a_relay_that_lies_about_a_revocation_costs_only_the_connection() {
+    keeps_its_account(Cut::Lie).await;
+    keeps_its_account(Cut::LieUnannounced).await;
+}
+
+/// The relay's push for this device's own sign-out can overtake the
+/// sign-out. It is not shown as a removal by someone else.
+#[tokio::test]
+async fn a_revoked_push_during_the_own_sign_out_is_no_error() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "9393939393939393").await;
+    let b = join(&phoenix, &a, "9494949494949494", "Laptop").await;
+    let b_id = device_bytes(&b.control.status());
+    let client = b.control.client_for_test().unwrap();
+    client.channels().await.unwrap().link().set_leaving();
+    phoenix.relay.lock().cut_off(&b_id);
+    // Handled once the client's socket is gone.
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while client.channels().await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the push is handled");
+    let s = b.control.status();
+    assert!(s.error.is_none(), "{:?}", s.error);
+    b.control.shutdown().await;
     a.control.shutdown().await;
 }
 

@@ -378,8 +378,7 @@ async fn a_revoked_devices_live_session_ends() {
         10,
     )
     .unwrap();
-    w.relay.append_log(w.account, revoke);
-    w.relay.announce_log_updated(w.account);
+    w.relay.revoke(w.account, w.b.device_id(), revoke);
 
     let ended = next_event(&mut events, claudette::relay::session::SESSION_ENDED_EVENT).await;
     assert_eq!(ended.payload["reason"], end_reason::DEVICE_REVOKED);
@@ -617,18 +616,30 @@ async fn the_host_ends_sessions() {
 
 // ---- Review round: log heads, key substitution, teardown, limits ----
 
-/// Revoke `device` in the account log, signed by the host.
+/// Revoke `device` as an honest relay does: it is cut off before the host
+/// hears of the new log (§6.5), so nothing the host sends can reach it.
 fn revoke(w: &World, device: [u8; 32]) {
+    w.relay.revoke(w.account, device, revoke_record(w, device));
+}
+
+/// Revoke `device` in the log while the relay leaves it connected: a relay
+/// that hides the revocation, or one whose clean-up failed. What ends the
+/// session is then the host alone.
+fn revoke_without_cut_off(w: &World, device: [u8; 32]) {
+    w.relay.append_log(w.account, revoke_record(w, device));
+}
+
+/// The entry that revokes `device`, signed by the host.
+fn revoke_record(w: &World, device: [u8; 32]) -> LogEntry {
     let state = VerifiedLog::verify(w.account, &w.relay.log(w.account)).unwrap();
-    let entry = revoke_entry(
+    revoke_entry(
         &w.host_identity_for_signing,
         state.state(),
         device,
         RevokeReason::Lost,
         10,
     )
-    .unwrap();
-    w.relay.append_log(w.account, entry);
+    .unwrap()
 }
 
 /// Wait for a transport to close and return why the host ended it.
@@ -669,7 +680,7 @@ async fn a_frozen_host_ends_a_revoked_tablet_when_a_newer_head_arrives() {
     // that verifies the phone's offer) and never announces it.
     let served = w.relay.log(w.account).len();
     w.relay.withhold_log(w.host_id, w.account, served, Some(1));
-    revoke(&w, w.c.device_id());
+    revoke_without_cut_off(&w, w.c.device_id());
     w.relay.announce_log_updated(w.account);
 
     let phone = w.connect(&w.b, None).await.unwrap();
@@ -696,7 +707,7 @@ async fn a_head_the_relay_withholds_refuses_the_session_and_ends_the_account() {
     let tablet = w.connect(&w.c, None).await.unwrap();
     let served = w.relay.log(w.account).len();
     w.relay.withhold_log(w.host_id, w.account, served, None);
-    revoke(&w, w.c.device_id());
+    revoke_without_cut_off(&w, w.c.device_id());
 
     let phone = w.connect(&w.b, None).await.unwrap();
     assert_eq!(
@@ -720,7 +731,7 @@ async fn a_guest_refuses_a_host_head_the_relay_will_not_serve() {
     let served = w.relay.log(w.account).len();
     w.relay
         .withhold_log(w.b.device_id(), w.account, served, None);
-    revoke(&w, w.c.device_id());
+    revoke_without_cut_off(&w, w.c.device_id());
     // The host has seen the newer log.
     w.host_dev.pin_account(w.account).unwrap();
     let err = w.connect(&w.b, None).await.unwrap_err();
@@ -736,7 +747,7 @@ async fn a_guest_refuses_a_host_head_the_relay_will_not_serve() {
     );
     // Without the withholding the same connect succeeds.
     let w = World::new().await;
-    revoke(&w, w.c.device_id());
+    revoke_without_cut_off(&w, w.c.device_id());
     w.host_dev.pin_account(w.account).unwrap();
     assert!(w.connect(&w.b, None).await.is_ok());
 }
@@ -752,7 +763,7 @@ async fn a_log_fetched_for_an_offer_rechecks_live_sessions() {
     // No truncation, but no `device_log_updated` for the host either.
     w.relay
         .withhold_log(w.host_id, w.account, usize::MAX, Some(0));
-    revoke(&w, w.c.device_id());
+    revoke_without_cut_off(&w, w.c.device_id());
     w.relay.announce_log_updated(w.account);
     let _phone = w.connect(&w.b, None).await.unwrap();
     let ended = next_event(
@@ -867,7 +878,7 @@ async fn a_guest_that_stops_reading_is_torn_down_after_revocation() {
     assert!(!pipe.host_closed());
 
     let start = std::time::Instant::now();
-    revoke(&w, w.b.device_id());
+    revoke_without_cut_off(&w, w.b.device_id());
     w.relay.announce_log_updated(w.account);
     wait_until(|| {
         pipe.host_closed()
@@ -890,7 +901,7 @@ async fn missed_relay_events_recheck_live_sessions() {
     let tablet = w.connect(&w.c, None).await.unwrap();
     let mut tablet_events = tablet.event_stream();
     // Revoked, but the announcement is lost in the overflow below.
-    revoke(&w, w.c.device_id());
+    revoke_without_cut_off(&w, w.c.device_id());
     for _ in 0..1000 {
         w.relay.inject_event(
             &w.host_id,
@@ -1018,7 +1029,7 @@ async fn a_reconnect_after_a_rollback_is_refused() {
     w.relay.withhold_log(w.host_id, w.account, served, None);
     w.relay
         .withhold_log(w.c.device_id(), w.account, served, None);
-    revoke(&w, w.c.device_id());
+    revoke_without_cut_off(&w, w.c.device_id());
 
     let phone = w.connect(&w.b, None).await.unwrap();
     assert_eq!(
@@ -1047,7 +1058,7 @@ async fn the_rollback_floor_clears_once_the_pin_catches_up() {
     let w = World::new().await;
     let served = w.relay.log(w.account).len();
     w.relay.withhold_log(w.host_id, w.account, served, None);
-    revoke(&w, w.c.device_id());
+    revoke_without_cut_off(&w, w.c.device_id());
     let phone = w.connect(&w.b, None).await.unwrap();
     assert_eq!(
         ended_reason(&phone).await.as_deref(),
@@ -1078,7 +1089,7 @@ async fn a_device_revoked_between_offer_and_serve_is_not_served() {
         async move { connect(&*c, host, None, "tablet", "t", timings()).await }
     });
     wait_until(|| w.acceptor().registry().list().len() == 1).await;
-    revoke(&w, w.c.device_id());
+    revoke_without_cut_off(&w, w.c.device_id());
     // The host's pin advances past the revoke without a re-check.
     w.host_dev.pin_account(w.account).unwrap();
     w.relay.release_pipes();
@@ -1120,14 +1131,8 @@ async fn a_session_ended_before_its_transport_arrived_says_why() {
     }
 }
 
-/// The final `session_ended` does not depend on room in a full outbound
-/// queue: a guest that was only slow (its reads resume) still learns why
-/// its session ended, instead of seeing a bare close.
-#[tokio::test]
-async fn a_slow_guest_still_learns_why_its_session_ended() {
-    let w = World::new().await;
-    let t = w.connect(&w.b, None).await.unwrap();
-    let pipe = w.relay.pipes().last().unwrap().clone();
+/// Fill a paused guest's pipe until the host's outbound queue is full.
+async fn back_up(w: &World, pipe: &claudette::relay::session::loopback::PipeControl) {
     pipe.pause_to_guest();
     for i in 0..3000 {
         w.host.emit("agent-stream");
@@ -1135,16 +1140,49 @@ async fn a_slow_guest_still_learns_why_its_session_ended() {
             tokio::task::yield_now().await;
         }
     }
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    revoke(&w, w.b.device_id());
-    w.relay.announce_log_updated(w.account);
-    wait_until(|| w.acceptor().registry().list().is_empty()).await;
+    // Every event was offered to the queue, and the pipe takes nothing
+    // from it.
+    wait_until(|| w.host.events.is_empty() && pipe.host_is_blocked()).await;
+}
+
+/// The final `session_ended` does not depend on room in a full outbound
+/// queue: a guest that was only slow (its reads resume) still learns why
+/// its session ended, instead of seeing a bare close. The host took the
+/// access away, so the relay leaves the pipe open.
+#[tokio::test]
+async fn a_slow_guest_still_learns_why_its_session_ended() {
+    let w = World::new().await;
+    let t = w.connect(&w.b, None).await.unwrap();
+    let pipe = w.relay.pipes().last().unwrap().clone();
+    back_up(&w, &pipe).await;
+    let registry = w.acceptor().registry();
+    let session = registry.get(&t.session_id()).unwrap();
+    assert!(registry.end(&session, end_reason::ACCESS_REVOKED));
+    wait_until(|| registry.list().is_empty()).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     pipe.resume_to_guest();
     assert_eq!(
         ended_reason(&t).await.as_deref(),
+        Some(end_reason::ACCESS_REVOKED)
+    );
+}
+
+/// The same slow guest, revoked: the relay cuts its pipe with the host's
+/// frames still queued, so the host's reason never arrives. The guest names
+/// it from its own control socket (#1148), and the host drops the session
+/// by itself.
+#[tokio::test]
+async fn a_slow_guest_that_is_revoked_learns_why_from_the_relay() {
+    let w = World::new().await;
+    let t = w.connect(&w.b, None).await.unwrap();
+    let pipe = w.relay.pipes().last().unwrap().clone();
+    back_up(&w, &pipe).await;
+    revoke(&w, w.b.device_id());
+    assert_eq!(
+        ended_reason(&t).await.as_deref(),
         Some(end_reason::DEVICE_REVOKED)
     );
+    wait_until(|| w.acceptor().registry().list().is_empty()).await;
 }
 
 /// Removing one of your own devices ends its session but leaves the
@@ -1165,7 +1203,6 @@ async fn removing_an_own_device_leaves_its_agents_running() {
         .as_u64()
         .unwrap();
     revoke(&w, w.b.device_id());
-    w.relay.announce_log_updated(w.account);
     assert_eq!(
         ended_reason(&t).await.as_deref(),
         Some(end_reason::DEVICE_REVOKED)

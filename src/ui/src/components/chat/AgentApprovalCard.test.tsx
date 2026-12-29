@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentApproval } from "../../stores/useAppStore";
 import { AgentApprovalCard } from "./AgentApprovalCard";
+import styles from "./PlanApprovalCard.module.css";
 
 // Interpolating mock — mirrors i18next's `{{var}}` substitution so the
 // tests can verify the agent name actually lands in the rendered title /
@@ -87,6 +90,19 @@ afterEach(async () => {
 });
 
 describe("AgentApprovalCard", () => {
+  it("shows a value with its line breaks, as it will be sent", async () => {
+    const value = "gh pr comment https://h.test/pull/7 --body 'one\n\n  two'";
+    const container = await render(
+      <AgentApprovalCard
+        approval={makeApproval({ details: [{ labelKey: "command", value }] })}
+        onRespond={vi.fn()}
+      />,
+    );
+    expect(container.querySelector(`.${styles.permValue}`)?.textContent).toBe(value);
+    const css = readFileSync(join(__dirname, "PlanApprovalCard.module.css"), "utf8");
+    expect(css).toMatch(/\n\.permValue \{[^}]*white-space: pre-wrap;/);
+  });
+
   it("omits deny feedback when the approval cannot forward a reason", async () => {
     const onRespond = vi.fn();
     const container = await render(

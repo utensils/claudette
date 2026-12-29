@@ -1,31 +1,60 @@
-//! Model pricing used by the OpenAI / OpenRouter cost path, primarily backed
-//! by the `llm-prices` crate.
+//! Model pricing used by the cost estimation path, backed by the
+//! `llm-prices` crate.
 //!
-//! Used by [`local_aggregate`](super::local_aggregate) when the
-//! `chat_messages.cost_usd` column wasn't populated by the harness
-//! (Claude Code populates it; the Codex harness doesn't yet).
+//! Used by [`turn_attribution`](super::turn_attribution) and
+//! [`local_aggregate`](super::local_aggregate) when the harness does not
+//! report an authoritative dollar figure (Codex, Antigravity/ACP, and
+//! gateway-translated OpenAI-compatible backends).
 //! Costs are best-effort — the lookup falls back to `None` for unknown
-//! model ids and the snapshot drops the dollar figure rather than
-//! showing a misleading one.
+//! model ids so callers drop the dollar figure rather than invent one.
 
-/// $/Mtok rates for a single model. `prompt` covers regular input
-/// tokens; `completion` covers output tokens. Cache reads / writes
-/// aren't broken out separately — the meter's [`ModelPricing::cost`]
-/// estimate ignores `cache_*_tokens` entirely, on the assumption that
-/// the dollar figure here is already a ballpark and cache deltas are
-/// a small fraction of the absolute number.
+/// $/Mtok rates for a single model.
+///
+/// `prompt_per_mtok_usd` covers uncached input tokens;
+/// `completion_per_mtok_usd` covers output tokens;
+/// `cache_read_per_mtok_usd` covers prompt-cache reads (falls back to
+/// `prompt_per_mtok_usd` when a model lists no separate cache-read rate);
+/// `cache_write_per_mtok_usd` covers prompt-cache writes (falls back to
+/// `prompt_per_mtok_usd` when a model lists no separate cache-write rate).
 #[derive(Debug, Clone, Copy)]
 pub struct ModelPricing {
     pub prompt_per_mtok_usd: f64,
     pub completion_per_mtok_usd: f64,
+    pub cache_read_per_mtok_usd: Option<f64>,
+    pub cache_write_per_mtok_usd: Option<f64>,
 }
 
 impl ModelPricing {
-    /// Estimated dollar cost for an (input, output) token pair.
+    /// Estimated dollar cost for an uncached `(input, output)` token pair.
     pub fn cost(&self, input_tokens: i64, output_tokens: i64) -> f64 {
-        let prompt = (input_tokens.max(0) as f64) / 1_000_000.0 * self.prompt_per_mtok_usd;
-        let completion = (output_tokens.max(0) as f64) / 1_000_000.0 * self.completion_per_mtok_usd;
-        prompt + completion
+        self.cost_with_cache(input_tokens, output_tokens, 0, 0)
+    }
+
+    /// Estimated dollar cost including prompt-cache reads and writes.
+    ///
+    /// Uses standard per-token rates rather than switching on a single-call
+    /// long-context threshold, because callers may pass summed multi-call
+    /// turn or session aggregates whose combined prompt total exceeds a
+    /// single request's context window.
+    pub fn cost_with_cache(
+        &self,
+        input_tokens: i64,
+        output_tokens: i64,
+        cache_read_tokens: i64,
+        cache_creation_tokens: i64,
+    ) -> f64 {
+        const M: f64 = 1_000_000.0;
+        let input = (input_tokens.max(0) as f64) * self.prompt_per_mtok_usd;
+        let output = (output_tokens.max(0) as f64) * self.completion_per_mtok_usd;
+        let cache_read_rate = self
+            .cache_read_per_mtok_usd
+            .unwrap_or(self.prompt_per_mtok_usd);
+        let cache_read = (cache_read_tokens.max(0) as f64) * cache_read_rate;
+        let cache_write_rate = self
+            .cache_write_per_mtok_usd
+            .unwrap_or(self.prompt_per_mtok_usd);
+        let cache_write = (cache_creation_tokens.max(0) as f64) * cache_write_rate;
+        (input + output + cache_read + cache_write) / M
     }
 }
 
@@ -64,12 +93,16 @@ pub fn lookup(model_id: &str) -> Option<ModelPricing> {
             return Some(ModelPricing {
                 prompt_per_mtok_usd: 4.00,
                 completion_per_mtok_usd: 20.00,
+                cache_read_per_mtok_usd: Some(0.20),
+                cache_write_per_mtok_usd: Some(5.00),
             });
         }
         if candidate.eq_ignore_ascii_case("claude-sonnet-5-6") {
             return Some(ModelPricing {
                 prompt_per_mtok_usd: 2.00,
                 completion_per_mtok_usd: 10.00,
+                cache_read_per_mtok_usd: Some(0.10),
+                cache_write_per_mtok_usd: Some(2.50),
             });
         }
         // Use OpenAI's standard short-context rates until llm-prices adds this model.
@@ -78,6 +111,8 @@ pub fn lookup(model_id: &str) -> Option<ModelPricing> {
             return Some(ModelPricing {
                 prompt_per_mtok_usd: 8.00,
                 completion_per_mtok_usd: 40.00,
+                cache_read_per_mtok_usd: Some(0.40),
+                cache_write_per_mtok_usd: None,
             });
         }
         candidate = if let Some((_, bare)) = candidate.rsplit_once('/') {
@@ -86,13 +121,19 @@ pub fn lookup(model_id: &str) -> Option<ModelPricing> {
             candidate.rsplit_once('-')?.0
         };
     };
+    let cache_write = price
+        .cache_write("5m")
+        .or_else(|| price.cache_write.first().map(|(_, rate)| *rate));
     Some(ModelPricing {
         prompt_per_mtok_usd: price.input?,
         completion_per_mtok_usd: price.output?,
+        cache_read_per_mtok_usd: price.cache_read,
+        cache_write_per_mtok_usd: cache_write,
     })
 }
 
-/// The OpenAI or Anthropic row for `id`, if either provider lists it.
+/// The OpenAI, Anthropic, or Google row for `id`, if one of those first-party
+/// providers lists it.
 fn billed_row(id: &str) -> Option<&'static llm_prices::Price> {
     if id.is_empty() {
         return None;
@@ -100,6 +141,7 @@ fn billed_row(id: &str) -> Option<&'static llm_prices::Price> {
     [
         llm_prices::Provider::OpenAi,
         llm_prices::Provider::Anthropic,
+        llm_prices::Provider::Google,
     ]
     .into_iter()
     .find_map(|p| p.lookup(id).filter(|row| row.provider == p.as_str()))
@@ -235,10 +277,42 @@ mod tests {
         let p = ModelPricing {
             prompt_per_mtok_usd: 1.00,
             completion_per_mtok_usd: 2.00,
+            cache_read_per_mtok_usd: Some(0.10),
+            cache_write_per_mtok_usd: Some(1.25),
         };
         // 500k prompt + 250k completion = 0.50 + 0.50 = 1.00
         assert!((p.cost(500_000, 250_000) - 1.00).abs() < 1e-9);
+        // With 1M cache reads ($0.10) + 200k cache writes ($0.25) = 1.35
+        assert!((p.cost_with_cache(500_000, 250_000, 1_000_000, 200_000) - 1.35).abs() < 1e-9);
         // Negative inputs (corrupt rows) clamp to zero.
         assert_eq!(p.cost(-100, -100), 0.0);
+        assert_eq!(p.cost_with_cache(-100, -100, -100, -100), 0.0);
+    }
+
+    #[test]
+    fn google_gemini_models_resolve_with_cache_rates() {
+        assert_rates("gemini-4-argon", 2.00, 10.00);
+        assert_rates("gemini-3.8-flash", 0.75, 3.75);
+        assert_rates("gemini-2.5-pro", 1.25, 10.00);
+        let argon = lookup("gemini-4-argon").unwrap();
+        assert_eq!(argon.cache_read_per_mtok_usd, Some(0.10));
+        // 1M cache reads alone bills $0.10, not $0.
+        assert!((argon.cost_with_cache(0, 0, 1_000_000, 0) - 0.10).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cache_rates_are_populated_for_codex_and_anthropic_models() {
+        let gpt54 = lookup("gpt-5.4").unwrap();
+        assert!(gpt54.cache_read_per_mtok_usd.is_some());
+        let cached_only = gpt54.cost_with_cache(0, 0, 1_000_000, 0);
+        assert!(
+            cached_only > 0.0 && cached_only < gpt54.prompt_per_mtok_usd,
+            "expected discounted cache read rate, got {cached_only}"
+        );
+
+        let sonnet = lookup("claude-sonnet-5-6").unwrap();
+        assert_eq!(sonnet.cache_read_per_mtok_usd, Some(0.10));
+        assert_eq!(sonnet.cache_write_per_mtok_usd, Some(2.50));
+        assert!((sonnet.cost_with_cache(0, 0, 1_000_000, 1_000_000) - 2.60).abs() < 1e-9);
     }
 }

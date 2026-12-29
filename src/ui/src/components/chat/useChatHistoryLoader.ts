@@ -27,8 +27,6 @@ export type UseChatHistoryLoaderOptions = Pick<
   | "setChatMessages"
   | "setChatPagination"
 > & {
-  draftRef: MutableRefObject<string>;
-  historyIndexRef: MutableRefObject<number>;
   historyRef: MutableRefObject<Record<string, string[]>>;
   setError: Dispatch<SetStateAction<string | null>>;
 };
@@ -41,8 +39,6 @@ export type UseChatHistoryLoaderOptions = Pick<
  */
 export function useChatHistoryLoader({
   activeSessionId,
-  draftRef,
-  historyIndexRef,
   historyRef,
   hydrateCompletedTurns,
   selectedWorkspaceId,
@@ -54,8 +50,6 @@ export function useChatHistoryLoader({
     if (!activeSessionId || !selectedWorkspaceId) return;
     let cancelled = false;
     setError(null);
-    historyIndexRef.current = -1;
-    draftRef.current = "";
 
     const currentWs = useAppStore
       .getState()
@@ -223,8 +217,6 @@ export function useChatHistoryLoader({
     };
   }, [
     activeSessionId,
-    draftRef,
-    historyIndexRef,
     historyRef,
     hydrateCompletedTurns,
     selectedWorkspaceId,

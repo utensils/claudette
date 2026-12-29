@@ -20,6 +20,7 @@ mod fake;
 mod fake_mailbox;
 mod fake_pages;
 mod fake_teams;
+mod identity_change;
 mod pages;
 mod per_origin;
 mod pins;
@@ -33,6 +34,7 @@ mod sign_out;
 mod signaling;
 mod teams;
 mod teams_invites;
+mod teams_leave;
 mod tokens;
 mod vectors;
 

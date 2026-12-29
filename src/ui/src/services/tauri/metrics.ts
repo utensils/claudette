@@ -6,6 +6,7 @@ import type {
   MetricKind,
   MetricSplit,
   MetricsRange,
+  SessionCostSummary,
   UsageBreakdown,
   UsageRange,
   WorkspaceMetrics,
@@ -67,4 +68,8 @@ export function getMetricDetail(
 
 export function getUsageBreakdown(range: UsageRange): Promise<UsageBreakdown> {
   return invoke("get_usage_breakdown", { range });
+}
+
+export function getSessionCost(chatSessionId: string): Promise<SessionCostSummary> {
+  return invoke("get_session_cost", { chatSessionId });
 }

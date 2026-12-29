@@ -41,7 +41,7 @@ pub use teams::{InviteView, parse_role};
 
 use requests::Request;
 
-use super::channels::ConnectionState;
+use super::channels::{ConnectionState, ControlLink};
 use super::device_log::{DeviceKind, Pin, RevokeReason};
 use super::encoding::{RelayOrigin, b64_decode_fixed};
 use super::enrol::{EnrolQr, UserConfirmed};
@@ -148,6 +148,14 @@ pub struct RelayControl {
     /// 8 MiB page sent twice (30 s + 1 s per 64 KiB each), plus its
     /// clean-up. The UI (#1284) must show a loading state.
     pages_lock: tokio::sync::Mutex<()>,
+}
+
+/// This device's user starts to take it off the relay here, so the
+/// revocation that follows is not reported as news. `None`: no socket.
+async fn set_leaving(client: &RelayClient) -> Option<ControlLink> {
+    let link = client.channels().await.ok()?.link();
+    link.set_leaving();
+    Some(link)
 }
 
 /// Whether this device's verified own pin shows it revoked. The relay's
@@ -934,6 +942,10 @@ impl RelayControl {
     /// the same keychain account. The device stays listed in the account
     /// until another device removes it. Nothing relay-triggered calls this.
     pub async fn remove_here(self: &Arc<Self>) -> Result<(), RelayUiError> {
+        let client = self.lock().client.clone();
+        if let Some(client) = client {
+            set_leaving(&client).await;
+        }
         self.wipe_here(true).await
     }
 
@@ -1010,8 +1022,12 @@ impl RelayControl {
             // (the relay refusing this device's tokens), a closed socket
             // or any other error is an error, not success.
             if !revoked_in_pin(&client) {
+                let link = set_leaving(&client).await;
                 let sent = client.revoke_device(me, reason).await;
                 if !revoked_in_pin(&client) {
+                    if let Some(l) = link {
+                        l.leaving_failed();
+                    }
                     let e = sent.err().unwrap_or_else(|| {
                         RelayError::Protocol("the revocation is not in the device log".into())
                     });
@@ -1054,6 +1070,7 @@ impl RelayControl {
     /// the error shown and keeps its pin.
     async fn on_revoked_push(&self, client: &Arc<RelayClient>) {
         let account = client.own_account();
+        let link = client.channels().await.ok().map(|c| c.link());
         // `DeviceRevoked` also comes from the relay refusing tokens, so
         // only the verified pin counts.
         let confirmed = matches!(
@@ -1067,7 +1084,10 @@ impl RelayControl {
         if !matches!(&self.lock().client, Some(c) if Arc::ptr_eq(c, client)) {
             return;
         }
-        self.lock().error = Some(RelayError::DeviceRevoked.into());
+        // The user's own sign-out is no news; it reports its own failure.
+        if !link.is_some_and(|l| l.is_leaving()) {
+            self.lock().error = Some(RelayError::DeviceRevoked.into());
+        }
         if confirmed {
             self.forget_locked(client, account).await;
             return;
@@ -1336,6 +1356,11 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
         me.upgrade()
             .filter(|this| this.lock().generation == generation)
     };
+    // When to look into an own log that does not check out: a moment after
+    // the socket came up or `ready` was lost, whichever is seen last, since
+    // `ready` is false between the joins too.
+    let mut check_log_at: Option<tokio::time::Instant> = None;
+    let soon = || Some(tokio::time::Instant::now() + Duration::from_millis(500));
     // Seed from the current values.
     if let Some(this) = current(&me) {
         {
@@ -1344,6 +1369,9 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
             st.connection = connection_view(&state);
             st.stop_reason = stop_view(&state);
             st.ready = *ready.borrow_and_update();
+            if state == ConnectionState::Connected && !st.ready {
+                check_log_at = soon();
+            }
             let devices = presence.borrow_and_update().clone();
             if !devices.is_empty() {
                 st.devices = devices;
@@ -1382,7 +1410,7 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                 };
                 this.publish();
                 if !is_ready && connected {
-                    diagnose_log(&this, &client).await;
+                    check_log_at = soon();
                 }
             }
             changed = conn.changed() => {
@@ -1395,6 +1423,16 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                     st.stop_reason = stop_view(&state);
                 }
                 this.publish();
+                if state == ConnectionState::Connected {
+                    check_log_at = soon();
+                }
+            }
+            _ = tokio::time::sleep_until(check_log_at.unwrap_or_else(tokio::time::Instant::now)),
+                if check_log_at.is_some() =>
+            {
+                check_log_at = None;
+                let Some(this) = current(&me) else { return };
+                diagnose_log(&this, &client).await;
             }
             notice = received.recv() => {
                 let Some(this) = current(&me) else { return };
@@ -1451,8 +1489,6 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
 
 /// The socket is up but the own log is not trusted: find out why.
 async fn diagnose_log(this: &RelayControl, client: &RelayClient) {
-    // Give the joins a moment; `ready` is false between them too.
-    tokio::time::sleep(Duration::from_millis(500)).await;
     if *client.ready().borrow() {
         return;
     }

@@ -97,6 +97,21 @@ export function relayErrorText(t: TFunction<"settings">, error: RelayUiError): s
   return key ? String(t(key)) : String(t("relay_error_other", { code: error.code }));
 }
 
+/** What is wrong with this device's own account list. A changed identity
+ *  gets its own text here: the shared one is about two fingerprints the
+ *  user compared, and says nothing about what to do first. */
+export function relayLogProblemText(t: TFunction<"settings">, problem: RelayUiError): string {
+  if (problem.code === "identity_changed") return String(t("relay_log_problem_identity_changed"));
+  return relayErrorText(t, problem);
+}
+
+/** Why connecting to a machine failed. The user compared no fingerprints
+ *  here, so a changed identity is the relay's doing, not a mismatch. */
+export function relayConnectErrorText(t: TFunction<"settings">, error: RelayUiError): string {
+  if (error.code === "identity_changed") return String(t("relay_connect_identity_changed"));
+  return relayErrorText(t, error);
+}
+
 /** The remote connection id of a relayed session to `deviceId`
  *  (matches `relay_connection_id` in `commands/relay.rs`). */
 export function relayConnectionId(deviceId: string): string {
@@ -112,6 +127,12 @@ export function otherDevices(status: RelayStatus | null): RelayOwnDevice[] {
       const online = Number(!!b.online) - Number(!!a.online);
       return online !== 0 ? online : a.name.localeCompare(b.name);
     });
+}
+
+/** This device is the only one in the account's verified device list, so it
+ *  cannot sign out (PROTOCOL §6.3 rule 8). An empty list says nothing. */
+export function isOnlyDevice(status: RelayStatus): boolean {
+  return status.devices.length === 1 && status.devices[0].is_self;
 }
 
 /** Online and accepting connect requests. */

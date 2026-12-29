@@ -168,6 +168,9 @@ pub const METHOD_SCOPES: &[(&str, MethodScope)] = &[
     ("read_plan_file", MethodScope::MachineOnly),
     ("set_app_setting", MethodScope::MachineOnly),
     ("delete_workspaces_bulk", MethodScope::MachineOnly),
+    ("allow_workspace_code", MethodScope::MachineOnly),
+    ("workspace_code_head", MethodScope::MachineOnly),
+    ("create_review_workspace", MethodScope::MachineOnly),
     ("schedule_wakeup", MethodScope::MachineOnly),
     ("routine.create", MethodScope::MachineOnly),
     ("routine.update", MethodScope::MachineOnly),
@@ -340,6 +343,10 @@ pub const EVENT_SCOPES: &[(&str, EventScope)] = &[
         "chat-session-created",
         EventScope::Ids(&[("id", CHAT), ("workspace_id", WS)]),
     ),
+    (
+        "chat-session-archived",
+        EventScope::Ids(&[("id", CHAT), ("workspace_id", WS)]),
+    ),
     ("session-renamed", EventScope::Ids(&[("session_id", CHAT)])),
     (
         "workspace-renamed",
@@ -347,6 +354,11 @@ pub const EVENT_SCOPES: &[(&str, EventScope)] = &[
     ),
     (
         "workspaces-changed",
+        EventScope::Ids(&[("workspace_id", WS)]),
+    ),
+    // The workspace's pull request and its last review.
+    (
+        "workspace-scm-link-updated",
         EventScope::Ids(&[("workspace_id", WS)]),
     ),
     (
@@ -787,6 +799,7 @@ pub const WORKSPACE_FIELDS: &[&str] = &[
     "created_at",
     "sort_order",
     "sleeping",
+    "code_trust",
 ];
 
 /// Keep only `fields` of each object in `items` (an array), and set each

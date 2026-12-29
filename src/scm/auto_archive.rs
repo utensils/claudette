@@ -150,6 +150,7 @@ mod tests {
             draft: false,
             ci_status: None,
             merged_at: merged_at.map(str::to_string),
+            ..Default::default()
         }
     }
 

@@ -14,6 +14,8 @@ use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 
+pub use super::codex_usage::CodexUsageCounts;
+use super::codex_usage::{CodexTurnUsageTracker, parse_codex_token_usage};
 use super::environment::build_agent_command;
 use super::provider_subagents::ChildApprovals;
 use super::review_gate;
@@ -52,12 +54,16 @@ struct CodexTurnOutput {
     /// arriving as one mega-block after the turn ends.
     thinking_item_id: Option<String>,
     command_outputs: BTreeMap<String, String>,
+    usage: CodexTurnUsageTracker,
 }
 
 #[derive(Debug, Clone)]
 pub struct CodexAppServerOptions {
     pub model: Option<String>,
     pub permission_level: CodexPermissionLevel,
+    /// The pull request a project-page review session may ask the user to
+    /// post on. `None` everywhere else, factory reviewers included.
+    pub review_post_url: Option<String>,
     pub plan_mode: bool,
     pub fast_mode: bool,
     pub reasoning_effort: Option<String>,
@@ -83,6 +89,7 @@ impl Default for CodexAppServerOptions {
         Self {
             model: None,
             permission_level: CodexPermissionLevel::Readonly,
+            review_post_url: None,
             plan_mode: false,
             fast_mode: false,
             reasoning_effort: None,
@@ -124,6 +131,7 @@ pub struct CodexAppServerSession {
     working_dir: PathBuf,
     model: Option<String>,
     permission_level: CodexPermissionLevel,
+    review_post_url: Option<String>,
     plan_mode: bool,
     fast_mode: bool,
     reasoning_effort: Option<String>,
@@ -131,6 +139,8 @@ pub struct CodexAppServerSession {
     custom_instructions: Option<String>,
     additional_dirs: Vec<String>,
     mcp_config: Option<String>,
+    /// Extra thread `config` entries for untrusted code; empty otherwise.
+    untrusted_thread_config: Vec<(String, Value)>,
     /// Sent with every `thread/start`/`thread/resume`; `None` for probes.
     agent_identity: Option<crate::child_run::AgentIdentity>,
     thread_id: Arc<tokio::sync::Mutex<Option<String>>>,
@@ -160,7 +170,18 @@ impl CodexAppServerSession {
         crate::missing_cli::precheck_cwd(working_dir)?;
 
         let codex_path = super::binary::resolve_codex_path().await;
-        let args = codex_launch_args(&options);
+        let trust = crate::code_trust::for_spawn(working_dir, options.resolved_env.as_ref());
+        let mut args = codex_launch_args(&options);
+        let mut mcp_config = options.mcp_config;
+        let mut untrusted_thread_config = Vec::new();
+        if trust.is_untrusted() {
+            untrusted_thread_config =
+                crate::code_trust::agent::codex_shell_guard(working_dir).await;
+            args.splice(0..0, crate::code_trust::agent::codex_args(working_dir));
+            mcp_config = mcp_config
+                .as_deref()
+                .and_then(crate::code_trust::agent::safe_mcp_config);
+        }
         let built_command = build_agent_command(
             codex_path.as_os_str(),
             &args,
@@ -211,7 +232,7 @@ impl CodexAppServerSession {
         let child_auth = agent_identity
             .as_ref()
             .map(|identity| identity.child_auth().to_string());
-        let session = Self {
+        let mut session = Self {
             pid,
             stdin: Some(Arc::new(tokio::sync::Mutex::new(stdin))),
             child_approvals: ChildApprovals::default(),
@@ -223,6 +244,7 @@ impl CodexAppServerSession {
             working_dir: working_dir.to_path_buf(),
             model: options.model,
             permission_level: options.permission_level,
+            review_post_url: options.review_post_url,
             plan_mode: options.plan_mode,
             fast_mode: options.fast_mode,
             reasoning_effort: normalize_codex_reasoning_effort(options.reasoning_effort.as_deref()),
@@ -232,7 +254,8 @@ impl CodexAppServerSession {
                 &options.additional_dirs,
             ),
             additional_dirs: options.additional_dirs,
-            mcp_config: options.mcp_config,
+            mcp_config,
+            untrusted_thread_config,
             agent_identity,
             thread_id: Arc::new(tokio::sync::Mutex::new(None)),
             active_turn_id: Arc::new(tokio::sync::Mutex::new(None)),
@@ -244,7 +267,11 @@ impl CodexAppServerSession {
         let stderr_task = session.spawn_stderr_reader(stderr, child_auth);
         session.spawn_exit_watcher(child, stderr_task);
         let _ = session.event_tx.send(codex_command_line_event());
-        if let Err(err) = session.initialize(client_version).await {
+        let mut started = session.initialize(client_version).await;
+        if started.is_ok() && trust.is_untrusted() {
+            started = session.block_user_mcp_servers().await;
+        }
+        if let Err(err) = started {
             fail_pending_requests(&session.pending, "Codex app-server initialize failed").await;
             if let Err(stop_err) = super::process::stop_agent_graceful(pid).await {
                 tracing::warn!(
@@ -302,6 +329,7 @@ impl CodexAppServerSession {
             working_dir: PathBuf::from("/tmp"),
             model: None,
             permission_level: CodexPermissionLevel::Readonly,
+            review_post_url: None,
             plan_mode: false,
             fast_mode: false,
             reasoning_effort: None,
@@ -309,12 +337,20 @@ impl CodexAppServerSession {
             custom_instructions: None,
             additional_dirs: Vec::new(),
             mcp_config: None,
+            untrusted_thread_config: Vec::new(),
             agent_identity: None,
             thread_id: Arc::new(tokio::sync::Mutex::new(None)),
             active_turn_id: Arc::new(tokio::sync::Mutex::new(None)),
             manual_compaction_in_flight: Arc::new(AtomicBool::new(false)),
             turn_output: Arc::new(tokio::sync::Mutex::new(CodexTurnOutput::default())),
         }
+    }
+
+    /// A test session that keeps its process's stdin open, as a real one does.
+    #[doc(hidden)]
+    pub fn with_stdin_for_test(mut self, stdin: tokio::process::ChildStdin) -> Self {
+        self.stdin = Some(Arc::new(tokio::sync::Mutex::new(stdin)));
+        self
     }
 
     pub fn pid(&self) -> u32 {
@@ -651,22 +687,41 @@ impl CodexAppServerSession {
             .await
     }
 
+    /// Untrusted code: turn off the command-based MCP servers in the user's
+    /// Codex config, which Codex would start in the worktree with the first
+    /// thread. An error stops the launch.
+    async fn block_user_mcp_servers(&mut self) -> Result<(), String> {
+        let request = JsonRpcRequest {
+            id: JsonRpcId::Integer(self.next_id()),
+            method: "config/read".to_string(),
+            params: Some(json!({ "cwd": self.working_dir, "includeLayers": false })),
+        };
+        let response = self
+            .send_request_with_timeout(request, Some(CODEX_INIT_REQUEST_TIMEOUT))
+            .await?;
+        let config = response.result.get("config").ok_or_else(|| {
+            "Codex did not report its config, so its MCP servers can't be kept off untrusted code"
+                .to_string()
+        })?;
+        self.mcp_config =
+            crate::code_trust::agent::disable_codex_servers(self.mcp_config.as_deref(), config);
+        Ok(())
+    }
+
     async fn ensure_thread(&self) -> Result<String, String> {
         if let Some(thread_id) = self.thread_id.lock().await.clone() {
             return Ok(thread_id);
         }
         let params = self.thread_request_params();
-        let response = if let Some(resume_thread_id) = self.resume_thread_id.as_deref() {
-            self.send_request(build_thread_resume_request(
-                self.next_id(),
-                resume_thread_id,
-                params,
-            ))
-            .await?
-        } else {
-            self.send_request(build_thread_start_request(self.next_id(), params))
-                .await?
+        let mut request = match self.resume_thread_id.as_deref() {
+            Some(thread_id) => build_thread_resume_request(self.next_id(), thread_id, params),
+            None => build_thread_start_request(self.next_id(), params),
         };
+        crate::code_trust::agent::add_codex_thread_config(
+            &mut request.params,
+            &self.untrusted_thread_config,
+        );
+        let response = self.send_request(request).await?;
         let thread_id = thread_id_from_response(&response)?;
         *self.thread_id.lock().await = Some(thread_id.clone());
         Ok(thread_id)
@@ -784,6 +839,7 @@ impl CodexAppServerSession {
         let mut dispatch = stdout_dispatch::StdoutDispatch {
             pid,
             level: self.permission_level,
+            review_post_url: self.review_post_url.clone(),
             worktree: self.working_dir.clone(),
             event_tx: event_tx.clone(),
             rate_limits_tx,
@@ -2381,6 +2437,7 @@ pub enum CodexNotificationEvent {
         thread_id: String,
         turn_id: String,
         usage: TokenUsage,
+        thread_total: Option<CodexUsageCounts>,
     },
     TurnCompleted {
         thread_id: String,
@@ -2518,6 +2575,13 @@ async fn update_turn_output_buffer(
                 _ => {}
             }
         }
+        CodexNotificationEvent::TokenUsageUpdated {
+            usage,
+            thread_total,
+            ..
+        } => {
+            buffer.usage.observe(usage, *thread_total);
+        }
         _ => {}
     }
     flushed
@@ -2611,6 +2675,24 @@ async fn map_notification_to_agent_events_for_route(
         })];
     }
 
+    if let (
+        CodexNotificationEvent::TurnCompleted { .. } | CodexNotificationEvent::TurnFailed { .. },
+        Some(buffer),
+    ) = (&event, buffer)
+    {
+        let turn_usage = buffer.lock().await.usage.finish_turn();
+        let mut events =
+            map_notification_to_agent_events_with_compact_state(event, manual_compaction_in_flight);
+        if let Some(turn_usage) = turn_usage {
+            for ev in &mut events {
+                if let AgentEvent::Stream(StreamEvent::Result { usage, .. }) = ev {
+                    *usage = Some(turn_usage.clone());
+                }
+            }
+        }
+        return events;
+    }
+
     map_notification_to_agent_events_with_compact_state(event, manual_compaction_in_flight)
 }
 
@@ -2653,11 +2735,15 @@ pub fn decode_notification(notification: JsonRpcNotification) -> CodexNotificati
                 delta: string_field(params, "delta"),
             }
         }
-        ("thread/tokenUsage/updated", Some(params)) => CodexNotificationEvent::TokenUsageUpdated {
-            thread_id: string_field(params, "threadId"),
-            turn_id: string_field(params, "turnId"),
-            usage: token_usage_from_params(params),
-        },
+        ("thread/tokenUsage/updated", Some(params)) => {
+            let (usage, thread_total) = parse_codex_token_usage(params);
+            CodexNotificationEvent::TokenUsageUpdated {
+                thread_id: string_field(params, "threadId"),
+                turn_id: string_field(params, "turnId"),
+                usage,
+                thread_total,
+            }
+        }
         ("account/rateLimits/updated", Some(params)) => {
             // Notification body wraps the snapshot under a single
             // `rateLimits` field — extract and parse. On a malformed
@@ -3401,41 +3487,6 @@ fn response_id_from_response(
         ))
     } else {
         Ok(id)
-    }
-}
-
-fn token_usage_from_params(params: &Value) -> TokenUsage {
-    let token_usage = params.get("tokenUsage").unwrap_or(&Value::Null);
-    let total = token_usage.get("total").unwrap_or(&Value::Null);
-    let last = token_usage.get("last").unwrap_or(total);
-    let input_tokens = last
-        .get("inputTokens")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let cached_input_tokens = last
-        .get("cachedInputTokens")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let output_tokens = last
-        .get("outputTokens")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let reasoning_output_tokens = last
-        .get("reasoningOutputTokens")
-        .and_then(Value::as_u64)
-        .unwrap_or_default();
-    let total_tokens = last.get("totalTokens").and_then(Value::as_u64);
-    let model_context_window = token_usage
-        .get("modelContextWindow")
-        .and_then(Value::as_u64);
-    TokenUsage {
-        total_tokens,
-        input_tokens: input_tokens.saturating_sub(cached_input_tokens),
-        output_tokens: output_tokens + reasoning_output_tokens,
-        cache_creation_input_tokens: None,
-        cache_read_input_tokens: Some(cached_input_tokens),
-        model_context_window,
-        iterations: None,
     }
 }
 
@@ -4735,6 +4786,12 @@ mod tests {
                     model_context_window: Some(400_000),
                     iterations: None,
                 },
+                thread_total: Some(CodexUsageCounts {
+                    input_tokens: 80,
+                    output_tokens: 10,
+                    cache_read_tokens: 20,
+                    total_tokens: Some(200),
+                }),
             }
         );
     }

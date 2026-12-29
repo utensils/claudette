@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../../stores/useAppStore";
+import { restoreSessionIfArchived } from "../restoreSessionIfArchived";
 import type { FactoryRun, FactoryTask, UsageTotals } from "../../../types/factory";
 import { SegmentedControl } from "../../ui";
 import { useOverviewLoad } from "../board/useBoardOverview";
@@ -120,7 +121,10 @@ export function FactoryTracks({ factoryId, visible }: FactoryTracksProps) {
     if (!run.workspace_id || !liveWorkspaces.has(run.workspace_id)) return;
     const s = useAppStore.getState();
     s.selectWorkspace(run.workspace_id);
-    if (run.chat_session_id) s.selectSession(run.workspace_id, run.chat_session_id);
+    if (run.chat_session_id) {
+      s.selectSession(run.workspace_id, run.chat_session_id);
+      void restoreSessionIfArchived(run.workspace_id, run.chat_session_id);
+    }
   };
 
   const describe = (seg: TrackSegment) => {

@@ -1396,6 +1396,10 @@ impl Database {
                 });
             };
             tx.execute("DELETE FROM factory_leases WHERE run_id = ?1", [run_id])?;
+            tx.execute(
+                "DELETE FROM factory_waiting_sends WHERE run_id = ?1",
+                [run_id],
+            )?;
             let mut data = serde_json::json!({
                 "role": settled.role,
                 "role_kind": settled.role_kind.as_str(),

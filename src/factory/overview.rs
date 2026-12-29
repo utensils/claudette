@@ -20,10 +20,11 @@ use chrono::{DateTime, Duration, Utc};
 
 use crate::db::Database;
 use crate::model::factory_overview::{
-    AcceptanceItem, AcceptanceProgress, CostLine, FINISHED_DONE_LIMIT, FactoryHealth,
+    AcceptanceItem, AcceptanceProgress, CostLine, DecisionItem, FINISHED_DONE_LIMIT, FactoryHealth,
     FactoryOverview, FinishedItem, HealthDetail, HealthKind, Lane, LaneRun, LeadLane, LeadState,
-    NeedItem, NeedKind, NextItem, NextStep, NextStepKind, Pace, RoundTally, STORY_ENTRY_LIMIT,
-    SpendProjection, StoryEntry, StoryFinding, TaskRef, TaskStory, WaitsOn,
+    NeedItem, NeedKind, NextItem, NextStep, NextStepKind, OVERVIEW_DECISIONS_LIMIT, Pace,
+    RoundTally, STORY_ENTRY_LIMIT, SpendProjection, StoryEntry, StoryFinding, TaskRef, TaskStory,
+    WaitsOn,
 };
 use crate::model::{
     Factory, FactoryEvent, FactoryEventKind, FactoryRun, FactoryStatus, FactoryStatusSnapshot,
@@ -60,6 +61,8 @@ pub(crate) struct Facts {
     /// Stage changes, owner actions and their completions, attention,
     /// status-change and change-request notes, oldest first.
     pub events: Vec<FactoryEvent>,
+    /// The newest lead decisions (up to [`OVERVIEW_DECISIONS_LIMIT`]), oldest first.
+    pub decisions: Vec<FactoryEvent>,
     pub groups: GroupIndex,
     /// Known cost per run id.
     pub run_cost: HashMap<String, f64>,
@@ -98,6 +101,7 @@ pub(crate) fn load(
             OWNER_CHANGES_REQUESTED,
         ],
     )?;
+    let decisions = db.list_recent_factory_decisions(factory_id, OVERVIEW_DECISIONS_LIMIT)?;
     let groups = GroupIndex::load(db, factory_id)?;
     let loops = factory_loops(db, &factory.recipe, &tasks, &open)?;
     let (run_cost, _) = super::usage::run_costs(db, &factory, &runs)?;
@@ -130,6 +134,7 @@ pub(crate) fn load(
         runs,
         open,
         events,
+        decisions,
         groups,
         run_cost,
         busy_sessions: inputs.busy_sessions.clone(),
@@ -276,6 +281,7 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
                     event: Option<&FactoryEvent>,
                     run: Option<&FactoryRun>,
                     summary: String,
+                    body: Option<String>,
                     since: &str| {
         let task = task_id.and_then(|t| task_of.get(t)).copied();
         let review = (kind == NeedKind::Approval)
@@ -300,6 +306,7 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
             run_id: run.map(|r| r.id.clone()),
             chat_session_id: run.and_then(|r| r.chat_session_id.clone()),
             summary,
+            body,
             since: since.to_string(),
             waiting_seconds: parse_time(since).map_or(0, |t| secs(t, now)),
             unblocks: task_id.map_or(0, |t| unblocks(t, &f.tasks)),
@@ -318,6 +325,7 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
                 .and_then(|c| c.pending_approval_action_id)
                 .is_some_and(|id| id == action.id)
         });
+        let trimmed = action.body.trim();
         push(
             if approval {
                 NeedKind::Approval
@@ -328,6 +336,7 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
             Some(action),
             None,
             one_line(&action.body, SUMMARY_CHARS),
+            (!trimmed.is_empty()).then(|| trimmed.to_string()),
             &action.created_at,
         );
     }
@@ -347,16 +356,19 @@ fn needs_you(f: &Facts, units: &[ReviewUnit<'_>], now: DateTime<Utc>) -> Vec<Nee
             e.run_id.as_deref() == Some(run.id.as_str())
                 && data_str(e, "event") == Some(RUN_NEEDS_ATTENTION)
         });
+        let raw = note
+            .and_then(|n| data_str(n, "summary").or_else(|| data_str(n, "question")))
+            .or(f.questions.get(&run.id).map(String::as_str))
+            .or(note.map(|n| n.body.as_str()));
         push(
             NeedKind::Question,
             run.task_id.as_deref(),
             None,
             Some(run),
-            note.and_then(|n| data_str(n, "summary").or_else(|| data_str(n, "question")))
-                .or(f.questions.get(&run.id).map(String::as_str))
-                .or(note.map(|n| n.body.as_str()))
-                .map(|q| one_line(q, SUMMARY_CHARS))
-                .unwrap_or_default(),
+            raw.map(|q| one_line(q, SUMMARY_CHARS)).unwrap_or_default(),
+            raw.map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
             note.map_or(run.activity_at(), |n| n.created_at.as_str()),
         );
     }
@@ -704,6 +716,22 @@ pub(crate) fn build(f: &Facts, since: DateTime<Utc>, now: DateTime<Utc>) -> Fact
         needs_you: needs,
         lanes,
         lead: lead_lane(f),
+        decisions: f
+            .decisions
+            .iter()
+            .rev()
+            .map(|e| {
+                let (text, reason) = story::split_reason(&e.body);
+                DecisionItem {
+                    event_id: e.id,
+                    seq: e.seq,
+                    task_id: e.task_id.clone(),
+                    text: text.to_string(),
+                    reason: reason.map(str::to_string),
+                    created_at: e.created_at.clone(),
+                }
+            })
+            .collect(),
         up_next: next,
         finished: finished(f, &times, &starts, &task_cost),
         acceptance: progress

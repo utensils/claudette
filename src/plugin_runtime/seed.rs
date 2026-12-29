@@ -55,6 +55,12 @@ const BUNDLED_PLUGINS: &[BundledPlugin] = &[
         init_lua: Some(include_str!("../../plugins/env-nix-devshell/init.lua")),
         extra_files: &[],
     },
+    BundledPlugin {
+        name: "review-router",
+        plugin_json: include_str!("../../plugins/review-router/plugin.json"),
+        init_lua: Some(include_str!("../../plugins/review-router/init.lua")),
+        extra_files: &[],
+    },
 ];
 
 /// The current app version, used for the .version sentinel file.

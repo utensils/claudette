@@ -599,10 +599,14 @@ fn reviewers_are_labelled_by_backend_and_model_with_their_tallies() {
     assert_eq!(inputs.labels[0].0, "default/default");
     assert_eq!(inputs.labels[1].0, "default/default#2");
     let prompt = label_merge_prompt(
-        "## Reviewer reports\n\n### reviewer-1\n\nx\n\n### reviewer-2\n\ny",
+        "<reviewer_reports>\n<reviewer_report label=\"reviewer-1\">\nx\n</reviewer_report>\n\n\
+         <reviewer_report label=\"reviewer-2\">\ny\n</reviewer_report>\n</reviewer_reports>",
         &inputs.labels,
     );
-    assert!(prompt.contains("### default/default\n") && prompt.contains("### default/default#2\n"));
+    assert!(
+        prompt.contains("<reviewer_report label=\"default/default\">\n")
+            && prompt.contains("<reviewer_report label=\"default/default#2\">\n")
+    );
     assert!(!prompt.contains("reviewer-1"));
     let tallies = member_tallies(&db, &g).unwrap();
     let line = format_tallies(&tallies, &[]);

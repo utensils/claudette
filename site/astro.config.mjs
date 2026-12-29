@@ -80,6 +80,7 @@ export default defineConfig({
             { slug: 'features/factory-review-loops' },
             { slug: 'features/factory-oversight' },
             { slug: 'features/git-worktrees' },
+            { slug: 'features/untrusted-code' },
             { slug: 'features/checkpoints-and-forking' },
             { slug: 'features/diff-viewer' },
             { slug: 'features/file-editor' },
@@ -107,6 +108,8 @@ export default defineConfig({
           items: [
             { slug: 'features/agent-configuration' },
             { slug: 'features/plan-mode' },
+            { slug: 'features/bots' },
+            { slug: 'features/decision-plugins' },
             { slug: 'features/workflows' },
             { slug: 'features/agent-scheduling' },
             { slug: 'features/documents' },

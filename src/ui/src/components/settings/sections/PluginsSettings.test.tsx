@@ -174,6 +174,22 @@ describe("PluginsSettings", () => {
     expect(container.textContent).not.toContain("plugins_load_error");
   });
 
+  it("lists decision plugins under their own heading", async () => {
+    claudettePluginServices.listClaudettePlugins.mockResolvedValue([
+      luaPlugin(),
+      luaPlugin({
+        name: "review-router",
+        display_name: "Review router",
+        kind: "decision",
+      }),
+    ]);
+
+    const container = await renderPluginsSettings();
+
+    expect(container.textContent).toContain("plugins_kind_decision");
+    expect(container.textContent).toContain("Review router");
+  });
+
   it("keeps voice and Lua plugins visible when built-ins fail to load", async () => {
     claudettePluginServices.listBuiltinClaudettePlugins.mockRejectedValueOnce(
       new Error("database is locked"),

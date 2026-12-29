@@ -19,6 +19,11 @@ vi.mock("@tauri-apps/api/event", () => ({
   },
 }));
 
+const setSelectedChatSessionMock = vi.fn().mockResolvedValue(undefined);
+vi.mock("../services/tauri", () => ({
+  setSelectedChatSession: (...args: unknown[]) => setSelectedChatSessionMock(...args),
+}));
+
 import { useChatSessionCreatedEvent } from "./useChatSessionCreatedEvent";
 import { useAppStore } from "../stores/useAppStore";
 import type { ChatSession } from "../types";
@@ -62,9 +67,17 @@ function makeSession(id: string): ChatSession {
 
 beforeEach(() => {
   registeredHandlers.clear();
+  setSelectedChatSessionMock.mockClear();
   useAppStore.setState({
+    selectedWorkspaceId: null,
+    selectedSessionIdByWorkspaceId: {},
     sessionsByWorkspace: {},
     sessionsLoadedByWorkspace: {},
+    chatMessages: {},
+    completedTurns: {},
+    toolActivities: {},
+    chatAttachments: {},
+    streamingContent: {},
   });
 });
 
@@ -98,5 +111,95 @@ describe("useChatSessionCreatedEvent", () => {
 
     expect(useAppStore.getState().sessionsByWorkspace["ws-1"]).toEqual([session]);
     expect(useAppStore.getState().sessionsLoadedByWorkspace["ws-1"]).toBe(true);
+  });
+
+  it("removes archived sessions and evicts their chat memory on chat-session-archived", async () => {
+    const keep = makeSession("session-keep");
+    const closed = makeSession("session-closed");
+    useAppStore.setState({
+      sessionsByWorkspace: { "ws-1": [keep, closed] },
+      selectedSessionIdByWorkspaceId: { "ws-1": keep.id },
+      chatMessages: {
+        [keep.id]: [
+          {
+            id: "m-keep",
+            workspace_id: "ws-1",
+            chat_session_id: keep.id,
+            role: "Assistant",
+            content: "still open",
+            cost_usd: null,
+            duration_ms: null,
+            created_at: "",
+            thinking: null,
+            input_tokens: null,
+            output_tokens: null,
+            cache_read_tokens: null,
+            cache_creation_tokens: null,
+          },
+        ],
+        [closed.id]: [
+          {
+            id: "m-closed",
+            workspace_id: "ws-1",
+            chat_session_id: closed.id,
+            role: "Assistant",
+            content: "review transcript",
+            cost_usd: null,
+            duration_ms: null,
+            created_at: "",
+            thinking: null,
+            input_tokens: null,
+            output_tokens: null,
+            cache_read_tokens: null,
+            cache_creation_tokens: null,
+          },
+        ],
+      },
+      completedTurns: {
+        [closed.id]: [
+          {
+            id: "t-1",
+            activities: [],
+            messageCount: 1,
+            collapsed: true,
+            afterMessageIndex: 0,
+          },
+        ],
+      },
+      toolActivities: { [closed.id]: [] },
+      streamingContent: { [closed.id]: "partial" },
+    });
+
+    await mountHook();
+    const handlers = registeredHandlers.get("chat-session-archived") ?? [];
+    expect(handlers.length).toBeGreaterThan(0);
+
+    await act(async () => {
+      for (const handler of handlers) {
+        handler({ payload: { id: closed.id, workspace_id: "ws-1" } });
+      }
+    });
+
+    const state = useAppStore.getState();
+    expect(state.sessionsByWorkspace["ws-1"]).toEqual([keep]);
+    expect(state.chatMessages[closed.id]).toBeUndefined();
+    expect(state.completedTurns[closed.id]).toBeUndefined();
+    expect(state.toolActivities[closed.id]).toBeUndefined();
+    expect(state.streamingContent[closed.id]).toBeUndefined();
+    expect(state.chatMessages[keep.id]).toHaveLength(1);
+  });
+
+  it("syncs the focused chat session id to the backend", async () => {
+    await mountHook();
+    expect(setSelectedChatSessionMock).toHaveBeenLastCalledWith(null);
+
+    await act(async () => {
+      useAppStore.setState({
+        selectedWorkspaceId: "ws-1",
+        selectedSessionIdByWorkspaceId: { "ws-1": "session-1" },
+      });
+    });
+
+    expect(setSelectedChatSessionMock).toHaveBeenLastCalledWith("session-1");
   });
 });

@@ -322,18 +322,31 @@ impl World {
         (e.candidates[0].port, e.cert_fingerprint)
     }
 
+    /// Revoke `device` as an honest relay does: its pipes are cut and its
+    /// control socket closed before the host hears of it (§6.5).
     fn revoke(&self, device: [u8; 32]) {
+        self.relay
+            .revoke(self.account, device, self.revoke_record(device));
+    }
+
+    /// The host hears of the revocation but the relay leaves the pipes open
+    /// (its clean-up failed): only the host ends them.
+    fn revoke_without_cut_off(&self, device: [u8; 32]) {
+        self.relay
+            .append_log(self.account, self.revoke_record(device));
+        self.relay.announce_log_updated(self.account);
+    }
+
+    fn revoke_record(&self, device: [u8; 32]) -> LogEntry {
         let state = VerifiedLog::verify(self.account, &self.relay.log(self.account)).unwrap();
-        let entry = revoke_entry(
+        revoke_entry(
             &self.host_signer,
             state.state(),
             device,
             RevokeReason::Lost,
             10,
         )
-        .unwrap();
-        self.relay.append_log(self.account, entry);
-        self.relay.announce_log_updated(self.account);
+        .unwrap()
     }
 }
 
@@ -989,7 +1002,7 @@ async fn a_draining_pipe_stops_when_the_session_ends() {
     wait_path(&t, TransportPath::Direct).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(!w.relay.pipes()[0].host_closed(), "draining");
-    w.revoke(w.b.device_id());
+    w.revoke_without_cut_off(w.b.device_id());
     tokio::time::timeout(Duration::from_secs(3), async {
         while !w.relay.pipes()[0].host_closed() {
             tokio::time::sleep(Duration::from_millis(20)).await;
