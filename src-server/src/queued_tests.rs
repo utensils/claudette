@@ -1,0 +1,383 @@
+use std::sync::Mutex;
+
+use super::*;
+
+const PAUSE: Duration = Duration::from_millis(5);
+
+/// A chat whose agent process is a number, and whose sends are written down.
+#[derive(Clone)]
+struct Fake(Arc<Inner>);
+
+struct Inner {
+    turn: Mutex<Turn>,
+    process: Mutex<Option<Process>>,
+    checks: AtomicU64,
+    sent: Mutex<Vec<String>>,
+    given_up: Mutex<Vec<String>>,
+    send_fails: bool,
+}
+
+impl Chat for Fake {
+    fn turn(&self) -> Turn {
+        self.0.checks.fetch_add(1, Ordering::SeqCst);
+        self.0.turn.lock().unwrap().clone()
+    }
+
+    fn process(&self, _: &AgentSessionState) -> Option<Process> {
+        *self.0.process.lock().unwrap()
+    }
+
+    async fn send(&self, message: QueuedMessage) -> Result<(), String> {
+        self.0.sent.lock().unwrap().push(message.content);
+        if self.0.send_fails {
+            return Err("the process is dead".into());
+        }
+        Ok(())
+    }
+
+    fn give_up(&self, messages: &[QueuedMessage], why: &str) {
+        let mut given_up = self.0.given_up.lock().unwrap();
+        given_up.extend(messages.iter().map(|m| format!("{}: {why}", m.content)));
+    }
+}
+
+impl Fake {
+    fn set(&self, turn: Turn) {
+        *self.0.turn.lock().unwrap() = turn;
+    }
+
+    fn sent(&self) -> Vec<String> {
+        self.0.sent.lock().unwrap().clone()
+    }
+
+    fn given_up(&self) -> Vec<String> {
+        self.0.given_up.lock().unwrap().clone()
+    }
+}
+
+struct Fx {
+    _dir: tempfile::TempDir,
+    state: Arc<ServerState>,
+    fake: Fake,
+}
+
+fn message(content: &str) -> QueuedMessage {
+    QueuedMessage {
+        content: content.into(),
+        message_id: None,
+        mentioned_files: Vec::new(),
+    }
+}
+
+/// A session with these messages queued, and its turn still running.
+async fn fx(turn: Turn, queued: &[&str], send_fails: bool) -> Fx {
+    let dir = tempfile::tempdir().unwrap();
+    let state = ServerState::new(dir.path().join("claudette.db"), dir.path().join("w"));
+    let session = AgentSessionState {
+        workspace_id: "w".into(),
+        session_id: "cli".into(),
+        turn_count: 1,
+        active_pid: Some(7),
+        custom_instructions: None,
+        session_resolved_env: Default::default(),
+        persistent_session: None,
+        pending_permissions: Default::default(),
+        pending_message_queue: queued.iter().map(|q| message(q)).collect(),
+        queue_ticket: None,
+        spawn_signature: String::new(),
+        session_allowed_tools: Vec::new(),
+        session_plan_mode: false,
+        session_exited_plan: false,
+    };
+    state.agents.write().await.insert("s".into(), session);
+    let fake = Fake(Arc::new(Inner {
+        turn: Mutex::new(turn),
+        process: Mutex::new(Some(1)),
+        checks: AtomicU64::new(0),
+        sent: Mutex::default(),
+        given_up: Mutex::default(),
+        send_fails,
+    }));
+    Fx {
+        _dir: dir,
+        state: Arc::new(state),
+        fake,
+    }
+}
+
+impl Fx {
+    async fn session<T>(&self, change: impl FnOnce(&mut AgentSessionState) -> T) -> T {
+        change(self.state.agents.write().await.get_mut("s").unwrap())
+    }
+
+    /// The turn ends, and its bridge sends what is queued.
+    async fn end_turn(&self) {
+        let Some(ticket) = self.session(turn_ended).await else {
+            return;
+        };
+        let queue = Queue {
+            state: Arc::clone(&self.state),
+            chat_session_id: "s".into(),
+            ticket: Ticket {
+                process: *self.fake.0.process.lock().unwrap(),
+                ..ticket
+            },
+            chat: self.fake.clone(),
+        };
+        queue.start(PAUSE).await;
+    }
+
+    /// Long enough for a few more looks.
+    async fn looks(&self) {
+        let before = self.fake.0.checks.load(Ordering::SeqCst);
+        let more = async {
+            while self.fake.0.checks.load(Ordering::SeqCst) < before + 3 {
+                tokio::time::sleep(PAUSE).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), more)
+            .await
+            .expect("it looks again");
+    }
+
+    async fn until(&self, what: impl Fn(&Fake) -> bool) {
+        let there = async {
+            while !what(&self.fake) {
+                tokio::time::sleep(PAUSE).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), there)
+            .await
+            .expect("in time");
+    }
+
+    async fn settled(&self) {
+        tokio::time::sleep(PAUSE * 10).await;
+    }
+
+    async fn queued(&self) -> usize {
+        self.session(|s| s.pending_message_queue.len()).await
+    }
+}
+
+#[tokio::test]
+async fn without_a_bot_the_next_message_goes_out_at_once() {
+    let f = fx(Turn::Free, &["one", "two"], false).await;
+    f.end_turn().await;
+    assert_eq!(f.fake.sent(), ["one"], "one for each turn");
+    f.end_turn().await;
+    assert_eq!(f.fake.sent(), ["one", "two"]);
+    f.end_turn().await;
+    assert_eq!(f.fake.sent().len(), 2);
+}
+
+#[tokio::test]
+async fn messages_wait_for_a_bot_and_keep_their_order() {
+    let f = fx(Turn::Busy, &["one", "two"], false).await;
+    f.end_turn().await;
+    f.looks().await;
+    assert_eq!((f.fake.sent().len(), f.queued().await), (0, 2));
+    f.session(|s| s.pending_message_queue.push_back(message("three")))
+        .await;
+    f.fake.set(Turn::Free);
+    f.until(|fake| fake.sent().len() == 1).await;
+    f.end_turn().await;
+    f.end_turn().await;
+    assert_eq!(f.fake.sent(), ["one", "two", "three"]);
+    assert_eq!(f.fake.given_up(), [""; 0]);
+}
+
+/// A bot may take hours, a broken database may not.
+#[tokio::test]
+async fn a_database_that_cannot_be_read_counts_as_a_bot_for_a_while() {
+    let unknown = || Turn::Unknown("database is locked".into());
+    let f = fx(unknown(), &["one", "two"], false).await;
+    f.end_turn().await;
+    f.looks().await;
+    assert_eq!(f.fake.sent(), [""; 0]);
+    // A look that works starts the count again.
+    f.fake.set(Turn::Busy);
+    f.looks().await;
+    f.fake.set(unknown());
+    f.until(|fake| !fake.given_up().is_empty()).await;
+    let checks = f.fake.0.checks.load(Ordering::SeqCst);
+    assert!(checks >= u64::from(FAILED_CHECKS), "{checks}");
+    let given_up = f.fake.given_up();
+    assert_eq!(given_up.len(), 2);
+    assert!(given_up[0].starts_with("one: ") && given_up[0].contains("database is locked"));
+    assert_eq!((f.fake.sent().len(), f.queued().await), (0, 0));
+}
+
+#[tokio::test]
+async fn a_stop_ends_the_wait() {
+    let f = fx(Turn::Busy, &["one"], false).await;
+    f.end_turn().await;
+    // As `handle_stop_agent` does.
+    f.session(|s| s.pending_message_queue.clear()).await;
+    *f.fake.0.process.lock().unwrap() = None;
+    f.fake.set(Turn::Free);
+    f.settled().await;
+    assert_eq!(f.fake.sent(), [""; 0]);
+    // A message queued now would not join the wait that ended.
+    let later = |s: &mut AgentSessionState| {
+        s.pending_message_queue.push_back(message("later"));
+        waits(s)
+    };
+    assert!(!f.session(later).await);
+}
+
+#[tokio::test]
+async fn a_message_is_not_sent_into_another_process_and_the_client_hears_of_it() {
+    // The process was replaced.
+    let f = fx(Turn::Busy, &["one"], false).await;
+    f.end_turn().await;
+    *f.fake.0.process.lock().unwrap() = Some(2);
+    f.fake.set(Turn::Free);
+    f.until(|fake| !fake.given_up().is_empty()).await;
+    assert_eq!(f.fake.given_up(), ["one: the agent session ended"]);
+    // The whole session is gone, and its queue with it.
+    let f = fx(Turn::Busy, &["one"], false).await;
+    f.end_turn().await;
+    f.state.agents.write().await.remove("s");
+    f.until(|fake| !fake.given_up().is_empty()).await;
+    assert_eq!(f.fake.given_up(), ["one: the agent session ended"]);
+    assert_eq!(f.fake.sent(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_turn_that_begins_meanwhile_sends_the_queue_when_it_ends() {
+    let f = fx(Turn::Busy, &["one"], false).await;
+    f.end_turn().await;
+    f.session(|s| s.active_pid = Some(8)).await;
+    f.fake.set(Turn::Free);
+    f.settled().await;
+    assert_eq!((f.fake.sent().len(), f.queued().await), (0, 1));
+    // Nobody holds the ticket any more, so nothing may join the queue.
+    assert!(!f.session(|s| waits(s)).await);
+    f.end_turn().await;
+    assert_eq!(f.fake.sent(), ["one"]);
+}
+
+/// Two turn ends, each with a queue to send: one message goes out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_waits_never_send_twice() {
+    for _ in 0..20 {
+        let f = fx(Turn::Busy, &["one", "two"], false).await;
+        f.end_turn().await;
+        f.end_turn().await;
+        f.fake.set(Turn::Free);
+        f.until(|fake| !fake.sent().is_empty()).await;
+        f.settled().await;
+        assert_eq!(f.fake.sent(), ["one"]);
+        assert_eq!(f.queued().await, 1);
+    }
+}
+
+#[tokio::test]
+async fn a_send_that_fails_is_told_and_frees_the_session() {
+    let f = fx(Turn::Free, &["one", "two"], true).await;
+    f.end_turn().await;
+    let told = ["one: the process is dead", "two: the process is dead"];
+    assert_eq!(f.fake.given_up(), told);
+    assert_eq!(f.session(|s| s.active_pid).await, None);
+    assert_eq!(f.queued().await, 0);
+}
+
+#[tokio::test]
+async fn a_message_given_up_on_is_shown_in_the_chat() {
+    let f = fx(Turn::Free, &[], false).await;
+    let mut events = f.state.events.subscribe();
+    let chat = ServerChat {
+        state: Arc::clone(&f.state),
+        chat_session_id: "s".into(),
+        workspace_id: "w".into(),
+    };
+    chat.give_up(&[message("my words")], "because");
+    let event = events.try_recv().unwrap();
+    assert_eq!(event["event"], "chat-system-message");
+    assert_eq!(event["payload"]["chat_session_id"], "s");
+    let content = event["payload"]["content"].as_str().unwrap();
+    assert!(content.contains("because") && content.contains("my words"));
+}
+
+#[test]
+fn a_database_that_cannot_be_opened_is_no_free_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    // A directory is no database file.
+    let state = ServerState::new(dir.path().to_path_buf(), dir.path().join("w"));
+    assert!(matches!(turn_of(&state, "s"), Turn::Unknown(_)));
+}
+
+/// A new environment starts a new conversation, and what was queued for the old
+/// one is told rather than dropped.
+#[tokio::test]
+async fn a_reset_names_the_messages_that_wait() {
+    let f = fx(Turn::Busy, &["one", "two"], false).await;
+    f.end_turn().await;
+    let mut events = f.state.events.subscribe();
+    f.session(|s| crate::handler::reset_for_new_env(&f.state, "s", s))
+        .await;
+    for words in ["one", "two"] {
+        let event = events.try_recv().unwrap();
+        assert_eq!(event["event"], "chat-system-message");
+        let content = event["payload"]["content"].as_str().unwrap();
+        assert!(content.ends_with(words) && content.contains("environment changed"));
+    }
+    f.fake.set(Turn::Free);
+    f.settled().await;
+    assert_eq!((f.fake.sent().len(), f.queued().await), (0, 0));
+    assert_eq!(f.fake.given_up(), [""; 0], "told once");
+}
+
+/// Through the bridge of the turn, as the process ends in the middle of it.
+#[tokio::test]
+async fn a_process_that_ends_during_a_turn_names_what_was_queued() {
+    let f = fx(Turn::Free, &["one", "two"], false).await;
+    let mut events = f.state.events.subscribe();
+    let (agent, event_rx) = tokio::sync::mpsc::channel(1);
+    let turn = claudette::agent::TurnHandle { event_rx, pid: 7 };
+    let context = crate::handler::TurnBridgeContext {
+        workspace_id: "w".into(),
+        chat_session_id: "s".into(),
+        worktree_path: String::new(),
+        user_msg_id: "m".into(),
+    };
+    crate::handler::spawn_turn_event_bridge(Arc::clone(&f.state), context, turn);
+    let exited = claudette::agent::AgentEvent::ProcessExited(Some(1));
+    agent.send(exited).await.unwrap();
+    drop(agent);
+    let mut told = Vec::new();
+    while told.len() < 2 {
+        let next = tokio::time::timeout(Duration::from_secs(20), events.recv());
+        let event = next.await.expect("told").unwrap();
+        if event["event"] == "chat-system-message" {
+            told.push(event["payload"]["content"].as_str().unwrap().to_string());
+        }
+    }
+    assert!(
+        told[0].ends_with("one") && told[1].ends_with("two"),
+        "{told:?}"
+    );
+    assert!(told[0].contains("process ended"));
+    assert!(!f.state.agents.read().await.contains_key("s"));
+}
+
+/// The wait names them, also one that came after its last look, and once.
+#[tokio::test]
+async fn a_process_that_ends_while_messages_wait_leaves_them_to_the_wait() {
+    let f = fx(Turn::Busy, &["one"], false).await;
+    f.end_turn().await;
+    let mut events = f.state.events.subscribe();
+    f.session(|s| s.pending_message_queue.push_back(message("two")))
+        .await;
+    *f.fake.0.process.lock().unwrap() = None;
+    process_ended(&f.state, "s").await;
+    f.until(|fake| !fake.given_up().is_empty()).await;
+    f.settled().await;
+    let told = [
+        "one: the agent session ended",
+        "two: the agent session ended",
+    ];
+    assert_eq!(f.fake.given_up(), told);
+    assert!(events.try_recv().is_err(), "not named twice");
+}

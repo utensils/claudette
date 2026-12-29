@@ -243,8 +243,9 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
 
+    let asking = asking_workspaces(db.as_ref());
     let menu = match &db {
-        Some(db) => build_tray_menu_with_db(app, db)?,
+        Some(db) => build_tray_menu_with_db(app, db, &asking)?,
         None => build_tray_menu(app)?,
     };
     // Use the user's selected style for the initial icon. rebuild_tray will
@@ -356,6 +357,10 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), String> {
     if let Ok(mut guard) = state.tray_handle.lock() {
         *guard = Some(tray);
     }
+    // A bot may have asked before the app was closed. The tray starts as idle.
+    if !asking.is_empty() {
+        rebuild_tray(app);
+    }
 
     Ok(())
 }
@@ -381,8 +386,9 @@ pub fn rebuild_tray(app: &AppHandle) {
     // current repos/workspaces, but the rest continues to work).
     let db = Database::open(&state.db_path).ok();
 
+    let asking = asking_workspaces(db.as_ref());
     let menu = match &db {
-        Some(db) => build_tray_menu_with_db(app, db),
+        Some(db) => build_tray_menu_with_db(app, db, &asking),
         None => build_tray_menu(app),
     };
     let Ok(menu) = menu else {
@@ -390,7 +396,8 @@ pub fn rebuild_tray(app: &AppHandle) {
     };
     let _ = tray.set_menu(Some(menu));
 
-    let tray_state = compute_tray_state(state.inner(), db.as_ref());
+    let tray_state = compute_tray_state(state.inner(), db.as_ref(), &asking);
+    *shown_asking() = asking;
     // Re-read the user's icon-style preference each rebuild so runtime
     // changes (via the settings panel) propagate without an app restart.
     let style = match &db {
@@ -427,6 +434,31 @@ pub fn rebuild_tray(app: &AppHandle) {
         }
     };
     let _ = tray.set_tooltip(Some(&tooltip));
+}
+
+/// The workspaces where a bot's card asks the owner. Read once per rebuild.
+fn asking_workspaces(db: Option<&Database>) -> Vec<String> {
+    let asking = db.map(|db| db.workspaces_asking_owner());
+    asking.and_then(Result::ok).unwrap_or_default()
+}
+
+/// What [`asking_workspaces`] was when the tray was last drawn.
+fn shown_asking() -> std::sync::MutexGuard<'static, Vec<String>> {
+    static SHOWN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    SHOWN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A run of bots changed. Redraws the tray only if a workspace began or
+/// stopped asking the owner: runs change often.
+pub(crate) fn workflow_run_changed(app: &AppHandle, db: &Database) {
+    if asking_changed(&shown_asking(), db) {
+        rebuild_tray(app);
+    }
+}
+
+/// `false` as well when it cannot be read.
+fn asking_changed(shown: &[String], db: &Database) -> bool {
+    db.workspaces_asking_owner().is_ok_and(|now| now != shown)
 }
 
 /// Called when an agent starts waiting for user input.
@@ -527,12 +559,13 @@ pub fn destroy_tray(app: &AppHandle) {
 }
 
 /// Determine the overall tray state from all agent sessions.
-fn compute_tray_state(state: &AppState, db: Option<&Database>) -> TrayState {
+fn compute_tray_state(state: &AppState, db: Option<&Database>, asking: &[String]) -> TrayState {
     let agents = match state.agents.try_read() {
         Ok(guard) => guard,
-        Err(_) => return TrayState::Idle,
+        Err(_) if asking.is_empty() => return TrayState::Idle,
+        Err(_) => return TrayState::NeedsAttention(asking.len()),
     };
-    compute_tray_state_from_agents_with(&agents, |session_id| {
+    compute_tray_state_from_agents_with(&agents, asking, |session_id| {
         db.is_some_and(|db| {
             crate::commands::factory::notifications::should_suppress_tray_attention(db, session_id)
         })
@@ -574,14 +607,15 @@ pub(crate) fn clear_workspace_attention_in(
 fn compute_tray_state_from_agents(
     agents: &std::collections::HashMap<String, crate::state::AgentSessionState>,
 ) -> TrayState {
-    compute_tray_state_from_agents_with(agents, |_| false)
+    compute_tray_state_from_agents_with(agents, &[], |_| false)
 }
 
 /// Pure logic for tray state with a predicate identifying sessions whose
 /// `needs_attention` is handled quietly (e.g. factory subagents managed by
-/// the lead).
+/// the lead), and the workspaces where a bot's card asks the owner.
 fn compute_tray_state_from_agents_with(
     agents: &std::collections::HashMap<String, crate::state::AgentSessionState>,
+    asking: &[String],
     is_quiet_attention: impl Fn(&str) -> bool,
 ) -> TrayState {
     // Count sessions needing attention regardless of active_pid — the CLI
@@ -590,7 +624,8 @@ fn compute_tray_state_from_agents_with(
     let attention_count = agents
         .iter()
         .filter(|(session_id, s)| s.needs_attention && !is_quiet_attention(session_id))
-        .count();
+        .count()
+        + asking.len();
     if attention_count > 0 {
         return TrayState::NeedsAttention(attention_count);
     }
@@ -609,13 +644,17 @@ fn compute_tray_state_from_agents_with(
 fn build_tray_menu(app: &AppHandle) -> Result<Menu<tauri::Wry>, String> {
     let state = app.state::<AppState>();
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    build_tray_menu_with_db(app, &db)
+    build_tray_menu_with_db(app, &db, &asking_workspaces(Some(&db)))
 }
 
 /// Build the tray menu using an already-open DB. This is the hot path —
 /// `rebuild_tray` runs on every agent state change, so avoid re-opening
 /// the SQLite file per call.
-fn build_tray_menu_with_db(app: &AppHandle, db: &Database) -> Result<Menu<tauri::Wry>, String> {
+fn build_tray_menu_with_db(
+    app: &AppHandle,
+    db: &Database,
+    asking: &[String],
+) -> Result<Menu<tauri::Wry>, String> {
     let state = app.state::<AppState>();
     let repos = db.list_repositories().map_err(|e| e.to_string())?;
     let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
@@ -672,7 +711,7 @@ fn build_tray_menu_with_db(app: &AppHandle, db: &Database) -> Result<Menu<tauri:
                         db, session_id,
                     )
             });
-            let needs_input = needs_input_session.is_some();
+            let needs_input = needs_input_session.is_some() || asking.contains(&ws.id);
             let attention_kind = needs_input_session.and_then(|(_, s)| s.attention_kind);
             let status = if needs_input {
                 match attention_kind {
@@ -763,22 +802,38 @@ pub(crate) fn show_and_focus(app: &AppHandle) {
     }
 }
 
-/// Emit a workspace selection event for the first session needing attention.
+/// Emit a workspace selection event for the first session needing attention,
+/// or else the workspace where a bot's card has asked the owner longest.
 pub fn navigate_to_attention(app: &AppHandle) {
     let state = app.state::<AppState>();
     let db = Database::open(&state.db_path).ok();
-    if let Ok(agents) = state.agents.try_read()
-        && let Some((_, session)) = agents.iter().find(|(session_id, s)| {
-            s.needs_attention
-                && !db.as_ref().is_some_and(|db| {
-                    crate::commands::factory::notifications::should_suppress_tray_attention(
-                        db, session_id,
-                    )
-                })
-        })
-    {
-        let _ = app.emit("tray-select-workspace", session.workspace_id.clone());
+    let asking = asking_workspaces(db.as_ref());
+    let target = match state.agents.try_read() {
+        Ok(agents) => attention_target(&agents, &asking, |session_id| {
+            db.as_ref().is_some_and(|db| {
+                crate::commands::factory::notifications::should_suppress_tray_attention(
+                    db, session_id,
+                )
+            })
+        }),
+        Err(_) => asking.first().cloned(),
+    };
+    if let Some(workspace_id) = target {
+        let _ = app.emit("tray-select-workspace", workspace_id);
     }
+}
+
+/// The workspace [`navigate_to_attention`] goes to.
+fn attention_target(
+    agents: &std::collections::HashMap<String, crate::state::AgentSessionState>,
+    asking: &[String],
+    is_quiet_attention: impl Fn(&str) -> bool,
+) -> Option<String> {
+    agents
+        .iter()
+        .find(|(session_id, s)| s.needs_attention && !is_quiet_attention(session_id))
+        .map(|(_, session)| session.workspace_id.clone())
+        .or_else(|| asking.first().cloned())
 }
 
 #[cfg(test)]
@@ -789,6 +844,35 @@ mod tests {
 
     fn session(pid: Option<u32>, attention: bool) -> AgentSessionState {
         session_in("ws1", pid, attention)
+    }
+
+    /// A bot's card that asks the owner needs attention though no agent does,
+    /// and Show goes to it once no agent asks.
+    #[test]
+    fn a_bots_card_that_asks_needs_attention() {
+        let asking = ["asks-1".to_string(), "asks-2".to_string()];
+        let mut agents = HashMap::from([("s1".to_string(), session(Some(1), false))]);
+        let state = |agents: &_, asking: &[String]| {
+            compute_tray_state_from_agents_with(agents, asking, |sid| sid == "quiet")
+        };
+        assert_eq!(state(&agents, &[]), TrayState::Running(1));
+        assert_eq!(state(&agents, &asking), TrayState::NeedsAttention(2));
+        let target =
+            |agents: &_, asking: &[String]| attention_target(agents, asking, |sid| sid == "quiet");
+        assert_eq!(target(&agents, &[]), None);
+        agents.insert("quiet".into(), session_in("q", None, true));
+        assert_eq!(target(&agents, &asking).as_deref(), Some("asks-1"));
+        agents.insert("s2".into(), session_in("ws2", None, true));
+        assert_eq!(state(&agents, &asking), TrayState::NeedsAttention(3));
+        assert_eq!(target(&agents, &asking).as_deref(), Some("ws2"));
+    }
+
+    /// Answering the card draws the tray again, other changes of a run do not.
+    #[test]
+    fn the_tray_is_drawn_again_only_when_what_asks_changed() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(!asking_changed(&[], &db));
+        assert!(asking_changed(&["answered".into()], &db));
     }
 
     fn session_in(workspace_id: &str, pid: Option<u32>, attention: bool) -> AgentSessionState {
@@ -819,6 +903,7 @@ mod tests {
             pending_permissions: HashMap::new(),
             running_background_tasks: Default::default(),
             background_wake_active: false,
+            teardown: Default::default(),
             background_task_output_paths: std::collections::HashMap::new(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),
@@ -915,7 +1000,7 @@ mod tests {
 
         // When subagent-1 is quiet, tray stays Running (not NeedsAttention).
         assert_eq!(
-            compute_tray_state_from_agents_with(&agents, |sid| sid == "subagent-1"),
+            compute_tray_state_from_agents_with(&agents, &[], |sid| sid == "subagent-1"),
             TrayState::Running(2)
         );
 
@@ -923,14 +1008,14 @@ mod tests {
         agents.insert("subagent-1".to_string(), session(None, true));
         agents.remove("standalone-1");
         assert_eq!(
-            compute_tray_state_from_agents_with(&agents, |sid| sid == "subagent-1"),
+            compute_tray_state_from_agents_with(&agents, &[], |sid| sid == "subagent-1"),
             TrayState::Idle
         );
 
         // If a non-quiet session (e.g. lead or standalone) needs attention, tray flips to NeedsAttention(1).
         agents.insert("lead-1".to_string(), session(None, true));
         assert_eq!(
-            compute_tray_state_from_agents_with(&agents, |sid| sid == "subagent-1"),
+            compute_tray_state_from_agents_with(&agents, &[], |sid| sid == "subagent-1"),
             TrayState::NeedsAttention(1)
         );
     }

@@ -94,6 +94,9 @@ pub struct AgentSessionState {
     /// `steer_queued_chat_message` appends here; the head is dispatched as
     /// the next turn when the current one ends (`Result` / `ProcessExited`).
     pub pending_message_queue: VecDeque<QueuedMessage>,
+    /// Who sends the queue now (`crate::queued`): set while messages wait after
+    /// a turn.
+    pub queue_ticket: Option<u64>,
     /// Spawn-time agent flags of `persistent_session` (see
     /// `handler::spawn_signature`); a change restarts the CLI.
     pub spawn_signature: String,
@@ -118,7 +121,7 @@ pub struct PendingPermission {
 
 /// User message that arrived while a turn was in flight, waiting to be
 /// dispatched as the next turn (or steered into the current one).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedMessage {
     pub content: String,
     /// Client's id for the message, so the persisted row matches its

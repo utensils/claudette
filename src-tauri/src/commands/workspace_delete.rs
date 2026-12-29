@@ -24,8 +24,9 @@ use claudette::db::{Database, PostDeleteHousekeeping};
 use claudette::mcp_supervisor::McpSupervisor;
 use claudette::ops::{OpsHooks, WorkspaceChangeKind, workspace as ops_workspace};
 
+use crate::commands::chat::background_stop::end_workspace_sessions;
 use crate::ops_hooks::TauriHooks;
-use crate::state::{AgentSessionState, AppState};
+use crate::state::AppState;
 
 enum DeleteCommit {
     AlreadyGone,
@@ -34,6 +35,7 @@ enum DeleteCommit {
 
 struct DeleteCleanupPlan {
     workspace_id: String,
+    session_ids: Vec<String>,
     repo_id: String,
     repo_path: Option<String>,
     worktree_path: Option<String>,
@@ -45,7 +47,14 @@ struct DeleteCleanupPlan {
 /// Commit the workspace deletion in SQLite and gather everything the
 /// background cleanup task needs. Runs inside `spawn_blocking` so SQLite I/O
 /// never stalls a Tokio worker thread.
-fn commit_delete_in_db(db_path: &Path, id: &str) -> Result<DeleteCommit, String> {
+///
+/// `settle` runs once the delete is allowed and before the rows are gone: the
+/// cascade takes the workflow runs too, and nobody could stop those any more.
+fn commit_delete_in_db(
+    db_path: &Path,
+    id: &str,
+    settle: impl FnOnce(),
+) -> Result<DeleteCommit, String> {
     let db = Database::open(db_path).map_err(|e| e.to_string())?;
 
     let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
@@ -54,6 +63,11 @@ fn commit_delete_in_db(db_path: &Path, id: &str) -> Result<DeleteCommit, String>
     };
 
     ops_workspace::check_removable(&db, id).map_err(|e| e.to_string())?;
+    settle();
+    let sessions = db
+        .list_chat_sessions_for_workspace(id, true)
+        .map_err(|e| e.to_string())?;
+    let session_ids = sessions.into_iter().map(|s| s.id).collect();
     let repo_id = ws.repository_id.clone();
     let worktree_path = ws.worktree_path.clone();
     let branch_name = ws.branch_name.clone();
@@ -77,6 +91,7 @@ fn commit_delete_in_db(db_path: &Path, id: &str) -> Result<DeleteCommit, String>
 
     Ok(DeleteCommit::Committed(DeleteCleanupPlan {
         workspace_id: id.to_string(),
+        session_ids,
         repo_id,
         repo_path,
         worktree_path,
@@ -94,7 +109,10 @@ pub(crate) async fn delete_workspace_inner(
 ) -> Result<(), String> {
     let db_path = state.db_path.clone();
     let id_for_db = id.clone();
-    let committed = tokio::task::spawn_blocking(move || commit_delete_in_db(&db_path, &id_for_db))
+    let app_for_db = app.clone();
+    let settle = move |id: &str| crate::commands::workflow::settle_workspace_runs(&app_for_db, id);
+    let commit = move || commit_delete_in_db(&db_path, &id_for_db, || settle(&id_for_db));
+    let committed = tokio::task::spawn_blocking(commit)
         .await
         .map_err(|e| format!("delete_workspace join error: {e}"))??;
 
@@ -112,24 +130,6 @@ pub(crate) async fn delete_workspace_inner(
     Ok(())
 }
 
-/// Every OS process an agent session can own, deduplicated.
-fn agent_pids(session: &AgentSessionState) -> Vec<u32> {
-    let mut pids = Vec::new();
-    for pid in [
-        session.persistent_session.as_ref().map(|ps| ps.pid()),
-        session.active_pid,
-        session.claude_remote_control_monitor_pid,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if !pids.contains(&pid) {
-            pids.push(pid);
-        }
-    }
-    pids
-}
-
 /// Perform slow teardown for an already-committed workspace delete without
 /// blocking the user or the Tauri IPC response.
 async fn run_background_cleanup(app: AppHandle, plan: DeleteCleanupPlan) {
@@ -139,31 +139,14 @@ async fn run_background_cleanup(app: AppHandle, plan: DeleteCleanupPlan) {
     // 1. Stop any running agents and clear in-memory session state BEFORE
     //    touching the worktree on disk so child processes release directory
     //    handles (especially important on Windows).
-    let removed_sessions: Vec<(String, AgentSessionState)> = {
-        let mut agents = state.agents.write().await;
-        let to_remove: Vec<String> = agents
-            .iter()
-            .filter(|(_, s)| s.workspace_id == plan.workspace_id)
-            .map(|(k, _)| k.clone())
-            .collect();
-        crate::commands::chat::send::turn_usage::forget(&to_remove);
-        to_remove
-            .into_iter()
-            .filter_map(|key| agents.remove(&key).map(|s| (key, s)))
-            .collect()
-    };
-
-    if !removed_sessions.is_empty() {
-        for (chat_session_id, session) in removed_sessions {
-            state.drain_mcp_replies_for_session(&chat_session_id).await;
-            for pid in agent_pids(&session) {
-                let _ = claudette::agent::stop_agent(pid).await;
-            }
-        }
-        // Re-sync tray icon now that any running agent entries for this
-        // workspace have been evicted from `state.agents`.
-        crate::tray::rebuild_tray(&app);
-    }
+    //    A bot that was being started when the delete came is ended as well.
+    end_workspace_sessions(&state, &plan.workspace_id).await;
+    crate::commands::workflow::wait_for_sends(&app, &plan.session_ids).await;
+    end_workspace_sessions(&state, &plan.workspace_id).await;
+    crate::commands::workflow::forget_deleted(&app).await;
+    // Re-sync tray icon now that any running agent entries for this
+    // workspace have been evicted from `state.agents`.
+    crate::tray::rebuild_tray(&app);
 
     // 2. Drop env-provider & file-watcher registrations rooted at this
     //    workspace so OS watch counts stay bounded and directory handles are
@@ -219,7 +202,7 @@ async fn run_background_cleanup(app: AppHandle, plan: DeleteCleanupPlan) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use claudette::model::{Repository, Workspace, WorkspaceStatus};
 
@@ -259,7 +242,14 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         }
+    }
+
+    pub(crate) fn insert_workspace(db: &Database) {
+        db.insert_repository(&make_repo("r1", "/tmp/repo")).unwrap();
+        let workspace = make_workspace("w1", "r1", "feat-a", Some("/tmp/wt/a"));
+        db.insert_workspace(&workspace).unwrap();
     }
 
     #[test]
@@ -268,12 +258,19 @@ mod tests {
         let db_path = dir.path().join("test.db");
         {
             let db = Database::open(&db_path).unwrap();
-            db.insert_repository(&make_repo("r1", "/tmp/repo")).unwrap();
-            db.insert_workspace(&make_workspace("w1", "r1", "feat-a", Some("/tmp/wt/a")))
-                .unwrap();
+            insert_workspace(&db);
         }
 
-        let committed = commit_delete_in_db(&db_path, "w1").unwrap();
+        let chat = {
+            let db = Database::open(&db_path).unwrap();
+            db.default_session_id_for_workspace("w1").unwrap().unwrap()
+        };
+        let settled = std::cell::Cell::new(false);
+        let settle = || {
+            let db = Database::open(&db_path).unwrap();
+            settled.set(!db.list_workspaces().unwrap().is_empty());
+        };
+        let committed = commit_delete_in_db(&db_path, "w1", settle).unwrap();
         let DeleteCommit::Committed(plan) = committed else {
             panic!("expected Committed plan");
         };
@@ -284,6 +281,10 @@ mod tests {
         assert_eq!(plan.branch_name, "claudette/feat-a");
         assert!(plan.was_last_workspace);
         assert!(!plan.owed_housekeeping.is_empty());
+
+        assert_eq!(plan.session_ids, [chat]);
+        // The runs were settled while there was something to settle.
+        assert!(settled.get());
 
         // Row is already gone from SQLite immediately after foreground commit.
         let db = Database::open(&db_path).unwrap();
@@ -296,7 +297,8 @@ mod tests {
         let db_path = dir.path().join("test.db");
         let _ = Database::open(&db_path).unwrap();
 
-        let committed = commit_delete_in_db(&db_path, "nonexistent").unwrap();
+        let committed =
+            commit_delete_in_db(&db_path, "nonexistent", || panic!("nothing to settle")).unwrap();
         assert!(matches!(committed, DeleteCommit::AlreadyGone));
     }
 
@@ -313,7 +315,8 @@ mod tests {
                 .unwrap();
         }
 
-        let DeleteCommit::Committed(plan) = commit_delete_in_db(&db_path, "w1").unwrap() else {
+        let DeleteCommit::Committed(plan) = commit_delete_in_db(&db_path, "w1", || {}).unwrap()
+        else {
             panic!("expected Committed plan");
         };
         assert!(!plan.was_last_workspace);

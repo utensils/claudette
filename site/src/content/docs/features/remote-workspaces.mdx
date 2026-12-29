@@ -146,7 +146,7 @@ Each paired device has a role, and the machine being shared checks it on every r
 | **Collaborator** | Send and queue prompts, answer the agent's questions, and create or rename session tabs |
 | **Approver** | Approve plans and tools, stop the agent, switch a chat to another agent, and archive session tabs |
 | **Operator** | Open terminals and see terminal output, add folders to a session, and create, archive, or restore workspaces |
-| **Owner** | Everything, including the machine's settings, routines, plugins, and plan files |
+| **Owner** | Everything, including the machine's settings, routines, plugins, and plan files, starting a pull request review, and allowing a fork's code to run |
 
 - **Existing devices are Owners.** Every device paired before roles existed keeps full access, and new devices pair as Owner unless you choose another role under **New devices pair as**. Change a device's role in **Paired devices**, or with `claudette-server set-role` on a headless server.
 - **Collaborators can't skip tool approval.** A Viewer can't send prompts. A Collaborator's prompt runs at the read-only or standard permission level: a request for full access (or a prompt from an older app that sends no level) runs at standard, which still asks before running shell commands. A Collaborator can steer or queue a message into a running turn only when that turn asks for approval. Steering a turn that runs with full access needs an Approver.
@@ -158,4 +158,5 @@ Each paired device has a role, and the machine being shared checks it on every r
 - **Diffs stay inside shared workspaces.** A diff request must name one of the machine's workspaces and a file inside it, whatever the device's role.
 - **Requests the machine doesn't list are refused.** A method that has no role is refused for every paired device.
 - **Factories: Viewers watch, Owners run them.** A Viewer can read a [factory](/claudette/features/factories/)'s board, runs, events, usage and insights. Creating, starting, pausing or changing a factory, its tasks and runs, answering for it, and acting on factory proposals need an Owner, because a factory runs agents at its own permission level.
+- **Bots stay on the machine.** No paired or relayed device can set up, approve or start a [bot](/claudette/features/bots/), or answer for one of its runs.
 - **Documents stay on the machine.** No paired or relayed device can search, read or publish [documents](/claudette/features/documents/), whatever its role. Only this machine can use them: the app, the agents it runs, and the `claudette` CLI.

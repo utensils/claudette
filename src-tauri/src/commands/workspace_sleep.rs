@@ -18,6 +18,7 @@ use tauri::{AppHandle, State};
 use claudette::db::Database;
 use claudette::ops::workspace_sleep;
 
+use crate::commands::chat::background_stop::{self, agent_pids};
 use crate::ops_hooks::TauriHooks;
 use crate::state::AppState;
 
@@ -69,6 +70,16 @@ pub(crate) async fn sleep_workspace_inner(
             .and_then(|w| w.worktree_path)
     };
 
+    // Bots first: their runs end as stopped, also those that wait, and nothing
+    // starts one again in a sleeping workspace.
+    crate::commands::workflow::stop_workspace_runs(app, id).await;
+    background_stop::end_editing_bots(
+        app,
+        id,
+        background_stop::Ending::MayGoOn,
+        claudette::model::EndReason::for_sleep,
+    )
+    .await;
     stop_workspace_agents(id, state).await;
 
     if let Some(ref wt_path) = worktree_path {
@@ -117,7 +128,7 @@ pub(crate) async fn wake_workspace_inner(
 /// remote-control monitor and the MCP bridge (dropped with the state).
 /// The resume id and turn count live in `chat_sessions`, so the next turn
 /// continues the conversation with `--resume`, as after an app restart.
-async fn stop_workspace_agents(workspace_id: &str, state: &AppState) {
+pub(super) async fn stop_workspace_agents(workspace_id: &str, state: &AppState) {
     let removed: Vec<(String, crate::state::AgentSessionState)> = {
         let mut agents = state.agents.write().await;
         let keys: Vec<String> = agents
@@ -161,20 +172,23 @@ async fn stop_workspace_agents(workspace_id: &str, state: &AppState) {
     }
 }
 
-/// Every OS process an agent session can own, deduplicated.
-fn agent_pids(session: &crate::state::AgentSessionState) -> Vec<u32> {
-    let mut pids = Vec::new();
-    for pid in [
-        session.persistent_session.as_ref().map(|ps| ps.pid()),
-        session.active_pid,
-        session.claude_remote_control_monitor_pid,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if !pids.contains(&pid) {
-            pids.push(pid);
-        }
+/// Kill the workspace's agent processes with everything they started, such as
+/// MCP servers and background commands. [`stop_workspace_agents`] signals only
+/// the agents themselves on Unix.
+pub(super) async fn kill_agent_trees(workspace_id: &str, state: &AppState) {
+    let roots: Vec<i32> = state
+        .agents
+        .read()
+        .await
+        .values()
+        .filter(|s| s.workspace_id == workspace_id)
+        .flat_map(agent_pids)
+        .map(|pid| pid as i32)
+        .collect();
+    if !roots.is_empty() {
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::subprocess_cleanup::kill_processes_with_descendants(&roots, 100);
+        })
+        .await;
     }
-    pids
 }

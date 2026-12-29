@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::agent_host::deadline::{DeadlineState, deadline_state};
 use crate::db::Database;
 use crate::model::{
     FactoryRun, FactoryTask, RecipeAgent, ReviewerReport, RoleKind, RunStatus, SpawnBlock,
@@ -612,16 +613,14 @@ pub fn overdue_runs(db: &Database, now: DateTime<Utc>) -> Result<Vec<FactoryRun>
 }
 
 pub(crate) fn is_overdue(run: &FactoryRun, now: DateTime<Utc>) -> bool {
-    let Some(deadline) = &run.deadline_at else {
-        return false;
-    };
-    match parse_time(deadline) {
-        Some(t) => t < now,
-        None => {
+    match deadline_state(run.deadline_at.as_deref(), now) {
+        DeadlineState::Passed => true,
+        DeadlineState::None | DeadlineState::Ahead => false,
+        DeadlineState::Unreadable => {
             tracing::warn!(
                 target: "claudette::factory",
                 run_id = %run.id,
-                deadline = %deadline,
+                deadline = %run.deadline_at.as_deref().unwrap_or_default(),
                 "factory run deadline does not parse; ignoring it"
             );
             false

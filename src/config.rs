@@ -21,8 +21,8 @@ pub struct ClaudetteConfig {
     /// Repository defaults for new factories. Filled by [`load_config`].
     #[serde(skip)]
     pub factory: Option<FactoryConfig>,
-    /// Problems found in `factory` that were ignored so the rest of the file
-    /// could load. `load_config` logs each at warn level, once per file and
+    /// Problems found in `factory` or `review` that were ignored so the rest
+    /// of the file could load. `load_config` logs each at warn level, once per file and
     /// message.
     #[serde(skip)]
     pub warnings: Vec<String>,
@@ -33,6 +33,13 @@ pub struct ClaudetteConfig {
     /// section is folded into it instead and this is `None`.
     #[serde(skip)]
     pub factory_review: Option<crate::factory::review_loop::ReviewPatch>,
+    /// The repository's bots, read leniently one by one. Filled by
+    /// [`load_config`].
+    #[serde(skip)]
+    pub bots: crate::bots::RepoBots,
+    /// Defaults for pull request reviews. Filled by [`load_config`].
+    #[serde(skip)]
+    pub review: Option<crate::pr_review::config::ReviewConfig>,
 }
 
 /// The `factory` section of `.claudette.json`: what a new factory in this
@@ -222,6 +229,12 @@ pub fn load_config(repo_path: &Path) -> Result<Option<ClaudetteConfig>, String> 
     let mut config: ClaudetteConfig = serde_json::from_str(&contents)
         .map_err(|e| format!("Failed to parse {CONFIG_FILE_NAME}: {e}"))?;
     config.factory = read_factory(&contents, &mut config.warnings, &mut config.factory_review);
+    config.bots =
+        crate::bots::entry::read_repo_bots(&contents, CONFIG_FILE_NAME, &mut config.warnings);
+    config.review = crate::pr_review::config::read_review(&contents);
+    if let Some(review) = &config.review {
+        config.warnings.extend(review.problems.iter().cloned());
+    }
 
     for warning in unlogged_warnings(&config_path, &config.warnings) {
         tracing::warn!(target: "claudette::config", path = %config_path.display(), "{warning}");

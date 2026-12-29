@@ -795,21 +795,22 @@ pub fn planned_merge_inputs(
     ))
 }
 
-/// Put each reviewer's `backend/model` label on its report heading in a
-/// rendered merge prompt (the renderer numbers them `reviewer-N`).
+/// Put each reviewer's `backend/model` label on its `<reviewer_report>`
+/// element in a rendered merge prompt (the renderer numbers them `reviewer-N`).
 pub fn label_merge_prompt(text: &str, labels: &[(String, String)]) -> String {
     let mut out = text.to_string();
     for (i, (label, _)) in labels.iter().enumerate() {
+        let escaped = super::xml::escape_attr(label);
         out = out.replacen(
-            &format!("### reviewer-{}\n", i + 1),
-            &format!("### {label}\n"),
+            &format!("label=\"reviewer-{}\"", i + 1),
+            &format!("label=\"{escaped}\""),
             1,
         );
     }
     out
 }
 
-/// The "Review panel" section of a merge prompt: every member of the group
+/// The `<review_panel>` block of a merge prompt: every member of the group
 /// with its outcome (the ids of its findings, clean, no report and why, a
 /// fallback used, a report left out), and the accounting rule.
 pub fn panel_section(tallies: &[Tally], inputs: &MergeInputs) -> String {
@@ -819,10 +820,7 @@ pub fn panel_section(tallies: &[Tally], inputs: &MergeInputs) -> String {
         .iter()
         .filter(|t| included(&t.run_id) || omitted(&t.run_id))
         .count();
-    let mut out = format!(
-        "## Review panel\n\n{reported} of {} reviewers reported.\n",
-        tallies.len()
-    );
+    let mut out = format!("{reported} of {} reviewers reported.\n", tallies.len());
     for tally in tallies {
         let ids: Vec<String> = inputs
             .sources
@@ -858,7 +856,7 @@ pub fn panel_section(tallies: &[Tally], inputs: &MergeInputs) -> String {
          in `dropped` with the reason. A report that misses, repeats or invents an id is \
          refused. Leave `raisedBy` out; it is filled in from `sources`."
     });
-    out
+    super::xml::block("review_panel", &out)
 }
 
 /// Decide and plan a group's merge run in ONE transaction: inside

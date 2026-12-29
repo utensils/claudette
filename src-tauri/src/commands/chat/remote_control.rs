@@ -92,6 +92,11 @@ pub async fn set_claude_remote_control(
         backend_id,
     };
     let startup = state.session_startup.acquire(&chat_session_id).await;
+    // From here on the other side may begin turns. Held until the status says so.
+    let _begun = match enabled {
+        true => Some(crate::commands::workflow::turn::begin_turn(&state, &chat_session_id).await?),
+        false => None,
+    };
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
     let chat_session = db
         .get_chat_session(&chat_session_id)
@@ -354,6 +359,7 @@ async fn store_deferred_enable_status(
                 pending_permissions: std::collections::HashMap::new(),
                 running_background_tasks: std::collections::HashSet::new(),
                 background_wake_active: false,
+                teardown: Default::default(),
                 background_task_output_paths: std::collections::HashMap::new(),
                 session_exited_plan: false,
                 session_resolved_env: Default::default(),
@@ -426,6 +432,10 @@ async fn ensure_persistent_session_for_remote_control(
         worktree_path: worktree_path.to_string(),
         repo_path: repo_path.to_string(),
         repo_id: repo.as_ref().map(|r| r.id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace_at(
+            db_path,
+            &workspace.id,
+        )),
     };
     let disabled_env_providers = {
         let db = Database::open(db_path).map_err(|e| e.to_string())?;
@@ -450,6 +460,13 @@ async fn ensure_persistent_session_for_remote_control(
         )
         .await;
         if let Ok(db) = Database::open(db_path) {
+            if db
+                .review_link_row(&workspace.id)
+                .map_err(|e| e.to_string())?
+                .is_some()
+            {
+                resolved.keep_users_gh_target();
+            }
             crate::commands::env::merge_workspace_input_env(&db, &workspace.id, &mut resolved);
         }
         resolved
@@ -482,7 +499,7 @@ async fn ensure_persistent_session_for_remote_control(
             super::send::team_agent_session_tabs_enabled(&db),
             claudette::agent_mcp::rich_blocks_enabled(&db),
             // Remote-control sessions always run the Claude Code harness.
-            claudette::agent_mcp::DocumentsNudge::from_settings(&db, true),
+            claudette::agent_mcp::DocumentsNudge::for_session(&db, &chat_session_id, true),
             claudette::documents::settings::claude_artifact_opt_in(&db),
         )
     };
@@ -567,7 +584,7 @@ async fn ensure_persistent_session_for_remote_control(
             backend_runtime.harness,
         ));
     }
-    let (extra_claude_flags, additional_dirs) = {
+    let (extra_claude_flags, additional_dirs, session_rules) = {
         let db = Database::open(db_path).map_err(|e| e.to_string())?;
         let extra = {
             let guard = state.claude_flag_defs.read().await;
@@ -599,7 +616,9 @@ async fn ensure_persistent_session_for_remote_control(
         };
         let dirs =
             claudette::session_dirs::list_session_dirs(&db, &chat_session_id).unwrap_or_default();
-        (extra, dirs)
+        let rules = claudette::pr_review::rules::session_rules(&db, &chat_session_id)
+            .map_err(|e| e.to_string())?;
+        (extra, dirs, rules)
     };
     let mut agent_settings = AgentSettings {
         model: resolved_model,
@@ -617,6 +636,7 @@ async fn ensure_persistent_session_for_remote_control(
         review_session: level == "review",
         additional_dirs,
         claude_artifact_opt_in,
+        session_rules,
     };
     // Inject the Claudette MCP server unconditionally — it carries the
     // always-on scheduling tools (ScheduleWakeup / Cron*) and `Monitor`.
@@ -700,6 +720,7 @@ async fn ensure_persistent_session_for_remote_control(
                 pending_permissions: std::collections::HashMap::new(),
                 running_background_tasks: std::collections::HashSet::new(),
                 background_wake_active: false,
+                teardown: Default::default(),
                 background_task_output_paths: std::collections::HashMap::new(),
                 session_exited_plan: false,
                 session_resolved_env: Default::default(),
@@ -1031,6 +1052,18 @@ async fn ensure_remote_control_monitor(
                 if text.trim().is_empty() {
                     continue;
                 }
+                // Before anything is saved for the turn. Refused, its process is
+                // gone, and Remote Control with it.
+                let Some(_begun) = crate::commands::workflow::turn::begin_observed_turn(
+                    &app,
+                    &chat_session_id,
+                    pid,
+                )
+                .await
+                else {
+                    show_disabled(&app, &workspace_id, &chat_session_id);
+                    break;
+                };
                 let msg = ChatMessage {
                     id: uuid::Uuid::new_v4().to_string(),
                     workspace_id: workspace_id.clone(),
@@ -1177,9 +1210,18 @@ async fn ensure_remote_control_monitor(
                             usage.cache_creation_input_tokens,
                         );
                     }
-                    if let (Some(cost), Some(dur)) = (total_cost_usd, duration_ms) {
-                        let _ = db.update_chat_message_cost(msg_id, *cost, *dur);
-                    }
+                    let reported_cost = if claudette::usage::turn_attribution::ignore_reported_cost(
+                        turn_usage.as_ref().and_then(|u| u.backend_kind()),
+                    ) {
+                        None
+                    } else {
+                        *total_cost_usd
+                    };
+                    let _ = db.update_chat_message_cost_and_duration(
+                        msg_id,
+                        reported_cost,
+                        *duration_ms,
+                    );
                 }
 
                 let anchor_msg_id = last_assistant_msg_id
@@ -1388,6 +1430,16 @@ async fn update_status_from_bridge_state(
     let _ = app.emit("claude-remote-control-status", &payload);
 }
 
+/// Tell the windows that Remote Control went off with its process.
+fn show_disabled(app: &AppHandle, workspace_id: &str, chat_session_id: &str) {
+    let payload = ClaudeRemoteControlStatusPayload {
+        workspace_id: workspace_id.to_string(),
+        chat_session_id: chat_session_id.to_string(),
+        status: ClaudeRemoteControlStatus::disabled(),
+    };
+    let _ = app.emit("claude-remote-control-status", &payload);
+}
+
 async fn clear_monitor_on_exit(
     app: &AppHandle,
     workspace_id: &str,
@@ -1474,6 +1526,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         }
     }
 

@@ -13,11 +13,17 @@
 //!   `tools_for_level("review")`: file reads and searches (`Read`, `Grep`),
 //!   and of the MCP tools only `mcp__claudette__report_submit`, matched by
 //!   exact name. No web tools (`fetch`, `search_web`, `read_url_content`).
+//!   Antigravity sends an MCP call as its generic `call_mcp_tool`; that is
+//!   judged by the server and tool in its input, never by its title.
 //!   An allowed read-only command such as `gh pr view` may still reach the
 //!   network: the gate keeps a reviewer from changing files, not offline.
 //! - Everything else is refused. The refusal is logged and sent to the
 //!   session as a notice, and the agent's own tool call ends declined, so the
 //!   run continues without it.
+//!
+//! One exception, for a session in a workspace made to review a pull request
+//! from the project page (never a factory reviewer): the command approval of
+//! one post on that pull request goes to the user ([`is_codex_review_post`]).
 //!
 //! Questions (Codex `item/tool/requestUserInput`, ACP `interaction_*`
 //! permission requests and `elicitation/create` forms) are not approvals and
@@ -211,9 +217,74 @@ pub fn codex_review_answer(
     })
 }
 
+/// Whether a Codex command approval is one post on the pull request at `url`, which a
+/// project-page reviewer may put to the user: the same plain request in the
+/// worktree that a review read needs, with a command the strict post parser
+/// accepts. The user's approval runs it once, and Codex may run it outside the
+/// sandbox, so the parser must know the whole command.
+fn is_codex_review_post(request: &JsonRpcRequest, worktree: &Path, url: &str) -> bool {
+    let params = request.params.as_ref().unwrap_or(&Value::Null);
+    request.method == "item/commandExecution/requestApproval"
+        && codex_command_refusal(params, worktree).is_none()
+        && codex_command_is_post(params, url)
+}
+
+fn codex_command_is_post(input: &Value, url: &str) -> bool {
+    input
+        .get("command")
+        .and_then(Value::as_str)
+        .is_some_and(|c| crate::permissions::is_wrapped_review_post_command(c, url))
+}
+
+/// Why an approval is refused in a project-page review session.
+pub const PROJECT_REVIEW_REFUSED: &str = "review_permission_ceiling: a pull request review stays \
+     read-only. Only one comment or review on its own pull request can be approved.";
+
+/// The refusal for approving this pending prompt in a workspace made to review
+/// a pull request, or `None` to allow it. The command is judged again here,
+/// when it is approved, so nothing that reached the queue another way is run.
+/// `post_url` is the pull request the session may post on
+/// ([`crate::factory::orchestration::SessionFactoryInfo::post_url`]).
+/// Approving a plan or answering a question grants nothing: the level is
+/// pinned.
+pub fn project_review_refusal(
+    post_url: Option<&str>,
+    tool_name: &str,
+    input: &Value,
+) -> Option<&'static str> {
+    let allowed = match tool_name {
+        "ExitPlanMode" | "AskUserQuestion" => true,
+        "Bash" => post_url.is_some_and(|url| {
+            input
+                .get("command")
+                .and_then(Value::as_str)
+                .is_some_and(|c| crate::permissions::is_review_post_command(c, url))
+        }),
+        super::codex_app_server::CODEX_COMMAND_APPROVAL_TOOL => {
+            post_url.is_some_and(|url| codex_command_is_post(input, url))
+        }
+        _ => false,
+    };
+    (!allowed).then_some(PROJECT_REVIEW_REFUSED)
+}
+
 /// Whether a review session may run the command of a Codex command approval,
 /// and what it is.
 fn codex_command_decision(params: &Value, worktree: &Path) -> (bool, String) {
+    if let Some(refused) = codex_command_refusal(params, worktree) {
+        return (false, refused);
+    }
+    let command = params.get("command").and_then(Value::as_str);
+    let subject = command.map_or_else(|| "a command".to_string(), |c| format!("`{c}`"));
+    let allowed = command
+        .and_then(unwrap_shell)
+        .is_some_and(crate::permissions::is_review_read_command);
+    (allowed, subject)
+}
+
+/// What rules out a Codex command approval whatever its command is: it is not
+/// a plain request to run one command in the worktree.
+fn codex_command_refusal(params: &Value, worktree: &Path) -> Option<String> {
     let command = params.get("command").and_then(Value::as_str);
     let subject = command.map_or_else(|| "a command".to_string(), |c| format!("`{c}`"));
     let kind = params
@@ -221,7 +292,7 @@ fn codex_command_decision(params: &Value, worktree: &Path) -> (bool, String) {
         .and_then(Value::as_str)
         .unwrap_or("command");
     if kind != "command" {
-        return (false, format!("{subject} ({kind})"));
+        return Some(format!("{subject} ({kind})"));
     }
     if let Some(reason) = params
         .get("reason")
@@ -229,21 +300,18 @@ fn codex_command_decision(params: &Value, worktree: &Path) -> (bool, String) {
         .map(str::trim)
         .filter(|r| !r.is_empty())
     {
-        return (false, format!("{subject} (asked for more: {reason})"));
+        return Some(format!("{subject} (asked for more: {reason})"));
     }
     if params
         .get("networkApprovalContext")
         .is_some_and(|c| !c.is_null())
     {
-        return (false, format!("{subject} (network access)"));
+        return Some(format!("{subject} (network access)"));
     }
     if !cwd_is_worktree(params.get("cwd").and_then(Value::as_str), worktree) {
-        return (false, format!("{subject} outside the worktree"));
+        return Some(format!("{subject} outside the worktree"));
     }
-    let allowed = command
-        .and_then(unwrap_shell)
-        .is_some_and(crate::permissions::is_review_read_command);
-    (allowed, subject)
+    None
 }
 
 /// The method, plus the fields the decision used: for a command approval
@@ -392,6 +460,11 @@ fn acp_review_decision(tool_call: &Value, worktree: &Path) -> (bool, String) {
     if matches!(kind, "edit" | "delete" | "move") {
         return (false, format!("{kind} ({shown})"));
     }
+    // Before the kinds below: this is an MCP call whatever its kind says, so
+    // it is never judged as a shell command or a file read.
+    if text("name") == Some(CALL_MCP_TOOL) {
+        return acp_call_mcp_tool_decision(tool_call, kind);
+    }
     let names_mcp = label.is_some_and(names_mcp_tool);
     match kind {
         // A plain tool call that names an MCP tool is judged as that tool.
@@ -422,6 +495,42 @@ fn acp_review_decision(tool_call: &Value, worktree: &Path) -> (bool, String) {
             ),
         ),
     }
+}
+
+/// Antigravity's generic MCP tool: the server and tool are in its input.
+const CALL_MCP_TOOL: &str = "call_mcp_tool";
+
+/// Whether a review session may make this `call_mcp_tool` call, and what it
+/// is. Seen live (agy 1.5.28): `kind="execute"`, `title="MCP Tool <tool>"`
+/// and `rawInput: { ServerName, ToolName, Arguments }`. The title carries no
+/// server, so another server's tool of the same name looks identical there:
+/// only `ServerName` and `ToolName` decide, both matched exactly against the
+/// review list, and the call is refused when either is missing. A kind other
+/// than `execute`, `other` or none is refused.
+fn acp_call_mcp_tool_decision(tool_call: &Value, kind: &str) -> (bool, String) {
+    let field = |key: &str| {
+        tool_call
+            .get("rawInput")
+            .and_then(|raw| raw.get(key))
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
+    let (Some(server), Some(tool)) = (field("ServerName"), field("ToolName")) else {
+        return (
+            false,
+            format!("an MCP call without a server and tool name ({CALL_MCP_TOOL})"),
+        );
+    };
+    let allowed = matches!(kind, "execute" | "other" | "")
+        && crate::permissions::tools_for_level("review")
+            .iter()
+            .any(|listed| split_mcp_tool(listed) == Some((server, tool)));
+    (allowed, format!("MCP tool `mcp__{server}__{tool}`"))
+}
+
+/// The server and tool of a `mcp__<server>__<tool>` name.
+fn split_mcp_tool(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix("mcp__")?.split_once("__")
 }
 
 /// Whether a review session may run the command of an ACP `execute` call.
@@ -517,10 +626,7 @@ fn acp_review_mcp_tool(label: &str) -> Option<String> {
         .into_iter()
         .filter(|tool| review_allows_mcp_tool(tool))
         .find(|tool| {
-            let Some((server, name)) = tool
-                .strip_prefix("mcp__")
-                .and_then(|rest| rest.split_once("__"))
-            else {
+            let Some((server, name)) = split_mcp_tool(tool) else {
                 return false;
             };
             let single = format!("mcp_{server}_{name}");
@@ -593,9 +699,11 @@ async fn deliver<W, R>(
 /// Answer `message` when it is an approval request of a Codex review session
 /// (`level` is [`CodexPermissionLevel::Review`]). Returns `true` when it was
 /// answered; `false` leaves it to the normal route. Other levels are never
-/// touched.
+/// touched. With `review_post_url` (a project-page review), a post on that pull
+/// request is left to the normal route too, which asks the user.
 pub(crate) async fn intercept_codex<W: AsyncWrite + Unpin>(
     level: CodexPermissionLevel,
+    review_post_url: Option<&str>,
     worktree: &Path,
     message: &JsonRpcMessage,
     pid: u32,
@@ -608,6 +716,9 @@ pub(crate) async fn intercept_codex<W: AsyncWrite + Unpin>(
     let JsonRpcMessage::Request(request) = message else {
         return false;
     };
+    if review_post_url.is_some_and(|url| is_codex_review_post(request, worktree, url)) {
+        return false;
+    }
     let Some(answer) = codex_review_answer(request, worktree) else {
         return false;
     };

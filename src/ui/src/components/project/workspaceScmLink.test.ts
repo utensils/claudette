@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   partitionByWorkspaceLink,
+  isScmLinkShown,
   resolveWorkspaceLink,
 } from "./workspaceScmLink";
 import type { Workspace } from "../../types/workspace";
@@ -169,5 +170,13 @@ describe("partitionByWorkspaceLink", () => {
     );
     expect(inProgress).toEqual([]);
     expect(rest).toEqual(items);
+  });
+});
+
+describe("isScmLinkShown", () => {
+  it("gates only issue links on the Issues setting", () => {
+    expect(isScmLinkShown("pr", false)).toBe(true);
+    expect(isScmLinkShown("issue", false)).toBe(false);
+    expect(isScmLinkShown("issue", true)).toBe(true);
   });
 });

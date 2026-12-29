@@ -100,6 +100,14 @@ pub const REMOTE_METHODS: &[(&str, Role)] = &[
     ("read_plan_file", Role::Owner),
     ("set_app_setting", Role::Owner),
     ("delete_workspaces_bulk", Role::Owner),
+    // Runs code the owner has not vouched for (a fork's scripts, hooks and
+    // agent config), with no question at the machine itself.
+    ("allow_workspace_code", Role::Owner),
+    // Only read before allowing it.
+    ("workspace_code_head", Role::Owner),
+    // Starts an agent turn with the caller's own prompt, model and note, past
+    // the checks of a chat's sends (`factory_sessions` among them).
+    ("create_review_workspace", Role::Owner),
     ("schedule_wakeup", Role::Owner),
     ("routine.create", Role::Owner),
     ("routine.update", Role::Owner),
@@ -253,6 +261,22 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     // blocks (#1220): read by the app's own webview only.
     "documents_decisions",
     "read_workspace_code_excerpt",
+    // Bots and their workflow runs (#1404): a run prompts agents in a
+    // workspace. The commands that approve a bot, start one or answer for a
+    // run have no row at all, so default-deny refuses them: tests in
+    // `src/bots/tests.rs` and `src/workflow/executor/tests.rs` let no file
+    // outside the app window's commands name them.
+    "list_bots",
+    "get_bot",
+    "create_bot",
+    "update_bot",
+    "delete_bot",
+    "revoke_repository_bot_approval",
+    "stop_workflow_run",
+    "get_workflow_run",
+    "list_workflow_runs",
+    // The user's answer when a program asks to run untrusted code (#1352).
+    "answer_allow_code_request",
 ];
 
 /// Local-socket IPC methods only the `claudette` CLI on this machine may

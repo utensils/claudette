@@ -30,6 +30,8 @@ pub const REMOTE_EVENTS: &[(&str, Role)] = &[
     ("session-renamed", Role::Viewer),
     ("workspace-renamed", Role::Viewer),
     ("workspaces-changed", Role::Viewer),
+    // A workspace's pull request link, which `load_initial_data` returns too.
+    ("workspace-scm-link-updated", Role::Viewer),
     // Plugin name and timing only, never the resolved environment.
     ("workspace_env_progress", Role::Viewer),
     ("workflow-activity-status", Role::Viewer),

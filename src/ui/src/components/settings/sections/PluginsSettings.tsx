@@ -29,7 +29,12 @@ import type { VoiceDownloadProgress, VoiceProviderInfo } from "../../../types/vo
 import { PluginSettingInput } from "../PluginSettingInput";
 import styles from "../Settings.module.css";
 
-const KIND_ORDER: ClaudettePluginKind[] = ["scm", "env-provider", "language-grammar"];
+const KIND_ORDER: ClaudettePluginKind[] = [
+  "scm",
+  "env-provider",
+  "language-grammar",
+  "decision",
+];
 type PluginLoadErrorKey = "lua" | "builtins" | "voice";
 
 function emptyLoadErrors(): Record<PluginLoadErrorKey, string | null> {
@@ -48,7 +53,11 @@ function errorMessage(error: unknown): string {
 // surface still type-checks the key against the locales file.
 function kindLabelKey(
   kind: ClaudettePluginKind,
-): "plugins_kind_scm" | "plugins_kind_env_provider" | "plugins_kind_language_grammar" {
+):
+  | "plugins_kind_scm"
+  | "plugins_kind_env_provider"
+  | "plugins_kind_language_grammar"
+  | "plugins_kind_decision" {
   switch (kind) {
     case "scm":
       return "plugins_kind_scm";
@@ -56,6 +65,8 @@ function kindLabelKey(
       return "plugins_kind_env_provider";
     case "language-grammar":
       return "plugins_kind_language_grammar";
+    case "decision":
+      return "plugins_kind_decision";
   }
 }
 

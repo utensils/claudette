@@ -345,3 +345,17 @@ export interface UsageBreakdown {
   range: UsageRange;
   rows: UsageBreakdownRow[];
 }
+
+/** Per-chat-session spend and token summary from `turn_usage` (+ legacy fallback). */
+export interface SessionCostSummary {
+  /** Summed USD cost (reported + estimated), or null when no priced turns exist. */
+  costUsd: number | null;
+  /** True when at least one priced turn used a list-price estimate. */
+  hasEstimated: boolean;
+  /** Count of recorded turns in this session with no known price. */
+  unpricedTurns: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+}

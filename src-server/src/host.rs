@@ -416,6 +416,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         })
         .unwrap();
         let (factory, _) = create_factory_with_lead(

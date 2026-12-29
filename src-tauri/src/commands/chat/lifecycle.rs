@@ -8,6 +8,7 @@ use claudette::model::{ChatMessage, ChatRole, EndReason};
 
 use crate::state::{AgentSessionState, AppState};
 
+use super::background_stop;
 use super::interaction::{DrainedPermissions, deny_drained_permissions, drain_pending_permissions};
 use super::now_iso;
 
@@ -108,19 +109,33 @@ pub async fn stop_agent(
     // A factory send that is starting this session's agent finishes first.
     crate::commands::factory::orchestrator::wait_for_send(&app, &chat_session_id).await;
 
+    // The commands of a bot that edits files must not go on once the workspace
+    // is given back, so it is stopped with everything it started.
+    let whole_tree = background_stop::is_editing_bot(&db, &chat_session_id);
+
     // Drain pending permissions and snapshot the cleanup state synchronously
     // under the lock; deny sends, the kill, and the DB session-end happen
     // after we release it.
+    let mut ending = None;
     let (to_deny_stop, interrupt_session, pid_to_kill, ended_sid) = {
         let mut agents = state.agents.write().await;
         match agents.get_mut(&chat_session_id) {
-            Some(session) => take_stop_snapshot(session),
+            Some(session) => {
+                let snapshot = take_stop_snapshot(session);
+                if whole_tree && snapshot.2.is_some() {
+                    ending = Some(background_stop::mark_ending(session));
+                }
+                snapshot
+            }
             None => (None, None, None, None),
         }
     };
 
+    // A stopped review reviewed nothing; before the interrupt ends its turn.
+    crate::commands::review_workspace::on_user_stop(&chat_session_id);
     // Settle a factory run `stopped` before the interrupt ends its turn.
     crate::commands::factory::orchestrator::on_user_stop(&app, &chat_session_id).await;
+    crate::commands::workflow::on_user_stop(&app, &chat_session_id).await;
     if let Some(drained) = to_deny_stop {
         deny_drained_permissions(
             state.inner(),
@@ -133,8 +148,15 @@ pub async fn stop_agent(
     // Belt-and-suspenders sweep for any orphaned MCP reply channels for this session.
     state.drain_mcp_replies_for_session(&chat_session_id).await;
     let killed = halt_turn_then_end(
-        interrupt_session.as_ref().map(|ps| ps.interrupt_turn()),
-        pid_to_kill.map(agent::stop_agent),
+        // An interrupt leaves the commands of the turn running.
+        interrupt_session
+            .as_ref()
+            .filter(|_| !whole_tree)
+            .map(|ps| ps.interrupt_turn()),
+        pid_to_kill.map(async |pid| match whole_tree {
+            true => background_stop::kill_trees(vec![pid]).await,
+            false => agent::stop_agent(pid).await,
+        }),
         || {
             // Stop aborts an in-flight turn but deliberately preserves the
             // persisted Claude resume UUID and turn count so the next turn can
@@ -154,7 +176,16 @@ pub async fn stop_agent(
     // `take_stop_snapshot` already cleared `active_pid`, so the exit handler
     // won't recognise the process to forget them itself.
     if killed && let Some(session) = state.agents.write().await.get_mut(&chat_session_id) {
+        drop(ending);
+        let tasks: Vec<_> = session.running_background_tasks.iter().cloned().collect();
         session.forget_background_tasks();
+        if whole_tree && session.active_pid.is_none() {
+            background_stop::drop_process(session);
+        }
+        if whole_tree {
+            let stopped = background_stop::mark_stopped(&state, &chat_session_id, &tasks);
+            background_stop::show_stopped(&app, stopped);
+        }
     }
 
     crate::tray::rebuild_tray(&app);
@@ -199,6 +230,12 @@ pub async fn reset_agent_session(
         .get_chat_session(&chat_session_id)
         .map_err(|e| e.to_string())?
         .and_then(|session| session.session_id);
+
+    // A bot's run is stopped, not failed, and an editing bot ends with
+    // everything it started before anybody else gets the workspace.
+    crate::commands::workflow::on_user_stop(&app, &chat_session_id).await;
+    let ending = background_stop::Ending::MayGoOn;
+    background_stop::end_editing_bot(&app, &chat_session_id, ending, |_| EndReason::Stopped).await;
 
     // Drain pending permissions under the lock, remove the session, capture
     // its session_id and any active PID; the deny sends, process kill,
@@ -307,14 +344,35 @@ pub(super) fn apply_migration_to_session(
     }
 }
 
+/// [`migrate_session_harness`] for the frontend's `applySelectedModel`
+/// helper, which decides itself whether the harness changes.
+#[tauri::command]
+#[tracing::instrument(
+    target = "claudette::chat",
+    skip(app, state),
+    fields(chat_session_id = %session_id),
+)]
+pub async fn prepare_cross_harness_migration(
+    session_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    // The switch kills the agent, so a bot at work is stopped by it.
+    crate::commands::workflow::on_user_stop(&app, &session_id).await;
+    let ending = background_stop::Ending::MayGoOn;
+    background_stop::end_editing_bot(&app, &session_id, ending, |_| EndReason::Stopped).await;
+    migrate_session_harness(&state, &session_id).await?;
+    crate::tray::rebuild_tray(&app);
+    Ok(())
+}
+
 /// Queue a cross-harness migration so the next turn carries the prior
 /// conversation as a prelude.
 ///
-/// Used by the frontend `applySelectedModel` helper when the model
-/// swap crosses harnesses (e.g. Anthropic Claude Code -> Codex
-/// app-server, or Codex -> Pi SDK). The destination harness's native
-/// transcript format is incompatible with the source's, so we can't
-/// hand `claude --resume <sid>` or Codex `thread/resume` a transcript
+/// Used when the model swap crosses harnesses (e.g. Anthropic Claude
+/// Code -> Codex app-server, or Codex -> Pi SDK). The destination
+/// harness's native transcript format is incompatible with the source's,
+/// so we can't hand `claude --resume <sid>` or Codex `thread/resume` a transcript
 /// it understands. Instead we:
 ///
 /// 1. Load every persisted `chat_messages` row for this session.
@@ -333,33 +391,25 @@ pub(super) fn apply_migration_to_session(
 /// as the leading text of turn 1.
 ///
 /// If there are no messages to seed (a brand-new chat being switched
-/// before its first turn), this command still mints a fresh session
+/// before its first turn), this still mints a fresh session
 /// id so the harness change is honored cleanly.
-#[tauri::command]
-#[tracing::instrument(
-    target = "claudette::chat",
-    skip(app, state),
-    fields(chat_session_id = %session_id),
-)]
-pub async fn prepare_cross_harness_migration(
-    session_id: String,
-    app: AppHandle,
-    state: State<'_, AppState>,
+pub(crate) async fn migrate_session_harness(
+    state: &AppState,
+    chat_session_id: &str,
 ) -> Result<(), String> {
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    let chat_session_id = session_id;
 
     // Pull every persisted message for this chat session, ordered by
     // creation. Use the session-scoped DB API so we don't scan the
     // whole workspace; ordering is preserved by the underlying
     // `ORDER BY created_at, rowid` in the DB layer.
     let chat_session = db
-        .get_chat_session(&chat_session_id)
+        .get_chat_session(chat_session_id)
         .map_err(|e| e.to_string())?
         .ok_or("Chat session not found")?;
     let workspace_id = chat_session.workspace_id.clone();
     let messages: Vec<ChatMessage> = db
-        .list_chat_messages_for_session(&chat_session_id)
+        .list_chat_messages_for_session(chat_session_id)
         .map_err(|e| e.to_string())?
         .into_iter()
         .filter(|m| !matches!(m.role, ChatRole::System))
@@ -387,7 +437,7 @@ pub async fn prepare_cross_harness_migration(
     let snapshot = {
         let mut agents = state.agents.write().await;
         let session = agents
-            .entry(chat_session_id.clone())
+            .entry(chat_session_id.to_string())
             .or_insert_with(|| AgentSessionState {
                 workspace_id: workspace_id.clone(),
                 session_id: persisted_prior_sid.clone(),
@@ -411,6 +461,7 @@ pub async fn prepare_cross_harness_migration(
                 pending_permissions: Default::default(),
                 running_background_tasks: Default::default(),
                 background_wake_active: false,
+                teardown: Default::default(),
                 background_task_output_paths: Default::default(),
                 session_exited_plan: false,
                 session_resolved_env: Default::default(),
@@ -426,15 +477,15 @@ pub async fn prepare_cross_harness_migration(
 
     if let Some(drained) = snapshot.drained_permissions {
         deny_drained_permissions(
-            state.inner(),
-            &chat_session_id,
+            state,
+            chat_session_id,
             drained,
             "Session migrated to a different runtime.",
         )
         .await;
     }
     // Belt-and-suspenders sweep for any orphaned MCP reply channels for this session.
-    state.drain_mcp_replies_for_session(&chat_session_id).await;
+    state.drain_mcp_replies_for_session(chat_session_id).await;
     if let Some(pid) = snapshot.pid_to_kill {
         let _ = agent::stop_agent(pid).await;
     }
@@ -442,7 +493,7 @@ pub async fn prepare_cross_harness_migration(
     // Persist the fresh session_id + turn_count so
     // `send_chat_message`'s session-restore branch starts the new
     // harness from a clean slate.
-    db.save_chat_session_state(&chat_session_id, &snapshot.new_session_id, 0)
+    db.save_chat_session_state(chat_session_id, &snapshot.new_session_id, 0)
         .map_err(|e| e.to_string())?;
     // Retire the prior session id (if any) so the agent_sessions
     // table doesn't accumulate orphan rows pointing at the old
@@ -461,19 +512,22 @@ pub async fn prepare_cross_harness_migration(
         let _ = db.end_agent_session(&prior_sid_for_cleanup, EndReason::Stopped);
     }
 
-    crate::tray::rebuild_tray(&app);
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{apply_migration_to_session, halt_turn_then_end, take_stop_snapshot};
     use crate::state::AgentSessionState;
     use claudette::agent::{AgentHarnessKind, AgentSession, CodexAppServerSession};
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    fn fresh_session(session_id: &str, turn_count: u32, pid: Option<u32>) -> AgentSessionState {
+    pub(crate) fn fresh_session(
+        session_id: &str,
+        turn_count: u32,
+        pid: Option<u32>,
+    ) -> AgentSessionState {
         AgentSessionState {
             workspace_id: String::new(),
             session_id: session_id.to_string(),
@@ -497,6 +551,7 @@ mod tests {
             pending_permissions: HashMap::new(),
             running_background_tasks: Default::default(),
             background_wake_active: false,
+            teardown: Default::default(),
             background_task_output_paths: std::collections::HashMap::new(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),

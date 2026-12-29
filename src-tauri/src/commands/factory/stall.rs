@@ -30,7 +30,7 @@ use tauri::AppHandle;
 
 use claudette::db::Database;
 use claudette::factory::stall::{self, StallContext, StallInputs};
-use claudette::factory::{FactoryError, runs};
+use claudette::factory::{FactoryError, runs, waiting_sends};
 use claudette::model::{FactoryRun, FactoryStatus, RoleKind, RunStatus};
 
 use super::host::{Host, SessionLiveness, TauriHost};
@@ -162,6 +162,16 @@ impl StallMemory {
         }
     }
 
+    /// [`Self::inputs`] with what the database adds: the threshold and the
+    /// runs whose prompt waits or is being sent: until it is there, their
+    /// silence means nothing.
+    pub fn inputs_from(&self, db: &Database) -> Result<StallInputs, FactoryError> {
+        Ok(StallInputs {
+            waiting_runs: waiting_sends::waiting_or_sending_runs(db)?,
+            ..self.inputs(stall::silence_threshold(db)?)
+        })
+    }
+
     /// Replace the silent set; return the factories with a run that turned
     /// silent or stopped being silent.
     fn replace_silent(&self, now: HashMap<String, String>) -> HashSet<String> {
@@ -181,9 +191,7 @@ impl StallMemory {
 /// a paired client and the lead's `factory_status` all read the snapshot
 /// through `manage::get_factory_status_in`).
 pub(crate) fn status_inputs(db: &Database) -> Result<StallInputs, FactoryError> {
-    Ok(super::host::app_runtime()
-        .stall
-        .inputs(stall::silence_threshold(db)?))
+    super::host::app_runtime().stall.inputs_from(db)
 }
 
 /// Write each session's unflushed activity to its unsettled run, and
@@ -234,7 +242,7 @@ pub(crate) async fn watch_silence(host: &Host, now: DateTime<Utc>) -> OrchResult
     let mut unsettled_sessions = HashSet::new();
     {
         let db = open(host)?;
-        let inputs = memory.inputs(stall::silence_threshold(&db)?);
+        let inputs = memory.inputs_from(&db)?;
         for factory in db_ok(db.list_factories())? {
             // Only an open factory has unsettled runs.
             if !matches!(
@@ -326,7 +334,7 @@ pub(crate) async fn nudge_run_with(host: &Host, run_id: &str) -> OrchResult<Nudg
     let now = memory.now();
     let run = {
         let db = open(host)?;
-        let inputs = memory.inputs(stall::silence_threshold(&db)?);
+        let inputs = memory.inputs_from(&db)?;
         if stall::claim_nudge(&db, run_id, &inputs, now)?.is_none() {
             return Ok(NudgeResult {
                 run_id: run_id.to_string(),

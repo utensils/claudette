@@ -199,7 +199,8 @@ export function useSessionTabActions({
     const draft = storeNow.chatDrafts[session.id] ?? null;
     const pendingAttachmentsCount =
       (storeNow.pendingAttachmentsBySession[session.id] ?? []).length +
-      (storeNow.composerDocRefs[session.id] ?? []).length;
+      (storeNow.composerDocRefs[session.id] ?? []).length +
+      (storeNow.composerBots[session.id] ?? []).length;
     const kind = chatCloseConfirmKind({
       session,
       activeSessions,

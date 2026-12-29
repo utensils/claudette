@@ -188,10 +188,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+      # `macos-latest` is already `aarch64-apple-darwin` (the desktop-fallback
+      # target). Omitting `--target` lets clippy and test share `target/debug`
+      # instead of building two separate target trees and doubling cache size.
       - name: Clippy (claudette-mobile, desktop-fallback target)
-        run: cargo clippy -p claudette-mobile --target aarch64-apple-darwin --all-targets --locked
+        run: cargo clippy -p claudette-mobile --all-targets --locked
       - name: Test (claudette-mobile)
         run: cargo test -p claudette-mobile --locked
 
@@ -234,6 +236,15 @@ jobs:
       - run: bunx tsc --noEmit
       - run: bun run lint:css
       - run: bun run build
+      # Reuse the built bundle in `frontend-smoke` instead of rebuilding `dist/`
+      # from scratch on a second runner.
+      - name: Upload built bundle for smoke test
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-smoke-dist
+          path: src/ui/dist
+          retention-days: 1
+          if-no-files-found: error
       # The documents' block kit (dist-kit/blocks.js) and its checks.
       - run: bun run build:kit
       - run: bun run test
@@ -251,8 +262,22 @@ jobs:
         with:
           bun-version: "latest"
       - run: bun install --frozen-lockfile
-      - run: bun run build
-      - run: bunx playwright install --with-deps chromium
+      - name: Download built bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-smoke-dist
+          path: src/ui/dist
+      # GitHub's `ubuntu-24.04` image ships with `google-chrome` and all of its
+      # shared libraries pre-installed, avoiding ~2m50s of `apt-get` font packs
+      # + Chromium downloads on every PR. Fall back to Playwright's headless
+      # shell if Chrome is ever absent from the image.
+      - name: Prepare Chromium for smoke test
+        run: |
+          if command -v google-chrome >/dev/null 2>&1; then
+            echo "PLAYWRIGHT_CHANNEL=chrome" >> "$GITHUB_ENV"
+          else
+            bunx playwright install --with-deps --only-shell chromium
+          fi
       - run: bun run smoke:bundle
 
   # The relay service (relay/, Phoenix). Same fail-open gate as the app jobs,

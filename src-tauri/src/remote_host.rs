@@ -52,6 +52,7 @@ const FORWARDED_EVENTS: &[&str] = &[
     "session-renamed",
     "workspace-renamed",
     "workspaces-changed",
+    crate::commands::review_workspace::LINK_UPDATED_EVENT,
     "workspace_env_progress",
     "workflow-activity-status",
     "pty-output",
@@ -331,7 +332,7 @@ impl RpcHost for TauriRpcHost {
                 _ => {
                     // The standalone server's `create_workspace` takes
                     // `repository_id`; the IPC handler takes `repo_id`.
-                    if method == "create_workspace"
+                    if matches!(method, "create_workspace" | "create_review_workspace")
                         && params.get("repo_id").is_none()
                         && let Some(repo_id) = params.get("repository_id").cloned()
                         && let Some(obj) = params.as_object_mut()

@@ -117,6 +117,8 @@ pub(super) fn observe_process(
                     restore_controls = true;
                 }
                 Ok(event) => {
+                    crate::commands::review_workspace::observe_process(&session, pid, &event);
+                    crate::commands::review_state::on_child_event(&app, &event);
                     if let Some(update) = tracker.observe(&event) {
                         let state = app.state::<AppState>();
                         let agents = state.agents.read().await;
@@ -134,6 +136,7 @@ pub(super) fn observe_process(
                 }
             }
         }
+        crate::commands::review_workspace::process_gone(&session, pid);
         if let Some(replay) = &mut controls {
             sync_controls(&app, &workspace, &session, pid, generation, replay.finish()).await;
         }
@@ -150,6 +153,7 @@ async fn sync_controls(
     changes: Vec<AgentEvent>,
 ) {
     for change in changes {
+        crate::commands::review_workspace::observe_process(session, pid, &change);
         match change {
             AgentEvent::SubagentControlResolved { tool_use_id } => {
                 // Normal submissions remove the permission when claiming
