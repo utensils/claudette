@@ -10,18 +10,25 @@
 //! frames, stall, pause or cut a pipe, serve a changed log, or withhold
 //! new log entries from one device. Built only for tests (feature
 //! `relay-test-support`).
+//!
+//! [`LoopbackRelay::revoke`] is what an honest relay does with a
+//! revocation (§6.5): it cuts the device off before anyone hears of the new
+//! log. [`LoopbackRelay::append_log`] only stores the entry, for relays that
+//! hide a revocation or do not act on it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::{broadcast, mpsc, watch};
 use uuid::Uuid;
 
-use super::pipe::{PIPE_BUFFER, PipeEnd};
+use super::own_access::CLOSE_REVOKED;
+use super::pipe::{PIPE_BUFFER, PipeClose, PipeEnd};
 use super::signaling::{GuestStatus, PeerHead, Signaling, check_head_with};
 use crate::device_identity::DeviceIdentity;
 use crate::relay::RelayError;
+use crate::relay::channels::{ControlLink, SocketLink};
 use crate::relay::device_log::{ActiveDevice, Advance, LogEntry, Pin, TrustError, VerifiedLog};
 use crate::relay::encoding::{RelayOrigin, b64, now_ms};
 use crate::relay::error::{ErrorCode, RemoteError};
@@ -54,10 +61,16 @@ pub enum Tamper {
 #[derive(Debug, Clone)]
 pub struct PipeControl {
     pub pipe_id: Uuid,
+    /// The guest's and the host's device ids (zero outside a relay).
+    devices: [[u8; 32]; 2],
+    /// The close code each end reads.
+    close: [PipeClose; 2],
     cut: watch::Sender<bool>,
     stalled: Arc<AtomicBool>,
     to_guest_paused: watch::Sender<bool>,
     host_closed: watch::Receiver<bool>,
+    /// The host's side of the pipe towards the relay.
+    from_host: mpsc::WeakSender<Vec<u8>>,
     /// Every frame the relay forwarded, both directions, as it saw them.
     wire: Arc<Mutex<Vec<u8>>>,
 }
@@ -66,6 +79,15 @@ impl PipeControl {
     /// Close both ends (a relay restart, a network drop).
     pub fn cut(&self) {
         let _ = self.cut.send(true);
+    }
+
+    /// Close both ends with `code`, as the relay does on a cap or a
+    /// revocation (§9.3). Frames it has not forwarded yet are lost.
+    pub fn close_with(&self, code: u16) {
+        for end in &self.close {
+            end.set(code);
+        }
+        self.cut();
     }
 
     /// Stop forwarding while keeping both ends open (a dead peer behind
@@ -86,6 +108,13 @@ impl PipeControl {
         self.to_guest_paused.send_replace(false);
     }
 
+    /// Whether the pipe takes no more frames from the host.
+    pub fn host_is_blocked(&self) -> bool {
+        self.from_host
+            .upgrade()
+            .is_some_and(|tx| tx.capacity() == 0)
+    }
+
     /// Whether the host's end of the pipe has been dropped.
     pub fn host_closed(&self) -> bool {
         *self.host_closed.borrow()
@@ -101,6 +130,12 @@ impl PipeControl {
 #[derive(Default)]
 struct State {
     devices: HashMap<[u8; 32], (Uuid, broadcast::Sender<RelayEvent>)>,
+    /// Each device's control socket.
+    links: HashMap<[u8; 32], watch::Sender<SocketLink>>,
+    /// Each device's mark that its own user is taking it off the relay.
+    leaving: HashMap<[u8; 32], Arc<AtomicBool>>,
+    /// Devices the relay cut off: no socket, no requests, no log.
+    cut_off: HashSet<[u8; 32]>,
     logs: HashMap<Uuid, Vec<LogEntry>>,
     tickets: HashMap<String, PipeEnd>,
     tamper: VecDeque<Tamper>,
@@ -112,6 +147,15 @@ struct State {
     held_tickets: Option<Vec<([u8; 32], RelayEvent)>>,
     /// Every signaling message the relay delivered, as text.
     signaling: Vec<String>,
+}
+
+impl State {
+    /// Whether `device`'s control socket is open.
+    fn connected(&self, device: &[u8; 32]) -> bool {
+        self.links
+            .get(device)
+            .is_some_and(|l| *l.borrow() == SocketLink::Open)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -152,13 +196,77 @@ impl LoopbackRelay {
         lock(&self.state).logs.insert(account, entries);
     }
 
-    /// Append to `account`'s log.
+    /// Append to `account`'s log and do nothing else. For a revocation that
+    /// is a relay which hides it or does not act on it; an honest one is
+    /// [`Self::revoke`].
     pub fn append_log(&self, account: Uuid, entry: LogEntry) {
         lock(&self.state)
             .logs
             .entry(account)
             .or_default()
             .push(entry);
+    }
+
+    /// Accept a revocation as the real relay does (§6.5), in its order: the
+    /// entry is stored, `subject` is cut off ([`Self::cut_off`]), and only
+    /// then does anyone else hear of the new log.
+    pub fn revoke(&self, account: Uuid, subject: [u8; 32], entry: LogEntry) {
+        self.append_log(account, entry);
+        self.cut_off(&subject);
+        self.announce_log_updated(account);
+    }
+
+    /// Cut a device off as revoked: tell it (`device_revoked`), close its
+    /// control socket with `4010`, close its pipes with `4010` at both ends,
+    /// and refuse it from now on. A lying relay can do this with no
+    /// revocation in the log.
+    pub fn cut_off(&self, device: &[u8; 32]) {
+        self.send_to(
+            device,
+            RelayEvent::DeviceRevoked {
+                device_id: b64(device),
+            },
+        );
+        self.close_socket(device, CLOSE_REVOKED);
+        lock(&self.state).cut_off.insert(*device);
+        self.close_pipes(device, CLOSE_REVOKED);
+    }
+
+    /// Close `device`'s control socket with `code`. It misses events from
+    /// then on.
+    pub fn close_socket(&self, device: &[u8; 32], code: u16) {
+        self.set_socket(device, SocketLink::Down(Some(code)));
+    }
+
+    /// Put `device`'s control socket in any state.
+    pub fn set_socket(&self, device: &[u8; 32], state: SocketLink) {
+        if let Some(link) = lock(&self.state).links.get(device) {
+            link.send_replace(state);
+        }
+    }
+
+    /// `device`'s own user starts to take it off the relay.
+    pub fn set_leaving(&self, device: &[u8; 32]) {
+        if let Some(l) = lock(&self.state).leaving.get(device) {
+            l.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Wait until no session of `device` watches its control socket.
+    pub async fn socket_unwatched(&self, device: &[u8; 32]) {
+        let link = lock(&self.state).links.get(device).cloned();
+        if let Some(link) = link {
+            link.closed().await;
+        }
+    }
+
+    /// Close every pipe `device` is in, at both ends, with `code`.
+    pub fn close_pipes(&self, device: &[u8; 32], code: u16) {
+        for pipe in &lock(&self.state).pipes {
+            if pipe.devices.contains(device) {
+                pipe.close_with(code);
+            }
+        }
     }
 
     /// Serve `device` only the first `len` entries of `account`'s log for
@@ -217,6 +325,9 @@ impl LoopbackRelay {
     fn log_for(&self, device: &[u8; 32], account: Uuid) -> Result<Vec<LogEntry>, RelayError> {
         let mut log = self.log(account);
         let mut st = lock(&self.state);
+        if st.cut_off.contains(device) {
+            return Err(RelayError::NotConnected);
+        }
         if let Some(w) = st.withheld.get_mut(&(*device, account)) {
             match &mut w.fetches {
                 None => log.truncate(w.len),
@@ -253,7 +364,7 @@ impl LoopbackRelay {
         let mut guard = lock(&self.state);
         let st = &mut *guard;
         for (device, (_, tx)) in &st.devices {
-            if st.withheld.contains_key(&(*device, account)) {
+            if !st.connected(device) || st.withheld.contains_key(&(*device, account)) {
                 continue;
             }
             let event = RelayEvent::DeviceLogUpdated {
@@ -285,9 +396,13 @@ impl LoopbackRelay {
         let log = VerifiedLog::verify(account, &self.log(account))?;
         let me = identity.public_identity().ed25519_public;
         let (events, _) = broadcast::channel(256);
-        lock(&self.state)
-            .devices
-            .insert(me, (account, events.clone()));
+        let link = watch::channel(SocketLink::Open).0;
+        {
+            let mut st = lock(&self.state);
+            st.devices.insert(me, (account, events.clone()));
+            st.links.insert(me, link);
+            st.leaving.insert(me, Arc::default());
+        }
         let mut pins = HashMap::new();
         pins.insert(account, Pin::new(log, true));
         Ok(Arc::new(LoopbackDevice {
@@ -302,6 +417,9 @@ impl LoopbackRelay {
 
     fn send_to(&self, device: &[u8; 32], event: RelayEvent) -> bool {
         let mut st = lock(&self.state);
+        if !st.connected(device) {
+            return false;
+        }
         st.signaling.push(format!("{event:?}"));
         match st.devices.get(device) {
             Some((_, tx)) => tx.send(event).is_ok(),
@@ -318,7 +436,8 @@ impl LoopbackRelay {
     /// Pair a pipe for an accepted request and hand out the tickets.
     fn pair(&self, request_id: Uuid, guest: &[u8; 32], host: &[u8; 32]) {
         let tamper = lock(&self.state).tamper.pop_front().unwrap_or(Tamper::None);
-        let (guest_end, host_end, control) = relayed_pipe(tamper);
+        let (guest_end, host_end, mut control) = relayed_pipe(tamper);
+        control.devices = [*guest, *host];
         let pipe_id = control.pipe_id;
         let guest_ticket = b64(&rand::random::<[u8; 32]>());
         let host_ticket = b64(&rand::random::<[u8; 32]>());
@@ -365,6 +484,8 @@ pub fn relayed_pipe(tamper: Tamper) -> (PipeEnd, PipeEnd, PipeControl) {
     let (host_closed_tx, host_closed) = watch::channel(false);
     let (_, never_paused) = watch::channel(false);
     let wire = Arc::new(Mutex::new(Vec::new()));
+    let close = [guest_end.close.clone(), host_end.close.clone()];
+    let from_host = host_end.tx.downgrade();
     tokio::spawn(forward(
         guest_relay.rx,
         host_relay.tx,
@@ -390,10 +511,13 @@ pub fn relayed_pipe(tamper: Tamper) -> (PipeEnd, PipeEnd, PipeControl) {
         host_end,
         PipeControl {
             pipe_id: Uuid::new_v4(),
+            devices: [[0; 32]; 2],
+            close,
             cut,
             stalled,
             to_guest_paused,
             host_closed,
+            from_host,
             wire,
         },
     )
@@ -404,10 +528,15 @@ fn half() -> (PipeEnd, PipeEnd) {
     let (to_session, rx) = mpsc::channel(PIPE_BUFFER);
     let (tx, from_session) = mpsc::channel(PIPE_BUFFER);
     (
-        PipeEnd { tx, rx },
+        PipeEnd {
+            tx,
+            rx,
+            close: PipeClose::default(),
+        },
         PipeEnd {
             tx: to_session,
             rx: from_session,
+            close: PipeClose::default(),
         },
     )
 }
@@ -439,6 +568,8 @@ async fn forward(
     let mut source_gone = false;
     loop {
         let frame = tokio::select! {
+            // A closed pipe forwards nothing more, even what is queued.
+            biased;
             _ = cut.wait_for(|c| *c) => break,
             f = rx.recv() => match f {
                 Some(f) => f,
@@ -452,6 +583,7 @@ async fn forward(
             // Hold this frame and take no more, so the source's side of
             // the pipe fills up; only notice it going away.
             tokio::select! {
+                biased;
                 _ = cut.wait_for(|c| *c) => break,
                 _ = paused.wait_for(|p| !*p) => {}
                 _ = poll_closed(&rx) => break,
@@ -539,6 +671,9 @@ impl LoopbackDevice {
         host_device_id: [u8; 32],
         resume_session_id: Option<Uuid>,
     ) -> Result<PendingConnect, RelayError> {
+        if !lock(&self.relay.state).connected(&self.device_id()) {
+            return Err(RelayError::NotConnected);
+        }
         let (payload, pending) = build_connect_request(
             &self.identity,
             &self.relay.origin,
@@ -593,6 +728,15 @@ impl LoopbackDevice {
 impl Signaling for LoopbackDevice {
     fn events(&self) -> broadcast::Receiver<RelayEvent> {
         self.events.subscribe()
+    }
+
+    async fn control_link(&self) -> Option<ControlLink> {
+        let me = self.device_id();
+        let st = lock(&self.relay.state);
+        Some(ControlLink {
+            socket: st.links.get(&me)?.subscribe(),
+            leaving: Arc::clone(st.leaving.get(&me)?),
+        })
     }
 
     fn identity(&self) -> Arc<DeviceIdentity> {

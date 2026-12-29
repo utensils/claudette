@@ -24,7 +24,9 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use uuid::Uuid;
 
-use crate::relay::device_log::{DeviceRecord, LogEntry, VerifiedLog, WireEntry, decode_wire};
+use crate::relay::device_log::{
+    DeviceRecord, LogEntry, RecordBody, VerifiedLog, WireEntry, decode_wire,
+};
 use crate::relay::encoding::{RelayOrigin, b64, b64_decode, b64_decode_fixed};
 use crate::relay::http::{HttpBackend, HttpRequest, HttpResponse, Method};
 use crate::relay::layouts::{TokenOpKind, socket_auth, token_op, verify_device_signature};
@@ -118,6 +120,10 @@ pub struct FakeState {
     pub revoked_devices: HashSet<[u8; 32]>,
     /// What the relay does when a device revokes itself (§6.5).
     pub self_revoke: SelfRevoke,
+    /// Append a revocation of another device without cutting that device
+    /// off, so it can still read the log that shows it (a relay whose
+    /// clean-up failed).
+    pub revokes_without_cut_off: bool,
     /// A device to cut off once the reply in hand is sent.
     cut_after_reply: Option<[u8; 32]>,
     pub enrolments: HashMap<String, Enrolment>,
@@ -159,6 +165,17 @@ impl FakeState {
     /// What the relay does to a revoked device (§6.5): refuse its tokens,
     /// tell it, and close its socket with `4010`.
     pub fn cut_off(&mut self, device: &[u8; 32]) {
+        if let Some(tx) = self.sockets.get(device) {
+            let id = b64(device);
+            let push =
+                json!([null, null, format!("device:{id}"), "device_revoked", {"device_id": id}]);
+            let _ = tx.send(Message::Text(push.to_string().into()));
+        }
+        self.cut_off_unannounced(device);
+    }
+
+    /// [`Self::cut_off`] with no `device_revoked` push.
+    pub fn cut_off_unannounced(&mut self, device: &[u8; 32]) {
         self.revoked_devices.insert(*device);
         let families: Vec<u64> = (self.access.values())
             .filter(|r| r.device == Some(*device))
@@ -171,10 +188,6 @@ impl FakeState {
             .collect();
         self.revoked_families.extend(families);
         if let Some(tx) = self.sockets.get(device) {
-            let id = b64(device);
-            let push =
-                json!([null, null, format!("device:{id}"), "device_revoked", {"device_id": id}]);
-            let _ = tx.send(Message::Text(push.to_string().into()));
             // The writer stops at a close: frames queued after it are lost.
             let _ = tx.send(Message::Close(Some(CloseFrame {
                 code: CloseCode::from(4010),
@@ -1025,11 +1038,15 @@ fn handle_push(
             let entry = decode_wire(&[wire])
                 .map_err(|_| "invalid_request")?
                 .remove(0);
-            // §6.5: a device that revokes itself loses its tokens and its
-            // socket with the append.
-            let own_revoke = (event == "device_log_append"
-                && DeviceRecord::parse(&entry.record).is_ok_and(|r| r.subject == me.device))
-            .then_some(st.self_revoke);
+            // §6.5: a revoked device loses its tokens and its socket with
+            // the append.
+            let revoked = DeviceRecord::parse(&entry.record)
+                .ok()
+                .filter(|r| {
+                    event == "device_log_append" && matches!(r.body, RecordBody::Revoke { .. })
+                })
+                .map(|r| r.subject);
+            let own_revoke = (revoked == Some(me.device)).then_some(st.self_revoke);
             if own_revoke == Some(SelfRevoke::Pretended) {
                 st.cut_off(&me.device);
                 return Err("unanswered");
@@ -1056,7 +1073,13 @@ fn handle_push(
             match own_revoke {
                 Some(SelfRevoke::Unacked) => st.cut_off(&me.device),
                 Some(_) => st.cut_after_reply = Some(me.device),
-                None => {}
+                // Another device goes before the reply and before anyone
+                // hears of the new log.
+                None => {
+                    if let Some(subject) = revoked.filter(|_| !st.revokes_without_cut_off) {
+                        st.cut_off(&subject);
+                    }
+                }
             }
             if own_revoke == Some(SelfRevoke::WrongHead) {
                 return Ok(json!({"head": {"seq": entry.seq, "hash": b64(&[7u8; 32])}}));

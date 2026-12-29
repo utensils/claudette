@@ -9,6 +9,8 @@
 //!   keepalive and end-to-end liveness ([`SecureChannel`]).
 //! - [`transport`]: [`RelayTransport`], the guest's
 //!   [`crate::transport::Transport`] over a session.
+//! - `own_access`: what the relay says about this device's own access, and
+//!   the one place that turns it into a session's end reason (#1148).
 //! - [`registry`]: the host's logical sessions: caller identity and a role
 //!   and scope that can change while the session is live, terminals that
 //!   outlive a transport for the grace period, revocation.
@@ -36,6 +38,7 @@ pub mod guest;
 #[cfg(any(test, feature = "relay-test-support"))]
 pub mod loopback;
 pub mod noise;
+mod own_access;
 pub mod pipe;
 pub mod registry;
 pub mod signaling;
@@ -102,6 +105,10 @@ pub struct SessionTimings {
     /// Both: how long the pipe stays open after `transport_moved` for
     /// responses to requests it carried (§11.3 step 4).
     pub cutover_drain: Duration,
+    /// Guest: after the relay closed the pipe as revoked (`4010`), how long
+    /// to wait for this device's own control socket to say whether it was
+    /// this device (§11.5). The two closes arrive on separate connections.
+    pub revoked_settle: Duration,
 }
 
 impl Default for SessionTimings {
@@ -122,6 +129,7 @@ impl Default for SessionTimings {
             probe_total: Duration::from_secs(10),
             probe_interval: Duration::from_secs(60),
             cutover_drain: Duration::from_secs(30),
+            revoked_settle: Duration::from_secs(2),
         }
     }
 }
@@ -209,6 +217,9 @@ pub enum EndReason {
     Closed,
     /// The pipe closed (peer or relay).
     PeerClosed,
+    /// The relay closed the pipe with `4010`: it says a device in it was
+    /// revoked (§9.3). Both ends get the code, so it does not say which.
+    PipeRevoked,
     /// Nothing decrypted from the peer within the liveness timeout.
     Dead,
     /// A frame failed to decrypt (tampered, replayed or reordered).
@@ -222,6 +233,14 @@ pub enum EndReason {
 }
 
 impl EndReason {
+    /// The reason for a pipe that closed with `code`.
+    fn of_closed_pipe(code: Option<u16>) -> Self {
+        match code {
+            Some(own_access::CLOSE_REVOKED) => Self::PipeRevoked,
+            _ => Self::PeerClosed,
+        }
+    }
+
     /// The `CONTROL error` code sent to a peer that broke a rule.
     fn error_code(&self) -> Option<&'static str> {
         match self {
@@ -238,6 +257,9 @@ impl fmt::Display for EndReason {
         match self {
             Self::Closed => f.write_str("closed"),
             Self::PeerClosed => f.write_str("the peer or the relay closed the pipe"),
+            Self::PipeRevoked => {
+                f.write_str("the relay closed the pipe because a device in it was revoked")
+            }
             Self::Dead => f.write_str("no traffic from the peer within the liveness timeout"),
             Self::Decrypt => f.write_str("a frame failed to decrypt"),
             Self::UnknownFrame => f.write_str("unknown frame type"),

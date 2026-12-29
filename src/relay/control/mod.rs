@@ -41,7 +41,7 @@ pub use teams::{InviteView, parse_role};
 
 use requests::Request;
 
-use super::channels::ConnectionState;
+use super::channels::{ConnectionState, ControlLink};
 use super::device_log::{DeviceKind, Pin, RevokeReason};
 use super::encoding::{RelayOrigin, b64_decode_fixed};
 use super::enrol::{EnrolQr, UserConfirmed};
@@ -148,6 +148,14 @@ pub struct RelayControl {
     /// 8 MiB page sent twice (30 s + 1 s per 64 KiB each), plus its
     /// clean-up. The UI (#1284) must show a loading state.
     pages_lock: tokio::sync::Mutex<()>,
+}
+
+/// This device's user starts to take it off the relay here, so the
+/// revocation that follows is not reported as news. `None`: no socket.
+async fn set_leaving(client: &RelayClient) -> Option<ControlLink> {
+    let link = client.channels().await.ok()?.link();
+    link.set_leaving();
+    Some(link)
 }
 
 /// Whether this device's verified own pin shows it revoked. The relay's
@@ -934,6 +942,10 @@ impl RelayControl {
     /// the same keychain account. The device stays listed in the account
     /// until another device removes it. Nothing relay-triggered calls this.
     pub async fn remove_here(self: &Arc<Self>) -> Result<(), RelayUiError> {
+        let client = self.lock().client.clone();
+        if let Some(client) = client {
+            set_leaving(&client).await;
+        }
         self.wipe_here(true).await
     }
 
@@ -1010,8 +1022,12 @@ impl RelayControl {
             // (the relay refusing this device's tokens), a closed socket
             // or any other error is an error, not success.
             if !revoked_in_pin(&client) {
+                let link = set_leaving(&client).await;
                 let sent = client.revoke_device(me, reason).await;
                 if !revoked_in_pin(&client) {
+                    if let Some(l) = link {
+                        l.leaving_failed();
+                    }
                     let e = sent.err().unwrap_or_else(|| {
                         RelayError::Protocol("the revocation is not in the device log".into())
                     });
@@ -1054,6 +1070,7 @@ impl RelayControl {
     /// the error shown and keeps its pin.
     async fn on_revoked_push(&self, client: &Arc<RelayClient>) {
         let account = client.own_account();
+        let link = client.channels().await.ok().map(|c| c.link());
         // `DeviceRevoked` also comes from the relay refusing tokens, so
         // only the verified pin counts.
         let confirmed = matches!(
@@ -1067,7 +1084,10 @@ impl RelayControl {
         if !matches!(&self.lock().client, Some(c) if Arc::ptr_eq(c, client)) {
             return;
         }
-        self.lock().error = Some(RelayError::DeviceRevoked.into());
+        // The user's own sign-out is no news; it reports its own failure.
+        if !link.is_some_and(|l| l.is_leaving()) {
+            self.lock().error = Some(RelayError::DeviceRevoked.into());
+        }
         if confirmed {
             self.forget_locked(client, account).await;
             return;

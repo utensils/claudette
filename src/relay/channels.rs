@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -105,6 +106,49 @@ pub enum ConnectionState {
     Connected,
     Reconnecting { attempt: u32, delay_ms: u64 },
     Stopped(StopReason),
+}
+
+/// Whether a socket is open and, if not, the close code the relay gave.
+/// Unlike [`ConnectionState`] it keeps the code until a socket opens again,
+/// so a session can tell why its device lost the relay (§6.5, §11.5). A
+/// code is only the relay's word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SocketLink {
+    Open,
+    /// `None`: no socket opened yet, or it went away without a code.
+    Down(Option<u16>),
+    /// The relay refused to open one because this device is revoked
+    /// ([`StopReason::DeviceRevoked`]). The client has stopped.
+    Refused,
+}
+
+/// A device's control socket, as its open sessions follow it.
+#[derive(Debug, Clone)]
+pub struct ControlLink {
+    pub socket: watch::Receiver<SocketLink>,
+    /// The user is signing this device out here, or removing the relay
+    /// from it: what the relay then says about a revocation is no news.
+    pub leaving: Arc<AtomicBool>,
+}
+
+impl ControlLink {
+    /// This device starts to leave the relay by its user's choice. Holds
+    /// until a socket opens again.
+    pub fn set_leaving(&self) {
+        self.leaving.store(true, Ordering::SeqCst);
+    }
+
+    /// Leaving failed. While the socket is down the relay may still have
+    /// acted on it, so the mark then stays.
+    pub fn leaving_failed(&self) {
+        if *self.socket.borrow() == SocketLink::Open {
+            self.leaving.store(false, Ordering::SeqCst);
+        }
+    }
+
+    pub fn is_leaving(&self) -> bool {
+        self.leaving.load(Ordering::SeqCst)
+    }
 }
 
 /// Why the socket task stopped for good. Typed so callers can tell their
@@ -198,6 +242,7 @@ pub struct ChannelsClient {
     cmd_tx: mpsc::UnboundedSender<Cmd>,
     events: broadcast::Sender<ChannelEvent>,
     state: watch::Receiver<ConnectionState>,
+    link: ControlLink,
     task: Option<tokio::task::JoinHandle<()>>,
     reply_timeout: Duration,
 }
@@ -218,6 +263,8 @@ impl ChannelsClient {
         // while the consumer resyncs; a lag is still reported, never silent.
         let (events, _) = broadcast::channel(EVENT_BUFFER);
         let (state_tx, state) = watch::channel(ConnectionState::Connecting);
+        let (link_tx, socket) = watch::channel(SocketLink::Down(None));
+        let leaving = Arc::new(AtomicBool::new(false));
         let reply_timeout = config.reply_timeout;
         let runner = Runner {
             config,
@@ -225,6 +272,8 @@ impl ChannelsClient {
             cmd_rx,
             events: events.clone(),
             state: state_tx,
+            link: link_tx,
+            leaving: Arc::clone(&leaving),
             topics: HashMap::new(),
             pending: HashMap::new(),
             next_ref: 0,
@@ -235,6 +284,7 @@ impl ChannelsClient {
             cmd_tx,
             events,
             state,
+            link: ControlLink { socket, leaving },
             task: Some(task),
             reply_timeout,
         }
@@ -246,6 +296,12 @@ impl ChannelsClient {
 
     pub fn state(&self) -> watch::Receiver<ConnectionState> {
         self.state.clone()
+    }
+
+    /// Whether the socket is open, the last close code if not, and whether
+    /// this device is leaving.
+    pub fn link(&self) -> ControlLink {
+        self.link.clone()
     }
 
     /// Join `topic` and keep it joined across reconnects. Returns the
@@ -410,6 +466,8 @@ struct Runner {
     cmd_rx: mpsc::UnboundedReceiver<Cmd>,
     events: broadcast::Sender<ChannelEvent>,
     state: watch::Sender<ConnectionState>,
+    link: watch::Sender<SocketLink>,
+    leaving: Arc<AtomicBool>,
     topics: HashMap<String, Topic>,
     pending: HashMap<String, Pending>,
     next_ref: u64,
@@ -487,6 +545,8 @@ impl Runner {
                     Some(Ok(ws)) => {
                         attempt = 0;
                         let _ = self.state.send(ConnectionState::Connected);
+                        self.leaving.store(false, Ordering::SeqCst);
+                        self.link.send_replace(SocketLink::Open);
                         let ended = self.serve(ws).await;
                         self.after_disconnect();
                         match ended {
@@ -535,6 +595,9 @@ impl Runner {
         }
         let reason = self.stop.clone().unwrap_or(StopReason::ShutDown);
         self.fail_all(|| RelayError::Closed);
+        if reason == StopReason::DeviceRevoked {
+            self.link.send_replace(SocketLink::Refused);
+        }
         let _ = self.state.send(ConnectionState::Stopped(reason));
     }
 
@@ -587,6 +650,14 @@ impl Runner {
     }
 
     fn after_disconnect(&mut self) {
+        // A close code `serve` recorded stays.
+        self.link.send_if_modified(|l| {
+            let open = *l == SocketLink::Open;
+            if open {
+                *l = SocketLink::Down(None);
+            }
+            open
+        });
         self.fail_all(|| RelayError::NotConnected);
         for t in self.topics.values_mut() {
             t.joined = false;
@@ -721,7 +792,12 @@ impl Runner {
                     Some(Ok(Message::Text(text))) => {
                         self.handle_frame(&text, &mut heartbeat_pending);
                     }
-                    Some(Ok(Message::Close(_))) | None => return Ended::Dropped("closed by relay".into()),
+                    Some(Ok(Message::Close(frame))) => {
+                        let code = frame.map(|f| u16::from(f.code));
+                        self.link.send_replace(SocketLink::Down(code));
+                        return Ended::Dropped("closed by relay".into());
+                    }
+                    None => return Ended::Dropped("closed by relay".into()),
                     Some(Err(e)) => return Ended::Dropped(e.to_string()),
                     // Binary frames are not used on the control socket;
                     // pings are answered by tungstenite.

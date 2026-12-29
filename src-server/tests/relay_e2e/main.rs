@@ -54,6 +54,7 @@ use uuid::Uuid;
 mod mailbox;
 mod pages;
 mod phase3;
+mod revoked_guest;
 mod sign_out;
 mod teams;
 

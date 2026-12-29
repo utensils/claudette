@@ -9,7 +9,7 @@ use claudette::relay::tokens::token_account;
 
 use super::*;
 
-struct NoHost;
+pub(super) struct NoHost;
 
 #[async_trait::async_trait]
 impl RelayControlHooks for NoHost {
@@ -20,7 +20,7 @@ impl RelayControlHooks for NoHost {
     fn status_changed(&self, _status: &RelayStatus) {}
 }
 
-async fn wait_status(
+pub(super) async fn wait_status(
     control: &RelayControl,
     what: &str,
     pred: impl Fn(&RelayStatus) -> bool,
