@@ -807,6 +807,25 @@ pub(super) fn anthropic_message_from_openai(model: &str, value: Value, stream: b
     if content.is_empty() {
         content.push(json!({"type":"text","text":""}));
     }
+    let raw_input_tokens = value
+        .pointer("/usage/input_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let cached_input_tokens = value
+        .pointer("/usage/input_tokens_details/cached_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let output_tokens = value
+        .pointer("/usage/output_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let mut usage = json!({
+        "input_tokens": raw_input_tokens.saturating_sub(cached_input_tokens),
+        "output_tokens": output_tokens,
+    });
+    if cached_input_tokens > 0 {
+        usage["cache_read_input_tokens"] = json!(cached_input_tokens);
+    }
     json!({
         "stream": stream,
         "message": {
@@ -817,10 +836,7 @@ pub(super) fn anthropic_message_from_openai(model: &str, value: Value, stream: b
             "content": content,
             "stop_reason": if content.iter().any(|c| c.get("type").and_then(Value::as_str) == Some("tool_use")) { "tool_use" } else { "end_turn" },
             "stop_sequence": null,
-            "usage": {
-                "input_tokens": value.pointer("/usage/input_tokens").and_then(Value::as_u64).unwrap_or(0),
-                "output_tokens": value.pointer("/usage/output_tokens").and_then(Value::as_u64).unwrap_or(0),
-            }
+            "usage": usage,
         }
     })
 }

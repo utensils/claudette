@@ -3,6 +3,7 @@
 // translation keys plus parameters. Nothing here formats a word.
 import type {
   AcceptanceProgress,
+  DecisionItem,
   DeliveryMode,
   FactoryOverview,
   FactoryStatusSnapshot,
@@ -264,6 +265,32 @@ export function overviewLeadState(o: FactoryOverview): LeadState | "idle" {
   if (state !== "waiting_for_run") return state;
   const queued = o.up_next.some((n) => n.waits_on.kind === "slot");
   return o.workers_busy === 0 && o.lanes_busy === 0 && !queued ? "idle" : state;
+}
+
+/**
+ * Lead decisions for the Overview panel, newest first. Prefers the full
+ * `overview.decisions` list; falls back to the compact `snapshot.recent_decisions`
+ * (sorted newest-first) for older backends that omit `overview.decisions`.
+ */
+export function leadDecisions(
+  overview: Pick<FactoryOverview, "decisions">,
+  snapshot: Pick<FactoryStatusSnapshot, "recent_decisions"> | undefined,
+): DecisionItem[] {
+  if (overview.decisions && overview.decisions.length > 0) {
+    return overview.decisions;
+  }
+  const fallback = snapshot?.recent_decisions ?? [];
+  if (fallback.length === 0) return [];
+  return [...fallback]
+    .sort((a, b) => (b.seq ?? b.event_id) - (a.seq ?? a.event_id))
+    .map((d) => ({
+      event_id: d.event_id,
+      seq: d.seq,
+      task_id: d.task_id,
+      text: d.summary,
+      reason: null,
+      created_at: d.created_at,
+    }));
 }
 
 export function leadAgentGlyph(state: LeadLineKey | null): FactoryAgentState {
@@ -547,6 +574,28 @@ export function approveKey(
 /** Task title for an item, falling back through the store's tasks. */
 export function needTitle(item: NeedItem, tasks: readonly FactoryTask[]): string | null {
   return item.task_title ?? tasks.find((t) => t.id === item.task_id)?.title ?? null;
+}
+
+/** Stable key for a need row, used both by React and to keep an open detail dialog synced across refreshes. */
+export function needItemKey(
+  item: Pick<NeedItem, "kind" | "event_id" | "run_id" | "task_id" | "since">,
+  index: number,
+): string {
+  if (item.event_id !== null) return `event:${item.event_id}`;
+  if (item.run_id !== null) return `run:${item.run_id}`;
+  return `${item.kind}:${item.task_id ?? "none"}:${item.since}:${index}`;
+}
+
+/** Full text of a need, falling back to the one-line summary for older backends. */
+export function needFullText(item: Pick<NeedItem, "summary" | "body">): string {
+  const body = item.body?.trim();
+  return body || item.summary;
+}
+
+/** True when the full body carries more text than the one-line summary (truncated or multi-line). */
+export function needHasMore(item: Pick<NeedItem, "summary" | "body">): boolean {
+  const body = item.body?.trim();
+  return Boolean(body && body !== item.summary.trim());
 }
 
 /** Tasks waiting on something outside the factory: how many, and the first reason. */

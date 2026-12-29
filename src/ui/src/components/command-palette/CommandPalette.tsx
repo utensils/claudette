@@ -55,6 +55,7 @@ import {
 import { makeChatMessage } from "../../utils/chatMessage";
 import styles from "./CommandPalette.module.css";
 import { Icon } from "../ui";
+import { isCodeUntrusted } from "../../utils/codeTrust";
 
 const FILE_RESULT_ROW_HEIGHT = 52;
 const FILE_RESULT_OVERSCAN = 6;
@@ -277,7 +278,7 @@ export function CommandPalette() {
         const repo = useAppStore.getState().repositories.find((r) => r.id === repoId);
         const script = config.setup_script ?? repo?.setup_script;
         const source = config.setup_script ? "repo" : "settings";
-        if (script) {
+        if (script && !isCodeUntrusted(result.workspace)) {
           if (repo?.setup_script_auto_run) {
             const wsId = result.workspace.id;
             runAndRecordSetupScript({

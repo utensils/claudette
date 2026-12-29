@@ -69,6 +69,7 @@ import {
 } from "../components/chat/chatTurnLifecycle";
 
 const ASK_USER_QUESTION_TOOL = "AskUserQuestion";
+const CLAUDE_BASH_TOOL = "Bash";
 const CODEX_COMMAND_APPROVAL_TOOL = "CodexCommandApproval";
 const CODEX_FILE_CHANGE_APPROVAL_TOOL = "CodexFileChangeApproval";
 const CODEX_PERMISSIONS_APPROVAL_TOOL = "CodexPermissionsApproval";
@@ -431,7 +432,7 @@ export function applyAgentPermissionPrompt(
       needs_attention: true,
       attention_kind: "Plan",
     });
-  } else if (isCodexApprovalTool(toolName)) {
+  } else if (toolName === CLAUDE_BASH_TOOL || isCodexApprovalTool(toolName)) {
     if (input && typeof input === "object") {
       const approval = parseCodexApproval(
         sessionId,
@@ -498,6 +499,21 @@ export function parseCodexApproval(
     ...(options.length > 0 ? { options } : {}),
     ...(securityWarning ? { securityWarning } : {}),
   };
+
+  // Claude Code only asks about a Bash call when a pull request reviewer
+  // wants to post on its own pull request; every other call is settled by the
+  // backend. The command is what the user approves, so it is always shown.
+  if (toolName === CLAUDE_BASH_TOOL) {
+    addDetail(details, "command", input.command);
+    if (details.length === 0) return null;
+    return {
+      ...baseApproval,
+      supportsDenyReason: true,
+      agentLabel: "Claude",
+      kind: "commandExecution",
+      details,
+    };
+  }
 
   if (toolName === CODEX_COMMAND_APPROVAL_TOOL && kind === "commandExecution") {
     addDetail(details, "command", input.command);

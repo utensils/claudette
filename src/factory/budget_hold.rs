@@ -192,12 +192,13 @@ pub fn unclaim_final_wake(db: &Database, factory_id: &str, hold: &OverBudget) ->
 
 /// What the final wake adds after the usual message.
 pub fn final_wake_notice(hold: &OverBudget) -> String {
-    format!(
+    let body = format!(
         "Budget reached: {}. No run can be planned, and no further update will reach you until \
          the owner raises the budget. This is the last one: record where things stand \
          (`decision_record`, `task_update`), start nothing new, and stop.",
         hold.figures()
-    )
+    );
+    super::xml::block("budget_reached", &body)
 }
 
 #[cfg(test)]

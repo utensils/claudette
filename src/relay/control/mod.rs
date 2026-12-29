@@ -1355,6 +1355,11 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
         me.upgrade()
             .filter(|this| this.lock().generation == generation)
     };
+    // When to look into an own log that does not check out: a moment after
+    // the socket came up or `ready` was lost, whichever is seen last, since
+    // `ready` is false between the joins too.
+    let mut check_log_at: Option<tokio::time::Instant> = None;
+    let soon = || Some(tokio::time::Instant::now() + Duration::from_millis(500));
     // Seed from the current values.
     if let Some(this) = current(&me) {
         {
@@ -1363,6 +1368,9 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
             st.connection = connection_view(&state);
             st.stop_reason = stop_view(&state);
             st.ready = *ready.borrow_and_update();
+            if state == ConnectionState::Connected && !st.ready {
+                check_log_at = soon();
+            }
             let devices = presence.borrow_and_update().clone();
             if !devices.is_empty() {
                 st.devices = devices;
@@ -1401,7 +1409,7 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                 };
                 this.publish();
                 if !is_ready && connected {
-                    diagnose_log(&this, &client).await;
+                    check_log_at = soon();
                 }
             }
             changed = conn.changed() => {
@@ -1414,6 +1422,16 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                     st.stop_reason = stop_view(&state);
                 }
                 this.publish();
+                if state == ConnectionState::Connected {
+                    check_log_at = soon();
+                }
+            }
+            _ = tokio::time::sleep_until(check_log_at.unwrap_or_else(tokio::time::Instant::now)),
+                if check_log_at.is_some() =>
+            {
+                check_log_at = None;
+                let Some(this) = current(&me) else { return };
+                diagnose_log(&this, &client).await;
             }
             notice = received.recv() => {
                 let Some(this) = current(&me) else { return };
@@ -1470,8 +1488,6 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
 
 /// The socket is up but the own log is not trusted: find out why.
 async fn diagnose_log(this: &RelayControl, client: &RelayClient) {
-    // Give the joins a moment; `ready` is false between them too.
-    tokio::time::sleep(Duration::from_millis(500)).await;
     if *client.ready().borrow() {
         return;
     }

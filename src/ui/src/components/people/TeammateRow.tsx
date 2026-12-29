@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
 import type { RelayTeamDevice } from "../../types/relay";
 import { Button } from "../ui";
-import { relayConnectionId, relayErrorText, toRelayUiError } from "../relay/relayModel";
+import { relayConnectErrorText, relayConnectionId, relayErrorText, toRelayUiError } from "../relay/relayModel";
 import { connectRelayContact, disconnectRelayDevice } from "../sidebar/relayConnectionActions";
 import { BindingConflict } from "./BindingConflict";
 import { FingerprintCompare } from "./FingerprintCompare";
@@ -34,7 +34,7 @@ export function TeammateRow({ mate }: { mate: TeammateView }) {
       addToast(
         t("people_connect_failed", {
           name: device.name,
-          reason: relayErrorText(tSettings, toRelayUiError(e)),
+          reason: relayConnectErrorText(tSettings, toRelayUiError(e)),
         }),
       );
     }

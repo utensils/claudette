@@ -28,9 +28,12 @@ fn task_events(db: &Database, factory_id: &str, task_id: &str) -> Result<Vec<Fac
 }
 
 /// A decision's text and the reason the lead appended (`\n\nReason: …`).
-fn split_reason(body: &str) -> (&str, Option<&str>) {
+pub(crate) fn split_reason(body: &str) -> (&str, Option<&str>) {
     match body.rsplit_once("\n\nReason: ") {
-        Some((text, reason)) => (text, Some(reason.trim())),
+        Some((text, reason)) => {
+            let trimmed = reason.trim();
+            (text, (!trimmed.is_empty()).then_some(trimmed))
+        }
         None => (body, None),
     }
 }

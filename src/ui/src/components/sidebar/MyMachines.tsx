@@ -10,6 +10,7 @@ import {
   otherDevices,
   relayConnectionId,
   relayConnectionName,
+  relayConnectErrorText,
   relayErrorText,
   showMyMachines,
   toRelayUiError,
@@ -105,7 +106,7 @@ export function MyMachines() {
       addToast(
         t("my_machines_connect_failed", {
           name: device.name,
-          reason: relayErrorText(tSettings, toRelayUiError(e)),
+          reason: relayConnectErrorText(tSettings, toRelayUiError(e)),
         }),
       );
     }

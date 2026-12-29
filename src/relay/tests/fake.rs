@@ -90,6 +90,8 @@ pub struct FakeState {
     pub served_logs: HashMap<Uuid, Vec<LogEntry>>,
     /// Page size for `device_log_get` (the relay pages at 1000).
     pub log_page_size: Option<usize>,
+    /// Answer each `device_log_get` only after this delay.
+    pub log_reply_delay: Option<std::time::Duration>,
     pub log_get_calls: usize,
     /// Serve from seq 0 whatever `since_seq` asks for.
     pub ignore_since: bool,
@@ -925,6 +927,12 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                         let _ = tx.send(Message::Text(frame.to_string().into()));
                     });
                     continue;
+                }
+                let slow = (ev == "device_log_get")
+                    .then(|| relay.lock().log_reply_delay)
+                    .flatten();
+                if let Some(delay) = slow {
+                    tokio::time::sleep(delay).await;
                 }
                 match response {
                     _ if dropped => {}

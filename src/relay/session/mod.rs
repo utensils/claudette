@@ -169,9 +169,8 @@ pub enum SessionError {
     /// with this reason).
     Ended(String),
     /// The peer's `hello` reported a log head this device could not
-    /// verify: `reason` is `device_log_rollback`, `device_log_unavailable`
-    /// or `access_revoked`
-    /// (§6.6, §10.5).
+    /// verify: `reason` is `device_log_rollback`, `device_log_unavailable`,
+    /// `access_revoked` or [`IDENTITY_CHANGED`] (§6.6, §10.5).
     PeerLog {
         reason: &'static str,
         detail: String,
@@ -269,6 +268,10 @@ impl fmt::Display for EndReason {
         }
     }
 }
+
+/// [`SessionError::PeerLog`]'s reason when the relay serves the peer's
+/// account under another root (§6.7). The guest's own finding, never sent.
+pub const IDENTITY_CHANGED: &str = "identity_changed";
 
 /// Session end reasons a host sends in `session_ended` (§10.5, §11.5).
 pub mod end_reason {

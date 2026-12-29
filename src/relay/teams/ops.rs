@@ -17,7 +17,7 @@ use super::wire::TeamList;
 use super::{Contact, ForgetBinding, Proposal, TeamsSnapshot, pin_teammate};
 use crate::relay::device_log::{Pin, TrustError, check_fingerprint};
 use crate::relay::encoding::b64;
-use crate::relay::error::RelayError;
+use crate::relay::error::{ErrorCode, RelayError};
 use crate::relay::pins::VerifiedBy;
 use crate::relay::signaling::{PendingConnect, build_connect_request};
 use crate::relay::{AccountStatus, RelayClient};
@@ -99,10 +99,26 @@ impl RelayClient {
 
     /// `team_leave`. An owner who leaves hands the team to the
     /// longest-standing member (D50). Pins of teammates are kept.
+    ///
+    /// If the reply is lost, or the relay says this account is not in the
+    /// team (left from another device, or a retry), the error is returned
+    /// and the next sync decides: a team no longer listed is forgotten as
+    /// after a confirmed leave (#1374). An answer that arrives after a
+    /// rejoin changes nothing.
     pub async fn leave_team(&self, team_id: Uuid) -> Result<(), RelayError> {
         self.teams_account().await?;
-        self.team_push("team_leave", json!({"team_id": team_id.to_string()}))
-            .await?;
+        self.inner.teams.leave_sent(team_id);
+        if let Err(e) = self
+            .team_push("team_leave", json!({"team_id": team_id.to_string()}))
+            .await
+        {
+            if e.is_transport() || e.remote_code() == Some(&ErrorCode::Unauthorized) {
+                self.inner.teams.leave_unconfirmed(team_id);
+            } else {
+                self.inner.teams.leave_refused(team_id);
+            }
+            return Err(e);
+        }
         // The user left: it is no longer one of this account's teams. A
         // sync still holding a list from before the leave is made stale.
         let forgotten = self.inner.teams.forget_left_team(&self.inner.pins, team_id);
@@ -324,6 +340,7 @@ impl RelayClient {
             Ok(j) => self.after_redeem(j),
             Err(e) if e.is_transport() => {
                 tracing::warn!(target: "claudette::relay", error = %e, "could not finish accepting a team invite; keeping the membership");
+                self.inner.teams.void_unconfirmed_leaves();
                 Err(e)
             }
             Err(e) => {
@@ -416,7 +433,7 @@ impl RelayClient {
             if let Err(e) = self.inner.pins.quarantine(*t) {
                 tracing::warn!(target: "claudette::relay", error = %e, "could not persist a quarantined team");
             }
-            self.inner.teams.quarantined(*t);
+            self.inner.teams.quarantined_by_redeem(*t);
         }
         for t in quarantine {
             if let Err(e) = self
@@ -613,7 +630,8 @@ impl RelayClient {
     ///
     /// - the relay's current `team_list` (re-read now, not the cached one)
     ///   lists `host_account` as a member of a team of this account, with
-    ///   `host_device_id` shared to it;
+    ///   `host_device_id` shared to it (a quarantined team, or one about to
+    ///   be, does not count);
     /// - `host_account` is pinned on this device (pins are kept per relay
     ///   origin and account), and its log, fetched now, extends the pin: a
     ///   substituted key, a rollback or a new root is refused;
@@ -633,8 +651,11 @@ impl RelayClient {
             ));
         }
         let list = TeamList::parse(&self.team_push("team_list", json!({})).await?)?;
+        let quarantined = self.inner.pins.quarantined()?;
         let shared = list.teams.iter().any(|t| {
-            t.members.iter().any(|m| m.account_id == host_account)
+            !quarantined.contains(&t.team_id)
+                && !self.inner.teams.is_awaiting_quarantine(t.team_id)
+                && t.members.iter().any(|m| m.account_id == host_account)
                 && t.shared_devices
                     .iter()
                     .any(|d| d.account_id == host_account && d.device_id == host_device_id)

@@ -25,7 +25,8 @@ use super::channels::{
     SocketTarget,
 };
 use super::device_log::{
-    DeviceKind, LogEntry, Pin, RevokeReason, VerifiedLog, WireEntry, WireHead, decode_wire,
+    DeviceKind, LogEntry, LogError, Pin, RevokeReason, TrustError, VerifiedLog, WireEntry,
+    WireHead, decode_wire,
 };
 use super::discovery::Discovery;
 use super::encoding::{RelayOrigin, b64, b64_decode_fixed, now_ms, parse_uuid};
@@ -38,6 +39,7 @@ use super::error::{ErrorCode, RelayError};
 use super::http::{HttpBackend, ReqwestBackend, Secret};
 use super::layouts::{ConnectDecision, socket_auth};
 use super::pins::{FirstContact, IdentityChange, PinCheck, PinStore};
+use super::root_check::explain_refusal;
 use super::signaling::{
     ConnectAnswer, ConnectOffer, ConnectOutcome, OnlineDevice, PendingConnect, PresenceTracker,
     RelayEvent, ReplayCache, VerifiedOffer, build_connect_request, build_connect_response,
@@ -265,7 +267,7 @@ pub(super) struct Inner {
     replay: ReplayCache,
     tickets: std::sync::Mutex<HashMap<Uuid, IssuedTicket>>,
     pub(super) app_version: String,
-    channels_config: ChannelsConfig,
+    pub(super) channels_config: ChannelsConfig,
     pub(super) clock: Clock,
     /// Teams, team presence and teammates (`super::teams`, §12).
     pub(super) teams: Arc<TeamsState>,
@@ -820,13 +822,16 @@ impl RelayClient {
             Some(pin) => pin.head().0,
             None => 0,
         };
-        let entries = self.fetch_log(account_id, since).await?;
-        Ok(match self.inner.pins.check(account_id, &entries)? {
-            PinCheck::Pinned(pin) => AccountStatus::Pinned(pin),
-            PinCheck::Unpinned(log) => {
-                AccountStatus::FirstContact(FirstContact::new(log, display_name))
-            }
-        })
+        let ch = self.channels().await?;
+        let entries = fetch_log_with(&self.inner, &ch, account_id, since).await?;
+        match self.inner.pins.check(account_id, &entries) {
+            Ok(PinCheck::Pinned(pin)) => Ok(AccountStatus::Pinned(pin)),
+            Ok(PinCheck::Unpinned(log)) => Ok(AccountStatus::FirstContact(FirstContact::new(
+                log,
+                display_name,
+            ))),
+            Err(e) => Err(explain_refusal(&self.inner, &ch, account_id, e).await),
+        }
     }
 
     /// Pin another account after the user accepted the fingerprint of
@@ -1309,7 +1314,23 @@ impl Inner {
     }
 }
 
+/// Fetch `account_id`'s log from `since_seq` on. The whole fetch, however
+/// many pages, takes at most [`LOG_FETCH_REPLIES`] reply timeouts (30 s by
+/// default), so a relay that trickles pages cannot hold up what waits for
+/// the answer; then it is [`RelayError::Timeout`].
 pub(super) async fn fetch_log_with(
+    inner: &Inner,
+    ch: &ChannelsClient,
+    account_id: Uuid,
+    since_seq: u64,
+) -> Result<Vec<LogEntry>, RelayError> {
+    let limit = inner.channels_config.reply_timeout * LOG_FETCH_REPLIES;
+    tokio::time::timeout(limit, fetch_log_pages(inner, ch, account_id, since_seq))
+        .await
+        .map_err(|_| RelayError::Timeout)?
+}
+
+async fn fetch_log_pages(
     inner: &Inner,
     ch: &ChannelsClient,
     account_id: Uuid,
@@ -1328,7 +1349,7 @@ pub(super) async fn fetch_log_with(
             )
             .await?;
         if r.get("account_id").and_then(Value::as_str) != Some(account_id.to_string().as_str()) {
-            return Err(RelayError::Mismatch("device_log_get account"));
+            return Err(TrustError::WrongAccount.into());
         }
         let wire: Vec<WireEntry> =
             serde_json::from_value(r.get("entries").cloned().unwrap_or_default())
@@ -1342,6 +1363,11 @@ pub(super) async fn fetch_log_with(
         };
         let page = decode_wire(&wire)?;
         let last = page.last().map(|e| e.seq);
+        if let (Some(first), Some(last)) = (page.first(), last)
+            && first.seq != since
+        {
+            return Err(misplaced_page(out.is_empty(), since, first.seq, last).into());
+        }
         out.extend(page);
         match (head, last) {
             (None, _) => return Ok(out),
@@ -1361,6 +1387,26 @@ pub(super) async fn fetch_log_with(
     ))
 }
 
+/// Why a page that does not start at the `since` asked for is refused. It
+/// is not the answer to the question, so nothing more is read from it, in
+/// particular no other root (§6.6): a first page that ends before `since`
+/// (the pinned head) is a rollback, any other is an invalid log.
+fn misplaced_page(first_page: bool, since: u64, first: u64, last: u64) -> TrustError {
+    if first_page && last < since {
+        return TrustError::Rollback {
+            pinned_seq: since,
+            served_seq: Some(last),
+        };
+    }
+    TrustError::Invalid(LogError::WrongSeq {
+        expected: since,
+        found: first,
+    })
+}
+
+/// How many reply timeouts one whole log fetch may take.
+const LOG_FETCH_REPLIES: u32 = 3;
+
 /// Upper bound on `device_log_get` pages for one fetch.
 const MAX_LOG_PAGES: usize = 1024;
 
@@ -1371,7 +1417,11 @@ async fn refresh_own_log_with(inner: &Inner, ch: &ChannelsClient) -> Result<Pin,
         None => 0,
     };
     let entries = fetch_log_with(inner, ch, account, since).await?;
-    match inner.pins.check(account, &entries)? {
+    let checked = match inner.pins.check(account, &entries) {
+        Ok(checked) => checked,
+        Err(e) => return Err(explain_refusal(inner, ch, account, e).await),
+    };
+    match checked {
         PinCheck::Pinned(pin) => {
             let me = inner.identity.public_identity().ed25519_public;
             if pin.log().state().active_device(&me).is_none() {

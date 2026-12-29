@@ -55,6 +55,11 @@ impl std::error::Error for CallError {}
 #[derive(Serialize)]
 struct TokenedRequest<'a> {
     token: &'a str,
+    /// The agent session this CLI runs in, so the app can refuse a bot what it
+    /// is refused over MCP. A hint, not a security boundary (D34). Not one of
+    /// the parameters: an app that does not know it ignores it here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    caller_session_id: Option<String>,
     #[serde(flatten)]
     request: RpcRequest,
 }
@@ -76,6 +81,7 @@ pub async fn call(
 
     let request = TokenedRequest {
         token: &info.token,
+        caller_session_id: crate::commands::factory::caller_from_env(),
         request: RpcRequest {
             id: serde_json::json!(uuid::new_v4_string()),
             method: method.to_string(),
@@ -182,6 +188,33 @@ mod tests {
             (None, None) => serde_json::Value::Null,
         };
         assert_eq!(result, serde_json::Value::Null);
+    }
+
+    #[test]
+    fn a_request_names_the_agent_session_next_to_its_parameters() {
+        let line = |caller: Option<&str>| {
+            let request = super::TokenedRequest {
+                token: "t",
+                caller_session_id: caller.map(Into::into),
+                request: claudette::rpc::RpcRequest {
+                    id: serde_json::json!(1),
+                    method: "doc.search".into(),
+                    params: serde_json::json!({ "query": "q" }),
+                },
+            };
+            serde_json::to_value(request).unwrap()
+        };
+        let mut sent = line(Some("s1"));
+        assert_eq!(sent["params"], serde_json::json!({ "query": "q" }));
+        let named = sent.as_object_mut().unwrap().remove("caller_session_id");
+        assert_eq!(named, Some(serde_json::json!("s1")));
+        // The owner's terminal sends what it always did.
+        assert_eq!(sent, line(None));
+        // `call` asks the environment for it.
+        let source = include_str!("ipc.rs");
+        let call = &source[source.find("pub async fn call(").unwrap()..];
+        let call = &call[..call.find("\n}\n").unwrap()];
+        assert!(call.contains("caller_session_id: crate::commands::factory::caller_from_env()"));
     }
 
     #[test]

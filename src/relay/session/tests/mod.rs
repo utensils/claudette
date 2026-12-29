@@ -11,6 +11,7 @@ mod invalid_log;
 mod own_access;
 mod path_stats;
 mod registry;
+mod root_change;
 mod ws_pipe;
 
 use std::time::Duration;

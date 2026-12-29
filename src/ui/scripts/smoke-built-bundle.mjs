@@ -76,7 +76,11 @@ try {
   const address = await listen(server);
   const url = `http://${address.address}:${address.port}/`;
 
-  browser = await chromium.launch({ headless: true });
+  const launchOptions = { headless: true };
+  if (process.env.PLAYWRIGHT_CHANNEL) {
+    launchOptions.channel = process.env.PLAYWRIGHT_CHANNEL;
+  }
+  browser = await chromium.launch(launchOptions);
   const page = await browser.newPage();
   const failures = [];
 

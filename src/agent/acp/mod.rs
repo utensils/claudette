@@ -180,6 +180,7 @@ struct AcpTurnState {
     emitted_input_tools: HashSet<String>,
     tool_names: HashMap<String, String>,
     tool_inputs: HashMap<String, Value>,
+    last_context_used: Option<u64>,
     last_context_window: Option<u64>,
     turn_failure_notice: Option<String>,
 }
@@ -195,6 +196,7 @@ impl AcpTurnState {
         self.emitted_input_tools.clear();
         self.tool_names.clear();
         self.tool_inputs.clear();
+        self.last_context_used = None;
         self.turn_failure_notice = None;
     }
 
@@ -286,6 +288,10 @@ impl AcpSession {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| dialect.default_label())
             .to_string();
+        crate::code_trust::agent::refuse_acp(
+            crate::code_trust::for_spawn(working_dir, options.resolved_env.as_ref()),
+            &agent_label,
+        )?;
         let harness_name = options
             .harness_name
             .as_deref()
@@ -704,13 +710,14 @@ impl AcpSession {
         tokio::spawn(async move {
             let outcome = rx.await;
             let duration_ms = Some(started_at.elapsed().as_millis() as i64);
-            let (drained, failure_notice, last_window, last_assistant_text) = {
+            let (drained, failure_notice, last_window, last_context_used, last_assistant_text) = {
                 let mut state = turn_state.lock().await;
                 let drained = state.drain_text_and_thinking();
                 let notice = state.turn_failure_notice.take();
                 let window = state.last_context_window;
+                let used = state.last_context_used.take();
                 let last_text = std::mem::take(&mut state.last_assistant_text);
-                (drained, notice, window, last_text)
+                (drained, notice, window, used, last_text)
             };
             for ev in drained {
                 let _ = event_tx.send(ev);
@@ -724,7 +731,11 @@ impl AcpSession {
                         .get("stopReason")
                         .and_then(Value::as_str)
                         .unwrap_or("end_turn");
-                    let usage = token_usage_from_prompt_result(&response.result, last_window);
+                    let usage = token_usage_from_prompt_result(
+                        &response.result,
+                        last_window,
+                        last_context_used,
+                    );
                     if let Some(notice) = failure_notice {
                         (
                             AgentEvent::Stream(StreamEvent::Result {
@@ -1724,14 +1735,18 @@ async fn handle_acp_session_update(
             events
         }
         "usage_update" => {
-            let used = update.get("used").and_then(Value::as_u64).unwrap_or(0);
+            let used = update.get("used").and_then(Value::as_u64);
             let size = update.get("size").and_then(Value::as_u64);
             let mut state = turn_state.lock().await;
+            if let Some(u) = used {
+                state.last_context_used = Some(u);
+            }
             if let Some(s) = size
                 && s > 0
             {
                 state.last_context_window = Some(s);
             }
+            let used = used.unwrap_or(0);
             let usage = TokenUsage {
                 total_tokens: Some(used),
                 input_tokens: used,
@@ -2043,5 +2058,45 @@ mod tests {
         assert_eq!(cmds[0].input_hint.as_deref(), Some("target branch"));
         assert_eq!(cmds[1].name, "compact");
         assert_eq!(cmds[1].input_hint, None);
+    }
+
+    #[tokio::test]
+    async fn usage_update_tracks_last_context_used_and_resets_per_turn() {
+        let turn_state = Arc::new(tokio::sync::Mutex::new(AcpTurnState::default()));
+        let available_commands = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let config_options = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let current_mode = Arc::new(tokio::sync::Mutex::new(None));
+        let plan_mode = Arc::new(tokio::sync::Mutex::new(false));
+
+        // Startup zero followed by multi-step context growth (matches `agy acp`).
+        for update in [
+            json!({ "sessionUpdate": "usage_update", "used": 0, "size": 1_048_576 }),
+            json!({ "sessionUpdate": "usage_update", "used": 16_562, "size": 1_048_576 }),
+            json!({ "sessionUpdate": "usage_update", "used": 17_909, "size": 1_048_576 }),
+        ] {
+            let events = handle_acp_session_update(
+                AcpDialect::Antigravity,
+                &turn_state,
+                &available_commands,
+                &config_options,
+                &current_mode,
+                &plan_mode,
+                &[],
+                &update,
+            )
+            .await;
+            assert_eq!(events.len(), 1);
+        }
+
+        {
+            let mut state = turn_state.lock().await;
+            assert_eq!(state.last_context_used, Some(17_909));
+            assert_eq!(state.last_context_window, Some(1_048_576));
+
+            // Starting the next turn clears per-turn context fill but keeps window size.
+            state.reset_for_turn();
+            assert_eq!(state.last_context_used, None);
+            assert_eq!(state.last_context_window, Some(1_048_576));
+        }
     }
 }

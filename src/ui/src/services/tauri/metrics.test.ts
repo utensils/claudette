@@ -7,6 +7,7 @@ import {
   getAnalyticsMetrics,
   getDashboardMetrics,
   getMetricDetail,
+  getSessionCost,
   getWorkspaceUsageTotals,
 } from "./metrics";
 
@@ -47,5 +48,10 @@ describe("metrics wrappers", () => {
       range: "7d",
       splitBy: "repository",
     });
+  });
+
+  it("invoke get_session_cost with camelCase chatSessionId", async () => {
+    await getSessionCost("sess-1");
+    expect(invoke).toHaveBeenCalledWith("get_session_cost", { chatSessionId: "sess-1" });
   });
 });

@@ -177,3 +177,16 @@ async fn a_head_answered_with_an_invalid_log_is_a_rollback() {
         );
     }
 }
+
+/// A relay that answers for another account is no reason to say the
+/// guest's access was taken away, which would stop its agents.
+#[tokio::test]
+async fn an_answer_for_another_account_is_a_rollback() {
+    let w = world();
+    let pin = crate::relay::session::Signaling::pinned(&*w.host, w.account);
+    let r = crate::relay::session::signaling::check_head_with(pin, 9, [9; 32], || async {
+        Err(crate::relay::device_log::TrustError::WrongAccount.into())
+    })
+    .await;
+    assert!(matches!(r, PeerHead::Rollback(_)), "{r:?}");
+}

@@ -124,6 +124,15 @@ describe("MyMachines", () => {
     expect(useAppStore.getState().activeRemoteIds).toEqual([]);
   });
 
+  it("blames the relay, not a comparison, when it presents another identity", async () => {
+    services.relayConnectDevice.mockRejectedValue({ code: "identity_changed", message: "changed" });
+    const addToast = vi.fn();
+    useAppStore.setState({ addToast });
+    const c = await render(enrolled);
+    await actUi(() => connectButton(c, studio).click());
+    expect(addToast).toHaveBeenCalledWith(expect.stringContaining("relay_connect_identity_changed"));
+  });
+
   it("announces this device's revocation from the relay status, not session_ended", async () => {
     const addToast = vi.fn();
     useAppStore.setState({ addToast });

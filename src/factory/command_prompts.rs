@@ -78,7 +78,7 @@ pub fn read_command_text(project: Option<&Path>, name: &str) -> Option<String> {
     command_file_text(project, claude_dir.as_deref(), name)
 }
 
-fn strip_front_matter(text: &str) -> &str {
+pub(crate) fn strip_front_matter(text: &str) -> &str {
     let Some(rest) = text
         .strip_prefix("---\n")
         .or_else(|| text.strip_prefix("---\r\n"))
@@ -130,9 +130,14 @@ fn render_without_commands(
                 ..PromptSource::default()
             };
             let mut rendered = recipe::render(kind, &rest, vars, skills, before_context)?;
+            let wrapped = super::xml::block_with_attrs(
+                "command_instructions",
+                &[("name", &format!("/{name}"))],
+                text,
+            );
             rendered.text = format!(
                 "The recipe sends Claude Code's `/{name}` command, and this agent cannot run \
-                 slash commands. This is that command's text: follow it.\n\n{text}\n\n{}",
+                 slash commands. This is that command's text: follow it.\n\n{wrapped}\n\n{}",
                 rendered.text
             );
             Ok(Some(rendered))

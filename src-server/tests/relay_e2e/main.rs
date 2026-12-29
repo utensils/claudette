@@ -1143,12 +1143,8 @@ async fn insert_log_entry(env: &Env, account_id: Uuid, entry: &LogEntry) {
 /// Key substitution of the whole account: the relay's database swaps the
 /// account's log for one rooted at an attacker's key, one entry longer
 /// than the pinned log. Both devices refuse it and nothing reaches the
-/// host; a full fetch shows the root itself changed (§6.7).
-///
-/// Known gap (#1149): devices fetch from their pinned head, so today they
-/// report the swap as `TrustError::Fork`, not `IdentityChanged`. This test
-/// pins that current behaviour; once #1149 is fixed the two `Fork`
-/// assertions flip to `IdentityChanged`.
+/// host. They fetch from their pinned head, so they only see that the root
+/// itself changed (§6.7) by reading the whole log again (#1149).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs a running relay: make relay-e2e"]
 async fn a_root_rewritten_in_the_relay_database_is_an_identity_change() {
@@ -1175,7 +1171,7 @@ async fn a_root_rewritten_in_the_relay_database_is_an_identity_change() {
     assert!(
         matches!(
             err,
-            SessionError::Relay(RelayError::Trust(TrustError::Fork { .. }))
+            SessionError::Relay(RelayError::Trust(TrustError::IdentityChanged { .. }))
         ),
         "{err:?}"
     );
@@ -1186,7 +1182,10 @@ async fn a_root_rewritten_in_the_relay_database_is_an_identity_change() {
         .await
         .expect_err("host refuses the rewritten log");
     assert!(
-        matches!(host_err, RelayError::Trust(TrustError::Fork { .. })),
+        matches!(
+            host_err,
+            RelayError::Trust(TrustError::IdentityChanged { .. })
+        ),
         "{host_err:?}"
     );
     // Fetched in full, the change is the account's root.

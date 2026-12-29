@@ -30,6 +30,7 @@ mod repository_input;
 mod terminal_tab;
 pub mod turn_usage;
 pub mod usage_breakdown;
+pub mod workflow;
 mod workspace;
 
 pub use agent_conclusion::AgentConclusion;
@@ -94,4 +95,4 @@ pub use repository_input::{
 };
 pub use terminal_tab::{TerminalTab, TerminalTabKind};
 pub use turn_usage::{CostSource, TurnUsage};
-pub use workspace::{AgentStatus, Workspace, WorkspaceStatus};
+pub use workspace::{AgentStatus, CodeTrust, Workspace, WorkspaceStatus};

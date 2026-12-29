@@ -101,3 +101,8 @@ export function partitionByWorkspaceLink<T extends { number: number }>(
   }
   return { inProgress, rest };
 }
+
+/** Issue links belong to the optional Issues list; PR links always show. */
+export function isScmLinkShown(kind: "issue" | "pr", issuesEnabled: boolean): boolean {
+  return kind === "pr" || issuesEnabled;
+}
