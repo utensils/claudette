@@ -835,33 +835,31 @@ pub(crate) async fn archive_workspace_inner(
     // tracking lives in AppState (not the shared ops layer), so this part
     // stays here. Collect PIDs + session IDs under the lock, then stop
     // outside it to avoid blocking unrelated requests.
-    let (ended_sids, pids_to_stop): (Vec<String>, Vec<u32>) = {
+    let removed: Vec<(String, crate::state::AgentSessionState)> = {
         let mut agents = state.agents.write().await;
         let to_remove: Vec<String> = agents
             .iter()
             .filter(|(_, s)| s.workspace_id == id)
             .map(|(k, _)| k.clone())
             .collect();
-        let mut sids = Vec::new();
-        let mut pids = Vec::new();
         crate::commands::chat::send::turn_usage::forget(&to_remove);
+        let mut out = Vec::with_capacity(to_remove.len());
         for key in to_remove {
             if let Some(session) = agents.remove(&key) {
-                if !session.session_id.is_empty() {
-                    sids.push(session.session_id);
-                }
-                if let Some(pid) = session.active_pid {
-                    pids.push(pid);
-                }
+                out.push((key, session));
             }
         }
-        (sids, pids)
+        out
     };
-    for pid in pids_to_stop {
-        let _ = claudette::agent::stop_agent(pid).await;
-    }
-    for sid in &ended_sids {
-        let _ = db.end_agent_session(sid, claudette::model::EndReason::Completed);
+    for (chat_session_id, session) in removed {
+        state.drain_mcp_replies_for_session(&chat_session_id).await;
+        for pid in crate::commands::chat::background_stop::agent_pids(&session) {
+            let _ = claudette::agent::stop_agent(pid).await;
+        }
+        if !session.session_id.is_empty() {
+            let _ =
+                db.end_agent_session(&session.session_id, claudette::model::EndReason::Completed);
+        }
     }
 
     // Resolve and run the archive script before removing the worktree so it
@@ -1440,7 +1438,7 @@ async fn delete_workspaces_bulk_body(
         // sessions. Acquire-release the write lock per row instead of
         // holding it across the whole batch so concurrent agent
         // operations on unrelated workspaces aren't blocked.
-        let pids_to_stop: Vec<u32> = {
+        let removed: Vec<(String, crate::state::AgentSessionState)> = {
             let mut agents = state.agents.write().await;
             let to_remove: Vec<String> = agents
                 .iter()
@@ -1450,11 +1448,14 @@ async fn delete_workspaces_bulk_body(
             crate::commands::chat::send::turn_usage::forget(&to_remove);
             to_remove
                 .into_iter()
-                .filter_map(|key| agents.remove(&key).and_then(|s| s.active_pid))
+                .filter_map(|key| agents.remove(&key).map(|s| (key, s)))
                 .collect()
         };
-        for pid in pids_to_stop {
-            let _ = claudette::agent::stop_agent(pid).await;
+        for (chat_session_id, session) in removed {
+            state.drain_mcp_replies_for_session(&chat_session_id).await;
+            for pid in crate::commands::chat::background_stop::agent_pids(&session) {
+                let _ = claudette::agent::stop_agent(pid).await;
+            }
         }
 
         // Worktree + branch cleanup. Best-effort: a failed worktree

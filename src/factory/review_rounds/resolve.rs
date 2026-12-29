@@ -383,6 +383,8 @@ struct Gathered {
     /// At least one valid report: the round counts.
     valid: bool,
     result_run_id: Option<String>,
+    /// Distinct chat session ids created for this round's reviewers and merge run.
+    chat_session_ids: Vec<String>,
 }
 
 fn report_of(run: &FactoryRun) -> Option<ReviewerReport> {
@@ -445,6 +447,20 @@ fn gather(
     }
 
     let mut out = Gathered::default();
+    let mut seen_sessions = HashSet::new();
+    for sid in members
+        .iter()
+        .filter_map(|(_, _, run)| run.as_ref().and_then(|r| r.chat_session_id.as_deref()))
+        .chain(
+            merge_run
+                .as_ref()
+                .and_then(|r| r.chat_session_id.as_deref()),
+        )
+    {
+        if seen_sessions.insert(sid) {
+            out.chat_session_ids.push(sid.to_string());
+        }
+    }
     let reports: Vec<(String, String, Option<ReviewerReport>)> = members
         .iter()
         .map(|(id, label, run)| (id.clone(), label.clone(), run.as_ref().and_then(report_of)))
@@ -558,6 +574,8 @@ pub struct ResolvedRound {
     pub step: Option<LoopStep>,
     /// The owner's ask this resolution opened.
     pub asked: bool,
+    /// Distinct chat session ids of this round's reviewers and merge run.
+    pub chat_session_ids: Vec<String>,
 }
 
 /// What to resolve a round with, read in one pass.
@@ -1036,6 +1054,7 @@ fn resolve_one(
         loop_on,
         step,
         asked,
+        chat_session_ids: gathered.chat_session_ids,
     }))
 }
 
