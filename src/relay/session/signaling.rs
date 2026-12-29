@@ -46,7 +46,8 @@ pub enum PeerHead {
     /// re-checked.
     Advanced,
     /// The relay will not serve a log that reaches the peer's head, or
-    /// serves another entry at that seq (`device_log_rollback`).
+    /// serves another entry at that seq, or serves a log that does not
+    /// verify (`device_log_rollback`).
     Rollback(String),
     /// The account's identity changed or it is not pinned.
     IdentityChanged(String),
@@ -114,6 +115,12 @@ where
             e @ (TrustError::IdentityChanged { .. } | TrustError::WrongAccount),
         )) => PeerHead::IdentityChanged(e.to_string()),
         Err(e @ RelayError::Mismatch(_)) => PeerHead::IdentityChanged(e.to_string()),
+        // The relay answered with a log that breaks §6.3 or does not reach
+        // back to the pin: fail closed as for a rollback (#1168). Only a
+        // fetch that failed concludes nothing about the relay (D54).
+        Err(RelayError::Trust(e @ (TrustError::Invalid(_) | TrustError::Gap { .. }))) => {
+            PeerHead::Rollback(e.to_string())
+        }
         Err(e) => PeerHead::Unavailable(e.to_string()),
     }
 }
