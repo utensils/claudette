@@ -78,6 +78,8 @@ async fn a_person_removed_before_the_factory_is_written_creates_none() {
     assert_eq!(err.code, "starter_without_access");
     assert_eq!(host.created().len(), 1, "it got as far as the workspace");
     assert!(fx.db().list_factories().unwrap().is_empty());
+    assert_eq!(*host.discarded.lock().unwrap(), host.created());
+    assert!(fx.db().list_workspaces().unwrap().is_empty());
 }
 
 #[tokio::test]
