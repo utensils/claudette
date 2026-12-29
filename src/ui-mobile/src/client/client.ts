@@ -6,6 +6,7 @@ import {
   ConnectionStore,
   eventConnectionId,
   parseConnectionStatus,
+  relayDeviceId,
   type ConnectionStatus,
 } from "./connection";
 import { RpcFailure, toRpcError } from "./errors";
@@ -33,8 +34,13 @@ import {
 //   coalesced).
 // - a relayed session's role change: ask `capabilities` again (the reply
 //   carries the role, #1203).
-// - foreground: `resume_connections()`, then refetch the Inbox of each
-//   connected connection (joining a fetch already under way).
+// - foreground: `resume_connections()`, read every state again (an event
+//   can be missed while suspended, and a relayed session that ended sends no
+//   other), and refetch the Inbox of each connected connection (joining a
+//   fetch already under way).
+//
+// Relayed sessions report their state like direct ones, but nothing
+// reconnects them: `ended` stands until the user connects again or leaves.
 //
 // Events it doesn't know, and payloads it can't read, are ignored.
 
@@ -46,6 +52,12 @@ export interface MobileClientOptions {
   now?: () => number;
   /** Debounce for Inbox change events, in ms. */
   changeDebounceMs?: number;
+}
+
+/** `relay_connect`'s reply: the open session's connection id and the machine's name. */
+export interface RelayedConnection {
+  id: string;
+  name: string;
 }
 
 /** `connect_saved`'s reply: the saved server and its state once the call settled. */
@@ -157,12 +169,23 @@ export class MobileClient {
   }
 
   /**
-   * A connection opened some other way (a relayed session, which B1 does
-   * not supervise and so reports no state for) is live: sync it once.
+   * `relay_connect`: open a relayed session to a machine of the account.
+   * That it is connected is the native side's to say (`connection-state`):
+   * the session may be over before this reply arrives. Rejects with
+   * whatever the command rejected with.
    */
-  open(connectionId: string): void {
-    if (this.connections.markResumed(connectionId)) this.session(connectionId).linkUp();
-    else this.ensureSynced(connectionId);
+  async connectRelayed(deviceId: string): Promise<RelayedConnection> {
+    const o = asRecord(await this.transport.invoke("relay_connect", { deviceId })) ?? {};
+    const id = str(o, "id") ?? "";
+    this.ensureSynced(id);
+    return { id, name: str(o, "name") ?? "" };
+  }
+
+  /** Drop every relayed connection: the relay was turned off or removed. */
+  removeRelayed(): void {
+    for (const id of new Set([...this.sessions.keys(), ...Object.keys(this.connections.store.get())])) {
+      if (relayDeviceId(id) !== null) this.remove(id);
+    }
   }
 
   /** Drop a connection that was disconnected or forgotten. */
@@ -179,6 +202,8 @@ export class MobileClient {
   /** The app came to the foreground. Called by the `Foreground` source; public for tests. */
   resume(): void {
     this.transport.invoke("resume_connections").catch(() => {});
+    // Only what is in use here: a connection just removed may still be listed.
+    void this.loadStates(this.runs, (id) => this.sessions.has(id));
     for (const [id, s] of this.sessions) {
       if (!this.connections.isConnected(id) || s.isSyncing) continue;
       if (s.capabilities.get().status !== "known") s.linkUp();
@@ -215,7 +240,11 @@ export class MobileClient {
       return;
     }
     this.unlisteners = [...unlisteners, this.foreground.onForeground(() => this.resume())];
+    await this.loadStates(run);
+  }
 
+  /** Read the state of every connection, for what no event said. */
+  private async loadStates(run: number, wanted: (id: string) => boolean = () => true): Promise<void> {
     const mark = this.connections.mark();
     let raw: unknown;
     try {
@@ -228,7 +257,8 @@ export class MobileClient {
       .filter((s): s is ConnectionStatus => s !== null);
     if (run !== this.runs) return;
     for (const s of statuses) {
-      if (this.connections.unchangedSince(s.connection_id, mark)) this.applyStatus(s);
+      const id = s.connection_id;
+      if (wanted(id) && this.connections.unchangedSince(id, mark)) this.applyStatus(s);
     }
   }
 

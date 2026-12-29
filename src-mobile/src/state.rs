@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 
 use crate::link::{
     ConnectionStatus, Connector, LinkEnv, LinkSpec, LinkState, SuperviseError, Supervisor,
+    close_within,
 };
 
 /// One live remote connection on the phone — either to a desktop GUI's
@@ -70,10 +71,11 @@ impl Drop for Connection {
     }
 }
 
-/// A supervised connection's bookkeeping.
+/// The bookkeeping of a supervised connection or a relayed session.
 struct Link {
-    /// Which supervisor owns the id now. A supervisor whose generation is no
-    /// longer current (replaced or removed) can change nothing.
+    /// Which task (a supervisor, or a relayed session's watcher) owns the id
+    /// now. One whose generation is no longer current (replaced or removed)
+    /// can change nothing.
     generation: u64,
     status: ConnectionStatus,
     /// Wakes the supervisor: skip a backoff wait, or check a live link.
@@ -224,6 +226,56 @@ impl ConnectionManager {
         }
     }
 
+    /// Register `conn`, a relayed session that is already up, and run
+    /// `watcher` to report its state ([`crate::relay_link`]). Whatever ran
+    /// under that id is stopped and closed first. `watcher` gets its
+    /// generation, the foreground kick, and whether it replaced a session
+    /// that was still registered.
+    pub(crate) async fn adopt<F>(
+        &self,
+        conn: Connection,
+        watcher: impl FnOnce(u64, Arc<Notify>, bool) -> F,
+    ) -> ConnectionStatus
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let id = conn.id.clone();
+        // Stopped before the new watcher starts, so a state the old one
+        // reports can never follow the new one's.
+        let old = self.remove(&id).await;
+        let status = ConnectionStatus {
+            connection_id: id.clone(),
+            state: LinkState::Connected,
+            last_data_at: None,
+        };
+        let (raced, raced_link) = {
+            let mut map = self.inner.write().await;
+            // In place before the watcher reports `connected`: the webview
+            // may send a request at once.
+            let raced = map.insert(id.clone(), conn);
+            let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
+            let kick = Arc::new(Notify::new());
+            let mut links = self.links();
+            let replaced = old.is_some() || raced.is_some();
+            let task = tokio::spawn(watcher(generation, Arc::clone(&kick), replaced));
+            let link = Link {
+                generation,
+                status: status.clone(),
+                kick,
+                task: Some(task),
+            };
+            (raced, links.insert(id, link))
+        };
+        if let Some(task) = raced_link.and_then(|l| l.task) {
+            task.abort();
+            let _ = task.await;
+        }
+        for conn in [old, raced].into_iter().flatten() {
+            close_within(conn.transport.as_ref()).await;
+        }
+        status
+    }
+
     /// The status of `id` if it is supervised.
     pub fn link_status(&self, id: &str) -> Option<ConnectionStatus> {
         self.links().get(id).map(|l| l.status.clone())
@@ -305,7 +357,8 @@ impl ConnectionManager {
         }
     }
 
-    /// The state of every supervised connection, for a cold UI start.
+    /// The state of every supervised connection and relayed session, for a
+    /// cold UI start.
     pub fn statuses(&self) -> Vec<ConnectionStatus> {
         let mut all: Vec<_> = self.links().values().map(|l| l.status.clone()).collect();
         all.sort_by(|a, b| a.connection_id.cmp(&b.connection_id));

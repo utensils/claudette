@@ -46,5 +46,14 @@
   "unreachable_title": "Nothing loaded yet",
   "unreachable_body": "{{name}} is not reachable. This screen loads when it is.",
   "last_updated": "Last updated {{when}}",
-  "view_only": "View only: this phone's role cannot {{action}}."
+  "view_only": "View only: this phone's role cannot {{action}}.",
+  "banner_state_ended": "Disconnected",
+  "banner_connect_again": "Connect again",
+  "ended_device_revoked": "The session with {{name}} ended: this phone was removed from your account.",
+  "ended_access_revoked": "The session with {{name}} ended: access was revoked.",
+  "ended_device_log_rollback": "The session with {{name}} ended: the relay served an older device list than {{name}} has already seen, so nothing was trusted. The relay may be misbehaving.",
+  "ended_device_log_unavailable": "The session with {{name}} ended: your device list couldn't be fetched to check this phone. Try again.",
+  "ended_ended_by_host": "{{name}} ended the session.",
+  "ended_connection_lost": "The connection to {{name}} was lost.",
+  "ended_unknown": "The session with {{name}} ended."
 }

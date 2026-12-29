@@ -19,6 +19,7 @@ pub mod direct;
 pub mod link;
 pub mod relay;
 pub mod relay_commands;
+pub mod relay_link;
 pub mod relay_push;
 pub mod state;
 pub mod storage;

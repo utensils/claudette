@@ -40,45 +40,7 @@ fn emit_server_event(app: &tauri::AppHandle, connection_id: &str, event: ServerE
     }
 }
 
-/// Spawn the per-connection event-forwarder task. Consumes
-/// `transport.event_stream()` (a `broadcast::Receiver`) and re-emits
-/// each `ServerEvent` to the webview as a Tauri event named after the
-/// wire event (`agent-stream`, `pty-output`, `checkpoint-created`,
-/// `agent-permission-prompt`). Each payload carries the originating
-/// `connection_id` so screens can filter to the active server when
-/// multiple connections are paired. Used for relayed sessions; supervised
-/// direct connections get theirs from [`crate::link`].
-pub(crate) fn spawn_event_forwarder(
-    app: tauri::AppHandle,
-    connection_id: String,
-    transport: Arc<dyn Transport>,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut rx = transport.event_stream();
-        loop {
-            match rx.recv().await {
-                Ok(event) => emit_server_event(&app, &connection_id, event),
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                    tracing::info!(
-                        target: "claudette::mobile",
-                        connection_id = %connection_id,
-                        "event stream closed"
-                    );
-                    break;
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                    tracing::warn!(
-                        target: "claudette::mobile",
-                        dropped = n,
-                        "event stream lag — receiver dropped events"
-                    );
-                }
-            }
-        }
-    })
-}
-
-/// Supervised connections report to the webview.
+/// Connections report to the webview.
 struct AppSink(tauri::AppHandle);
 
 impl LinkSink for AppSink {
@@ -100,7 +62,7 @@ impl LinkSink for AppSink {
     }
 }
 
-fn link_env(app: &tauri::AppHandle) -> LinkEnv {
+pub(crate) fn link_env(app: &tauri::AppHandle) -> LinkEnv {
     LinkEnv::new(Arc::new(AppSink(app.clone())))
 }
 
@@ -351,7 +313,8 @@ impl Connector for MissingCredentials {
     }
 }
 
-/// The state of every supervised connection, for a cold UI start. Later
+/// The state of every supervised connection and relayed session, for a cold
+/// UI start or a webview that missed events while suspended. Later
 /// changes arrive as `connection-state` events.
 #[tauri::command]
 pub fn connection_states(manager: tauri::State<'_, ConnectionManager>) -> Vec<ConnectionStatus> {
@@ -360,8 +323,9 @@ pub fn connection_states(manager: tauri::State<'_, ConnectionManager>) -> Vec<Co
 
 /// The webview calls this when the app returns to the foreground
 /// (`visibilitychange` to visible): Tauri 2.10 reports no foreground event
-/// on iOS. Every supervised connection checks its link at once and one
-/// waiting out a backoff retries now. Idempotent.
+/// on iOS. Every connection checks its link at once and one waiting out a
+/// backoff retries now; a relayed session that no longer answers is reported
+/// as ended. Idempotent.
 #[tauri::command]
 pub fn resume_connections(manager: tauri::State<'_, ConnectionManager>) {
     manager.resume_all();

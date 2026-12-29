@@ -16,6 +16,7 @@ const DOT: Record<string, string> = {
   reconnecting: styles.warn,
   offline: styles.dim,
   auth_failed: styles.bad,
+  ended: styles.dim,
 };
 
 /**

@@ -45,7 +45,9 @@ use claudette::relay::enrol::{EnrolQr, UserConfirmed};
 use claudette::relay::error::ErrorCode;
 use claudette::relay::http::ReqwestBackend;
 use claudette::relay::identities;
-use claudette::relay::session::{ConnectOptions, RelayTransport, SessionTimings, Signaling};
+use claudette::relay::session::{
+    ConnectOptions, RelayTransport, SessionError, SessionTimings, Signaling,
+};
 use claudette::relay::tokens::token_account;
 use claudette::relay::{
     ApprovedEnrolment, EnrolmentStatus, EnrolmentWaiter, OwnDevice, RelayClient, RelayDeps,
@@ -53,6 +55,8 @@ use claudette::relay::{
 };
 use serde::Serialize;
 use tokio::sync::Mutex;
+
+use crate::relay_link::ended_message;
 
 /// The relay's directory in the app's data directory (excluded from
 /// backups), and the database in it.
@@ -1281,7 +1285,11 @@ pub async fn open_session(
         ConnectOptions { direct_wss: false },
     )
     .await
-    .map_err(|e| format!("Could not open a session through the relay: {e}"))
+    .map_err(|e| match e {
+        // The host's own words are not repeated, only a reason we know.
+        SessionError::Ended(reason) => ended_message(&reason).to_string(),
+        e => format!("Could not open a session through the relay: {e}"),
+    })
 }
 
 #[cfg(test)]

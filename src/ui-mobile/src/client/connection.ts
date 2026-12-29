@@ -1,14 +1,28 @@
 import { asRecord, num, str } from "./decode";
 import { createStore, type Store } from "./store";
 
-// Connection state from B1 (`src-mobile/src/link.rs`): the
-// `connection-state` event, `connection_states()` and `connect_saved`'s
-// `status`. Times are Unix ms. Only `connected` is live.
+// Connection state from B1 (`src-mobile/src/link.rs`, and `relay_link.rs`
+// for relayed sessions): the `connection-state` event,
+// `connection_states()` and `connect_saved`'s `status`. Times are Unix ms.
+// Only `connected` is live.
 
 export const CONNECTION_STATE_EVENT = "connection-state";
 export const CONNECTION_RESUMED_EVENT = "connection-resumed";
 
 export type AuthFailureReason = "rejected" | "certificate_changed" | "credentials_missing";
+
+/**
+ * Why a relayed session is over (`SessionEnd` in relay_link.rs). All but
+ * `connection_lost` are the other side's word (relay/PROTOCOL.md §11.5):
+ * show them, never act on them.
+ */
+export type SessionEndReason =
+  | "device_revoked"
+  | "access_revoked"
+  | "device_log_rollback"
+  | "device_log_unavailable"
+  | "ended_by_host"
+  | "connection_lost";
 
 export type LinkState =
   | { state: "connecting" }
@@ -16,7 +30,9 @@ export type LinkState =
   | { state: "reconnecting"; attempt: number; next_retry_at: number }
   | { state: "offline"; since: number; attempt: number; next_retry_at: number }
   /** `reason` is `null` for a reason this build doesn't know. */
-  | { state: "auth_failed"; reason: AuthFailureReason | null };
+  | { state: "auth_failed"; reason: AuthFailureReason | null }
+  /** A relayed session is over and nothing retries. `reason` is `null` for a reason nobody here knows. */
+  | { state: "ended"; reason: SessionEndReason | null };
 
 /** `ConnectionStatus`: the link state flattened beside the id. */
 export type ConnectionStatus = LinkState & {
@@ -30,6 +46,22 @@ const AUTH_REASONS: readonly AuthFailureReason[] = [
   "certificate_changed",
   "credentials_missing",
 ];
+
+const END_REASONS: readonly SessionEndReason[] = [
+  "device_revoked",
+  "access_revoked",
+  "device_log_rollback",
+  "device_log_unavailable",
+  "ended_by_host",
+  "connection_lost",
+];
+
+const RELAY_ID_PREFIX = "relay:";
+
+/** The device a relayed session's connection id names, or `null` for a direct pairing's id. */
+export function relayDeviceId(connectionId: string): string | null {
+  return connectionId.startsWith(RELAY_ID_PREFIX) ? connectionId.slice(RELAY_ID_PREFIX.length) : null;
+}
 
 /** Read a `ConnectionStatus`. `null` (ignored) if it has no id or a state this build doesn't know. */
 export function parseConnectionStatus(raw: unknown): ConnectionStatus | null {
@@ -65,6 +97,10 @@ export function parseConnectionStatus(raw: unknown): ConnectionStatus | null {
         state: "auth_failed",
         reason: AUTH_REASONS.find((r) => r === reason) ?? null,
       };
+    }
+    case "ended": {
+      const reason = str(o, "reason");
+      return { ...common, state: "ended", reason: END_REASONS.find((r) => r === reason) ?? null };
     }
     default:
       return null;
