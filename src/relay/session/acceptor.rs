@@ -80,6 +80,12 @@ pub trait SessionServer: Send + Sync + 'static {
     async fn stop_agents(&self, session: Arc<LogicalSession>, chats: Vec<String>) {
         let _ = (session, chats);
     }
+
+    /// Stop the factory runs a session started, when its access was revoked
+    /// or narrowed (#1210). Servers that run no factories have none.
+    async fn stop_runs(&self, session: Arc<LogicalSession>, runs: Vec<String>) {
+        let _ = (session, runs);
+    }
 }
 
 /// What the host says about itself in `hello`, and how it offers direct
@@ -239,12 +245,7 @@ async fn event_loop(
             _ = shutdown.wait_for(|s| *s) => break,
             Some(c) = cleanup.recv() => {
                 let server = Arc::clone(&server);
-                tasks.spawn(async move {
-                    if !c.chats.is_empty() {
-                        server.stop_agents(Arc::clone(&c.session), c.chats).await;
-                    }
-                    server.close_ptys(c.session, c.ptys).await;
-                });
+                tasks.spawn(async move { clean_up(&*server, c).await });
             }
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
             _ = recheck.tick() => {
@@ -343,10 +344,7 @@ async fn event_loop(
     registry.end_all(end_reason::ENDED_BY_HOST);
     // Close what the ended sessions left behind before returning.
     while let Ok(c) = cleanup.try_recv() {
-        if !c.chats.is_empty() {
-            server.stop_agents(Arc::clone(&c.session), c.chats).await;
-        }
-        server.close_ptys(c.session, c.ptys).await;
+        clean_up(&*server, c).await;
     }
     // Serving tasks see their session end and say so to the guest; give
     // them a moment before cutting the rest off.
@@ -355,6 +353,19 @@ async fn event_loop(
     })
     .await;
     tasks.shutdown().await;
+}
+
+/// Stop and close what a session must no longer hold. Runs go before chats:
+/// a run whose chat the person also prompted settles as stopped, instead of
+/// its agent ending under a run that still counts as working.
+async fn clean_up(server: &dyn SessionServer, c: Cleanup) {
+    if !c.runs.is_empty() {
+        server.stop_runs(Arc::clone(&c.session), c.runs).await;
+    }
+    if !c.chats.is_empty() {
+        server.stop_agents(Arc::clone(&c.session), c.chats).await;
+    }
+    server.close_ptys(c.session, c.ptys).await;
 }
 
 /// Re-check every account with a live session.

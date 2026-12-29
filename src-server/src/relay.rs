@@ -87,6 +87,47 @@ impl SessionServer for RpcSessionServer {
     async fn stop_agents(&self, session: Arc<LogicalSession>, chats: Vec<String>) {
         stop_session_agents(&*self.host, &session, chats).await;
     }
+
+    async fn stop_runs(&self, session: Arc<LogicalSession>, runs: Vec<String>) {
+        stop_session_runs(&*self.host, &session, runs).await;
+    }
+}
+
+/// Why a factory run stopped, as its history and its lead read it.
+const RUN_STOP_REASON: &str = "the person who started this run no longer has access";
+
+/// The `factory_run_stop` params that stop `run_id` after its person lost
+/// access. Public so the desktop's tests send its handler exactly these.
+pub fn run_stop_params(run_id: &str) -> Value {
+    json!({ "run_id": run_id, "reason": RUN_STOP_REASON })
+}
+
+/// Stop the factory runs a session started, once it lost access (#1210).
+/// Run as the session's [`LogicalSession::cleanup_caller`], which never
+/// counts as the factory's owner. A run that already ended is left as it is.
+async fn stop_session_runs(host: &dyn RpcHost, session: &LogicalSession, runs: Vec<String>) {
+    let caller = session.cleanup_caller(Role::Owner);
+    for run in runs {
+        match authorize_session_call(
+            host,
+            &caller,
+            "factory_run_stop",
+            run_stop_params(&run),
+            &|_| false,
+        )
+        .await
+        {
+            // `dispatch_rpc`: the desktop serves factory methods only there.
+            Ok(call) => {
+                if let Err(error) = host.dispatch_rpc(call).await {
+                    tracing::warn!(target: "claudette::relay", %run, error = %error.message, "could not stop a relayed session's factory run");
+                }
+            }
+            Err(e) => {
+                tracing::warn!(target: "claudette::relay", %run, error = %e, "could not stop a relayed session's factory run");
+            }
+        }
+    }
 }
 
 /// Stop the agents of chats a session prompted, and drop their queued
@@ -532,6 +573,14 @@ async fn handle_request<L: SessionLink>(
         }
     };
     let result = crate::host::dispatch_attributed(&*host, call).await;
+    if let Ok(value) = &result {
+        let mut late = host.started_runs(method, value);
+        late.retain(|run| !session.track_run(run, &caller.scope));
+        if !late.is_empty() {
+            // Access was taken away while these runs were starting.
+            stop_session_runs(&*host, &session, late).await;
+        }
+    }
     match (method, &result) {
         ("spawn_pty", Ok(v)) => {
             if let Some(pty_id) = v.get("pty_id").and_then(Value::as_u64) {
