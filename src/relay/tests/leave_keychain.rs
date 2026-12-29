@@ -27,7 +27,7 @@ pub(super) struct StubbornStore {
 }
 
 impl StubbornStore {
-    fn keep_items(&self, on: bool) {
+    pub(super) fn keep_items(&self, on: bool) {
         self.keeps_items.store(on, Ordering::SeqCst);
     }
 
@@ -236,7 +236,9 @@ async fn a_sign_out_stopped_by_the_keychain_has_a_way_out() {
         let phoenix = FakePhoenix::start().await;
         let a = root(&phoenix, "c6c6c6c6c6c6c6c6").await;
         let b = join(&phoenix, &a, "c7c7c7c7c7c7c7c7", "Laptop").await;
-        let old_id = b.control.status().device_id;
+        let before = b.control.status();
+        let old_id = before.device_id.clone();
+        let id = super::control::device_bytes(&before);
         b.store.keep_items(true);
 
         for attempt in 0..2 {
@@ -269,6 +271,11 @@ async fn a_sign_out_stopped_by_the_keychain_has_a_way_out() {
                 Some(code::KEYCHAIN_ITEM_LEFT)
             );
         }
+        let topic = format!("device:{}", crate::relay::encoding::b64(&id));
+        let revokes = (phoenix.relay.lock().pushes.iter())
+            .filter(|(t, event, _)| *t == topic && event == "device_log_append")
+            .count();
+        assert_eq!(revokes, 1, "the relay is not asked to revoke again");
         b.control.shutdown().await;
         a.control.shutdown().await;
     }

@@ -723,7 +723,7 @@ The **acceptance test** for key substitution is: a relay that serves a log whose
 - **Heartbeat:** `[null, "<ref>", "phoenix", "heartbeat", {}]` every **30 s**. The relay closes a socket that sends nothing for **60 s** (Phoenix's default websocket `:timeout`).
 - **Frame cap:** the relay configures websocket `max_frame_size: 1_048_576`. Phoenix's default is unlimited. Control payloads are small; device logs over 1 MiB are paged with `since_seq`.
 - Binary frames are not used on the control socket.
-- **Reconnect** uses exponential backoff from 1 s up to 60 s, with full jitter. Each attempt needs a fresh nonce (7.2).
+- **Reconnect** uses exponential backoff from 1 s up to 60 s, with full jitter. Each attempt needs a fresh nonce (7.2). The backoff starts again only once every topic of the socket has joined, not when the socket opens: a relay that cannot check a join lets the socket open and then closes it with `1013` (7.3).
 
 ### 7.2 Socket authentication
 
@@ -2096,6 +2096,7 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | The relay answers a self-revoking `device_log_append` before the revoke's side effects, so that device receives the reply before its socket closes; that device advances its pin from a reply that names exactly the entry it signed, and from nothing else; the reply is the relay's claim, and a relay that lies leaves a wiped device listed as active (accepted) | 6.5 | #1421 |
 | The relay re-checks that the device is active when a token, an open control socket or a pipe ticket is used, not only when tokens are issued: `401 token_revoked` on bearer routes (the mailbox keeps `403 device_revoked`), `device_revoked` on joins and `device:` events followed by close `4010`, close `4010` on a pipe ticket; a join or event the relay cannot check closes the socket with `1013`; a mailbox post by an inactive device does not count against the account | 5.1, 7.3, 21.6, 22.5 | #1426 |
 | Local removal finishes when the keychain refuses to delete, and says what may remain; the client offers it outright after a half-finished sign-out and when the relay says the device was revoked, and never runs it without the user (client-side; nothing on the wire changes) | 6.5 | #1417, #1426 |
+| The reconnect backoff starts again only once every topic has joined, not when the socket opens (client-side) | 7.1 | #1426 |
 | Void invites (inviter device no longer active) do not count toward the per-team, per-(team, target) and per-target open-invite caps, and `team_list` does not list them | 12.1, 12.2, 15 | #1171 |
 | A leave whose reply was lost, or that was refused with `unauthorized`, forgets the team if the first `team_list` read after it with no redeem running no longer lists it, unless the account rejoined in between; what a failed redeem may have joined is hidden at once, before a sync quarantines it (client-side; nothing on the wire changes) | 12.3 | #1374 |
 

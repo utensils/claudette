@@ -24,6 +24,12 @@ fn parse(url: &str) -> Option<RelayOrigin> {
     RelayOrigin::parse(url).ok()
 }
 
+/// Whether two saved relay URLs, in any spelling, name the same relay (or
+/// both none).
+pub fn same_relay(a: &str, b: &str) -> bool {
+    a == b || matches!((parse(a), parse(b)), (Some(a), Some(b)) if a.as_str() == b.as_str())
+}
+
 /// Save the relay URL (canonical, or empty to unset) and swap the
 /// per-relay settings from the old relay (`old_url`) to the new one.
 pub fn switch_url(db: &Database, old_url: &str, new_url: &str) -> Result<(), RelayError> {

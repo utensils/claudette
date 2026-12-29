@@ -143,6 +143,9 @@ pub struct FakeState {
     pub socket_accounts: HashMap<[u8; 32], Uuid>,
     /// Answer no `phx_join` until this is true.
     pub join_gate: Option<tokio::sync::watch::Receiver<bool>>,
+    /// Close the socket with `1013` instead of answering a `phx_join` of a
+    /// topic with this prefix (§7.3: the relay cannot check it).
+    pub joins_unavailable: Option<&'static str>,
     pub joins: Vec<(String, Value)>,
     /// Every `phx_join`, by topic and joining device.
     pub joins_by: Vec<(String, [u8; 32])>,
@@ -934,6 +937,13 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                     let mut st = relay.lock();
                     st.joins.push((topic_s.clone(), payload.clone()));
                     st.joins_by.push((topic_s.clone(), me.device));
+                    if st.joins_unavailable.is_some_and(|p| topic_s.starts_with(p)) {
+                        let _ = tx.send(Message::Close(Some(CloseFrame {
+                            code: 1013.into(),
+                            reason: "unavailable".into(),
+                        })));
+                        continue;
+                    }
                 }
                 if topic_s == device_topic {
                     send(reply("ok", json!({})));

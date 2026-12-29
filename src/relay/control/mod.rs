@@ -909,7 +909,7 @@ impl RelayControl {
     ) -> Result<(), RelayUiError> {
         let client = self.client()?;
         if device_id == client.device_id() {
-            return self.leave_account(reason).await;
+            return self.leave_account(client, reason).await;
         }
         let id = b64_decode_fixed::<32>("device_id", device_id)
             .map_err(|e| self.fail(RelayError::from(e)))?;

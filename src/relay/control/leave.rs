@@ -132,7 +132,33 @@ impl RelayControl {
     /// account from such a pin, and [`Self::remove_here`] clears what is
     /// left; [`super::RelayStatus::removal_offer`] says so.
     pub async fn sign_out(self: &Arc<Self>) -> Result<(), RelayUiError> {
-        self.leave_account(RevokeReason::Retired).await
+        // The relay took this device's revocation earlier in this run, and
+        // the wipe that followed stopped the client: only the wipe is left.
+        let unfinished = {
+            let st = self.lock();
+            st.leaving.wipe_failed.then(|| st.url.clone())
+        };
+        if let Some(url) = unfinished {
+            return self.wipe_here(&url, false).await;
+        }
+        let client = self.client()?;
+        self.leave_account(client, RevokeReason::Retired).await
+    }
+
+    /// Whether `client` still runs the state. Once the relay was turned off,
+    /// removed or switched, the state belongs to what replaced it.
+    fn is_current(&self, client: &Arc<RelayClient>) -> bool {
+        matches!(&self.lock().client, Some(c) if Arc::ptr_eq(c, client))
+    }
+
+    /// [`Self::fail`] for an action of `client`: the error goes to its caller
+    /// only if `client` was replaced meanwhile.
+    fn fail_of(&self, client: &Arc<RelayClient>, e: impl Into<RelayUiError>) -> RelayUiError {
+        if self.is_current(client) {
+            self.fail(e)
+        } else {
+            e.into()
+        }
     }
 
     /// "Remove relay from this device" (D63): user-initiated and local,
@@ -149,29 +175,52 @@ impl RelayControl {
     /// again by the next start on that relay, which refuses to enrol it
     /// ([`super::refused_key`]); that offers this removal once more.
     pub async fn remove_here(self: &Arc<Self>) -> Result<(), RelayUiError> {
-        let client = self.lock().client.clone();
+        let (client, url) = {
+            let st = self.lock();
+            (st.client.clone(), st.url.clone())
+        };
         if let Some(client) = client {
             set_leaving(&client).await;
         }
-        self.wipe_here(true).await
+        self.wipe_here(&url, true).await
     }
 
-    /// Stop everything, then delete the configured relay's device key and
-    /// tokens and every pin on it (each relay has its own key, #1176; with
-    /// no relay URL saved, every relay's); with `reset_settings`, also the
-    /// relay settings. The keychain goes first. If it refuses a sign-out,
+    /// Stop everything, then delete the device key and tokens for the relay
+    /// at `url` and every pin on it (each relay has its own key, #1176; with
+    /// an empty `url`, every relay's); with `reset_settings`, also the relay
+    /// settings.
+    ///
+    /// `url` is the relay the user chose to leave. Another one may have been
+    /// saved while this waited for its turn: that one keeps its client, its
+    /// data and its settings.
+    ///
+    /// The keychain goes first. If it refuses a sign-out,
     /// nothing else is deleted: a retry finds the same state, and the user
     /// can choose the removal. The removal (`reset_settings`) is that way
     /// out, so it goes on and reports what may remain.
-    async fn wipe_here(self: &Arc<Self>, reset_settings: bool) -> Result<(), RelayUiError> {
+    async fn wipe_here(
+        self: &Arc<Self>,
+        url: &str,
+        reset_settings: bool,
+    ) -> Result<(), RelayUiError> {
         let restart = {
             let _guard = self.lifecycle.lock().await;
-            self.teardown().await;
-            if !reset_settings {
-                self.lock().leaving.wipe_failed = true;
+            // The URL changes only under the lifecycle lock.
+            let configured = origin::same_relay(&self.lock().url, url);
+            if configured {
+                self.teardown().await;
+                if !reset_settings {
+                    self.lock().leaving.wipe_failed = true;
+                }
+            } else if url.is_empty() {
+                // "Every relay" was chosen with none saved; one is now.
+                return Err(RelayUiError::new(
+                    code::NOT_CONNECTED,
+                    "a relay was set up meanwhile; nothing was removed",
+                ));
             }
+            let fail = |e: RelayUiError| if configured { self.fail(e) } else { e };
             let db = open_db(&self.db_path)?;
-            let url = self.lock().url.clone();
             let unasked = |why| LeftItems {
                 accounts: Vec::new(),
                 why,
@@ -180,10 +229,10 @@ impl RelayControl {
                 Ok(deps) => (Some(deps), None),
                 // No keychain to ask, so nothing in it was deleted.
                 Err(e) if reset_settings => (None, Some(unasked(e.to_string()))),
-                Err(e) => return Err(self.fail(e)),
+                Err(e) => return Err(fail(e.into())),
             };
             let instance = deps.as_ref().map(|d| d.identity_account.as_str());
-            let departure = origin::departure(&db, instance, &url)?;
+            let departure = origin::departure(&db, instance, url)?;
             if let Some(deps) = deps {
                 let items = departure.keychain_items.clone();
                 let deleted = tokio::task::spawn_blocking(move || {
@@ -192,10 +241,10 @@ impl RelayControl {
                 .await;
                 match deleted {
                     Ok(Ok(items)) => left = items,
-                    Ok(Err(e)) => return Err(self.fail(RelayError::from(e))),
+                    Ok(Err(e)) => return Err(fail(RelayError::from(e).into())),
                     Err(e) if reset_settings => left = Some(unasked(e.to_string())),
                     Err(e) => {
-                        return Err(self.fail(RelayUiError::new(code::KEYCHAIN, e.to_string())));
+                        return Err(fail(RelayUiError::new(code::KEYCHAIN, e.to_string())));
                     }
                 }
             }
@@ -212,7 +261,7 @@ impl RelayControl {
             // account again, under its new identity (any device of the
             // account can unpublish it too).
             origin::forget(&db, &departure, reset_settings, left.is_some())?;
-            if reset_settings {
+            if reset_settings && configured {
                 let keys = [SETTING_URL, SETTING_ENABLED]
                     .into_iter()
                     .chain(origin::PER_RELAY_SETTINGS.iter().copied());
@@ -225,7 +274,7 @@ impl RelayControl {
                 st.direct = direct_connections_enabled(&db);
             }
             let mut st = self.lock();
-            st.error = left.map(|LeftItems { why, .. }| {
+            let notice = left.map(|LeftItems { why, .. }| {
                 RelayUiError::new(
                     code::KEYCHAIN_ITEM_LEFT,
                     format!(
@@ -234,9 +283,14 @@ impl RelayControl {
                     ),
                 )
             });
-            st.key_known = false;
-            st.leaving.wipe_failed = false;
-            !reset_settings && st.enabled && !st.url.is_empty()
+            if configured || notice.is_some() {
+                st.error = notice;
+            }
+            if configured {
+                st.key_known = false;
+                st.leaving.wipe_failed = false;
+            }
+            configured && !reset_settings && st.enabled && !st.url.is_empty()
         };
         self.publish();
         if restart {
@@ -247,10 +301,11 @@ impl RelayControl {
 
     pub(super) async fn leave_account(
         self: &Arc<Self>,
+        client: Arc<RelayClient>,
         reason: RevokeReason,
     ) -> Result<(), RelayUiError> {
         self.lock().leaving.signing_out = true;
-        let left = self.revoke_and_wipe(reason).await;
+        let left = self.revoke_and_wipe(client, reason).await;
         self.lock().leaving.signing_out = false;
         if left.is_err() {
             // Now the status may offer the removal.
@@ -259,17 +314,15 @@ impl RelayControl {
         left
     }
 
-    async fn revoke_and_wipe(self: &Arc<Self>, reason: RevokeReason) -> Result<(), RelayUiError> {
-        // The relay took this device's revocation earlier in this run, and
-        // the wipe that followed stopped the client: only the wipe is left.
-        if self.lock().leaving.wipe_failed {
-            return self.wipe_here(false).await;
-        }
-        let client = self.client()?;
+    async fn revoke_and_wipe(
+        self: &Arc<Self>,
+        client: Arc<RelayClient>,
+        reason: RevokeReason,
+    ) -> Result<(), RelayUiError> {
         let account = client.own_account();
         if account.is_some() {
             let me = b64_decode_fixed::<32>("device_id", &client.device_id())
-                .map_err(|e| self.fail(RelayError::from(e)))?;
+                .map_err(|e| self.fail_of(&client, RelayError::from(e)))?;
             // Only the pin decides. It shows this device revoked once the
             // relay acknowledged the entry this device signed (the client
             // then extends the pin with it; the acknowledgement is the
@@ -290,23 +343,24 @@ impl RelayControl {
                     let e = sent.err().unwrap_or_else(|| {
                         RelayError::Protocol("the revocation is not in the device log".into())
                     });
-                    return Err(self.fail(e));
+                    return Err(self.fail_of(&client, e));
                 }
             }
-            return self.wipe_here(false).await;
+            return self.wipe_here(client.origin().as_str(), false).await;
         }
-        self.forget_here(&client, account).await;
+        // Pre-enrolment tokens of a sign-in that never finished.
+        let _guard = self.lifecycle.lock().await;
+        if self.is_current(&client) {
+            self.forget_locked(&client, None).await;
+        } else {
+            let _ = client.revoke_tokens().await;
+        }
         Ok(())
     }
 
     /// Drop the own account on this device (after it was revoked, or the
-    /// user left).
-    async fn forget_here(&self, client: &RelayClient, account: Option<Uuid>) {
-        let _guard = self.lifecycle.lock().await;
-        self.forget_locked(client, account).await;
-    }
-
-    /// [`Self::forget_here`] for a caller that holds the lifecycle lock.
+    /// user left). The caller holds the lifecycle lock, and `client` is the
+    /// current one.
     async fn forget_locked(&self, client: &RelayClient, account: Option<Uuid>) {
         self.go_offline().await;
         match account {
@@ -340,7 +394,7 @@ impl RelayControl {
         // The relay sends this push for a sign-out too. If the sign-out
         // finished first, `client` is gone and the state belongs to its
         // successor: nothing here may take that offline or mark it.
-        if !matches!(&self.lock().client, Some(c) if Arc::ptr_eq(c, client)) {
+        if !self.is_current(client) {
             return;
         }
         // The user's own sign-out is no news; it reports its own failure.
