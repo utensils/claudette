@@ -1,6 +1,10 @@
 import { createSubagentControlsSlice, type SubagentControlsSlice } from "./slices/subagentControlsSlice";
 import { createSubagentRunsSlice, type SubagentRunsSlice } from "./slices/subagentRunsSlice";
 import { createLiveAgentTasksSlice, type LiveAgentTasksSlice } from "./slices/liveAgentTasksSlice";
+import {
+  createReviewLaunchSlice,
+  type ReviewLaunchSlice,
+} from "./slices/reviewLaunchSlice";
 import { createChildProcessesSlice, type ChildProcessesSlice } from "./slices/childProcessesSlice";
 import { createChildRunsSlice, type ChildRunsSlice } from "./slices/childRunsSlice";
 import { createDocumentsSlice, type DocumentsSlice } from "./slices/documentsSlice";
@@ -8,6 +12,8 @@ import {
   createComposerDocRefsSlice,
   type ComposerDocRefsSlice,
 } from "./slices/composerDocRefsSlice";
+import { createBotsSlice, type BotsSlice } from "./slices/botsSlice";
+import { createComposerDraftSlice, type ComposerDraftSlice } from "./slices/composerDraftSlice";
 import {
   createComposerPastedTextSlice,
   type ComposerPastedTextSlice,
@@ -140,6 +146,8 @@ export type AppState = RepositoriesSlice &
   ChildRunsSlice &
   DocumentsSlice &
   ComposerDocRefsSlice &
+  BotsSlice &
+  ComposerDraftSlice &
   ComposerPastedTextSlice &
   AgentInteractionSlice &
   CheckpointsSlice &
@@ -164,7 +172,8 @@ export type AppState = RepositoriesSlice &
   PresenceSlice &
   SystemSlice &
   TabOrderSlice &
-  WorkspaceClaudeFlagsSlice;
+  WorkspaceClaudeFlagsSlice &
+  ReviewLaunchSlice;
 
 export const useAppStore = create<AppState>()((...a) => ({
   ...createRepositoriesSlice(...a),
@@ -178,6 +187,8 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createChildRunsSlice(...a),
   ...createDocumentsSlice(...a),
   ...createComposerDocRefsSlice(...a),
+  ...createBotsSlice(...a),
+  ...createComposerDraftSlice(...a),
   ...createComposerPastedTextSlice(...a),
   ...createAgentInteractionSlice(...a),
   ...createCheckpointsSlice(...a),
@@ -203,6 +214,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createSystemSlice(...a),
   ...createTabOrderSlice(...a),
   ...createWorkspaceClaudeFlagsSlice(...a),
+  ...createReviewLaunchSlice(...a),
 }));
 
 /**

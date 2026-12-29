@@ -27,8 +27,12 @@ pub enum GuestStatus {
     Active,
     /// Revoked (or never added) in a log that checks out.
     Revoked,
-    /// The account's identity changed, or its pin is gone: no grant holds.
+    /// The relay serves the account under another root (§6.7). Its
+    /// sessions end, but the relay alone said so: work they started is
+    /// left running, as after a rollback.
     IdentityChanged,
+    /// This device no longer pins the account: no grant holds.
+    NotPinned,
     /// The log could not be fetched or did not check out this time. Live
     /// sessions continue and the check is retried; missing data never
     /// grants anything new (§11.5).
@@ -49,8 +53,16 @@ pub enum PeerHead {
     /// serves another entry at that seq, or serves a log that does not
     /// verify (`device_log_rollback`).
     Rollback(String),
-    /// The account's identity changed or it is not pinned.
+    /// The account is not pinned here. Only the connecting session is
+    /// refused.
     IdentityChanged(String),
+    /// The relay serves the account's log under another root than the
+    /// pinned one (§6.7): no session of the account is covered by a
+    /// verified identity any more, and the relay withholds the head the
+    /// peer reported. Refused as a rollback (`device_log_rollback`): the
+    /// untrusted relay decides what it serves, so this must not count as
+    /// access taken away, which stops the agents a guest started.
+    RootChanged(String),
     /// The log could not be fetched (network or transport failure). The
     /// session is refused with `device_log_unavailable` (missing log data
     /// never grants anything), but nothing else is concluded.
@@ -68,7 +80,9 @@ impl PeerHead {
     pub fn refusal_reason(&self) -> Option<&'static str> {
         match self {
             Self::Current | Self::Advanced => None,
-            Self::Rollback(_) => Some(super::end_reason::DEVICE_LOG_ROLLBACK),
+            Self::Rollback(_) | Self::RootChanged(_) => {
+                Some(super::end_reason::DEVICE_LOG_ROLLBACK)
+            }
             Self::Unavailable(_) => Some(super::end_reason::DEVICE_LOG_UNAVAILABLE),
             Self::IdentityChanged(_) => Some(super::end_reason::ACCESS_REVOKED),
         }
@@ -111,16 +125,16 @@ where
         Err(RelayError::Trust(e @ (TrustError::Rollback { .. } | TrustError::Fork { .. }))) => {
             PeerHead::Rollback(e.to_string())
         }
-        Err(RelayError::Trust(
-            e @ (TrustError::IdentityChanged { .. } | TrustError::WrongAccount),
-        )) => PeerHead::IdentityChanged(e.to_string()),
-        Err(e @ RelayError::Mismatch(_)) => PeerHead::IdentityChanged(e.to_string()),
-        // The relay answered with a log that breaks §6.3 or does not reach
-        // back to the pin: fail closed as for a rollback (#1168). Only a
-        // fetch that failed concludes nothing about the relay (D54).
-        Err(RelayError::Trust(e @ (TrustError::Invalid(_) | TrustError::Gap { .. }))) => {
-            PeerHead::Rollback(e.to_string())
+        Err(RelayError::Trust(e @ TrustError::IdentityChanged { .. })) => {
+            PeerHead::RootChanged(e.to_string())
         }
+        Err(e @ RelayError::Mismatch(_)) => PeerHead::IdentityChanged(e.to_string()),
+        // The relay answered with a log that breaks §6.3, does not reach
+        // back to the pin or is another account's: fail closed as for a rollback (#1168). Only a
+        // fetch that failed concludes nothing about the relay (D54).
+        Err(RelayError::Trust(
+            e @ (TrustError::Invalid(_) | TrustError::Gap { .. } | TrustError::WrongAccount),
+        )) => PeerHead::Rollback(e.to_string()),
         Err(e) => PeerHead::Unavailable(e.to_string()),
     }
 }
@@ -275,7 +289,7 @@ impl Signaling for RelayClient {
                     GuestStatus::Revoked
                 }
             }
-            Ok(AccountStatus::FirstContact(_)) => GuestStatus::IdentityChanged,
+            Ok(AccountStatus::FirstContact(_)) => GuestStatus::NotPinned,
             Err(RelayError::Trust(TrustError::IdentityChanged { .. })) => {
                 GuestStatus::IdentityChanged
             }

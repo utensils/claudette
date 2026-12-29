@@ -3,7 +3,8 @@
   "load_error": "No se pudo cargar el resumen: {{message}}",
   "retry": "Reintentar",
   "common": {
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "close": "Cerrar"
   },
   "link": {
     "needs_you_one": "{{count}} cosa te necesita. Ver en Resumen",
@@ -94,6 +95,9 @@
     "action_task": "Para {{title}}",
     "mark_done": "Marcar como hecho",
     "add_note": "Añadir una nota",
+    "read_full": "Leer completo",
+    "detail_action_title": "Acción requerida",
+    "waiting_for": "Esperando {{duration}}",
     "open_task": "Abrir la tarea",
     "unblocks_one": "desbloquea {{count}}",
     "unblocks_other": "desbloquea {{count}}",
@@ -119,6 +123,8 @@
     "stalled": "El lead parece atascado.",
     "no_decisions": "Aún no hay decisiones.",
     "decision_no": "D-{{seq}}",
+    "decisions_aria": "Decisiones del lead",
+    "decision_reason": "Motivo: {{reason}}",
     "ask_placeholder": "Pregunta o indica algo al lead…",
     "ask_aria": "Escribir al lead",
     "no_session": "El lead aún no tiene una sesión a la que escribir.",

@@ -16,11 +16,15 @@
 
 use serde::Serialize;
 
-use crate::db::Database;
+use crate::agent::codex_app_server::CodexPermissionLevel;
+use crate::agent_host::turn::{self, RunPhase, TurnAction};
+use crate::bots::BotPermission;
+use crate::db::{Database, ReviewedPr};
 use crate::model::{
     Factory, FactoryEvent, FactoryEventKind, FactoryRun, FactoryStatus, FactoryTask, RoleKind,
     RunStatus,
 };
+use crate::workflow::executor::session_bot;
 
 use super::owner_review::OWNER_CHANGES_REQUESTED;
 use super::runs::{self, RunOutcome, SettleResult};
@@ -63,7 +67,8 @@ pub const STOPPED_BY_USER: &str = "stopped by user";
 
 // ----- sessions -----
 
-/// What a chat session is to the factory, from one indexed read.
+/// What a chat session is to the factory and to workflow bots, from indexed
+/// reads ([`session_info`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionFactoryInfo {
     /// The session's newest unsettled run.
@@ -71,22 +76,71 @@ pub struct SessionFactoryInfo {
     /// The session has (or had) a review or merge-review run. Every send
     /// into it, from anyone, is capped at the `review` level (D31).
     pub reviewer: bool,
+    /// The access of the workflow bot the session belongs to, which caps
+    /// every send into it. [`session_info`] reads it from the database, so its
+    /// callers need not ask again.
+    pub bot: Option<BotPermission>,
+    /// The pull request the session's workspace was made to review from the
+    /// project page (`ops::review_workspace`). Capped like `reviewer`; kept
+    /// apart from it because such a reviewer may ask the user to post on that
+    /// pull request and may schedule, which a factory reviewer may not.
+    pub project_review: Option<ReviewedPr>,
 }
 
 impl SessionFactoryInfo {
     /// The level a send into this session must use instead of the requested
     /// one, or `None` to leave the request alone.
     pub fn level_cap(&self, requested: Option<&str>) -> Option<&'static str> {
-        self.reviewer.then(|| reviewer_level(requested))
+        let bot = self.bot.map(|bot| bot.cap(requested));
+        if self.reviewer || self.project_review.is_some() {
+            // A bot that works in a review workspace gets the lower of the
+            // two ceilings.
+            return Some(reviewer_level(bot.or(requested)));
+        }
+        bot
+    }
+
+    /// The URL of the pull request this session may ask the user to post on.
+    /// `None` for a factory reviewer, also one that runs in a review
+    /// workspace, for a bot, and for a link whose URL is not a GitHub pull
+    /// request's.
+    pub fn post_url(&self) -> Option<&str> {
+        let pr = self
+            .project_review
+            .as_ref()
+            .filter(|_| self.bot.is_none() && !self.is_factory_review())?;
+        u64::try_from(pr.number)
+            .is_ok_and(|n| crate::permissions::is_pull_request_url(&pr.url, n))
+            .then_some(pr.url.as_str())
+    }
+
+    fn is_factory_review(&self) -> bool {
+        self.reviewer
+            || self.active_run.as_ref().is_some_and(|run| {
+                matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview)
+            })
     }
 
     /// The level a send into this session runs at: the requested one
     /// (`full` when none), or the reviewer level in a session that has had
-    /// a review run, whatever was requested (D31).
+    /// a review run or sits in a review workspace, whatever was requested
+    /// (D31).
     pub fn effective_level<'a>(&self, requested: Option<&'a str>) -> &'a str {
         match self.level_cap(requested) {
             Some(capped) => capped,
             None => requested.unwrap_or("full"),
+        }
+    }
+
+    /// The Codex-mapped `level` of a send into this session, given what
+    /// [`Self::effective_level`] says. In the session of a read-only bot the
+    /// host answers approvals itself, as for reviewers: `Review` is the
+    /// `Readonly` sandbox with [`crate::agent::review_gate`] on. Antigravity
+    /// and ACP sessions get their gate from this level too.
+    pub fn gated_level(&self, level: CodexPermissionLevel) -> CodexPermissionLevel {
+        match (self.bot, level) {
+            (Some(_), CodexPermissionLevel::Readonly) => CodexPermissionLevel::Review,
+            _ => level,
         }
     }
 }
@@ -95,9 +149,8 @@ impl SessionFactoryInfo {
 /// that has no other use for the session's factory info (a standalone
 /// server sharing the app's database). An error must fail the send.
 pub fn send_level(db: &Database, chat_session_id: &str, requested: Option<&str>) -> Result<String> {
-    Ok(session_info(db, chat_session_id)?
-        .effective_level(requested)
-        .to_string())
+    let info = session_info(db, chat_session_id)?;
+    Ok(info.effective_level(requested).to_string())
 }
 
 /// Read [`SessionFactoryInfo`] for a session.
@@ -112,9 +165,12 @@ pub fn session_info(db: &Database, chat_session_id: &str) -> Result<SessionFacto
             RunStatus::Queued | RunStatus::Running | RunStatus::NeedsAttention
         )
     });
+    let project_review = db.reviewed_pr_for_session(chat_session_id)?;
     Ok(SessionFactoryInfo {
         active_run,
         reviewer,
+        bot: session_bot(db, chat_session_id)?,
+        project_review,
     })
 }
 
@@ -132,28 +188,58 @@ pub fn scheduling_refusal(db: &Database, chat_session_id: &str) -> Result<Option
         .then_some(SCHEDULING_REFUSED))
 }
 
+/// Why a document write tool (`doc_create`, `doc_edit`, `doc_replace`,
+/// `doc_update_meta`) is refused in a reviewer's session.
+pub const DOCUMENT_WRITE_REFUSED: &str = "document write tools are not available in a factory \
+     review session: finish the review and call report_submit";
+
+/// The same refusal in a pull request review started from the project page,
+/// which reports in its chat and has no `report_submit`.
+pub const PROJECT_REVIEW_DOCUMENT_WRITE_REFUSED: &str = "document write tools are not available \
+     in a pull request review: give the review in this chat";
+
+/// The refusal for a document write in this session, or `None` to allow
+/// it. Factory reviewers and project-page reviews are both read-only for
+/// documents, at the `readonly` level too.
+pub fn document_write_refusal(
+    db: &Database,
+    chat_session_id: &str,
+) -> Result<Option<&'static str>> {
+    let info = session_info(db, chat_session_id)?;
+    Ok(if info.is_factory_review() {
+        Some(DOCUMENT_WRITE_REFUSED)
+    } else if info.project_review.is_some() {
+        Some(PROJECT_REVIEW_DOCUMENT_WRITE_REFUSED)
+    } else {
+        None
+    })
+}
+
 /// Why an approval (or a question answer that grants a permission) is
 /// refused in a factory review or merge-review session. The prefix is the
 /// error code clients match on.
 pub const REVIEW_APPROVAL_REFUSED: &str = "review_permission_ceiling: review sessions stay \
      read-only and cannot be approved for write, command, or plan escalation";
 
+/// The same for the session of a workflow bot that may not edit files. It has
+/// the same code, because clients handle both alike.
+pub const BOT_APPROVAL_REFUSED: &str = "review_permission_ceiling: this bot has read-only access \
+     and cannot be approved for write, command, or plan escalation";
+
 /// The refusal for granting a pending prompt in this session, or `None` to
 /// allow it. One decision for every approval path (desktop GUI, CLI IPC,
 /// remote, the lead's `run_respond`, and the standalone server): a session
 /// that has had a review-kind run, or whose active run is one, stays
-/// read-only.
+/// read-only, and so does one of a bot without write access.
 pub fn review_approval_refusal(
     db: &Database,
     chat_session_id: &str,
 ) -> Result<Option<&'static str>> {
     let info = session_info(db, chat_session_id)?;
-    let is_review = info.reviewer
-        || info
-            .active_run
-            .as_ref()
-            .is_some_and(|run| matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview));
-    Ok(is_review.then_some(REVIEW_APPROVAL_REFUSED))
+    if info.bot.is_some_and(|bot| !bot.edits_files()) {
+        return Ok(Some(BOT_APPROVAL_REFUSED));
+    }
+    Ok(info.is_factory_review().then_some(REVIEW_APPROVAL_REFUSED))
 }
 
 /// A reviewer's level: `readonly` if that was asked for, else `review`.
@@ -225,16 +311,7 @@ pub fn report_lead_session_missing(db: &Database, factory: &Factory) -> Result<b
 
 // ----- turn ends -----
 
-/// How a chat turn ended, as the stream loop saw it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct TurnEnd {
-    /// The turn ended with a successful result.
-    pub completed_ok: bool,
-    /// A person stopped the turn.
-    pub stopped_by_user: bool,
-    /// The session is waiting on a question, plan or approval.
-    pub needs_attention: bool,
-}
+pub use crate::agent_host::turn::TurnEnd;
 
 /// What the orchestrator does about a turn end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,8 +342,8 @@ pub struct TurnEndPlan {
 }
 
 /// Decide what a turn end means for `run`, the session's newest unsettled
-/// run. A lead run is never settled here (D23): its turn end only triggers
-/// wake delivery.
+/// run: [`turn::decide_turn_end`], except that a lead run is never settled
+/// here (D23). Its turn end only triggers wake delivery.
 pub fn decide_turn_end(run: Option<&FactoryRun>, end: TurnEnd) -> TurnEndPlan {
     let plan = |action| TurnEndPlan {
         clear_attention: false,
@@ -278,25 +355,20 @@ pub fn decide_turn_end(run: Option<&FactoryRun>, end: TurnEnd) -> TurnEndPlan {
     if run.role_kind == RoleKind::Lead {
         return plan(TurnEndAction::WakeLead);
     }
-    if !matches!(run.status, RunStatus::Running | RunStatus::NeedsAttention) {
-        return plan(TurnEndAction::Ignore);
-    }
-    if end.stopped_by_user {
-        return plan(TurnEndAction::SettleStopped);
-    }
-    if end.needs_attention {
-        return plan(if run.status == RunStatus::Running {
-            TurnEndAction::MarkAttention
-        } else {
-            TurnEndAction::Ignore
-        });
-    }
+    let phase = match run.status {
+        RunStatus::Running => RunPhase::Running,
+        RunStatus::NeedsAttention => RunPhase::NeedsAttention,
+        _ => RunPhase::NotRunning,
+    };
+    let decided = turn::decide_turn_end(phase, end);
     TurnEndPlan {
-        clear_attention: run.status == RunStatus::NeedsAttention,
-        action: if end.completed_ok {
-            TurnEndAction::RemindOrSettle
-        } else {
-            TurnEndAction::SettleFailed
+        clear_attention: decided.clear_attention,
+        action: match decided.action {
+            TurnAction::Ignore => TurnEndAction::Ignore,
+            TurnAction::MarkAttention => TurnEndAction::MarkAttention,
+            TurnAction::SettleStopped => TurnEndAction::SettleStopped,
+            TurnAction::SettleFailed => TurnEndAction::SettleFailed,
+            TurnAction::RemindOrSettle => TurnEndAction::RemindOrSettle,
         },
     }
 }
@@ -341,10 +413,9 @@ pub fn reminder_prompt(kind: RoleKind) -> String {
         RoleKind::Review | RoleKind::MergeReview => super::briefs::REVIEWER_REPORT_INSTRUCTIONS,
         _ => super::briefs::WORKER_REPORT_INSTRUCTIONS,
     };
-    format!(
-        "Your turn ended without a report. Finish by calling `report_submit` now; \
-         this is the only reminder, and the run is recorded as failed (missing report) \
-         if the next turn also ends without one.\n\n{instructions}"
+    super::xml::block(
+        "report_reminder",
+        &turn::report_reminder(instructions.trim_end()),
     )
 }
 
@@ -1002,34 +1073,36 @@ fn report_summary(run: &FactoryRun) -> Option<String> {
     one_line_cut(summary, WAKE_SUMMARY_CHARS)
 }
 
-/// The wake message: one line per item, then [`WAKE_FOOTER`].
+/// The wake message: one line per item, then [`WAKE_FOOTER`], wrapped in
+/// `<factory_update>` so automated wakes are unambiguously distinct from
+/// owner messages in the lead's session.
 pub fn format_wake_message(batch: &WakeBatch) -> String {
-    let mut out = String::from("Factory update:\n");
+    let mut body = String::new();
     for item in &batch.items {
         if item.run_id.is_empty() {
             // An owner item (D37): "Owner approved <task>: <note>".
-            out.push_str(&format!("- Owner {} {}", item.outcome, item.task_title));
+            body.push_str(&format!("- Owner {} {}", item.outcome, item.task_title));
             if let Some(note) = &item.summary {
-                out.push_str(&format!(": {note}"));
+                body.push_str(&format!(": {note}"));
             }
-            out.push('\n');
+            body.push('\n');
             continue;
         }
-        out.push_str(&format!("- run {} · {}", item.run_id, item.role));
+        body.push_str(&format!("- run {} · {}", item.run_id, item.role));
         if !item.task_title.is_empty() {
-            out.push_str(&format!(" · {}", item.task_title));
+            body.push_str(&format!(" · {}", item.task_title));
         }
-        out.push_str(&format!(" · {}", item.outcome));
+        body.push_str(&format!(" · {}", item.outcome));
         if let Some(summary) = &item.summary {
-            out.push_str(&format!(" · {summary}"));
+            body.push_str(&format!(" · {summary}"));
         }
         if let Some(detail) = &item.detail {
-            out.push_str(&format!(" · {detail}"));
+            body.push_str(&format!(" · {detail}"));
         }
-        out.push('\n');
+        body.push('\n');
     }
-    out.push_str(WAKE_FOOTER);
-    out
+    body.push_str(WAKE_FOOTER);
+    super::xml::block("factory_update", &body)
 }
 
 /// Move the wake cursor once `batch` was delivered (or had nothing worth a

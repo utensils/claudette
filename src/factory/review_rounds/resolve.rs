@@ -25,26 +25,7 @@ pub const ASK_MAX_FINDINGS: usize = 20;
 
 // ----- git facts -----
 
-/// The branch's head commit and its merge base with `base_branch`, read in
-/// `worktree`. A git failure (no worktree, not a repository, an unknown
-/// base) gives `None`: the round is still recorded, without growth numbers.
-pub async fn branch_shas(worktree: &str, base_branch: &str) -> (Option<String>, Option<String>) {
-    if worktree.trim().is_empty() || !Path::new(worktree).is_dir() {
-        return (None, None);
-    }
-    let head = crate::git::head_commit(worktree)
-        .await
-        .ok()
-        .filter(|s| !s.is_empty());
-    let base = match (&head, base_branch.trim()) {
-        (Some(_), b) if !b.is_empty() => crate::diff::merge_base(worktree, "HEAD", b)
-            .await
-            .ok()
-            .filter(|s| !s.is_empty()),
-        _ => None,
-    };
-    (head, base)
-}
+pub use crate::agent_host::branch_shas;
 
 /// Whether a changed path is a test or a doc, which the growth numbers
 /// leave out. By path convention only:
@@ -402,6 +383,8 @@ struct Gathered {
     /// At least one valid report: the round counts.
     valid: bool,
     result_run_id: Option<String>,
+    /// Distinct chat session ids created for this round's reviewers and merge run.
+    chat_session_ids: Vec<String>,
 }
 
 fn report_of(run: &FactoryRun) -> Option<ReviewerReport> {
@@ -464,6 +447,20 @@ fn gather(
     }
 
     let mut out = Gathered::default();
+    let mut seen_sessions = HashSet::new();
+    for sid in members
+        .iter()
+        .filter_map(|(_, _, run)| run.as_ref().and_then(|r| r.chat_session_id.as_deref()))
+        .chain(
+            merge_run
+                .as_ref()
+                .and_then(|r| r.chat_session_id.as_deref()),
+        )
+    {
+        if seen_sessions.insert(sid) {
+            out.chat_session_ids.push(sid.to_string());
+        }
+    }
     let reports: Vec<(String, String, Option<ReviewerReport>)> = members
         .iter()
         .map(|(id, label, run)| (id.clone(), label.clone(), run.as_ref().and_then(report_of)))
@@ -577,6 +574,8 @@ pub struct ResolvedRound {
     pub step: Option<LoopStep>,
     /// The owner's ask this resolution opened.
     pub asked: bool,
+    /// Distinct chat session ids of this round's reviewers and merge run.
+    pub chat_session_ids: Vec<String>,
 }
 
 /// What to resolve a round with, read in one pass.
@@ -1055,6 +1054,7 @@ fn resolve_one(
         loop_on,
         step,
         asked,
+        chat_session_ids: gathered.chat_session_ids,
     }))
 }
 

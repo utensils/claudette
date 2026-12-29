@@ -483,6 +483,10 @@ function isPermissionLevel(value: string): value is PermissionLevel {
   return (PERMISSION_MODES as string[]).includes(value);
 }
 
+function permissionLevelLabel(level: PermissionLevel): string {
+  return level === "review" ? i18n.t("chat:permission_level_review") : level;
+}
+
 function formatOnOff(enabled: boolean): string {
   return enabled ? i18n.t("chat:overflow_on") : i18n.t("chat:overflow_off");
 }
@@ -669,6 +673,15 @@ const permissionsHandler: NativeHandler = {
     if (!ctx.workspaceId) {
       ctx.addLocalMessage(
         i18n.t("chat:slash_no_workspace", { command: "/permissions" }),
+      );
+      return handled;
+    }
+    // The backend pins this level whatever is sent, so offer no change.
+    if (ctx.permissionLevel === "review") {
+      ctx.addLocalMessage(
+        i18n.t("chat:slash_permissions_review_pinned", {
+          mode: permissionLevelLabel(ctx.permissionLevel),
+        }),
       );
       return handled;
     }
@@ -1113,7 +1126,9 @@ const statusHandler: NativeHandler = {
       i18n.t("chat:slash_status_branch", { value: branch }),
       i18n.t("chat:slash_status_agent", { value: agent }),
       i18n.t("chat:slash_status_model", { value: ctx.selectedModel }),
-      i18n.t("chat:slash_status_permission", { value: ctx.permissionLevel }),
+      i18n.t("chat:slash_status_permission", {
+        value: permissionLevelLabel(ctx.permissionLevel),
+      }),
       i18n.t("chat:slash_status_plan_mode", { value: formatOnOff(ctx.planMode) }),
       i18n.t("chat:slash_status_fast", { value: formatOnOff(ctx.fastMode) }),
       i18n.t("chat:slash_status_thinking", { value: formatOnOff(ctx.thinkingEnabled) }),

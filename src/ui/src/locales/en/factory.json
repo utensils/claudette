@@ -40,6 +40,10 @@
   "header": {
     "pause": "Pause",
     "resume": "Resume",
+    "complete": "Complete",
+    "complete_confirm": "Complete this factory?",
+    "complete_yes": "Complete factory",
+    "complete_active_runs": "Wait for or stop active runs before completing.",
     "stats_aria": "Factory summary",
     "agents_running_one": "agent running",
     "agents_running_other": "agents running",

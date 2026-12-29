@@ -97,11 +97,14 @@ claudette workspace list --json                   # Scriptable output
 claudette workspace create <repo-id> <name>       # New workspace on a fresh worktree
 claudette workspace archive <id>                  # Archive (worktree removed; chat preserved)
 claudette workspace archive <id> --delete-branch  # Force-delete the branch on archive
+claudette workspace allow-code <id>               # Let code from a fork run its scripts and env
 claudette workspace purge --repo <repo-id>        # Permanently delete archived workspaces in a repo
 claudette workspace purge --repo <repo-id> --older-than-days 90 --dry-run
 ```
 
 `workspace purge` only ever removes **archived** workspaces — the server rejects Active IDs. Add `--older-than-days N` to restrict by age, and `--dry-run` to preview the IDs without deleting.
+
+`workspace allow-code` allows the code of a [fork's workspace](/claudette/features/untrusted-code/#allow-the-code) once you confirm in the app.
 
 `workspace create` returns the new workspace's ID **and** a `default_session_id` that you can immediately target with `chat send`.
 
@@ -411,6 +414,8 @@ Agents propose and people start, so creating a factory (`create`) and the first 
 
 From an agent session, the CLI also sends `caller_session_id` with every `factory_*` call, including `claudette rpc factory_*`, and the app refuses the same owner-only calls when it is present. This is a guardrail that stops a lead approving its own work by shelling out, not a security boundary: a process can unset the variable or leave the parameter out. Workspace terminals do not set `CLAUDETTE_SESSION_ID`, so the owner's commands work there.
 
+Inside the session of a [bot](/claudette/features/bots/), the app also refuses every `factory_*` command, `routine` and `schedule_wakeup`, and, for a bot that may not edit files, `doc publish` and `doc meta`. A bot cannot answer prompts or clear attention either, also not with `claudette rpc`: you answer those in the app. The same goes for a factory's workers and reviewers, and its lead answers its workers with its own tools. This is the same guardrail, for what a bot's tools refuse as well.
+
 ## Tracking agent runs from scripts
 
 A chat's agent often shells out to other agents: a review script that runs `claude -p`, `codex exec` and `cursor-agent` for many minutes shows up in the chat as a single Bash command. Wrap each of those commands in `claudette agent run` and Claudette records it as a child run of the chat, with its command, the agent CLI it runs, its output log and how it ended.
@@ -455,7 +460,10 @@ For methods that don't have a typed subcommand yet:
 ```sh
 claudette rpc list_workspaces
 claudette rpc create_workspace '{"repo_id":"…","name":"my-task","preserve_name":true}'
+claudette rpc create_review_workspace '{"repo_id":"…","number":42}'
 ```
+
+`create_review_workspace` opens a [review workspace](/claudette/features/project-view-issues-prs/#review-workspaces) ([read-only, with exceptions](/claudette/features/project-view-issues-prs/#exceptions)) for a pull request and starts the review. It uses the repository's [review prompt and model](/claudette/features/per-repo-settings/#pull-request-reviews). Optional `prompt`, `model` and `backend_id` replace them for this review (`prompt` takes the same variables), `effort` sets the reasoning effort, `note` adds text after the prompt, and `skip_setup` leaves the setup script out. Pass `input_values` if the repository has [required inputs](/claudette/features/required-inputs/). The result's `setup_skipped` says whether the repository has a setup script that wasn't run; `prompt_source` says where the prompt came from (`settings` for your own, `repo` for `.claudette.json`, `default`, or `request` for the one you passed), and `model` and `backend_id` what the review runs on (`null` for the default). These three are `null` when nothing was started, because a review or other work was already running in the workspace (`outcome` is `already_running`). Calling it again for the same pull request reuses the workspace.
 
 Use `claudette capabilities` to see the full method list.
 
@@ -465,6 +473,7 @@ Use `claudette capabilities` to see the full method list.
 |---|---|
 | `CLAUDETTE_WORKSPACE_ID` | Default `--workspace` for `pr` and `plugin invoke` |
 | `CLAUDETTE_CHAT_SESSION_ID`, `CLAUDETTE_CHILD_AUTH` | Set by Claudette on its agent processes; `agent run` and `agent report` use them to attribute runs to the chat |
+| `CLAUDETTE_CODE_UNTRUSTED` | Set to `1` by Claudette in a workspace holding [code from a fork](/claudette/features/untrusted-code/) that you have not allowed |
 | `CLAUDETTE_CHILD_RUN_ID` | Set by `agent run` on the wrapped command; the default `--id` for `agent report` |
 
 ## See also

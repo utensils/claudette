@@ -99,6 +99,19 @@ describe("flattenRegistry", () => {
     expect(forgejo?.required_clis).toEqual(["forgejo"]);
   });
 
+  it("includes decision plugins when the registry has them", () => {
+    const [nix] = REGISTRY.plugins["language-grammar"];
+    const out = flattenRegistry({
+      ...REGISTRY,
+      plugins: {
+        ...REGISTRY.plugins,
+        decision: [{ ...nix, name: "router", kind: "decision" }],
+      },
+    });
+    expect(out).toHaveLength(4);
+    expect(out.find((e) => e.kind === "plugin:decision")?.ident).toBe("router");
+  });
+
   it("returns empty array for empty registry", () => {
     const empty: Registry = {
       ...REGISTRY,

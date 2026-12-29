@@ -19,6 +19,7 @@ import type { WorkspaceOrderModeByRepo } from "./utils/workspaceOrdering";
 import { useCiAutoFixSession } from "./hooks/useCiAutoFixSession";
 import { useMcpStatus } from "./hooks/useMcpStatus";
 import { useChatSessionCreatedEvent } from "./hooks/useChatSessionCreatedEvent";
+import { useWorkspaceScmLinkSync } from "./hooks/useWorkspaceScmLinkSync";
 import { useRemoteConnectionLifecycle } from "./hooks/useRemoteConnectionLifecycle";
 import { useLocalServerPairing } from "./hooks/useLocalServerPairing";
 import {
@@ -128,6 +129,7 @@ function App() {
   // Listen for MCP supervisor status events from the Rust backend.
   useMcpStatus();
   useChatSessionCreatedEvent();
+  useWorkspaceScmLinkSync();
   useRemoteConnectionLifecycle();
   useLocalServerPairing();
   useCiAutoFixSession();

@@ -1,5 +1,6 @@
 // Fixtures for the Overview tests, built from the real type definitions.
 import type {
+  DecisionItem,
   FactoryHealth,
   FactoryOverview,
   FinishedItem,
@@ -127,6 +128,18 @@ export function makeFinished(taskId: string, over: Partial<FinishedItem> = {}): 
     pr_url: null,
     pending_approval_action_id: null,
     changes_requested: false,
+    ...over,
+  };
+}
+
+export function makeDecision(eventId: number, over: Partial<DecisionItem> = {}): DecisionItem {
+  return {
+    event_id: eventId,
+    seq: eventId,
+    task_id: null,
+    text: `Decision ${eventId}`,
+    reason: null,
+    created_at: "2026-12-07T10:00:00Z",
     ...over,
   };
 }

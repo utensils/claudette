@@ -1,9 +1,11 @@
 import { useAppStore } from "../../../stores/useAppStore";
 import type { FactoryStatusSnapshot, NeedItem } from "../../../types/factory";
+import { restoreSessionIfArchived } from "../restoreSessionIfArchived";
 
 /**
  * Opens a worker or lead session in the main view. The workspace comes from
  * the caller or, failing that, from whichever workspace holds the session.
+ * Restores the session if it was archived (e.g. a resolved review tab).
  * Returns false when neither is known.
  */
 export function openSession(workspaceId: string | null | undefined, sessionId: string | null | undefined): boolean {
@@ -19,7 +21,10 @@ export function openSession(workspaceId: string | null | undefined, sessionId: s
   }
   if (!workspace) return false;
   s.selectWorkspace(workspace);
-  if (sessionId) s.selectSession(workspace, sessionId);
+  if (sessionId) {
+    s.selectSession(workspace, sessionId);
+    void restoreSessionIfArchived(workspace, sessionId);
+  }
   return true;
 }
 

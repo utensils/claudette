@@ -23,14 +23,14 @@ use crate::relay::teams::{ContactStatus, ForgetBinding, InviteLink, TeamPresence
 use serde_json::json;
 
 /// Hold the relay's next successful reply to `event` until released.
-fn hold_reply(p: &FakePhoenix, event: &'static str) -> Arc<ListGate> {
+pub(super) fn hold_reply(p: &FakePhoenix, event: &'static str) -> Arc<ListGate> {
     let gate = Arc::new(ListGate::default());
     p.relay.lock().reply_gate = Some((event, Arc::clone(&gate)));
     gate
 }
 
 /// Wait until the relay has computed the reply `gate` holds.
-async fn arrived(gate: &ListGate) {
+pub(super) async fn arrived(gate: &ListGate) {
     tokio::time::timeout(Duration::from_secs(10), gate.arrived.notified())
         .await
         .expect("the relay never got the request whose reply is held");

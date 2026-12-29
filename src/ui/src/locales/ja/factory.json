@@ -40,6 +40,10 @@
   "header": {
     "pause": "一時停止",
     "resume": "再開",
+    "complete": "完了にする",
+    "complete_confirm": "このファクトリーを完了にしますか？",
+    "complete_yes": "ファクトリーを完了にする",
+    "complete_active_runs": "完了にする前に、実行中のタスクが終わるのを待つか停止してください。",
     "stats_aria": "ファクトリーの概要",
     "agents_running_one": "エージェントが実行中",
     "agents_running_other": "エージェントが実行中",

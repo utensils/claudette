@@ -597,7 +597,7 @@ async fn codex_intercepted(level: CodexPermissionLevel) -> (bool, usize, usize) 
     let (tx, mut rx) = broadcast::channel(8);
     let stdin = tokio::sync::Mutex::new(Vec::<u8>::new());
     let message = JsonRpcMessage::Request(command_approval("rm x"));
-    let handled = intercept_codex(level, wt(), &message, 1, Some(&stdin), &tx).await;
+    let handled = intercept_codex(level, None, wt(), &message, 1, Some(&stdin), &tx).await;
     let mut events = 0;
     while rx.try_recv().is_ok() {
         events += 1;
@@ -940,4 +940,231 @@ fn cwd_symlink_to_the_worktree_is_the_worktree() {
     let sub = outside.path().join("sub");
     std::os::unix::fs::symlink(worktree.path().join("evil.git"), &sub).unwrap();
     assert!(!cwd_is_worktree(sub.to_str(), worktree.path()));
+}
+
+// ----- Antigravity's generic `call_mcp_tool` --------------------------------
+
+/// A permission request as captured from agy 1.5.28 (`agy acp`), with its
+/// two options.
+fn acp_call_mcp(server: &str, tool: &str) -> AcpRpcRequest {
+    let input = json!({
+        "Arguments": { "report": "x" }, "ServerName": server, "ToolName": tool
+    });
+    let mut request = acp_permission(json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_7768360671797885946",
+        "name": "call_mcp_tool",
+        "args": input,
+        "status": "pending",
+        "kind": "execute",
+        "title": format!("MCP Tool {tool}"),
+        "rawInput": input
+    }));
+    request.params.as_mut().unwrap()["options"] = json!([
+        { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+        { "optionId": "deny", "name": "Deny", "kind": "reject_once" }
+    ]);
+    request
+}
+
+/// [`acp_call_mcp`] for `claudette`/`report_submit`, with `edit` applied to
+/// its tool call.
+fn acp_report_call_with(edit: impl FnOnce(&mut Value)) -> ReviewAnswer<Value> {
+    let mut request = acp_call_mcp("claudette", "report_submit");
+    edit(&mut request.params.as_mut().unwrap()["toolCall"]);
+    acp_answer(&request).expect("answered")
+}
+
+#[tokio::test]
+async fn acp_call_mcp_tool_report_submit_is_allowed_without_a_prompt() {
+    let (tx, mut rx) = broadcast::channel(8);
+    let stdin = tokio::sync::Mutex::new(Vec::<u8>::new());
+    let message = AcpRpcMessage::Request(acp_call_mcp("claudette", "report_submit"));
+    assert!(intercept_acp(true, wt(), &message, 1, Some(&stdin), &tx).await);
+    let written: Value =
+        serde_json::from_slice(stdin.lock().await.as_slice()).expect("one JSON line");
+    assert_eq!(written["result"]["outcome"]["optionId"], "allow");
+    assert!(rx.try_recv().is_err(), "an allowed call raised an event");
+
+    for kind in [json!("other"), Value::Null] {
+        let answer = acp_report_call_with(|call| call["kind"] = kind.clone());
+        assert!(answer.allowed, "kind {kind} was refused");
+    }
+}
+
+#[test]
+fn acp_call_mcp_tool_refuses_other_claudette_tools() {
+    for tool in [
+        "send_to_user",
+        "propose_factory",
+        "doc_edit",
+        "CronCreate",
+        "report_agent_progress",
+        "report_submit2",
+        "Report_Submit",
+        " report_submit",
+    ] {
+        let answer = acp_answer(&acp_call_mcp("claudette", tool)).expect("answered");
+        assert!(!answer.allowed, "{tool} was allowed");
+        assert_eq!(selected(&answer), "deny");
+        let notice = answer.notice().expect("refusal notice");
+        assert!(
+            notice.contains(&format!("mcp__claudette__{tool}")),
+            "{notice}"
+        );
+    }
+}
+
+#[test]
+fn acp_call_mcp_tool_refuses_report_submit_of_another_server() {
+    // Same title as the allowed call: only `ServerName` tells them apart.
+    for server in ["other", "Claudette", " claudette", "claudette2"] {
+        let answer = acp_answer(&acp_call_mcp(server, "report_submit")).expect("answered");
+        assert!(!answer.allowed, "server {server:?} was allowed");
+        assert_eq!(selected(&answer), "deny");
+    }
+}
+
+#[test]
+fn acp_call_mcp_tool_needs_both_server_and_tool() {
+    for key in ["ServerName", "ToolName"] {
+        for value in [Value::Null, json!(""), json!(7), json!(["claudette"])] {
+            let answer = acp_report_call_with(|call| call["rawInput"][key] = value.clone());
+            assert!(!answer.allowed, "{key}={value} was allowed");
+        }
+        let answer = acp_report_call_with(|call| {
+            call["rawInput"].as_object_mut().unwrap().remove(key);
+        });
+        assert!(!answer.allowed, "a call without {key} was allowed");
+    }
+    // Without an input, no title stands in: neither an MCP name nor a read
+    // command.
+    for title in [
+        "MCP Tool report_submit",
+        "Run mcp_claudette_report_submit",
+        "git status",
+    ] {
+        let answer = acp_report_call_with(|call| {
+            call["title"] = json!(title);
+            call.as_object_mut().unwrap().remove("rawInput");
+        });
+        assert!(!answer.allowed, "title {title:?} alone was allowed");
+    }
+}
+
+#[test]
+fn acp_mcp_input_under_another_tool_name_is_not_an_mcp_call() {
+    for name in [Value::Null, json!("run_command"), json!("call_mcp_tool2")] {
+        let answer = acp_report_call_with(|call| call["name"] = name.clone());
+        assert!(!answer.allowed, "name {name} was allowed");
+    }
+}
+
+#[test]
+fn acp_call_mcp_tool_is_never_judged_by_a_read_or_edit_kind() {
+    for kind in ["read", "search", "fetch", "edit", "delete", "move", "think"] {
+        for (server, tool) in [("claudette", "report_submit"), ("github", "create_issue")] {
+            let mut request = acp_call_mcp(server, tool);
+            request.params.as_mut().unwrap()["toolCall"]["kind"] = json!(kind);
+            let answer = acp_answer(&request).expect("answered");
+            assert!(!answer.allowed, "{kind} {server}/{tool} was allowed");
+        }
+    }
+}
+
+// ----- posts of a project-page review -----
+
+const URL: &str = "https://github.com/o/r/pull/12";
+const OTHER: &str = "https://github.com/o/r/pull/13";
+const POST: &str =
+    r#"/bin/zsh -lc "gh pr comment https://github.com/o/r/pull/12 --body 'Looks good'""#;
+
+/// Whether the gate answered the request itself (`false`: the user is asked).
+async fn answered_by_gate(url: Option<&str>, request: JsonRpcRequest) -> bool {
+    let (tx, _rx) = broadcast::channel(8);
+    let stdin = tokio::sync::Mutex::new(Vec::<u8>::new());
+    let message = JsonRpcMessage::Request(request);
+    let handled = intercept_codex(
+        CodexPermissionLevel::Review,
+        url,
+        wt(),
+        &message,
+        1,
+        Some(&stdin),
+        &tx,
+    )
+    .await;
+    let written = String::from_utf8(stdin.into_inner()).unwrap();
+    // What the gate answers here is always a refusal.
+    assert_eq!(handled, written.contains("decline"), "{written}");
+    handled
+}
+
+#[tokio::test]
+async fn codex_asks_the_user_only_for_a_post_on_the_reviewed_pull_request() {
+    assert!(!answered_by_gate(Some(URL), command_approval(POST)).await);
+    // A factory reviewer has no pull request to post on: refused as before.
+    assert!(answered_by_gate(None, command_approval(POST)).await);
+    // Another pull request, and commands that only start like a post.
+    assert!(answered_by_gate(Some(OTHER), command_approval(POST)).await);
+    for command in [
+        "/bin/zsh -lc \"gh pr comment https://github.com/o/r/pull/12 --body 'x' && git push\"",
+        "/bin/zsh -lc \"gh pr comment https://github.com/o/r/pull/12 --body 'x' -R o/r\"",
+        // Only the full URL names the pull request.
+        "/bin/zsh -lc \"gh pr comment 12 --body 'x'\"",
+        "git push",
+        "rm x",
+    ] {
+        assert!(
+            answered_by_gate(Some(URL), command_approval(command)).await,
+            "{command}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn codex_post_must_be_a_plain_request_in_the_worktree() {
+    for (key, value) in [
+        ("reason", json!("needs network")),
+        ("kind", json!("other")),
+        ("networkApprovalContext", json!({ "host": "evil.test" })),
+        ("cwd", json!("/")),
+    ] {
+        let mut request = command_approval(POST);
+        request.params.as_mut().unwrap()[key] = value;
+        assert!(answered_by_gate(Some(URL), request).await, "{key}");
+    }
+}
+
+#[test]
+fn only_an_own_post_can_be_approved_in_a_project_review() {
+    let bash = |c: &str| json!({ "command": c });
+    let own = bash("gh pr review https://github.com/o/r/pull/12 --approve");
+    assert_eq!(project_review_refusal(Some(URL), "Bash", &own), None);
+    assert_eq!(
+        project_review_refusal(Some(URL), "CodexCommandApproval", &bash(POST)),
+        None
+    );
+    assert_eq!(
+        project_review_refusal(Some(URL), "ExitPlanMode", &json!({})),
+        None
+    );
+    for (pr, tool, input) in [
+        (None, "Bash", own.clone()),
+        (Some(OTHER), "Bash", own.clone()),
+        (Some(URL), "Bash", bash("git push")),
+        (Some(URL), "Bash", json!({})),
+        (Some(URL), "Write", own.clone()),
+        (None, "CodexCommandApproval", bash(POST)),
+        (Some(URL), "CodexCommandApproval", bash("rm x")),
+        (Some(URL), "CodexFileChangeApproval", own.clone()),
+        (Some(URL), "CodexPermissionsApproval", own.clone()),
+        (Some(URL), "AntigravityApproval", own.clone()),
+    ] {
+        assert_eq!(
+            project_review_refusal(pr, tool, &input),
+            Some(PROJECT_REVIEW_REFUSED),
+            "{pr:?} {tool} {input}"
+        );
+    }
 }

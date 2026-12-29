@@ -19,6 +19,7 @@ import { ClaudeFlagsSettings } from "./ClaudeFlagsSettings";
 import { EnvPanel } from "./EnvPanel";
 import { RequiredInputsEditor } from "./RequiredInputsEditor";
 import { RepoClaudeAccountsSection } from "./RepoClaudeAccountsSection";
+import { RepoReviewSettings } from "./RepoReviewSettings";
 import {
   InheritedGlobalsList,
   PinnedPromptsManager,
@@ -833,6 +834,8 @@ export function RepoSettings({ repoId }: RepoSettingsProps) {
           />
         </div>
       )}
+
+      <RepoReviewSettings repoId={repoId} />
 
       <div className={styles.fieldGroup}>
         <div className={styles.fieldLabel}>{t("repo_worktree_discovery")}</div>

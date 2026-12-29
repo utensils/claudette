@@ -12,7 +12,7 @@ use super::runtime_dispatch::{resolve_backend_request_defaults, select_runtime_b
 
 /// The harness a run with `backend_id` and `model` (either unset for the
 /// app's default) would use.
-pub(crate) fn agent_harness(
+pub fn agent_harness(
     db: &Database,
     backend_id: Option<&str>,
     model: Option<&str>,

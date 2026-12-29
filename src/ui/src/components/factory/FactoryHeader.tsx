@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useAppStore, type AppState } from "../../stores/useAppStore";
 import { AgentStatus, Icon } from "../ui";
 import { FACTORY_VIEW_TABS, type FactoryViewTab } from "../../stores/slices/factorySlice";
-import { openUrl, pauseFactory, resumeFactory } from "../../services/tauri";
+import { completeFactory, openUrl, pauseFactory, resumeFactory } from "../../services/tauri";
 import { factoryErrorMessage } from "../../utils/factoryError";
 import type { Factory } from "../../types/factory";
 import { SPAWN_BLOCK_KEYS, doneTasks, formatUsd, spendFigure, totalTasks } from "./factoryModel";
@@ -48,7 +48,9 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
   const snapshot = useAppStore((s: AppState) => s.statusByFactory[factory.id]);
   const usage = useAppStore((s: AppState) => s.usageByFactory[factory.id]);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [confirmingFactoryId, setConfirmingFactoryId] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{ factoryId: string; message: string } | null>(null);
+  const error = errorState?.factoryId === factory.id ? errorState.message : null;
 
   const status = snapshot?.status ?? factory.status;
   const spend = snapshot?.spend;
@@ -63,25 +65,32 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
   // A draft saved from the setup sheet: paused, never started. Only that
   // state offers "Start"; the action is `resume_factory` either way.
   const isDraft = status === "paused" && snapshot?.never_started === true;
+  const canEnd = status === "active" || status === "paused";
+  const hasActiveRuns = snapshot?.active_runs.some((r) => r.role_kind !== "lead") ?? false;
+  const confirmingComplete = confirmingFactoryId === factory.id && canEnd && !hasActiveRuns;
 
-  // Set synchronously, so a double click cannot send a second resume before
+  // Set synchronously, so a double click cannot send a second mutation before
   // the disabled button has rendered.
   const inFlight = useRef(false);
-  const toggle = async () => {
+  const runAction = async (work: () => Promise<unknown>) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setPending(true);
-    setError(null);
+    setErrorState(null);
+    setConfirmingFactoryId(null);
     try {
-      await (status === "paused" ? resumeFactory : pauseFactory)(factory.id);
+      await work();
       await useAppStore.getState().handleFactoryUpdated({ factory_id: factory.id });
     } catch (err) {
-      setError(factoryErrorMessage(err));
+      setErrorState({ factoryId: factory.id, message: factoryErrorMessage(err) });
     } finally {
       inFlight.current = false;
       setPending(false);
     }
   };
+
+  const toggle = () => runAction(() => (status === "paused" ? resumeFactory : pauseFactory)(factory.id));
+  const complete = () => runAction(() => completeFactory(factory.id));
 
   const onTabKey = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -164,10 +173,48 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
           </span>
         )}
         <div className={styles.headerActions}>
-          {(status === "active" || status === "paused") && (
-            <button type="button" className={styles.btn} onClick={toggle} disabled={pending}>
-              {isDraft ? tStart("header.start") : status === "paused" ? t("header.resume") : t("header.pause")}
-            </button>
+          {canEnd && (
+            <>
+              <button type="button" className={styles.btn} onClick={toggle} disabled={pending}>
+                {isDraft ? tStart("header.start") : status === "paused" ? t("header.resume") : t("header.pause")}
+              </button>
+              {confirmingComplete ? (
+                <span className={styles.confirm} role="group" aria-label={t("header.complete_confirm")}>
+                  <span>{t("header.complete_confirm")}</span>
+                  <button
+                    type="button"
+                    className={`${styles.btn} ${styles.btnPrimary}`}
+                    onClick={complete}
+                    disabled={pending}
+                    data-testid="factory-complete-confirm"
+                  >
+                    {t("header.complete_yes")}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.btn}
+                    onClick={() => setConfirmingFactoryId(null)}
+                    disabled={pending}
+                  >
+                    {t("common.cancel")}
+                  </button>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.btn}
+                  onClick={() => {
+                    setErrorState(null);
+                    setConfirmingFactoryId(factory.id);
+                  }}
+                  disabled={pending || hasActiveRuns}
+                  title={hasActiveRuns ? t("header.complete_active_runs") : undefined}
+                  data-testid="factory-complete-btn"
+                >
+                  {t("header.complete")}
+                </button>
+              )}
+            </>
           )}
           <RecipeDrawerButton key={factory.id} factory={factory} />
           <RightSidebarToggle />

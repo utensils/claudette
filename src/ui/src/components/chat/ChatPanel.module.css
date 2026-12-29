@@ -1461,12 +1461,13 @@
   white-space: nowrap;
 }
 
-.queuedSteer:hover:not(:disabled) {
+.queuedSteer:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--accent-bg);
   border-color: rgba(var(--accent-primary-rgb), 0.24);
 }
 
-.queuedSteer:disabled {
+.queuedSteer:disabled,
+.queuedSteer[aria-disabled="true"] {
   cursor: default;
   opacity: 0.55;
 }

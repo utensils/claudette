@@ -207,13 +207,11 @@ pub fn build_claude_args(
     }
 
     // Only append custom instructions on the first turn — resumed sessions
-    // already have the system prompt set from the initial turn.
-    if !is_resume
-        && let Some(instructions) = custom_instructions
-        && !instructions.trim().is_empty()
-    {
+    // already have the system prompt set from the initial turn. The session's
+    // own rules are repeated.
+    if let Some(instructions) = settings.instructions(custom_instructions, is_resume) {
         args.push("--append-system-prompt".to_string());
-        args.push(instructions.to_string());
+        args.push(instructions);
     }
 
     // Per-session additional directories (`/add-dir` / `@add-dir`). Emitted
@@ -322,10 +320,8 @@ pub(super) fn build_settings_json(
 ) -> Option<String> {
     let mut obj = serde_json::Map::new();
     let mut permissions = serde_json::Map::new();
-    let ask = crate::permissions::ask_rules_for_session(
-        is_review_session(settings, allowed_tools),
-        allowed_tools,
-    );
+    let review_session = is_review_session(settings, allowed_tools);
+    let ask = crate::permissions::ask_rules_for_session(review_session, allowed_tools);
     if !ask.is_empty() {
         permissions.insert("ask".into(), serde_json::json!(ask));
     }
@@ -347,9 +343,14 @@ pub(super) fn build_settings_json(
                 progress::CLAUDE_TOOL_NAME.to_string(),
                 factory::REPORT_SUBMIT_CLAUDE_TOOL.to_string(),
             ];
-            allow.extend(crate::agent_mcp::tools::documents::claude_preapproved(
-                settings.mcp_config.as_deref(),
-            ));
+            // A review session (factory or project page) gets no doc tools:
+            // a call reaches the reviewer deny route, as every other
+            // off-list tool does.
+            if !review_session {
+                allow.extend(crate::agent_mcp::tools::documents::claude_preapproved(
+                    settings.mcp_config.as_deref(),
+                ));
+            }
             permissions.insert("allow".into(), serde_json::json!(allow));
         }
         let hook = serde_json::json!({
@@ -648,6 +649,78 @@ mod tests {
             ])
         );
         assert!(allow(true, "/somewhere/else").is_null());
+    }
+
+    /// A review session (factory or project page) with documents on: only the
+    /// two report tools are pre-approved, so a `doc_*` call reaches the
+    /// reviewer deny route. Either review signal alone is enough.
+    #[test]
+    fn review_sessions_get_no_doc_tools_with_documents_enabled() {
+        use crate::agent_mcp::bridge::BridgeHandle;
+        use crate::agent_mcp::launch::{ServerFeatures, merge_into_mcp_config, server_entry};
+        let handle = BridgeHandle {
+            socket_addr: "test.sock".into(),
+            token: "test-token".into(),
+            hook_token: "test-hook".into(),
+        };
+        let entry = server_entry(
+            &std::env::current_exe().unwrap().to_string_lossy(),
+            &handle,
+            ServerFeatures {
+                interaction: false,
+                documents: true,
+            },
+        );
+        let settings = AgentSettings {
+            mcp_config: Some(merge_into_mcp_config(None, entry).unwrap()),
+            hook_bridge: Some(crate::agent::AgentHookBridge::new(
+                "claudette --agent-hook".into(),
+                &handle,
+            )),
+            ..Default::default()
+        };
+        let flagged = AgentSettings {
+            review_session: true,
+            ..settings.clone()
+        };
+        let review_tools = crate::permissions::tools_for_level("review");
+        for (settings, tools) in [
+            (&flagged, review_tools.clone()),
+            (&flagged, vec!["*".to_string()]),
+            (&settings, review_tools),
+        ] {
+            let json: serde_json::Value =
+                serde_json::from_str(&build_settings_json(settings, &tools).unwrap()).unwrap();
+            assert_eq!(
+                json["permissions"]["allow"],
+                serde_json::json!([
+                    "mcp__claudette__report_agent_progress",
+                    "mcp__claudette__report_submit",
+                ]),
+                "{tools:?}"
+            );
+        }
+
+        // Positive control: the same fixture enables documents, so a
+        // non-review readonly session keeps all eight doc tools.
+        let readonly = crate::permissions::tools_for_level("readonly");
+        let json: serde_json::Value =
+            serde_json::from_str(&build_settings_json(&settings, &readonly).unwrap()).unwrap();
+        assert_eq!(
+            json["permissions"]["allow"],
+            serde_json::json!([
+                "mcp__claudette__report_agent_progress",
+                "mcp__claudette__report_submit",
+                "mcp__claudette__doc_search",
+                "mcp__claudette__doc_guide",
+                "mcp__claudette__doc_create",
+                "mcp__claudette__doc_edit",
+                "mcp__claudette__doc_replace",
+                "mcp__claudette__doc_get",
+                "mcp__claudette__doc_versions",
+                "mcp__claudette__doc_update_meta",
+            ])
+        );
     }
 
     #[test]
@@ -1819,5 +1892,28 @@ mod tests {
         assert!(line.contains("--allowedTools Bash,Read"), "{line}");
         assert!(line.contains("--session-id session-uuid"), "{line}");
         assert!(line.ends_with(" <prompt>"), "{line}");
+    }
+
+    /// Rules must hold on resumed turns too, on Claude Code versions that
+    /// don't restore a session's instructions by themselves.
+    #[test]
+    fn session_rules_are_passed_on_every_spawn() {
+        let settings = AgentSettings {
+            session_rules: Some("RULES".into()),
+            ..Default::default()
+        };
+        let passed = |settings: &AgentSettings, is_resume| {
+            let args =
+                build_claude_args("s", "hi", is_resume, &[], Some("CUSTOM"), settings, false);
+            args.iter()
+                .position(|a| a == "--append-system-prompt")
+                .map(|at| args[at + 1].clone())
+        };
+        assert_eq!(passed(&settings, false).as_deref(), Some("CUSTOM\n\nRULES"));
+        assert_eq!(passed(&settings, true).as_deref(), Some("RULES"));
+        let plain = AgentSettings::default();
+        assert_eq!(passed(&plain, false).as_deref(), Some("CUSTOM"));
+        assert_eq!(passed(&plain, true), None);
+        assert_eq!(settings.instructions(None, false).as_deref(), Some("RULES"));
     }
 }
