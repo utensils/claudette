@@ -1373,6 +1373,7 @@ async fn a_forged_root_ends_a_teammates_session_but_not_their_agent() {
                 mentioned_files: Vec::new(),
             }]
             .into(),
+            queue_ticket: None,
             spawn_signature: String::new(),
             session_allowed_tools: Vec::new(),
             session_plan_mode: false,
