@@ -48,8 +48,14 @@ pub enum PeerHead {
     /// The relay will not serve a log that reaches the peer's head, or
     /// serves another entry at that seq (`device_log_rollback`).
     Rollback(String),
-    /// The account's identity changed or it is not pinned.
+    /// The account is not pinned here, or the relay answered for another
+    /// account. Only the connecting session is refused.
     IdentityChanged(String),
+    /// The relay serves the account's log under another root than the
+    /// pinned one (§6.7): no session of the account is covered by a
+    /// verified identity any more, and the relay withholds the head the
+    /// peer reported.
+    RootChanged(String),
     /// The log could not be fetched (network or transport failure). The
     /// session is refused with `device_log_unavailable` (missing log data
     /// never grants anything), but nothing else is concluded.
@@ -69,7 +75,9 @@ impl PeerHead {
             Self::Current | Self::Advanced => None,
             Self::Rollback(_) => Some(super::end_reason::DEVICE_LOG_ROLLBACK),
             Self::Unavailable(_) => Some(super::end_reason::DEVICE_LOG_UNAVAILABLE),
-            Self::IdentityChanged(_) => Some(super::end_reason::ACCESS_REVOKED),
+            Self::IdentityChanged(_) | Self::RootChanged(_) => {
+                Some(super::end_reason::ACCESS_REVOKED)
+            }
         }
     }
 }
@@ -110,9 +118,12 @@ where
         Err(RelayError::Trust(e @ (TrustError::Rollback { .. } | TrustError::Fork { .. }))) => {
             PeerHead::Rollback(e.to_string())
         }
-        Err(RelayError::Trust(
-            e @ (TrustError::IdentityChanged { .. } | TrustError::WrongAccount),
-        )) => PeerHead::IdentityChanged(e.to_string()),
+        Err(RelayError::Trust(e @ TrustError::IdentityChanged { .. })) => {
+            PeerHead::RootChanged(e.to_string())
+        }
+        Err(RelayError::Trust(e @ TrustError::WrongAccount)) => {
+            PeerHead::IdentityChanged(e.to_string())
+        }
         Err(e @ RelayError::Mismatch(_)) => PeerHead::IdentityChanged(e.to_string()),
         Err(e) => PeerHead::Unavailable(e.to_string()),
     }

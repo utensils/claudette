@@ -97,6 +97,14 @@ export function relayErrorText(t: TFunction<"settings">, error: RelayUiError): s
   return key ? String(t(key)) : String(t("relay_error_other", { code: error.code }));
 }
 
+/** What is wrong with this device's own account list. A changed identity
+ *  gets its own text here: the shared one is about two fingerprints the
+ *  user compared, and says nothing about recovering the account. */
+export function relayLogProblemText(t: TFunction<"settings">, problem: RelayUiError): string {
+  if (problem.code === "identity_changed") return String(t("relay_log_problem_identity_changed"));
+  return relayErrorText(t, problem);
+}
+
 /** The remote connection id of a relayed session to `deviceId`
  *  (matches `relay_connection_id` in `commands/relay.rs`). */
 export function relayConnectionId(deviceId: string): string {

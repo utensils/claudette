@@ -38,6 +38,7 @@ use super::error::{ErrorCode, RelayError};
 use super::http::{HttpBackend, ReqwestBackend, Secret};
 use super::layouts::{ConnectDecision, socket_auth};
 use super::pins::{FirstContact, IdentityChange, PinCheck, PinStore};
+use super::root_check::explain_refusal;
 use super::signaling::{
     ConnectAnswer, ConnectOffer, ConnectOutcome, OnlineDevice, PendingConnect, PresenceTracker,
     RelayEvent, ReplayCache, VerifiedOffer, build_connect_request, build_connect_response,
@@ -820,13 +821,16 @@ impl RelayClient {
             Some(pin) => pin.head().0,
             None => 0,
         };
-        let entries = self.fetch_log(account_id, since).await?;
-        Ok(match self.inner.pins.check(account_id, &entries)? {
-            PinCheck::Pinned(pin) => AccountStatus::Pinned(pin),
-            PinCheck::Unpinned(log) => {
-                AccountStatus::FirstContact(FirstContact::new(log, display_name))
-            }
-        })
+        let ch = self.channels().await?;
+        let entries = fetch_log_with(&self.inner, &ch, account_id, since).await?;
+        match self.inner.pins.check(account_id, &entries) {
+            Ok(PinCheck::Pinned(pin)) => Ok(AccountStatus::Pinned(pin)),
+            Ok(PinCheck::Unpinned(log)) => Ok(AccountStatus::FirstContact(FirstContact::new(
+                log,
+                display_name,
+            ))),
+            Err(e) => Err(explain_refusal(&self.inner, &ch, account_id, e).await),
+        }
     }
 
     /// Pin another account after the user accepted the fingerprint of
@@ -1371,7 +1375,11 @@ async fn refresh_own_log_with(inner: &Inner, ch: &ChannelsClient) -> Result<Pin,
         None => 0,
     };
     let entries = fetch_log_with(inner, ch, account, since).await?;
-    match inner.pins.check(account, &entries)? {
+    let checked = match inner.pins.check(account, &entries) {
+        Ok(checked) => checked,
+        Err(e) => return Err(explain_refusal(inner, ch, account, e).await),
+    };
+    match checked {
         PinCheck::Pinned(pin) => {
             let me = inner.identity.public_identity().ed25519_public;
             if pin.log().state().active_device(&me).is_none() {

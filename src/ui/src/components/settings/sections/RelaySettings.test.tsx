@@ -309,6 +309,18 @@ describe("RelaySettings", () => {
     expect(c.querySelector("[data-testid='relay-ticket-expired']")?.textContent).toBe("relay_ticket_expired");
   });
 
+  it("says what to do when the account's own identity changed", async () => {
+    const c = await render(
+      makeStatus({
+        ready: false,
+        log_problem: { code: "identity_changed", message: "changed" },
+      }),
+    );
+    expect(c.textContent).toContain("relay_log_problem_title");
+    expect(c.textContent).toContain("relay_log_problem_identity_changed");
+    expect(c.textContent).not.toContain("relay_error_identity_changed");
+  });
+
   it("shows rollback and unavailable logs as localized problems", async () => {
     const c = await render(
       makeStatus({

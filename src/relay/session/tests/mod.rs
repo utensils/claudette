@@ -9,6 +9,7 @@ mod direct;
 mod head;
 mod path_stats;
 mod registry;
+mod root_change;
 mod ws_pipe;
 
 use std::time::Duration;

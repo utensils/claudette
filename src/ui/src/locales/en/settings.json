@@ -1198,6 +1198,7 @@
   "relay_ticket_expires": "Expires in {{minutes}} min",
   "relay_ticket_revoke": "Withdraw",
   "relay_log_problem_title": "Your device list didn't check out",
+  "relay_log_problem_identity_changed": "The relay now serves a different identity for your account, so nothing is trusted. If the relay's operator recovered your account, remove the relay from this device and add the device again. If not, the relay may be misbehaving.",
   "relay_dismiss": "Dismiss",
   "relay_error_invalid_url": "That isn't a relay URL. Use https://, or http:// only for localhost.",
   "relay_error_not_a_relay": "No Claudette relay answered at that address.",

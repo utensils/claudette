@@ -23,7 +23,9 @@
 //! live sessions; a head the relay will not serve is a rollback
 //! (`device_log_rollback`, §6.6): the connecting session is refused and
 //! every live session of that account ends, since the relay is shown to
-//! be withholding that account's log.
+//! be withholding that account's log. A log under another root is handled
+//! alike, with `access_revoked` (§6.7): otherwise a relay could serve a
+//! made-up root to get around the rollback rule.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -149,7 +151,8 @@ struct Accepted {
 type Pending = Arc<Mutex<HashMap<Uuid, Accepted>>>;
 
 /// Accounts in rollback (§6.7: refused, no override): the head a guest of
-/// the account reported that the relay would not serve. Kept in memory
+/// the account reported that the relay would not serve, whether it served
+/// an older log or one under another root. Kept in memory
 /// for the life of the acceptor. While this device's pin of the account
 /// has not reached that head (same seq, same hash), offers from the
 /// account go unanswered and no session of it is served; once the pin
@@ -641,15 +644,18 @@ async fn establish(
                 )
                 .await;
             }
-            Ok(PeerHead::Rollback(why)) => {
+            Ok(refused @ (PeerHead::Rollback(_) | PeerHead::RootChanged(_))) => {
                 if let Ok((_, seq, hash)) = parse_head(&guest_hello) {
                     floors.record(account, seq, hash);
                 }
-                tracing::warn!(target: "claudette::relay", %account, %why, "a guest reported a log head the relay will not serve; ending the account's sessions");
+                tracing::warn!(target: "claudette::relay", %account, ?refused, "a guest reported a log head the relay will not serve; ending the account's sessions");
+                let reason = refused
+                    .refusal_reason()
+                    .unwrap_or(end_reason::DEVICE_LOG_ROLLBACK);
                 for s in registry.sessions_of_account(&account) {
-                    registry.end(&s, end_reason::DEVICE_LOG_ROLLBACK);
+                    registry.end(&s, reason);
                 }
-                registry.end(&session, end_reason::DEVICE_LOG_ROLLBACK);
+                registry.end(&session, reason);
             }
             Ok(refused) => {
                 tracing::info!(target: "claudette::relay", %account, ?refused, "could not verify a guest's log head; refusing the session");

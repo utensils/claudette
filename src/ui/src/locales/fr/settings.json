@@ -1198,6 +1198,7 @@
   "relay_ticket_expires": "Expire dans {{minutes}} min",
   "relay_ticket_revoke": "Retirer",
   "relay_log_problem_title": "Votre liste d'appareils n'a pas pu être vérifiée",
+  "relay_log_problem_identity_changed": "Le relais fournit maintenant une autre identité pour votre compte : rien n'est approuvé. Si l'opérateur du relais a récupéré votre compte, retirez le relais de cet appareil, puis ajoutez de nouveau l'appareil. Sinon, le relais fonctionne peut-être mal.",
   "relay_dismiss": "Fermer",
   "relay_error_invalid_url": "Ce n'est pas une URL de relais. Utilisez https://, ou http:// seulement pour localhost.",
   "relay_error_not_a_relay": "Aucun relais Claudette n'a répondu à cette adresse.",

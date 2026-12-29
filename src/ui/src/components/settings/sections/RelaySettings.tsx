@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "../../ui";
 import { clearRelayError, startRelay } from "../../../services/tauri";
 import { useRelayStatus } from "../../../hooks/useRelayStatus";
-import { relayErrorText } from "../../relay/relayModel";
+import { relayErrorText, relayLogProblemText } from "../../relay/relayModel";
 import type { RelayUiError } from "../../../types/relay";
 import { SettingGroup } from "../SettingRow";
 import { RelayAccount } from "./relay/RelayAccount";
@@ -64,7 +64,7 @@ export function RelaySettings() {
         <div className={`${styles.banner} ${styles.warning}`} role="status">
           <span>
             <span className={styles.bannerTitle}>{t("relay_log_problem_title")}</span>{" "}
-            {relayErrorText(t, status.log_problem)}
+            {relayLogProblemText(t, status.log_problem)}
           </span>
         </div>
       )}

@@ -254,9 +254,14 @@ async fn connect_impl(
         // The newer log must still list the host.
         Ok(PeerHead::Advanced) => host_device_in(signaling, host_account, &host_device_id).err(),
         Ok(other) => Some(SessionError::PeerLog {
-            reason: other
-                .refusal_reason()
-                .unwrap_or(super::end_reason::DEVICE_LOG_ROLLBACK),
+            reason: match &other {
+                // Nobody revoked this guest: the relay serves the host's
+                // account under another root (§6.7).
+                PeerHead::RootChanged(_) => super::IDENTITY_CHANGED,
+                _ => other
+                    .refusal_reason()
+                    .unwrap_or(super::end_reason::DEVICE_LOG_ROLLBACK),
+            },
             detail: format!("{other:?}"),
         }),
         Err(e) => Some(e),
