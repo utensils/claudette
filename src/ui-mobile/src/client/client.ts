@@ -6,6 +6,7 @@ import {
   ConnectionStore,
   eventConnectionId,
   parseConnectionStatus,
+  relayConnectionId,
   relayDeviceId,
   type ConnectionStatus,
 } from "./connection";
@@ -14,6 +15,7 @@ import type { InboxSource } from "./inbox";
 import type { RpcClient } from "./methods";
 import { INBOX_CHANGED_EVENT, INBOX_FEATURE } from "./provisional";
 import { ConnectionSession } from "./session";
+import { createStore, type Store } from "./store";
 import {
   documentForeground,
   tauriTransport,
@@ -73,6 +75,8 @@ export interface ConnectResult {
 
 export class MobileClient {
   readonly connections = new ConnectionStore();
+  /** Relayed connections being opened now, by connection id. */
+  readonly opening: Store<Readonly<Record<string, Promise<RelayedConnection>>>> = createStore({});
   private readonly transport: Transport;
   private readonly foreground: Foreground;
   private readonly inboxSource?: (rpc: RpcClient) => InboxSource;
@@ -171,10 +175,31 @@ export class MobileClient {
   /**
    * `relay_connect`: open a relayed session to a machine of the account.
    * That it is connected is the native side's to say (`connection-state`):
-   * the session may be over before this reply arrives. Rejects with
-   * whatever the command rejected with.
+   * the session may be over before this reply arrives. Asking again while
+   * one is opening joins it. Rejects with whatever the command rejected
+   * with, also when the user left (`disconnect`) meanwhile.
    */
-  async connectRelayed(deviceId: string): Promise<RelayedConnection> {
+  connectRelayed(deviceId: string): Promise<RelayedConnection> {
+    const id = relayConnectionId(deviceId);
+    const under = this.opening.get()[id];
+    if (under) return under;
+    const run: Promise<RelayedConnection> = this.openRelayed(deviceId).finally(() => {
+      if (this.opening.get()[id] === run) this.dropOpening(id);
+    });
+    this.opening.update((all) => ({ ...all, [id]: run }));
+    return run;
+  }
+
+  private dropOpening(id: string): void {
+    this.opening.update((all) => {
+      if (!(id in all)) return all;
+      const next = { ...all };
+      delete next[id];
+      return next;
+    });
+  }
+
+  private async openRelayed(deviceId: string): Promise<RelayedConnection> {
     const o = asRecord(await this.transport.invoke("relay_connect", { deviceId })) ?? {};
     const id = str(o, "id") ?? "";
     this.ensureSynced(id);
@@ -183,7 +208,7 @@ export class MobileClient {
 
   /** Drop every relayed connection: the relay was turned off or removed. */
   removeRelayed(): void {
-    for (const id of new Set([...this.sessions.keys(), ...Object.keys(this.connections.store.get())])) {
+    for (const id of new Set([...this.sessions.keys(), ...Object.keys(this.connections.store.get()), ...Object.keys(this.opening.get())])) {
       if (relayDeviceId(id) !== null) this.remove(id);
     }
   }
@@ -193,6 +218,7 @@ export class MobileClient {
     this.sessions.get(connectionId)?.inbox.reset();
     this.sessions.delete(connectionId);
     this.connections.remove(connectionId);
+    this.dropOpening(connectionId);
     this.expectResumed.delete(connectionId);
     const t = this.changeTimers.get(connectionId);
     if (t) clearTimeout(t);

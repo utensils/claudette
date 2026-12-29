@@ -58,6 +58,11 @@ const END_REASONS: readonly SessionEndReason[] = [
 
 const RELAY_ID_PREFIX = "relay:";
 
+/** The connection id of a relayed session to `deviceId`. */
+export function relayConnectionId(deviceId: string): string {
+  return `${RELAY_ID_PREFIX}${deviceId}`;
+}
+
 /** The device a relayed session's connection id names, or `null` for a direct pairing's id. */
 export function relayDeviceId(connectionId: string): string | null {
   return connectionId.startsWith(RELAY_ID_PREFIX) ? connectionId.slice(RELAY_ID_PREFIX.length) : null;

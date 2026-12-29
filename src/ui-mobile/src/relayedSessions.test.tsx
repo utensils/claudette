@@ -150,6 +150,46 @@ describe("a relayed machine", () => {
     expect(await screen.findByRole("tab", { name: "Inbox, 3 waiting" })).toBeInTheDocument();
   });
 
+  it("opens once however often it is asked, also from another tab", async () => {
+    const { host } = await opened();
+    act(() => host.endSession(ID));
+    host.heldOpens = [];
+    await userEvent.click(await screen.findByRole("button", { name: "Connect again" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Workspaces" }));
+    expect(await screen.findByRole("button", { name: "Connect again" })).toBeDisabled();
+    expect(host.heldOpens).toHaveLength(1);
+    await act(async () => host.heldOpens?.[0]());
+    expect(await pill("Connected")).toBeInTheDocument();
+    expect(commands(host, "relay_connect")).toHaveLength(2);
+  });
+
+  it("leaves no session behind when the user leaves while it is connecting again", async () => {
+    const { host, client } = await opened();
+    act(() => host.endSession(ID));
+    host.heldOpens = [];
+    await userEvent.click(await screen.findByRole("button", { name: "Connect again" }));
+    await userEvent.click(await pill("Disconnected"));
+    await screen.findByRole("heading", { name: "Pair with Claudette" });
+    await act(async () => host.heldOpens?.[0]());
+    expect(await host.invoke("connection_states")).not.toContainEqual(expect.objectContaining({ connection_id: ID }));
+    expect(client.connections.get(ID)).toBeUndefined();
+
+    // The refused open does not stand in the way of a new one.
+    host.heldOpens = null;
+    await userEvent.click(await screen.findByRole("button", { name: "Your machines over the relay" }));
+    await userEvent.click(await screen.findByText("Studio Mac"));
+    expect(await pill("Connected")).toBeInTheDocument();
+  });
+
+  it("loads again when a new session replaces a live one", async () => {
+    const { host, client } = await opened();
+    await pill("Connected");
+    const asked = () => host.rpcCalls("capabilities").filter((c) => c.connectionId === ID).length;
+    expect(asked()).toBe(1);
+    await act(async () => void (await client.connectRelayed("d1")));
+    await waitFor(() => expect(asked()).toBe(2));
+  });
+
   it("is not connected any more once the relay is turned off", async () => {
     const { host, client } = await machines();
     // Left open by an earlier life of the web view.

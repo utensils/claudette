@@ -18,7 +18,7 @@ use crate::relay::{
 };
 use crate::relay_link::{RelayedSession, watch};
 use crate::relay_push;
-use crate::state::{ConnectionManager, Route};
+use crate::state::{ConnectionManager, OpenTicket, Route};
 
 fn db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -152,14 +152,17 @@ pub fn relay_connection_id(device_id: &str) -> String {
 /// Register a relayed session to `device_id` under
 /// [`relay_connection_id`], closing a previous session to the same
 /// device, and report its state from now on ([`crate::relay_link`]).
+/// `None` if the user left the machine since `ticket` was taken; the session
+/// is closed then.
 pub async fn register_relayed(
     manager: &ConnectionManager,
+    ticket: OpenTicket,
     device_id: &str,
     origin: String,
     name: String,
     session: RelayedSession,
     env: LinkEnv,
-) -> ActiveConnection {
+) -> Option<ActiveConnection> {
     let id = relay_connection_id(device_id);
     let spec = LinkSpec {
         id: id.clone(),
@@ -169,13 +172,14 @@ pub async fn register_relayed(
         },
         server_name: name.clone(),
     };
-    watch(manager, spec, session, env).await;
-    ActiveConnection { id, name }
+    watch(manager, ticket, spec, session, env).await?;
+    Some(ActiveConnection { id, name })
 }
 
 /// Close and drop every relayed connection, one that already ended
-/// included; direct ones are untouched.
+/// included, and refuse one that is still opening; direct ones are untouched.
 pub async fn close_relayed(manager: &ConnectionManager) {
+    manager.void_open_tickets();
     for status in manager.statuses() {
         if status.connection_id.starts_with(RELAY_ID_PREFIX)
             && let Some(c) = manager.remove(&status.connection_id).await
@@ -194,9 +198,10 @@ async fn is_live(manager: &ConnectionManager, id: &str) -> bool {
     }
 }
 
-/// Close and drop one live connection without forgetting anything saved.
+/// Close and drop one live connection without forgetting anything saved. A
+/// relayed one that is still opening is refused when it finishes.
 pub async fn disconnect_connection(manager: &ConnectionManager, id: &str) -> Result<(), String> {
-    if let Some(conn) = manager.remove(id).await {
+    if let Some(conn) = manager.leave(id).await {
         conn.transport.close().await?;
     }
     Ok(())
@@ -222,21 +227,24 @@ async fn open_relayed(
     path: &std::path::Path,
     device_id: &str,
 ) -> Result<ActiveConnection, String> {
+    let ticket = manager.open_ticket(&relay_connection_id(device_id));
     let (transport, device) = relay.open(path, device_id, &device_name()).await?;
     // The machine a push wake reopens (#1132).
     if let Err(e) = relay_push::remember_host(path, device_id) {
         tracing::warn!(target: "claudette::mobile", error = %e, "could not remember the relayed machine");
     }
     let origin = relay.status(path)?.relay_url.unwrap_or_default();
-    Ok(register_relayed(
+    register_relayed(
         manager,
+        ticket,
         device_id,
         origin,
         device.name,
         transport.into(),
         link_env(app),
     )
-    .await)
+    .await
+    .ok_or_else(|| "The machine was closed while it was opening.".to_string())
 }
 
 /// Turn push wake-ups on, after the user asked and the platform granted
@@ -363,7 +371,11 @@ mod tests {
     async fn open(manager: &ConnectionManager, t: &Arc<FakeTransport>) -> ActiveConnection {
         let sink = Arc::new(Recorder::default());
         let origin = "https://relay.example.com".into();
-        register_relayed(manager, "DEV", origin, "Mac".into(), session(t), env(sink)).await
+        let ticket = manager.open_ticket("relay:DEV");
+        let name = "Mac".into();
+        register_relayed(manager, ticket, "DEV", origin, name, session(t), env(sink))
+            .await
+            .unwrap()
     }
 
     async fn direct(manager: &ConnectionManager, id: &str) -> Arc<FakeTransport> {
@@ -395,13 +407,15 @@ mod tests {
         let sink = Arc::new(Recorder::default());
         let active = register_relayed(
             &manager,
+            manager.open_ticket("relay:DEV"),
             "DEV",
             "https://relay.example.com".into(),
             "Mac".into(),
             session(&first),
             env(sink.clone()),
         )
-        .await;
+        .await
+        .unwrap();
         assert_eq!(
             active,
             ActiveConnection {
@@ -460,6 +474,43 @@ mod tests {
 
         close_relayed(&manager).await;
         assert_eq!(manager.statuses(), []);
+    }
+
+    /// Leaving the machine, or turning the relay off, while a session to it
+    /// is still opening: nothing stays open behind the user's back.
+    #[tokio::test]
+    async fn a_session_that_opens_after_the_user_left_is_closed_not_registered() {
+        for turn_off in [false, true] {
+            let manager = ConnectionManager::default();
+            let sink = Arc::new(Recorder::default());
+            let t = FakeTransport::new();
+            let ticket = manager.open_ticket("relay:DEV");
+            if turn_off {
+                close_relayed(&manager).await;
+            } else {
+                disconnect_connection(&manager, "relay:DEV").await.unwrap();
+            }
+            let origin = String::new();
+            let name = "Mac".into();
+            let env = env(sink.clone());
+            let opened =
+                register_relayed(&manager, ticket, "DEV", origin, name, session(&t), env).await;
+            settle().await;
+            assert_eq!(opened, None);
+            assert_eq!(closes(&t), 1);
+            assert!(manager.get("relay:DEV").await.is_none());
+            assert_eq!(manager.statuses(), []);
+            assert_eq!(sink.last_state(), None);
+
+            // Opening it afresh works, and leaving another machine is no matter.
+            let ticket = manager.open_ticket("relay:DEV");
+            disconnect_connection(&manager, "relay:OTHER")
+                .await
+                .unwrap();
+            assert_eq!(manager.open_ticket("relay:DEV"), ticket);
+            open(&manager, &FakeTransport::new()).await;
+            assert!(manager.get("relay:DEV").await.is_some());
+        }
     }
 
     /// A push wake reopens a session that only looks open.

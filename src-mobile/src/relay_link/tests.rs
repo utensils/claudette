@@ -37,7 +37,10 @@ async fn open(
         transport: t.clone(),
         ended_reason: Box::new(move || told.lock().unwrap().clone()),
     };
-    let status = watch(manager, spec(), session, env(sink.clone())).await;
+    let ticket = manager.open_ticket(ID);
+    let status = watch(manager, ticket, spec(), session, env(sink.clone()))
+        .await
+        .unwrap();
     assert_eq!(status.state, LinkState::Connected);
     settle().await;
     reason
@@ -133,6 +136,48 @@ async fn the_foreground_check_ends_a_session_that_no_longer_answers() {
     manager.resume_all();
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(states(&sink), [LinkState::Connected, ended(LOST)]);
+}
+
+/// The relay closed the pipe: requests fail at once, the reason comes 2 s
+/// later, and only then does the transport report itself closed.
+#[tokio::test(start_paused = true)]
+async fn a_check_while_the_pipe_closes_still_learns_the_reason() {
+    let (manager, sink) = (ConnectionManager::default(), Arc::default());
+    let t = FakeTransport::new();
+    let reason = open(&manager, &t, &sink).await;
+    t.close_quietly();
+    manager.resume_all();
+    settle().await;
+    assert_eq!(states(&sink), [LinkState::Connected, ended(LOST)]);
+    assert!(manager.get(ID).await.is_none());
+    assert_eq!(
+        t.closes.load(Ordering::SeqCst),
+        0,
+        "closing hides the reason"
+    );
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    *reason.lock().unwrap() = Some("device_revoked".into());
+    t.drop_link();
+    settle().await;
+    let revoked = ended(Some(SessionEnd::DeviceRevoked));
+    assert_eq!(states(&sink)[1..], [ended(LOST), revoked.clone()]);
+    assert_eq!(manager.statuses()[0].state, revoked);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transport_that_never_closes_is_given_up_after_a_short_wait() {
+    let (manager, sink) = (ConnectionManager::default(), Arc::default());
+    let t = FakeTransport::new();
+    open(&manager, &t, &sink).await;
+    t.close_quietly();
+    manager.resume_all();
+    settle().await;
+    assert_eq!(states(&sink), [LinkState::Connected, ended(LOST)]);
+    tokio::time::sleep(REASON_WAIT + Duration::from_millis(1)).await;
+    settle().await;
+    assert_eq!(t.closes.load(Ordering::SeqCst), 1);
+    assert_eq!(states(&sink).len(), 2, "said once");
 }
 
 #[tokio::test(start_paused = true)]

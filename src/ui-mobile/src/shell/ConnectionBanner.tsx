@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Card, Chip, PillButton, PillRow } from "../design";
-import { errorMessage, relayDeviceId, useConnectionStatus, useInbox, useMobileClient, type SessionEndReason } from "../client";
+import { errorMessage, relayDeviceId, useConnectionStatus, useInbox, useMobileClient, useStore, type SessionEndReason } from "../client";
 import styles from "./ConnectionBanner.module.css";
 import { longAgo, useNow } from "./time";
 
@@ -36,7 +36,8 @@ export function ConnectionBanner({ connectionId, name, onPairAgain, updatedAt: s
   const inboxUpdatedAt = useInbox(connectionId).updatedAt;
   const updatedAt = screenUpdatedAt === undefined ? inboxUpdatedAt : screenUpdatedAt;
   const now = useNow();
-  const [reopening, setReopening] = useState(false);
+  // Kept by the client: another tab's banner must not offer a second open.
+  const reopening = useStore(client.opening, (all) => connectionId in all);
   const [failure, setFailure] = useState<string | null>(null);
   // A connection the client has not heard of yet is connecting.
   const state = status?.state ?? "connecting";
@@ -85,13 +86,10 @@ export function ConnectionBanner({ connectionId, name, onPairAgain, updatedAt: s
   const deviceId = state === "ended" ? relayDeviceId(connectionId) : null;
   const reopen = async (device: string) => {
     setFailure(null);
-    setReopening(true);
     try {
       await client.connectRelayed(device);
     } catch (e) {
       setFailure(errorMessage(e));
-    } finally {
-      setReopening(false);
     }
   };
 

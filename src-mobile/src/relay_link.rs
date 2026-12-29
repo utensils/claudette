@@ -13,6 +13,7 @@
 //! enrolment, its keys or its pins.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use claudette::relay::session::{RelayTransport, end_reason};
 use claudette::transport::Transport;
@@ -22,7 +23,7 @@ use tokio::sync::Notify;
 use crate::link::{
     ConnectionStatus, LinkEnv, LinkSpec, LinkState, close_within, spawn_forwarder, until_lost,
 };
-use crate::state::{Connection, ConnectionManager};
+use crate::state::{Connection, ConnectionManager, OpenTicket};
 
 /// Why a relayed session is over. Codes only: a reason this build does not
 /// know is not passed on.
@@ -76,7 +77,7 @@ pub fn ended_message(reason: &str) -> &'static str {
 
 /// Reads why the session ended, as the other side put it. Asked once the
 /// transport has closed.
-pub type EndedReason = Box<dyn Fn() -> Option<String> + Send>;
+pub type EndedReason = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 /// An open relayed session to register.
 pub struct RelayedSession {
@@ -95,15 +96,23 @@ impl From<RelayTransport> for RelayedSession {
     }
 }
 
+/// How long after a failed foreground check the transport may still take to
+/// close and learn why. A pipe the relay closed as revoked refuses requests
+/// at once, but waits 2 s (`SessionTimings::revoked_settle`) for the reason
+/// before it reports itself closed.
+const REASON_WAIT: Duration = Duration::from_millis(2_500);
+
 /// Register `session` under `spec.id` as connected and report its state
 /// until it is removed or replaced. A previous session with that id is
-/// closed and can report nothing more.
+/// closed and can report nothing more. `None`: the user left while it was
+/// opening (`ticket` is void), and it was closed.
 pub async fn watch(
     manager: &ConnectionManager,
+    ticket: OpenTicket,
     spec: LinkSpec,
     session: RelayedSession,
     env: LinkEnv,
-) -> ConnectionStatus {
+) -> Option<ConnectionStatus> {
     let RelayedSession {
         transport,
         ended_reason,
@@ -123,7 +132,7 @@ pub async fn watch(
     };
     let owner = manager.clone();
     manager
-        .adopt(conn, move |generation, kick, replaced| {
+        .adopt(ticket, conn, move |generation, kick, replaced| {
             report(Report {
                 manager: owner,
                 id: spec.id,
@@ -162,14 +171,24 @@ async fn report(r: Report) {
         r.env.sink.resumed(&r.id);
     }
     until_lost(&r.transport, &r.kick, r.env.probe_timeout).await;
-    // The transport learns the reason before it reports itself closed.
-    let reason = match (r.ended_reason)() {
+    let why = || match (r.ended_reason)() {
         Some(told) => SessionEnd::parse(&told),
         None => Some(SessionEnd::ConnectionLost),
     };
-    tracing::info!(target: "claudette::mobile", connection_id = %r.id, ?reason, "relayed session ended");
+    let mut reason = why();
+    // Said at once, even if the reason is still to come: it is not connected.
     set(LinkState::Ended { reason });
     r.manager.detach(&r.id, r.generation).await;
+    // The transport learns the reason before it reports itself closed, and
+    // closing it here would keep it from learning one.
+    let mut closed = r.transport.closed();
+    let _ = tokio::time::timeout(REASON_WAIT, closed.wait_for(|c| *c)).await;
+    let told = why();
+    if told != reason {
+        reason = told;
+        set(LinkState::Ended { reason });
+    }
+    tracing::info!(target: "claudette::mobile", connection_id = %r.id, ?reason, "relayed session ended");
     close_within(r.transport.as_ref()).await;
 }
 

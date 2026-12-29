@@ -401,13 +401,15 @@ async fn end_of_a_registered_session<T, F: Future<Output = T>>(
     let sink = Arc::new(Recorder::default());
     let active = register_relayed(
         &manager,
+        manager.open_ticket("relay:DEV"),
         "DEV",
         ORIGIN.into(),
         "Mac".into(),
         transport.into(),
         env(sink.clone()),
     )
-    .await;
+    .await
+    .unwrap();
     assert_eq!(
         manager.link_state(&active.id),
         Some(crate::link::LinkState::Connected)

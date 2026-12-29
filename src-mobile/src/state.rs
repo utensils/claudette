@@ -96,6 +96,23 @@ pub struct ConnectionManager {
     /// Ids [`Self::forget`] removed. Never supervised again (ids are UUIDs
     /// and never reused). Changed and checked only under the `links` lock.
     forgotten: Arc<Mutex<HashSet<String>>>,
+    /// When relayed sessions were left; see [`OpenTicket`].
+    left: Arc<Mutex<Left>>,
+}
+
+#[derive(Default)]
+struct Left {
+    all: u64,
+    ids: HashMap<String, u64>,
+}
+
+/// Taken when a relayed session starts to open. Opening takes seconds; if
+/// the user leaves the machine or turns the relay off meanwhile, the ticket
+/// is void and the finished session is closed instead of registered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenTicket {
+    all: u64,
+    id: u64,
 }
 
 impl ConnectionManager {
@@ -226,16 +243,44 @@ impl ConnectionManager {
         }
     }
 
+    fn left(&self) -> std::sync::MutexGuard<'_, Left> {
+        self.left.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// A relayed session `id` starts to open.
+    pub fn open_ticket(&self, id: &str) -> OpenTicket {
+        let left = self.left();
+        OpenTicket {
+            all: left.all,
+            id: left.ids.get(id).copied().unwrap_or_default(),
+        }
+    }
+
+    /// The user leaves `id`: void its open tickets, then [`Self::remove`] it.
+    /// In that order, so an open that finishes now is either refused or
+    /// already in place to be removed.
+    pub async fn leave(&self, id: &str) -> Option<Connection> {
+        *self.left().ids.entry(id.to_string()).or_default() += 1;
+        self.remove(id).await
+    }
+
+    /// Void every open ticket (the relay is turned off or removed).
+    pub fn void_open_tickets(&self) {
+        self.left().all += 1;
+    }
+
     /// Register `conn`, a relayed session that is already up, and run
     /// `watcher` to report its state ([`crate::relay_link`]). Whatever ran
     /// under that id is stopped and closed first. `watcher` gets its
     /// generation, the foreground kick, and whether it replaced a session
-    /// that was still registered.
+    /// that was still registered. `None`: `ticket` is void, and `conn` was
+    /// closed.
     pub(crate) async fn adopt<F>(
         &self,
+        ticket: OpenTicket,
         conn: Connection,
         watcher: impl FnOnce(u64, Arc<Notify>, bool) -> F,
-    ) -> ConnectionStatus
+    ) -> Option<ConnectionStatus>
     where
         F: Future<Output = ()> + Send + 'static,
     {
@@ -250,12 +295,21 @@ impl ConnectionManager {
         };
         let (raced, raced_link) = {
             let mut map = self.inner.write().await;
+            let mut links = self.links();
+            // Under the lock `leave` needs to remove the id.
+            if self.open_ticket(&id) != ticket {
+                drop(links);
+                drop(map);
+                for conn in [old, Some(conn)].into_iter().flatten() {
+                    close_within(conn.transport.as_ref()).await;
+                }
+                return None;
+            }
             // In place before the watcher reports `connected`: the webview
             // may send a request at once.
             let raced = map.insert(id.clone(), conn);
             let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
             let kick = Arc::new(Notify::new());
-            let mut links = self.links();
             let replaced = old.is_some() || raced.is_some();
             let task = tokio::spawn(watcher(generation, Arc::clone(&kick), replaced));
             let link = Link {
@@ -273,7 +327,7 @@ impl ConnectionManager {
         for conn in [old, raced].into_iter().flatten() {
             close_within(conn.transport.as_ref()).await;
         }
-        status
+        Some(status)
     }
 
     /// The status of `id` if it is supervised.
