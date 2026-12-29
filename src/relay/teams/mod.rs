@@ -29,7 +29,8 @@
 //! Team topics: the worker joins `team:<id>` for every listed team and
 //! leaves the ones no longer listed. A topic the relay closes (`phx_close`:
 //! the membership ended) is not rejoined until `team_list` drops the team
-//! and lists it again.
+//! and lists it again, the relay says this account left or was removed, or
+//! the socket reconnects (the push that said so may have been lost with it).
 
 mod invite;
 mod known;
@@ -238,6 +239,18 @@ struct St {
     live: HashSet<Uuid>,
     /// Closed by the relay (`phx_close`): not rejoined while still listed.
     closed: HashSet<Uuid>,
+    /// Teams the user asked to leave without the relay confirming it: the
+    /// reply was lost, or it says this account is not a member (#1374).
+    /// The next sync that started after the attempt settles it: a team no
+    /// longer listed was left and is forgotten; one still listed was not,
+    /// and stays known.
+    leaving: HashSet<Uuid>,
+    /// Teams with a `team_leave` sent and not answered here yet. A rejoin
+    /// takes a team out, so an answer that arrives after it, whichever it
+    /// is, no longer counts: it is about the membership before.
+    leaves_sent: HashSet<Uuid>,
+    /// The Channels client of the running worker, to leave team topics.
+    channels: Weak<ChannelsClient>,
     join_refused: HashMap<Uuid, String>,
     proposals: HashMap<Uuid, Proposal>,
     proposed: HashMap<Uuid, Role>,
@@ -273,6 +286,26 @@ impl St {
     /// ([`TeamsState::first_use_token`]).
     fn no_redeem_since(&self, token: Option<u64>) -> bool {
         token.is_some_and(|t| self.redeeming == 0 && self.redeems_begun == t)
+    }
+
+    /// Whether a redeem that failed without reading the list left `team`
+    /// to be quarantined by the next sync: hidden until then (#1374).
+    fn awaits_quarantine(&self, team: &Uuid) -> bool {
+        self.quarantine_baseline
+            .as_ref()
+            .is_some_and(|b| !b.contains(team))
+    }
+
+    /// Stop showing `team` and leave its topic now, which ends this
+    /// device's presence there without waiting for the relay's close.
+    fn hide_team(&mut self, team: Uuid) {
+        self.list.teams.retain(|t| t.team_id != team);
+        self.joined.remove(&team);
+        self.live.remove(&team);
+        self.presence.remove(&team);
+        if let Some(ch) = self.channels.upgrade() {
+            let _ = ch.leave(&team_topic(team));
+        }
     }
 }
 
@@ -367,6 +400,7 @@ impl TeamsState {
     }
 
     pub(super) fn start_worker(&self, inner: Arc<Inner>, channels: &Arc<ChannelsClient>) {
+        self.lock().channels = Arc::downgrade(channels);
         let rx = channels.subscribe();
         let task = tokio::spawn(run_worker(inner, Arc::downgrade(channels), rx));
         if let Some(old) = self
@@ -407,6 +441,10 @@ impl TeamsState {
                 st.presence.clear();
                 st.live.clear();
                 st.join_refused.clear();
+                // A `team_member_left` lost with the connection is not sent
+                // again, so a close must not outlive the socket it came on:
+                // the relay refuses the join if the account is still out.
+                st.closed.clear();
                 self.publish(&st);
                 false
             }
@@ -426,8 +464,13 @@ impl TeamsState {
                     st.joined.remove(&team);
                     st.live.remove(&team);
                     st.presence.remove(&team);
-                    st.join_refused
-                        .insert(team, error.code.as_str().to_string());
+                    // Refused because the account is out of the team, which
+                    // a sync saw first: kept, it would outlive an invite
+                    // back (#1374).
+                    if st.list.teams.iter().any(|t| t.team_id == team) {
+                        st.join_refused
+                            .insert(team, error.code.as_str().to_string());
+                    }
                     self.publish(&st);
                     // No sync request: a refused join must not loop.
                     true
@@ -566,6 +609,13 @@ impl TeamsState {
                     st.list.teams.retain(|t| t.team_id != *team_id);
                     st.presence.remove(team_id);
                     st.live.remove(team_id);
+                    // The close of its topic, if it came first, belongs to
+                    // the membership that ended: were it kept, an invite
+                    // back before the next committed sync would never join
+                    // the topic (#1374).
+                    st.closed.remove(team_id);
+                    // So does a refused join.
+                    st.join_refused.remove(team_id);
                 } else if let Some(t) = st.list.teams.iter_mut().find(|t| t.team_id == *team_id) {
                     t.members.retain(|m| m.account_id != *account_id);
                     t.shared_devices.retain(|d| d.account_id != *account_id);
@@ -606,6 +656,19 @@ impl TeamsState {
             Some(b) => b.intersection(&before).copied().collect(),
             None => before,
         });
+        // Hidden from now on, not from that sync: the relay chooses when
+        // one succeeds.
+        let hidden: Vec<Uuid> = st
+            .list
+            .teams
+            .iter()
+            .map(|t| t.team_id)
+            .filter(|t| st.awaits_quarantine(t))
+            .collect();
+        for t in hidden {
+            st.hide_team(t);
+        }
+        self.publish(&st);
         drop(st);
         self.request_sync();
     }
@@ -623,7 +686,8 @@ impl TeamsState {
     /// not the relay pushes `team_member_left`, and cannot remember the
     /// team again. The relay's close of the team topic is forgotten too, so
     /// that a rejoin joins the topic again. The row is deleted outside the
-    /// lock.
+    /// lock. Does nothing if the account joined the team again since the
+    /// leave was sent.
     pub(super) fn forget_left_team(
         &self,
         pins: &super::pins::PinStore,
@@ -631,31 +695,100 @@ impl TeamsState {
     ) -> Result<(), RelayError> {
         {
             let mut st = self.lock();
+            if !st.leaves_sent.remove(&team_id) {
+                return Ok(());
+            }
             st.epoch += 1;
             st.list.teams.retain(|t| t.team_id != team_id);
             st.presence.remove(&team_id);
             st.live.remove(&team_id);
             st.closed.remove(&team_id);
+            st.join_refused.remove(&team_id);
+            st.leaving.remove(&team_id);
             st.known.forget(team_id);
             self.publish(&st);
         }
+        self.forget_known(pins, team_id)
+    }
+
+    /// Delete `team_id` from the known teams, outside the lock.
+    fn forget_known(&self, pins: &super::pins::PinStore, team_id: Uuid) -> Result<(), RelayError> {
         let forgotten = pins.forget_known_team(team_id);
-        // Again, for a sync that listed the team anew meanwhile: the copy
-        // never holds a team the table does not.
+        // After the delete too, for a sync that listed the team anew
+        // meanwhile: the copy never holds a team the table does not.
         self.lock().known.forget(team_id);
         forgotten
     }
 
-    /// `team_id` was quarantined, which removed it from the known teams.
-    pub(super) fn quarantined(&self, team_id: Uuid) {
-        self.lock().known.forget(team_id);
+    /// A `team_leave` for `team_id` is about to be sent.
+    pub(super) fn leave_sent(&self, team_id: Uuid) {
+        self.lock().leaves_sent.insert(team_id);
     }
 
-    /// A redeem joined `team_id`: a pending baseline must not quarantine it.
+    /// The relay refused the leave, and the account is still in the team.
+    pub(super) fn leave_refused(&self, team_id: Uuid) {
+        self.lock().leaves_sent.remove(&team_id);
+    }
+
+    /// The user asked to leave `team_id` and the relay did not confirm it
+    /// ([`St::leaving`]). The epoch is bumped so that only a sync that
+    /// starts from here on settles it. Nothing is recorded if the account
+    /// joined the team again since the leave was sent.
+    pub(super) fn leave_unconfirmed(&self, team_id: Uuid) {
+        let mut st = self.lock();
+        if !st.leaves_sent.remove(&team_id) {
+            return;
+        }
+        st.epoch += 1;
+        st.leaving.insert(team_id);
+        drop(st);
+        self.request_sync();
+    }
+
+    /// A redeem may have joined a team it could not name (its reply was
+    /// lost): it may be one the user tried to leave before, so none of
+    /// those leaves is acted on any more.
+    pub(super) fn void_unconfirmed_leaves(&self) {
+        let mut st = self.lock();
+        st.leaving.clear();
+        st.leaves_sent.clear();
+    }
+
+    /// The sync quarantined `team_id`, which removed it from the known
+    /// teams. Not shown any more, even if this sync commits nothing.
+    fn quarantined(&self, team_id: Uuid) {
+        let mut st = self.lock();
+        st.hide_team(team_id);
+        st.known.forget(team_id);
+        self.publish(&st);
+    }
+
+    /// A failed redeem quarantined `team_id`: it is known and shown no
+    /// longer. The epoch is bumped, so a sync that read the quarantine
+    /// table before commits nothing (#1374).
+    pub(super) fn quarantined_by_redeem(&self, team_id: Uuid) {
+        let mut st = self.lock();
+        st.epoch += 1;
+        st.hide_team(team_id);
+        st.known.forget(team_id);
+        self.publish(&st);
+    }
+
+    /// Whether `team_id` is hidden while a failed redeem waits for a sync
+    /// to quarantine what it joined ([`St::awaits_quarantine`]).
+    pub(super) fn is_awaiting_quarantine(&self, team_id: Uuid) -> bool {
+        self.lock().awaits_quarantine(&team_id)
+    }
+
+    /// A redeem joined `team_id`: a pending baseline must not quarantine
+    /// it, and an earlier leave of it is over.
     pub(super) fn joined_by_redeem(&self, team_id: Uuid) {
-        if let Some(b) = self.lock().quarantine_baseline.as_mut() {
+        let mut st = self.lock();
+        if let Some(b) = st.quarantine_baseline.as_mut() {
             b.insert(team_id);
         }
+        st.leaving.remove(&team_id);
+        st.leaves_sent.remove(&team_id);
     }
 
     /// A token for [`Self::may_pin_since`], taken before a sync reads
@@ -936,9 +1069,16 @@ enum Synced {
     Stale,
 }
 
-/// Read the known teams once, outside the lock, for [`KnownTeams`].
+/// Read the known teams, outside the lock, for [`KnownTeams`]. Read anew
+/// by every sync: another process on the same database (a second instance
+/// of the app) may have removed one since (#1374).
 fn load_known(inner: &Inner) {
-    let Some(ticket) = inner.teams.lock().known.wants_load() else {
+    let ticket = {
+        let mut st = inner.teams.lock();
+        st.known.invalidate();
+        st.known.wants_load()
+    };
+    let Some(ticket) = ticket else {
         return;
     };
     match inner.pins.known_teams() {
@@ -1074,8 +1214,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         contacts.insert(account, c);
     }
 
-    let listed: HashSet<Uuid> = list.teams.iter().map(|t| t.team_id).collect();
-    let (to_join, to_leave) = {
+    let (to_join, to_leave, left) = {
         let mut st = teams.lock();
         if st.epoch != epoch {
             return Synced::Stale;
@@ -1085,6 +1224,24 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         // shown nor remembered. Its guard asks for the next sync.
         if settled && !st.no_redeem_since(first_use) {
             return Synced::Stale;
+        }
+        // The redeem this sync ran into has ended: it may have quarantined
+        // a team listed here, or left that to a sync that can (#1374).
+        if first_use.is_none() && st.redeeming == 0 {
+            return Synced::Stale;
+        }
+        // A redeem that failed without reading the list left this to a
+        // settled sync; until one comes, what it may have joined is hidden.
+        list.teams.retain(|t| !st.awaits_quarantine(&t.team_id));
+        let listed: HashSet<Uuid> = list.teams.iter().map(|t| t.team_id).collect();
+        // Leaves the relay never confirmed: this list was read after them.
+        // One that is still listed did not happen.
+        let mut left: Vec<Uuid> = Vec::new();
+        if settled {
+            left.extend(st.leaving.drain().filter(|t| !listed.contains(t)));
+            for t in &left {
+                st.known.forget(*t);
+            }
         }
         // Teams seen while no redeem was being decided are known from now
         // on: a relay hiding one later cannot make it look new to a failing
@@ -1115,6 +1272,7 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         st.verified_by = verified_by;
         // A team that dropped off the list may be rejoined if it returns.
         st.closed.retain(|t| listed.contains(t));
+        st.join_refused.retain(|t, _| listed.contains(t));
         let to_join: Vec<Uuid> = listed
             .iter()
             .filter(|t| {
@@ -1138,8 +1296,13 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         }
         st.presence.retain(|t, _| listed.contains(t));
         teams.publish(&st);
-        (to_join, to_leave)
+        (to_join, to_leave, left)
     };
+    for t in left {
+        if let Err(e) = teams.forget_known(&inner.pins, t) {
+            tracing::warn!(target: "claudette::relay", team = %t, error = %e, "could not forget a team the user left");
+        }
+    }
     for t in to_leave {
         let _ = ch.leave(&team_topic(t));
     }
@@ -1149,6 +1312,11 @@ async fn sync(inner: &Inner, ch: &ChannelsClient) -> Synced {
         let _ = ch
             .join(&team_topic(t), json!({"app_version": inner.app_version}))
             .await;
+        // Quarantined between the commit above and the join: its own leave
+        // of the topic came too early.
+        if !teams.lock().joined.contains(&t) {
+            let _ = ch.leave(&team_topic(t));
+        }
     }
     Synced::Done
 }
