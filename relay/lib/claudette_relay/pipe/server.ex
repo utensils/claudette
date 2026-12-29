@@ -60,7 +60,7 @@ defmodule ClaudetteRelay.Pipe.Server do
       {nil, _} ->
         {:reply, :error, state}
 
-      {{role, _device}, tickets} ->
+      {{role, device}, tickets} ->
         Registry.unregister(@index, {:ticket, hash})
         state = %{state | tickets: tickets}
 
@@ -70,7 +70,7 @@ defmodule ClaudetteRelay.Pipe.Server do
           Process.monitor(end_pid)
           ends = Map.put(state.ends, role, end_pid)
           state = %{state | ends: ends}
-          pipe = pipe_info(state, role)
+          pipe = pipe_info(state, role, device)
 
           case ends do
             %{initiator: i, responder: r} ->
@@ -130,10 +130,11 @@ defmodule ClaudetteRelay.Pipe.Server do
     {:stop, :normal, state}
   end
 
-  defp pipe_info(state, role),
+  defp pipe_info(state, role, device),
     do: %{
       pipe_id: state.pipe_id,
       role: role,
+      device: device,
       server: self(),
       counters: state.counters,
       guest_account: state.guest_account

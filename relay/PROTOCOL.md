@@ -315,7 +315,7 @@ Authorization: Bearer cra_...            (device-bound)
 
 The requesting device's own tokens are revoked too. It gets new ones through 5.4.
 
-Revoking a device in the device log (6.5) also revokes every token bound to that device. **Every** revocation, whether by this endpoint, refresh reuse, a revoke record or recovery, closes the affected control sockets with close code `4010`, reason `token_revoked`. No token outlives its device: the relay re-checks that the device is active, in the same transaction, whenever it issues tokens.
+Revoking a device in the device log (6.5) also revokes every token bound to that device. **Every** revocation, whether by this endpoint, refresh reuse, a revoke record or recovery, closes the affected control sockets with close code `4010`, reason `token_revoked`. No token outlives its device: the relay re-checks that the device is active, in the same transaction, whenever it issues tokens. It also re-checks when a token is **used**, so a revoke whose clean-up failed still holds: a bearer token whose device is not active is refused with `401 token_revoked` (the mailbox answers `403 device_revoked`, 21.6), a join or a `device:` event on a control socket still open is answered `device_revoked` and the socket is closed with `4010`, and a pipe ticket of such a device closes the pipe with `4010`.
 
 ### 5.2 Invite-code sign-in
 

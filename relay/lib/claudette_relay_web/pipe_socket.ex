@@ -11,7 +11,7 @@ defmodule ClaudetteRelayWeb.PipeSocket do
 
   @behaviour WebSock
 
-  alias ClaudetteRelay.{Config, Pipe}
+  alias ClaudetteRelay.{Config, Devices, Pipe}
   alias ClaudetteRelay.Pipe.{Quota, Server}
   alias ClaudetteRelay.Protocol.Encoding
 
@@ -52,12 +52,19 @@ defmodule ClaudetteRelayWeb.PipeSocket do
       Process.monitor(pipe.server)
       state = Map.put(state, :inflight_max, Config.policy(:pipe_inflight_bytes))
 
-      case status do
-        :waiting ->
+      # A revoke closes the device's pipes only as a side effect, which may
+      # have failed, so a ticket is not enough. Checked after the claim: a
+      # revoke that commits later finds this end registered and closes it.
+      cond do
+        Devices.active_device(pipe.device) == nil ->
+          Server.close_all(pipe.server, 4010)
+          stop(4010, state)
+
+        status == :waiting ->
           {:push, {:text, Jason.encode!(%{status: "waiting"})},
            %{state | phase: :waiting, pipe: pipe}}
 
-        :paired ->
+        status == :paired ->
           {:push, {:text, paired(pipe)}, %{state | phase: :paired, pipe: pipe, peer: pipe.peer}}
       end
     else

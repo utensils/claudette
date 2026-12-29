@@ -167,7 +167,15 @@ defmodule ClaudetteRelay.Tokens do
   defp device_active?(_account_id, nil), do: true
 
   defp device_active?(account_id, device_id),
-    do: match?(%{account_id: ^account_id}, Devices.active_device(device_id))
+    do: Devices.active_in_account?(account_id, device_id)
+
+  @doc """
+  Whether the token's device may still act: true for a pre-enrolment token
+  (no device yet), otherwise whether the device is active in the token's
+  account.
+  """
+  def device_active?(%Token{account_id: account_id, device_id: device_id}),
+    do: device_active?(account_id, device_id)
 
   @doc "Whether the token row exists and is not revoked."
   def live?(token_id),
