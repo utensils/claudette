@@ -2071,7 +2071,8 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | The rate-limit table in 15 was split by the Keying and Retention paragraphs; rows moved back into the table | 15 | editorial |
 | Connect offers from unpinned accounts get no answer and no prompt; the TOFU prompt for them is removed; other accounts are trusted only through team membership (pinned via their logs) and host grants (D66) | 6.7, 8.2, 12.3, 17.2, 17.4 | lead decision on #1167 |
 | An invalid peer log at `hello` counts as a rollback (fail closed) | 6.6, 10.5 | #1168, lead decision on #1167 |
-| After 10 consecutive socket refusals with the same code, `signature_invalid` or `nonce_invalid`, a client retries only about every 15 minutes and says why, instead of stopping with `relay_refused` as first decided: a host that stopped could not learn of revocations | 7.2, 11.5, 15 | #1169, lead decision on #1167 |
+| Non-token socket refusals stop after N consecutive attempts with the typed stop reason `relay_refused`; client gap tracked in #1169 | 7.2 | lead decision on #1167 |
+| Replaces the row above: after 10 consecutive socket refusals with the same code, `signature_invalid` or `nonce_invalid`, a client retries only about every 15 minutes and says why. It does not stop, and there is no `relay_refused` stop reason: a host that stopped could not learn of revocations | 7.2, 11.5, 15 | #1169 (security review) |
 | A sender MUST NOT send a `null` hello head; `too_many_invites` must name the cap hit; both tracked in #1170 | 10.5, 16 | lead decision on #1167 |
 | Both as built: a guest with no own pin sends no connect request, a host with none closes the pipe without a `hello`; each `too_many_invites` cap has its own message | 10.5, 16 | #1170 |
 | Team invites may expire up to 7 days plus the 120 s skew allowance, as intended | 12.3, 15 | lead decision on #1167 |
