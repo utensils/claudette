@@ -402,18 +402,16 @@ defmodule ClaudetteRelay.Teams do
 
   # Targeted invites waiting for this account. A device that was offline when
   # `team_invited` was pushed learns of them here (pushes are not replayed, 7.3).
+  # Void ones are left out, as in the caps, so the per-target cap also bounds
+  # this list.
   defp pending_invites(account_id) do
-    now = DateTime.utc_now()
-
     Repo.all(
-      from i in TeamInvite,
+      from [i, _d] in open_invites_query(),
         join: t in Team,
         on: t.id == i.team_id,
         join: a in Account,
         on: a.id == i.inviter_account_id,
-        where:
-          i.target_account_id == ^account_id and is_nil(i.used_at) and is_nil(i.declined_at) and
-            i.expires_at > ^now,
+        where: i.target_account_id == ^account_id,
         order_by: [asc: i.inserted_at, asc: i.id],
         select: {i, t.name, a.display_name}
     )
@@ -685,30 +683,26 @@ defmodule ClaudetteRelay.Teams do
   defp member_count(team_id),
     do: Repo.aggregate(from(m in TeamMember, where: m.team_id == ^team_id), :count)
 
-  defp open_invites(team_id) do
-    now = DateTime.utc_now()
-
-    Repo.aggregate(
-      from(i in TeamInvite,
-        where:
-          i.team_id == ^team_id and is_nil(i.used_at) and is_nil(i.declined_at) and
-            i.expires_at > ^now
-      ),
-      :count
-    )
-  end
+  defp open_invites(team_id),
+    do: Repo.aggregate(from(i in open_invites_query(), where: i.team_id == ^team_id), :count)
 
   defp open_targeted(target, team_id \\ nil) do
-    now = DateTime.utc_now()
-
-    query =
-      from i in TeamInvite,
-        where:
-          i.target_account_id == ^target and is_nil(i.used_at) and is_nil(i.declined_at) and
-            i.expires_at > ^now
-
+    query = from i in open_invites_query(), where: i.target_account_id == ^target
     query = if team_id, do: where(query, [i], i.team_id == ^team_id), else: query
     Repo.aggregate(query, :count)
+  end
+
+  # Invites that can still be redeemed. A void one (its inviter device is no
+  # longer active, see `inviter_active?/1`) keeps its row until the sweeper
+  # takes it, but holds no slot of the caps and is not listed. Voiding is
+  # permanent, so a slot freed here is never claimed back.
+  defp open_invites_query do
+    now = DateTime.utc_now()
+
+    from i in TeamInvite,
+      join: d in subquery(active_devices()),
+      on: d.device_id == i.inviter_device_id and d.account_id == i.inviter_account_id,
+      where: is_nil(i.used_at) and is_nil(i.declined_at) and i.expires_at > ^now
   end
 
   # Active devices of each account's current log epoch.
