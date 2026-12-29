@@ -175,11 +175,6 @@ export interface UiSlice {
   /** Width of the pane beside the chat, in pixels. UI-only, never persisted. */
   documentPaneWidth: number;
   setDocumentPaneWidth: (width: number) => void;
-  /** UI-only, never persisted: the repository whose all-factories page is
-   *  showing in place of the Dashboard (a click on a project's factory group
-   *  header). Any navigation to a workspace, project or the Dashboard clears it. */
-  factoryPortfolioRepoId: string | null;
-  openFactoryPortfolio: (repositoryId: string) => void;
   pushSettingsOverlay: () => void;
   popSettingsOverlay: () => void;
   claudeAuthFailure: ClaudeAuthFailureState | null;
@@ -476,12 +471,6 @@ export const createUiSlice: StateCreator<AppState, [], [], UiSlice> = (
   documentPaneWorkspaceId: null,
   documentPaneWidth: DEFAULT_DOCUMENT_PANE_WIDTH,
   setDocumentPaneWidth: (width) => set({ documentPaneWidth: width }),
-  factoryPortfolioRepoId: null,
-  openFactoryPortfolio: (repositoryId) => {
-    // Leaves the open workspace the way the Dashboard does, then marks the page.
-    get().selectWorkspace(null);
-    set({ factoryPortfolioRepoId: repositoryId, selectedRepositoryId: null, schedulerOpen: false });
-  },
   closeSettings: () => {
     leaveSettingsSection(() =>
       set({

@@ -61,9 +61,9 @@ function row(id: string, over: Partial<FactoryOverviewRow> = {}): FactoryOvervie
   };
 }
 
-async function render() {
+async function render(props?: { repositoryId?: string; className?: string }) {
   await act(async () => {
-    root.render(<FactoriesTile />);
+    root.render(<FactoriesTile {...props} />);
   });
   // The tile's contents load lazily once a factory runs (T16).
   await act(async () => {
@@ -138,6 +138,36 @@ describe("FactoriesTile", () => {
     mocks.getFactoriesPortfolio.mockRejectedValue({ code: "invalid", message: "bad since" });
     await render();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('load_error{"message":"bad since"}');
+  });
+
+  it("renders nothing when scoped to a repository with no active or paused factories", async () => {
+    useAppStore.setState({
+      factories: [
+        makeFactory("other", { repository_id: "repo-2", status: "active" }),
+        makeFactory("done", { repository_id: "repo-1", status: "completed" }),
+      ],
+    });
+    await render({ repositoryId: "repo-1" });
+    expect(container.innerHTML).toBe("");
+    expect(mocks.getFactoriesPortfolio).not.toHaveBeenCalled();
+  });
+
+  it("shows only that repository's factories when scoped to a repository", async () => {
+    useAppStore.setState({
+      factories: [
+        makeFactory("a", { repository_id: "repo-1", status: "active" }),
+        makeFactory("b", { repository_id: "repo-2", status: "active" }),
+      ],
+    });
+    mocks.getFactoriesPortfolio.mockResolvedValue(
+      portfolio([
+        row("a", { repository_id: "repo-1" }),
+        row("b", { repository_id: "repo-2" }),
+      ]),
+    );
+    await render({ repositoryId: "repo-1" });
+    const rows = [...container.querySelectorAll<HTMLElement>("tbody tr")];
+    expect(rows.map((r) => r.dataset.factoryId)).toEqual(["a"]);
   });
 });
 

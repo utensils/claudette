@@ -49,7 +49,6 @@ const onDashboard = {
   selectedRepositoryId: null,
   schedulerOpen: false,
   documentsOpen: false,
-  factoryPortfolioRepoId: null,
 };
 
 let container: HTMLElement;
@@ -101,7 +100,6 @@ describe("SidebarNav", () => {
       ["the dashboard", {}, ["Dashboard"]],
       ["a project page", { selectedRepositoryId: "r1" }, []],
       ["a workspace", { selectedWorkspaceId: "w1" }, []],
-      ["a factory page", { factoryPortfolioRepoId: "r1" }, []],
       ["Documents", { documentsOpen: true }, ["Documents"]],
       ["Scheduled", { schedulerOpen: true }, ["Scheduled"]],
       ["Documents over a workspace", { selectedWorkspaceId: "w1", documentsOpen: true }, ["Documents"]],

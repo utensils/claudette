@@ -6,6 +6,7 @@ import { useScmProvider } from "../../hooks/useScmProvider";
 import type { Repository } from "../../types/repository";
 import type { DashboardEntry, NeedsYouItem } from "../dashboard/dashboardModel";
 import { WelcomeEmptyState } from "../layout/WelcomeEmptyState";
+import { FactoriesTile } from "../factory/dashboard/FactoriesTile";
 import { ActiveWorkspaceStrip } from "./ActiveWorkspaceStrip";
 import { ArchivedWorkspacesTab } from "./ArchivedWorkspacesTab";
 import { ProjectHeader } from "./ProjectHeader";
@@ -88,6 +89,7 @@ export function ProjectPage({
       ) : (
         <ActiveWorkspaceStrip entries={entries} needsYou={needsYou} onOpen={onOpenWorkspace} />
       )}
+      <FactoriesTile repositoryId={repo.id} className={styles.factoriesPanel} />
       {issuesEnabled && provider && <RepoIssuesSection repoId={repo.id} />}
       <ProjectTabs
         label={t("project_tabs_label")}
