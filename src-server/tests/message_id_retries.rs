@@ -8,11 +8,13 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use claudette::bots::model::{Bot, BotPermission};
 use claudette::db::Database;
 use claudette::model::{ChatMessage, ChatRole, Repository, Workspace, WorkspaceStatus};
 use claudette::ops::photos::{SendOnce, SendOutcome, duplicate_reply, send_once};
 use claudette::remote_access::scope::Scope;
 use claudette::remote_access::{AuthorizedCall, CallerContext, Role, authorize};
+use claudette::workflow::store::ClaimOwner;
 use claudette_server::host::dispatch_attributed;
 use claudette_server::ws::{AgentSessionState, QueuedMessage, ServerState};
 use claudette_server::{RpcHost, StandaloneHost};
@@ -447,6 +449,90 @@ async fn a_failed_photo_send_is_sent_again_and_keeps_its_author() {
 
 // 5. Accepted into the server's queue, not stored yet.
 
+/// The headless server with a session of `w`'s chat, where these messages wait
+/// after a turn.
+async fn server(w: &World, queue: &[&str]) -> StandaloneHost {
+    let dir = w.host.db_path.parent().unwrap();
+    // No agent can start here.
+    let worktree = dir.join("gone");
+    Database::open(&w.host.db_path)
+        .unwrap()
+        .update_workspace_status("w", &WorkspaceStatus::Active, worktree.to_str())
+        .unwrap();
+    let state = ServerState::new(w.host.db_path.clone(), dir.join("workspaces"));
+    let queued = |id: &&str| QueuedMessage {
+        content: (*id).into(),
+        message_id: Some((*id).into()),
+        mentioned_files: Vec::new(),
+    };
+    let session = AgentSessionState {
+        workspace_id: "w".into(),
+        session_id: "cli".into(),
+        turn_count: 1,
+        active_pid: None,
+        custom_instructions: None,
+        session_resolved_env: Default::default(),
+        persistent_session: None,
+        pending_permissions: Default::default(),
+        pending_message_queue: queue.iter().map(queued).collect(),
+        queue_ticket: Some(1),
+        spawn_signature: String::new(),
+        session_allowed_tools: Vec::new(),
+        session_plan_mode: false,
+        session_exited_plan: false,
+    };
+    state.agents.write().await.insert(w.chat.clone(), session);
+    StandaloneHost {
+        state: Arc::new(state),
+    }
+}
+
+async fn send_to(
+    host: &StandaloneHost,
+    caller: &CallerContext,
+    chat: &str,
+    id: &str,
+) -> Result<Value, String> {
+    let params = json!({"chat_session_id": chat, "message_id": id, "content": "hi"});
+    let call = authorize(caller, PLAIN, params).unwrap();
+    dispatch_attributed(host, call).await.map_err(|e| e.message)
+}
+
+/// What the queue holds now, by id.
+async fn queue(host: &StandaloneHost, chat: &str) -> Vec<String> {
+    let agents = host.state.agents.read().await;
+    let queue = agents[chat].pending_message_queue.iter();
+    queue.map(|m| m.message_id.clone().unwrap()).collect()
+}
+
+/// The app has a bot that edits files in the workspace.
+fn a_bot_works(w: &World) {
+    let db = Database::open(&w.host.db_path).unwrap();
+    let bot_chat = db.create_chat_session("w").unwrap().id;
+    let bot = Bot {
+        permission: BotPermission::Full,
+        ..Default::default()
+    };
+    let bot = json!({"source": "app", "agent": bot.agent, "bot": bot, "instructions": ""});
+    let conn = rusqlite::Connection::open(&w.host.db_path).unwrap();
+    conn.execute_batch(&format!(
+        "INSERT INTO workflow_runs (id, workspace_id, origin_kind, definition_json, bots_json,
+             state_version, state_json, status, created_at, updated_at)
+         VALUES ('run', 'w', 'chat_session', '{{}}', '{{}}', 1, '{{}}', 'running', 't', 't');
+         INSERT INTO workflow_run_agents (run_id, action_id, step, visit, round, attempt, bot,
+             bot_json, chat_session_id, status, created_at)
+         VALUES ('run', 'a', 's', 1, 1, 1, 'bot', '{}', '{bot_chat}', 'working', 't');
+         INSERT INTO workflow_actions (run_id, action_id, step, kind, action_json, status,
+             claimed_by, created_at)
+         VALUES ('run', 'a', 's', 'agent', '{{}}', 'claimed', '{}', 't');",
+        bot,
+        ClaimOwner::new(),
+    ))
+    .unwrap();
+    let refused = claudette::workflow::workspace_turn::check_recorded(&db, &w.chat);
+    assert!(refused.is_err(), "the bot has the workspace");
+}
+
 /// The headless server puts a message behind the ones that wait for a bot
 /// and stores it when its turn comes. The sender's retry is answered as the
 /// first send was. Queued again, the second copy would fail to store and
@@ -454,62 +540,75 @@ async fn a_failed_photo_send_is_sent_again_and_keeps_its_author() {
 #[tokio::test]
 async fn a_retry_of_a_message_that_waits_in_the_queue_is_not_queued_again() {
     let w = world(&[]);
-    let worktree = tempfile::tempdir().unwrap();
-    let db = Database::open(&w.host.db_path).unwrap();
-    db.update_workspace_status(
-        "w",
-        &WorkspaceStatus::Active,
-        Some(worktree.path().to_str().unwrap()),
-    )
-    .unwrap();
-    let state = Arc::new(ServerState::new(
-        w.host.db_path.clone(),
-        worktree.path().join("w"),
-    ));
-    let queued = |id: &str| QueuedMessage {
-        content: id.into(),
-        message_id: Some(id.into()),
-        mentioned_files: Vec::new(),
-    };
-    state.agents.write().await.insert(
-        w.chat.clone(),
-        AgentSessionState {
-            workspace_id: "w".into(),
-            session_id: "cli".into(),
-            turn_count: 1,
-            active_pid: None,
-            custom_instructions: None,
-            session_resolved_env: Default::default(),
-            persistent_session: None,
-            pending_permissions: Default::default(),
-            pending_message_queue: [queued("m0")].into(),
-            queue_ticket: Some(1),
-            spawn_signature: String::new(),
-            session_allowed_tools: Vec::new(),
-            session_plan_mode: false,
-            session_exited_plan: false,
-        },
-    );
-    let host = StandaloneHost {
-        state: Arc::clone(&state),
-    };
-    let send = |id: &'static str| {
-        let params = json!({"chat_session_id": w.chat, "message_id": id, "content": "hi"});
-        let call = authorize(&phone(), PLAIN, params).unwrap();
-        dispatch_attributed(&host, call)
-    };
-    let first = send("m1").await.map_err(|e| e.message).unwrap();
-    let retry = send("m1").await.map_err(|e| e.message).unwrap();
+    let host = server(&w, &["m0"]).await;
+    let first = send_to(&host, &phone(), &w.chat, "m1").await.unwrap();
+    let retry = send_to(&host, &phone(), &w.chat, "m1").await.unwrap();
     assert_eq!(retry, first);
-    send("m2").await.map_err(|e| e.message).unwrap();
+    send_to(&host, &phone(), &w.chat, "m2").await.unwrap();
+    assert_eq!(queue(&host, &w.chat).await, ["m0", "m1", "m2"]);
+    assert_eq!(w.author().as_deref(), Some("Phone"), "it keeps its author");
+}
 
-    let agents = state.agents.read().await;
-    let ids: Vec<_> = agents[&w.chat]
-        .pending_message_queue
-        .iter()
-        .map(|m| m.message_id.as_deref().unwrap())
-        .collect();
-    assert_eq!(ids, ["m0", "m1", "m2"]);
-    let rows = db.message_attributions(&["m1"]).unwrap();
-    assert_eq!(rows["m1"].device_name, "Phone", "it keeps its author");
+/// `m0` was taken from the queue and its turn runs: nobody holds the ticket,
+/// and `m1` still waits.
+#[tokio::test]
+async fn a_retry_of_a_queued_message_during_the_turn_before_it_is_not_sent() {
+    let w = world(&[]);
+    let host = server(&w, &["m0"]).await;
+    let first = send_to(&host, &phone(), &w.chat, "m1").await.unwrap();
+    {
+        let mut agents = host.state.agents.write().await;
+        let session = agents.get_mut(&w.chat).unwrap();
+        session.queue_ticket = None;
+        session.active_pid = Some(7);
+        session.pending_message_queue.pop_front();
+    }
+    let retry = send_to(&host, &phone(), &w.chat, "m1").await;
+    assert_eq!(retry, Ok(first));
+    assert_eq!(queue(&host, &w.chat).await, ["m1"]);
+    let db = Database::open(&w.host.db_path).unwrap();
+    assert_eq!(db.chat_session_of_message("m1").unwrap(), None);
+    assert_eq!(w.author().as_deref(), Some("Phone"));
+}
+
+/// A refused retry would drop the record of who sent the message, and it
+/// would then be stored as the owner's.
+#[tokio::test]
+async fn a_retry_of_a_queued_message_while_a_bot_works_keeps_its_author() {
+    let w = world(&[]);
+    let host = server(&w, &["m0"]).await;
+    let first = send_to(&host, &phone(), &w.chat, "m1").await.unwrap();
+    a_bot_works(&w);
+    let retry = send_to(&host, &phone(), &w.chat, "m1").await;
+    assert_eq!(w.author().as_deref(), Some("Phone"));
+    assert_eq!(retry, Ok(first));
+    assert_eq!(queue(&host, &w.chat).await, ["m0", "m1"]);
+    // A new message is refused, and leaves nothing behind.
+    send_to(&host, &phone(), &w.chat, "m2").await.unwrap_err();
+    let db = Database::open(&w.host.db_path).unwrap();
+    assert!(db.message_attributions(&["m2"]).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_queued_message_id_is_refused_to_another_sender() {
+    let other = CallerContext::paired_session("pairing-2", "Phone", Role::Owner);
+    for bot in [false, true] {
+        let w = world(&[]);
+        let host = server(&w, &["m0"]).await;
+        send_to(&host, &phone(), &w.chat, "m1").await.unwrap();
+        if bot {
+            a_bot_works(&w);
+            // The sender's own retry leaves the record that refuses others.
+            let _ = send_to(&host, &phone(), &w.chat, "m1").await;
+        }
+        for (caller, chat) in [
+            (&other, &w.chat),
+            (&relayed("s", "device-1"), &w.chat),
+            (&phone(), &w.other_chat),
+        ] {
+            let refused = send_to(&host, caller, chat, "m1").await;
+            assert_eq!(refused.unwrap_err(), REFUSED, "bot: {bot}");
+        }
+        assert_eq!(queue(&host, &w.chat).await, ["m0", "m1"]);
+    }
 }

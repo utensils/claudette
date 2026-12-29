@@ -804,7 +804,24 @@ async fn handle_send_chat_message(
     backend_id: Option<String>,
     mentioned_files: Option<Vec<String>>,
 ) -> Result<serde_json::Value, String> {
+    // A sender that got no reply sends again under the same id. Before all
+    // that can fail: an error would drop the record of who sent the message
+    // that waits, and it would be stored as the owner's.
+    if let Some(id) = &message_id
+        && crate::queued::is_accepted(state, chat_session_id, id).await
+    {
+        return Ok(json!(null));
+    }
     let db = open_db(state)?;
+    // Stored since the claim looked: it must not join the queue below.
+    if let Some(id) = &message_id
+        && db
+            .chat_session_of_message(id)
+            .map_err(|e| e.to_string())?
+            .is_some()
+    {
+        return Err(claudette::attribution::ClaimError::AlreadyStored.to_string());
+    }
 
     let chat_session_id = chat_session_id.to_string();
     let chat_session = db
@@ -900,11 +917,6 @@ async fn handle_send_chat_message(
     if let Some(session) = agents.get_mut(&chat_session_id)
         && crate::queued::waits(session)
     {
-        // A repeat gets the first one's answer. An error would drop the
-        // record of who sent the message that waits.
-        if crate::queued::holds(session, &message_id) {
-            return Ok(json!(null));
-        }
         session.pending_message_queue.push_back(QueuedMessage {
             content: content.to_string(),
             message_id: Some(message_id),

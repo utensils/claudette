@@ -49,6 +49,8 @@ async-trait = "0.1"
 
 [dev-dependencies]
 claudette = { path = "..", features = ["relay-test-support"] }
+# Writes the rows of a working bot, which only the app's executor can.
+rusqlite = "0.34"
 tempfile = "3"
 # The relay e2e suite reads the content host's response headers (#1285).
 # Already in the tree through `claudette`.

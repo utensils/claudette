@@ -56,6 +56,8 @@ pub struct ServerState {
     /// Each chat's plan mode and model as its last turn here ran with them,
     /// reported on `get_chat_snapshot`. In memory.
     pub turn_settings: claudette::chat_turn_settings::TurnSettingsBook,
+    /// Messages taken from a queue whose send has not settled yet.
+    pub(crate) sending: crate::queued::Sending,
     /// Who is in which workspace (#1127), published on [`Self::events`].
     pub presence: Arc<claudette::presence::PresenceHub>,
 }
@@ -171,6 +173,7 @@ impl ServerState {
             presence: presence_hub(&events),
             events,
             turn_settings: Default::default(),
+            sending: Default::default(),
         }
     }
 
@@ -196,6 +199,7 @@ impl ServerState {
             presence: presence_hub(&events),
             events,
             turn_settings: Default::default(),
+            sending: Default::default(),
         }
     }
 
