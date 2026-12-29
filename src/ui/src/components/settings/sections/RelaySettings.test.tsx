@@ -137,6 +137,14 @@ describe("RelaySettings", () => {
     expect(c.textContent).toContain("relay_join");
   });
 
+  it("names the document and wake-up features when the relay has them", async () => {
+    const on = { ...features, mailbox: true, pages: true, push: true };
+    const c = await render(makeStatus({ relay: { ...relay, features: on } }));
+    expect(c.textContent).toContain("relay_feature_mailbox");
+    expect(c.textContent).toContain("relay_feature_pages");
+    expect(c.textContent).toContain("relay_feature_push");
+  });
+
   it("shows the browser code while signing in", async () => {
     const c = await render(
       makeStatus({ phase: "signing_in", relay, sign_in: { browser_url: "https://r/x", user_code: "482-913", expires_in: 600 } }),

@@ -11,6 +11,9 @@ const FEATURE_KEYS = {
   oidc: "relay_feature_oidc",
   direct_wss: "relay_feature_direct_wss",
   teams: "relay_feature_teams",
+  mailbox: "relay_feature_mailbox",
+  pages: "relay_feature_pages",
+  push: "relay_feature_push",
 } as const satisfies Partial<Record<keyof RelayFeatures, string>>;
 
 /** What the relay offers, and the control socket. */
