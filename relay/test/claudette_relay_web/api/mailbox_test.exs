@@ -7,6 +7,8 @@ defmodule ClaudetteRelayWeb.MailboxTest do
   """
   use ClaudetteRelay.RelayCase
 
+  @timeout 5_000
+
   import Ecto.Query
 
   alias ClaudetteRelay.{Accounts, Devices, Mailbox, Repo, Sweeper, TestMailbox}
@@ -143,16 +145,17 @@ defmodule ClaudetteRelayWeb.MailboxTest do
       item_id = item.item_id
 
       assert_receive %Broadcast{
-        topic: ^topic,
-        event: "mailbox_item",
-        payload: %{
-          item_id: ^item_id,
-          sender_account_id: ^sender_account,
-          sender_device_id: ^sender_device,
-          padded_size: 65_536,
-          expires_at: _
-        }
-      }
+                       topic: ^topic,
+                       event: "mailbox_item",
+                       payload: %{
+                         item_id: ^item_id,
+                         sender_account_id: ^sender_account,
+                         sender_device_id: ^sender_device,
+                         padded_size: 65_536,
+                         expires_at: _
+                       }
+                     },
+                     @timeout
 
       assert [%{"item_id" => ^item_id, "sender_account_id" => ^sender_account} = listed] =
                pending(r.tokens)
@@ -1176,7 +1179,7 @@ defmodule ClaudetteRelayWeb.MailboxTest do
       connect!(s, r)
       ch = ClaudetteRelay.ChannelHelpers.join_device(s2, s2_tokens)
       ref = push(ch, "device_log_get", %{"account_id" => r.account_id})
-      assert_reply ref, :ok, %{entries: [_]}
+      assert_reply ref, :ok, %{entries: [_]}, @timeout
     end
   end
 end

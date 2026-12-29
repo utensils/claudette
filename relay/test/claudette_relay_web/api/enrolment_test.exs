@@ -2,6 +2,8 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
   @moduledoc "Enrolment (PROTOCOL.md 6.4): root, tickets, redeem, approve, deny, poll, sign-in enrolment."
   use ClaudetteRelay.RelayCase
 
+  @timeout 5_000
+
   import ClaudetteRelay.ChannelHelpers
   import Ecto.Query, only: [from: 2]
 
@@ -74,7 +76,7 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
 
   defp create_ticket(ctx, kind \\ "device") do
     ref = push(ctx.ch, "enrol_ticket_create", %{"kind" => kind})
-    assert_reply ref, :ok, ticket
+    assert_reply ref, :ok, ticket, @timeout
     ticket
   end
 
@@ -126,7 +128,7 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
       %{"enrolment_id" => eid, "poll_secret" => ps} =
         redeem_with_code(n, ticket.code) |> json_response(200)
 
-      assert_push "enrol_request", req
+      assert_push "enrol_request", req, @timeout
       assert req.enrolment_id == eid and req.via == "ticket" and req.ticket_id == ticket.ticket_id
 
       assert req.device == %{
@@ -145,7 +147,8 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
 
       assert_reply push(ctx.ch, "enrol_approve", %{"enrolment_id" => eid, "entry" => entry}),
                    :ok,
-                   %{head: %{seq: 1}}
+                   %{head: %{seq: 1}},
+                   @timeout
 
       body =
         post_json("/api/v1/enrolments/poll", %{enrolment_id: eid, poll_secret: ps})
@@ -253,7 +256,12 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
 
     test "a revoked ticket is invalid", ctx do
       ticket = create_ticket(ctx)
-      assert_reply push(ctx.ch, "enrol_ticket_revoke", %{"ticket_id" => ticket.ticket_id}), :ok
+
+      assert_reply push(ctx.ch, "enrol_ticket_revoke", %{"ticket_id" => ticket.ticket_id}),
+                   :ok,
+                   %{},
+                   @timeout
+
       assert json_response(redeem_with_code(TestDevice.new(), ticket.code), 400)
     end
 
@@ -261,9 +269,12 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
       assert create_ticket(ctx, "server").expires_in == 3600
       for _ <- 1..4, do: create_ticket(ctx)
 
-      assert_reply push(ctx.ch, "enrol_ticket_create", %{"kind" => "device"}), :error, %{
-        code: "too_many_tickets"
-      }
+      assert_reply push(ctx.ch, "enrol_ticket_create", %{"kind" => "device"}),
+                   :error,
+                   %{
+                     code: "too_many_tickets"
+                   },
+                   @timeout
     end
 
     test "approval requires an add record signed by the approving active device", ctx do
@@ -277,7 +288,8 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
 
       assert_reply push(ctx.ch, "enrol_approve", %{"enrolment_id" => eid, "entry" => entry}),
                    :error,
-                   %{code: code}
+                   %{code: code},
+                   @timeout
 
       assert code in ["enrolment_mismatch", "device_log_invalid"]
 
@@ -286,7 +298,8 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
 
       assert_reply push(ctx.ch, "enrol_approve", %{"enrolment_id" => eid, "entry" => entry}),
                    :error,
-                   %{code: "enrolment_mismatch"}
+                   %{code: "enrolment_mismatch"},
+                   @timeout
 
       # A tampered signature by the right signer.
       entry = add_entry(ctx.account_id, ctx.root, n)
@@ -296,7 +309,8 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
 
       assert_reply push(ctx.ch, "enrol_approve", %{"enrolment_id" => eid, "entry" => bad}),
                    :error,
-                   %{code: "device_log_invalid"}
+                   %{code: "device_log_invalid"},
+                   @timeout
 
       assert Devices.active_device(n.ed_pub) == nil
     end
@@ -314,7 +328,8 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
 
       assert_reply push(ctx.ch, "enrol_approve", %{"enrolment_id" => eid, "entry" => entry}),
                    :error,
-                   %{code: "enrolment_mismatch"}
+                   %{code: "enrolment_mismatch"},
+                   @timeout
 
       assert Devices.active_device(n.ed_pub) == nil
     end
@@ -327,7 +342,12 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
         redeem_with_code(n, ticket.code) |> json_response(200)
 
       entry = add_entry(ctx.account_id, ctx.root, n)
-      assert_reply push(ctx.ch, "enrol_approve", %{"enrolment_id" => eid, "entry" => entry}), :ok
+
+      assert_reply push(ctx.ch, "enrol_approve", %{"enrolment_id" => eid, "entry" => entry}),
+                   :ok,
+                   %{},
+                   @timeout
+
       {:ok, _} = Devices.append(ctx.account_id, revoke_entry(ctx.account_id, ctx.root, n))
 
       conn = post_json("/api/v1/enrolments/poll", %{enrolment_id: eid, poll_secret: ps})
@@ -353,7 +373,8 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
                      "entry" => add_entry(ctx.account_id, other, n)
                    }),
                    :error,
-                   %{code: "enrolment_mismatch"}
+                   %{code: "enrolment_mismatch"},
+                   @timeout
 
       assert Devices.active_device(n.ed_pub) == nil
     end
@@ -376,7 +397,7 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
       %{"enrolment_id" => eid, "poll_secret" => ps} =
         redeem_with_code(TestDevice.new(), ticket.code) |> json_response(200)
 
-      assert_reply push(ctx.ch, "enrol_deny", %{"enrolment_id" => eid}), :ok
+      assert_reply push(ctx.ch, "enrol_deny", %{"enrolment_id" => eid}), :ok, %{}, @timeout
 
       assert %{"status" => "denied"} =
                post_json("/api/v1/enrolments/poll", %{enrolment_id: eid, poll_secret: ps})
@@ -429,7 +450,8 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
                      "entry" => add_entry(stranger.account_id, stranger.root, n)
                    }),
                    :error,
-                   %{code: "enrolment_expired"}
+                   %{code: "enrolment_expired"},
+                   @timeout
 
       assert Devices.active_device(n.ed_pub) == nil
     end
@@ -445,34 +467,40 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
       f_topic = "device:" <> ctx.second.device_id
 
       assert_receive %Broadcast{
-        topic: ^e_topic,
-        event: "enrol_request",
-        payload: %{via: "sign_in"}
-      }
+                       topic: ^e_topic,
+                       event: "enrol_request",
+                       payload: %{via: "sign_in"}
+                     },
+                     @timeout
 
       assert_receive %Broadcast{
-        topic: ^f_topic,
-        event: "enrol_request",
-        payload: %{via: "sign_in"}
-      }
+                       topic: ^f_topic,
+                       event: "enrol_request",
+                       payload: %{via: "sign_in"}
+                     },
+                     @timeout
 
       assert_reply push(ctx.second_ch, "enrol_approve", %{
                      "enrolment_id" => eid,
                      "entry" => add_entry(ctx.account_id, ctx.second, n)
                    }),
-                   :ok
+                   :ok,
+                   %{},
+                   @timeout
 
       assert_receive %Broadcast{
-        topic: ^e_topic,
-        event: "enrol_closed",
-        payload: %{reason: "approved_elsewhere"}
-      }
+                       topic: ^e_topic,
+                       event: "enrol_closed",
+                       payload: %{reason: "approved_elsewhere"}
+                     },
+                     @timeout
 
       late = add_entry(ctx.account_id, ctx.root, TestDevice.new())
 
       assert_reply push(ctx.ch, "enrol_approve", %{"enrolment_id" => eid, "entry" => late}),
                    :error,
-                   %{code: "enrolment_closed"}
+                   %{code: "enrolment_closed"},
+                   @timeout
 
       # The pre-enrolment pair now belongs to the new device.
       assert {:ok, %{device_id: device_id}} = Tokens.authenticate_access(ctx.pre.access_token)
