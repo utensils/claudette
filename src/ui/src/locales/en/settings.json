@@ -1198,6 +1198,7 @@
   "relay_sign_out": "Sign out",
   "relay_sign_out_desc": "Removes this device from your account. Adding it back needs another device's approval.",
   "relay_sign_out_confirm": "Remove this device from your account?",
+  "relay_sign_out_only_device": "This is your account's only device, so signing out would leave the account with no device. Add another device first, or choose \"Remove relay from this device\". After that, getting back into this account takes a recovery code from whoever runs the relay.",
   "relay_this_device_group": "This device",
   "relay_remove_here": "Remove relay from this device",
   "relay_remove_here_desc": "Works offline. Deletes this device's relay key, tokens and account data here and turns the relay off. Remove this device from your account on another device too.",

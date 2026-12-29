@@ -1198,6 +1198,7 @@
   "relay_sign_out": "Se déconnecter",
   "relay_sign_out_desc": "Retire cet appareil de votre compte. Pour le rajouter, il faudra l'approbation d'un autre appareil.",
   "relay_sign_out_confirm": "Retirer cet appareil de votre compte ?",
+  "relay_sign_out_only_device": "C'est le seul appareil de votre compte : la déconnexion laisserait le compte sans aucun appareil. Ajoutez d'abord un autre appareil, ou choisissez « Retirer le relais de cet appareil ». Ensuite, il faudra un code de récupération de la personne qui gère le relais pour retrouver ce compte.",
   "relay_this_device_group": "Cet appareil",
   "relay_remove_here": "Retirer le relais de cet appareil",
   "relay_remove_here_desc": "Fonctionne hors ligne. Supprime ici la clé de relais, les jetons et les données de compte de cet appareil, et désactive le relais. Retirez aussi cet appareil de votre compte depuis un autre appareil.",

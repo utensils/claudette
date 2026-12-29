@@ -150,3 +150,12 @@
   height: 160px;
   display: block;
 }
+
+/* Unavailable but focusable (`aria-disabled`); looks like `:disabled`. */
+button.blocked {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+button.blocked[aria-disabled="true"]:hover {
+  background-image: none;
+}
