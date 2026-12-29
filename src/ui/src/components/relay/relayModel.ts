@@ -114,6 +114,12 @@ export function otherDevices(status: RelayStatus | null): RelayOwnDevice[] {
     });
 }
 
+/** This device is the only one in the account's verified device list, so it
+ *  cannot sign out (PROTOCOL §6.3 rule 8). An empty list says nothing. */
+export function isOnlyDevice(status: RelayStatus): boolean {
+  return status.devices.length === 1 && status.devices[0].is_self;
+}
+
 /** Online and accepting connect requests. */
 export function isConnectable(device: RelayOwnDevice): boolean {
   return !!device.online?.connectable;

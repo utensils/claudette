@@ -92,6 +92,11 @@ The counters stay on this computer. Nothing is sent to the relay or anywhere els
 
 **Sign out** removes this device from the account and replaces this device's relay key. Adding it back needs another device's approval.
 
+An account's only device can't sign out: it would leave the account with no device, which the relay protocol doesn't allow. **Sign out** is unavailable then and says why. You have two choices:
+
+- [Add another device](#add-a-device) first, then sign out. The account lives on in the other device.
+- Use **Remove relay from this device** (below). This deletes the only key the account has, while the relay still lists the device. To get back into that account, the person who runs the relay has to create a recovery code for it (`bin/invite --recover <account_id>`, see the relay's [README](https://github.com/utensils/claudette/blob/main/relay/README.md)). The relay must have `RELAY_FEATURE_INVITE_CODES` on: recovery codes are redeemed the same way as invite codes. Recovery starts the account's device list again, so people who trusted the account see an identity change and have to verify it anew.
+
 **Remove relay from this device** works offline and needs no relay. It's shown whenever this device holds account data from the configured relay, or from any relay when no URL is saved, even with the relay turned off. It asks first, then:
 - stops the relay here;
 - deletes the configured relay's data, or any relay's when no URL is saved: this device's key for that relay, its tokens and its copy of the account's device list (each relay has its own key, so with a URL saved, accounts on other relays stay);
