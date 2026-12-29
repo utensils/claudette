@@ -7,10 +7,9 @@ defmodule ClaudetteRelayWeb.PipeTest do
 
   setup do
     features_on()
-    guest_account = Ecto.UUID.generate()
-    host_account = Ecto.UUID.generate()
-    guest = TestDevice.new("Guest")
-    host = TestDevice.new("Host")
+    # Enrolled devices: a ticket of a device that is not active is refused.
+    %{account_id: guest_account, root: guest} = account_with_root(TestDevice.new("Guest"))
+    %{account_id: host_account, root: host} = account_with_root(TestDevice.new("Host"))
 
     {:ok, pipe} =
       Pipe.create(%{

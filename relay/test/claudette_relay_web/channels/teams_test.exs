@@ -45,6 +45,14 @@ defmodule ClaudetteRelayWeb.TeamsTest do
     code
   end
 
+  # `too_many_invites` covers three caps; its message says which (16).
+  defp too_many_invites!(who, payload) do
+    ref = push(who.ch, "team_invite_create", payload)
+    assert_reply ref, :error, %{code: "too_many_invites"} = error, @timeout
+    assert Map.keys(error) == [:code, :message]
+    error.message
+  end
+
   defp create_team(who, name \\ "Platform"),
     do: ok!(who, "team_create", %{"name" => name}).team_id
 
@@ -485,7 +493,9 @@ defmodule ClaudetteRelayWeb.TeamsTest do
         TestDevice.team_invite(ctx.sean.root, bin(team_id), ctx.sean.account_bin)
 
       payload = %{"team_id" => team_id, "invite" => record, "signature" => sig}
-      assert error!(ctx.sean, "team_invite_create", payload) == "too_many_invites"
+
+      assert too_many_invites!(ctx.sean, payload) ==
+               "Too many open invites for this team"
     end
 
     test "void invites hold no slot of the per-team cap: account recovered", ctx do
@@ -549,7 +559,8 @@ defmodule ClaudetteRelayWeb.TeamsTest do
         "signature" => sig
       }
 
-      assert error!(ctx.sean, "team_invite_create", payload) == "too_many_invites"
+      assert too_many_invites!(ctx.sean, payload) ==
+               "The invited account already has an open invite to this team"
 
       put_keyword(:policy, open_invites_per_target: 1)
       other_team = create_team(ctx.sean, "Other")
@@ -560,7 +571,9 @@ defmodule ClaudetteRelayWeb.TeamsTest do
         )
 
       payload = %{payload | "team_id" => other_team, "invite" => record, "signature" => sig}
-      assert error!(ctx.sean, "team_invite_create", payload) == "too_many_invites"
+
+      assert too_many_invites!(ctx.sean, payload) ==
+               "Too many open invites for the invited account"
     end
 
     test "void invites hold no slot of the per-target caps: inviter device revoked", ctx do

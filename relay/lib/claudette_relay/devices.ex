@@ -29,6 +29,16 @@ defmodule ClaudetteRelay.Devices do
 
   def active_device(_), do: nil
 
+  @doc """
+  Whether `device_id` is an active device of `account_id` in its current
+  epoch. Every entry point that holds only a token, an open socket or a pipe
+  ticket asks this: `revoked/2` cuts those off, but it runs after the revoke
+  has committed and may fail. One lookup by the primary keys of `devices` and
+  `accounts`.
+  """
+  def active_in_account?(account_id, device_id),
+    do: match?(%Device{account_id: ^account_id}, active_device(device_id))
+
   @doc "Whether this id ever appeared as a device, in any account or epoch."
   def known_device?(device_id),
     do: Repo.exists?(from d in Device, where: d.device_id == ^device_id)

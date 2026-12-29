@@ -13,10 +13,11 @@ defmodule ClaudetteRelayWeb.Router do
   # The mailbox (21.6) answers JSON and binary items, so it does not use
   # :api's JSON-only Accept check. The feature is checked before the token
   # (D88), so a disabled mailbox answers feature_disabled with or without one.
+  # MailboxController checks the device itself, on every action.
   pipeline :mailbox do
     plug ClaudetteRelayWeb.Plugs.ClientIp
     plug ClaudetteRelayWeb.Plugs.Feature, :mailbox
-    plug ClaudetteRelayWeb.Plugs.Bearer
+    plug ClaudetteRelayWeb.Plugs.Bearer, device_check: :action
   end
 
   pipeline :browser do

@@ -1,5 +1,5 @@
 //! The acceptor's own limits: how many connect offers it verifies at
-//! once.
+//! once. Also either side without its own pin (§10.5).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,7 +17,7 @@ use crate::relay::session::acceptor::MAX_VERIFYING_OFFERS;
 use crate::relay::session::loopback::{LoopbackDevice, LoopbackRelay};
 use crate::relay::session::{
     AcceptorConfig, Attachment, GuestStatus, Inbound, LogicalSession, PeerHead, PipeEnd,
-    SecureChannel, SessionServer, Signaling, run_acceptor,
+    SecureChannel, SessionError, SessionServer, Signaling, connect, run_acceptor,
 };
 use crate::relay::signaling::{
     ConnectAnswer, ConnectOffer, ConnectOutcome, PendingConnect, PipeReady, RelayEvent,
@@ -26,8 +26,9 @@ use crate::relay::signaling::{
 use crate::relay::tests::{device_a, device_b, origin};
 
 /// A host whose offer verification waits on a gate, counting how many
-/// run at once.
+/// run at once. With `pinless`, a device that has lost its own pin.
 struct SlowVerify {
+    pinless: bool,
     inner: Arc<LoopbackDevice>,
     gate: Semaphore,
     running: AtomicUsize,
@@ -42,7 +43,10 @@ impl Signaling for SlowVerify {
     fn identity(&self) -> Arc<DeviceIdentity> {
         self.inner.identity()
     }
-    fn own_pin(&self) -> Option<Pin> {
+    fn own_pin(&self) -> Result<Option<Pin>, RelayError> {
+        if self.pinless {
+            return Ok(None);
+        }
         self.inner.own_pin()
     }
     async fn verify_offer(&self, offer: &ConnectOffer) -> Result<VerifiedOffer, RelayError> {
@@ -120,6 +124,7 @@ async fn offer_verification_is_capped() {
     let host = relay.device(device_a(), account).unwrap();
     let guest = relay.device(device_b(), account).unwrap();
     let slow = Arc::new(SlowVerify {
+        pinless: false,
         inner: host.clone(),
         gate: Semaphore::new(0),
         running: AtomicUsize::new(0),
@@ -187,6 +192,7 @@ async fn contact_connect_is_unsupported_by_default() {
     relay.set_log(account, account_log(account, &device_a(), &[&device_b()]));
     let host = relay.device(device_a(), account).unwrap();
     let plain = SlowVerify {
+        pinless: false,
         inner: host,
         gate: Semaphore::new(0),
         running: AtomicUsize::new(0),
@@ -201,4 +207,64 @@ async fn contact_connect_is_unsupported_by_default() {
         crate::relay::control::RelayUiError::from(err).code,
         "feature_disabled"
     );
+}
+
+/// `device` with no own pin, and no gate on verification.
+fn pinless(device: &Arc<LoopbackDevice>) -> Arc<SlowVerify> {
+    Arc::new(SlowVerify {
+        pinless: true,
+        inner: Arc::clone(device),
+        gate: Semaphore::new(16),
+        running: AtomicUsize::new(0),
+        most: AtomicUsize::new(0),
+    })
+}
+
+/// §10.5: a device with no own pin has no head to report, so as a guest it
+/// refuses before it asks the host for anything.
+#[tokio::test]
+async fn a_guest_without_its_own_pin_does_not_ask_to_connect() {
+    let relay = LoopbackRelay::new(origin());
+    let account = Uuid::new_v4();
+    relay.set_log(account, account_log(account, &device_a(), &[&device_b()]));
+    let host = relay.device(device_a(), account).unwrap();
+    let guest = pinless(&relay.device(device_b(), account).unwrap());
+    let mut offers = Signaling::events(&*host);
+    let r = connect(&*guest, host.device_id(), None, "Guest", "test", timings()).await;
+    assert!(
+        matches!(r, Err(SessionError::Relay(RelayError::NotEnrolled))),
+        "{:?}",
+        r.err()
+    );
+    assert!(offers.try_recv().is_err(), "a connect request went out");
+}
+
+/// §10.5: a host with no own pin closes the pipe instead of sending a
+/// `hello` with a null head.
+#[tokio::test]
+async fn a_host_without_its_own_pin_sends_no_hello() {
+    let relay = LoopbackRelay::new(origin());
+    let account = Uuid::new_v4();
+    relay.set_log(account, account_log(account, &device_a(), &[&device_b()]));
+    let host = relay.device(device_a(), account).unwrap();
+    let guest = relay.device(device_b(), account).unwrap();
+    let acceptor = run_acceptor(
+        pinless(&host),
+        Arc::new(NoServer),
+        AcceptorConfig {
+            server_name: "Host".into(),
+            app_version: "test".into(),
+            timings: timings(),
+            direct: None,
+            access: None,
+        },
+    );
+    let r = connect(&*guest, host.device_id(), None, "Guest", "test", timings()).await;
+    // Before the refusal this was `Protocol("hello without a log head")`.
+    assert!(
+        matches!(r, Err(SessionError::Closed | SessionError::PipeClosed)),
+        "{:?}",
+        r.err()
+    );
+    acceptor.stop().await;
 }

@@ -88,7 +88,6 @@ defmodule ClaudetteRelayWeb.Errors do
     already_member: "Already a member of this team",
     too_many_teams: "Too many teams for this account",
     team_full: "The team has too many members",
-    too_many_invites: "Too many open invites for this team",
     too_many_push_registrations: "Too many devices in this account have wake-ups on",
     mailbox_full: "A recipient has too many pending items",
     fetch_limit: "This item was fetched as often as allowed",
@@ -99,12 +98,26 @@ defmodule ClaudetteRelayWeb.Errors do
     page_taken_down: "The relay operator took this page down"
   }
 
+  # too_many_invites covers three caps (12.2); the message says which.
+  @too_many_invites %{
+    team: "Too many open invites for this team",
+    team_target: "The invited account already has an open invite to this team",
+    target: "Too many open invites for the invited account"
+  }
+
   @doc "A human-readable message for a code."
   def message(code), do: Map.get(@messages, code, "Request failed")
 
-  @doc "The Channels error reply for `code` or `{:rate_limited, retry_after}`."
+  @doc """
+  The Channels error reply for `code`, `{:rate_limited, retry_after}` or
+  `{:too_many_invites, cap}`, where `cap` is `:team`, `:team_target` or
+  `:target`.
+  """
   def channel({:rate_limited, retry_after}),
     do: %{code: "rate_limited", message: message(:rate_limited), retry_after: retry_after}
+
+  def channel({:too_many_invites, cap}),
+    do: %{code: "too_many_invites", message: Map.fetch!(@too_many_invites, cap)}
 
   def channel(code) when is_atom(code), do: %{code: Atom.to_string(code), message: message(code)}
 
