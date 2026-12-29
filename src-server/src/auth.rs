@@ -158,11 +158,28 @@ impl SessionEntry {
 }
 
 impl ServerConfig {
+    /// Parse `text`, the contents of `path`. The error names the file and
+    /// line only: the parser's own message quotes the line, and with it the
+    /// tokens this file holds.
+    pub(crate) fn parse(text: &str, path: &Path) -> Result<Self, String> {
+        toml::from_str(text).map_err(|e| {
+            let line = e
+                .span()
+                .and_then(|span| text.as_bytes().get(..span.start))
+                .map(|before| before.iter().filter(|b| **b == b'\n').count() + 1);
+            match line {
+                Some(line) => format!(
+                    "{} is not a valid server config (line {line})",
+                    path.display()
+                ),
+                None => format!("{} is not a valid server config", path.display()),
+            }
+        })
+    }
+
     pub fn load_or_create(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         if path.exists() {
-            let content = std::fs::read_to_string(path)?;
-            let config: Self = toml::from_str(&content)?;
-            Ok(config)
+            Ok(Self::parse(&std::fs::read_to_string(path)?, path)?)
         } else {
             let hostname = gethostname::gethostname().to_string_lossy().to_string();
             let config = Self {
@@ -213,7 +230,7 @@ impl ServerConfig {
             .into());
         }
         let _lock = lock_config(path, Instant::now() + CONFIG_LOCK_WAIT)?;
-        Ok(toml::from_str(&std::fs::read_to_string(path)?)?)
+        Ok(Self::parse(&std::fs::read_to_string(path)?, path)?)
     }
 
     /// New pairing token; revokes every session.
@@ -410,10 +427,12 @@ const CONFIG_LOCK_POLL: Duration = Duration::from_millis(20);
 /// Take the cross-process lock that guards `server.toml` (a sibling
 /// `server.toml.lock` file, so the config itself can be replaced by
 /// rename), waiting until `deadline` at most. Blocks the thread. Released
-/// when the returned file is dropped.
-pub(crate) fn lock_config(path: &Path, deadline: Instant) -> std::io::Result<File> {
+/// when the returned file is dropped. The error is ready to show: it names
+/// the file and, for a lock that is held, says what to do.
+pub(crate) fn lock_config(path: &Path, deadline: Instant) -> Result<File, String> {
+    let failed = |e: std::io::Error| format!("could not lock {}: {e}", path.display());
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).map_err(failed)?;
     }
     let mut lock_path = path.as_os_str().to_owned();
     lock_path.push(".lock");
@@ -422,19 +441,22 @@ pub(crate) fn lock_config(path: &Path, deadline: Instant) -> std::io::Result<Fil
         .truncate(false)
         .read(true)
         .write(true)
-        .open(PathBuf::from(lock_path))?;
+        .open(PathBuf::from(lock_path))
+        .map_err(failed)?;
     // Polled: the standard library has no lock with a timeout.
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(file),
-            Err(TryLockError::Error(e)) => return Err(e),
+            Err(TryLockError::Error(e)) => return Err(failed(e)),
             Err(TryLockError::WouldBlock) => {}
         }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "another process is still holding it",
+            return Err(format!(
+                "could not lock {}: another process is still holding it. Nothing was changed. \
+                 Quit any other Claudette app or claudette-server that uses this file, then try \
+                 again.",
+                path.display()
             ));
         }
         std::thread::sleep(left.min(CONFIG_LOCK_POLL));
@@ -493,6 +515,28 @@ name = "Old phone"
 created_at = "2026-01-01T00:00:00Z"
 last_seen = "2026-01-02T00:00:00Z"
 "#;
+
+    /// The parser's message quotes the bad line; ours must not, since the
+    /// line can hold a token.
+    #[test]
+    fn a_config_that_does_not_parse_is_reported_without_quoting_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.toml");
+        let text = LEGACY_CONFIG.replace("old-session-token\"", "old-session-token");
+        let raw = toml::from_str::<ServerConfig>(&text).unwrap_err();
+        assert!(raw.to_string().contains("old-session-token"), "{raw}");
+        std::fs::write(&path, text).unwrap();
+        for err in [
+            ServerConfig::load_or_create(&path).unwrap_err(),
+            ServerConfig::read_file(&path).unwrap_err(),
+            ServerConfig::edit_file(&path, |_| ()).unwrap_err(),
+        ] {
+            let shown = format!("{err} {err:?}");
+            assert!(!shown.contains("old-session"), "{shown}");
+            assert!(shown.contains("server.toml"), "{shown}");
+            assert!(shown.contains("(line 11)"), "{shown}");
+        }
+    }
 
     #[test]
     fn a_session_saved_before_roles_existed_loads_as_owner() {

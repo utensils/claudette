@@ -30,7 +30,10 @@
 //! replaced whole (by rename), so a read sees the last saved state, a
 //! revocation by any process included. The lock and a successful save are
 //! needed only to update the device's `last_seen`, which is best effort
-//! (#1410). A file that is missing or can't be read lets nobody in.
+//! (#1410). A file that is missing or invalid lets nobody in: the server
+//! first saves what it has in memory back, within [`REPAIR_WAIT`], and then
+//! reads the file again. If that fails the device is told to try again, not
+//! that it is no longer paired.
 //!
 //! A task beside the accept loop calls [`Pairing::sync`] every second, so
 //! an edit made by a subcommand reaches a running server without any
@@ -62,6 +65,15 @@ pub(crate) const SYNC_INTERVAL: Duration = Duration::from_secs(1);
 /// it is already authenticated, and the time is only shown in a list.
 const LAST_SEEN_WAIT: Duration = Duration::from_millis(250);
 
+/// Longest a returning device waits for a missing or invalid config to be
+/// saved back.
+const REPAIR_WAIT: Duration = Duration::from_secs(2);
+
+/// How often, and how far apart, the lockless read is tried when the file
+/// can't be opened. On Windows that can happen while it is being replaced.
+const OPEN_ATTEMPTS: u32 = 5;
+const OPEN_RETRY: Duration = Duration::from_millis(20);
+
 /// Why a pairing transaction failed. Nothing was changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreError {
@@ -74,7 +86,8 @@ pub enum StoreError {
 impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StoreError::Lock(e) => write!(f, "could not lock the pairing config: {e}"),
+            // Says what could not be locked already.
+            StoreError::Lock(e) => f.write_str(e),
             StoreError::Io(e) => write!(f, "could not save the pairing config: {e}"),
         }
     }
@@ -192,7 +205,13 @@ impl Pairing {
         let deadline = Instant::now() + wait;
         let mut loaded = tokio::time::timeout_at(deadline.into(), self.loaded.lock())
             .await
-            .map_err(|_| StoreError::Lock("another change is still waiting for it".into()))?;
+            .map_err(|_| {
+                StoreError::Lock(format!(
+                    "could not lock {}: another change is still waiting for it. Nothing was \
+                     changed. Try again in a moment.",
+                    self.path.display()
+                ))
+            })?;
         let path = self.path.clone();
         let base = loaded.config.clone();
         let on_disk = loaded.on_disk.clone();
@@ -263,43 +282,54 @@ impl Pairing {
     }
 
     /// The caller and server name for `session_token` as `server.toml` has
-    /// it now, read without the lock (see the module docs). Never answered
-    /// from memory: `None` when the file is missing or can't be read, as
-    /// for a token it doesn't hold.
-    async fn session_on_disk(&self, session_token: &str) -> Option<(CallerContext, String)> {
+    /// it now, read without the lock (see the module docs). `None` when it
+    /// holds no such session. Never answered from memory: a missing or
+    /// invalid file is saved back first, and it is an error when it still
+    /// can't be read then.
+    async fn session_on_disk(
+        &self,
+        session_token: &str,
+    ) -> Result<Option<(CallerContext, String)>, StoreError> {
+        let error = match self.read_session(session_token).await {
+            Ok(session) => return Ok(session),
+            Err(error) => error,
+        };
+        tracing::warn!(target: "claudette::ws", %error, "can't read the pairing config; saving it back");
+        self.edit_within(REPAIR_WAIT, |_| ()).await?;
+        self.read_session(session_token).await
+    }
+
+    async fn read_session(
+        &self,
+        session_token: &str,
+    ) -> Result<Option<(CallerContext, String)>, StoreError> {
         let path = self.path.clone();
         let token = session_token.to_string();
-        let read = tokio::task::spawn_blocking(move || {
-            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-            // The parser's message can quote the file, tokens included.
-            let config: ServerConfig =
-                toml::from_str(&text).map_err(|_| "it is not a valid server config".to_string())?;
-            Ok::<_, String>(
-                config
-                    .session_caller(&token)
-                    .map(|caller| (caller, config.server.name)),
-            )
-        });
-        match read.await.unwrap_or_else(|e| Err(e.to_string())) {
-            Ok(session) => session,
-            Err(e) => {
-                tracing::warn!(target: "claudette::ws", error = %e, "refusing a session: the pairing config can't be read");
-                None
-            }
-        }
+        tokio::task::spawn_blocking(move || {
+            let config = ServerConfig::parse(&read_retrying(&path)?, &path)?;
+            Ok(config
+                .session_caller(&token)
+                .map(|caller| (caller, config.server.name)))
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
+        .map_err(StoreError::Io)
     }
 
     /// Authenticate a returning device, then update its `last_seen` if that
     /// can be done quickly. Only the first decides: a config that can't be
-    /// locked or saved keeps no paired device out (#1410).
+    /// locked or saved keeps no paired device out (#1410). An error says
+    /// nothing about whether the device is paired.
     ///
     /// The update is awaited, not left running: a stopped server must have
     /// no connection that can still save ([`crate::ServerHandle::stop_and_wait`]).
     pub(crate) async fn authenticate_session(
         &self,
         session_token: &str,
-    ) -> Option<(CallerContext, String)> {
-        let session = self.session_on_disk(session_token).await?;
+    ) -> Result<Option<(CallerContext, String)>, StoreError> {
+        let Some(session) = self.session_on_disk(session_token).await? else {
+            return Ok(None);
+        };
         let token = session_token.to_string();
         if let Err(e) = self
             .edit_within(LAST_SEEN_WAIT, move |c| c.validate_session(&token))
@@ -307,7 +337,7 @@ impl Pairing {
         {
             tracing::warn!(target: "claudette::ws", error = %e, "could not save when a device was last seen");
         }
-        Some(session)
+        Ok(Some(session))
     }
 
     /// Pair a new device. Returns its session token, caller and the server
@@ -345,15 +375,37 @@ impl Pairing {
     /// connection that may have missed a revocation notice checks. Fails
     /// closed: `false` when the config can't be read.
     pub(crate) async fn still_valid(&self, session_token: &str, role: Role) -> bool {
-        self.session_on_disk(session_token)
-            .await
-            .is_some_and(|(caller, _)| caller.role == role)
+        match self.session_on_disk(session_token).await {
+            Ok(session) => session.is_some_and(|(caller, _)| caller.role == role),
+            Err(e) => {
+                tracing::warn!(target: "claudette::ws", error = %e, "ending a connection whose session can't be checked");
+                false
+            }
+        }
     }
 
     /// A device un-pairing itself. Only ever the caller's own session.
     pub(crate) async fn revoke_own_session(&self, session_token: &str) -> Result<bool, StoreError> {
         let token = session_token.to_string();
         self.edit(move |c| c.revoke_session(&token)).await
+    }
+}
+
+/// Read `path`, trying again for a moment when it can't be opened: a read
+/// without the lock can meet the file being replaced. Blocks the thread.
+fn read_retrying(path: &Path) -> Result<String, String> {
+    let mut attempt = 1;
+    loop {
+        match std::fs::read_to_string(path) {
+            Ok(text) => return Ok(text),
+            // The contents are wrong; opening it again changes nothing.
+            Err(e) if attempt == OPEN_ATTEMPTS || e.kind() == std::io::ErrorKind::InvalidData => {
+                return Err(format!("could not read {}: {e}", path.display()));
+            }
+            Err(_) => {}
+        }
+        attempt += 1;
+        std::thread::sleep(OPEN_RETRY);
     }
 }
 
@@ -367,17 +419,18 @@ fn transact<R>(
     mut on_disk: Option<String>,
     edit: impl FnOnce(&mut ServerConfig) -> R,
 ) -> Result<(ServerConfig, String, R), StoreError> {
-    let _lock = lock_config(path, deadline).map_err(|e| StoreError::Lock(e.to_string()))?;
+    let _lock = lock_config(path, deadline).map_err(StoreError::Lock)?;
     match std::fs::read_to_string(path) {
         Ok(text) if on_disk.as_ref() != Some(&text) => {
-            match toml::from_str::<ServerConfig>(&text) {
+            match ServerConfig::parse(&text, path) {
                 Ok(fresh) => {
                     config = fresh;
                     on_disk = Some(text);
                 }
                 Err(e) => {
-                    // Keep serving with what's in memory; the save below
-                    // replaces the unreadable file.
+                    // Keep serving with what's in memory. Nothing valid is
+                    // on disk, so the save below always replaces it.
+                    on_disk = None;
                     tracing::warn!(
                         target: "claudette::ws",
                         error = %e,
@@ -387,8 +440,15 @@ fn transact<R>(
             }
         }
         Ok(_) => {}
-        // Deleted: what's in memory is saved back.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => on_disk = None,
+        // Deleted, or not even text: what's in memory is saved back.
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData
+            ) =>
+        {
+            on_disk = None
+        }
         Err(e) => return Err(StoreError::Io(e.to_string())),
     }
     let result = edit(&mut config);
