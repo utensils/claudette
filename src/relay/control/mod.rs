@@ -14,6 +14,7 @@
 
 mod contacts;
 mod error;
+mod joined;
 mod origin;
 mod pages;
 mod requests;
@@ -791,7 +792,7 @@ impl RelayControl {
     /// headless `claudette-server`). Replaces the one shown. It is
     /// forgotten here when it expires.
     pub async fn create_ticket(self: &Arc<Self>, server: bool) -> Result<TicketView, RelayUiError> {
-        let client = self.client()?;
+        let client = self.joined_client().await?;
         let old = self.lock().ticket.take();
         if let Some(old) = old {
             let _ = client.revoke_enrol_ticket(old.ticket.ticket_id).await;
@@ -840,7 +841,7 @@ impl RelayControl {
 
     /// Withdraw the ticket shown.
     pub async fn revoke_ticket(&self) -> Result<(), RelayUiError> {
-        let client = self.client()?;
+        let client = self.joined_client().await?;
         let old = self.lock().ticket.take();
         self.publish();
         if let Some(old) = old {
@@ -867,7 +868,7 @@ impl RelayControl {
         device_id: &str,
         confirmed: UserConfirmed,
     ) -> Result<(), RelayUiError> {
-        let client = self.client()?;
+        let client = self.joined_client().await?;
         let request = self.take_request(enrolment_id, device_id)?;
         self.publish();
         let result = client.approve_enrolment(&request.pending, confirmed).await;
@@ -886,7 +887,7 @@ impl RelayControl {
         enrolment_id: &str,
         device_id: &str,
     ) -> Result<(), RelayUiError> {
-        let client = self.client()?;
+        let client = self.joined_client().await?;
         let request = self.take_request(enrolment_id, device_id)?;
         self.publish();
         if let Some(t) = request.ticket_id {
@@ -911,6 +912,7 @@ impl RelayControl {
         }
         let id = b64_decode_fixed::<32>("device_id", device_id)
             .map_err(|e| self.fail(RelayError::from(e)))?;
+        self.wait_joined(&client).await;
         client
             .revoke_device(id, reason)
             .await
@@ -1022,6 +1024,7 @@ impl RelayControl {
             // (the relay refusing this device's tokens), a closed socket
             // or any other error is an error, not success.
             if !revoked_in_pin(&client) {
+                self.wait_joined(&client).await;
                 let link = set_leaving(&client).await;
                 let sent = client.revoke_device(me, reason).await;
                 if !revoked_in_pin(&client) {
@@ -1140,6 +1143,7 @@ impl RelayControl {
             })?;
         // Read per connection, so the toggle applies to the next one.
         let direct_wss = direct_connections_enabled(&open_db(&self.db_path)?);
+        self.wait_joined(&client).await;
         let transport = crate::relay::session::connect_with(
             client.as_ref(),
             id,

@@ -78,7 +78,7 @@ pub(super) struct Device {
     hooks: Arc<Hooks>,
 }
 
-fn device(phoenix: &FakePhoenix, instance: &str, name: &str) -> Device {
+pub(super) fn device(phoenix: &FakePhoenix, instance: &str, name: &str) -> Device {
     let dir = tempfile::tempdir().unwrap();
     let path = db_with(dir.path(), Some("true"), phoenix.relay.origin.as_str());
     let relay = phoenix.relay.clone();

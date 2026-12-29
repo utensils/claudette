@@ -138,6 +138,8 @@ pub struct FakeState {
     pub heartbeat_delay: Option<std::time::Duration>,
     pub sockets: HashMap<[u8; 32], mpsc::UnboundedSender<Message>>,
     pub socket_accounts: HashMap<[u8; 32], Uuid>,
+    /// Answer each `phx_join` only after this delay.
+    pub join_delay: Option<std::time::Duration>,
     pub joins: Vec<(String, Value)>,
     /// Every `phx_join`, by topic and joining device.
     pub joins_by: Vec<(String, [u8; 32])>,
@@ -856,6 +858,10 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                 }
             }
             "phx_join" => {
+                let slow = relay.lock().join_delay;
+                if let Some(delay) = slow {
+                    tokio::time::sleep(delay).await;
+                }
                 {
                     let mut st = relay.lock();
                     st.joins.push((topic_s.clone(), payload.clone()));
