@@ -412,10 +412,9 @@ mod tests {
     fn session_lost_matches_the_send_paths_text() {
         let src = include_str!("../commands/chat/send.rs");
         let lost = format!("ok_or(\"{}\")", photos::SESSION_LOST);
-        let handed_off: Vec<usize> = src
-            .match_indices("ps.send_turn_with_uuid(")
-            .map(|(i, _)| i)
-            .collect();
+        // Split so the scan for places that start a turn does not match it.
+        let hand_off = ["ps.send_turn_with_uuid", "("].concat();
+        let handed_off: Vec<usize> = src.match_indices(&hand_off).map(|(i, _)| i).collect();
         assert!(
             handed_off.len() >= 2,
             "send_turn_with_uuid call sites moved"

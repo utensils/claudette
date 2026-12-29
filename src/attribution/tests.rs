@@ -788,8 +788,9 @@ fn every_send_the_app_makes_says_it_is_not_the_owners() {
             }
         }
     }
-    // The dispatcher and the factory's steer; a send and a steer over IPC.
-    assert_eq!(sends, 4);
+    // The dispatcher and the factory's steer; a send and a steer over IPC;
+    // a phone's photo send.
+    assert_eq!(sends, 5);
 
     // The paths a remote Owner can set off all end in that dispatcher.
     let read = |file: &str| std::fs::read_to_string(src.join(file)).unwrap();

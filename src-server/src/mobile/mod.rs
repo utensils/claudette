@@ -78,6 +78,8 @@ pub const HANDLER_METHODS: &[&str] = &[
     "rename_chat_session",
     "archive_chat_session",
     "refresh_claude_flags",
+    "workspace_code_head",
+    "allow_workspace_code",
 ];
 
 /// Whether `method` is served here rather than by the handler's own arms.

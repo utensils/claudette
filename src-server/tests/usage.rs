@@ -115,7 +115,8 @@ fn setup() -> Fixture {
                 cost_usd: Some(cost),
                 cost_source: Some(CostSource::Reported),
                 duration_ms: None,
-                created_at: "2026-01-01 00:00:00".into(),
+                // As both hosts do: a turn counts in the window its message is in.
+                created_at: db.chat_message_created_at(id).unwrap().unwrap(),
             })
             .unwrap();
         }
