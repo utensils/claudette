@@ -401,18 +401,16 @@ defmodule ClaudetteRelay.Teams do
 
   # Targeted invites waiting for this account. A device that was offline when
   # `team_invited` was pushed learns of them here (pushes are not replayed, 7.3).
+  # Void ones are left out, as in the caps, so the per-target cap also bounds
+  # this list.
   defp pending_invites(account_id) do
-    now = DateTime.utc_now()
-
     Repo.all(
-      from i in TeamInvite,
+      from [i, _d] in open_invites_query(),
         join: t in Team,
         on: t.id == i.team_id,
         join: a in Account,
         on: a.id == i.inviter_account_id,
-        where:
-          i.target_account_id == ^account_id and is_nil(i.used_at) and is_nil(i.declined_at) and
-            i.expires_at > ^now,
+        where: i.target_account_id == ^account_id,
         order_by: [asc: i.inserted_at, asc: i.id],
         select: {i, t.name, a.display_name}
     )
@@ -695,8 +693,8 @@ defmodule ClaudetteRelay.Teams do
 
   # Invites that can still be redeemed. A void one (its inviter device is no
   # longer active, see `inviter_active?/1`) keeps its row until the sweeper
-  # takes it, but holds no slot of the caps. Voiding is permanent, so a slot
-  # freed here is never claimed back.
+  # takes it, but holds no slot of the caps and is not listed. Voiding is
+  # permanent, so a slot freed here is never claimed back.
   defp open_invites_query do
     now = DateTime.utc_now()
 

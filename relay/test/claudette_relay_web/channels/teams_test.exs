@@ -596,6 +596,28 @@ defmodule ClaudetteRelayWeb.TeamsTest do
       assert error!(ctx.sean, "team_invite_create", payload) == "too_many_invites"
     end
 
+    test "a void invite is not listed, a live one is, and a re-sent one shows once", ctx do
+      team_id = create_team(ctx.sean)
+      other_team = create_team(ctx.sean, "Other")
+      phone = TestDevice.new("Sean's Phone", 2)
+      phone_tokens = Fixtures.enrol(ctx.sean.account_id, ctx.sean.root, phone)
+      phone_who = %{ctx.sean | root: phone, ch: join_device(phone, phone_tokens)}
+      void = targeted_invite(phone_who, team_id, ctx.kim)
+      live = targeted_invite(ctx.sean, other_team, ctx.kim)
+      assert Enum.map(teams(ctx.kim).invites, & &1.invite_id) == [void, live]
+
+      entry = revoke_entry(ctx.sean.account_id, ctx.sean.root, phone)
+      ok!(ctx.sean, "device_log_append", %{"entry" => entry})
+      assert Enum.map(teams(ctx.kim).invites, & &1.invite_id) == [live]
+
+      resent = targeted_invite(ctx.sean, team_id, ctx.kim)
+
+      assert [
+               %{invite_id: ^live, team_id: ^other_team, name: "Other"},
+               %{invite_id: ^resent, team_id: ^team_id, name: "Platform"}
+             ] = teams(ctx.kim).invites
+    end
+
     test "joining by any invite deletes the joiner's other invites to that team", ctx do
       team_id = create_team(ctx.sean)
       targeted = targeted_invite(ctx.sean, team_id, ctx.kim)
