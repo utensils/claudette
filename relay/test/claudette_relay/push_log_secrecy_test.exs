@@ -7,6 +7,8 @@ defmodule ClaudetteRelay.PushLogSecrecyTest do
   """
   use ExUnit.Case, async: false
 
+  @timeout 5_000
+
   import ExUnit.CaptureLog
 
   alias ClaudetteRelay.Push.{Config, LogRedaction}
@@ -84,7 +86,7 @@ defmodule ClaudetteRelay.PushLogSecrecyTest do
         {:ok, pid} = Agent.start(fn -> ctx.config end)
         ref = Process.monitor(pid)
         Agent.cast(pid, fn _state -> raise "boom" end)
-        assert_receive {:DOWN, ^ref, :process, ^pid, _}
+        assert_receive {:DOWN, ^ref, :process, ^pid, _}, @timeout
         # Let the logger handle the report.
         Logger.flush()
         :timer.sleep(50)

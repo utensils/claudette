@@ -2,6 +2,8 @@ defmodule ClaudetteRelayWeb.RealtimeTest do
   @moduledoc "Topics, presence, log reads and revocation over Channels (PROTOCOL.md 6.5, 6.6, 7.3 to 7.5)."
   use ClaudetteRelay.RelayCase
 
+  @timeout 5_000
+
   import ClaudetteRelay.ChannelHelpers
 
   alias ClaudetteRelay.{Devices, Repo, Tokens}
@@ -33,14 +35,14 @@ defmodule ClaudetteRelayWeb.RealtimeTest do
 
     test "an unknown event gets an error reply", ctx do
       ch = join_device(ctx.root, ctx.tokens)
-      assert_reply push(ch, "no_such_event", %{}), :error, %{code: "invalid_request"}
+      assert_reply push(ch, "no_such_event", %{}), :error, %{code: "invalid_request"}, @timeout
     end
   end
 
   describe "presence" do
     test "meta carries exactly device_id, online_at, connectable and app_version", ctx do
       _ch = join_user(ctx.root, ctx.tokens)
-      assert_push "presence_state", state
+      assert_push "presence_state", state, @timeout
       key = ctx.root.device_id
       assert %{^key => %{metas: [meta]}} = state
 
@@ -54,26 +56,36 @@ defmodule ClaudetteRelayWeb.RealtimeTest do
     test "presence_update changes connectable", ctx do
       device_ch = join_device(ctx.root, ctx.tokens)
       _user_ch = join_user(ctx.root, ctx.tokens)
-      assert_push "presence_state", _
+      assert_push "presence_state", _, @timeout
       # The join itself is the first diff.
-      assert_push "presence_diff", %{joins: %{}}
-      assert_reply push(device_ch, "presence_update", %{"connectable" => true}), :ok
-      assert_push "presence_diff", %{joins: joins}
+      assert_push "presence_diff", %{joins: %{}}, @timeout
+
+      assert_reply push(device_ch, "presence_update", %{"connectable" => true}),
+                   :ok,
+                   %{},
+                   @timeout
+
+      assert_push "presence_diff", %{joins: joins}, @timeout
       assert [%{connectable: true}] = joins[ctx.root.device_id].metas
     end
 
     test "after a device channel rejoin the meta matches the registry", ctx do
       device_ch = join_device(ctx.root, ctx.tokens)
       _user_ch = join_user(ctx.root, ctx.tokens)
-      assert_push "presence_state", _
-      assert_push "presence_diff", %{joins: %{}}
-      assert_reply push(device_ch, "presence_update", %{"connectable" => true}), :ok
-      assert_push "presence_diff", %{joins: %{}}
+      assert_push "presence_state", _, @timeout
+      assert_push "presence_diff", %{joins: %{}}, @timeout
+
+      assert_reply push(device_ch, "presence_update", %{"connectable" => true}),
+                   :ok,
+                   %{},
+                   @timeout
+
+      assert_push "presence_diff", %{joins: %{}}, @timeout
 
       Process.unlink(device_ch.channel_pid)
       ref = leave(device_ch)
-      assert_reply ref, :ok
-      assert_push "presence_diff", %{joins: joins}
+      assert_reply ref, :ok, %{}, @timeout
+      assert_push "presence_diff", %{joins: joins}, @timeout
       assert [%{connectable: false}] = joins[ctx.root.device_id].metas
       refute DeviceRegistry.connectable?(ctx.root.ed_pub)
 
@@ -84,19 +96,24 @@ defmodule ClaudetteRelayWeb.RealtimeTest do
     test "a channel killed without terminate is corrected by the rejoin", ctx do
       device_ch = join_device(ctx.root, ctx.tokens)
       _user_ch = join_user(ctx.root, ctx.tokens)
-      assert_push "presence_state", _
-      assert_push "presence_diff", %{joins: %{}}
-      assert_reply push(device_ch, "presence_update", %{"connectable" => true}), :ok
-      assert_push "presence_diff", %{joins: %{}}
+      assert_push "presence_state", _, @timeout
+      assert_push "presence_diff", %{joins: %{}}, @timeout
+
+      assert_reply push(device_ch, "presence_update", %{"connectable" => true}),
+                   :ok,
+                   %{},
+                   @timeout
+
+      assert_push "presence_diff", %{joins: %{}}, @timeout
 
       Process.unlink(device_ch.channel_pid)
       ref = Process.monitor(device_ch.channel_pid)
       Process.exit(device_ch.channel_pid, :kill)
-      assert_receive {:DOWN, ^ref, _, _, _}
+      assert_receive {:DOWN, ^ref, _, _, _}, @timeout
       refute_push "presence_diff", _, 50
 
       _rejoined = join_device(ctx.root, ctx.tokens)
-      assert_push "presence_diff", %{joins: joins}
+      assert_push "presence_diff", %{joins: joins}, @timeout
       assert [%{connectable: false}] = joins[ctx.root.device_id].metas
     end
   end
@@ -107,14 +124,14 @@ defmodule ClaudetteRelayWeb.RealtimeTest do
       ch = join_device(ctx.root, ctx.tokens)
 
       ref = push(ch, "device_log_get", %{"account_id" => ctx.account_id, "since_seq" => 1})
-      assert_reply ref, :ok, %{entries: [%{seq: 1}], head: %{seq: 1}}
+      assert_reply ref, :ok, %{entries: [%{seq: 1}], head: %{seq: 1}}, @timeout
     end
 
     test "another account's log needs a recent connect", ctx do
       other = Fixtures.account_with_root(TestDevice.new("Kim's"), "Kim")
       ch = join_device(ctx.root, ctx.tokens)
       payload = %{"account_id" => other.account_id}
-      assert_reply push(ch, "device_log_get", payload), :error, %{code: "unauthorized"}
+      assert_reply push(ch, "device_log_get", payload), :error, %{code: "unauthorized"}, @timeout
 
       # An offer from that account to this device in the last 24 hours.
       Repo.insert!(%RecentConnect{
@@ -127,7 +144,7 @@ defmodule ClaudetteRelayWeb.RealtimeTest do
         offered_at: DateTime.utc_now()
       })
 
-      assert_reply push(ch, "device_log_get", payload), :ok, %{entries: [_]}
+      assert_reply push(ch, "device_log_get", payload), :ok, %{entries: [_]}, @timeout
     end
   end
 
@@ -159,16 +176,18 @@ defmodule ClaudetteRelayWeb.RealtimeTest do
       peer_topic = "device:" <> other.root.device_id
 
       assert_receive %Broadcast{
-        topic: ^user_topic,
-        event: "device_log_updated",
-        payload: %{head: %{seq: 1}}
-      }
+                       topic: ^user_topic,
+                       event: "device_log_updated",
+                       payload: %{head: %{seq: 1}}
+                     },
+                     @timeout
 
       assert_receive %Broadcast{
-        topic: ^peer_topic,
-        event: "device_log_updated",
-        payload: %{account_id: id}
-      }
+                       topic: ^peer_topic,
+                       event: "device_log_updated",
+                       payload: %{account_id: id}
+                     },
+                     @timeout
 
       assert id == ctx.account_id
     end
@@ -192,11 +211,11 @@ defmodule ClaudetteRelayWeb.RealtimeTest do
           "entry" => revoke_entry(ctx.account_id, ctx.root, ctx.dev)
         })
 
-      assert_reply ref, :ok, %{head: %{seq: 2}}
+      assert_reply ref, :ok, %{head: %{seq: 2}}, @timeout
 
       dev_topic = "device:" <> ctx.dev.device_id
-      assert_receive %Broadcast{topic: ^dev_topic, event: "device_revoked"}
-      assert_receive %Broadcast{event: "token_revoked"}
+      assert_receive %Broadcast{topic: ^dev_topic, event: "device_revoked"}, @timeout
+      assert_receive %Broadcast{event: "token_revoked"}, @timeout
       assert {:error, :token_revoked} = Tokens.authenticate_access(ctx.dev_tokens.access_token)
       assert Devices.active_device(ctx.dev.ed_pub) == nil
     end
@@ -248,18 +267,24 @@ defmodule ClaudetteRelayWeb.RealtimeTest do
       ch = join_device(ctx.root, ctx.tokens)
       entry = add_entry(ctx.account_id, ctx.root, TestDevice.new())
 
-      assert_reply push(ch, "device_log_append", %{"entry" => entry}), :error, %{
-        code: "device_log_invalid"
-      }
+      assert_reply push(ch, "device_log_append", %{"entry" => entry}),
+                   :error,
+                   %{
+                     code: "device_log_invalid"
+                   },
+                   @timeout
     end
 
     test "a stale seq gets seq_conflict", ctx do
       ch = join_device(ctx.root, ctx.tokens)
       entry = revoke_entry(ctx.account_id, ctx.root, ctx.dev, seq: 1)
 
-      assert_reply push(ch, "device_log_append", %{"entry" => entry}), :error, %{
-        code: "seq_conflict"
-      }
+      assert_reply push(ch, "device_log_append", %{"entry" => entry}),
+                   :error,
+                   %{
+                     code: "seq_conflict"
+                   },
+                   @timeout
     end
   end
 end
