@@ -48,6 +48,9 @@ struct Recording {
     stop_callers: Mutex<Vec<claudette::remote_access::CallerContext>>,
     /// Held by a test to keep `factory_run_spawn` starting.
     spawning: tokio::sync::Mutex<()>,
+    /// Held by a test to keep `factory_run_stop` and `stop_agent` waiting,
+    /// as the desktop does for a factory agent that is still starting.
+    stopping: tokio::sync::Mutex<()>,
 }
 
 #[async_trait::async_trait]
@@ -72,7 +75,11 @@ impl RpcHost for Recording {
             "factory_run_stop" => {
                 let caller = call.caller().clone();
                 self.stop_callers.lock().unwrap().push(caller);
+                let _waiting = self.stopping.lock().await;
                 return Ok(json!({}));
+            }
+            "stop_agent" => {
+                let _waiting = self.stopping.lock().await;
             }
             _ => {}
         }
@@ -285,6 +292,7 @@ impl World {
             calls: Mutex::new(Vec::new()),
             stop_callers: Mutex::new(Vec::new()),
             spawning: tokio::sync::Mutex::new(()),
+            stopping: tokio::sync::Mutex::new(()),
         });
         let grants = PersonGrants::new(db_path.clone(), origin.clone());
         let (acceptor, _) = start_acceptor(
@@ -1304,6 +1312,46 @@ async fn losing_access_stops_the_factory_runs_a_person_started() {
         assert!(caller.host_cleanup, "{caller:?}");
         assert!(!caller.is_owner_acting(), "{caller:?}");
     }
+}
+
+/// Stopping a run, or a chat, can wait a long time for a factory agent to
+/// start. Nothing else the removed person left waits for that: their
+/// terminals close, and every other chat and run is asked to stop.
+#[tokio::test]
+async fn a_slow_stop_holds_up_no_other_cleanup() {
+    let w = World::new().await;
+    w.grant_machine(Role::Owner);
+    let t = w.connect().await.unwrap();
+    spawn_run(&t, "one").await;
+    spawn_run(&t, "two").await;
+    for chat in [&w.chat_a, &w.chat_b] {
+        let prompt = json!({"chat_session_id": chat, "content": "hi"});
+        assert!(!refused(&call(&t, "send_chat_message", prompt).await));
+    }
+    let pty = call(&t, "spawn_pty", json!({"workspace_id": "wa"})).await;
+    let pty = pty["result"]["pty_id"].clone();
+    assert!(pty.is_u64(), "{pty}");
+
+    let stuck = w.host.stopping.lock().await;
+    w.grants
+        .revoke(w.kim_account, Some(w.acceptor.registry()))
+        .unwrap();
+    let mut seen = (false, 0, 0);
+    for _ in 0..250 {
+        seen = (
+            w.calls_of("close_pty").iter().any(|p| p["pty_id"] == pty),
+            w.calls_of("stop_agent").len(),
+            stopped_runs(&w).len(),
+        );
+        if seen == (true, 2, 2) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // The terminal has to close before the test can end, pass or fail.
+    drop(stuck);
+    wait_until(|| w.calls_of("close_pty").iter().any(|p| p["pty_id"] == pty)).await;
+    assert_eq!(seen, (true, 2, 2), "terminal, chats, runs");
 }
 
 /// #1210: a run still starting when its person is removed is stopped once

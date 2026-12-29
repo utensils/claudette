@@ -343,9 +343,8 @@ async fn event_loop(
     }
     registry.end_all(end_reason::ENDED_BY_HOST);
     // Close what the ended sessions left behind before returning.
-    while let Ok(c) = cleanup.try_recv() {
-        clean_up(&*server, c).await;
-    }
+    let left = std::iter::from_fn(|| cleanup.try_recv().ok());
+    futures_util::future::join_all(left.map(|c| clean_up(&*server, c))).await;
     // Serving tasks see their session end and say so to the guest; give
     // them a moment before cutting the rest off.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
@@ -355,17 +354,31 @@ async fn event_loop(
     tasks.shutdown().await;
 }
 
-/// Stop and close what a session must no longer hold. Runs go before chats:
-/// a run whose chat the person also prompted settles as stopped, instead of
-/// its agent ending under a run that still counts as working.
+/// Stop and close what a session must no longer hold, all at once: stopping
+/// a run can wait minutes for an agent that is still starting, and a removed
+/// person's terminals and prompted agents must not outlive their access that
+/// long. Runs are asked before chats, so a run whose chat the person also
+/// prompted normally settles with why it was stopped.
 async fn clean_up(server: &dyn SessionServer, c: Cleanup) {
-    if !c.runs.is_empty() {
-        server.stop_runs(Arc::clone(&c.session), c.runs).await;
-    }
-    if !c.chats.is_empty() {
-        server.stop_agents(Arc::clone(&c.session), c.chats).await;
-    }
-    server.close_ptys(c.session, c.ptys).await;
+    let Cleanup {
+        session,
+        ptys,
+        chats,
+        runs,
+    } = c;
+    tokio::join!(
+        server.close_ptys(Arc::clone(&session), ptys),
+        async {
+            if !runs.is_empty() {
+                server.stop_runs(Arc::clone(&session), runs).await;
+            }
+        },
+        async {
+            if !chats.is_empty() {
+                server.stop_agents(Arc::clone(&session), chats).await;
+            }
+        },
+    );
 }
 
 /// Re-check every account with a live session.
