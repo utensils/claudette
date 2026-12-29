@@ -9,6 +9,7 @@ export function ConfirmButton({
   question,
   onConfirm,
   disabled,
+  blockedReasonId,
   variant = "ghost",
   askFirst = false,
 }: {
@@ -16,15 +17,29 @@ export function ConfirmButton({
   question: string;
   onConfirm: () => void;
   disabled?: boolean;
+  /** Set when the action is unavailable, to the id of the text saying why.
+   *  The button stays focusable (`aria-disabled`) so the reason is announced. */
+  blockedReasonId?: string;
   variant?: ButtonVariant;
   /** Open with the question already showing (remount to reopen). */
   askFirst?: boolean;
 }) {
   const { t } = useTranslation("settings");
   const [asking, setAsking] = useState(askFirst);
+  const blocked = blockedReasonId !== undefined;
   if (!asking) {
     return (
-      <Button size="sm" variant={variant} disabled={disabled} onClick={() => setAsking(true)}>
+      <Button
+        size="sm"
+        variant={variant}
+        disabled={!blocked && disabled}
+        aria-disabled={blocked || undefined}
+        aria-describedby={blockedReasonId}
+        className={blocked ? styles.blocked : undefined}
+        onClick={() => {
+          if (!blocked) setAsking(true);
+        }}
+      >
         {label}
       </Button>
     );
@@ -38,7 +53,7 @@ export function ConfirmButton({
       <Button
         size="sm"
         variant="destructive"
-        disabled={disabled}
+        disabled={disabled || blocked}
         onClick={() => {
           setAsking(false);
           onConfirm();

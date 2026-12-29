@@ -82,6 +82,15 @@ impl TurnUsageTracker {
         }
     }
 
+    pub(super) fn with_fallback_anchor(mut self, message_id: impl Into<String>) -> Self {
+        self.recorder = self.recorder.with_fallback_anchor(message_id);
+        self
+    }
+
+    pub(crate) fn backend_kind(&self) -> Option<claudette::agent_backend::AgentBackendKind> {
+        self.recorder.context().backend_kind
+    }
+
     /// Note the event and the loop's last persisted assistant message. On
     /// `Result`, end the turn and return its usage write, which runs after
     /// the event is forwarded ([`write_after_forward`]): no database access
@@ -302,6 +311,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         })
         .unwrap();
         let session = db.default_session_id_for_workspace("w1").unwrap().unwrap();
@@ -662,6 +672,10 @@ mod tests {
     fn every_agent_teardown_forgets_the_launch_context() {
         let files = [
             ("chat/session.rs", include_str!("../session.rs")),
+            (
+                "chat/background_stop.rs",
+                include_str!("../background_stop.rs"),
+            ),
             ("chat/lifecycle.rs", include_str!("../lifecycle.rs")),
             ("chat/checkpoint.rs", include_str!("../checkpoint.rs")),
             // The stream task's pre-init teardown lives in session_end.rs.

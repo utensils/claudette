@@ -298,6 +298,8 @@ pub enum AccessDenied {
     /// while a factory was setting one up in the repository, so it may be
     /// the factory's (see [`crate::factory::workspace_hold`]).
     FactorySetup { actual: Role },
+    /// The same, for the chat of a bot (see [`factory_sessions`]).
+    BotSession { actual: Role },
     /// The host could not read whether the chat is a factory's, so a
     /// caller that is not the owner acting is refused (fail closed).
     FactoryUnchecked { actual: Role },
@@ -336,6 +338,11 @@ impl fmt::Display for AccessDenied {
                 "Forbidden: a factory is being set up in this repository, and until it \
                  finishes only the Owner of this machine can prompt a chat in a workspace \
                  created there; this device is a {actual}. Try again when setup ends"
+            ),
+            AccessDenied::BotSession { actual } => write!(
+                f,
+                "Forbidden: a bot works in this chat, or is about to, and only the Owner of \
+                 this machine can prompt it; this device is a {actual}"
             ),
             AccessDenied::FactoryUnchecked { actual } => write!(
                 f,
@@ -389,6 +396,11 @@ impl AccessDenied {
             }
             AccessDenied::FactorySetup { actual } => {
                 data["reason"] = json!("factory_setup");
+                data["role"] = json!(actual);
+            }
+            AccessDenied::BotSession { actual } => {
+                data["reason"] = json!("bot_session");
+                data["required_role"] = json!(Role::Owner);
                 data["role"] = json!(actual);
             }
             AccessDenied::FactoryUnchecked { actual } => {

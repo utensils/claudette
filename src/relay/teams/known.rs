@@ -1,7 +1,8 @@
 //! An in-memory copy of this account's known teams (`relay_known_teams`,
 //! #1268), kept in the teams state so that a sync, which remembers the
 //! teams it listed under the state lock, touches the database only when
-//! one of them is new.
+//! one of them is new. Every sync reads the copy anew, outside the lock,
+//! since another process may share the database (#1374).
 //!
 //! The copy never holds a team the table does not: a team wrongly thought
 //! remembered would never be written, and a relay could then make it look

@@ -68,6 +68,7 @@ fn setup() -> Fixture {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: claudette::model::CodeTrust::Trusted,
     })
     .unwrap();
     let session = db.default_session_id_for_workspace("w").unwrap().unwrap();

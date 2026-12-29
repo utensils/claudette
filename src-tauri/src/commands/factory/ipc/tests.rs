@@ -89,10 +89,11 @@ impl ManageHost for Rec {
     }
     async fn create_lead_workspace(
         &self,
-        repository_id: &str,
+        hold: &claudette::factory::workspace_hold::WorkspaceHold,
         _: &str,
         _: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace> {
+        let repository_id = hold.repository_id();
         self.log(format!("create_lead_workspace {repository_id}"));
         Err(CommandError::new("workspace_create_failed", "test host"))
     }
@@ -184,6 +185,7 @@ fn workspace(id: &str) -> Workspace {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: claudette::model::CodeTrust::Trusted,
     }
 }
 
@@ -394,6 +396,40 @@ fn every_method_parses_to_its_own_call_and_others_are_not_ours() {
     for other in ["list_workspaces", "factory", "factory_submit_report", ""] {
         assert!(parse(other, &json!({})).is_none(), "{other}");
     }
+}
+
+/// #1210: what the relay sends to stop a removed person's run is what this
+/// module reads, for the run it read out of the spawn's own result.
+#[tokio::test]
+async fn the_relays_stop_for_a_removed_person_reaches_the_run() {
+    use claudette::remote_access::{CallerContext, Role, scope::Scope};
+    let fx = fx();
+    let params = json!({ "factory_id": fx.factory.id, "task_id": fx.t1.id,
+        "role_id": "implement-routine", "choice_reason": "routine" });
+    let spawned = fx.call("factory_run_spawn", params).await.unwrap();
+    let started = crate::remote_host::desktop_started_runs("factory_run_spawn", &spawned);
+    let [run] = started.as_slice() else {
+        panic!("{started:?}")
+    };
+    let mut cleanup = CallerContext::relay_session(
+        "r",
+        "laptop",
+        Role::Owner,
+        std::sync::Arc::new(Scope::Machine),
+        "dev",
+        "acct",
+    );
+    cleanup.host_cleanup = true;
+    let stop = fx.call(
+        "factory_run_stop",
+        claudette_server::relay::run_stop_params(run),
+    );
+    let v = super::super::orchestrator::as_remote_caller(&cleanup, stop)
+        .await
+        .unwrap();
+    assert_eq!(v["run"]["id"].as_str(), Some(run.as_str()));
+    assert_eq!(v["run"]["status"], "stopped");
+    assert_eq!(v["newly_settled"], true);
 }
 
 // ----- dispatch: every method reaches its layer -----

@@ -1,4 +1,5 @@
 pub mod attachments;
+pub(crate) mod background_stop;
 pub mod checkpoint;
 pub mod child_processes;
 pub(crate) mod child_runs;
@@ -7,6 +8,7 @@ pub mod interaction;
 pub mod lifecycle;
 mod naming;
 pub mod remote_control;
+pub(crate) mod review_posts;
 pub mod send;
 pub mod session;
 pub(crate) mod session_end;

@@ -225,7 +225,7 @@ fn pr(number: u64, state: PrState) -> PullRequest {
         base: "main".into(),
         draft: false,
         ci_status: None,
-        merged_at: None,
+        ..Default::default()
     }
 }
 

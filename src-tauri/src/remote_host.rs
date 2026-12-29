@@ -49,9 +49,11 @@ const FORWARDED_EVENTS: &[&str] = &[
     "chat-turn-settings",
     "chat-system-message",
     "chat-session-created",
+    "chat-session-archived",
     "session-renamed",
     "workspace-renamed",
     "workspaces-changed",
+    crate::commands::review_workspace::LINK_UPDATED_EVENT,
     "workspace_env_progress",
     "workflow-activity-status",
     "pty-output",
@@ -337,7 +339,7 @@ impl RpcHost for TauriRpcHost {
                 _ => {
                     // The standalone server's `create_workspace` takes
                     // `repository_id`; the IPC handler takes `repo_id`.
-                    if method == "create_workspace"
+                    if matches!(method, "create_workspace" | "create_review_workspace")
                         && params.get("repo_id").is_none()
                         && let Some(repo_id) = params.get("repository_id").cloned()
                         && let Some(obj) = params.as_object_mut()
@@ -388,9 +390,28 @@ impl RpcHost for TauriRpcHost {
         desktop_prompted_chat(method, params)
     }
 
+    fn started_runs(&self, method: &str, result: &Value) -> Vec<String> {
+        desktop_started_runs(method, result)
+    }
+
     fn caller_left(&self, caller: &claudette::remote_access::CallerContext) {
         crate::presence::hub(&self.app).leave(&claudette::presence::participant_key(caller));
     }
+}
+
+/// The runs a factory call started (#1210): one `SpawnedRun` for a spawn or
+/// a resumed run, a list of them for a review round.
+pub(crate) fn desktop_started_runs(method: &str, result: &Value) -> Vec<String> {
+    let spawned = match method {
+        "factory_run_spawn" | "factory_run_resume" => std::slice::from_ref(result),
+        "factory_review_spawn" => result.as_array().map(Vec::as_slice).unwrap_or_default(),
+        _ => return Vec::new(),
+    };
+    spawned
+        .iter()
+        .filter_map(|s| s["run"]["id"].as_str())
+        .map(String::from)
+        .collect()
 }
 
 /// The chat the desktop's IPC handlers act on: `send_chat_message` and

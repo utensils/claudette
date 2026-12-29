@@ -175,6 +175,7 @@ fn world(script: &[Step]) -> World {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: claudette::model::CodeTrust::Trusted,
     })
     .unwrap();
     World {

@@ -32,6 +32,7 @@ use claudette::model::{
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::rpc::{RpcRequest, RpcResponse};
 use claudette::scm::detect;
+use claudette::workflow::bot_tools;
 use interprocess::local_socket::tokio::{Stream, prelude::*};
 #[cfg(unix)]
 use interprocess::local_socket::{GenericFilePath, ToFsName};
@@ -78,7 +79,10 @@ pub(crate) const METHODS: &[&str] = &[
     "rename_chat_session",
     "archive_chat_session",
     "create_workspace",
+    "create_review_workspace",
     "archive_workspace",
+    "allow_workspace_code",
+    "workspace_code_head",
     "delete_workspaces_bulk",
     "send_chat_message",
     "steer_queued_chat_message",
@@ -425,7 +429,15 @@ async fn handle_connection(
             Ok(req) if req.token != expected_token => {
                 RpcResponse::err(req.request.id.clone(), "unauthorized")
             }
-            Ok(req) => dispatch(&app, req.request).await,
+            Ok(req) => match refuse_caller(&app, &req) {
+                // `claudette rpc` names the agent only next to the parameters.
+                Ok(()) => {
+                    let caller = json!({ (factory_ipc::CALLER_PARAM): req.caller_session_id });
+                    let call = dispatch(&app, req.request);
+                    crate::commands::factory::orchestrator::as_ipc_caller(&caller, call).await
+                }
+                Err(why) => RpcResponse::err(req.request.id, why),
+            },
         };
 
         let mut bytes = serde_json::to_vec(&response).unwrap_or_else(|_| b"{}".to_vec());
@@ -442,8 +454,59 @@ async fn handle_connection(
 #[derive(Debug, serde::Deserialize)]
 struct TokenedRequest {
     token: String,
+    /// The agent session the CLI runs in. Next to the parameters, as an app
+    /// that does not know it ignores it here. An older CLI does not send it.
+    #[serde(default)]
+    caller_session_id: Option<String>,
     #[serde(flatten)]
     request: RpcRequest,
+}
+
+/// Refuse a bot's session on the command line what it is refused over MCP
+/// (`claudette::workflow::bot_tools`), before any method is dispatched. The
+/// agents of a factory may not answer prompts or clear attention either. The
+/// caller is a hint and not a security boundary (D34): a process can leave it
+/// out. Without one, and for any other chat, everything works as before.
+fn refuse_caller(app: &AppHandle, req: &TokenedRequest) -> Result<(), String> {
+    check_caller(&app_state(app)?.db_path, req)
+}
+
+fn check_caller(db_path: &std::path::Path, req: &TokenedRequest) -> Result<(), String> {
+    let method = &req.request.method;
+    if !bot_tools::command_differs_for_bots(method) {
+        return Ok(());
+    }
+    let named = req.caller_session_id.as_deref().map(str::trim);
+    let Some(caller) = named
+        .filter(|s| !s.is_empty())
+        .or_else(|| caller_in(&req.request.params))
+    else {
+        return Ok(());
+    };
+    let access = Database::open(db_path)
+        .map_err(|e| e.to_string())
+        .and_then(|db| crate::commands::workflow::session_bot(&db, caller))
+        .map_err(|e| format!("could not check whether this session may do that: {e}"))?;
+    if let Some(why) = access.and_then(|access| bot_tools::command_refusal(method, access)) {
+        return Err(why.to_string());
+    }
+    // The handlers check the caller that the parameters name, whatever this
+    // one is.
+    if bot_tools::answers_a_prompt(method) {
+        let db = Database::open(db_path).map_err(|e| e.to_string())?;
+        check_interaction_session(&db, caller)?;
+    }
+    Ok(())
+}
+
+/// The agent session a call names in its parameters.
+fn caller_in(params: &serde_json::Value) -> Option<&str> {
+    params
+        .get(crate::commands::factory::ipc::CALLER_PARAM)
+        .or_else(|| params.get("CLAUDETTE_SESSION_ID"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 /// Method router. Each arm calls into `claudette::ops` (or a direct DB
@@ -561,7 +624,21 @@ async fn dispatch_method(
         "rename_chat_session" => handle_rename_chat_session(app, params).await,
         "archive_chat_session" => handle_archive_chat_session(app, params).await,
         "create_workspace" => handle_create_workspace(app, params).await,
+        "create_review_workspace" => {
+            crate::commands::review_workspace::ipc_create(app, params).await
+        }
         "archive_workspace" => handle_archive_workspace(app, params).await,
+        "allow_workspace_code" => {
+            let id = string_param(params, "workspace_id")?;
+            let head_sha = params.get("head_sha").and_then(|v| v.as_str());
+            crate::commands::workspace_code_trust::ipc_allow(app, caller, &id, head_sha).await
+        }
+        "workspace_code_head" => {
+            let id = string_param(params, "workspace_id")?;
+            let state = app_state(app)?;
+            let head = crate::commands::workspace_code_trust::head(&id, &state).await?;
+            Ok(json!({ "head_sha": head }))
+        }
         "delete_workspaces_bulk" => handle_delete_workspaces_bulk(app, params).await,
         "send_chat_message" => handle_send_chat_message(app, params).await,
         "steer_queued_chat_message" => handle_steer_queued_chat_message(app, params).await,
@@ -773,7 +850,8 @@ fn pending_controls_for_session(
                 PendingAgentControlKind::AskUserQuestion
             } else if pending.tool_name == "ExitPlanMode" {
                 PendingAgentControlKind::ExitPlanMode
-            } else if claudette::agent::is_codex_approval_tool_name(&pending.tool_name)
+            } else if pending.tool_name == "Bash"
+                || claudette::agent::is_codex_approval_tool_name(&pending.tool_name)
                 || claudette::agent::is_antigravity_acp_control_input(&pending.original_input)
             {
                 PendingAgentControlKind::Approval
@@ -1145,6 +1223,8 @@ async fn handle_send_chat_message(
             // IPC / CLI sends are user-driven, never scheduler-fired.
             None,
             None,
+            None,
+            None,
             app.clone(),
             state,
         ),
@@ -1496,13 +1576,17 @@ async fn handle_steer_queued_chat_message(
     let mentioned_files = parse_optional_param(params, &["mentioned_files", "mentionedFiles"])?;
     let attachments = parse_optional_param(params, &["attachments"])?;
     let state = app_state(app)?;
-    let checkpoint = crate::commands::chat::send::steer_queued_chat_message(
-        chat_session_id,
-        message_id,
-        content,
-        mentioned_files,
-        attachments,
-        state,
+    let checkpoint = crate::commands::factory::orchestrator::as_ipc_caller(
+        params,
+        crate::commands::chat::send::steer_queued_chat_message(
+            chat_session_id,
+            message_id,
+            content,
+            mentioned_files,
+            attachments,
+            None,
+            state,
+        ),
     )
     .await?;
     serde_json::to_value(checkpoint).map_err(|e| e.to_string())
@@ -1533,25 +1617,27 @@ async fn handle_reset_agent_session(
     Ok(json!({ "ok": true }))
 }
 
-/// Refuse prompt-answering and attention-clearing IPC calls from any active
-/// factory session's shell (`caller_session_id` / `CLAUDETTE_SESSION_ID`):
+/// Refuse prompt-answering and attention-clearing IPC calls from the shell of
+/// a bot's session or any active factory session (`caller_session_id` /
+/// `CLAUDETTE_SESSION_ID`):
+/// - bots cannot answer for the owner, whatever their access;
 /// - subagents (workers/fixers/reviewers) cannot self-approve or clear
 ///   attention via CLI IPC;
 /// - leads must use their audited MCP `run_respond` tool rather than bypassing
 ///   audit logging and policy checks via raw CLI IPC.
 ///
-/// Owner terminal calls (no caller session id) and ordinary non-factory
-/// sessions are allowed as before.
+/// Owner terminal calls (no caller session id) and ordinary chats are allowed
+/// as before.
+///
+/// The caller named beside the parameters is checked in [`check_caller`].
 fn check_interaction_caller(db: &Database, params: &serde_json::Value) -> Result<(), String> {
-    let caller_id = params
-        .get(crate::commands::factory::ipc::CALLER_PARAM)
-        .or_else(|| params.get("CLAUDETTE_SESSION_ID"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let Some(caller_id) = caller_id else {
-        return Ok(());
-    };
+    match caller_in(params) {
+        Some(caller_id) => check_interaction_session(db, caller_id),
+        None => Ok(()),
+    }
+}
+
+fn check_interaction_session(db: &Database, caller_id: &str) -> Result<(), String> {
     let info = claudette::factory::orchestration::session_info(db, caller_id)
         .map_err(|e| e.to_string())?;
     if info
@@ -1564,6 +1650,9 @@ fn check_interaction_caller(db: &Database, params: &serde_json::Value) -> Result
              use the audited MCP `run_respond` tool instead"
                 .to_string(),
         );
+    }
+    if info.bot.is_some() {
+        return Err(bot_tools::OWNER_ANSWERS.to_string());
     }
     if info.reviewer || info.active_run.is_some() {
         return Err(
@@ -1929,6 +2018,7 @@ fn build_workspace_info(
             .unwrap_or_else(|| repo.path.clone()),
         repo_path: repo.path,
         repo_id: Some(workspace.repository_id.clone()),
+        code_trust: Some(claudette::code_trust::for_workspace(&db, &workspace.id)),
     })
 }
 
@@ -1939,7 +2029,7 @@ pub(crate) mod tests {
     use serde_json::json;
     use std::collections::HashMap;
 
-    fn make_repo(id: &str) -> Repository {
+    pub(crate) fn make_repo(id: &str) -> Repository {
         Repository {
             id: id.into(),
             path: format!("/tmp/{id}"),
@@ -1961,7 +2051,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn make_workspace(id: &str, repo_id: &str) -> Workspace {
+    pub(crate) fn make_workspace(id: &str, repo_id: &str) -> Workspace {
         Workspace {
             id: id.into(),
             repository_id: repo_id.into(),
@@ -1975,6 +2065,7 @@ pub(crate) mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         }
     }
 
@@ -2047,6 +2138,7 @@ pub(crate) mod tests {
             pending_permissions: HashMap::new(),
             running_background_tasks: Default::default(),
             background_wake_active: false,
+            teardown: Default::default(),
             background_task_output_paths: std::collections::HashMap::new(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),
@@ -2076,6 +2168,8 @@ pub(crate) mod tests {
             "submit_agent_approval",
             "submit_plan_approval",
             "steer_queued_chat_message",
+            "allow_workspace_code",
+            "workspace_code_head",
         ] {
             assert!(METHODS.contains(&method), "{method} missing from METHODS");
         }
@@ -2315,6 +2409,24 @@ pub(crate) mod tests {
         assert_eq!(controls[1].kind, PendingAgentControlKind::ExitPlanMode);
     }
 
+    /// A paired client must show a reviewer's post as an approval.
+    #[test]
+    fn pending_controls_classify_a_review_post_as_an_approval() {
+        let mut agent = fresh_agent_state("s-post", None);
+        agent.pending_permissions.insert(
+            "toolu_post".into(),
+            crate::state::PendingPermission {
+                child_owned: false,
+                request_id: "req-1".into(),
+                tool_name: "Bash".into(),
+                original_input: json!({"command": "gh pr review 7 --approve"}),
+            },
+        );
+        let controls = pending_controls_for_session(Some(&agent));
+        assert_eq!(controls[0].kind, PendingAgentControlKind::Approval);
+        assert!(METHODS.contains(&"create_review_workspace"));
+    }
+
     #[test]
     fn pending_controls_classify_codex_and_acp_approvals() {
         let mut agent = fresh_agent_state("s-approvals", None);
@@ -2343,15 +2455,10 @@ pub(crate) mod tests {
         assert_eq!(controls[1].kind, PendingAgentControlKind::Approval);
     }
 
-    #[test]
-    fn check_interaction_caller_blocks_all_factory_sessions() {
-        use claudette::factory::lead::{NewLeadRun, create_factory_with_lead};
-        use claudette::factory::recipe::default_recipe;
-        use claudette::factory::runs::{PlanRun, mark_running, plan_run};
-        use claudette::factory::state::{NewFactory, NewTask, create_task};
-        use claudette::model::{Repository, RoleKind, Workspace, WorkspaceStatus};
+    /// A repository with the workspaces `lead-ws` and `w1`.
+    fn add_workspaces(db: &Database) {
+        use claudette::model::{Repository, Workspace, WorkspaceStatus};
 
-        let db = Database::open_in_memory().unwrap();
         db.insert_repository(&Repository {
             id: "r1".into(),
             path: "/tmp/r1".into(),
@@ -2386,9 +2493,81 @@ pub(crate) mod tests {
                 sort_order: 0,
                 input_values: None,
                 sleeping: false,
+                code_trust: claudette::model::CodeTrust::Trusted,
             })
             .unwrap();
         }
+    }
+
+    /// The rules are `bot_tools`'; this is who they are asked for.
+    #[test]
+    fn a_bots_session_is_refused_the_same_on_the_command_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claudette.db");
+        let db = Database::open(&path).unwrap();
+        add_workspaces(&db);
+        let bot = db.create_chat_session("w1").unwrap().id;
+        let chat = db.create_chat_session("w1").unwrap().id;
+        crate::commands::workflow::make_bot_session_for_test(&db, "w1", &bot);
+        let check = |method: &str, envelope: serde_json::Value, params: serde_json::Value| {
+            let mut line = json!({ "token": "t", "id": 1, "method": method, "params": params });
+            let line_map = line.as_object_mut().unwrap();
+            line_map.extend(envelope.as_object().unwrap().clone());
+            // As it comes over the socket.
+            check_caller(&path, &serde_json::from_value(line).unwrap())
+        };
+        let from = |session: &str| json!({ "caller_session_id": session });
+
+        let refused = METHODS
+            .iter()
+            .chain(factory_ipc::METHODS)
+            .chain(crate::commands::factory::start::ipc_methods())
+            .filter(|m| {
+                m.starts_with("routine.")
+                    || m.starts_with("factory_")
+                    || ["schedule_wakeup", "doc.publish", "doc.meta"].contains(*m)
+            });
+        for method in refused {
+            assert!(check(method, from(&bot), json!({})).is_err(), "{method}");
+            // Factory calls of an older CLI name the caller here.
+            assert!(check(method, json!({}), from(&bot)).is_err(), "{method}");
+            for envelope in [json!({}), from(&chat), from(" "), from("unknown")] {
+                assert_eq!(check(method, envelope, json!({})), Ok(()), "{method}");
+            }
+        }
+        for method in [
+            "doc.search",
+            "doc.decisions",
+            "send_chat_message",
+            "stop_agent",
+        ] {
+            assert_eq!(check(method, from(&bot), json!({})), Ok(()), "{method}");
+        }
+    }
+
+    /// Nothing reaches `dispatch` from the socket unchecked.
+    #[test]
+    fn the_socket_checks_for_a_bot_before_it_dispatches() {
+        let src = include_str!("ipc.rs");
+        let body = &src[src.find("async fn handle_connection(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let check = body.find("match refuse_caller(&app, &req)").unwrap();
+        assert!(check < body.find("dispatch(&app, ").unwrap());
+        assert_eq!(body.matches("dispatch(&app, ").count(), 1);
+    }
+
+    #[test]
+    fn check_interaction_caller_blocks_all_factory_sessions() {
+        use claudette::factory::lead::{NewLeadRun, create_factory_with_lead};
+        use claudette::factory::recipe::default_recipe;
+        use claudette::factory::runs::{PlanRun, mark_running, plan_run};
+        use claudette::factory::state::{NewFactory, NewTask, create_task};
+        use claudette::model::RoleKind;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claudette.db");
+        let db = Database::open(&path).unwrap();
+        add_workspaces(&db);
         let (f, _) = create_factory_with_lead(
             &db,
             NewFactory {
@@ -2451,6 +2630,16 @@ pub(crate) mod tests {
             )
             .is_ok()
         );
+        // A bot's session: refused, for its own prompts as for another's.
+        let bot = db.create_chat_session("w1").unwrap().id;
+        crate::commands::workflow::make_bot_session_for_test(&db, "w1", &bot);
+        for target in ["worker-s", bot.as_str()] {
+            for hint in ["caller_session_id", "CLAUDETTE_SESSION_ID"] {
+                let asked = json!({ "session_id": target, hint: bot });
+                let err = check_interaction_caller(&db, &asked).unwrap_err();
+                assert!(err.contains("a bot's session"), "{err}");
+            }
+        }
         // Factory lead session: refused (must use audited MCP `run_respond`).
         let lead_err = check_interaction_caller(
             &db,
@@ -2479,6 +2668,37 @@ pub(crate) mod tests {
             )
             .is_err()
         );
+
+        // `claudette rpc` names the caller only beside the parameters.
+        let check = |method: &str, envelope: &str, params: serde_json::Value| {
+            let line = json!({ "token": "t", "id": 1, "method": method, "params": params,
+                               "caller_session_id": envelope });
+            check_caller(&path, &serde_json::from_value(line).unwrap())
+        };
+        for method in [
+            "clear_attention",
+            "submit_agent_answer",
+            "submit_agent_approval",
+            "submit_plan_approval",
+        ] {
+            for (caller, why) in [
+                (bot.as_str(), "a bot's session"),
+                ("worker-s", "factory subagents"),
+                ("lead-s", "run_respond"),
+            ] {
+                // Naming another caller in the parameters does not help.
+                for params in [json!({}), json!({ "caller_session_id": "plain-s" })] {
+                    let err = check(method, caller, params).unwrap_err();
+                    assert!(err.contains(why), "{method} from {caller}: {err}");
+                }
+            }
+            for caller in ["plain-s", ""] {
+                assert_eq!(check(method, caller, json!({})), Ok(()), "{method}");
+            }
+            let unnamed = json!({ "token": "t", "id": 1, "method": method, "params": {} });
+            let unnamed = serde_json::from_value(unnamed).unwrap();
+            assert_eq!(check_caller(&path, &unnamed), Ok(()), "{method}");
+        }
     }
 
     /// Every IPC method that answers a prompt or clears attention refuses a

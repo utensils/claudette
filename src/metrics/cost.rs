@@ -1,7 +1,9 @@
-//! The rows behind the dashboard's cost figure (`cost_30d_usd`): live chat
-//! messages, plus the frozen totals of deleted workspaces (windowed by their
-//! last message). Kept in one place so that anything else reading spend
-//! covers exactly the same rows, as the split by model does.
+//! The rows behind the dashboard's cost figure (`cost_30d_usd`): the turns in
+//! `turn_usage` (estimates included), live chat messages from before turns
+//! were recorded there, and the frozen totals of deleted workspaces none of
+//! whose turns are (windowed by their last message). Kept in one place so
+//! that anything else reading spend covers exactly the same rows, as the
+//! split by model does.
 
 use std::path::Path;
 
@@ -11,19 +13,31 @@ use super::range::{MetricsRange, start_utc_sql};
 use crate::model::DashboardMetrics;
 use crate::model::usage_breakdown::ModelCost;
 
-/// Live chat messages (aliased `cm`) created from `start` on. A `FROM`
-/// clause; the cost column is `cm.cost_usd`.
-pub(super) fn live_cost_source(start: &str) -> String {
-    format!("chat_messages cm WHERE cm.created_at >= {start}")
+/// Turns (aliased `tu`) recorded from `start` on. A `FROM` clause; the cost
+/// column is `tu.cost_usd`.
+pub(super) fn turn_cost_source(start: &str) -> String {
+    format!("turn_usage tu WHERE tu.created_at >= {start}")
 }
 
-/// Deleted workspaces whose last message is from `start` on. A `FROM`
-/// clause; the cost column is `total_cost_usd`.
+/// Live chat messages (aliased `m`) created from `start` on whose turn has
+/// no `turn_usage` row. A `FROM` clause; the cost column is `m.cost_usd`.
+pub(super) fn untracked_message_cost_source(start: &str) -> String {
+    format!(
+        "chat_messages m
+         WHERE m.created_at >= {start}
+           AND NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.message_id = m.id)"
+    )
+}
+
+/// Deleted workspaces (aliased `d`) whose last message is from `start` on
+/// and none of whose turns are in `turn_usage`. A `FROM` clause; the cost
+/// column is `d.total_cost_usd`.
 pub(super) fn deleted_cost_source(start: &str) -> String {
     format!(
-        "deleted_workspace_summaries
-         WHERE last_message_at IS NOT NULL
-           AND last_message_at >= {start}"
+        "deleted_workspace_summaries d
+         WHERE d.last_message_at IS NOT NULL
+           AND d.last_message_at >= {start}
+           AND NOT EXISTS (SELECT 1 FROM turn_usage tu WHERE tu.workspace_id = d.workspace_id)"
     )
 }
 
@@ -32,11 +46,9 @@ pub(super) fn deleted_cost_source(start: &str) -> String {
 /// make the split disagree with `cost_30d_usd`.
 ///
 /// The split partitions the figure's own rows, so it sums to it (up to
-/// floating-point rounding): each chat message's `cost_usd` goes to the
-/// model its turn recorded in `turn_usage` (a turn's row is keyed by the
-/// message that carries the turn's cost), and everything else goes to the
-/// `None` row. Estimates that live only in `turn_usage` (Codex,
-/// Antigravity) are not in the figure, so they are not in the split either.
+/// floating-point rounding): each turn in `turn_usage` goes to the model it
+/// recorded, estimated costs (Codex, Antigravity) included, and everything
+/// else goes to the `None` row.
 pub fn dashboard_metrics_with_cost_by_model(
     db_path: &Path,
     range: MetricsRange,
@@ -58,15 +70,15 @@ fn cost_by_model_with(
     let start = start_utc_sql(range.days_back());
     let sql = format!(
         "SELECT model, COALESCE(SUM(cost), 0) FROM (
-             SELECT (SELECT NULLIF(tu.model, '') FROM turn_usage tu WHERE tu.message_id = cm.id)
-                        AS model,
-                    cm.cost_usd AS cost
-             FROM {live}
+             SELECT NULLIF(tu.model, '') AS model, tu.cost_usd AS cost FROM {turns}
              UNION ALL
-             SELECT NULL, total_cost_usd FROM {deleted}
+             SELECT NULL, m.cost_usd FROM {untracked}
+             UNION ALL
+             SELECT NULL, d.total_cost_usd FROM {deleted}
          )
          GROUP BY model",
-        live = live_cost_source(&start),
+        turns = turn_cost_source(&start),
+        untracked = untracked_message_cost_source(&start),
         deleted = deleted_cost_source(&start),
     );
     let mut stmt = conn.prepare(&sql)?;
@@ -136,7 +148,8 @@ mod tests {
             .unwrap();
     }
 
-    /// The turn whose cost sits on `message_id`, as `turn_usage` records it.
+    /// The turn whose cost sits on `message_id`, as `turn_usage` records it:
+    /// at its message's time, or now when the message is gone.
     fn turn(db: &Db, message_id: &str, model: Option<&str>, cost: Option<(f64, CostSource)>) {
         Database::open(&db.path)
             .unwrap()
@@ -158,8 +171,17 @@ mod tests {
                 cost_usd: cost.map(|c| c.0),
                 cost_source: cost.map(|c| c.1),
                 duration_ms: None,
-                created_at: "2026-01-01 00:00:00".into(),
+                created_at: String::new(),
             })
+            .unwrap();
+        Connection::open(&db.path)
+            .unwrap()
+            .execute(
+                "UPDATE turn_usage SET created_at = COALESCE(
+                     (SELECT created_at FROM chat_messages WHERE id = ?1), datetime('now'))
+                 WHERE message_id = ?1",
+                [message_id],
+            )
             .unwrap();
     }
 
@@ -185,11 +207,12 @@ mod tests {
         rows.iter().map(|r| r.1).sum()
     }
 
-    /// The split partitions the dashboard's cost figure: costed turns go to
-    /// their model; a model with no cost is listed at $0; turns with no
-    /// model, messages with no per-turn row and deleted workspaces go to the
-    /// `None` row; estimates and per-turn rows whose message is gone are
-    /// not in the figure, so they are not in the split.
+    /// The split partitions the dashboard's cost figure (#1448): turns go to
+    /// their model, estimated ones and ones whose message is gone included;
+    /// a model with no cost is listed at $0, whatever its message says;
+    /// turns with no model, messages with no per-turn row and deleted
+    /// workspaces with none go to the `None` row; a deleted workspace whose
+    /// turns are recorded counts once, by those.
     #[test]
     fn the_split_sums_to_the_dashboard_cost_in_each_range() {
         let _tz = local_tz_lock();
@@ -217,6 +240,24 @@ mod tests {
         // A user message carries no cost.
         message(&db, "prompt", None, now);
         deleted_summary(&db, "d1", 2.0, now);
+        // A local model: no known cost, and a stale one on its message.
+        message(&db, "local", Some(9.99), now);
+        turn(&db, "local", Some("qwen"), None);
+        // A deleted workspace whose turns are still recorded.
+        deleted_summary(&db, "d2", 4.0, now);
+        turn(
+            &db,
+            "d2-turn",
+            Some("claude-fable-5-2"),
+            Some((4.0, CostSource::Reported)),
+        );
+        Connection::open(&db.path)
+            .unwrap()
+            .execute(
+                "UPDATE turn_usage SET workspace_id = 'gone-d2' WHERE message_id = 'd2-turn'",
+                [],
+            )
+            .unwrap();
         // A per-turn row whose message was rolled back.
         turn(
             &db,
@@ -242,21 +283,23 @@ mod tests {
         );
 
         let (total, rows) = split(&db, MetricsRange::Today);
-        assert!((total - 4.25).abs() < 1e-9, "{total}");
+        assert!((total - 17.65).abs() < 1e-9, "{total}");
         assert!((sum(&rows) - total).abs() < 1e-9, "{rows:?} vs {total}");
         assert_eq!(
             rows,
             [
+                (Some("claude-opus-5-5".into()), 10.5),
+                (Some("claude-fable-5-2".into()), 4.0),
                 (None, 2.75),
-                (Some("claude-opus-5-5".into()), 1.5),
-                (Some("gpt-6.2-sol".into()), 0.0),
+                (Some("gpt-6.2-sol".into()), 0.4),
+                (Some("qwen".into()), 0.0),
             ]
         );
 
         let (total, rows) = split(&db, MetricsRange::ThirtyDays);
-        assert!((total - 7.25).abs() < 1e-9, "{total}");
+        assert!((total - 20.65).abs() < 1e-9, "{total}");
         assert!((sum(&rows) - total).abs() < 1e-9, "{rows:?} vs {total}");
-        assert_eq!(rows[0], (Some("claude-sonnet-5-5".into()), 3.0));
+        assert!(rows.contains(&(Some("claude-sonnet-5-5".into()), 3.0)));
         assert!(
             !rows
                 .iter()

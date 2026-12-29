@@ -1,18 +1,9 @@
 name: Nightly Build
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "site/**"
-      - "relay/**"
-      - "**/*.md"
-      - ".github/workflows/deploy-site.yml"
-      - ".github/workflows/conventional-commits.yml"
-      - ".github/workflows/update-frontend-hash.yml"
-      - ".github/workflows/release-please.yml"
-      - ".release-please-manifest.json"
-      - "CHANGELOG.md"
+  schedule:
+    # Run once a day at 00:00 UTC on the default branch (main).
+    - cron: "0 0 * * *"
   workflow_dispatch: {}
 
 concurrency:
@@ -121,8 +112,37 @@ jobs:
             --prerelease \
             --draft
 
+  # Build the platform-independent frontend (UI bundle + documents block kit)
+  # once on Ubuntu and share it across all 6 platform build legs. Previously
+  # every runner re-installed bun deps and ran `tsc -b && vite build` inside
+  # `beforeBuildCommand` (up to ~3m45s on Intel macOS alone).
+  build-frontend:
+    name: Build Frontend
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/ui
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "latest"
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run build:kit
+      - name: Upload built frontend
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: |
+            src/ui/dist
+            src/ui/dist-kit
+          retention-days: 1
+          if-no-files-found: error
+
   build:
-    needs: [compute-version, prepare-release]
+    needs: [compute-version, prepare-release, build-frontend]
     strategy:
       fail-fast: false
       matrix:
@@ -131,7 +151,12 @@ jobs:
             rust-target: aarch64-apple-darwin
             bundles: app,dmg
             label: macos-aarch64
-          - platform: macos-15-intel
+          # Cross-compile x86_64-apple-darwin on Apple Silicon (`macos-latest`)
+          # instead of `macos-15-intel`, which is ~2.7x slower (~48m vs ~18m)
+          # and being retired. Xcode's macOS SDK is universal, `build.rs` picks
+          # `x86_64-apple-macosx11.0` from TARGET, and codesign/notarytool/dmg
+          # run natively on arm64.
+          - platform: macos-latest
             rust-target: x86_64-apple-darwin
             bundles: app,dmg
             label: macos-x86_64
@@ -167,6 +192,38 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      # Held at 1.99.1 to match the Desktop Tauri Check pin in ci.yml:
+      # tauri-build 2.5.6 mis-resolves the target dir under Rust 1.100's
+      # deeper build-script OUT_DIR layout and panics copying the CLI
+      # sidecar. Drop the pin once tauri-build handles the new layout.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99.1"
+          targets: ${{ matrix.rust-target }}
+
+      # Match `bundle.macOS.minimumSystemVersion` in `src-tauri/tauri.conf.json`
+      # across *every* Cargo step (CLI sidecar, desktop app, server). Without
+      # this, `tauri build` sets `MACOSX_DEPLOYMENT_TARGET=11.0` while the CLI
+      # step leaves it unset, invalidating and recompiling C deps (`aws-lc-sys`,
+      # `ring`, `libsqlite3-sys`) and building the CLI against the runner's
+      # newer macOS SDK.
+      - name: Set macOS deployment target
+        if: startsWith(matrix.platform, 'macos')
+        shell: bash
+        run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
+
+      # Restore/save Rust cache *before* stamping the per-commit nightly version
+      # into Cargo.toml: rust-cache hashes every workspace Cargo.toml, so
+      # stamping first generated a fresh ~800-940 MB cache entry on every
+      # commit and blew through GitHub's 10 GB repo cache quota.
+      # `shared-key` is intentionally shared with `release-please.yml` so
+      # releases start warm from nightly caches instead of duplicating ~5 GB.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ matrix.label }}
+
       - name: Stamp nightly version
         shell: bash
         env:
@@ -186,21 +243,6 @@ jobs:
           perl -i -pe 's/^version\s*=\s*"[^"]+"/version = "$ENV{NIGHTLY_VERSION}"/' src-mobile/Cargo.toml
           grep '^version' Cargo.toml src-tauri/Cargo.toml src-server/Cargo.toml src-cli/Cargo.toml src-mobile/Cargo.toml
 
-      # Held at 1.99.1 to match the Desktop Tauri Check pin in ci.yml:
-      # tauri-build 2.5.6 mis-resolves the target dir under Rust 1.100's
-      # deeper build-script OUT_DIR layout and panics copying the CLI
-      # sidecar. Drop the pin once tauri-build handles the new layout.
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: "1.99.1"
-          targets: ${{ matrix.rust-target }}
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: nightly-${{ matrix.label }}
-
       - name: Install Linux system dependencies
         if: startsWith(matrix.platform, 'ubuntu')
         run: |
@@ -215,18 +257,15 @@ jobs:
             libjavascriptcoregtk-4.1-dev \
             libasound2-dev
 
-      - name: Install bun
-        uses: oven-sh/setup-bun@v2
+      # Restores `src/ui/dist` and `src/ui/dist-kit` built once by
+      # `build-frontend`. Bundle icons are generated automatically by
+      # `src-tauri/build.rs` from `src-tauri/icons/icon.png` (1024x1024), so no
+      # bun/node/npx icon step is needed on the platform runners.
+      - name: Download built frontend
+        uses: actions/download-artifact@v8
         with:
-          bun-version: "latest"
-
-      - name: Install frontend dependencies
-        shell: bash
-        run: cd src/ui && bun install --frozen-lockfile
-
-      - name: Generate icons
-        shell: bash
-        run: npx @tauri-apps/cli icon assets/logo.png
+          name: frontend-dist
+          path: src/ui
 
       # Build the `claudette` CLI for the current matrix target and stage
       # it where `bundle.externalBin` expects (`src-tauri/binaries/
@@ -314,7 +353,13 @@ jobs:
           # stderr (linuxdeploy, codesign, notarytool, etc.) instead of
           # swallowing it at log level Error — see #824 for the failure
           # mode that motivated this.
-          args: --verbose --target ${{ matrix.rust-target }} --bundles ${{ matrix.bundles }}
+          # `--config tauri.ci.conf.json` skips `beforeBuildCommand` (the
+          # frontend was built once in `build-frontend`).
+          # `-- -p claudette-tauri -p claudette-server` compiles the standalone
+          # headless server binary in the same Cargo invocation, reusing the
+          # already-compiled `claudette` and `claudette-server` rlibs instead of
+          # recompiling them a separate time with different unified features.
+          args: --verbose --target ${{ matrix.rust-target }} --bundles ${{ matrix.bundles }} --config tauri.ci.conf.json -- -p claudette-tauri -p claudette-server
 
       - name: Build and upload desktop app (non-Windows) — attempt 2 (macOS retry)
         id: bundle2
@@ -354,7 +399,13 @@ jobs:
           # stderr (linuxdeploy, codesign, notarytool, etc.) instead of
           # swallowing it at log level Error — see #824 for the failure
           # mode that motivated this.
-          args: --verbose --target ${{ matrix.rust-target }} --bundles ${{ matrix.bundles }}
+          # `--config tauri.ci.conf.json` skips `beforeBuildCommand` (the
+          # frontend was built once in `build-frontend`).
+          # `-- -p claudette-tauri -p claudette-server` compiles the standalone
+          # headless server binary in the same Cargo invocation, reusing the
+          # already-compiled `claudette` and `claudette-server` rlibs instead of
+          # recompiling them a separate time with different unified features.
+          args: --verbose --target ${{ matrix.rust-target }} --bundles ${{ matrix.bundles }} --config tauri.ci.conf.json -- -p claudette-tauri -p claudette-server
 
       - name: Build and upload desktop app (non-Windows) — attempt 3 (macOS final)
         if: ${{ runner.os == 'macOS' && steps.bundle1.outcome == 'failure' && steps.bundle2.outcome == 'failure' }}
@@ -392,7 +443,13 @@ jobs:
           # stderr (linuxdeploy, codesign, notarytool, etc.) instead of
           # swallowing it at log level Error — see #824 for the failure
           # mode that motivated this.
-          args: --verbose --target ${{ matrix.rust-target }} --bundles ${{ matrix.bundles }}
+          # `--config tauri.ci.conf.json` skips `beforeBuildCommand` (the
+          # frontend was built once in `build-frontend`).
+          # `-- -p claudette-tauri -p claudette-server` compiles the standalone
+          # headless server binary in the same Cargo invocation, reusing the
+          # already-compiled `claudette` and `claudette-server` rlibs instead of
+          # recompiling them a separate time with different unified features.
+          args: --verbose --target ${{ matrix.rust-target }} --bundles ${{ matrix.bundles }} --config tauri.ci.conf.json -- -p claudette-tauri -p claudette-server
 
       # ---- Windows: direct Tauri build, ship zip + NSIS updater ------------
       # `custom-protocol` is the feature flag that tells tauri-build to
@@ -402,8 +459,9 @@ jobs:
       # while the user-facing runtime gate defaults off for new users.
       - name: Install Tauri CLI (Windows)
         if: startsWith(matrix.platform, 'windows')
-        shell: bash
-        run: cargo install tauri-cli --version "^2" --locked
+        uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2
 
       - name: Build desktop exe and updater installer (Windows)
         if: startsWith(matrix.platform, 'windows')
@@ -415,7 +473,9 @@ jobs:
           cargo tauri build --verbose \
             --target ${{ matrix.rust-target }} \
             --bundles nsis \
-            --features tauri/custom-protocol,alternative-backends
+            --config src-tauri/tauri.ci.conf.json \
+            --features tauri/custom-protocol,alternative-backends \
+            -- -p claudette-tauri -p claudette-server
 
       # Zip the bare .exe before upload. Raw unsigned .exe downloads
       # trigger aggressive SmartScreen + browser warnings ("file not
@@ -465,10 +525,9 @@ jobs:
           fi
           gh release upload nightly-staging "$INSTALLER" "$SIG" --clobber
 
-      - name: Build headless server
-        shell: bash
-        run: cargo build --release -p claudette-server --target ${{ matrix.rust-target }}
-
+      # `claudette-server` was compiled in the desktop `tauri build` Cargo
+      # invocation above (`-- -p claudette-tauri -p claudette-server`), so it is
+      # already present at `target/<triple>/release/claudette-server[.exe]`.
       - name: Upload headless server binary (non-Windows)
         if: ${{ !startsWith(matrix.platform, 'windows') }}
         env:

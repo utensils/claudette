@@ -212,7 +212,7 @@ const range = (cost: number, sessions: number, success: number, input: number, o
   input_tokens: input,
   output_tokens: output,
   cache_hit_rate: 0.6,
-  // `usage_by_model`: sums to `cost_usd`. Codex is $0 because its cost is an estimate the figure leaves out; `null` is cost with no model recorded.
+  // `usage_by_model`: sums to `cost_usd`. Codex is $0, as from an older host that leaves estimates out of the figure; `null` is cost with no model recorded.
   by_model: byModel.map(([model, cost_usd]) => ({ model, cost_usd })),
 });
 

@@ -7,8 +7,11 @@ mod acceptor;
 mod channel;
 mod direct;
 mod head;
+mod invalid_log;
+mod own_access;
 mod path_stats;
 mod registry;
+mod root_change;
 mod ws_pipe;
 
 use std::time::Duration;
@@ -22,7 +25,7 @@ use super::noise::{SessionBinding, Side, handshake};
 use super::{Inbound, SecureChannel, SessionTimings, exchange_hello};
 use crate::device_identity::DeviceIdentity;
 use crate::relay::device_log::{DeviceKind, DeviceRecord, LogEntry, RecordBody};
-use crate::relay::tests::{device_a, device_b};
+use crate::relay::tests::{device_a, device_b, device_mallory};
 
 /// Short timings, with margins wide enough for a loaded machine.
 pub(super) fn timings() -> SessionTimings {
@@ -171,4 +174,26 @@ pub(super) fn account_log(
         entries.push(rec.sign(root));
     }
     entries
+}
+
+/// The entry after `log` that adds a key nobody in `account` approved,
+/// signed with that same key (what a relay can forge, §6.7).
+pub(super) fn outsider_entry(account: Uuid, log: &[LogEntry]) -> LogEntry {
+    let mallory = device_mallory();
+    let p = mallory.public_identity();
+    DeviceRecord {
+        account_id: account,
+        seq: log.len() as u64,
+        prev_hash: log.last().unwrap().hash(),
+        created_at: 10,
+        signer: p.ed25519_public,
+        subject: p.ed25519_public,
+        body: RecordBody::Add {
+            x25519_pub: p.x25519_public,
+            binding_sig: p.binding_signature,
+            kind: DeviceKind::Mobile,
+            name: "made up".into(),
+        },
+    }
+    .sign(&mallory)
 }

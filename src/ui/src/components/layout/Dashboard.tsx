@@ -1,8 +1,6 @@
-import { Icon } from "../ui";
-import { useCallback, useMemo, useEffect, useState } from "react";
+import { useCallback, useMemo, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/useAppStore";
-import { RepoIcon } from "../shared/RepoIcon";
 import { PanelHeader } from "../shared/PanelHeader";
 import { RightSidebarToggle } from "../shared/PanelToggles";
 import { BoundedScrollPane } from "../shared/BoundedScrollPane";
@@ -11,17 +9,12 @@ import { FactoriesTile } from "../factory/dashboard/FactoriesTile";
 import { WelcomeEmptyState } from "./WelcomeEmptyState";
 import { UsageLeftCard } from "../usage/UsageLeftCard";
 import { useCreateWorkspace } from "../../hooks/useCreateWorkspace";
-import { useScmProvider } from "../../hooks/useScmProvider";
-import { restoreWorkspace } from "../../services/tauri";
-import { RepoIssuesSection } from "../project/RepoIssuesSection";
-import { RepoPullRequestsSection } from "../project/RepoPullRequestsSection";
 import { useModelRegistry } from "../chat/useModelRegistry";
 import { DashboardHeader } from "../dashboard/DashboardHeader";
 import { NeedsYouQueue } from "../dashboard/NeedsYouQueue";
 import { ActiveWorkspaces } from "../dashboard/ActiveWorkspaces";
-import { WorkspaceCard } from "../dashboard/WorkspaceCard";
+import { ProjectPage } from "../project/ProjectPage";
 import { useRangedMetrics, useWorkspaceCosts } from "../dashboard/useDashboardData";
-import { rangeProseKey } from "../dashboard/format";
 import {
   attentionFlagsByWorkspace,
   cardStatus,
@@ -53,7 +46,6 @@ function selectLastUsedKey(s: {
 
 export function Dashboard() {
   const { t } = useTranslation();
-  const { t: td } = useTranslation("dashboard");
   const repositories = useAppStore((s) => s.repositories);
   const workspaces = useAppStore((s) => s.workspaces);
   const lastUsedKey = useAppStore(selectLastUsedKey);
@@ -74,8 +66,6 @@ export function Dashboard() {
     (s) => s.fetchWorkspaceMetricsBatch
   );
   const registry = useModelRegistry();
-
-  const [workspacesOpen, setWorkspacesOpen] = useState(true);
 
   const { ready: metricsReady } = useRangedMetrics(range);
 
@@ -234,157 +224,23 @@ export function Dashboard() {
     [entries, scopedRepo],
   );
 
-  const scopedArchivedWorkspaces = useMemo(
-    () => (scopedRepo
-      ? workspaces
-          .filter((ws) => ws.repository_id === scopedRepo.id && ws.status === "Archived")
-          .sort((a, b) => b.created_at.localeCompare(a.created_at))
-      : []),
-    [workspaces, scopedRepo],
-  );
-
-  const updateWorkspace = useAppStore((s) => s.updateWorkspace);
-  const [archivedOpen, setArchivedOpen] = useState(false);
-  const [restoringWsId, setRestoringWsId] = useState<string | null>(null);
-  const handleRestoreWorkspace = useCallback(
-    async (wsId: string) => {
-      if (restoringWsId) return;
-      setRestoringWsId(wsId);
-      try {
-        const path = await restoreWorkspace(wsId);
-        updateWorkspace(wsId, { status: "Active", worktree_path: path });
-      } catch (e) {
-        addToast(t("dashboard_restore_failed", { error: e instanceof Error ? e.message : String(e) }));
-      } finally {
-        setRestoringWsId(null);
-      }
-    },
-    [updateWorkspace, addToast, restoringWsId, t],
-  );
-
   if (scopedRepo) {
-    // Same bucket as the global header and the Running chip.
-    const scopedRunning = liveCounts(scopedEntries).running;
-    const costTitle = td("card_cost_title", { range: td(rangeProseKey(range)) });
     return (
       <div className={styles.dashboard}>
-        <PanelHeader
-          left={
-            <span className={styles.scopedHeader}>
-              {scopedRepo.icon && (
-                <RepoIcon icon={scopedRepo.icon} size={12} className={styles.repoIcon} />
-              )}
-              <span className={styles.scopedRepoName}>{scopedRepo.name}</span>
-              <span className={styles.headerPath}>{scopedRepo.path}</span>
-            </span>
-          }
-          right={<RightSidebarToggle />}
-        />
+        {/* The row stays for the panel toggles and the window-drag region;
+            the project's name is ProjectPage's h1. */}
+        <PanelHeader left={null} right={<RightSidebarToggle />} />
         <BoundedScrollPane className={styles.scrollBody}>
-          <WelcomeEmptyState
-            repositories={[scopedRepo]}
-            recentRepoIds={[scopedRepo.id]}
+          <ProjectPage
+            key={scopedRepo.id}
+            repo={scopedRepo}
+            entries={scopedEntries}
+            needsYou={needsYouItems}
+            creating={creating}
             onCreateWorkspace={handleCreateForRepo}
             onAddRepository={handleAddRepository}
-            creating={creating}
-            title={t("dashboard_scoped_title", { name: scopedRepo.name })}
-            subtitle={
-              scopedEntries.length > 0
-                ? t("dashboard_scoped_subtitle_jump")
-                : t("dashboard_scoped_subtitle_empty")
-            }
+            onOpenWorkspace={handleOpen}
           />
-          <ProjectViewScmLists repoId={scopedRepo.id} />
-          {scopedEntries.length > 0 && (
-            <div className={styles.workspacesSection}>
-              <button
-                type="button"
-                className={styles.workspacesHeader}
-                onClick={() => setWorkspacesOpen((v) => !v)}
-                aria-expanded={workspacesOpen}
-              >
-                {workspacesOpen ? <Icon name="chevron-down" size={14} /> : <Icon name="chevron-right" size={14} />}
-                <span className={styles.workspacesTitle}>{t("dashboard_workspaces")}</span>
-                {scopedRunning > 0 && (
-                  <span className={styles.headerCount}>
-                    {t("dashboard_running_count", { count: scopedRunning })}
-                  </span>
-                )}
-              </button>
-              {workspacesOpen && (
-                <div className={viewStyles.grid}>
-                  {scopedEntries.map((entry) => (
-                    <WorkspaceCard
-                      key={entry.id}
-                      workspaceId={entry.id}
-                      status={entry.status}
-                      showRepo={false}
-                      cost={costs?.[entry.id]}
-                      costTitle={costTitle}
-                      registry={registry}
-                      onOpen={handleOpen}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-          {scopedArchivedWorkspaces.length > 0 && (
-            <div className={styles.workspacesSection}>
-              <div className={styles.archivedHeaderRow}>
-                <button
-                  type="button"
-                  className={styles.workspacesHeader}
-                  onClick={() => setArchivedOpen((v) => !v)}
-                  aria-expanded={archivedOpen}
-                >
-                  {archivedOpen ? <Icon name="chevron-down" size={14} /> : <Icon name="chevron-right" size={14} />}
-                  <Icon name="archive" size={14} className={styles.archivedIcon} aria-hidden="true" />
-                  <span className={styles.workspacesTitle}>{t("dashboard_archived")}</span>
-                  <span className={styles.headerCount}>
-                    {scopedArchivedWorkspaces.length}
-                  </span>
-                </button>
-                {!scopedRepo.remote_connection_id && (
-                  <button
-                    type="button"
-                    className={styles.archivedCleanupBtn}
-                    onClick={() =>
-                      openModal("bulkCleanupArchived", { repoId: scopedRepo.id })
-                    }
-                  >
-                    {t("dashboard_clean_up")}
-                  </button>
-                )}
-              </div>
-              {archivedOpen && (
-                <ul className={styles.archivedList}>
-                  {scopedArchivedWorkspaces.map((ws) => (
-                    <li key={ws.id} className={styles.archivedRow}>
-                      <span className={styles.archivedBody}>
-                        <span className={styles.archivedName}>{ws.name}</span>
-                        <span className={styles.archivedBranch}>
-                          <Icon name="branch" size={12} aria-hidden="true" />
-                          {ws.branch_name}
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        className={styles.archivedRestore}
-                        onClick={() => handleRestoreWorkspace(ws.id)}
-                        disabled={restoringWsId !== null}
-                        title={t("dashboard_restore_named", { name: ws.name })}
-                        aria-label={t("dashboard_restore_named", { name: ws.name })}
-                      >
-                        <Icon name="reset" size={14} />
-                        {t("dashboard_restore")}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
         </BoundedScrollPane>
       </div>
     );
@@ -466,30 +322,5 @@ function RangedAnalytics({ ready }: { ready: boolean }) {
     <div className={ready ? undefined : styles.analyticsPending} aria-busy={ready ? undefined : true}>
       <AnalyticsSection />
     </div>
-  );
-}
-
-/// Renders the project-view Issues + Pull Requests sections when the
-/// feature flag is on AND the repo has a resolved SCM provider. The
-/// sections handle their own loading / empty / error / unsupported
-/// states internally, so this wrapper only owns the two-gate visibility
-/// decision and the fetch staging order.
-///
-/// We intentionally render the SCM panel between the WelcomeEmptyState
-/// card and the Workspaces section per the spec, so a user scanning the
-/// project view sees "what's outstanding upstream" before "what's
-/// outstanding locally".
-function ProjectViewScmLists({ repoId }: { repoId: string }) {
-  const enabled = useAppStore((s) => s.projectViewIssuesPrsEnabled);
-  const provider = useScmProvider(enabled ? repoId : null);
-  if (!enabled) return null;
-  // Provider lookup still in flight: render nothing so we don't flash
-  // a placeholder. A missing provider also falls through here (null).
-  if (!provider) return null;
-  return (
-    <>
-      <RepoIssuesSection repoId={repoId} />
-      <RepoPullRequestsSection repoId={repoId} />
-    </>
   );
 }

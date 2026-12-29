@@ -189,6 +189,8 @@ async fn send_chat_photos(app: &AppHandle, params: &Value) -> Result<Value, Stri
             None,
             // Nor a factory wake: completion notifies as usual (as IPC sends).
             None,
+            None,
+            None,
             app.clone(),
             state,
         )
@@ -336,6 +338,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         })
         .unwrap();
         let chat = db.default_session_id_for_workspace("w1").unwrap().unwrap();

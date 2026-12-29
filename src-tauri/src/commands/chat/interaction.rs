@@ -27,19 +27,23 @@ fn notify_attention_cleared(app: Option<&AppHandle>, chat_session_id: &str, noti
 }
 
 /// Enforce the read-only permission ceiling for factory review and merge-review
-/// sessions on every approval path (GUI, CLI IPC, remote, and factory lead).
-/// Runs before touching `mcp_pending_replies` or `pending_permissions` so a
-/// refused approval leaves the pending prompt intact.
+/// sessions, and those of read-only bots, on every approval path (GUI, CLI IPC,
+/// remote, and factory lead). Runs before touching `mcp_pending_replies` or
+/// `pending_permissions` so a refused approval leaves the pending prompt intact.
+/// Always reads the database, whatever this process remembers: another app
+/// process may have started the bot or the review.
 fn check_review_approval_ceiling(state: &AppState, session_id: &str) -> Result<(), String> {
-    if !crate::commands::factory::orchestrator::may_have_factory_session(session_id) {
-        return Ok(());
-    }
     let db = claudette::db::Database::open(&state.db_path)
-        .map_err(|e| format!("Failed to check factory review ceiling: {e}"))?;
+        .map_err(|e| format!("Could not check what this session is allowed to do: {e}"))?;
     match claudette::factory::orchestration::review_approval_refusal(&db, session_id)
-        .map_err(|e| format!("Failed to check factory review ceiling: {e}"))?
+        .map_err(|e| format!("Could not check what this session is allowed to do: {e}"))?
     {
-        Some(refusal) => Err(refusal.to_string()),
+        Some(refusal) => {
+            if refusal == claudette::factory::orchestration::BOT_APPROVAL_REFUSED {
+                crate::commands::workflow::note_bot_session(session_id);
+            }
+            Err(refusal.to_string())
+        }
         None => Ok(()),
     }
 }
@@ -350,6 +354,8 @@ fn build_attention_response(
             "behavior": "allow",
             "updatedInput": updated_input,
         }))
+    } else if pending.tool_name == "Bash" {
+        Ok(super::review_posts::denied_response(reason))
     } else {
         let feedback = reason.unwrap_or_else(|| "Plan denied. Please revise the approach.".into());
         let message = format!(
@@ -387,6 +393,8 @@ fn check_explicit_option(
 
 fn is_user_approval_tool(pending: &PendingPermission) -> bool {
     pending.tool_name == "ExitPlanMode"
+        // Queued only for a pull request reviewer's own post.
+        || pending.tool_name == "Bash"
         || is_codex_approval_tool_name(&pending.tool_name)
         || is_antigravity_acp_control_input(&pending.original_input)
 }
@@ -446,8 +454,13 @@ pub(crate) async fn submit_approval_response_core(
     // ceiling is read here, before any lock, so SQLite is never opened
     // while the `agents` write lock is held; it fails only when it applies.
     let ceiling = check_review_approval_ceiling(state, session_id);
+    // The other read-only ceiling, of a project-page pull request review: only
+    // a post on its own pull request can be approved. Judged below, against
+    // the pending request.
+    let mut project_review = None;
     if approved {
         ceiling.clone()?;
+        project_review = super::review_posts::ProjectReview::of(&state.db_path, session_id)?;
     }
 
     // MCP-origin branch: a `request_review` verdict routes to the awaiting
@@ -495,6 +508,9 @@ pub(crate) async fn submit_approval_response_core(
                 ));
             }
             Some(p) => {
+                if let Some(review) = &project_review {
+                    review.check_approval(p)?;
+                }
                 check_explicit_option(&ceiling, p, approved, option_id.as_deref())?;
                 is_synthetic_codex_plan_approval(p)
             }
@@ -722,6 +738,7 @@ pub(crate) mod tests {
             pending_permissions: std::collections::HashMap::new(),
             running_background_tasks: Default::default(),
             background_wake_active: false,
+            teardown: Default::default(),
             background_task_output_paths: std::collections::HashMap::new(),
             session_exited_plan: false,
             session_resolved_env: Default::default(),
@@ -825,6 +842,7 @@ pub(crate) mod tests {
                 sort_order: 0,
                 input_values: None,
                 sleeping: false,
+                code_trust: claudette::model::CodeTrust::Trusted,
             })
             .unwrap();
         }
@@ -887,6 +905,141 @@ pub(crate) mod tests {
         let registry = claudette::plugin_runtime::PluginRegistry::discover(dir.path());
         let state = AppState::new(db_path, dir.path().join("worktrees"), registry);
         (dir, state)
+    }
+
+    /// Make `session` the tab of a workflow bot in `state`'s database. The
+    /// bot's copy is unreadable, which counts as read-only.
+    fn make_bot_session(state: &AppState, session: &str) {
+        let db = claudette::db::Database::open(&state.db_path).unwrap();
+        crate::commands::workflow::make_bot_session_for_test(&db, "rev-ws", session);
+    }
+
+    /// A read-only bot on Codex asks to run a command or change a file; every
+    /// approval path goes through here.
+    #[tokio::test]
+    async fn a_write_cannot_be_approved_in_a_read_only_bots_session() {
+        let (_dir, state) = review_session_state();
+        let chat = {
+            let db = claudette::db::Database::open(&state.db_path).unwrap();
+            db.create_chat_session("rev-ws").unwrap().id
+        };
+        assert_eq!(check_review_approval_ceiling(&state, &chat), Ok(()));
+        // From here on this process remembers which sessions are bots'. The bot
+        // comes later and from elsewhere, as from a second app.
+        {
+            let db = claudette::db::Database::open(&state.db_path).unwrap();
+            crate::commands::workflow::load_sessions_for_test(&db);
+        }
+        make_bot_session(&state, &chat);
+        assert!(!crate::commands::workflow::may_be_bot_for_test(&chat));
+        let mut session = test_session(&chat);
+        session.needs_attention = true;
+        for tool in ["CodexCommandApproval", "CodexFileChangeApproval"] {
+            session.pending_permissions.insert(
+                tool.to_string(),
+                PendingPermission {
+                    child_owned: false,
+                    request_id: tool.to_string(),
+                    tool_name: tool.to_string(),
+                    original_input: serde_json::json!({}),
+                },
+            );
+        }
+        state.agents.write().await.insert(chat.clone(), session);
+        for tool in ["CodexCommandApproval", "CodexFileChangeApproval"] {
+            let approved =
+                submit_approval_response_core(None, &state, &chat, tool, true, None, None, true);
+            let err = approved.await.unwrap_err();
+            assert!(
+                err.starts_with("review_permission_ceiling"),
+                "{tool}: {err}"
+            );
+        }
+        let agents = state.agents.read().await;
+        assert_eq!(agents[&chat].pending_permissions.len(), 2);
+    }
+
+    /// The bot is asked before the chat has any message of its own.
+    #[tokio::test]
+    async fn a_bots_message_leaves_the_workspaces_name_to_the_chat() {
+        use crate::commands::chat::naming::claim_auto_rename;
+        use crate::commands::factory::orchestrator::factory_session;
+
+        let (_dir, state) = review_session_state();
+        let db = claudette::db::Database::open(&state.db_path).unwrap();
+        let bot = db.create_chat_session("rev-ws").unwrap().id;
+        // What the host does with a bot's new tab.
+        db.rename_chat_session(&bot, "Writer").unwrap();
+        make_bot_session(&state, &bot);
+        let info = factory_session(&db, &bot).unwrap();
+        for _ in 0..2 {
+            assert!(!claim_auto_rename(&db, "rev-ws", &info));
+        }
+        assert!(!db.is_branch_auto_rename_claimed("rev-ws").unwrap());
+        assert!(!db.set_session_name_from_haiku(&bot, "Look at it").unwrap());
+
+        let chat = db.create_chat_session("rev-ws").unwrap().id;
+        let info = factory_session(&db, &chat).unwrap();
+        assert!(claim_auto_rename(&db, "rev-ws", &info));
+        assert!(!claim_auto_rename(&db, "rev-ws", &info), "only once");
+    }
+
+    /// Two apps on one database: this one loaded its sessions before the other
+    /// started a read-only bot. Each limit is checked on a session of its own,
+    /// because the first check that finds a bot remembers it.
+    #[tokio::test]
+    async fn another_apps_bot_is_limited_here_too() {
+        use crate::commands::factory::orchestrator::{factory_session, session_level};
+        use crate::commands::workflow::{
+            is_bots_for_test, load_sessions_for_test, may_be_bot_for_test,
+        };
+        use claudette::agent_mcp::protocol::BridgePayload;
+
+        let (_dir, state) = review_session_state();
+        let db = claudette::db::Database::open(&state.db_path).unwrap();
+        load_sessions_for_test(&db);
+        let bot = || {
+            let chat = db.create_chat_session("rev-ws").unwrap().id;
+            make_bot_session(&state, &chat);
+            assert!(!may_be_bot_for_test(&chat), "nothing told this app");
+            chat
+        };
+        for requested in [None, Some("full"), Some("standard")] {
+            let chat = bot();
+            let info = factory_session(&db, &chat).unwrap();
+            assert_eq!(info.effective_level(requested), "readonly");
+            assert!(may_be_bot_for_test(&chat), "the hooks do not apply yet");
+            let chat = bot();
+            let level = session_level(&state.db_path, &chat, requested);
+            assert_eq!(level.unwrap(), "readonly");
+        }
+        let monitor = BridgePayload::Monitor {
+            task_id: "t".into(),
+            until: None,
+        };
+        for payload in [
+            monitor,
+            BridgePayload::CronList,
+            BridgePayload::FactoryToolList,
+        ] {
+            let chat = bot();
+            assert_eq!(is_bots_for_test(&state.db_path, &chat, &payload), Ok(true));
+        }
+        let ordinary = db.create_chat_session("rev-ws").unwrap().id;
+        assert_eq!(
+            is_bots_for_test(&state.db_path, &ordinary, &BridgePayload::CronList),
+            Ok(false)
+        );
+        let info = factory_session(&db, &ordinary).unwrap();
+        assert_eq!(info.effective_level(None), "full");
+        assert!(!may_be_bot_for_test(&ordinary));
+    }
+
+    #[test]
+    fn an_approval_is_refused_when_the_ceiling_cannot_be_read() {
+        let (dir, mut state) = review_session_state();
+        state.db_path = dir.path().to_path_buf();
+        assert!(check_review_approval_ceiling(&state, "any").is_err());
     }
 
     #[tokio::test]
@@ -1084,6 +1237,192 @@ pub(crate) mod tests {
                 "{sid} prompt must stay pending"
             );
         }
+    }
+
+    /// An app state with a workspace made to review pull request 7, and that
+    /// workspace's chat session.
+    fn project_review_state() -> (tempfile::TempDir, AppState, String) {
+        let (dir, state) = review_session_state();
+        let session_id = {
+            let db = claudette::db::Database::open(&state.db_path).unwrap();
+            let mut ws = db.list_workspaces().unwrap().remove(0);
+            ws.id = "pr-ws".into();
+            ws.name = "review-7".into();
+            ws.branch_name = "review-7".into();
+            let link = claudette::db::NewReviewLink {
+                number: 7,
+                url: "https://github.com/o/r/pull/7",
+                title: "t",
+                head_sha: "a",
+            };
+            db.insert_review_workspace(&ws, link).unwrap();
+            db.default_session_id_for_workspace("pr-ws")
+                .unwrap()
+                .unwrap()
+        };
+        (dir, state, session_id)
+    }
+
+    /// In a project-page review only a post on the reviewed pull request can be
+    /// approved, judged again when it is approved. Denying always works. No
+    /// session has a live agent, so an answer past every check stops at "Agent
+    /// session is not active".
+    #[tokio::test]
+    async fn submit_approval_response_allows_only_the_own_post_in_a_project_review() {
+        let (_dir, state, session_id) = project_review_state();
+        let refused = "review_permission_ceiling";
+        let not_active = "Agent session is not active";
+        let cases = [
+            (
+                "Bash",
+                "gh pr comment https://github.com/o/r/pull/7 --body 'ok'",
+                not_active,
+            ),
+            (
+                "Bash",
+                "gh pr comment https://github.com/o/r/pull/8 --body 'ok'",
+                refused,
+            ),
+            (
+                "Bash",
+                "gh pr comment https://github.com/o/r/pull/7 --body 'ok'; git push",
+                refused,
+            ),
+            ("Bash", "gh pr comment 7 --body 'ok'", refused),
+            ("Bash", "git push", refused),
+            (
+                "CodexCommandApproval",
+                "/bin/zsh -lc 'gh pr review https://github.com/o/r/pull/7 --approve'",
+                not_active,
+            ),
+            ("CodexCommandApproval", "/bin/zsh -lc 'git push'", refused),
+            ("CodexFileChangeApproval", "", refused),
+            ("CodexPermissionsApproval", "", refused),
+            ("ExitPlanMode", "", not_active),
+        ];
+        let mut session = test_session(&session_id);
+        for (i, (tool, command, _)) in cases.iter().enumerate() {
+            session.pending_permissions.insert(
+                format!("t{i}"),
+                PendingPermission {
+                    child_owned: false,
+                    request_id: format!("r{i}"),
+                    tool_name: tool.to_string(),
+                    original_input: serde_json::json!({ "command": command }),
+                },
+            );
+        }
+        state
+            .agents
+            .write()
+            .await
+            .insert(session_id.clone(), session);
+        for (i, (tool, command, expected)) in cases.iter().enumerate() {
+            let id = format!("t{i}");
+            for (approved, expected) in [(true, *expected), (false, not_active)] {
+                let err = submit_approval_response_core(
+                    None,
+                    &state,
+                    &session_id,
+                    &id,
+                    approved,
+                    None,
+                    None,
+                    true,
+                )
+                .await
+                .unwrap_err();
+                assert!(
+                    err.contains(expected),
+                    "{tool} `{command}` approved={approved}: expected {expected}, got: {err}"
+                );
+            }
+        }
+        let agents = state.agents.read().await;
+        assert_eq!(agents[&session_id].pending_permissions.len(), cases.len());
+    }
+
+    /// A post asked for by a child agent, or while no turn runs, is judged
+    /// again when it is approved, and only the exact post reaches the agent.
+    #[tokio::test]
+    async fn approving_a_child_owned_post_goes_through_the_same_check() {
+        use tokio::io::AsyncBufReadExt;
+
+        const URL: &str = "https://github.com/o/r/pull/7";
+        let (_dir, state, session_id) = project_review_state();
+        assert_eq!(
+            super::super::review_posts::post_url(&state.db_path, &session_id, "Bash").as_deref(),
+            Some(URL)
+        );
+        let (ps, stdin, _events) = claudette::agent::PersistentSession::new_in_memory_for_test(1);
+        let mut session = test_session(&session_id);
+        session.persistent_session = Some(Arc::new(AgentSession::from_claude_code(ps)));
+        let post = format!("gh pr comment {URL} --body 'ok'");
+        for (id, command) in [("push", "git push"), ("post", post.as_str())] {
+            session.pending_permissions.insert(
+                id.to_string(),
+                PendingPermission {
+                    child_owned: true,
+                    request_id: format!("req-{id}"),
+                    tool_name: "Bash".to_string(),
+                    original_input: serde_json::json!({
+                        "command": command,
+                        "subagent_run_id": "worker-1",
+                    }),
+                },
+            );
+        }
+        state
+            .agents
+            .write()
+            .await
+            .insert(session_id.clone(), session);
+
+        let approve = |id: &'static str| {
+            submit_approval_response_core(None, &state, &session_id, id, true, None, None, true)
+        };
+        let err = approve("push").await.unwrap_err();
+        assert!(err.contains("review_permission_ceiling"), "{err}");
+        approve("post").await.unwrap();
+
+        // The refused approval wrote nothing: the first line answers the post.
+        let mut line = String::new();
+        tokio::io::BufReader::new(stdin)
+            .read_line(&mut line)
+            .await
+            .unwrap();
+        let sent: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(sent["response"]["request_id"], "req-post");
+        assert_eq!(
+            sent["response"]["response"],
+            serde_json::json!({ "behavior": "allow", "updatedInput": { "command": post } })
+        );
+        let agents = state.agents.read().await;
+        let pending = &agents[&session_id].pending_permissions;
+        assert_eq!(pending.keys().collect::<Vec<_>>(), ["push"]);
+    }
+
+    /// Declining a post answers the tool call as a declined post, not as a plan
+    /// to revise.
+    #[test]
+    fn declining_a_post_tells_the_agent_why() {
+        let pending = PendingPermission {
+            child_owned: false,
+            request_id: "r".into(),
+            tool_name: "Bash".into(),
+            original_input: serde_json::json!({ "command": "gh pr review 7 --approve" }),
+        };
+        let deny = |reason: Option<&str>| {
+            build_attention_response(&pending, false, reason.map(String::from), None).unwrap()
+        };
+        assert_eq!(deny(Some("too harsh"))["message"], "Not posted: too harsh");
+        for response in [deny(None), deny(Some(" "))] {
+            assert_eq!(response["behavior"], "deny");
+            let message = response["message"].as_str().unwrap();
+            assert!(message.contains("declined") && !message.contains("plan"));
+        }
+        let allow = build_attention_response(&pending, true, None, None).unwrap();
+        assert_eq!(allow["updatedInput"], pending.original_input);
     }
 
     /// An ACP `interaction_*` question is a permission request: on a review

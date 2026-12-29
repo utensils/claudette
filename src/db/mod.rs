@@ -96,7 +96,10 @@ mod settings;
 pub use settings::RepositoryMcpServer;
 
 mod scm;
-pub use scm::{RepoScmListCacheRow, ScmStatusCacheRow, WorkspaceScmLinkRow};
+
+mod review_link;
+pub use review_link::{NewReviewLink, ReviewWorkspaceLink, ReviewedPr};
+pub use scm::{RepoScmListCacheRow, ScmStatusCacheRow, WorkspaceScmLinkRow, work_purpose};
 
 mod scheduling;
 
@@ -156,6 +159,10 @@ mod documents;
 pub use attribution::{AttributionRow, ClaimMessageError};
 
 mod claude_account;
+mod read_only;
+
+mod workflow;
+pub(crate) use workflow::{AgentEnd, NewAgentRow, NewRunRow, StoredRun, StoredText, WorkflowTx};
 
 #[cfg(test)]
 pub(crate) mod test_support;

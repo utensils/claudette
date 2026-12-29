@@ -351,9 +351,10 @@ fn a_wake_batch_lists_settles_and_attention_since_the_cursor_and_skips_the_lead(
     assert_eq!(batch.through_event_id, newest);
 
     let message = format_wake_message(&batch);
-    assert_eq!(message.lines().count(), 1 + 2 + 1);
+    assert_eq!(message.lines().count(), 1 + 2 + 1 + 1);
+    assert!(message.starts_with("<factory_update>\n"));
     assert!(message.contains(&format!("run {} · implement · Add login", run.id)));
-    assert!(message.ends_with(WAKE_FOOTER));
+    assert!(message.ends_with(&format!("{WAKE_FOOTER}\n</factory_update>")));
 
     assert!(advance_wake(&db, &batch).unwrap());
     assert!(!advance_wake(&db, &batch).unwrap(), "the cursor moves once");
@@ -784,6 +785,78 @@ fn a_reviewer_session_is_capped_at_review_for_every_send() {
     );
 }
 
+/// Every session of a workspace made to review a pull request is held to
+/// `review` like a factory reviewer, but is not one: it may ask to post on its
+/// pull request and is not refused as a factory session.
+#[test]
+fn a_review_workspace_pins_every_session_in_it() {
+    let (db, f) = db_with_factory();
+    let ws = crate::db::test_support::make_workspace("rw", "r1", "review-7");
+    let link = crate::db::NewReviewLink {
+        number: 7,
+        url: "https://github.com/o/r/pull/7",
+        title: "t",
+        head_sha: "a",
+    };
+    assert_eq!(db.insert_review_workspace(&ws, link).unwrap(), None);
+    let first = db.default_session_id_for_workspace("rw").unwrap().unwrap();
+    let second = db.create_chat_session("rw").unwrap().id;
+    for session in [&first, &second] {
+        for requested in [None, Some("full"), Some("standard"), Some("bogus")] {
+            assert_eq!(send_level(&db, session, requested).unwrap(), "review");
+        }
+        assert_eq!(
+            send_level(&db, session, Some("readonly")).unwrap(),
+            "readonly"
+        );
+        let info = session_info(&db, session).unwrap();
+        assert!(!info.reviewer);
+        assert_eq!(info.post_url(), Some(link.url));
+        assert_eq!(review_approval_refusal(&db, session).unwrap(), None);
+        assert_eq!(scheduling_refusal(&db, session).unwrap(), None);
+        assert_eq!(
+            document_write_refusal(&db, session).unwrap(),
+            Some(PROJECT_REVIEW_DOCUMENT_WRITE_REFUSED)
+        );
+    }
+    assert_eq!(document_write_refusal(&db, "plain").unwrap(), None);
+
+    // A factory reviewer never gets the posting exception, not even in here.
+    let t = add_task(&db, &f, "t");
+    let worker = running(&db, &f, &t, RoleKind::Implement);
+    settle_run(&db, &worker.id, RunOutcome::TimedOut).unwrap();
+    let review = plan_run(&db, plan(&f, Some(&t), RoleKind::Review)).unwrap();
+    db.conn()
+        .execute("UPDATE factory_tasks SET workspace_id = 'rw'", [])
+        .unwrap();
+    mark_running(&db, &review.id, "rw", &second).unwrap();
+    let info = session_info(&db, &second).unwrap();
+    assert_eq!((info.reviewer, info.post_url()), (true, None));
+    assert_eq!(
+        review_approval_refusal(&db, &second).unwrap(),
+        Some(REVIEW_APPROVAL_REFUSED)
+    );
+    assert_eq!(
+        document_write_refusal(&db, &second).unwrap(),
+        Some(DOCUMENT_WRITE_REFUSED)
+    );
+    // Nor does one in an ordinary workspace have a pull request.
+    let plain = session_info(&db, "plain").unwrap();
+    assert_eq!(
+        (plain.post_url(), plain.level_cap(Some("full"))),
+        (None, None)
+    );
+    // A stored URL that isn't this pull request's can't be posted on.
+    for url in ["", "https://github.com/o/r/pull/1", "https://h.test/o/r"] {
+        db.conn()
+            .execute("UPDATE workspace_scm_links SET url = ?1", [url])
+            .unwrap();
+        let info = session_info(&db, &first).unwrap();
+        assert!(info.project_review.is_some());
+        assert_eq!(info.post_url(), None, "{url:?}");
+    }
+}
+
 /// The one decision every send path uses, the standalone server included.
 #[test]
 fn every_send_path_gets_the_capped_level_from_one_read() {
@@ -909,7 +982,7 @@ fn wake_lines_are_one_line_and_short_and_batches_are_capped() {
     );
     assert_eq!(item.task_title.chars().count(), WAKE_TITLE_CHARS + 1);
     let message = format_wake_message(&batch);
-    assert_eq!(message.lines().count(), 3);
+    assert_eq!(message.lines().count(), 4);
     advance_wake(&db, &batch).unwrap();
 
     // 25 more events: the first message lists 20, the next 5.

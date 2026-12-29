@@ -82,6 +82,7 @@ async fn setup() -> Fixture {
             input_values: None,
             base_branch_override: None,
             branch_name_override: None,
+            code_trust: claudette::model::CodeTrust::Trusted,
         },
     )
     .await

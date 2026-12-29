@@ -144,7 +144,7 @@ function Kpis({ data }: { data: ShownRange }) {
 
 function ByModel({ data, range }: { data: ShownRange; range: UsageRangeKey }) {
   const { t } = useTranslation("usage");
-  // A model with no cost is left out: the host's figure is reported cost only, so $0 would misstate estimated spend.
+  // A model with no cost is left out: its cost is not known (a local model, or an estimate an older host leaves out), so $0 would misstate it.
   const rows = (data.by_model ?? []).filter((r) => r.cost_usd > 0);
   const total = rows.reduce((sum, r) => sum + r.cost_usd, 0);
   return (

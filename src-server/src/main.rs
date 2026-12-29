@@ -90,14 +90,25 @@ fn print_devices(devices: &[PairedDevice]) {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> std::process::ExitCode {
+    match run().await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        // Returning the error from `main` would print its `Debug` form.
+        Err(e) => {
+            eprintln!("Error: {e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Install the shared `tracing` subscriber before any code path emits
     // events. Without this, the conversions in `lib.rs` / `ws.rs` /
     // `handler.rs` (plugin bootstrap warnings, TLS handshake failures,
     // per-connection auth diagnostics) would be dropped on the floor when
     // someone runs the standalone `claudette-server` binary — only the
     // Tauri-embedded path installed the subscriber before. Held for the
-    // life of `main` so the non-blocking file appender flushes pending
+    // life of `run` so the non-blocking file appender flushes pending
     // writes on exit.
     let _log_handle = claudette::logging::init();
 
@@ -165,14 +176,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             print_devices(&config.paired_devices());
         }
         Some(Commands::SetRole { device, role }) => {
-            let device = ServerConfig::edit_file(&config_path, |config| {
+            let device = ServerConfig::edit_existing_file(&config_path, |config| {
                 config.set_device_role(device, *role)
             })??;
             println!("{} ({}) is now {}.", device.name, device.id, device.role);
         }
         Some(Commands::Revoke { device }) => {
-            let device =
-                ServerConfig::edit_file(&config_path, |config| config.revoke_device(device))??;
+            let device = ServerConfig::edit_existing_file(&config_path, |config| {
+                config.revoke_device(device)
+            })??;
             println!("Revoked {} ({}).", device.name, device.id);
         }
         None => {

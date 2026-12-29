@@ -7,6 +7,8 @@
 //!   vectors.
 //! - [`device_log`], [`pins`]: device-log validation (§6.3), pinning,
 //!   rollback / fork / identity-change detection (§6.6, §6.7).
+//! - `root_check`: tells a rewritten account root from a rollback when
+//!   only the end of a log was fetched (§6.6).
 //! - [`http`], [`api`], [`discovery`], [`tokens`]: the HTTPS API, the
 //!   capability handshake, and token storage (OS keychain only) with
 //!   single-flight refresh and device-key recovery.
@@ -15,6 +17,7 @@
 //! - [`enrol`]: root, ticket, sign-in and headless enrolment with the
 //!   mandatory fingerprint checks.
 //! - [`channels`]: a small Phoenix Channels v2 client.
+//! - `refusals`: when a refused control socket is only retried slowly (#1169).
 //! - [`signaling`]: presence and connect request / response
 //!   verification.
 //! - [`client`]: [`RelayClient`], which ties them together for one relay.
@@ -54,6 +57,8 @@ pub mod pages;
 pub mod path_stats;
 pub mod pins;
 pub mod push;
+pub(crate) mod refusals;
+mod root_check;
 pub mod session;
 pub mod share;
 pub mod signaling;

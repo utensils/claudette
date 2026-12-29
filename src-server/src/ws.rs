@@ -98,6 +98,9 @@ pub struct AgentSessionState {
     /// `steer_queued_chat_message` appends here; the head is dispatched as
     /// the next turn when the current one ends (`Result` / `ProcessExited`).
     pub pending_message_queue: VecDeque<QueuedMessage>,
+    /// Who sends the queue now (`crate::queued`): set while messages wait after
+    /// a turn.
+    pub queue_ticket: Option<u64>,
     /// Spawn-time agent flags of `persistent_session` (see
     /// `handler::spawn_signature`); a change restarts the CLI.
     pub spawn_signature: String,
@@ -122,7 +125,7 @@ pub struct PendingPermission {
 
 /// User message that arrived while a turn was in flight, waiting to be
 /// dispatched as the next turn (or steered into the current one).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedMessage {
     pub content: String,
     /// Client's id for the message, so the persisted row matches its
@@ -331,6 +334,13 @@ enum Authenticated {
     },
 }
 
+/// The answer when a session could not be checked because the server can't
+/// read its config. Clients, older ones included, take "Authentication
+/// failed" to mean the device must pair again and stop reconnecting; any
+/// other message they retry, so this must not contain it.
+pub const SESSION_UNCHECKED: &str =
+    "The server can't read its list of paired devices right now. Try again in a moment.";
+
 struct Established {
     pairing: Arc<Pairing>,
     read: Reader,
@@ -438,10 +448,20 @@ async fn establish(
         }
 
         // Try session token first, then pairing token.
+        let mut unchecked = false;
+        let mut session = None;
         if let Some(pairing) = &ctx.pairing
             && let Some(session_token) = params.get("session_token").and_then(|t| t.as_str())
-            && let Some((caller, server_name)) = pairing.authenticate_session(session_token).await
         {
+            match pairing.authenticate_session(session_token).await {
+                Ok(found) => session = found.map(|found| (pairing, session_token, found)),
+                Err(error) => {
+                    tracing::warn!(target: "claudette::ws", peer = %addr, %error, "could not check a session");
+                    unchecked = true;
+                }
+            }
+        }
+        if let Some((pairing, session_token, (caller, server_name))) = session {
             let resp = serde_json::json!({
                 "id": id,
                 "result": {"server_name": server_name}
@@ -495,15 +515,14 @@ async fn establish(
         }
 
         auth_attempts += 1;
+        let message = if unchecked {
+            SESSION_UNCHECKED.to_string()
+        } else {
+            format!("Authentication failed ({auth_attempts}/{MAX_AUTH_ATTEMPTS})")
+        };
         let err = serde_json::json!({
             "id": id,
-            "error": {
-                "code": -2,
-                "message": format!(
-                    "Authentication failed ({}/{})",
-                    auth_attempts, MAX_AUTH_ATTEMPTS
-                )
-            }
+            "error": { "code": -2, "message": message }
         });
         send_message(&writer, &err).await;
     }

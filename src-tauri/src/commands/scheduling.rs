@@ -12,6 +12,7 @@ use claudette::scheduling::{
 };
 
 use claudette::scheduling_calendar::{ScheduleCalendar, build_calendar, parse_range};
+use claudette::workflow::workspace_turn::is_workspace_busy;
 
 use crate::state::AppState;
 
@@ -496,23 +497,68 @@ async fn run_due_tasks_once(app: AppHandle) -> Duration {
         due
     };
 
+    let mut held = Vec::new();
     for task in due {
+        // It stays due, and fires when the bot is done (`scheduler_notify`) or
+        // at the next pass.
+        if held_by_bot(&state, &task).await {
+            held.push(task.id);
+            continue;
+        }
         if let Err(err) = mark_and_dispatch_due_task(app.clone(), task, now).await {
             tracing::warn!(target: "claudette::scheduling", error = %err, "failed to fire scheduled task");
         }
     }
 
-    let next_fire = Database::open(&state.db_path)
-        .ok()
-        .and_then(|db| db.next_agent_schedule_fire_at().ok().flatten());
+    Database::open(&state.db_path).map_or(IDLE_WAIT, |db| next_pass_in(&db, &held))
+}
 
-    next_fire
+/// How long the scheduler sleeps when nothing is due sooner.
+const IDLE_WAIT: Duration = Duration::from_secs(60);
+
+/// How long to sleep until the next task is due. The tasks in `held` are due
+/// already and wait for a bot, so they must not hide the next one's time.
+fn next_pass_in(db: &Database, held: &[String]) -> Duration {
+    db.next_agent_schedule_fire_at(held)
+        .ok()
+        .flatten()
         .and_then(|value| DateTime::parse_from_rfc3339(&value).ok())
         .map(|dt| dt.with_timezone(&Utc))
         .and_then(|dt| (dt - Utc::now()).to_std().ok())
-        .unwrap_or_else(|| Duration::from_secs(60))
-        .clamp(Duration::from_millis(250), Duration::from_secs(60))
+        .unwrap_or(IDLE_WAIT)
+        .clamp(Duration::from_millis(250), IDLE_WAIT)
 }
+
+/// Whether the prompt would be refused because a bot edits files where it goes.
+async fn held_by_bot(state: &AppState, task: &ScheduledTask) -> bool {
+    if task.create_new_workspace {
+        return false;
+    }
+    let Some(workspace_id) = scheduled_workspace(state, task) else {
+        return false;
+    };
+    let editor = crate::commands::workflow::turn::workspace_editor(state, &workspace_id).await;
+    // When it cannot be read, the send finds out and says so.
+    editor.is_ok_and(|editor| {
+        editor.is_some_and(|e| Some(&e.session_id) != task.chat_session_id.as_ref())
+    })
+}
+
+fn scheduled_workspace(state: &AppState, task: &ScheduledTask) -> Option<String> {
+    let session = task.chat_session_id.as_deref();
+    let Some(session) = session.filter(|_| !task.create_new_session) else {
+        return task.workspace_id.clone();
+    };
+    let db = Database::open(&state.db_path).ok()?;
+    let session = db.get_chat_session(session).ok()??;
+    Some(session.workspace_id)
+}
+
+/// The source of a run that the scheduler began.
+const SCHEDULED: &str = "scheduled";
+
+/// How soon a prompt that a bot kept out is tried again.
+const HELD_RETRY: chrono::Duration = chrono::Duration::seconds(15);
 
 async fn mark_and_dispatch_due_task(
     app: AppHandle,
@@ -529,12 +575,16 @@ async fn mark_and_dispatch_due_task(
             return Ok(());
         }
     }
-    let result = match dispatch_task_prompt(app.clone(), task.clone(), "scheduled").await {
+    let result = match dispatch_task_prompt(app.clone(), task.clone(), SCHEDULED).await {
         Ok(()) => Ok(()),
         Err(err) => {
             let state = app.state::<AppState>();
             if let Ok(db) = Database::open(&state.db_path) {
-                let result = if is_terminal_scheduled_task_error(&err) {
+                let result = if is_workspace_busy(&err) {
+                    // A bot began just now. The task was marked as fired, and a
+                    // wakeup fires only once, so it has to be put back.
+                    db.put_off_agent_scheduled_task(&task, now, Utc::now() + HELD_RETRY)
+                } else if is_terminal_scheduled_task_error(&err) {
                     db.disable_agent_scheduled_task_after_failure(
                         &task.id,
                         Utc::now(),
@@ -562,6 +612,13 @@ async fn mark_and_dispatch_due_task(
     result
 }
 
+/// Whether the scheduler tries the prompt again by itself, because a bot edits
+/// files where it goes. That is no run, and no failed one. Whoever pressed
+/// "run now" is told instead.
+fn is_put_off(source: &str, result: &Result<(), String>) -> bool {
+    source == SCHEDULED && result.as_ref().is_err_and(|e| is_workspace_busy(e))
+}
+
 pub async fn dispatch_task_prompt(
     app: AppHandle,
     task: ScheduledTask,
@@ -570,6 +627,9 @@ pub async fn dispatch_task_prompt(
     let task_id = task.id.clone();
     let (workspace_id, session_id, result) =
         dispatch_task_prompt_inner(app.clone(), task, source).await;
+    if is_put_off(source, &result) {
+        return result;
+    }
     let recorded = Database::open(&app.state::<AppState>().db_path).and_then(|db| {
         db.record_agent_scheduled_task_run(
             &task_id,
@@ -797,6 +857,8 @@ pub(crate) struct DispatchOptions {
     /// Suppress clean `Finished` completion notifications (still alerts on
     /// `Error`). Used for autonomous factory lead wake turns.
     pub quiet_completion: bool,
+    /// Refuse the send when the workspace is asleep, instead of waking it.
+    pub never_wakes: bool,
 }
 
 /// The scheduler's dispatch path with every override exposed, for other
@@ -817,6 +879,7 @@ pub(crate) async fn dispatch_prompt_with(
         scheduled_task_id,
         announce_session,
         quiet_completion,
+        never_wakes,
     } = opts;
     let state = app.state::<AppState>();
     let message_id = uuid::Uuid::new_v4().to_string();
@@ -841,6 +904,9 @@ pub(crate) async fn dispatch_prompt_with(
             None,
             scheduled_task_id.clone(),
             quiet_completion.then_some(true),
+            never_wakes.then_some(true),
+            // The scope around it says so.
+            None,
             app.clone(),
             state,
         ),
@@ -982,6 +1048,28 @@ fn resolve_fire_at(
 mod tests {
     use super::*;
 
+    /// A scheduled prompt that met a bot leaves no failed entry in the task's
+    /// history, and is put off without turning the task on.
+    #[test]
+    fn a_prompt_that_is_put_off_is_no_failed_run() {
+        use claudette::workflow::workspace_turn::WORKSPACE_BUSY;
+        let busy = || Err(format!("{WORKSPACE_BUSY} the bot is editing files"));
+        assert!(is_put_off(SCHEDULED, &busy()));
+        assert!(!is_put_off("manual", &busy()));
+        assert!(!is_put_off(SCHEDULED, &Err("gone".into())));
+        assert!(!is_put_off(SCHEDULED, &Ok(())));
+
+        let source = include_str!("scheduling.rs");
+        let dispatch = &source[source.find("pub async fn dispatch_task_prompt(").unwrap()..];
+        let asked = dispatch.find("if is_put_off(source, &result)").unwrap();
+        let recorded = dispatch.find("record_agent_scheduled_task_run(").unwrap();
+        assert!(asked < recorded);
+        let due = &source[source.find("async fn mark_and_dispatch_due_task(").unwrap()..];
+        let due = &due[..due.find("fn is_put_off(").unwrap()];
+        assert!(due.contains("put_off_agent_scheduled_task("));
+        assert!(!due.contains("resume_agent_scheduled_task("));
+    }
+
     fn task(kind: ScheduledTaskKind) -> ScheduledTask {
         ScheduledTask {
             id: "task-1".into(),
@@ -1018,6 +1106,67 @@ mod tests {
         assert!(prompt.contains("Name: morning"));
         assert!(prompt.contains("Reason: daily review"));
         assert!(prompt.contains("Check the PR"));
+    }
+
+    /// A wakeup kept back by a bot stays due. It must not hide the time of one
+    /// in another workspace.
+    #[test]
+    fn a_held_task_does_not_delay_another_workspace() {
+        use claudette::model::{AgentStatus, Repository, Workspace, WorkspaceStatus};
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&Repository {
+            id: "r1".into(),
+            path: "/tmp/r1".into(),
+            name: "r1".into(),
+            path_slug: "r1".into(),
+            icon: None,
+            created_at: String::new(),
+            setup_script: None,
+            custom_instructions: None,
+            sort_order: 0,
+            branch_rename_preferences: None,
+            setup_script_auto_run: false,
+            archive_script: None,
+            archive_script_auto_run: false,
+            base_branch: None,
+            default_remote: None,
+            required_inputs: None,
+            path_valid: true,
+        })
+        .unwrap();
+        for id in ["a", "b"] {
+            db.insert_workspace(&Workspace {
+                id: id.into(),
+                repository_id: "r1".into(),
+                name: id.into(),
+                branch_name: id.into(),
+                worktree_path: Some(format!("/tmp/{id}")),
+                status: WorkspaceStatus::Active,
+                agent_status: AgentStatus::Idle,
+                status_line: String::new(),
+                created_at: String::new(),
+                sort_order: 0,
+                input_values: None,
+                sleeping: false,
+                code_trust: claudette::model::CodeTrust::Trusted,
+            })
+            .unwrap();
+        }
+        let now = Utc::now();
+        let wakeup = |workspace: &str, at| {
+            let session = db.create_chat_session(workspace).unwrap();
+            let target = ScheduleTarget::Session(session.id);
+            db.create_agent_wakeup(&target, at, "check", None, None, None)
+                .unwrap()
+                .id
+        };
+        let held = [wakeup("a", now - chrono::Duration::seconds(30))];
+        // Only the end of the bot matters now, and that wakes the scheduler.
+        assert_eq!(next_pass_in(&db, &held), IDLE_WAIT);
+        wakeup("b", now + chrono::Duration::seconds(5));
+        let wait = next_pass_in(&db, &held);
+        assert!(wait <= Duration::from_secs(5), "{wait:?}");
+        assert!(wait > Duration::from_secs(1), "{wait:?}");
     }
 
     #[test]

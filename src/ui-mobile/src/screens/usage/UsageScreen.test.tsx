@@ -167,7 +167,7 @@ describe("cost by model", () => {
     expect(screen.getByRole("meter", { name: "Share of cost for claude-opus-5-5" })).toHaveAttribute("aria-valuenow", "63");
     expect(screen.getByText("No model recorded")).toBeInTheDocument();
     expect(screen.getByText("$5.30")).toBeInTheDocument();
-    // Codex's $0 (its estimate is not in the figure) is not shown as free.
+    // Codex's $0 (an older host leaves its estimate out of the figure) is not shown as free.
     expect(screen.queryByText("gpt-6.2-sol")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("radio", { name: "30 days" }));
     expect(screen.getByText("$502.00")).toBeInTheDocument();

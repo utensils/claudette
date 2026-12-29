@@ -17,7 +17,7 @@ use crate::model::usage_breakdown::ModelCost;
 /// Usage over one window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RangeUsage {
-    /// Summed `cost_usd` of chat messages (and deleted-workspace summaries).
+    /// The dashboard's cost figure, estimated costs included.
     pub cost_usd: f64,
     /// Agent sessions started in the window.
     pub sessions: u32,

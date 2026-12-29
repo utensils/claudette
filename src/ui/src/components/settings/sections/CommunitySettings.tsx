@@ -42,13 +42,15 @@ const KIND_FILTERS: {
     | "community_filter_themes"
     | "community_filter_scm"
     | "community_filter_env_providers"
-    | "community_filter_languages";
+    | "community_filter_languages"
+    | "community_filter_decisions";
 }[] = [
   { id: "all", labelKey: "community_filter_all" },
   { id: "theme", labelKey: "community_filter_themes" },
   { id: "plugin:scm", labelKey: "community_filter_scm" },
   { id: "plugin:env-provider", labelKey: "community_filter_env_providers" },
   { id: "plugin:language-grammar", labelKey: "community_filter_languages" },
+  { id: "plugin:decision", labelKey: "community_filter_decisions" },
 ];
 
 export function CommunitySettings() {

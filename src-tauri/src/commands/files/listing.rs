@@ -223,8 +223,9 @@ async fn stream_ls_files(
 ) -> Result<(), String> {
     use tokio::io::{AsyncBufReadExt, BufReader};
 
-    let mut child = claudette::process::command(claudette::git::resolve_git_path_blocking())
-        .args(["-C", worktree_path])
+    let mut child = claudette::code_trust::git_guard::command_in(worktree_path)
+        .await
+        .map_err(|e| format!("Failed to prepare git ls-files: {e}"))?
         .args(args)
         .stdout(std::process::Stdio::piped())
         .spawn()

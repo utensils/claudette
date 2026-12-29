@@ -29,7 +29,7 @@ JSON of this shape, with no other fields unless your instructions name them:
   `regression`, `correctness`, `platform`, `performance`, `design`, `reliability` or
   `convention`). One defect, one entry.
 - `nits` are short strings, each with a file and line where it helps.
-- `risksChecked` has one entry for every risk listed under "Risks to examine" in the task context:
+- `risksChecked` has one entry for every risk listed in `<risks_to_examine>` inside `<task_context>`:
   the `risk` as listed, and a `status` of `ok`, `problem` (with a matching blocking finding) or
   `not_checked` (say why in `summary`). With no risks listed, it is an empty list.
 - `acceptanceMet` is optional: the 0-based indices of the task's acceptance bullets you confirmed

@@ -111,6 +111,25 @@ fn every_desktop_host_method_has_a_role() {
     assert_all_listed("src-tauri remote_host.rs", &arms, "spawn_pty", 15);
 }
 
+/// `RpcHost::started_runs` defaults to none, so a desktop host without its
+/// own would compile and leave a removed person's factory runs going (#1210).
+#[test]
+fn the_desktop_host_says_which_runs_a_call_started() {
+    let source = include_str!("../../src-tauri/src/remote_host.rs");
+    let start = source.find("impl RpcHost for TauriRpcHost").unwrap();
+    let body = &source[start..];
+    let body = &body[..body.find("\n}\n").expect("end of the impl")];
+    let own = body
+        .split_once("fn started_runs(")
+        .expect("TauriRpcHost uses the empty default of started_runs")
+        .1;
+    let own = &own[..own.find("\n    }\n").expect("end of started_runs")];
+    assert!(
+        own.contains("desktop_started_runs(method, result)"),
+        "{own}"
+    );
+}
+
 #[test]
 fn every_desktop_ipc_method_has_a_role() {
     let source = include_str!("../../src-tauri/src/ipc.rs");

@@ -72,7 +72,7 @@ impl RelayControl {
         target: ShareTarget,
         expires_in_seconds: Option<u64>,
     ) -> Result<Shared, RelayUiError> {
-        let client = self.client()?;
+        let client = self.joined_client().await?;
         let root = crate::path::documents_dir();
         Ok(client
             .share_document(

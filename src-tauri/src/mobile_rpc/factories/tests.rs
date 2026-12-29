@@ -58,7 +58,7 @@ impl ManageHost for Rec {
     }
     async fn create_lead_workspace(
         &self,
-        _: &str,
+        _: &claudette::factory::workspace_hold::WorkspaceHold,
         _: &str,
         _: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace> {
@@ -152,6 +152,7 @@ fn workspace(id: &str, root: &Path) -> Workspace {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: claudette::model::CodeTrust::Trusted,
     }
 }
 

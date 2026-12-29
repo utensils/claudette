@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use claudette::agent::{resolve_agy_path, resolve_codex_path};
+use claudette::agent::{AgentHarnessKind, resolve_agy_path, resolve_codex_path};
 use claudette::agent_backend::{AgentBackendConfig, AgentBackendRuntimeHarness};
 use claudette::db::Database;
 use claudette::env_provider::ResolvedEnv;
@@ -39,10 +39,14 @@ mod endpoint_label;
 mod gateway;
 mod gateway_translate;
 mod harness;
+mod login_sweep;
+mod review_check;
 mod runtime_dispatch;
 
 pub use gateway::BackendGateway;
+pub use harness::agent_harness;
 pub(crate) use harness::{agent_identity, lacks_slash_commands};
+pub use review_check::review_model_issue;
 pub use runtime_dispatch::{
     backend_kind_for_id, resolve_backend_request_defaults, resolve_backend_runtime,
     resolve_naming_target,
@@ -421,41 +425,7 @@ pub async fn launch_codex_login(
         if !success {
             return;
         }
-        let state = app.state::<AppState>();
-        let stale_pids: Vec<(String, u32)> = {
-            let mut agents = state.agents.write().await;
-            let mut collected = Vec::new();
-            for (chat_session_id, session_state) in agents.iter_mut() {
-                let codex_pid = session_state.persistent_session.as_ref().and_then(|s| {
-                    (s.kind() == claudette::agent::AgentHarnessKind::CodexAppServer)
-                        .then(|| s.pid())
-                });
-                if let Some(pid) = codex_pid {
-                    tracing::info!(
-                        target: "claudette::agent",
-                        chat_session_id = %chat_session_id,
-                        pid,
-                        "dropping Codex persistent session after successful `codex login` so next turn picks up fresh tokens"
-                    );
-                    session_state.persistent_session = None;
-                    session_state.active_pid = None;
-                    collected.push((chat_session_id.clone(), pid));
-                }
-            }
-            collected
-        };
-        // Lock released — now kill the orphaned subprocesses.
-        for (chat_session_id, pid) in stale_pids {
-            if let Err(err) = claudette::agent::stop_agent_graceful(pid).await {
-                tracing::warn!(
-                    target: "claudette::agent",
-                    chat_session_id = %chat_session_id,
-                    pid,
-                    error = %err,
-                    "failed to stop stale codex-app-server after `codex login`"
-                );
-            }
-        }
+        login_sweep::drop_agents(&app, AgentHarnessKind::CodexAppServer, "codex login").await;
         let _ = app.emit(
             CODEX_LOGIN_COMPLETE_EVENT,
             CodexLoginComplete {
@@ -525,39 +495,7 @@ pub async fn launch_antigravity_login(
         claudette::usage::antigravity_account::clear_sign_in_hold();
         let state = app.state::<AppState>();
         *state.antigravity_usage_cache.write().await = None;
-        let stale_pids: Vec<(String, u32)> = {
-            let mut agents = state.agents.write().await;
-            let mut collected = Vec::new();
-            for (chat_session_id, session_state) in agents.iter_mut() {
-                let agy_pid = session_state.persistent_session.as_ref().and_then(|s| {
-                    (s.kind() == claudette::agent::AgentHarnessKind::AntigravityAcp)
-                        .then(|| s.pid())
-                });
-                if let Some(pid) = agy_pid {
-                    tracing::info!(
-                        target: "claudette::agent",
-                        chat_session_id = %chat_session_id,
-                        pid,
-                        "dropping Antigravity persistent session after successful `agy acp --login`"
-                    );
-                    session_state.persistent_session = None;
-                    session_state.active_pid = None;
-                    collected.push((chat_session_id.clone(), pid));
-                }
-            }
-            collected
-        };
-        for (chat_session_id, pid) in stale_pids {
-            if let Err(err) = claudette::agent::stop_agent_graceful(pid).await {
-                tracing::warn!(
-                    target: "claudette::agent",
-                    chat_session_id = %chat_session_id,
-                    pid,
-                    error = %err,
-                    "failed to stop stale agy acp process after login"
-                );
-            }
-        }
+        login_sweep::drop_agents(&app, AgentHarnessKind::AntigravityAcp, "agy acp --login").await;
         let _ = app.emit(
             ANTIGRAVITY_LOGIN_COMPLETE_EVENT,
             CodexLoginComplete {
@@ -598,6 +536,7 @@ async fn resolve_codex_login_workspace_env(
             .ok_or("Repository not found")?;
         let repo_id = workspace.repository_id.clone();
         let disabled = crate::commands::env::load_disabled_providers(&db, &repo_id);
+        let code_trust = claudette::code_trust::for_workspace(&db, &workspace.id);
         let ws_info = WorkspaceInfo {
             id: workspace.id,
             name: workspace.name,
@@ -605,6 +544,7 @@ async fn resolve_codex_login_workspace_env(
             worktree_path: worktree.to_string_lossy().into_owned(),
             repo_path: repo.path,
             repo_id: Some(repo_id.clone()),
+            code_trust: Some(code_trust),
         };
         (worktree, ws_info, disabled)
     };
@@ -795,6 +735,7 @@ mod tests {
             sort_order: 0,
             input_values: None,
             sleeping: false,
+            code_trust: claudette::model::CodeTrust::Trusted,
         };
 
         assert_eq!(codex_login_worktree_path(&workspace), None);

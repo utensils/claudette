@@ -5,6 +5,8 @@
 //! are idiomatic Rust; the public method paths resolve identically to a
 //! single-block layout.
 
+use std::collections::HashSet;
+
 use rusqlite::{OptionalExtension, params};
 
 use crate::model::{
@@ -38,12 +40,38 @@ impl Database {
 
     #[allow(dead_code)]
     pub fn insert_chat_message(&self, msg: &ChatMessage) -> Result<(), rusqlite::Error> {
+        self.insert_message(msg, false)
+    }
+
+    /// Save a user message the app sent by itself, so that it is never taken
+    /// for the owner's ([`Self::app_sent_message_ids`]).
+    pub fn insert_app_sent_message(&self, msg: &ChatMessage) -> Result<(), rusqlite::Error> {
+        self.insert_message(msg, true)
+    }
+
+    /// The messages of a chat that the app sent by itself: a scheduled task,
+    /// a review note, a Monitor event, a factory brief, a teammate's prompt, a
+    /// CI auto-fix, or a send from an agent's shell.
+    pub fn app_sent_message_ids(
+        &self,
+        chat_session_id: &str,
+    ) -> Result<HashSet<String>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM chat_messages
+              WHERE chat_session_id = ?1
+                AND (app_sent <> 0 OR scheduled_task_id IS NOT NULL)",
+        )?;
+        let ids = stmt.query_map(params![chat_session_id], |row| row.get(0))?;
+        ids.collect()
+    }
+
+    fn insert_message(&self, msg: &ChatMessage, app_sent: bool) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT INTO chat_messages (
                 id, workspace_id, chat_session_id, role, content, cost_usd, duration_ms, thinking,
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                scheduled_task_id
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                scheduled_task_id, app_sent
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 msg.id,
                 msg.workspace_id,
@@ -58,6 +86,7 @@ impl Database {
                 msg.cache_read_tokens,
                 msg.cache_creation_tokens,
                 msg.scheduled_task_id,
+                i64::from(app_sent),
             ],
         )?;
         Ok(())
@@ -366,6 +395,33 @@ impl Database {
         Ok(())
     }
 
+    /// Update `cost_usd` and/or `duration_ms` independently when present,
+    /// without dropping `cost_usd` if `duration_ms` is absent (or vice versa).
+    pub fn update_chat_message_cost_and_duration(
+        &self,
+        id: &str,
+        cost_usd: Option<f64>,
+        duration_ms: Option<i64>,
+    ) -> Result<(), rusqlite::Error> {
+        if cost_usd.is_none() && duration_ms.is_none() {
+            return Ok(());
+        }
+        self.conn.execute(
+            "UPDATE chat_messages
+             SET cost_usd = COALESCE(?1, cost_usd),
+                 duration_ms = COALESCE(?2, duration_ms)
+             WHERE id = ?3",
+            params![cost_usd, duration_ms, id],
+        )?;
+        Ok(())
+    }
+
+    /// Backfill per-message token usage from a `Result` event only when the
+    /// message has no persisted usage at all. Updating atomically (rather than
+    /// per-column `COALESCE`) avoids grafting `cache_read_tokens` /
+    /// `cache_creation_tokens` from a turn-level `Result` onto a message whose
+    /// `input_tokens` already holds an inclusive context-fill snapshot (such
+    /// as ACP `usage_update`).
     #[allow(dead_code)]
     pub fn update_chat_message_usage_if_missing(
         &self,
@@ -377,11 +433,15 @@ impl Database {
     ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "UPDATE chat_messages
-             SET input_tokens = COALESCE(input_tokens, ?1),
-                 output_tokens = COALESCE(output_tokens, ?2),
-                 cache_read_tokens = COALESCE(cache_read_tokens, ?3),
-                 cache_creation_tokens = COALESCE(cache_creation_tokens, ?4)
-             WHERE id = ?5",
+             SET input_tokens = ?1,
+                 output_tokens = ?2,
+                 cache_read_tokens = ?3,
+                 cache_creation_tokens = ?4
+             WHERE id = ?5
+               AND input_tokens IS NULL
+               AND output_tokens IS NULL
+               AND cache_read_tokens IS NULL
+               AND cache_creation_tokens IS NULL",
             params![
                 input_tokens as i64,
                 output_tokens as i64,
@@ -1108,6 +1168,24 @@ mod tests {
     }
 
     #[test]
+    fn test_update_chat_message_cost_and_duration_sets_fields_independently() {
+        let db = setup_db_with_workspace();
+        db.insert_chat_message(&make_chat_msg(&db, "m1", "w1", ChatRole::Assistant, "done"))
+            .unwrap();
+        db.update_chat_message_cost_and_duration("m1", Some(0.12), None)
+            .unwrap();
+        let msgs = db.list_chat_messages("w1").unwrap();
+        assert!((msgs[0].cost_usd.unwrap() - 0.12).abs() < f64::EPSILON);
+        assert_eq!(msgs[0].duration_ms, None);
+
+        db.update_chat_message_cost_and_duration("m1", None, Some(1500))
+            .unwrap();
+        let msgs = db.list_chat_messages("w1").unwrap();
+        assert!((msgs[0].cost_usd.unwrap() - 0.12).abs() < f64::EPSILON);
+        assert_eq!(msgs[0].duration_ms, Some(1500));
+    }
+
+    #[test]
     fn test_delete_chat_messages_for_workspace() {
         let db = setup_db_with_workspace();
         db.insert_chat_message(&make_chat_msg(&db, "m1", "w1", ChatRole::User, "msg1"))
@@ -1187,15 +1265,35 @@ mod tests {
     #[test]
     fn test_update_chat_message_usage_if_missing_preserves_existing_values() {
         let db = setup_db_with_workspace();
+        // Mirrors an ACP assistant message persisted from `usage_update`:
+        // `input_tokens` already holds the inclusive context fill and cache
+        // columns are intentionally NULL.
         let mut msg = make_chat_msg(&db, "mt3", "w1", ChatRole::Assistant, "hello");
-        msg.input_tokens = Some(12);
+        msg.input_tokens = Some(18_709);
+        msg.output_tokens = Some(0);
         db.insert_chat_message(&msg).unwrap();
 
-        db.update_chat_message_usage_if_missing("mt3", 100, 20, Some(30), Some(40))
+        db.update_chat_message_usage_if_missing("mt3", 4_759, 92, Some(31_932), Some(0))
             .unwrap();
 
         let msgs = db.list_chat_messages("w1").unwrap();
-        assert_eq!(msgs[0].input_tokens, Some(12));
+        assert_eq!(msgs[0].input_tokens, Some(18_709));
+        assert_eq!(msgs[0].output_tokens, Some(0));
+        assert_eq!(msgs[0].cache_read_tokens, None);
+        assert_eq!(msgs[0].cache_creation_tokens, None);
+    }
+
+    #[test]
+    fn test_update_chat_message_usage_if_missing_backfills_when_all_columns_null() {
+        let db = setup_db_with_workspace();
+        let msg = make_chat_msg(&db, "mt4", "w1", ChatRole::Assistant, "hello");
+        db.insert_chat_message(&msg).unwrap();
+
+        db.update_chat_message_usage_if_missing("mt4", 100, 20, Some(30), Some(40))
+            .unwrap();
+
+        let msgs = db.list_chat_messages("w1").unwrap();
+        assert_eq!(msgs[0].input_tokens, Some(100));
         assert_eq!(msgs[0].output_tokens, Some(20));
         assert_eq!(msgs[0].cache_read_tokens, Some(30));
         assert_eq!(msgs[0].cache_creation_tokens, Some(40));

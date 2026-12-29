@@ -88,7 +88,7 @@ lint-tauri: sidecar ## Clippy on claudette-tauri (not in CI; reports, does not f
 	$(RUN) cargo clippy -p claudette-tauri --all-targets
 
 lint-mobile: ## Clippy on claudette-mobile, macOS only (CI: Mobile)
-	$(RUN) cargo clippy -p claudette-mobile --target aarch64-apple-darwin --all-targets --locked -- -D warnings
+	$(RUN) cargo clippy -p claudette-mobile --all-targets --locked -- -D warnings
 
 typecheck: $(UI)/node_modules ## TypeScript project build check; vitest does not type-check
 	cd $(UI) && $(RUN) bunx tsc -b

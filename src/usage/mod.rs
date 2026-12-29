@@ -20,6 +20,7 @@ pub mod local_aggregate;
 pub mod openrouter;
 pub mod plan_limits;
 pub mod pricing;
+pub mod session_cost;
 pub mod turn_attribution;
 pub mod turn_usage_metrics;
 

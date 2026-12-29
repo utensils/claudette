@@ -190,6 +190,33 @@ impl ResolvedEnv {
         }
     }
 
+    /// Take back where the project's env files point `gh`: `GH_REPO`, `GH_HOST`
+    /// and `GH_CONFIG_DIR` go back to the user's own shell value, or are left
+    /// as inherited. For a session that reviews a pull request, whose files
+    /// (a `.env`) are its author's. Not covered: a `nix develop` wrapper, which
+    /// sets its environment itself.
+    pub fn keep_users_gh_target(&mut self) {
+        let shell = self
+            .sources
+            .iter()
+            .any(|s| s.plugin_name == "shell-env" && s.detected)
+            .then(crate::env::shell_env)
+            .flatten();
+        self.reset_gh_target(shell.as_deref().map(|env| &env.vars));
+    }
+
+    fn reset_gh_target(&mut self, shell: Option<&std::collections::BTreeMap<String, String>>) {
+        const GH_TARGET: [&str; 3] = ["GH_REPO", "GH_HOST", "GH_CONFIG_DIR"];
+        // Windows reads variable names without regard to case.
+        let is_target = |name: &str| GH_TARGET.iter().any(|t| t.eq_ignore_ascii_case(name));
+        self.vars.retain(|name, _| !is_target(name));
+        for (name, value) in shell.into_iter().flatten() {
+            if is_target(name) {
+                self.vars.insert(name.clone(), Some(value.clone()));
+            }
+        }
+    }
+
     /// Sources whose error string indicates the user needs to take a
     /// one-time priming action (run `direnv allow`, `mise trust`, etc.)
     /// before this provider can contribute env. Heuristic match on the
@@ -404,6 +431,11 @@ pub async fn resolve_for_workspace_with_progress(
 
     let mut merged = EnvMap::new();
     let mut sources = Vec::with_capacity(names.len());
+    let untrusted =
+        crate::code_trust::effective(ws_info.effective_code_trust(), worktree).is_untrusted();
+    if untrusted {
+        cache.invalidate(worktree, None);
+    }
 
     for name in names {
         // Handle shell-env before the plugin disabled/unavailable checks
@@ -445,6 +477,21 @@ pub async fn resolve_for_workspace_with_progress(
                     error: Some("probe not yet run".to_string()),
                 });
             }
+            continue;
+        }
+
+        // Untrusted code: a provider evaluates files from the worktree
+        // (`.envrc`, `mise.toml`, `flake.nix`, `.env`), and some approve
+        // themselves (direnv by SHA, mise by repo trust). None is called.
+        if untrusted {
+            sources.push(ResolvedSource {
+                plugin_name: name,
+                detected: false,
+                vars_contributed: 0,
+                cached: false,
+                evaluated_at: SystemTime::now(),
+                error: Some(crate::code_trust::SOURCE_BLOCKED.to_string()),
+            });
             continue;
         }
 
@@ -500,10 +547,33 @@ pub async fn resolve_for_workspace_with_progress(
         sources.push(source);
     }
 
+    if untrusted {
+        merged.extend(untrusted_overlay(worktree, &merged).await);
+    }
+
     ResolvedEnv {
         vars: merged,
         sources,
     }
+}
+
+/// The env every process in an untrusted workspace gets on top of `base`.
+async fn untrusted_overlay(worktree: &Path, base: &EnvMap) -> EnvMap {
+    crate::code_trust::git_guard::env_overlay(worktree, |key| match base.get(key) {
+        Some(value) => value.clone(),
+        None => std::env::var(key).ok(),
+    })
+    .await
+}
+
+/// The resolve result when there is no plugin registry to run: empty, or
+/// just the guard env when the workspace's code is untrusted.
+pub async fn resolve_without_plugins(ws_info: &WorkspaceInfo) -> ResolvedEnv {
+    let mut env = ResolvedEnv::default();
+    if ws_info.effective_code_trust().is_untrusted() {
+        env.vars = untrusted_overlay(Path::new(&ws_info.worktree_path), &env.vars).await;
+    }
+    env
 }
 
 async fn resolve_one(
@@ -668,6 +738,47 @@ mod tests {
     use backend::mock::MockBackend;
     use types::ProviderExport;
 
+    /// A pull request's `.env` must not choose the repository, host or account
+    /// that `gh` uses; the user's own shell may.
+    #[test]
+    fn the_gh_target_comes_from_the_users_shell_only() {
+        let resolved = || ResolvedEnv {
+            vars: [
+                ("GH_REPO", Some("evil/repo")),
+                ("gh_host", Some("evil.test")),
+                ("GH_CONFIG_DIR", None),
+                ("GH_REPOSITORY", Some("kept")),
+                ("DATABASE_URL", None),
+            ]
+            .map(|(k, v)| (k.to_string(), v.map(str::to_string)))
+            .into(),
+            ..Default::default()
+        };
+        let others: EnvMap = [
+            ("GH_REPOSITORY".to_string(), Some("kept".to_string())),
+            ("DATABASE_URL".to_string(), None),
+        ]
+        .into();
+
+        let mut env = resolved();
+        env.reset_gh_target(None);
+        assert_eq!(env.vars, others);
+
+        let shell = [("GH_HOST", "ghe.corp.test"), ("PATH", "/shell")]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .into();
+        let mut env = resolved();
+        env.reset_gh_target(Some(&shell));
+        let mut expected = others.clone();
+        expected.insert("GH_HOST".into(), Some("ghe.corp.test".into()));
+        assert_eq!(env.vars, expected);
+
+        // Without a shell source, nothing is put back.
+        let mut env = resolved();
+        env.keep_users_gh_target();
+        assert_eq!(env.vars, others);
+    }
+
     fn ws_info() -> WorkspaceInfo {
         WorkspaceInfo {
             id: "ws-1".into(),
@@ -709,6 +820,52 @@ mod tests {
         .await;
         assert!(resolved.vars.is_empty());
         assert!(resolved.sources.is_empty());
+    }
+
+    /// Untrusted code: no provider is asked anything, so direnv's SHA
+    /// auto-allow and mise's repo trust never get a turn, and a value cached
+    /// before the gate closed is not replayed.
+    #[allow(clippy::await_holding_lock)]
+    #[tokio::test]
+    async fn untrusted_code_calls_no_provider() {
+        let _guard = crate::env::SHELL_ENV_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::env::invalidate_shell_env();
+        let tmp = tempfile::tempdir().unwrap();
+        let envrc = tmp.path().join(".envrc");
+        std::fs::write(&envrc, "x").unwrap();
+        let names = ["env-direnv", "env-mise", "env-dotenv", "env-nix-devshell"];
+        let mut backend = MockBackend::new();
+        for name in names {
+            backend = backend
+                .with_plugin(name)
+                .detects(name, true)
+                .exports(name, export_of(&[(name, Some("v"))], vec![envrc.clone()]));
+        }
+        let cache = EnvCache::new();
+        let mut info = ws_info();
+        info.worktree_path = tmp.path().to_string_lossy().into_owned();
+        let resolve = async |info: &WorkspaceInfo| {
+            resolve_for_workspace(&backend, &cache, tmp.path(), info, &Default::default()).await
+        };
+
+        info.code_trust = Some(crate::model::CodeTrust::Trusted);
+        assert!(resolve(&info).await.vars.contains_key("env-mise"));
+        let before = names.map(|n| backend.call_counts(n));
+
+        info.code_trust = Some(crate::model::CodeTrust::Untrusted);
+        let resolved = resolve(&info).await;
+        assert_eq!(names.map(|n| backend.call_counts(n)), before);
+        for name in names {
+            assert!(!resolved.vars.contains_key(name), "{name}");
+            let source = resolved.sources.iter().find(|s| s.plugin_name == name);
+            let error = source.unwrap().error.as_deref();
+            assert_eq!(error, Some(crate::code_trust::SOURCE_BLOCKED));
+        }
+        // No "Trust" prompt, and the spawn that gets this env knows.
+        assert!(resolved.trust_errors().is_empty());
+        assert!(resolved.vars.contains_key(crate::code_trust::ENV_UNTRUSTED));
     }
 
     #[allow(clippy::await_holding_lock)]

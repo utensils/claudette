@@ -68,7 +68,7 @@ pub struct ModelCost {
     /// The model id its turns recorded (`turn_usage.model`), the id the
     /// desktop's usage breakdown shows. `None` for cost with no model
     /// recorded: turns before per-turn usage existed, turns that recorded
-    /// no model, and the frozen totals of deleted workspaces.
+    /// no model, and the frozen totals of workspaces deleted before then.
     #[serde(default)]
     pub model: Option<String>,
     pub cost_usd: f64,

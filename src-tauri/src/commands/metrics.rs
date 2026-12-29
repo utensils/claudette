@@ -5,6 +5,7 @@ use claudette::model::usage_breakdown::{UsageBreakdown, UsageRange};
 use claudette::model::{
     AnalyticsMetrics, DashboardMetrics, MetricDetail, MetricKind, MetricSplit, WorkspaceMetrics,
 };
+use claudette::usage::session_cost::{self, SessionCostSummary};
 use claudette::usage::turn_usage_metrics;
 use tauri::State;
 
@@ -61,4 +62,12 @@ pub async fn get_usage_breakdown(
     state: State<'_, AppState>,
 ) -> Result<UsageBreakdown, String> {
     turn_usage_metrics::usage_breakdown(&state.db_path, range).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_session_cost(
+    chat_session_id: String,
+    state: State<'_, AppState>,
+) -> Result<SessionCostSummary, String> {
+    session_cost::session_cost(&state.db_path, &chat_session_id).map_err(|e| e.to_string())
 }

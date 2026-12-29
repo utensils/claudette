@@ -14,9 +14,11 @@ use claudette::env_provider::{EnvCache, EnvWatcher};
 use claudette::file_watcher::FileWatcher;
 use claudette::plugin_runtime::PluginRegistry;
 use claudette::scm::auto_archive::ObservedPr;
+use claudette::scm::repo_list::RepoScmListsCache;
 use claudette::scm::types::{CiCheck, CiOverallStatus, PullRequest};
 use serde::{Deserialize, Serialize};
 
+use crate::agents::Agents;
 use crate::boot_probation::BootProbationState;
 use crate::commands::agent_backends::BackendGateway;
 use crate::commands::apps::DetectedApp;
@@ -129,6 +131,43 @@ impl ClaudeRemoteControlStatus {
     }
 }
 
+/// Says that somebody is killing a session's processes, and that it must not
+/// count as idle: the agent is gone at once, but its commands may take a while.
+///
+/// Only the [`TeardownGuard`] of whoever kills ends it. What else happens to
+/// the session, such as the clean-up after its agent exited, cannot.
+#[derive(Default)]
+pub struct Teardown(std::sync::Arc<()>);
+
+/// Keep it until the processes are gone.
+#[must_use = "the session counts as idle once this is dropped"]
+pub struct TeardownGuard {
+    running: Option<std::sync::Arc<()>>,
+    workspace_id: String,
+}
+
+impl Drop for TeardownGuard {
+    fn drop(&mut self) {
+        self.running = None;
+        // Not every holder has the map of agents locked, which tells it else.
+        crate::commands::workflow::turn::may_be_free(&self.workspace_id);
+    }
+}
+
+impl Teardown {
+    /// `workspace_id` is the session's.
+    pub fn begin(&self, workspace_id: &str) -> TeardownGuard {
+        TeardownGuard {
+            running: Some(self.0.clone()),
+            workspace_id: workspace_id.to_string(),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        std::sync::Arc::strong_count(&self.0) > 1
+    }
+}
+
 /// Per-session agent state managed on the Rust side. One of these per
 /// active chat session (i.e. per tab). The parent workspace is tracked so
 /// tray/notification code can aggregate across sessions in the same worktree.
@@ -212,6 +251,8 @@ pub struct AgentSessionState {
     /// True while Claudette has an internal wake turn queued/running to let
     /// Claude Code drain task-notification messages for background jobs.
     pub background_wake_active: bool,
+    /// Whether the session's processes are being killed. See [`Teardown`].
+    pub teardown: Teardown,
     /// Trusted output files reported by Claude Code's Bash tool result when a
     /// background task is bound. Task notifications can echo an output-file
     /// path, but the wake-up prompt only reads paths that were first observed
@@ -341,6 +382,7 @@ impl AgentSessionState {
 /// The inner fields are `Send` but not `Sync`, so we wrap them in `Mutex`
 /// to satisfy Tauri's `State<AppState>: Send + Sync` requirement.
 pub struct PtyHandle {
+    pub workspace_id: String,
     /// Writer for sending input to the PTY.
     pub writer: Mutex<Box<dyn std::io::Write + Send>>,
     /// Master side — kept alive for resize operations.
@@ -428,44 +470,6 @@ impl ScmCache {
     }
 }
 
-/// One cached repo-wide SCM list: open issues or open PRs (per scope).
-///
-/// Separate from [`ScmCacheEntry`] because the data shape is fundamentally
-/// different (a list of items vs. a single PR + its checks) and the key
-/// space is `(repo_id, list_kind)` rather than `(repo_id, branch_name)`.
-/// Co-locating both in `ScmCache` would force an enum payload and conflate
-/// two independent TTL / invalidation cycles.
-pub struct RepoListEntry {
-    /// Plugin operation result, deserialized as a JSON array of items.
-    /// The Tauri command extracts `Vec<Issue>` or `Vec<PullRequest>` from
-    /// this on read. Stored as `Value` so we don't need a typed enum in
-    /// state and so the eventual SQLite persist is a single JSON string.
-    pub payload: serde_json::Value,
-    pub last_fetched: Instant,
-    pub error: Option<String>,
-    /// `true` when the resolved plugin's manifest does not declare the
-    /// operation (e.g. a user-authored SCM plugin without `list_issues`).
-    /// Distinct from `error` so the UI can render a muted "not supported"
-    /// hint instead of treating it as a transient failure.
-    pub unsupported: bool,
-    pub provider: Option<String>,
-}
-
-/// In-memory cache for repo-wide SCM lists (open issues, open PRs by scope).
-/// Persisted to `repo_scm_lists_cache` so the project view has data on
-/// boot without waiting for the first poll.
-pub struct RepoScmListsCache {
-    pub entries: RwLock<HashMap<(String, String), RepoListEntry>>,
-}
-
-impl RepoScmListsCache {
-    pub fn new() -> Self {
-        Self {
-            entries: RwLock::new(HashMap::new()),
-        }
-    }
-}
-
 /// Cached `git merge-base <base_branch> HEAD` lookup for a single workspace.
 ///
 /// Note `base_branch` is intentionally NOT part of the entry. If the user
@@ -521,7 +525,7 @@ pub struct AppState {
     /// Agent sessions keyed by `chat_sessions.id` (the tab/session id).
     /// Each value carries its owning `workspace_id` for reverse lookups
     /// (tray aggregation, notifications, worktree path resolution).
-    pub agents: RwLock<HashMap<String, AgentSessionState>>,
+    pub agents: Agents,
     pub(crate) session_startup: SessionStartup,
     /// Active PTY processes keyed by pty_id.
     pub ptys: RwLock<HashMap<u64, PtyHandle>>,
@@ -622,6 +626,8 @@ pub struct AppState {
     /// Cached repo-wide SCM lists (open issues / open PRs by scope) keyed
     /// by `(repo_id, list_kind)`. Powers the project-view sections.
     pub repo_scm_lists_cache: RepoScmListsCache,
+    /// The user's login on each repo's SCM provider, kept for the session.
+    pub scm_current_user: claudette::scm::current_user::CurrentUserCache,
     /// Short-TTL cache for `git merge-base <base_branch> HEAD`, keyed by
     /// workspace_id. See `MergeBaseCache` doc comment for the full rationale.
     pub merge_base_cache: MergeBaseCache,
@@ -711,6 +717,10 @@ pub struct AppState {
     /// Each chat's plan mode, model and backend as its last turn ran with
     /// them, reported to remote callers on `get_chat_snapshot`. In memory.
     pub turn_settings: claudette::chat_turn_settings::TurnSettingsBook,
+    /// Currently focused chat session id in the active workspace, synced by
+    /// the frontend so background cleanup (e.g. auto-archiving resolved
+    /// factory review tabs) never closes the tab the user is actively viewing.
+    pub selected_chat_session_id: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -728,7 +738,7 @@ impl AppState {
         Self {
             db_path,
             worktree_base_dir: RwLock::new(worktree_base_dir),
-            agents: RwLock::new(HashMap::new()),
+            agents: Agents::new(crate::commands::workflow::turn::may_be_free),
             session_startup: SessionStartup::default(),
             ptys: RwLock::new(HashMap::new()),
             agent_task_tailers: RwLock::new(HashMap::new()),
@@ -756,6 +766,7 @@ impl AppState {
             scm_cache: ScmCache::new(),
             scm_fetch_locks: RwLock::new(HashMap::new()),
             repo_scm_lists_cache: RepoScmListsCache::new(),
+            scm_current_user: Default::default(),
             merge_base_cache: MergeBaseCache::new(),
             diff_load_locks: RwLock::new(HashMap::new()),
             ci_last_status: RwLock::new(HashMap::new()),
@@ -775,6 +786,7 @@ impl AppState {
             scheduler_notify: Arc::new(tokio::sync::Notify::new()),
             mcp_pending_replies: RwLock::new(HashMap::new()),
             turn_settings: Default::default(),
+            selected_chat_session_id: Mutex::new(None),
         }
     }
 

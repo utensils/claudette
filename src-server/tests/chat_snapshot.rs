@@ -72,6 +72,7 @@ fn make_workspace(id: &str, repo_id: &str) -> Workspace {
         sort_order: 0,
         input_values: None,
         sleeping: false,
+        code_trust: claudette::model::CodeTrust::Trusted,
     }
 }
 
@@ -125,6 +126,7 @@ fn empty_session(workspace_id: &str) -> AgentSessionState {
         persistent_session: None,
         pending_permissions: HashMap::new(),
         pending_message_queue: VecDeque::new(),
+        queue_ticket: None,
         spawn_signature: String::new(),
         session_allowed_tools: Vec::new(),
         session_plan_mode: false,

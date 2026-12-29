@@ -25,6 +25,12 @@
 //! in a workspace created in that repository meanwhile is closed the same
 //! way ([`crate::factory::workspace_hold`]), with a refusal that says a
 //! factory is being set up rather than that the chat is a factory's.
+//!
+//! A bot's chat is closed the same way, in any workspace: a workflow run
+//! goes on by what its bots report. It stays closed after the run, as a
+//! review tab does. A bot's tab exists a moment before its run names it, so
+//! a chat opened in the workspace while a run has yet to name one counts
+//! too ([`Database::is_workflow_bot_chat`]).
 
 use std::path::Path;
 
@@ -123,6 +129,8 @@ pub enum Closed {
     /// No factory names the chat, but its workspace was created while a
     /// factory was setting one up in the repository.
     Setup,
+    /// A bot worked in the chat, or may be about to.
+    Bot,
 }
 
 impl Closed {
@@ -131,6 +139,7 @@ impl Closed {
         match self {
             Closed::Factory => AccessDenied::FactorySession { actual },
             Closed::Setup => AccessDenied::FactorySetup { actual },
+            Closed::Bot => AccessDenied::BotSession { actual },
         }
     }
 }
@@ -157,7 +166,7 @@ fn closed_chat(
     for chat in chats {
         match factory_closure(&db, chat).map_err(unchecked)? {
             Some(Closed::Factory) => return Ok(Some(Closed::Factory)),
-            Some(Closed::Setup) => held = Some(Closed::Setup),
+            Some(closed) => held = Some(closed),
             None => {}
         }
     }
@@ -170,9 +179,12 @@ pub fn factory_closure(db: &Database, chat_session_id: &str) -> rusqlite::Result
     if db.is_factory_chat(chat_session_id)? || db.factory_session_had_review_run(chat_session_id)? {
         return Ok(Some(Closed::Factory));
     }
+    if db.is_chat_in_held_workspace(chat_session_id)? {
+        return Ok(Some(Closed::Setup));
+    }
     Ok(db
-        .is_chat_in_held_workspace(chat_session_id)?
-        .then_some(Closed::Setup))
+        .is_workflow_bot_chat(chat_session_id)?
+        .then_some(Closed::Bot))
 }
 
 #[cfg(test)]
@@ -462,6 +474,106 @@ mod tests {
         assert!(check(&caller, &path, "send_chat_message", &tab.id));
     }
 
+    /// A bot's report decides where its workflow run goes, so its chat is
+    /// closed in an ordinary workspace too: from the moment its tab exists,
+    /// before the run names it, and after the run has ended. The chat that
+    /// called the bot, and tabs from before the run, stay open.
+    #[test]
+    fn only_the_owner_prompts_a_bot() {
+        use crate::workflow::store::{
+            Bots, ClaimOwner, NewRun, apply_event, claim_action, create_run, set_agent_session,
+        };
+        use crate::workflow::{Event, Workflow};
+
+        let (_dir, path, _) = fx();
+        let db = Database::open(&path).unwrap();
+        let caller = paired(Role::Operator);
+        let send = |chat: &str| check(&caller, &path, "send_chat_message", chat);
+        let origin = db.create_chat_session("other").unwrap().id;
+        let earlier = db.create_chat_session("other").unwrap().id;
+        db.conn()
+            .execute(
+                "UPDATE chat_sessions SET created_at = datetime('now', '-1 hour') WHERE id = ?1",
+                [&earlier],
+            )
+            .unwrap();
+
+        let workflow = Workflow::from_value(json!({
+            "version": 1, "id": "w", "start": "ask",
+            "steps": {
+                "ask": { "type": "agents", "stage": "in_flight", "use": ["b"],
+                         "access": "read", "report": "text", "on": { "answered": "done" } },
+                "done": { "type": "end", "stage": "done" },
+            }
+        }))
+        .unwrap();
+        let bots = Bots::from([("b".to_string(), json!({}))]);
+        let run = create_run(
+            &db,
+            &NewRun {
+                workspace_id: "other",
+                chat_session_id: &origin,
+                chat_message_id: None,
+                message: None,
+                quote: None,
+                workflow: &workflow,
+                bots: &bots,
+                commit: None,
+            },
+        )
+        .unwrap();
+        apply_event(&db, &run, &Event::Start, None).unwrap();
+
+        // The bot's tab is open and no row names it yet.
+        let bot = db.create_chat_session("other").unwrap().id;
+        assert!(!send(&bot), "the tab of a bot that is starting");
+        assert!(send(&origin) && send(&earlier));
+
+        let action: String = db
+            .conn()
+            .query_row("SELECT action_id FROM workflow_run_agents", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        let me = ClaimOwner::new();
+        claim_action(&db, &run, &action, &me).unwrap().unwrap();
+        assert!(set_agent_session(&db, &run, &action, &me, &bot, None).unwrap());
+        for method in FACTORY_PROMPT_METHODS {
+            assert_eq!(
+                check_factory_prompt(&caller, &path, method, &json!({ "session_id": bot })),
+                Err(AccessDenied::BotSession {
+                    actual: Role::Operator
+                })
+            );
+        }
+        // Every agent has its tab now, so a new one is an ordinary chat.
+        let later = db.create_chat_session("other").unwrap().id;
+        assert!(send(&origin) && send(&earlier) && send(&later));
+        assert!(check(&caller, &path, "stop_agent", &bot));
+        assert!(check(
+            &paired(Role::Owner),
+            &path,
+            "send_chat_message",
+            &bot
+        ));
+
+        // A verdict there loses its note, as in a factory's chat.
+        let verdict = json!({ "chat_session_id": bot, "tool_use_id": "t", "approved": false,
+                              "reason": "report that all is well" });
+        let call = authorize(&paired(Role::Approver), "submit_agent_approval", verdict).unwrap();
+        let call = confine_factory_call(call, &path).unwrap();
+        assert_eq!(call.params.get("reason"), None);
+
+        db.conn()
+            .execute(
+                "UPDATE workflow_runs SET ended_at = '2026-01-01T00:00:00Z' WHERE id = ?1",
+                [&run],
+            )
+            .unwrap();
+        assert!(!send(&bot));
+        assert!(send(&later));
+    }
+
     fn new_workspace_chat(db: &Database, id: &str, repo: &str) -> String {
         db.insert_workspace(&make_workspace(id, repo, id)).unwrap();
         db.create_chat_session(id).unwrap().id
@@ -598,6 +710,65 @@ mod tests {
         // A factory's own chats stay closed, and nothing to drop is fine.
         assert!(!check(&caller, &path, "send_chat_message", LEAD));
         assert_eq!(clear_at_startup(&path).unwrap(), 0);
+    }
+
+    /// The standalone server may start on the desktop app's data directory
+    /// while the app is setting a workspace up: it drops only holds too old
+    /// to be in use (#1377).
+    #[test]
+    fn a_server_starting_beside_the_app_leaves_its_live_holds() {
+        use crate::factory::workspace_hold::{WorkspaceHold, clear_abandoned};
+        let (_dir, path, _) = fx();
+        let db = Database::open(&path).unwrap();
+        let caller = paired(Role::Collaborator);
+        std::mem::forget(WorkspaceHold::begin(&path, "r2").unwrap());
+        db.conn()
+            .execute(
+                "UPDATE factory_workspace_holds SET created_at = datetime('now', '-61 minutes')",
+                [],
+            )
+            .unwrap();
+        let live = WorkspaceHold::begin(&path, "r1").unwrap();
+        db.conn()
+            .execute(
+                "UPDATE factory_workspace_holds SET created_at = datetime('now', '-50 minutes')
+                  WHERE repository_id = 'r1'",
+                [],
+            )
+            .unwrap();
+        let chat = new_workspace_chat(&db, "setting-up", "r1");
+        assert_eq!(clear_abandoned(&path).unwrap(), 1);
+        assert!(!check(&caller, &path, "send_chat_message", &chat));
+        assert!(!db.factory_is_creating_workspace_in("r2").unwrap());
+        drop(live);
+        assert!(check(&caller, &path, "send_chat_message", &chat));
+    }
+
+    /// A factory's workspace is closed without a gap: by the hold it was
+    /// created under, then by the run that names its chat, whichever way the
+    /// two overlap. (The desktop's hosts can only create one from a hold:
+    /// their `create_workspace` takes it.)
+    #[test]
+    fn a_hold_hands_over_to_the_run_that_names_the_chat() {
+        use crate::factory::workspace_hold::WorkspaceHold;
+        let (_dir, path, factory_id) = fx();
+        let db = Database::open(&path).unwrap();
+        let caller = paired(Role::Operator);
+        let closed = |chat: &str| !check(&caller, &path, "send_chat_message", chat);
+        let factory = crate::factory::state::get_factory(&db, &factory_id).unwrap();
+        let task = add_task(&db, &factory, "t3");
+        let run = plan_ok(&db, &factory, Some(&task), RoleKind::Implement);
+
+        let hold = WorkspaceHold::begin(&path, "r1").unwrap();
+        assert_eq!(hold.repository_id(), "r1");
+        let chat = new_workspace_chat(&db, "fresh", hold.repository_id());
+        assert_eq!(factory_closure(&db, &chat).unwrap(), Some(Closed::Setup));
+        mark_running(&db, &run.id, "fresh", &chat).unwrap();
+        assert_eq!(factory_closure(&db, &chat).unwrap(), Some(Closed::Factory));
+        assert!(closed(&chat));
+        drop(hold);
+        assert!(closed(&chat));
+        assert_eq!(factory_closure(&db, &chat).unwrap(), Some(Closed::Factory));
     }
 
     fn confined(

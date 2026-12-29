@@ -400,6 +400,29 @@ fn only_a_whole_machine_owner_acts_as_the_owner() {
     assert!(!cleanup.is_owner_acting());
 }
 
+/// Allowing untrusted code runs a fork's scripts with no question at the
+/// machine, and a review starts an agent with the caller's own prompt, past
+/// the checks a chat's sends get (a factory's chats among them): only the
+/// owner of the whole machine may, never a grant to some workspaces.
+#[test]
+fn reviews_and_untrusted_code_are_the_owners() {
+    for method in [
+        "allow_workspace_code",
+        "workspace_code_head",
+        "create_review_workspace",
+    ] {
+        assert_eq!(methods::required_role(method), Some(Role::Owner));
+        assert_eq!(
+            scope::method_scope(method),
+            Some(scope::MethodScope::MachineOnly)
+        );
+        assert!(matches!(
+            denied(Role::Operator, method, json!({"workspace_id": "w"})),
+            AccessDenied::RoleTooLow { .. }
+        ));
+    }
+}
+
 #[test]
 fn role_management_is_never_remote_callable() {
     for method in methods::LOCAL_ONLY_METHODS {
