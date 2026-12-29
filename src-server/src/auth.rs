@@ -449,16 +449,24 @@ impl ConfigLock {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// Replace the config at `path` with `content`; returns the new stamp.
-    /// The stamp goes first: if the save then fails, a server that can't
-    /// read the config either refuses to restore it, which is the safe way
-    /// to be wrong.
-    pub(crate) fn save(&mut self, path: &Path, content: &str) -> std::io::Result<String> {
-        let stamp = format!("{:016x}", rand::random::<u64>());
+    fn set_stamp(&mut self, stamp: &str) -> std::io::Result<()> {
         self.0.rewind()?;
         self.0.write_all(stamp.as_bytes())?;
-        self.0.set_len(stamp.len() as u64)?;
-        write_atomically(path, content)?;
+        self.0.set_len(stamp.len() as u64)
+    }
+
+    /// Replace the config at `path` with `content`; returns the new stamp.
+    /// The stamp goes first: a process that dies in between leaves a server
+    /// refusing to restore, not restoring something old. A save that fails
+    /// changed nothing, so it puts the old stamp back.
+    pub(crate) fn save(&mut self, path: &Path, content: &str) -> std::io::Result<String> {
+        let before = self.stamp()?;
+        let stamp = format!("{:016x}", rand::random::<u64>());
+        self.set_stamp(&stamp)
+            .and_then(|()| write_atomically(path, content))
+            .inspect_err(|_| {
+                let _ = self.set_stamp(&before);
+            })?;
         Ok(stamp)
     }
 }

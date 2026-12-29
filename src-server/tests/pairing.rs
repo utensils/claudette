@@ -803,6 +803,26 @@ async fn a_revocation_the_server_never_saw_is_not_undone_by_a_repair() {
     }
 }
 
+/// A repair that can't be written yet is tried again, and works as soon as
+/// the file can be written: a failed save is not another process's change.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_repair_that_could_not_be_saved_works_later() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = setup().await;
+    let (_t, token) = pair(&f, "phone").await;
+    let dir = f.config_path.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    damage(&f, Some(b"not toml ["));
+    let refused = returns_and_is_served(&f, &token).await;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        refused.unwrap_err(),
+        claudette_server::ws::SESSION_UNCHECKED
+    );
+    returns_and_is_served(&f, &token).await.unwrap();
+}
+
 /// While the lock is stuck, a removal made by hand still ends the device's
 /// connection, and a repair afterwards does not bring the device back.
 #[tokio::test]
