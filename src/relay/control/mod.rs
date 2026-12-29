@@ -16,6 +16,7 @@ mod contacts;
 mod error;
 mod origin;
 mod pages;
+mod refused_key;
 mod requests;
 mod share;
 mod status;
@@ -129,6 +130,10 @@ struct State {
     /// See [`RelayStatus::local_account`]. Re-read from the database on
     /// every publish.
     local_account: bool,
+    /// The configured relay refused this device's key as `device_known`
+    /// ([`refused_key`]). In memory only: another try after a restart is
+    /// refused again.
+    key_known: bool,
     error: Option<RelayUiError>,
     log_problem: Option<RelayUiError>,
 }
@@ -213,6 +218,7 @@ impl RelayControl {
                 ticket: None,
                 account_name: None,
                 local_account,
+                key_known: false,
                 error: None,
                 log_problem: None,
             }),
@@ -470,6 +476,7 @@ impl RelayControl {
                 origin::switch_url(&db, &old, &canonical)?;
                 let mut st = self.lock();
                 st.url = canonical.clone();
+                st.key_known = false;
                 st.direct = direct_connections_enabled(&db);
                 st.error = None;
                 true
@@ -630,7 +637,7 @@ impl RelayControl {
         let waiter = client
             .redeem_ticket(&ticket, DeviceKind::Desktop, &self.device_name)
             .await
-            .map_err(|e| self.fail(e))?;
+            .map_err(|e| self.enrol_refused(&client, e))?;
         self.wait_for_approval(client, waiter);
         Ok(())
     }
@@ -650,7 +657,7 @@ impl RelayControl {
         let waiter = client
             .begin_sign_in_enrolment(DeviceKind::Desktop, &self.device_name)
             .await
-            .map_err(|e| self.fail(e))?;
+            .map_err(|e| self.enrol_refused(&client, e))?;
         self.wait_for_approval(client, waiter);
         Ok(())
     }
@@ -998,6 +1005,7 @@ impl RelayControl {
             }
             let mut st = self.lock();
             st.error = None;
+            st.key_known = false;
             !reset_settings && st.enabled && !st.url.is_empty()
         };
         self.publish();
@@ -1312,7 +1320,7 @@ fn build_status(st: &State) -> RelayStatus {
         enabled: st.enabled,
         url: st.url.clone(),
         direct_connections: st.direct,
-        local_account: st.local_account,
+        local_account: refused_key::offers_removal(st),
         phase,
         relay: client.and_then(|c| c.discovery()),
         device_id: client.map(|c| c.device_id()),

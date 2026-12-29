@@ -78,7 +78,7 @@ pub(super) struct Device {
     hooks: Arc<Hooks>,
 }
 
-fn device(phoenix: &FakePhoenix, instance: &str, name: &str) -> Device {
+pub(super) fn device(phoenix: &FakePhoenix, instance: &str, name: &str) -> Device {
     let dir = tempfile::tempdir().unwrap();
     let path = db_with(dir.path(), Some("true"), phoenix.relay.origin.as_str());
     let relay = phoenix.relay.clone();
@@ -108,6 +108,14 @@ fn device(phoenix: &FakePhoenix, instance: &str, name: &str) -> Device {
         identity_account,
         control,
         hooks,
+    }
+}
+
+impl Device {
+    /// The keychain item holding this device's key for the fake relay.
+    pub(super) fn stored_key(&self, phoenix: &FakePhoenix) -> Vec<u8> {
+        let item = origin_account(&self.identity_account, &phoenix.relay.origin);
+        self.store.get(&item).unwrap().expect("a key").to_vec()
     }
 }
 

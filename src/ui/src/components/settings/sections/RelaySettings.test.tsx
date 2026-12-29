@@ -290,6 +290,24 @@ describe("RelaySettings", () => {
     expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
   });
 
+  it("offers the removal to a signed-out device whose key the relay already knows", async () => {
+    const c = await render(
+      makeStatus({
+        phase: "signed_out",
+        account: null,
+        devices: [],
+        local_account: true,
+        error: { code: "device_known", message: "This device key is already known" },
+      }),
+    );
+    expect(c.textContent).toContain("relay_error_device_known");
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    await actUi(() => button(row, "relay_remove_here").click());
+    expect(services.relayRemoveHere).not.toHaveBeenCalled();
+    await confirmIn(row, "relay_remove_here");
+    expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
+  });
+
   it("offers no removal when this device holds no account data", async () => {
     const c = await render(makeStatus({ enabled: false, phase: "off", account: null, devices: [], local_account: false }));
     expect(c.querySelector("[data-testid='relay-remove-here']")).toBeNull();
