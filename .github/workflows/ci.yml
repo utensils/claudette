@@ -386,11 +386,15 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/released" "$RELAY_TAG"
           # The harness names its throwaway database through
           # RELAY_DEV_DATABASE (relay/config/dev.exs, #1123); a release from
-          # before that cannot run it.
-          if grep -q RELAY_DEV_DATABASE "$RUNNER_TEMP/released/relay/config/dev.exs"; then
-            echo "dir=$RUNNER_TEMP/released/relay" >> "$GITHUB_OUTPUT"
-          else
+          # before that cannot run it. RELAY_E2E=1 raises the dev login
+          # limits (#1164); without it the suite gets 429s (#1165).
+          config="$RUNNER_TEMP/released/relay/config/dev.exs"
+          if ! grep -qw RELAY_DEV_DATABASE "$config"; then
             echo "::notice title=Relay skew::$RELAY_TAG predates the end-to-end harness; skipping."
+          elif ! grep -qw RELAY_E2E "$config"; then
+            echo "::notice title=Relay skew::$RELAY_TAG ignores RELAY_E2E (login rate limits); skipping."
+          else
+            echo "dir=$RUNNER_TEMP/released/relay" >> "$GITHUB_OUTPUT"
           fi
       # Postgres only when there is a release to test (a service container
       # would start on every run).
