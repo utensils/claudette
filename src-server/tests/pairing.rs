@@ -484,3 +484,146 @@ async fn regenerate_token_from_the_cli_takes_the_lock_and_sticks() {
             .is_err()
     );
 }
+
+const LONG_AGO: &str = "2020-01-01T00:00:00Z";
+
+/// Make every device look last seen long ago, so the next authentication
+/// has a `last_seen` to save.
+fn age_last_seen(f: &Fixture) {
+    ServerConfig::edit_file(&f.config_path, |c| {
+        for s in &mut c.sessions {
+            s.last_seen = LONG_AGO.into();
+        }
+    })
+    .unwrap();
+}
+
+/// Hold the config lock the way another process would.
+fn hold_lock(f: &Fixture) -> std::fs::File {
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(f.config_path.with_extension("toml.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    lock
+}
+
+/// Authenticate a returning device and have one request served.
+async fn returns_and_is_served(f: &Fixture, token: &str) -> Result<(), String> {
+    let t = connect(f).await;
+    t.authenticate_session(token).await.map(|_| ())?;
+    let resp = t
+        .send(json!({"method": "list_repositories", "params": {}}))
+        .await?;
+    if resp["result"]["ok"] == true {
+        Ok(())
+    } else {
+        Err(resp.to_string())
+    }
+}
+
+/// A paired device gets in when its `last_seen` can't be saved (#1410).
+/// Pairing and management still fail closed.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_returning_device_gets_in_when_last_seen_cannot_be_saved() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = setup().await;
+    let (_t, token) = pair(&f, "phone").await;
+    age_last_seen(&f);
+    let dir = f.config_path.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let served = returns_and_is_served(&f, &token).await;
+    let unknown = returns_and_is_served(&f, "not-a-session").await;
+    let paired = connect(&f)
+        .await
+        .authenticate_pairing(&f.pairing_token(), "laptop")
+        .await
+        .is_ok();
+    let managed = f.handle.pairing().rotate_pairing_token().await.is_ok();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    served.unwrap();
+    assert!(unknown.is_err(), "an unknown session got in");
+    assert!(!paired, "paired without saving the session");
+    assert!(!managed, "a management call succeeded without saving");
+    assert_eq!(f.on_disk().sessions[0].last_seen, LONG_AGO);
+
+    // Saved again as soon as saving works.
+    returns_and_is_served(&f, &token).await.unwrap();
+    assert_ne!(f.on_disk().sessions[0].last_seen, LONG_AGO);
+}
+
+/// While another process sits on the config lock, a paired device still
+/// gets in, one revoked in the file does not, and everything that has to
+/// save fails within a bound instead of waiting for ever (#1410).
+#[tokio::test]
+async fn a_stuck_config_lock_keeps_no_paired_device_out_and_no_caller_waiting() {
+    let f = setup().await;
+    let (_a, kept) = pair(&f, "phone").await;
+    let (_b, revoked) = pair(&f, "laptop").await;
+    age_last_seen(&f);
+    let lock = hold_lock(&f);
+    let mut edited = f.on_disk();
+    assert!(edited.revoke_session(&revoked));
+    edited.save(&f.config_path).unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), returns_and_is_served(&f, &kept))
+        .await
+        .expect("a returning device waited for the config lock")
+        .unwrap();
+    assert!(
+        returns_and_is_served(&f, &revoked).await.is_err(),
+        "a device revoked in the file got in"
+    );
+
+    let bound = Duration::from_secs(20);
+    let token = f.pairing_token();
+    let t = connect(&f).await;
+    let pairing = f.handle.pairing();
+    let (paired, rotated, listed) = tokio::time::timeout(bound, async {
+        tokio::join!(
+            t.authenticate_pairing(&token, "tablet"),
+            pairing.rotate_pairing_token(),
+            pairing.devices(),
+        )
+    })
+    .await
+    .expect("a caller waited for the config lock without a bound");
+    assert!(paired.is_err(), "paired without the config lock");
+    assert!(rotated.is_err() && listed.is_err());
+    // The `claudette-server` subcommands too.
+    let path = f.config_path.clone();
+    let cli = tokio::task::spawn_blocking(move || {
+        ServerConfig::edit_file(&path, ServerConfig::regenerate_token).map_err(|e| e.to_string())
+    });
+    let err = tokio::time::timeout(bound, cli)
+        .await
+        .expect("a subcommand waited for the config lock without a bound")
+        .unwrap()
+        .unwrap_err();
+    assert!(err.contains("another process is still holding it"), "{err}");
+
+    drop(lock);
+    f.handle.pairing().rotate_pairing_token().await.unwrap();
+    assert_ne!(f.pairing_token(), token);
+}
+
+/// With no readable `server.toml` nothing says a device is still paired, so
+/// a returning device is refused rather than let in from memory.
+#[tokio::test]
+async fn a_returning_device_is_refused_while_the_config_cannot_be_read() {
+    let f = setup().await;
+    let (_t, token) = pair(&f, "phone").await;
+    // The lock stops the running server from writing the file back.
+    let lock = hold_lock(&f);
+    let saved = std::fs::read(&f.config_path).unwrap();
+    std::fs::remove_file(&f.config_path).unwrap();
+    assert!(returns_and_is_served(&f, &token).await.is_err());
+    std::fs::write(&f.config_path, "not toml [").unwrap();
+    assert!(returns_and_is_served(&f, &token).await.is_err());
+    std::fs::write(&f.config_path, saved).unwrap();
+    drop(lock);
+    returns_and_is_served(&f, &token).await.unwrap();
+}

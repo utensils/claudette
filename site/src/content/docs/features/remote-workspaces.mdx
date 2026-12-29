@@ -124,7 +124,7 @@ claudette-server --bind 192.168.1.50 --port 9000
 claudette-server --no-mdns
 ```
 
-These subcommands edit the server's `server.toml` and work whether or not the server is running. A running server picks a change up within about a second: a device whose role changed or that was revoked is disconnected; one whose role changed gets the new role when it reconnects.
+These subcommands edit the server's `server.toml` and work whether or not the server is running. A running server picks a change up within about a second: a device whose role changed or that was revoked is disconnected; one whose role changed gets the new role when it reconnects. If something else keeps `server.toml` locked for more than five seconds, a subcommand gives up with an error and changes nothing. Pairing a new device fails then too, but devices that are already paired still connect.
 
 ## Security
 

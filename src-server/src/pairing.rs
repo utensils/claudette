@@ -1,14 +1,16 @@
 //! A running server's pairing state: `server.toml` as connections and the
 //! machine's owner see it.
 //!
-//! One [`Pairing`] per running server. Every read and change goes through
-//! [`Pairing::edit`], a transaction that:
+//! One [`Pairing`] per running server. Every change, and every read but
+//! the session check below, goes through [`Pairing::edit`], a transaction
+//! that:
 //!
 //! - holds the in-process lock (so two clients racing to pair with the same
 //!   token are serialized and exactly one wins) and the cross-process
 //!   config lock (so the `claudette-server` subcommands, editing the same
 //!   file, never lose a write or have theirs overwritten). The file lock is
-//!   taken on a blocking thread, never on a tokio worker;
+//!   taken on a blocking thread, never on a tokio worker. Nobody waits for
+//!   the two longer than [`CONFIG_LOCK_WAIT`];
 //! - first picks up the file if another process changed it;
 //! - applies the change to a copy, saves it (only when something changed),
 //!   and commits the copy only once the save succeeded. **It fails closed:**
@@ -23,6 +25,13 @@
 //!   a pairing that used up the token, and announces each new device
 //!   ([`Pairing::subscribe_paired`]).
 //!
+//! **A paired device's session** is checked against the file itself
+//! ([`Pairing::session_on_disk`]), without the lock: the file is only ever
+//! replaced whole (by rename), so a read sees the last saved state, a
+//! revocation by any process included. The lock and a successful save are
+//! needed only to update the device's `last_seen`, which is best effort
+//! (#1410). A file that is missing or can't be read lets nobody in.
+//!
 //! A task beside the accept loop calls [`Pairing::sync`] every second, so
 //! an edit made by a subcommand reaches a running server without any
 //! client activity.
@@ -31,14 +40,15 @@
 //! management are local-only (see
 //! [`claudette::remote_access::methods::LOCAL_ONLY_METHODS`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use claudette::remote_access::{CallerContext, Role};
 use tokio::sync::{Mutex, broadcast, watch};
 
 use crate::auth::{
-    self, PairedDevice, PairingError, ServerConfig, SessionRole, ended_sessions, lock_config,
-    write_atomically,
+    self, CONFIG_LOCK_WAIT, PairedDevice, PairingError, ServerConfig, SessionRole, ended_sessions,
+    lock_config, write_atomically,
 };
 
 /// Revocation notices buffered per connection. A connection that lags
@@ -46,7 +56,11 @@ use crate::auth::{
 const REVOCATION_CHANNEL_CAPACITY: usize = 64;
 
 /// How often a running server looks for edits made by another process.
-pub(crate) const SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+pub(crate) const SYNC_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Longest a returning device waits for its `last_seen` to be saved. Short:
+/// it is already authenticated, and the time is only shown in a list.
+const LAST_SEEN_WAIT: Duration = Duration::from_millis(250);
 
 /// Why a pairing transaction failed. Nothing was changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,12 +179,25 @@ impl Pairing {
         &self,
         edit: impl FnOnce(&mut ServerConfig) -> R + Send + 'static,
     ) -> Result<R, StoreError> {
-        let mut loaded = self.loaded.lock().await;
+        self.edit_within(CONFIG_LOCK_WAIT, edit).await
+    }
+
+    /// [`Self::edit`], waiting at most `wait` for the in-process and the
+    /// cross-process lock together.
+    async fn edit_within<R: Send + 'static>(
+        &self,
+        wait: Duration,
+        edit: impl FnOnce(&mut ServerConfig) -> R + Send + 'static,
+    ) -> Result<R, StoreError> {
+        let deadline = Instant::now() + wait;
+        let mut loaded = tokio::time::timeout_at(deadline.into(), self.loaded.lock())
+            .await
+            .map_err(|_| StoreError::Lock("another change is still waiting for it".into()))?;
         let path = self.path.clone();
         let base = loaded.config.clone();
         let on_disk = loaded.on_disk.clone();
         let (config, on_disk, result) =
-            tokio::task::spawn_blocking(move || transact(&path, base, on_disk, edit))
+            tokio::task::spawn_blocking(move || transact(&path, deadline, base, on_disk, edit))
                 .await
                 .map_err(|e| StoreError::Io(e.to_string()))??;
 
@@ -235,26 +262,52 @@ impl Pairing {
         self.edit(ServerConfig::rotate_pairing_token).await
     }
 
-    /// Authenticate a returning device. Updates its `last_seen`. Fails
-    /// closed: `None` when the config can't be locked or saved.
+    /// The caller and server name for `session_token` as `server.toml` has
+    /// it now, read without the lock (see the module docs). Never answered
+    /// from memory: `None` when the file is missing or can't be read, as
+    /// for a token it doesn't hold.
+    async fn session_on_disk(&self, session_token: &str) -> Option<(CallerContext, String)> {
+        let path = self.path.clone();
+        let token = session_token.to_string();
+        let read = tokio::task::spawn_blocking(move || {
+            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            // The parser's message can quote the file, tokens included.
+            let config: ServerConfig =
+                toml::from_str(&text).map_err(|_| "it is not a valid server config".to_string())?;
+            Ok::<_, String>(
+                config
+                    .session_caller(&token)
+                    .map(|caller| (caller, config.server.name)),
+            )
+        });
+        match read.await.unwrap_or_else(|e| Err(e.to_string())) {
+            Ok(session) => session,
+            Err(e) => {
+                tracing::warn!(target: "claudette::ws", error = %e, "refusing a session: the pairing config can't be read");
+                None
+            }
+        }
+    }
+
+    /// Authenticate a returning device, then update its `last_seen` if that
+    /// can be done quickly. Only the first decides: a config that can't be
+    /// locked or saved keeps no paired device out (#1410).
+    ///
+    /// The update is awaited, not left running: a stopped server must have
+    /// no connection that can still save ([`crate::ServerHandle::stop_and_wait`]).
     pub(crate) async fn authenticate_session(
         &self,
         session_token: &str,
     ) -> Option<(CallerContext, String)> {
+        let session = self.session_on_disk(session_token).await?;
         let token = session_token.to_string();
-        self.edit(move |c| {
-            if !c.validate_session(&token) {
-                return None;
-            }
-            let caller = c.session_caller(&token)?;
-            Some((caller, c.server.name.clone()))
-        })
-        .await
-        .inspect_err(
-            |e| tracing::warn!(target: "claudette::ws", error = %e, "refusing authentication"),
-        )
-        .ok()
-        .flatten()
+        if let Err(e) = self
+            .edit_within(LAST_SEEN_WAIT, move |c| c.validate_session(&token))
+            .await
+        {
+            tracing::warn!(target: "claudette::ws", error = %e, "could not save when a device was last seen");
+        }
+        Some(session)
     }
 
     /// Pair a new device. Returns its session token, caller and the server
@@ -292,13 +345,9 @@ impl Pairing {
     /// connection that may have missed a revocation notice checks. Fails
     /// closed: `false` when the config can't be read.
     pub(crate) async fn still_valid(&self, session_token: &str, role: Role) -> bool {
-        let token = session_token.to_string();
-        self.edit(move |c| {
-            c.session_caller(&token)
-                .is_some_and(|caller| caller.role == role)
-        })
-        .await
-        .unwrap_or(false)
+        self.session_on_disk(session_token)
+            .await
+            .is_some_and(|(caller, _)| caller.role == role)
     }
 
     /// A device un-pairing itself. Only ever the caller's own session.
@@ -312,12 +361,13 @@ impl Pairing {
 /// changed the file, apply `edit` to a copy, save. Returns the new config
 /// and the text now on disk; on any error nothing has been written.
 fn transact<R>(
-    path: &std::path::Path,
+    path: &Path,
+    deadline: Instant,
     mut config: ServerConfig,
     mut on_disk: Option<String>,
     edit: impl FnOnce(&mut ServerConfig) -> R,
 ) -> Result<(ServerConfig, String, R), StoreError> {
-    let _lock = lock_config(path).map_err(|e| StoreError::Lock(e.to_string()))?;
+    let _lock = lock_config(path, deadline).map_err(|e| StoreError::Lock(e.to_string()))?;
     match std::fs::read_to_string(path) {
         Ok(text) if on_disk.as_ref() != Some(&text) => {
             match toml::from_str::<ServerConfig>(&text) {

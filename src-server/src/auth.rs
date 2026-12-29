@@ -1,5 +1,6 @@
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use claudette::remote_access::{CallerContext, Role};
 use rand::Rng;
@@ -194,7 +195,7 @@ impl ServerConfig {
         path: &Path,
         edit: impl FnOnce(&mut ServerConfig) -> R,
     ) -> Result<R, Box<dyn std::error::Error>> {
-        let _lock = lock_config(path)?;
+        let _lock = lock_config(path, Instant::now() + CONFIG_LOCK_WAIT)?;
         let mut config = Self::load_or_create(path)?;
         let result = edit(&mut config);
         config.save(path)?;
@@ -211,7 +212,7 @@ impl ServerConfig {
             )
             .into());
         }
-        let _lock = lock_config(path)?;
+        let _lock = lock_config(path, Instant::now() + CONFIG_LOCK_WAIT)?;
         Ok(toml::from_str(&std::fs::read_to_string(path)?)?)
     }
 
@@ -398,10 +399,19 @@ pub(crate) fn write_atomically(path: &Path, content: &str) -> std::io::Result<()
     std::fs::rename(&tmp, path)
 }
 
+/// Longest anyone waits for the config lock. A holder only reads and
+/// writes one small file, so past this it is stuck and the caller fails
+/// (nothing is changed) rather than waiting for ever.
+pub(crate) const CONFIG_LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// How often a waiter tries the config lock again.
+const CONFIG_LOCK_POLL: Duration = Duration::from_millis(20);
+
 /// Take the cross-process lock that guards `server.toml` (a sibling
 /// `server.toml.lock` file, so the config itself can be replaced by
-/// rename). Released when the returned file is dropped.
-pub(crate) fn lock_config(path: &Path) -> std::io::Result<File> {
+/// rename), waiting until `deadline` at most. Blocks the thread. Released
+/// when the returned file is dropped.
+pub(crate) fn lock_config(path: &Path, deadline: Instant) -> std::io::Result<File> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -413,8 +423,22 @@ pub(crate) fn lock_config(path: &Path) -> std::io::Result<File> {
         .read(true)
         .write(true)
         .open(PathBuf::from(lock_path))?;
-    file.lock()?;
-    Ok(file)
+    // Polled: the standard library has no lock with a timeout.
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::Error(e)) => return Err(e),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "another process is still holding it",
+            ));
+        }
+        std::thread::sleep(left.min(CONFIG_LOCK_POLL));
+    }
 }
 
 fn now_iso() -> String {
