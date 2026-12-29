@@ -7,7 +7,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::account_log;
+use super::{account_log, outsider_entry};
 use crate::relay::device_log::{LogEntry, RevokeReason, VerifiedLog};
 use crate::relay::encoding::b64;
 use crate::relay::session::loopback::{LoopbackDevice, LoopbackRelay};
@@ -132,4 +132,48 @@ async fn a_head_whose_log_cannot_be_fetched_is_unavailable() {
         r.refusal_reason(),
         Some(crate::relay::session::end_reason::DEVICE_LOG_UNAVAILABLE)
     );
+}
+
+/// A log that breaks §6.3 is a rollback, not `device_log_unavailable`: the
+/// relay answered, and what it served is not the account's log (#1168).
+#[tokio::test]
+async fn a_head_answered_with_an_invalid_log_is_a_rollback() {
+    let w = world();
+    let pinned = w.relay.log(w.account);
+    revoke_c(&w);
+    let head = last(&w);
+    let with = |entry: LogEntry| {
+        let mut log = pinned.clone();
+        log.push(entry);
+        log
+    };
+    // A key added by a device that is not in the account (§6.7).
+    let outsider = with(outsider_entry(w.account, &pinned));
+    // The genuine entry with a broken signature.
+    let mut tampered = head.clone();
+    tampered.signature[0] ^= 1;
+    // An entry whose seq skips one, and a log that starts past the pin.
+    let mut skipping = head.clone();
+    skipping.seq += 1;
+    let gap = vec![skipping.clone()];
+    for (what, served) in [
+        ("outsider", outsider),
+        ("tampered", with(tampered)),
+        ("skipping", with(skipping)),
+        ("gap", gap),
+    ] {
+        w.relay.set_log(w.account, served);
+        let r = verify_peer_head(&*w.host, w.account, &hello_with(w.account, &head)).await;
+        let r = r.unwrap();
+        assert!(matches!(r, PeerHead::Rollback(_)), "{what}: {r:?}");
+        assert_eq!(
+            r.refusal_reason(),
+            Some(crate::relay::session::end_reason::DEVICE_LOG_ROLLBACK)
+        );
+        assert_eq!(
+            w.host.pinned_head(w.account).unwrap().0 as usize,
+            pinned.len() - 1,
+            "{what}: the pin did not move"
+        );
+    }
 }
