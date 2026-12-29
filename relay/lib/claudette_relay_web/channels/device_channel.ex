@@ -2,7 +2,8 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
   @moduledoc """
   `device:<device_id>` (PROTOCOL.md 7.3, 7.4): point-to-point delivery to one
   device, and that device's requests to the relay. Only a socket
-  authenticated as that device may join.
+  authenticated as that device may join, and only while it is active: every
+  event re-checks that (`ActiveDevice`).
   """
 
   use ClaudetteRelayWeb, :channel
@@ -10,15 +11,17 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
   alias ClaudetteRelay.{Devices, Enrolments, Push, Realtime, Teams}
   alias ClaudetteRelay.Protocol.Encoding
   alias ClaudetteRelay.Realtime.DeviceRegistry
-  alias ClaudetteRelayWeb.Errors
+  alias ClaudetteRelayWeb.{ActiveDevice, Errors}
 
   @impl true
   def join("device:" <> device_id, _payload, socket) do
     if device_id == Encoding.b64(socket.assigns.device_id) do
-      {:ok, _} = DeviceRegistry.register(socket.assigns.device_id)
-      # A rejoin starts non-connectable; the user channel re-reads the registry.
-      notify_connectable(socket.assigns.device_id)
-      {:ok, socket}
+      with :ok <- ActiveDevice.check_join(socket) do
+        {:ok, _} = DeviceRegistry.register(socket.assigns.device_id)
+        # A rejoin starts non-connectable; the user channel re-reads the registry.
+        notify_connectable(socket.assigns.device_id)
+        {:ok, socket}
+      end
     else
       {:error, %{code: "unauthorized_topic", message: Errors.message(:unauthorized_topic)}}
     end
@@ -34,6 +37,29 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
     :ok
   end
 
+  # The reply goes out before the close, or the device would never see it.
+  @impl true
+  def handle_in(event, payload, socket) do
+    case ActiveDevice.check(socket) do
+      :active ->
+        handle_event(event, payload, socket)
+
+      :inactive ->
+        reply_now(socket, {:error, ActiveDevice.error()})
+        ActiveDevice.close(socket)
+        {:noreply, socket}
+
+      :unavailable ->
+        ActiveDevice.drop(socket)
+        {:noreply, socket}
+    end
+  end
+
+  # Replies before this callback returns. A push with a null ref asked for no
+  # reply, and `socket_ref/1` raises on it: what follows must still run.
+  defp reply_now(%{ref: nil}, _reply), do: :ok
+  defp reply_now(socket, reply), do: reply(socket_ref(socket), reply)
+
   # 6.5: this event appends revocations. New devices are added only through
   # enrol_approve, where the relay matches the key to the enrolment.
   #
@@ -43,14 +69,13 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
   # device, which needs it to know its entry was accepted. For any other
   # subject the side effects still come first, so the reply means they are
   # done.
-  @impl true
-  def handle_in("device_log_append", %{"entry" => entry}, socket) do
+  defp handle_event("device_log_append", %{"entry" => entry}, socket) do
     account_id = socket.assigns.account_id
 
     case Devices.append(account_id, entry, only: :revoke) do
       {:ok, %{head: head, parsed: %{subject: subject}} = result}
       when subject == socket.assigns.device_id ->
-        reply(socket_ref(socket), {:ok, %{head: head}})
+        reply_now(socket, {:ok, %{head: head}})
         Devices.after_append(account_id, result)
         {:noreply, socket}
 
@@ -63,11 +88,11 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
     end
   end
 
-  def handle_in(event, payload, socket) when is_map(payload) do
+  defp handle_event(event, payload, socket) when is_map(payload) do
     socket |> ctx() |> dispatch(event, payload) |> respond(socket)
   end
 
-  def handle_in(_event, _payload, socket), do: respond({:error, :invalid_request}, socket)
+  defp handle_event(_event, _payload, socket), do: respond({:error, :invalid_request}, socket)
 
   defp ctx(socket),
     do: Map.take(socket.assigns, [:account_id, :account_bin, :device_id])

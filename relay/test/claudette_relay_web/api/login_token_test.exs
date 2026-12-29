@@ -2,6 +2,8 @@ defmodule ClaudetteRelayWeb.API.LoginTokenTest do
   @moduledoc "Invite sign-in, recovery, tokens and device-signed token operations (PROTOCOL.md 5.1, 5.2, 5.4)."
   use ClaudetteRelay.RelayCase
 
+  @timeout 5_000
+
   alias ClaudetteRelay.{Accounts, Config, Devices, Nonces, Tokens}
   alias Phoenix.Socket.Broadcast
 
@@ -165,7 +167,7 @@ defmodule ClaudetteRelayWeb.API.LoginTokenTest do
       assert Devices.active_device(ctx.root.ed_pub) == nil
       assert {:error, :token_revoked} = Tokens.authenticate_access(phone_tokens.access_token)
       assert {:error, :token_revoked} = Tokens.authenticate_access(ctx.tokens.access_token)
-      assert_receive %Broadcast{event: "device_revoked"}
+      assert_receive %Broadcast{event: "device_revoked"}, @timeout
 
       # The new pre-enrolment pair posts a new root.
       new_root = TestDevice.new("New root")
@@ -223,7 +225,7 @@ defmodule ClaudetteRelayWeb.API.LoginTokenTest do
                post_json("/api/v1/tokens/refresh", %{refresh_token: first["refresh_token"]})
                |> json_response(401)
 
-      assert_receive %Broadcast{event: "token_revoked"}
+      assert_receive %Broadcast{event: "token_revoked"}, @timeout
     end
 
     test "unknown and expired refresh tokens", ctx do

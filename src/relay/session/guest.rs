@@ -152,6 +152,9 @@ async fn connect_impl(
     timings: SessionTimings,
     options: ConnectOptions,
 ) -> Result<RelayTransport, SessionError> {
+    // Without an own pin there is no `hello` to send later (§10.5): refuse
+    // before asking the host for anything.
+    hello_head(signaling)?;
     // Subscribe before asking, or the answer can slip past.
     let mut events = signaling.events();
     let pending = match host_account {
@@ -210,6 +213,8 @@ async fn connect_impl(
         timings.handshake,
     )
     .await?;
+    // Read again: the request may have advanced the pin.
+    let head = hello_head(signaling)?;
     // Counted from the first frame; recorded once the caller asks
     // (`RelayTransport::record_paths`, #1130).
     let meter = PathMeter::new(RelaySessionSide::Guest);
@@ -220,7 +225,7 @@ async fn connect_impl(
         "v": 1,
         "app_version": app_version,
         "client_name": client_name,
-        "head": hello_head(signaling.own_pin().as_ref()),
+        "head": head,
         "features": if options.direct_wss { vec![DIRECT_WSS] } else { vec![] },
     });
     let host_hello = match exchange_hello(&channel, &mut inbound, hello, timings.hello).await {
@@ -240,8 +245,9 @@ async fn connect_impl(
     // pinned contact's.
     let checked = match (host_account, signaling.own_pin()) {
         (Some(account), _) => verify_peer_head(signaling, account, &host_hello).await,
-        (None, Some(pin)) => verify_peer_head(signaling, pin.account_id(), &host_hello).await,
-        (None, None) => Err(SessionError::Relay(crate::relay::RelayError::NotEnrolled)),
+        (None, Ok(Some(pin))) => verify_peer_head(signaling, pin.account_id(), &host_hello).await,
+        (None, Ok(None)) => Err(SessionError::Relay(crate::relay::RelayError::NotEnrolled)),
+        (None, Err(e)) => Err(SessionError::Relay(e)),
     };
     let refused = match checked {
         Ok(PeerHead::Current) => None,

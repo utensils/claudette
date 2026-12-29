@@ -14,13 +14,38 @@ defmodule ClaudetteRelayWeb.UserSocket do
 
   # Revocation closes the socket with 4010 token_revoked (5.1, 6.5), not the
   # plain 1000 of Phoenix's "disconnect".
-  defoverridable handle_info: 2
+  defoverridable handle_info: 2, handle_in: 2
 
   @impl true
   def handle_info(%Phoenix.Socket.Broadcast{event: "token_revoked"}, state),
     do: {:stop, {:shutdown, :token_revoked}, {4010, "token_revoked"}, state}
 
+  # The device re-check of an event could not run (`ActiveDevice`).
+  def handle_info(:device_check_unavailable, state), do: drop(state)
+
   def handle_info(message, state), do: super(message, state)
+
+  # The same for a join. This process waits for the channel's answer, and the
+  # channel sends the notice before it answers, so it is here by now: close
+  # instead of sending the join error.
+  @impl true
+  def handle_in(message, state) do
+    case super(message, state) do
+      {:reply, :error, _frame, state} = result ->
+        receive do
+          :device_check_unavailable -> drop(state)
+        after
+          0 -> result
+        end
+
+      result ->
+        result
+    end
+  end
+
+  # 1013, "try again later".
+  defp drop(state),
+    do: {:stop, {:shutdown, :unavailable}, {1013, "unavailable"}, state}
 
   alias ClaudetteRelay.{Config, Devices, Nonces, Tokens}
   alias ClaudetteRelay.Protocol.{Encoding, Keys, Layouts}

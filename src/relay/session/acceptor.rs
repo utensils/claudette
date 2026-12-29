@@ -590,6 +590,9 @@ async fn establish(
             config.timings.handshake,
         )
         .await?;
+        // Before attaching: with no own pin there is no `hello` to send
+        // (§10.5), and returning here drops the pipe, which closes it.
+        let head = hello_head(&*signaling)?;
         let (channel, mut inbound) = SecureChannel::start_counted(
             pipe,
             transport,
@@ -609,7 +612,7 @@ async fn establish(
             "v": 1,
             "app_version": config.app_version,
             "server_name": config.server_name,
-            "head": hello_head(signaling.own_pin().as_ref()),
+            "head": head,
             "session_id": session.id.to_string(),
             "resumed": attachment.resumed,
             "role": session.role().as_str(),
