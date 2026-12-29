@@ -121,7 +121,7 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
     let config_path = options.config_path.unwrap_or_else(default_config_path);
 
     // Load or create config, applying overrides.
-    let config = ServerConfig::edit_file(&config_path, |config| {
+    let (config, stamp) = ServerConfig::edit_file_stamped(&config_path, |config| {
         config.server.port = options.port;
         config.server.bind = options.bind.clone();
         if let Some(ref name) = options.name {
@@ -168,7 +168,7 @@ pub async fn start(options: ServerOptions, host: Arc<dyn RpcHost>) -> Result<Ser
 
     // Shared by every connection, so they all see pairing changes.
     let hostname = gethostname::gethostname().to_string_lossy().to_string();
-    let pairing = Arc::new(Pairing::new(config, config_path, hostname, port));
+    let pairing = Arc::new(Pairing::new(config, stamp, config_path, hostname, port));
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let ctx = ws::ConnectionContext {
