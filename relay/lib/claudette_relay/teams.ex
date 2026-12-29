@@ -10,7 +10,8 @@ defmodule ClaudetteRelay.Teams do
 
   `ClaudetteRelayWeb.DeviceChannel` calls `dispatch/3` with the socket's
   identity `ctx = %{account_id, account_bin, device_id}`; every event returns
-  `{:ok, reply}` or `{:error, code}`.
+  `{:ok, reply}` or `{:error, code}`, where `code` is anything
+  `ClaudetteRelayWeb.Errors.channel/1` takes.
 
   Locking:
 
@@ -482,15 +483,15 @@ defmodule ClaudetteRelay.Teams do
           Repo.rollback(:already_member)
 
         open_invites(team_id) >= Config.policy(:open_invites_per_team) ->
-          Repo.rollback(:too_many_invites)
+          Repo.rollback({:too_many_invites, :team})
 
         # One open invite per (team, target), and a cap across teams, so a
         # target cannot be flooded and stray invites cannot pile up.
         target && open_targeted(target, team_id) > 0 ->
-          Repo.rollback(:too_many_invites)
+          Repo.rollback({:too_many_invites, :team_target})
 
         target && open_targeted(target) >= Config.policy(:open_invites_per_target) ->
-          Repo.rollback(:too_many_invites)
+          Repo.rollback({:too_many_invites, :target})
 
         true ->
           %TeamInvite{
