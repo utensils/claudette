@@ -71,9 +71,14 @@ pub async fn relay_begin_enrol(
         // As in `relay_reset`: no session outlives the enrolment.
         close_relayed(&manager).await;
     }
-    relay
+    let started = relay
         .begin_enrol(&path, input, &device_name(), replace)
-        .await
+        .await;
+    if replace {
+        // One opened before the old enrolment was gone.
+        close_relayed(&manager).await;
+    }
+    started
 }
 
 #[tauri::command]
@@ -106,9 +111,13 @@ pub async fn relay_start_sign_in(
     if replace {
         close_relayed(&manager).await;
     }
-    relay
+    let started = relay
         .start_sign_in(&path, &relay_url, &device_name(), replace)
-        .await
+        .await;
+    if replace {
+        close_relayed(&manager).await;
+    }
+    started
 }
 
 #[tauri::command]
@@ -179,13 +188,8 @@ pub async fn register_relayed(
 /// Close and drop every relayed connection, one that already ended
 /// included, and refuse one that is still opening; direct ones are untouched.
 pub async fn close_relayed(manager: &ConnectionManager) {
-    manager.void_open_tickets();
-    for status in manager.statuses() {
-        if status.connection_id.starts_with(RELAY_ID_PREFIX)
-            && let Some(c) = manager.remove(&status.connection_id).await
-        {
-            close_within(c.transport.as_ref()).await;
-        }
+    for conn in manager.leave_all(RELAY_ID_PREFIX).await {
+        close_within(conn.transport.as_ref()).await;
     }
 }
 
@@ -324,7 +328,10 @@ pub async fn relay_turn_off(
     // Unregister first, while the relay is still reachable (#1132).
     relay.disable_push(&path).await?;
     close_relayed(&manager).await;
-    relay.turn_off(&path).await
+    let done = relay.turn_off(&path).await;
+    // One opened while the relay was still on.
+    close_relayed(&manager).await;
+    done
 }
 
 /// Turn the relay back on for an enrolled phone.
@@ -348,7 +355,9 @@ pub async fn relay_reset(
     // Unregister first, while this phone's key still exists (#1132).
     relay.disable_push(&path).await?;
     close_relayed(&manager).await;
-    relay.reset(&path).await
+    let done = relay.reset(&path).await;
+    close_relayed(&manager).await;
+    done
 }
 
 #[cfg(test)]
@@ -510,6 +519,88 @@ mod tests {
             assert_eq!(manager.open_ticket("relay:DEV"), ticket);
             open(&manager, &FakeTransport::new()).await;
             assert!(manager.get("relay:DEV").await.is_some());
+        }
+    }
+
+    async fn finish_open(
+        manager: &ConnectionManager,
+        ticket: OpenTicket,
+        t: &Arc<FakeTransport>,
+        sink: &Arc<Recorder>,
+    ) -> Option<ActiveConnection> {
+        let env = env(sink.clone());
+        let name = "Mac".into();
+        register_relayed(manager, ticket, "DEV", String::new(), name, session(t), env).await
+    }
+
+    /// `t` is the registered session: it answers requests, and its end is
+    /// still reported.
+    async fn assert_live(manager: &ConnectionManager, t: &FakeTransport, sink: &Recorder) {
+        let clock = crate::test_support::TestClock::new();
+        let id = "relay:DEV";
+        assert_eq!(manager.link_state(id), Some(LinkState::Connected));
+        let reply = crate::commands::rpc(manager, &clock, id, "m".into(), ().into()).await;
+        assert_eq!(reply, Ok("ok".into()));
+        assert_eq!(t.sends.load(Ordering::SeqCst), 1);
+        assert_eq!(closes(t), 0);
+        t.drop_link();
+        settle().await;
+        assert!(matches!(
+            sink.last_state().unwrap().state,
+            LinkState::Ended { .. }
+        ));
+    }
+
+    /// Open A is slow; the user leaves and opens the machine again (B).
+    #[tokio::test]
+    async fn an_open_from_before_leaving_never_touches_the_session_opened_after() {
+        for a_finishes_first in [false, true] {
+            let manager = ConnectionManager::default();
+            let sink = Arc::new(Recorder::default());
+            let (a, b) = (FakeTransport::new(), FakeTransport::new());
+            let ticket_a = manager.open_ticket("relay:DEV");
+            disconnect_connection(&manager, "relay:DEV").await.unwrap();
+            let ticket_b = manager.open_ticket("relay:DEV");
+            if a_finishes_first {
+                assert_eq!(finish_open(&manager, ticket_a, &a, &sink).await, None);
+            }
+            assert!(finish_open(&manager, ticket_b, &b, &sink).await.is_some());
+            if !a_finishes_first {
+                assert_eq!(finish_open(&manager, ticket_a, &a, &sink).await, None);
+            }
+            settle().await;
+            assert_eq!(closes(&a), 1, "the refused session is closed");
+            assert_live(&manager, &b, &sink).await;
+        }
+    }
+
+    /// The session left is still being taken down when the next one
+    /// registers: only the old one goes.
+    #[tokio::test]
+    async fn leaving_or_turning_off_never_takes_half_of_a_later_session() {
+        for turn_off in [false, true] {
+            let manager = ConnectionManager::default();
+            let sink = Arc::new(Recorder::default());
+            let (old, new) = (FakeTransport::new(), FakeTransport::new());
+            let ticket = manager.open_ticket("relay:DEV");
+            finish_open(&manager, ticket, &old, &sink).await.unwrap();
+            settle().await;
+            let leave = async {
+                if turn_off {
+                    close_relayed(&manager).await;
+                } else {
+                    disconnect_connection(&manager, "relay:DEV").await.unwrap();
+                }
+            };
+            let reopen = async {
+                let ticket = manager.open_ticket("relay:DEV");
+                finish_open(&manager, ticket, &new, &sink).await
+            };
+            let ((), opened) = tokio::join!(leave, reopen);
+            assert!(opened.is_some());
+            settle().await;
+            assert_eq!(closes(&old), 1);
+            assert_live(&manager, &new, &sink).await;
         }
     }
 
