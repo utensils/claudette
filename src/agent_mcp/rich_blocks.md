@@ -10,7 +10,7 @@ Rules for every block:
 - Limits are maxima; going past one is an error that names the field. Text is plain (no HTML or Markdown). `null` counts as absent and unknown keys are ignored. Required text must not be blank.
 - A path is relative to the workspace: no URL, no absolute path, no `..`.
 - A `source` on metrics or chart, and `source.label` on table, is a label saying where the numbers come from. It is shown, never fetched, so it must not look like a URL (`scheme://`, `data:`, `file:`, `mailto:`). A table's string `source` is different: a workspace path the rows are loaded from.
-- Invalid JSON in a callout, choice, decision, plan, compare, annotate or code fence stays a plain code block. Invalid JSON in a metrics, chart, table or status fence, and any JSON that breaks a rule, shows an error card naming the field.
+- Invalid JSON in a code or plan fence stays a plain code block. Invalid JSON in any other block fence, and any JSON that breaks a rule, shows an error card naming the field.
 
 ## callout
 

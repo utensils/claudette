@@ -291,8 +291,9 @@ thin, and schedule it like any other backlog task.
   raises a question, plan, or approval request, inspect it with `run_pending_requests` and answer
   it yourself with `run_respond`, escalating to the owner via `owner_action_add` only for genuine
   owner decisions. For everything else pick the sensible default, record it with
-  `decision_record`, and keep going. When you do ask, add an owner action that stands alone and
-  leads with your recommendation.
+  `decision_record`, and keep going. When you do ask, add an owner action via `owner_action_add`
+  that stands alone and leads with your recommendation — do not rely on a chat message or `choice`
+  block alone.
 - **Record decisions as you go**, with a short reason each. Workers report decisions in their
   reports; you number them with `decision_record`. This is what lets the next lead, or you after a
   context reset, continue.

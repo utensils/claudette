@@ -38,11 +38,13 @@ describe("callout", () => {
   it("accepts text at the limit and ignores unknown keys and null", () => {
     expect(ok("callout", { kind: "note", text: "x".repeat(400), by: null, extra: 1 })).toMatchObject({ level: "note" });
   });
-  it("treats a body that is not JSON as not a block (old transcripts stay plain)", () => {
-    expect(parse("callout", "Heads up: nope")).toMatchObject({ ok: false, notABlock: true });
-  });
-  it("treats a broken object body as an error, not plain code", () => {
-    expect(parse("callout", "{nope")).toMatchObject({ ok: false, field: "" });
+  it("treats non-JSON bodies (including YAML-like syntax) as an error, not plain code", () => {
+    for (const body of ["Heads up: nope", "kind: ask\nShould we ship?", "{nope"]) {
+      const r = parse("callout", body);
+      expect(r).toMatchObject({ ok: false, field: "" });
+      expect(r).not.toHaveProperty("notABlock");
+      if (!r.ok) expect(r.error).toMatch(/^Not valid JSON/);
+    }
   });
 });
 
@@ -158,17 +160,17 @@ describe("D16: code and plan fences that are not blocks", () => {
     expect(parse("plan", { steps: "x" })).toMatchObject({ ok: false, field: "caption" });
   });
   it.each(["callout", "choice", "decision", "compare", "annotate"] as const)(
-    "%s: a body that is not JSON is not a block (old transcripts stay plain)",
+    "%s: any non-JSON body is an error, not plain code",
     (kind) => {
-      for (const body of ["Which one do you prefer?", "[nope", ""]) {
-        expect(parse(kind, body)).toMatchObject({ ok: false, notABlock: true });
-      }
-    },
-  );
-  it.each(["callout", "choice", "decision", "compare", "annotate"] as const)(
-    "%s: a body that opens like an object but is not JSON is an error, not plain code",
-    (kind) => {
-      for (const body of ["{nope", '  {"kind": "ask", "text": "x"']) {
+      for (const body of [
+        "Which one do you prefer?",
+        "kind: ask\nShould we ship?",
+        "- Option A (recommended)\n- Option B",
+        "[nope",
+        "",
+        "{nope",
+        '  {"kind": "ask", "text": "x"',
+      ]) {
         const r = parse(kind, body);
         expect(r).toMatchObject({ ok: false, field: "" });
         expect(r).not.toHaveProperty("notABlock");
