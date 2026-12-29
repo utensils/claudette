@@ -772,10 +772,15 @@ A socket lives on after its access token expires. Revocation closes it actively 
 | `sign_in_required` | The relay refused the tokens (a `401` on refresh discards them, 5.1) and the device is not known to be enrolled, so 5.4 is not available. Only a new sign-in helps. |
 | `not_enrolled` | The device has no own-account pin for this relay. |
 | `incompatible` | No protocol version in common (3.3). |
-| `relay_refused` | The socket was refused with the same non-token code (for example `signature_invalid` or `nonce_invalid`) on N consecutive attempts. The stop reason names the code. |
 | `other` | Any further fatal failure. |
 
-Token failures (`token_invalid`, `token_expired`, `token_revoked`) first trigger a refresh or 5.4 and a retry. Other refusals are retried with backoff, but a client stops after N consecutive refusals with `relay_refused` rather than showing "Reconnecting" forever. **Client gap, tracked in #1169:** the current client retries `signature_invalid` and `nonce_invalid` indefinitely, with no stop reason. The app's own shutdown is not a stop reason the user sees.
+Token failures (`token_invalid`, `token_expired`, `token_revoked`) first trigger a refresh or 5.4 and a retry. The app's own shutdown is not a stop reason the user sees.
+
+**When the relay keeps refusing.** Other refusals are retried with the backoff of 7.1. After **10** consecutive refusals with the same code, `signature_invalid` or `nonce_invalid`, a client goes to a **slow retry**: one attempt about every **15 minutes**, with jitter (12 to 18 minutes), and it tells the user that the relay keeps refusing the device instead of showing "Reconnecting" forever. With the backoff of 7.1 the ten attempts take 2 to 3 minutes on average and about 5 minutes at most, so a relay restart, or a nonce lost to one, recovers before that.
+
+- Only a `403` with one of those two codes counts. A socket that opens, another code (one the client does not know included), a refusal without a code, a `429` or `5xx`, and a network failure all start the count again and, in the slow retry, return the client to the backoff of 7.1.
+- A client MUST NOT stop for good because of these refusals. The cause is usually at the relay (for example a wrong public origin), so the devices have to come back by themselves once it is repaired, and a host that stopped would never learn that a live session's guest was revoked (11.5).
+- The device keeps its keys, tokens and pins. Starting the client again (turning the relay off and on) tries again at once.
 
 ### 7.3 Topics
 
@@ -1251,7 +1256,7 @@ The host is the authority (B12), so it MUST apply access changes to **every live
 - **Grant removed**, guest device revoked in a verified log, or guest account identity changed: the host sends `session_ended` with the matching reason, closes every transport of the session, and closes its PTYs at once with no 60 s grace. It also refuses resume.
 - **On direct WSS** there is no Noise control channel, so the same notices are sent as ordinary events: `{"event": "relay-session-ended", "payload": {"reason": "access_revoked"}}` and `{"event": "relay-role-changed", "payload": {"role": "viewer"}}`. Older clients ignore unknown events, and the host closes the socket anyway. A direct socket also sends `relay-role-changed` once when it starts, with the role at that moment (11.3 step 1); a guest treats a role equal to the one it holds as no change.
 - **Over a real relay, a revoked guest learns why from the relay.** The relay closes a revoked device's pipes with `4010` (6.5), usually before the host's `session_ended` can reach it. The guest therefore takes the reason from the `device_revoked` push on its own control socket and from its client's stop reason (7.2), not from the session (D58). The current guest transport does not read the pipe's close code after `paired`; it only sees the pipe close. Mapping "pipe closed, and own socket closed with `4010`" to `device_revoked` in one place, and making the in-process test relay model that ordering, is tracked in #1148.
-- **Detecting revocation:** the host re-validates the guest's log (6.6) when it receives `device_log_updated` for the guest account or `device_revoked` for one of its devices, on every resume (11.4, which describes how), whenever a fetch made while verifying an offer moved the account's pin, after it has missed relay events, and at least every **10 minutes** while any session of that account is live. This matters most on direct transports, which the relay no longer sees. If the host cannot fetch the log, for example because the relay is down, existing sessions continue and the check is retried. Missing log data never grants access: a new session or resume whose `hello` head cannot be checked is refused with `device_log_unavailable` (6.6).
+- **Detecting revocation:** the host re-validates the guest's log (6.6) when it receives `device_log_updated` for the guest account or `device_revoked` for one of its devices, on every resume (11.4, which describes how), whenever a fetch made while verifying an offer moved the account's pin, after it has missed relay events, and at least every **10 minutes** while any session of that account is live. This matters most on direct transports, which the relay no longer sees. If the host cannot fetch the log, for example because the relay is down, existing sessions continue and the check is retried, with no limit on how long. That includes a host whose own socket the relay keeps refusing (7.2): its re-checks keep running and failing, and the first one after a slow retry got through ends the session of a revoked guest. Missing log data never grants access: a new session or resume whose `hello` head cannot be checked is refused with `device_log_unavailable` (6.6).
 - **Session list:** the host keeps a list of live logical sessions (guest account, device name from the log, fingerprint, role, transport (`pipe` or `direct`), start time) that its UI can show. The user can end any session from it (reason `ended_by_host`).
 - **Implementation note:** the role code (#1112) resolves the caller once, at authentication. Hosts MUST make the caller's role in a live session updatable, for example through a shared per-session cell that each dispatch reads, so that these rules hold.
 
@@ -1565,6 +1570,8 @@ All values are defaults, and the operator may change those marked as `limits` in
 | Host re-validation of guest logs during live sessions | every 10 min |
 | Concurrent logical sessions per guest account (host) | 4 |
 | Channels heartbeat / server timeout | 30 s / 60 s |
+| Socket refusals with the same code before a client retries slowly | 10 in a row |
+| Slow retry while the relay keeps refusing the socket | about every 15 min (12 to 18) |
 | Control socket frame | 1 MiB |
 | Pipe frame | 65535 bytes |
 | Reassembled RPC message | 16 MiB |
@@ -2064,7 +2071,7 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | The rate-limit table in 15 was split by the Keying and Retention paragraphs; rows moved back into the table | 15 | editorial |
 | Connect offers from unpinned accounts get no answer and no prompt; the TOFU prompt for them is removed; other accounts are trusted only through team membership (pinned via their logs) and host grants (D66) | 6.7, 8.2, 12.3, 17.2, 17.4 | lead decision on #1167 |
 | An invalid peer log at `hello` counts as a rollback (fail closed) | 6.6, 10.5 | #1168, lead decision on #1167 |
-| Non-token socket refusals stop after N consecutive attempts with the typed stop reason `relay_refused`; client gap tracked in #1169 | 7.2 | lead decision on #1167 |
+| After 10 consecutive non-token socket refusals with the same code a client retries only about every 15 minutes and says why, instead of stopping with `relay_refused` as first decided: a host that stopped could not learn of revocations | 7.2, 11.5, 15 | #1169, lead decision on #1167 |
 | A sender MUST NOT send a `null` hello head; `too_many_invites` must name the cap hit; both tracked in #1170 | 10.5, 16 | lead decision on #1167 |
 | Both as built: a guest with no own pin sends no connect request, a host with none closes the pipe without a `hello`; each `too_many_invites` cap has its own message | 10.5, 16 | #1170 |
 | Team invites may expire up to 7 days plus the 120 s skew allowance, as intended | 12.3, 15 | lead decision on #1167 |

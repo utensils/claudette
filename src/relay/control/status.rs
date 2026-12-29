@@ -43,6 +43,10 @@ pub enum ConnectionView {
     Connecting,
     Connected,
     Reconnecting,
+    /// The relay keeps refusing the socket for the same reason (#1169).
+    /// The client retries slowly; turning the relay off and on tries again
+    /// at once.
+    Refused,
 }
 
 /// Why the control socket stopped for good, when the relay refused this
@@ -180,6 +184,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(StopView::SignInRequired).unwrap(),
             serde_json::json!("sign_in_required")
+        );
+        assert_eq!(
+            serde_json::to_value(ConnectionView::Refused).unwrap(),
+            serde_json::json!("refused")
         );
     }
 }

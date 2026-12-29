@@ -24,6 +24,7 @@ mod pages;
 mod per_origin;
 mod pins;
 mod push;
+mod refused_host;
 mod share;
 mod share_identity;
 mod share_reach;

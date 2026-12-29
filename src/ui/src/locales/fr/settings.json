@@ -1127,6 +1127,7 @@
   "relay_connection_connecting": "Connexion",
   "relay_connection_connected": "Connecté",
   "relay_connection_reconnecting": "Reconnexion",
+  "relay_connection_refused": "Hors ligne : le relais refuse à chaque fois la connexion de cet appareil. Claudette réessaie toutes les 15 minutes environ. Pour réessayer maintenant, désactivez puis réactivez le relais.",
   "relay_connection_verifying": "Vérification de votre liste d'appareils",
   "relay_stopped_device_revoked": "Hors ligne : cet appareil a été retiré de votre compte",
   "relay_stopped_not_enrolled": "Hors ligne : cet appareil n'appartient encore à aucun compte",

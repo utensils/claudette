@@ -55,6 +55,7 @@ mod mailbox;
 mod pages;
 mod phase3;
 mod sign_out;
+mod socket_refusal;
 mod teams;
 
 const APP_VERSION: &str = "0.0.0-e2e";

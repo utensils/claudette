@@ -1030,6 +1030,39 @@ async fn settings_stop_and_restart_the_client() {
     a.control.shutdown().await;
 }
 
+/// #1169: a relay that keeps refusing the socket shows as its own
+/// connection state. The device keeps its account and tokens, and turning the relay
+/// off and on, as the message says, connects again.
+#[tokio::test]
+async fn a_socket_refused_over_and_over_says_so_and_can_be_retried() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "a1a1a1a100001169").await;
+    let before = a.control.status().account.unwrap();
+    let tokens = token_account(&a.identity_account, &phoenix.relay.origin);
+    assert!(a.store.get(&tokens).unwrap().is_some());
+
+    phoenix.relay.lock().refuse_sockets = Some(("signature_invalid", u32::MAX));
+    phoenix.drop_all();
+    let s = wait_for(&a.control, "the refusal", |s| {
+        s.connection == ConnectionView::Refused
+    })
+    .await;
+    assert_eq!(s.stop_reason, None, "nothing stopped");
+    assert!(!s.ready);
+    assert_eq!(s.phase, RelayPhase::Enrolled);
+    assert_eq!(s.account, Some(before.clone()));
+    assert!(a.store.get(&tokens).unwrap().is_some(), "tokens kept");
+
+    phoenix.relay.lock().refuse_sockets = None;
+    a.control.set_enabled(false).await.unwrap();
+    assert_eq!(a.control.status().connection, ConnectionView::Offline);
+    a.control.set_enabled(true).await.unwrap();
+    let s = wait_for(&a.control, "connected again", |s| s.ready).await;
+    assert_eq!(s.stop_reason, None);
+    assert_eq!(s.account, Some(before));
+    a.control.shutdown().await;
+}
+
 /// The OIDC poll waits the relay's interval, adds 5 s on `slow_down`, and
 /// ends the flow on `denied`.
 #[tokio::test(start_paused = true)]

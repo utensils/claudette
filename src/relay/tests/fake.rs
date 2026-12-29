@@ -122,6 +122,8 @@ pub struct FakeState {
     /// The `Sec-WebSocket-Protocol` header of every socket upgrade.
     pub seen_protocols: Vec<String>,
     pub socket_rejections: Vec<String>,
+    /// Refuse the next sockets with this code, this many times.
+    pub refuse_sockets: Option<(&'static str, u32)>,
     pub connections: usize,
     pub ignore_heartbeats: bool,
     /// Answer heartbeats only after this delay (a slow relay or network).
@@ -747,6 +749,10 @@ fn authenticate(relay: &FakeRelay, req: &Request) -> Result<Authed, &'static str
     }
     if st.revoked_devices.contains(&device) {
         return Err("device_revoked");
+    }
+    if let Some((code, left)) = st.refuse_sockets.filter(|(_, left)| *left > 0) {
+        st.refuse_sockets = Some((code, left - 1));
+        return Err(code);
     }
     let nonce = b64_decode_fixed::<32>("n", query.get("nonce").map_or("", |v| v))
         .map_err(|_| "nonce_invalid")?;

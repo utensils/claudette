@@ -101,6 +101,9 @@ describe("status line", () => {
     expect(connectionLabelKey(makeStatus({ connection: "reconnecting", ready: false }))).toBe(
       "relay_connection_reconnecting",
     );
+    expect(connectionLabelKey(makeStatus({ connection: "refused", ready: false }))).toBe(
+      "relay_connection_refused",
+    );
     expect(connectionLabelKey(makeStatus({ connection: "offline", ready: false }))).toBe(
       "relay_connection_offline",
     );
