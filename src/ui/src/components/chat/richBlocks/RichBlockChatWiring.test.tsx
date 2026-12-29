@@ -161,7 +161,7 @@ describe("old transcripts keep their plain code blocks (D16)", () => {
   }
 
   const NOT_JSON = "Which one do you prefer? I think the second.\n\nIt is simpler.";
-  for (const lang of ["callout", "choice", "decision", "compare", "annotate", "code", "plan"]) {
+  for (const lang of ["code", "plan"]) {
     for (const streaming of [true, false]) {
       it(`renders a ${lang} fence that is not JSON as a plain code block ${streaming ? "while streaming" : "once settled"}`, async () => {
         const c = await render(markdown(fence(lang, NOT_JSON), streaming));
@@ -171,6 +171,21 @@ describe("old transcripts keep their plain code blocks (D16)", () => {
         expect(c.querySelector(`pre code.language-${lang}`)?.textContent).toContain("Which one");
       });
     }
+  }
+
+  for (const lang of ["callout", "choice", "decision", "compare", "annotate"]) {
+    it(`surfaces a non-JSON ${lang} fence as an error card once settled (skeleton while streaming)`, async () => {
+      const drawing = await render(markdown(fence(lang, NOT_JSON), true));
+      expect(drawing.querySelector("[aria-busy='true']")).toBeTruthy();
+      expect(drawing.querySelector("[role='alert']")).toBeNull();
+
+      const settled = await render(markdown(fence(lang, NOT_JSON), false));
+      expect(settled.querySelector("[role='alert']")?.textContent).toContain("Not valid JSON");
+      expect(settled.querySelector(`pre code.language-${lang}`)?.textContent).toContain("Which one");
+    });
+  }
+
+  for (const lang of ["callout", "choice", "decision", "compare", "annotate", "code", "plan"]) {
     it(`still shows the error card for ${lang} JSON that fails its schema`, async () => {
       const c = await render(markdown(fence(lang, { nonsense: true })));
       if (lang === "code" || lang === "plan") {

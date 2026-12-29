@@ -459,7 +459,7 @@ fn interaction_nudge_with_blocks() -> String {
 /// `{tool}` the harness's question tool. It points at the wording of
 /// [`RICH_BLOCKS_DECIDE_SENTENCE`]; the question tool stays the only blocking
 /// prompt, for when the agent cannot continue without an answer.
-const RICH_BLOCKS_DECISION_RULE: &str = "- Exception: a decision the user can make in their own time, where options need comparing or evidence showing, is not a question for {tool}. Present it in chat with rich blocks as the Rich blocks section says: a ```callout of kind ask, then a ```choice, and your recommendation in prose. The user's pick arrives as a quoted reply. Use {tool} for such a decision only when you cannot continue without the answer; every other question, approval or confirmation still goes through {tool}.";
+const RICH_BLOCKS_DECISION_RULE: &str = "- Exception: a decision the user can make in their own time, where options need comparing or evidence showing, is not a question for {tool}. Present it in chat with rich blocks as the Rich blocks section says: a ```callout of kind ask, then a ```choice (each holding valid JSON matching the schema below), and your recommendation in prose. The user's pick arrives as a quoted reply. Use {tool} for such a decision only when you cannot continue without the answer; every other question, approval or confirmation still goes through {tool}.";
 
 /// `rules` (a `## Rules` block) with [`RICH_BLOCKS_DECISION_RULE`] inserted
 /// right after its first rule, the question mandate.
@@ -1185,6 +1185,7 @@ mod builtin_tests {
         for phrase in [
             "decision the user can make in their own time",
             "```callout of kind ask, then a ```choice",
+            "valid JSON matching the schema below",
             "recommendation in prose",
             "quoted reply",
             "for such a decision only when you cannot continue without the answer",

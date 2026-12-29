@@ -52,26 +52,16 @@ export const LIMITS = {
   asOf: 40,
 } as const;
 
-const NEW_KINDS: ReadonlySet<RichBlockKind> = new Set<RichBlockKind>([
-  "callout",
-  "choice",
-  "decision",
-  "plan",
-  "compare",
-  "annotate",
-  "code",
-]);
-
 /**
- * Kinds no one tags real code with, so a body that opens like a JSON object
- * but fails to parse is a broken block, not code.
+ * Fence tags that older transcripts may hold as ordinary code or prose (D16).
+ * Only these fall back silently to a plain code block when their body is not
+ * valid JSON (or is JSON without their defining key). Every other kind is
+ * strictly a rich block, so invalid JSON surfaces as an error card instead of
+ * hiding a malformed block behind a plain code fence.
  */
-const NEVER_CODE_KINDS: ReadonlySet<RichBlockKind> = new Set<RichBlockKind>([
-  "callout",
-  "choice",
-  "decision",
-  "compare",
-  "annotate",
+const CODE_FALLBACK_KINDS: ReadonlySet<RichBlockKind> = new Set<RichBlockKind>([
+  "code",
+  "plan",
 ]);
 
 export interface ParseOptions {
@@ -97,13 +87,7 @@ export function parseRichBlock(
     if (repaired !== undefined) {
       data = repaired;
     } else {
-      // A fence of a kind older transcripts may already hold, with a body that
-      // is not JSON at all, is ordinary code (D1, D16). The four original kinds
-      // keep their error card, as does a never-code kind whose body opens like
-      // a JSON object: that is a block the agent got wrong, and showing it as
-      // plain code hides the mistake.
-      const looksLikeObject = source.trimStart().startsWith("{");
-      if (NEW_KINDS.has(kind) && !(NEVER_CODE_KINDS.has(kind) && looksLikeObject)) {
+      if (CODE_FALLBACK_KINDS.has(kind)) {
         return { ok: false, error: "Not a block", notABlock: true };
       }
       const detail = e instanceof Error ? e.message : String(e);
