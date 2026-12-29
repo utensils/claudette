@@ -685,7 +685,7 @@ impl Signaling for LoopbackDevice {
             Err(RelayError::Trust(TrustError::IdentityChanged { .. })) => {
                 GuestStatus::IdentityChanged
             }
-            Err(RelayError::Mismatch(_)) => GuestStatus::IdentityChanged,
+            Err(RelayError::Mismatch(_)) => GuestStatus::NotPinned,
             Err(e) => GuestStatus::Unknown(e.to_string()),
         }
     }

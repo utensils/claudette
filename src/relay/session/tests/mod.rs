@@ -10,6 +10,7 @@ mod head;
 mod invalid_log;
 mod path_stats;
 mod registry;
+mod root_change;
 mod ws_pipe;
 
 use std::time::Duration;

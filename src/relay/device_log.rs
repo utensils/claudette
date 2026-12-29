@@ -720,8 +720,10 @@ impl Pin {
     /// here; the caller stores the [`Advance::Extended`] result.
     ///
     /// The checks, in order (§6.6):
-    /// 1. If entry 0 is served, its subject is the pinned root, else
-    ///    [`TrustError::IdentityChanged`].
+    /// 1. If entry 0 is served, its subject is the pinned root. If not,
+    ///    the whole served log is verified: [`TrustError::IdentityChanged`]
+    ///    when it holds under that other root, [`TrustError::Invalid`]
+    ///    when it does not.
     /// 2. The served log reaches the pinned head, else
     ///    [`TrustError::Rollback`].
     /// 3. Every served entry at or below the head is byte-identical to the
@@ -740,6 +742,10 @@ impl Pin {
             let rec = DeviceRecord::parse(&first.record)
                 .map_err(|error| LogError::Malformed { seq: 0, error })?;
             if rec.subject != self.root() {
+                // Only a log that passes §6.3 whole, under that other
+                // root, shows a changed identity; anything can be claimed
+                // in an entry nobody checked.
+                VerifiedLog::verify(self.account_id(), served)?;
                 return Err(TrustError::IdentityChanged {
                     account_id: self.account_id(),
                     pinned_fingerprint: self.log.account_fingerprint(),

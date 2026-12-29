@@ -89,6 +89,22 @@
   font-weight: var(--type-body-strong-weight);
 }
 
+/** Two account fingerprints, one above the other, to compare. */
+.identities {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0 0;
+}
+
+.identities dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--type-code-size);
+  font-variant-numeric: tabular-nums;
+  user-select: all;
+}
+
 .dot {
   display: inline-block;
   width: 6px;
