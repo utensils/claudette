@@ -367,7 +367,7 @@ defmodule ClaudetteRelayWeb.PushTest do
       # Not only because it is online: offline, it is still never its own
       # target, while another device's wake would reach it.
       Process.unlink(ctx.host_ch.channel_pid)
-      assert_reply leave(ctx.host_ch), :ok
+      assert_reply leave(ctx.host_ch), :ok, %{}, @timeout
       eventually(fn -> ClaudetteRelay.Realtime.DeviceRegistry.pids(ctx.root.ed_pub) == [] end)
       assert Push.wake_targets(ctx.account_id, ctx.root.ed_pub) == []
       assert [%{device_id: root}] = Push.wake_targets(ctx.account_id, ctx.phone.ed_pub)
@@ -444,7 +444,7 @@ defmodule ClaudetteRelayWeb.PushTest do
       # Kim's Mac is online through its channel; close it so only the
       # account boundary can keep it from being woken.
       Process.unlink(kim_ch.channel_pid)
-      assert_reply leave(kim_ch), :ok
+      assert_reply leave(kim_ch), :ok, %{}, @timeout
       eventually(fn -> ClaudetteRelay.Realtime.DeviceRegistry.pids(kim.root.ed_pub) == [] end)
 
       wake(ctx)
