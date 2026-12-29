@@ -20,7 +20,8 @@
 //!
 //! The guest's `hello` carries its own log head (§10.5). A head newer than
 //! the host's pin makes the host fetch the log and re-check the account's
-//! live sessions; a head the relay will not serve is a rollback
+//! live sessions; a head the relay will not serve, or
+//! answers with a log that does not verify, is a rollback
 //! (`device_log_rollback`, §6.6): the connecting session is refused and
 //! every live session of that account ends, since the relay is shown to
 //! be withholding that account's log. A log under another root is handled
