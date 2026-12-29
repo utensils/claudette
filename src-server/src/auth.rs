@@ -1,4 +1,5 @@
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -212,11 +213,19 @@ impl ServerConfig {
         path: &Path,
         edit: impl FnOnce(&mut ServerConfig) -> R,
     ) -> Result<R, Box<dyn std::error::Error>> {
-        let _lock = lock_config(path, Instant::now() + CONFIG_LOCK_WAIT)?;
+        Self::edit_file_stamped(path, edit).map(|(result, _)| result)
+    }
+
+    /// [`Self::edit_file`], with the stamp of the save ([`ConfigLock`]).
+    pub(crate) fn edit_file_stamped<R>(
+        path: &Path,
+        edit: impl FnOnce(&mut ServerConfig) -> R,
+    ) -> Result<(R, String), Box<dyn std::error::Error>> {
+        let mut lock = lock_config(path, Instant::now() + CONFIG_LOCK_WAIT)?;
         let mut config = Self::load_or_create(path)?;
         let result = edit(&mut config);
-        config.save(path)?;
-        Ok(result)
+        let stamp = lock.save(path, &toml::to_string_pretty(&config)?)?;
+        Ok((result, stamp))
     }
 
     /// Read the config at `path` under the cross-process lock, without
@@ -424,12 +433,42 @@ pub(crate) const CONFIG_LOCK_WAIT: Duration = Duration::from_secs(5);
 /// How often a waiter tries the config lock again.
 const CONFIG_LOCK_POLL: Duration = Duration::from_millis(20);
 
+/// The held config lock. The lock file also holds a stamp, a random value
+/// that every save under the lock replaces. A running server compares it
+/// with the one it last saw to tell whether another process has saved since
+/// (a revocation, say), even when the config itself can no longer be read.
+pub(crate) struct ConfigLock(File);
+
+impl ConfigLock {
+    /// The stamp of the last save. Empty when there was none: a new lock
+    /// file, or one from a release without stamps.
+    pub(crate) fn stamp(&mut self) -> std::io::Result<String> {
+        let mut bytes = Vec::new();
+        self.0.rewind()?;
+        (&mut self.0).take(64).read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Replace the config at `path` with `content`; returns the new stamp.
+    /// The stamp goes first: if the save then fails, a server that can't
+    /// read the config either refuses to restore it, which is the safe way
+    /// to be wrong.
+    pub(crate) fn save(&mut self, path: &Path, content: &str) -> std::io::Result<String> {
+        let stamp = format!("{:016x}", rand::random::<u64>());
+        self.0.rewind()?;
+        self.0.write_all(stamp.as_bytes())?;
+        self.0.set_len(stamp.len() as u64)?;
+        write_atomically(path, content)?;
+        Ok(stamp)
+    }
+}
+
 /// Take the cross-process lock that guards `server.toml` (a sibling
 /// `server.toml.lock` file, so the config itself can be replaced by
 /// rename), waiting until `deadline` at most. Blocks the thread. Released
 /// when the returned file is dropped. The error is ready to show: it names
 /// the file and, for a lock that is held, says what to do.
-pub(crate) fn lock_config(path: &Path, deadline: Instant) -> Result<File, String> {
+pub(crate) fn lock_config(path: &Path, deadline: Instant) -> Result<ConfigLock, String> {
     let failed = |e: std::io::Error| format!("could not lock {}: {e}", path.display());
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(failed)?;
@@ -446,7 +485,7 @@ pub(crate) fn lock_config(path: &Path, deadline: Instant) -> Result<File, String
     // Polled: the standard library has no lock with a timeout.
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(file),
+            Ok(()) => return Ok(ConfigLock(file)),
             Err(TryLockError::Error(e)) => return Err(failed(e)),
             Err(TryLockError::WouldBlock) => {}
         }
