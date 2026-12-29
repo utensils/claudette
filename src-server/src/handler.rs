@@ -900,6 +900,11 @@ async fn handle_send_chat_message(
     if let Some(session) = agents.get_mut(&chat_session_id)
         && crate::queued::waits(session)
     {
+        // A repeat gets the first one's answer. An error would drop the
+        // record of who sent the message that waits.
+        if crate::queued::holds(session, &message_id) {
+            return Ok(json!(null));
+        }
         session.pending_message_queue.push_back(QueuedMessage {
             content: content.to_string(),
             message_id: Some(message_id),

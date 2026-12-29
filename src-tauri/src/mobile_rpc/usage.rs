@@ -170,29 +170,33 @@ async fn send_chat_photos(app: &AppHandle, params: &Value) -> Result<Value, Stri
     let state = state(app)?;
     let db_path = state.db_path.clone();
     run_photo_send(&SEND_ONCE, &db_path, parsed, |parsed| {
-        crate::commands::chat::send::send_chat_message(
-            parsed.session_id,
-            parsed.message_id,
-            parsed.content,
-            parsed.mentioned_files,
-            parsed.permission_level,
-            parsed.model,
-            parsed.fast_mode,
-            parsed.thinking_enabled,
-            parsed.plan_mode,
-            parsed.effort,
-            parsed.chrome_enabled,
-            parsed.disable_1m_context,
-            parsed.backend_id,
-            parsed.attachments,
-            // A remote send is user-driven, never scheduler-fired.
-            None,
-            // Nor a factory wake: completion notifies as usual (as IPC sends).
-            None,
-            None,
-            None,
-            app.clone(),
-            state,
+        // As the plain send's handler does (`ipc.rs`).
+        crate::commands::factory::orchestrator::as_ipc_caller(
+            params,
+            crate::commands::chat::send::send_chat_message(
+                parsed.session_id,
+                parsed.message_id,
+                parsed.content,
+                parsed.mentioned_files,
+                parsed.permission_level,
+                parsed.model,
+                parsed.fast_mode,
+                parsed.thinking_enabled,
+                parsed.plan_mode,
+                parsed.effort,
+                parsed.chrome_enabled,
+                parsed.disable_1m_context,
+                parsed.backend_id,
+                parsed.attachments,
+                // A remote send is user-driven, never scheduler-fired.
+                None,
+                // Nor a factory wake: completion notifies as usual (as IPC sends).
+                None,
+                None,
+                None,
+                app.clone(),
+                state,
+            ),
         )
     })
     .await

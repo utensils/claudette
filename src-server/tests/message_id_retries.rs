@@ -13,8 +13,9 @@ use claudette::model::{ChatMessage, ChatRole, Repository, Workspace, WorkspaceSt
 use claudette::ops::photos::{SendOnce, SendOutcome, duplicate_reply, send_once};
 use claudette::remote_access::scope::Scope;
 use claudette::remote_access::{AuthorizedCall, CallerContext, Role, authorize};
-use claudette_server::RpcHost;
 use claudette_server::host::dispatch_attributed;
+use claudette_server::ws::{AgentSessionState, QueuedMessage, ServerState};
+use claudette_server::{RpcHost, StandaloneHost};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, broadcast};
 
@@ -442,4 +443,73 @@ async fn a_failed_photo_send_is_sent_again_and_keeps_its_author() {
         assert_eq!(w.ran(), 2);
         assert_eq!(w.author().as_deref(), Some("Phone"));
     }
+}
+
+// 5. Accepted into the server's queue, not stored yet.
+
+/// The headless server puts a message behind the ones that wait for a bot
+/// and stores it when its turn comes. The sender's retry is answered as the
+/// first send was. Queued again, the second copy would fail to store and
+/// take the rest of the queue with it.
+#[tokio::test]
+async fn a_retry_of_a_message_that_waits_in_the_queue_is_not_queued_again() {
+    let w = world(&[]);
+    let worktree = tempfile::tempdir().unwrap();
+    let db = Database::open(&w.host.db_path).unwrap();
+    db.update_workspace_status(
+        "w",
+        &WorkspaceStatus::Active,
+        Some(worktree.path().to_str().unwrap()),
+    )
+    .unwrap();
+    let state = Arc::new(ServerState::new(
+        w.host.db_path.clone(),
+        worktree.path().join("w"),
+    ));
+    let queued = |id: &str| QueuedMessage {
+        content: id.into(),
+        message_id: Some(id.into()),
+        mentioned_files: Vec::new(),
+    };
+    state.agents.write().await.insert(
+        w.chat.clone(),
+        AgentSessionState {
+            workspace_id: "w".into(),
+            session_id: "cli".into(),
+            turn_count: 1,
+            active_pid: None,
+            custom_instructions: None,
+            session_resolved_env: Default::default(),
+            persistent_session: None,
+            pending_permissions: Default::default(),
+            pending_message_queue: [queued("m0")].into(),
+            queue_ticket: Some(1),
+            spawn_signature: String::new(),
+            session_allowed_tools: Vec::new(),
+            session_plan_mode: false,
+            session_exited_plan: false,
+        },
+    );
+    let host = StandaloneHost {
+        state: Arc::clone(&state),
+    };
+    let send = |id: &'static str| {
+        let params = json!({"chat_session_id": w.chat, "message_id": id, "content": "hi"});
+        let call = authorize(&phone(), PLAIN, params).unwrap();
+        dispatch_attributed(&host, call)
+    };
+    let first = send("m1").await.map_err(|e| e.message).unwrap();
+    let retry = send("m1").await.map_err(|e| e.message).unwrap();
+    assert_eq!(retry, first);
+    send("m2").await.map_err(|e| e.message).unwrap();
+
+    let agents = state.agents.read().await;
+    let ids: Vec<_> = agents[&w.chat]
+        .pending_message_queue
+        .iter()
+        .map(|m| m.message_id.as_deref().unwrap())
+        .collect();
+    assert_eq!(ids, ["m0", "m1", "m2"]);
+    let rows = db.message_attributions(&["m1"]).unwrap();
+    assert_eq!(rows["m1"].device_name, "Phone", "it keeps its author");
 }

@@ -76,6 +76,13 @@ pub(crate) fn waits(session: &AgentSessionState) -> bool {
     session.queue_ticket.is_some() && !session.pending_message_queue.is_empty()
 }
 
+/// Whether the message `message_id` is in the queue already: a sender that got
+/// no reply sends again under the same id.
+pub(crate) fn holds(session: &AgentSessionState, message_id: &str) -> bool {
+    let mut queue = session.pending_message_queue.iter();
+    queue.any(|m| m.message_id.as_deref() == Some(message_id))
+}
+
 /// Name messages that were given up on in the chat.
 pub(crate) fn tell_not_sent(
     state: &ServerState,

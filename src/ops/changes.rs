@@ -110,12 +110,20 @@ const GIT_LOG_TIMEOUT: Duration = Duration::from_secs(30);
 const RECORD: char = '\x1e';
 const FIELD: char = '\x1f';
 
-async fn git_log_numstat(worktree: &str, merge_base: &str, max: usize) -> Result<String, OpsError> {
+pub(crate) async fn git_log_numstat(
+    worktree: &str,
+    merge_base: &str,
+    max: usize,
+) -> Result<String, OpsError> {
     let range = format!("{merge_base}..HEAD");
     let max = format!("--max-count={max}");
-    let mut cmd = crate::process::command(crate::git::resolve_git_path_blocking());
+    let mut cmd = crate::code_trust::git_guard::command_in(worktree)
+        .await
+        .map_err(|e| OpsError::Other(format!("git log failed to start: {e}")))?;
     crate::env::enriched_env().apply(&mut cmd);
-    cmd.args(["-C", worktree, "log", "--no-color", "--numstat"])
+    // `log.showSignature` would run the user's `gpg.program`, which the guard
+    // does not cover, and mix its output into the log.
+    cmd.args(["log", "--no-color", "--no-show-signature", "--numstat"])
         .arg("--format=%x1e%H%x1f%h%x1f%s%x1f%an%x1f%cI")
         .arg(&max)
         .arg(&range)
