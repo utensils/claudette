@@ -599,8 +599,8 @@ impl Signaling for LoopbackDevice {
         Arc::clone(&self.identity)
     }
 
-    fn own_pin(&self) -> Option<Pin> {
-        lock(&self.pins).get(&self.account).cloned()
+    fn own_pin(&self) -> Result<Option<Pin>, RelayError> {
+        Ok(lock(&self.pins).get(&self.account).cloned())
     }
 
     async fn verify_offer(&self, offer: &ConnectOffer) -> Result<VerifiedOffer, RelayError> {
@@ -674,7 +674,7 @@ impl Signaling for LoopbackDevice {
     }
 
     fn host_device(&self, host_device_id: &[u8; 32]) -> Result<ActiveDevice, RelayError> {
-        let pin = self.own_pin().ok_or(RelayError::NotEnrolled)?;
+        let pin = self.own_pin()?.ok_or(RelayError::NotEnrolled)?;
         Ok(pin.require_active(host_device_id)?.clone())
     }
 

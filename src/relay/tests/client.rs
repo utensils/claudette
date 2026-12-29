@@ -999,6 +999,22 @@ async fn oidc_browser_url_must_be_on_the_relay_origin() {
 /// at the pin is current; a newer head the relay withholds is a rollback
 /// and leaves the pin alone; once the relay serves it, the pin advances;
 /// an account with no pin is refused.
+/// §10.5: no head either way, but a pin that cannot be read is not a
+/// device that is not enrolled.
+#[tokio::test]
+async fn an_unreadable_own_pin_is_not_reported_as_not_enrolled() {
+    use crate::relay::session::{SessionError, hello_head};
+    let phoenix = FakePhoenix::start().await;
+    let (a, _) = ready_host_a(&phoenix, "h1h1h1h1h1h1h1h1").await;
+    hello_head(&a.client).unwrap();
+    rusqlite::Connection::open(a.client.inner.pins.db_path())
+        .unwrap()
+        .execute("ALTER TABLE relay_pins RENAME TO relay_pins_gone", [])
+        .unwrap();
+    let e = hello_head(&a.client).unwrap_err();
+    assert!(matches!(e, SessionError::Relay(RelayError::Db(_))), "{e:?}");
+}
+
 #[tokio::test]
 async fn the_client_checks_a_hello_head_against_its_pin() {
     use crate::relay::session::{PeerHead, Signaling};

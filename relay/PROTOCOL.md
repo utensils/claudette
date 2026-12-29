@@ -1134,7 +1134,7 @@ Host to guest:
  "role": "operator", "features": ["direct_wss"]}
 ```
 
-- `head` is the sender's own account log head (6.6), and it is **required**. A `hello` without a `head` object, or whose `head.account_id` is not the sender's verified account, is a protocol error: the receiver sends `CONTROL {"type": "error", "code": "protocol_error"}` (the host) or fails the connect (the guest), and closes. Each side checks the other's head as described in 6.6 before any request is served; a peer log that fails validation counts as a rollback (6.6; client gap tracked in #1168). A sender MUST NOT send a `null` head: a device with no own-account pin does not start a session. **Client gap, tracked in #1170:** the current code would send `"head": null` if it had no own pin, which the peer rejects.
+- `head` is the sender's own account log head (6.6), and it is **required**. A `hello` without a `head` object, or whose `head.account_id` is not the sender's verified account, is a protocol error: the receiver sends `CONTROL {"type": "error", "code": "protocol_error"}` (the host) or fails the connect (the guest), and closes. Each side checks the other's head as described in 6.6 before any request is served; a peer log that fails validation counts as a rollback (6.6; client gap tracked in #1168). A sender MUST NOT send a `null` head: a device with no own-account pin does not start a session: as a guest it sends no connect request, and as a host it closes the pipe without a `hello`.
 - Each side waits at most **15 s** for the peer's `hello`.
 - Instead of its `hello`, the host may send `session_ended` as the first control message, when the session ended before its transport arrived (for example the guest device was revoked between the answer and the pipe). The guest then fails the connect with that reason.
 - `role` is informational for the guest UI. The host enforces roles on every call (B12).
@@ -1654,7 +1654,7 @@ HTTP errors use the status code shown and this body:
 | `invalid_request` | HTTP 400, Channels | Malformed JSON, a bad base64url value, or a wrong length. |
 | `invalid_invite`, `invite_expired` | HTTP 400 / 410 | 5.2 |
 | `invalid_invite`, `invite_expired` | Channels: `team_invite_redeem`; `invalid_invite` also for `team_invite_decline` | 12.2 |
-| `already_member`, `too_many_teams`, `team_full`, `too_many_invites` | Channels | 12.2, 15. `too_many_invites` covers the per-team cap, a second open invite to one target in one team, and the per-target cap; its message MUST name which cap was hit. **Relay gap, tracked in #1170:** the current message always says "for this team". |
+| `already_member`, `too_many_teams`, `team_full`, `too_many_invites` | Channels | 12.2, 15. `too_many_invites` covers the per-team cap, a second open invite to one target in one team, and the per-target cap; its `message` names which one was hit. The code is the same for all three, and clients do not parse the message. |
 | `login_expired`, `slow_down` | HTTP 410 / 429 | 5.3 |
 | `token_invalid`, `token_expired`, `token_revoked` | HTTP 401, socket 403 | 5.1 |
 | `refresh_reused` | HTTP 401 | 5.1 |
@@ -2066,6 +2066,7 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | An invalid peer log at `hello` counts as a rollback (fail closed); client gap tracked in #1168 | 6.6, 10.5 | lead decision on #1167 |
 | Non-token socket refusals stop after N consecutive attempts with the typed stop reason `relay_refused`; client gap tracked in #1169 | 7.2 | lead decision on #1167 |
 | A sender MUST NOT send a `null` hello head; `too_many_invites` must name the cap hit; both tracked in #1170 | 10.5, 16 | lead decision on #1167 |
+| Both as built: a guest with no own pin sends no connect request, a host with none closes the pipe without a `hello`; each `too_many_invites` cap has its own message | 10.5, 16 | #1170 |
 | Team invites may expire up to 7 days plus the 120 s skew allowance, as intended | 12.3, 15 | lead decision on #1167 |
 | Only link invites carry the expected fingerprint; trust in another account is conferred by a host grant, and the grant UI shows the account's fingerprint; leftover prompt wording removed | 6.7, 8.2, 17.2 | review of #1167 |
 | Attribution of prompts, steers, answers and approvals, and workspace presence (`presence.update`, `presence.leave`, `workspace-presence`) | 11.6 | #1127 |
