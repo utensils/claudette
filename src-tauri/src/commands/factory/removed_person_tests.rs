@@ -75,3 +75,35 @@ async fn the_cleanup_stops_only_the_named_run_and_does_not_hold_the_lead() {
     assert!(!again.newly_settled);
     assert_eq!(f.settles(&theirs.run.id), 1);
 }
+
+/// Cleanup stops a person's chats and runs at the same time. When a run's
+/// own chat is stopped first, the run settles once, as stopped, and neither
+/// stop counts as the owner's.
+#[tokio::test]
+async fn a_run_whose_chat_the_cleanup_also_stops_settles_once() {
+    let f = fx();
+    let (_, first) = f.spawned("chat first").await;
+    let (_, both) = f.spawned("at once").await;
+    let caller = cleanup_caller();
+    let stop_run = |id: &str| {
+        let (host, id) = (&f.host, id.to_string());
+        async move { stop_run_with(host, &id, Some("no access".into())).await }
+    };
+
+    let chat = on_user_stop_with(&f.host, &first.chat_session_id);
+    as_remote_caller(&caller, chat).await;
+    assert_eq!(f.run(&first.run.id).status, RunStatus::Stopped);
+    let run = as_remote_caller(&caller, stop_run(&first.run.id)).await;
+    assert!(!run.unwrap().newly_settled);
+
+    let (_, run) = tokio::join!(
+        as_remote_caller(&caller, on_user_stop_with(&f.host, &both.chat_session_id)),
+        as_remote_caller(&caller, stop_run(&both.run.id)),
+    );
+    run.unwrap();
+    for id in [&first.run.id, &both.run.id] {
+        assert_eq!(f.run(id).status, RunStatus::Stopped);
+        assert_eq!(f.settles(id), 1);
+    }
+    assert!(!wakes_held(&f.db(), &f.factory.id).unwrap());
+}
