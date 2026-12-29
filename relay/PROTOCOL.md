@@ -1570,6 +1570,7 @@ All values are defaults, and the operator may change those marked as `limits` in
 | Host re-validation of guest logs during live sessions | every 10 min |
 | Concurrent logical sessions per guest account (host) | 4 |
 | Channels heartbeat / server timeout | 30 s / 60 s |
+| Relay re-check that an open control socket's device is active | every 5 min (4 to 6) |
 | Socket refusals with the same code before a client retries slowly | 10 in a row |
 | Slow retry while the relay keeps refusing the socket | about every 15 min (12 to 18) |
 | Control socket frame | 1 MiB |
@@ -2095,9 +2096,9 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | Receiving, as built (#1282): a recipient that cannot verify the sender's current log (refused, unreachable, invalid, rolled back, or an identity change) holds the item instead of falling back to its pin (D93); the per-item fetch cap answers `429 fetch_limit`, apart from the fetch rate's `rate_limited` | 15, 16, 21.6, 21.9 | #1282, review of #1304 |
 | The relay answers a self-revoking `device_log_append` before the revoke's side effects, so that device receives the reply before its socket closes; that device advances its pin from a reply that names exactly the entry it signed, and from nothing else; the reply is the relay's claim, and a relay that lies leaves a wiped device listed as active (accepted) | 6.5 | #1421 |
 | The relay re-checks that the device is active when a token, an open control socket or a pipe ticket is used, not only when tokens are issued: `401 token_revoked` on bearer routes (the mailbox keeps `403 device_revoked`), `device_revoked` on joins and `device:` events followed by close `4010`, close `4010` on a pipe ticket; a join or event the relay cannot check closes the socket with `1013`; a mailbox post by an inactive device does not count against the account | 5.1, 7.3, 21.6, 22.5 | #1426 |
-| An open control socket that only listens is re-checked every 5 minutes and closed with `4010` if its device is no longer active; a `team:` join whose membership lookup fails closes the socket with `1013` instead of answering an error; the tokens of a device's sign-in enrolments are bound to it in the transaction that appends it, and a sign-in enrolment racing that append gets `device_known` | 5.1, 6.4, 7.3 | #1426 |
 | Void invites (inviter device no longer active) do not count toward the per-team, per-(team, target) and per-target open-invite caps, and `team_list` does not list them | 12.1, 12.2, 15 | #1171 |
 | A leave whose reply was lost, or that was refused with `unauthorized`, forgets the team if the first `team_list` read after it with no redeem running no longer lists it, unless the account rejoined in between; what a failed redeem may have joined is hidden at once, before a sync quarantines it (client-side; nothing on the wire changes) | 12.3 | #1374 |
+| An open control socket that only listens is re-checked every 5 minutes and closed with `4010` if its device is no longer active; a `team:` join whose membership lookup fails closes the socket with `1013` instead of answering an error; the tokens of a device's sign-in enrolments are bound to it in the transaction that appends it, and a sign-in enrolment racing that append gets `device_known` | 5.1, 6.4, 7.3, 15 | #1426 |
 
 ## 21. Mailbox (phase 3)
 
