@@ -70,8 +70,22 @@ pub fn approvals(app: &AppHandle) -> Arc<JoinApprovals> {
 }
 
 /// The grants of the configured relay, and the running host's sessions
-/// when it runs (so changes reach them at once).
+/// when it runs (so changes reach them at once). A change that pauses
+/// factories (#1210) refreshes them in the UI and on paired clients.
 pub async fn grants(
+    app: &AppHandle,
+) -> Result<(PersonGrants, Option<Arc<SessionRegistry>>), RelayUiError> {
+    let (grants, sessions) = stored_grants(app).await?;
+    let app = app.clone();
+    let grants = grants.on_factories_paused(move |factories| {
+        for id in factories {
+            crate::commands::factory::manage::emit_updated(&app, id);
+        }
+    });
+    Ok((grants, sessions))
+}
+
+async fn stored_grants(
     app: &AppHandle,
 ) -> Result<(PersonGrants, Option<Arc<SessionRegistry>>), RelayUiError> {
     #[cfg(feature = "server")]

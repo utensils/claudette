@@ -16,6 +16,8 @@ use super::*;
 use crate::commands::factory::host::fake::FakeHost;
 use crate::commands::factory::manage::{CreateStep, CreatedLeadWorkspace};
 
+mod starters;
+
 /// The method names the spec binds, in its order.
 const SPEC_METHODS: &[&str] = &[
     "factory_list",

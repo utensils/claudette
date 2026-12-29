@@ -25,6 +25,7 @@ use claudette::factory::recipe::{
     self, PromptVars, RecipeIssue, describe_standing_permissions_for,
 };
 use claudette::factory::runs::{self, RunOutcome};
+use claudette::factory::starter::ResumedBy;
 use claudette::factory::state::{self, FactorySettingsPatch, NewFactory, NewTask, TaskPatch};
 use claudette::factory::usage::FactoryUsage;
 use claudette::factory::workspace_hold::WorkspaceHold;
@@ -105,7 +106,7 @@ pub(super) fn open_db(path: &Path) -> CmdResult<Database> {
     Database::open(path).map_err(|e| FactoryError::from(e).into())
 }
 
-pub(super) fn emit_updated(app: &AppHandle, factory_id: &str) {
+pub(crate) fn emit_updated(app: &AppHandle, factory_id: &str) {
     let _ = app.emit(
         FACTORY_UPDATED_EVENT,
         FactoryUpdatedPayload {
@@ -568,13 +569,7 @@ fn write_factory_rows(
     ws: &CreatedLeadWorkspace,
 ) -> CmdResult<(Factory, String)> {
     let draft = (!input.starts()).then_some(input.source_chat_session_id.as_deref());
-    let create = |db: &Database, new, tasks, lead| match draft {
-        Some(source) => {
-            claudette::factory::lead::create_draft_factory_with_lead(db, new, tasks, lead, source)
-        }
-        None => claudette::factory::lead::create_factory_with_lead(db, new, tasks, lead),
-    };
-    let (factory, run) = create(
+    let (factory, run) = claudette::factory::lead::create_factory_started_by(
         db,
         NewFactory {
             repository_id: input.repository_id.clone(),
@@ -598,6 +593,8 @@ fn write_factory_rows(
             chat_session_id: ws.session_id.clone(),
             choice_reason: Some("factory created".to_string()),
         },
+        draft,
+        &super::started_by::starter()?,
     )?;
     Ok((factory, run.id))
 }
@@ -1193,9 +1190,10 @@ pub(crate) fn pause_factory_with<H: FactoryHost>(host: &H, factory_id: &str) -> 
 pub(crate) fn resume_factory_with<H: FactoryHost>(
     host: &H,
     factory_id: &str,
+    by: &ResumedBy,
 ) -> CmdResult<Factory> {
     let db = open_db(host.db_path())?;
-    let factory = state::resume_factory(&db, factory_id)?;
+    let factory = state::resume_factory_by(&db, factory_id, by)?;
     // Resuming also ends a hold the owner's Stop in the lead tab started.
     if let Err(e) = claudette::factory::lead_hold::release_wakes(&db, &factory, "resume") {
         tracing::warn!(target: "claudette::factory", factory_id, error = %e, "could not release held wakes");

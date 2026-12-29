@@ -246,6 +246,11 @@ export function FactoryHeader({ factory, tab, onTab }: FactoryHeaderProps) {
           {t(`blocked.${SPAWN_BLOCK_KEYS[spend.blocked_by]}`, { status: t(`status.${spend.status}`) })}
         </p>
       )}
+      {status === "paused" && snapshot?.pause_reason === "starter_removed" && (
+        <p className={styles.blockedNote} role="status" data-testid="paused-starter-removed">
+          {t("header.paused_starter_removed")}
+        </p>
+      )}
       {snapshot?.lead_wakes_held && (
         <p className={styles.blockedNote} role="status" data-testid="wakes-held">
           {t("header.wakes_held")}

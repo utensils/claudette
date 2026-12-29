@@ -20,6 +20,7 @@ pub mod review_loop;
 mod run_identity;
 pub mod stall;
 pub mod start;
+mod started_by;
 pub(crate) mod state_machine;
 pub(crate) mod subagent_prompts;
 pub mod supervisor;

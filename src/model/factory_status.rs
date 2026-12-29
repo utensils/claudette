@@ -229,6 +229,15 @@ pub struct EventLine {
     pub created_at: String,
 }
 
+/// Why a paused factory is paused, when it was not simply paused by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PauseReason {
+    /// The person who created or last resumed it was removed, or no longer
+    /// has the whole machine.
+    StarterRemoved,
+}
+
 /// Everything a lead needs after a context reset, kept small: ids and
 /// one-line summaries, never specs or report bodies.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -267,6 +276,10 @@ pub struct FactoryStatusSnapshot {
     /// startable).
     #[serde(default)]
     pub never_started: bool,
+    /// Why the factory is paused, when it was not simply paused by hand.
+    /// Omitted otherwise, and whenever it is not paused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_reason: Option<PauseReason>,
     /// Compact summaries of pending subagent prompts the lead can inspect with
     /// `run_pending_requests` and answer with `run_respond`. Populated from live
     /// session state when non-empty; omitted when empty for backwards compatibility.

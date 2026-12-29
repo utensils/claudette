@@ -20,6 +20,13 @@ use claudette::ops::workspace::{self as ops_workspace, ArchiveParams, CreatePara
 
 use super::*;
 
+mod starters;
+
+/// The person at this machine.
+fn by_owner() -> ResumedBy {
+    ResumedBy::Starter(claudette::factory::starter::Starter::Local)
+}
+
 // ----- fixture -----
 
 struct Fixture {
@@ -733,7 +740,9 @@ async fn lifecycle_commands_change_status_and_refuse_what_core_refuses() {
     let db = fx.db();
     let id = &factory.id;
     assert_eq!(
-        resume_factory_with(&host, id).unwrap_err().code,
+        resume_factory_with(&host, id, &by_owner())
+            .unwrap_err()
+            .code,
         "illegal_factory_status"
     );
     assert_eq!(
@@ -745,7 +754,7 @@ async fn lifecycle_commands_change_status_and_refuse_what_core_refuses() {
         "a refused resume wakes nobody"
     );
     assert_eq!(
-        resume_factory_with(&host, id).unwrap().status,
+        resume_factory_with(&host, id, &by_owner()).unwrap().status,
         FactoryStatus::Active
     );
     // Wakes held while paused go out on resume (T6b).
@@ -1346,7 +1355,7 @@ async fn every_mutating_command_announces_its_factory_once() {
     reorder_factory_backlog_with(&host, &id, &ids).unwrap();
     complete_factory_owner_action_with(&host, &id, action.id, None).unwrap();
     pause_factory_with(&host, &id).unwrap();
-    resume_factory_with(&host, &id).unwrap();
+    resume_factory_with(&host, &id, &by_owner()).unwrap();
     complete_factory_with(&host, &id).await.unwrap();
     archive_factory_with(&host, &id, false).await.unwrap();
     expected += 9;

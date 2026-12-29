@@ -205,6 +205,9 @@ pub fn run_acceptor(
     config: AcceptorConfig,
 ) -> AcceptorHandle {
     let (registry, cleanup) = SessionRegistry::new(config.timings);
+    if let Some(origin) = config.access.as_ref().and_then(|a| a.relay_origin()) {
+        registry.serve_origin(origin);
+    }
     let (shutdown, shutdown_rx) = watch::channel(false);
     // Subscribed before returning, so no offer sent after this call is
     // missed.
