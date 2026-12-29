@@ -54,12 +54,24 @@ export function MyMachines() {
   const connectingIds = useAppStore((s) => s.relayConnectingIds);
   const addToast = useAppStore((s) => s.addToast);
 
+  // A device that was removed goes offline, which empties the device list,
+  // often before its session's end is announced. Keep the last known names.
+  const names = useRef(new Map<string, string>());
+  useEffect(() => {
+    for (const d of status?.devices ?? []) {
+      names.current.set(relayConnectionId(d.device_id), d.name);
+    }
+  }, [status]);
+
   useEffect(() => {
     const unlisten = listen<SessionEndedPayload>(SESSION_ENDED_EVENT, (event) => {
       const id = event.payload.remote_connection_id;
       if (!id) return;
       markRelaySessionEnded(id);
-      const name = relayConnectionName(useAppStore.getState().relayStatus, id) ?? id;
+      const name =
+        relayConnectionName(useAppStore.getState().relayStatus, id) ??
+        names.current.get(id) ??
+        id;
       const reason = relayErrorText(tSettings, {
         code: event.payload.reason ?? "ended_by_host",
         message: event.payload.reason ?? "",
@@ -71,9 +83,9 @@ export function MyMachines() {
     };
   }, [t, tSettings]);
 
-  // Over a real relay the pipe of a revoked device closes before any
-  // `session_ended` arrives; the reason comes from this device's own relay
-  // socket (`device_revoked`), which the relay status carries.
+  // Being removed also shows without an open session: the relay status then
+  // carries it. A session that was open reports its own end above; Rust
+  // decides that reason (`src/relay/session/own_access.rs`).
   const errorCode = status?.error?.code ?? null;
   const lastErrorCode = useRef<string | null>(null);
   useEffect(() => {

@@ -8,6 +8,7 @@ mod channel;
 mod direct;
 mod head;
 mod invalid_log;
+mod own_access;
 mod path_stats;
 mod registry;
 mod ws_pipe;

@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::pipe::{PipeEnd, PipeTimings, open_ws_pipe};
 use crate::device_identity::DeviceIdentity;
+use crate::relay::channels::ControlLink;
 use crate::relay::client::AccountStatus;
 use crate::relay::device_log::{ActiveDevice, Pin, TrustError};
 use crate::relay::layouts::ConnectDecision;
@@ -132,6 +133,11 @@ pub trait Signaling: Send + Sync + 'static {
     /// Typed relay events. Subscribe before sending a request whose answer
     /// you wait for.
     fn events(&self) -> broadcast::Receiver<RelayEvent>;
+    /// This device's own control socket, with the relay's close code once
+    /// it is down. `None` when there is no socket to watch.
+    async fn control_link(&self) -> Option<ControlLink> {
+        None
+    }
     /// This device's identity (its X25519 secret is the Noise static).
     fn identity(&self) -> Arc<DeviceIdentity>;
     /// The own account's pin, for the `head` in `hello`. `None` when this
@@ -204,6 +210,10 @@ pub trait Signaling: Send + Sync + 'static {
 impl Signaling for RelayClient {
     fn events(&self) -> broadcast::Receiver<RelayEvent> {
         RelayClient::events(self)
+    }
+
+    async fn control_link(&self) -> Option<ControlLink> {
+        self.channels().await.ok().map(|c| c.link())
     }
 
     fn identity(&self) -> Arc<DeviceIdentity> {

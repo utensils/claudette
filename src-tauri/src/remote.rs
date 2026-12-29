@@ -282,8 +282,9 @@ async fn forward_remote_events(
     mut closed_rx: tokio::sync::watch::Receiver<bool>,
 ) {
     loop {
-        tokio::select! {
-            received = event_rx.recv() => match received {
+        match next_event(&mut event_rx, &mut closed_rx).await {
+            None => break,
+            Some(received) => match received {
                 Ok(event) if event.event == claudette::transport::EVENTS_DROPPED_EVENT => {
                     notify_events_lost(&app, &connection_id);
                 }
@@ -309,11 +310,6 @@ async fn forward_remote_events(
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             },
-            changed = closed_rx.changed() => {
-                if changed.is_err() || *closed_rx.borrow() {
-                    break;
-                }
-            }
         }
     }
     tracing::info!(target: "claudette::remote", connection_id = %connection_id, "event stream ended");
@@ -327,6 +323,26 @@ async fn forward_remote_events(
             REMOTE_CONNECTION_LOST_EVENT,
             serde_json::json!({ "connection_id": connection_id }),
         );
+    }
+}
+
+/// The connection's next event, or `None` once it closed. Queued events come
+/// first: a session's last event says why it ended, and it is already queued
+/// when `closed` turns true.
+async fn next_event(
+    event_rx: &mut broadcast::Receiver<claudette::transport::ServerEvent>,
+    closed_rx: &mut tokio::sync::watch::Receiver<bool>,
+) -> Option<Result<claudette::transport::ServerEvent, broadcast::error::RecvError>> {
+    loop {
+        tokio::select! {
+            biased;
+            received = event_rx.recv() => return Some(received),
+            changed = closed_rx.changed() => {
+                if changed.is_err() || *closed_rx.borrow() {
+                    return None;
+                }
+            }
+        }
     }
 }
 
@@ -379,6 +395,27 @@ mod tests {
             .find("Ok(event) if !relayed_from_remotes(&event.event) => {}")
             .expect("the forwarder skips them");
         assert!(skip < forward.find("app.emit(&event.event, payload)").unwrap());
+    }
+
+    /// The transport queues `relay-session-ended` and then closes, so both
+    /// are often ready at once. An unordered select would drop the reason
+    /// at random, so this runs often enough to catch one.
+    #[tokio::test]
+    async fn queued_events_are_read_before_the_close() {
+        for _ in 0..64 {
+            let (events, mut event_rx) = broadcast::channel(4);
+            let (closed, mut closed_rx) = tokio::sync::watch::channel(false);
+            let ended = claudette::transport::ServerEvent {
+                event: "relay-session-ended".into(),
+                payload: json!({"reason": "device_revoked"}),
+            };
+            events.send(ended).unwrap();
+            closed.send(true).unwrap();
+            let first = next_event(&mut event_rx, &mut closed_rx).await;
+            let first = first.expect("the event comes first").unwrap();
+            assert_eq!(first.event, "relay-session-ended");
+            assert!(next_event(&mut event_rx, &mut closed_rx).await.is_none());
+        }
     }
 
     use super::*;

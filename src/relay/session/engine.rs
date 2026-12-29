@@ -262,6 +262,7 @@ impl Engine {
         let PipeEnd {
             tx: pipe_tx,
             rx: mut pipe_rx,
+            close: pipe_close,
         } = pipe;
         let mut closing: Option<Instant> = None;
         let mut abort_live = true;
@@ -310,14 +311,14 @@ impl Engine {
                         }
                         Ok(())
                     }
-                    Err(_) => Err(EndReason::PeerClosed),
+                    Err(_) => Err(EndReason::of_closed_pipe(pipe_close.code())),
                 },
                 incoming = pipe_rx.recv(), if self.pending_in.is_none() => match incoming {
                     Some(ciphertext) => {
                         self.bytes.add_in(ciphertext.len());
                         self.receive(&ciphertext)
                     }
-                    None => Err(EndReason::PeerClosed),
+                    None => Err(EndReason::of_closed_pipe(pipe_close.code())),
                 },
                 msg = out_rx.recv(), if closing.is_none() && self.ready.len() < READY_HIGH_WATER => {
                     match msg {
