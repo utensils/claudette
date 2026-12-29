@@ -33,7 +33,7 @@ use claudette::relay::enrol::{EnrolQr, UserConfirmed, root_entry};
 use claudette::relay::http::ReqwestBackend;
 use claudette::relay::path_stats::{PathStatsRecorder, read_stats};
 use claudette::relay::session::{
-    RelayTransport, SessionError, SessionTimings, TransportPath, connect,
+    PeerHead, RelayTransport, SessionError, SessionTimings, Signaling, TransportPath, connect,
 };
 use claudette::relay::signaling::RelayEvent;
 use claudette::relay::{
@@ -1064,6 +1064,17 @@ async fn a_key_substituted_in_the_relay_database_is_refused() {
         ),
         "{host_err:?}"
     );
+    // A guest reporting a head past the pin in `hello` makes the host fetch
+    // that log: a rollback, which ends the account's sessions (§6.6), not
+    // a log that could not be fetched (#1168).
+    let at_hello = Signaling::check_peer_head(
+        account.relay_host.client().as_ref(),
+        account_id,
+        head_seq + 1,
+        [7; 32],
+    )
+    .await;
+    assert!(matches!(at_hello, PeerHead::Rollback(_)), "{at_hello:?}");
     // The pins did not move.
     assert_eq!(
         account.desktop.own_pin().unwrap().unwrap().head().0,
