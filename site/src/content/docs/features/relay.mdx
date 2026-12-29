@@ -50,6 +50,16 @@ Every further device joins through one you already use.
 
 The fingerprint checks are what stop a relay from swapping in a key of its own: the code only routes the request.
 
+### This device already belongs to an account
+
+If the first device approved this one but you never chose **They match** here (Claudette quit first, or you cancelled), the account already lists this device, and the relay refuses to add it again: "This device already belongs to an account on this relay." To start over:
+
+1. On the new device, choose **Remove relay from this device**, which appears in **Settings > Relay** after the refusal. This deletes the key the account knows.
+2. On the first device, remove the unused entry under **Your devices**.
+3. On the new device, turn the relay on, enter the relay URL again, and join with a new code.
+
+If you stopped because the account fingerprints **didn't** match, don't start over until you know why.
+
 ## My machines
 
 Once this device is in an account, the sidebar shows **My machines**: your other devices, online ones first. Choose the arrow next to a machine to connect through the relay; its repositories and workspaces then appear under it, as for a [paired server](/claudette/features/remote-workspaces/). A machine that is offline, or not accepting connections, can't be opened.
@@ -97,7 +107,7 @@ An account's only device can't sign out: it would leave the account with no devi
 - [Add another device](#add-a-device) first, then sign out. The account lives on in the other device.
 - Use **Remove relay from this device** (below). This deletes the only key the account has, while the relay still lists the device. To get back into that account, the person who runs the relay has to create a recovery code for it (`bin/invite --recover <account_id>`, see the relay's [README](https://github.com/utensils/claudette/blob/main/relay/README.md)). The relay must have `RELAY_FEATURE_INVITE_CODES` on: recovery codes are redeemed the same way as invite codes. Recovery starts the account's device list again, so people who trusted the account see an identity change and have to verify it anew.
 
-**Remove relay from this device** works offline and needs no relay. It's shown whenever this device holds account data from the configured relay, or from any relay when no URL is saved, even with the relay turned off. It asks first, then:
+**Remove relay from this device** works offline and needs no relay. It's shown whenever this device holds account data from the configured relay, or from any relay when no URL is saved, even with the relay turned off. It's also shown after the relay refuses to add this device because its key [already belongs to an account](#this-device-already-belongs-to-an-account). It asks first, then:
 - stops the relay here;
 - deletes the configured relay's data, or any relay's when no URL is saved: this device's key for that relay, its tokens and its copy of the account's device list (each relay has its own key, so with a URL saved, accounts on other relays stay);
 - turns the relay off and clears the relay URL and that relay's settings.

@@ -506,6 +506,16 @@ impl FakeRelay {
                 if verify_device_signature(&device, &request, &sig).is_err() {
                     return err(400, "signature_invalid");
                 }
+                // §6.4: a key any account's log ever named, checked before
+                // the ticket is used up.
+                let known = st
+                    .accounts
+                    .values()
+                    .flat_map(|(_, log)| log)
+                    .any(|e| DeviceRecord::parse(&e.record).is_ok_and(|r| r.subject == device));
+                if known {
+                    return err(409, "device_known");
+                }
                 st.tickets.remove(&ticket_id);
                 let enrolment_id = Uuid::new_v4().to_string();
                 let poll_secret = b64(&rand::random::<[u8; 32]>());

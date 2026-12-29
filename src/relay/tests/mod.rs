@@ -21,6 +21,7 @@ mod fake_mailbox;
 mod fake_pages;
 mod fake_teams;
 mod identity_change;
+mod key_known;
 mod pages;
 mod per_origin;
 mod pins;

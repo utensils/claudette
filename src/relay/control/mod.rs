@@ -129,6 +129,10 @@ struct State {
     /// See [`RelayStatus::local_account`]. Re-read from the database on
     /// every publish.
     local_account: bool,
+    /// The configured relay refused to enrol this device's key because an
+    /// account already has it (#1160). In memory only: another try after a
+    /// restart is refused again.
+    key_known: bool,
     error: Option<RelayUiError>,
     log_problem: Option<RelayUiError>,
 }
@@ -213,6 +217,7 @@ impl RelayControl {
                 ticket: None,
                 account_name: None,
                 local_account,
+                key_known: false,
                 error: None,
                 log_problem: None,
             }),
@@ -249,6 +254,21 @@ impl RelayControl {
         self.lock().error = Some(e.clone());
         self.publish();
         e
+    }
+
+    /// Record a refused enrolment of `client`'s device. `device_known`
+    /// means an account already lists this key although nothing is pinned
+    /// here: this device was approved, but its user never confirmed the
+    /// account. Only a new key can enrol, so the removal is offered (#1160).
+    fn enrol_refused(&self, client: &Arc<RelayClient>, e: RelayError) -> RelayUiError {
+        if e.remote_code() == Some(&super::error::ErrorCode::DeviceKnown) {
+            let mut st = self.lock();
+            // Not if the relay was switched or removed meanwhile.
+            if matches!(&st.client, Some(c) if Arc::ptr_eq(c, client)) {
+                st.key_known = true;
+            }
+        }
+        self.fail(e)
     }
 
     /// The running client, for tests.
@@ -470,6 +490,7 @@ impl RelayControl {
                 origin::switch_url(&db, &old, &canonical)?;
                 let mut st = self.lock();
                 st.url = canonical.clone();
+                st.key_known = false;
                 st.direct = direct_connections_enabled(&db);
                 st.error = None;
                 true
@@ -630,7 +651,7 @@ impl RelayControl {
         let waiter = client
             .redeem_ticket(&ticket, DeviceKind::Desktop, &self.device_name)
             .await
-            .map_err(|e| self.fail(e))?;
+            .map_err(|e| self.enrol_refused(&client, e))?;
         self.wait_for_approval(client, waiter);
         Ok(())
     }
@@ -650,7 +671,7 @@ impl RelayControl {
         let waiter = client
             .begin_sign_in_enrolment(DeviceKind::Desktop, &self.device_name)
             .await
-            .map_err(|e| self.fail(e))?;
+            .map_err(|e| self.enrol_refused(&client, e))?;
         self.wait_for_approval(client, waiter);
         Ok(())
     }
@@ -998,6 +1019,7 @@ impl RelayControl {
             }
             let mut st = self.lock();
             st.error = None;
+            st.key_known = false;
             !reset_settings && st.enabled && !st.url.is_empty()
         };
         self.publish();
@@ -1312,7 +1334,7 @@ fn build_status(st: &State) -> RelayStatus {
         enabled: st.enabled,
         url: st.url.clone(),
         direct_connections: st.direct,
-        local_account: st.local_account,
+        local_account: st.local_account || st.key_known,
         phase,
         relay: client.and_then(|c| c.discovery()),
         device_id: client.map(|c| c.device_id()),
