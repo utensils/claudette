@@ -181,6 +181,7 @@ fn write_secure_prompt_file(content: &str) -> Result<std::path::PathBuf, String>
 }
 
 fn spawn_claudette_send_chat_child(
+    parent_session_id: &str,
     session_id: &str,
     content: &str,
     model: Option<&str>,
@@ -191,6 +192,8 @@ fn spawn_claudette_send_chat_child(
 
     let mut cmd = claudette::process::std_command(exe);
     cmd.arg("--claudette-send-chat")
+        .arg("--parent-session-id")
+        .arg(parent_session_id)
         .arg("--session-id")
         .arg(session_id)
         .arg("--prompt-file")
@@ -250,6 +253,7 @@ async fn open_claudette_session_for_team_agent(
     }
 
     spawn_claudette_send_chat_child(
+        &parent_session_id,
         &session.id,
         &dispatch.content,
         dispatch.model.as_deref(),

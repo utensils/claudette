@@ -50,8 +50,8 @@ impl Database {
     }
 
     /// The messages of a chat that the app sent by itself: a scheduled task,
-    /// a review note, a Monitor event, a factory brief, or a send from an
-    /// agent's shell.
+    /// a review note, a Monitor event, a factory brief, a teammate's prompt, a
+    /// CI auto-fix, or a send from an agent's shell.
     pub fn app_sent_message_ids(
         &self,
         chat_session_id: &str,

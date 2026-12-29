@@ -365,6 +365,7 @@ impl AgentHost for TauriHost {
             prompt.to_string(),
             None,
             None,
+            None,
             self.app.state::<AppState>(),
         ))
         .await?;

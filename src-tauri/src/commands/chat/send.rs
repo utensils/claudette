@@ -797,6 +797,8 @@ struct PreparedUserSend {
     user_msg: ChatMessage,
     att_models: Vec<claudette::model::Attachment>,
     cli_atts: Vec<FileAttachment>,
+    /// The UI sent it by itself (`send_chat_message`'s `app_sent`).
+    app_sent: bool,
 }
 
 // Mirrors the agent-side allow-list in
@@ -932,14 +934,15 @@ fn prepare_user_send(
         user_msg,
         att_models,
         cli_atts,
+        app_sent: false,
     })
 }
 
 /// Save the message. One the app sends by itself (it runs inside
-/// `orchestrator::not_the_owner`) is marked, so that a factory's lead is not
-/// told it is the owner's.
+/// `orchestrator::not_the_owner`, or the UI says so) is marked, so that a
+/// factory's lead is not told it is the owner's.
 fn persist_user_send(db: &Database, prepared: &PreparedUserSend) -> Result<(), String> {
-    if crate::commands::factory::orchestrator::by_the_owner() {
+    if !prepared.app_sent && crate::commands::factory::orchestrator::by_the_owner() {
         db.insert_chat_message(&prepared.user_msg)
     } else {
         db.insert_app_sent_message(&prepared.user_msg)
@@ -1003,6 +1006,8 @@ pub async fn steer_queued_chat_message(
     content: String,
     mentioned_files: Option<Vec<String>>,
     attachments: Option<Vec<AttachmentInput>>,
+    // As in `send_chat_message`.
+    app_sent: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<Option<claudette::model::ConversationCheckpoint>, String> {
     let _begun = crate::commands::workflow::turn::begin_turn(&state, &session_id).await?;
@@ -1043,7 +1048,7 @@ pub async fn steer_queued_chat_message(
             .ok_or("No active persistent Claude session for this chat")?
     };
 
-    let prepared_user_send = prepare_user_send(
+    let mut prepared_user_send = prepare_user_send(
         &workspace_id,
         &chat_session_id,
         message_id,
@@ -1052,6 +1057,7 @@ pub async fn steer_queued_chat_message(
         // Steering re-sends a user-edited prompt; never a scheduled fire.
         None,
     )?;
+    prepared_user_send.app_sent = app_sent.unwrap_or(false);
 
     let anchor_msg_id = db
         .last_chat_message_id_for_session(&chat_session_id)
@@ -1144,6 +1150,9 @@ pub async fn send_chat_message(
     // When `Some(true)`, refuse the message if the workspace is asleep instead
     // of waking it (what the executor sends to a bot).
     never_wakes: Option<bool>,
+    // `Some(true)` when the UI sends by itself (a CI auto-fix), so that the
+    // message is not saved as the owner's. It can only take that away.
+    app_sent: Option<bool>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
@@ -1201,7 +1210,7 @@ pub async fn send_chat_message(
 
     // Save user message to DB. Use the frontend-provided ID so optimistic
     // UI state (attachments keyed by message ID) stays consistent.
-    let prepared_user_send = prepare_user_send(
+    let mut prepared_user_send = prepare_user_send(
         &workspace_id,
         &chat_session_id,
         message_id,
@@ -1209,6 +1218,7 @@ pub async fn send_chat_message(
         attachments.as_deref(),
         scheduled_task_id,
     )?;
+    prepared_user_send.app_sent = app_sent.unwrap_or(false);
     // Resolve the backend runtime *before* persisting the user turn so
     // a harness/payload incompatibility (e.g. Pi + attachments) bails
     // out without leaving an orphan user-message + attachment row in
@@ -1260,7 +1270,7 @@ pub async fn send_chat_message(
         &app,
         &db,
         &factory_session,
-        prepared_user_send.user_msg.scheduled_task_id.is_some(),
+        prepared_user_send.user_msg.scheduled_task_id.is_some() || prepared_user_send.app_sent,
     );
     persist_user_send(&db, &prepared_user_send)?;
     let user_msg = prepared_user_send.user_msg.clone();

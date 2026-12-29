@@ -157,6 +157,8 @@ describe("useQueuedMessageAutoDispatch", () => {
       undefined,
       undefined,
       expect.any(String),
+      // Typed by the owner: not marked as sent by the app.
+      undefined,
     );
     expect(useAppStore.getState().selectedWorkspaceId).toBe("ws-a");
     expect(useAppStore.getState().queuedMessages["session-b"]).toBeUndefined();

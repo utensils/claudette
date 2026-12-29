@@ -426,7 +426,12 @@ async fn handle_connection(
                 RpcResponse::err(req.request.id.clone(), "unauthorized")
             }
             Ok(req) => match refuse_caller(&app, &req) {
-                Ok(()) => dispatch(&app, req.request).await,
+                // `claudette rpc` names the agent only next to the parameters.
+                Ok(()) => {
+                    let caller = json!({ (factory_ipc::CALLER_PARAM): req.caller_session_id });
+                    let call = dispatch(&app, req.request);
+                    crate::commands::factory::orchestrator::as_ipc_caller(&caller, call).await
+                }
                 Err(why) => RpcResponse::err(req.request.id, why),
             },
         };
@@ -1213,6 +1218,7 @@ async fn handle_send_chat_message(
             None,
             None,
             None,
+            None,
             app.clone(),
             state,
         ),
@@ -1572,6 +1578,7 @@ async fn handle_steer_queued_chat_message(
             content,
             mentioned_files,
             attachments,
+            None,
             state,
         ),
     )

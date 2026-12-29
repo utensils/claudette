@@ -51,7 +51,7 @@ export function useQueuedMessageAutoDispatch() {
         continue;
       }
 
-      const { id, content, mentionedFiles, attachments, answersRun } = nextQueuedMessage;
+      const { id, content, mentionedFiles, attachments, answersRun, appSent } = nextQueuedMessage;
       // A message for bots may go: a bot that has to wait does so by itself.
       if (!isBotMessage(content) && editorBlocking(state, sessionId)) continue;
       autoDispatchQueuedIdsRef.current[sessionId] = id;
@@ -68,6 +68,7 @@ export function useQueuedMessageAutoDispatch() {
               attachments,
               messageId,
               answersRun,
+              appSent,
             });
         sending.then(() => clearQueuedSendFailure(sessionId), (err) => {
           console.error("Queued message auto-dispatch failed:", err);

@@ -78,6 +78,38 @@ async fn no_message_the_app_sent_is_quoted_as_the_owners() {
     check("an agent's shell", &c.section());
 }
 
+/// The prompt of an agent-team tab goes over IPC, as an agent's: a chat that
+/// another person writes in can start a teammate.
+#[tokio::test]
+async fn a_teammates_prompt_is_not_quoted_as_the_owners() {
+    for parent in [Some("parent"), None] {
+        let c = Chat::new();
+        c.save("Mine.", None).await;
+        let params = json!({ "session_id": c.session, "content": "THEIRS" });
+        let params = crate::claude_teammate_bridge::from_an_agent(params, parent);
+        as_ipc_caller(&params, c.save("THEIRS", None)).await;
+        check("agent team", &c.section());
+    }
+}
+
+/// What the UI sends by itself (a CI auto-fix) says so with a parameter,
+/// which a message the owner sent does not have.
+#[tokio::test]
+async fn what_the_ui_sends_by_itself_is_not_quoted_as_the_owners() {
+    let c = Chat::new();
+    for (text, app_sent) in [("Mine.", false), ("THEIRS", true)] {
+        let mut send = prepare_user_send("w", &c.session, None, text, None, None).unwrap();
+        assert!(!send.app_sent);
+        send.app_sent = app_sent;
+        persist_user_send(&c.db, &send).unwrap();
+    }
+    check("CI auto-fix", &c.section());
+    // Both commands take it from their caller.
+    let source = include_str!("../send.rs");
+    let set = "prepared_user_send.app_sent = app_sent.unwrap_or(false);";
+    assert_eq!(source.matches(set).count(), 2);
+}
+
 fn check(path: &str, section: &str) {
     assert!(section.contains("**Owner:** Mine."), "{path}: {section}");
     assert!(!section.contains("THEIRS"), "{path}: {section}");

@@ -24,6 +24,8 @@ interface DispatchChatMessageArgs {
   messageId?: string;
   /** The bot run whose answer this is. It counts as sent once this succeeds. */
   answersRun?: string;
+  /** The app sends this by itself, as a CI auto-fix that waited in the queue. */
+  appSent?: boolean;
 }
 
 export interface DispatchChatMessageResult {
@@ -50,6 +52,7 @@ export async function dispatchChatMessage({
   attachments,
   messageId = crypto.randomUUID(),
   answersRun,
+  appSent,
 }: DispatchChatMessageArgs): Promise<DispatchChatMessageResult | null> {
   const trimmed = content.trim();
   if (!trimmed && !attachments?.length) return null;
@@ -117,6 +120,7 @@ export async function dispatchChatMessage({
         selectedProvider ?? undefined,
         attachments,
         messageId,
+        appSent,
       );
     }
   } catch (e) {
@@ -142,6 +146,7 @@ export async function dispatchChatMessage({
           mentionedFiles,
           attachments,
           ...(answersRun === undefined ? {} : { answersRun }),
+          ...(appSent ? { appSent } : {}),
         },
         !known,
       );

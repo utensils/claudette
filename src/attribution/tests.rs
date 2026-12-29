@@ -708,6 +708,27 @@ fn a_row_records_whether_its_author_acted_as_the_owner() {
     }
 }
 
+/// The files under `dir`, of this repository, that are not tests.
+fn sources(dir: &str) -> Vec<(String, String)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut dirs = vec![root.join(dir)];
+    let mut files = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.to_string_lossy().into_owned();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if !name.ends_with("tests.rs") {
+                let text = std::fs::read(&path).unwrap();
+                files.push((name, String::from_utf8_lossy(&text).into_owned()));
+            }
+        }
+    }
+    assert!(!files.is_empty(), "{dir}");
+    files
+}
+
 /// Every path in the desktop app that sends a prompt by itself, or for a
 /// CLI call, says so (`not_the_owner`, `as_ipc_caller`), which is what marks
 /// the message (`Database::insert_app_sent_message`). A new path that skips
@@ -716,33 +737,20 @@ fn a_row_records_whether_its_author_acted_as_the_owner() {
 #[test]
 fn every_send_the_app_makes_says_it_is_not_the_owners() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src-tauri/src");
-    let mut dirs = vec![src.clone()];
     let mut sends = 0;
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                dirs.push(path);
-                continue;
-            }
-            let name = path.to_string_lossy().into_owned();
-            if !name.ends_with(".rs") || name.ends_with("tests.rs") {
-                continue;
-            }
-            let text = std::fs::read_to_string(&path).unwrap();
-            for call in [
-                "send::send_chat_message(",
-                "send::steer_queued_chat_message(",
-            ] {
-                for (at, _) in text.match_indices(call) {
-                    let before = text[..at].trim_end_matches("crate::commands::chat::");
-                    let before = before.trim_end().trim_end_matches("params,").trim_end();
-                    assert!(
-                        before.ends_with("not_the_owner(") || before.ends_with("as_ipc_caller("),
-                        "{name}: {call} runs as the owner"
-                    );
-                    sends += 1;
-                }
+    for (name, text) in sources("src-tauri/src") {
+        for call in [
+            "send::send_chat_message(",
+            "send::steer_queued_chat_message(",
+        ] {
+            for (at, _) in text.match_indices(call) {
+                let before = text[..at].trim_end_matches("crate::commands::chat::");
+                let before = before.trim_end().trim_end_matches("params,").trim_end();
+                assert!(
+                    before.ends_with("not_the_owner(") || before.ends_with("as_ipc_caller("),
+                    "{name}: {call} runs as the owner"
+                );
+                sends += 1;
             }
         }
     }
@@ -764,4 +772,51 @@ fn every_send_the_app_makes_says_it_is_not_the_owners() {
     let save = &send[send.find("fn persist_user_send(").unwrap()..];
     let save = &save[..save.find("\n}\n").unwrap()];
     assert!(save.contains("insert_app_sent_message("), "{save}");
+}
+
+/// The same for the sends that reach the app over its local socket. Each says
+/// that an agent makes it: always in the agent-team bridge, and on the command
+/// line when it runs in an agent's shell (`agent_hint`).
+#[test]
+fn every_send_over_ipc_names_the_agent_that_makes_it() {
+    let mut calls = 0;
+    for (name, text) in [sources("src-tauri/src"), sources("src-cli/src")].concat() {
+        let text: String = text.split_whitespace().collect();
+        for method in ["send_chat_message", "steer_queued_chat_message"] {
+            for (at, found) in text.match_indices(&format!("info,\"{method}\",")) {
+                let params = &text[at + found.len()..];
+                let params = params.trim_start_matches("crate::commands::chat::");
+                let wrapper = if name.contains("src-tauri") {
+                    "from_an_agent("
+                } else {
+                    "agent_hint("
+                };
+                assert!(params.starts_with(wrapper), "{name}: {method}");
+                calls += 1;
+            }
+        }
+    }
+    // The bridge's two; `chat send`, `chat steer` and `batch run`.
+    assert_eq!(calls, 5);
+
+    // `claudette rpc` sends any method. The request itself names the agent.
+    let read = |file: &str| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        text.split_whitespace().collect::<String>()
+    };
+    let server = read("src-tauri/src/ipc.rs");
+    assert!(server.contains(
+        "letcaller=json!({(factory_ipc::CALLER_PARAM):req.caller_session_id});\
+         letcall=dispatch(&app,req.request);\
+         crate::commands::factory::orchestrator::as_ipc_caller(&caller,call).await"
+    ));
+    assert!(!server.contains("dispatch(&app,req.request).await"));
+    // The app starts the bridge's other half with the chat it is for.
+    let child = read("src-tauri/src/commands/chat/send/team_agents.rs");
+    assert!(child.contains(".arg(\"--parent-session-id\").arg(parent_session_id)"));
+    // No plugin or script sends.
+    for (name, text) in [sources("plugins"), sources("scripts")].concat() {
+        assert!(!text.contains("send_chat_message"), "{name}");
+    }
 }
