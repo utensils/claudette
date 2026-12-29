@@ -127,6 +127,9 @@ pub struct FakeState {
     /// A device to cut off once the reply in hand is sent.
     cut_after_reply: Option<[u8; 32]>,
     pub enrolments: HashMap<String, Enrolment>,
+    /// Hold the next answer to a redeemed ticket (computed at once) until
+    /// released.
+    pub redeem_gate: Option<std::sync::Arc<super::fake_pages::ListGate>>,
     /// ticket id -> (account, creator, SHA-256 of code, SHA-256 of secret).
     pub tickets: HashMap<String, TicketRow>,
     /// The `Sec-WebSocket-Protocol` header of every socket upgrade.
@@ -612,6 +615,13 @@ impl HttpBackend for FakeRelay {
             return Err("connection refused".into());
         }
         let response = self.handle(&request);
+        if request.url.ends_with("/api/v1/enrolments/redeem") {
+            let gate = self.lock().redeem_gate.take();
+            if let Some(gate) = gate {
+                gate.arrived.notify_one();
+                gate.release.notified().await;
+            }
+        }
         if request.url.ends_with("/api/v1/mailbox/items") && request.method == Method::Post {
             let (lost, gate) = {
                 let mut st = self.lock();

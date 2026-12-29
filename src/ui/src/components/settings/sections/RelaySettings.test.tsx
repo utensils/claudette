@@ -302,6 +302,8 @@ describe("RelaySettings", () => {
     );
     expect(c.textContent).toContain("relay_error_device_known");
     const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    await actUi(() => button(row, "relay_remove_here").click());
+    expect(services.relayRemoveHere).not.toHaveBeenCalled();
     await confirmIn(row, "relay_remove_here");
     expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
   });

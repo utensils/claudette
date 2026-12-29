@@ -111,6 +111,14 @@ pub(super) fn device(phoenix: &FakePhoenix, instance: &str, name: &str) -> Devic
     }
 }
 
+impl Device {
+    /// The keychain item holding this device's key for the fake relay.
+    pub(super) fn stored_key(&self, phoenix: &FakePhoenix) -> Vec<u8> {
+        let item = origin_account(&self.identity_account, &phoenix.relay.origin);
+        self.store.get(&item).unwrap().expect("a key").to_vec()
+    }
+}
+
 pub(super) async fn wait_for(
     control: &RelayControl,
     what: &str,

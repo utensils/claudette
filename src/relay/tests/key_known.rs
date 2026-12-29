@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use super::control::{Device, device, relaunch, root, wait_for};
 use super::fake::FakePhoenix;
+use super::fake_pages::ListGate;
 use crate::relay::control::{RelayControl, RelayPhase};
 use crate::relay::encoding::b64;
 use crate::relay::enrol::UserConfirmed;
@@ -27,16 +28,39 @@ async fn redeem_and_approve(a: &Device, b: &Arc<RelayControl>) {
         .unwrap();
 }
 
-/// Another try is refused with `device_known`, and the refusal offers the
-/// removal.
-async fn assert_refused_and_offered(a: &Device, b: &Arc<RelayControl>) {
+/// Another try on `control`, which runs over `b`'s data, is refused with
+/// `device_known`. The refusal offers the removal and changes nothing
+/// else: a relay cannot make this device replace its key.
+async fn assert_refused_and_offered(
+    phoenix: &FakePhoenix,
+    a: &Device,
+    b: &Device,
+    control: &Arc<RelayControl>,
+) {
+    let (id, key) = (control.status().device_id, b.stored_key(phoenix));
+    assert!(id.is_some());
     let ticket = a.control.create_ticket(false).await.unwrap();
-    let err = b.redeem(&ticket.ticket.code).await.unwrap_err();
+    let err = control.redeem(&ticket.ticket.code).await.unwrap_err();
     assert_eq!(err.code, "device_known", "{err:?}");
-    let s = b.status();
+    let s = control.status();
     assert_eq!(s.phase, RelayPhase::SignedOut);
     assert!(s.account.is_none());
     assert!(s.local_account, "the removal is offered");
+    assert_eq!(s.device_id, id, "the device id stays");
+    assert_eq!(b.stored_key(phoenix), key, "the key stays");
+}
+
+/// B is approved by A and then cancels, so A's account keeps its key.
+async fn approved_then_cancelled(phoenix: &FakePhoenix, a: &Device, instance: &str) -> Device {
+    let b = device(phoenix, instance, "Laptop");
+    b.control.start().await.unwrap();
+    redeem_and_approve(a, &b.control).await;
+    wait_for(&b.control, "confirm", |s| {
+        s.phase == RelayPhase::ConfirmAccount
+    })
+    .await;
+    b.control.cancel_flow().await;
+    b
 }
 
 /// B quits after A approved it and before its user confirmed the account.
@@ -60,7 +84,7 @@ async fn an_approved_device_that_quit_before_confirming_can_start_over() {
     let before = again.status();
     assert_eq!(before.phase, RelayPhase::SignedOut);
     assert!(!before.local_account, "nothing was refused yet");
-    assert_refused_and_offered(&a, &again).await;
+    assert_refused_and_offered(&phoenix, &a, &b, &again).await;
 
     // Turning the relay off and on keeps the key, so it keeps the offer.
     again.set_enabled(false).await.unwrap();
@@ -103,7 +127,7 @@ async fn a_refused_account_leaves_a_known_key_and_a_way_out() {
         } else {
             b.control.confirm_account(None).await.unwrap_err();
         }
-        assert_refused_and_offered(&a, &b.control).await;
+        assert_refused_and_offered(&phoenix, &a, &b, &b.control).await;
 
         b.control.set_enabled(false).await.unwrap();
         b.control
@@ -117,4 +141,51 @@ async fn a_refused_account_leaves_a_known_key_and_a_way_out() {
         b.control.shutdown().await;
         a.control.shutdown().await;
     }
+}
+
+/// Only `device_known` offers the removal: a mistyped or used code does
+/// not.
+#[tokio::test]
+async fn another_refusal_offers_no_removal() {
+    let phoenix = FakePhoenix::start().await;
+    let b = device(&phoenix, "b3b3b3b3b3b3b3b3", "Laptop");
+    b.control.start().await.unwrap();
+    let err = b.control.redeem("K7QM-2XPA-9DRT").await.unwrap_err();
+    assert_eq!(err.code, "invalid_ticket", "{err:?}");
+    let s = b.control.status();
+    assert_eq!(s.error.map(|e| e.code).as_deref(), Some("invalid_ticket"));
+    assert!(!s.local_account);
+    b.control.shutdown().await;
+}
+
+/// A refusal that arrives after its client was replaced reaches the caller
+/// and leaves the new client's state alone.
+#[tokio::test]
+async fn a_late_refusal_does_not_touch_the_next_client() {
+    let phoenix = FakePhoenix::start().await;
+    let a = root(&phoenix, "a4a4a4a4a4a4a4a4").await;
+    let b = approved_then_cancelled(&phoenix, &a, "b4b4b4b4b4b4b4b4").await;
+    let ticket = a.control.create_ticket(false).await.unwrap();
+    let gate = Arc::new(ListGate::default());
+    phoenix.relay.lock().redeem_gate = Some(Arc::clone(&gate));
+
+    let old = b.control.client_for_test().unwrap();
+    let late = tokio::spawn({
+        let (control, code) = (Arc::clone(&b.control), ticket.ticket.code.clone());
+        async move { control.redeem(&code).await }
+    });
+    gate.arrived.notified().await;
+    b.control.set_enabled(false).await.unwrap();
+    b.control.set_enabled(true).await.unwrap();
+    let new = b.control.client_for_test().unwrap();
+    assert!(!Arc::ptr_eq(&old, &new));
+    gate.release.notify_one();
+
+    let err = late.await.unwrap().unwrap_err();
+    assert_eq!(err.code, "device_known", "{err:?}");
+    let s = b.control.status();
+    assert!(!s.local_account, "the flag is the old client's");
+    assert!(s.error.is_none(), "{:?}", s.error);
+    b.control.shutdown().await;
+    a.control.shutdown().await;
 }
