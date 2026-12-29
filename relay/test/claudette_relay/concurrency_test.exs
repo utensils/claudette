@@ -179,9 +179,63 @@ defmodule ClaudetteRelay.ConcurrencyTest do
   # A sign-in enrolment of `dev` with a pre-enrolment pair of its own.
   defp signin_enrolment(ctx, dev, pre \\ nil) do
     pre = pre || Tokens.issue_pair(ctx.account_id, nil)
-    {request, sig} = TestDevice.enrol_request(dev, Config.origin(), ctx.account_bin, <<0::256>>)
-    params = %{"device" => TestDevice.device_json(dev), "request" => request, "signature" => sig}
-    {pre, Enrolments.create_signin(token_row(pre), params)}
+    {pre, Enrolments.create_signin(token_row(pre), signin_params(ctx, dev))}
+  end
+
+  # A request is taken once, and the time is all that tells two apart.
+  defp signin_params(ctx, dev) do
+    at =
+      System.system_time(:millisecond) +
+        rem(System.unique_integer([:monotonic, :positive]), 9_000)
+
+    {request, sig} =
+      TestDevice.enrol_request(dev, Config.origin(), ctx.account_bin, <<0::256>>, at)
+
+    %{"device" => TestDevice.device_json(dev), "request" => request, "signature" => sig}
+  end
+
+  # Every active device is pushed the request and can post it again. If that
+  # took, the approval would bind the copier's own tokens to the new device.
+  test "copies of one sign-in request, racing: one is taken, and only its tokens are bound" do
+    ctx = account_with_root()
+    dev = TestDevice.new("New")
+    params = signin_params(ctx, dev)
+    copies = 5
+    pairs = for _ <- 1..copies, do: Tokens.issue_pair(ctx.account_id, nil)
+    rows = Enum.map(pairs, &token_row/1)
+    put_open_limit(copies)
+
+    # All past the checks before the lock, and waiting for it.
+    holder = hold_row(from a in Account, where: a.id == ^ctx.account_id)
+
+    posts =
+      for row <- rows, do: Task.async(fn -> Enrolments.create_signin(row, params) end)
+
+    assert blocked?(hd(posts))
+    send(holder.pid, :commit)
+    Task.await(holder)
+    results = Task.await_many(posts, 15_000)
+
+    assert oks(results) == 1
+    assert Enum.count(results, &(&1 == {:error, :invalid_request})) == copies - 1
+
+    winner = Enum.find_index(results, &match?({:ok, _}, &1))
+    {:ok, %{enrolment_id: id}} = Enum.at(results, winner)
+    assert {:ok, _} = Task.await(approve(ctx, id, dev))
+
+    for {pair, i} <- Enum.with_index(pairs),
+        do: assert(token_row(pair).device_id == if(i == winner, do: dev.ed_pub))
+  end
+
+  defp put_open_limit(n) do
+    for {key, over} <- [
+          policy: [open_signin_enrolments_per_account: n],
+          rate_limits: [signin_enrolment_account: {n, 3_600}]
+        ] do
+      old = Application.fetch_env!(:claudette_relay, key)
+      Application.put_env(:claudette_relay, key, Keyword.merge(old, over))
+      on_exit(fn -> Application.put_env(:claudette_relay, key, old) end)
+    end
   end
 
   # Locks a row of `query` until told to go on.

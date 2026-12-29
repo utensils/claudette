@@ -511,6 +511,80 @@ defmodule ClaudetteRelayWeb.API.EnrolmentTest do
                |> json_response(200)
     end
 
+    test "a copy of a device's request binds nobody else's tokens to it", ctx do
+      n = TestDevice.new("New")
+      body = signin_body(ctx, n)
+      post = &post_json("/api/v1/enrolments", &1, &2.access_token)
+
+      %{"enrolment_id" => first, "poll_secret" => ps} = json_response(post.(body, ctx.pre), 200)
+
+      # Another active device was pushed it, and signs in with tokens of its own.
+      mallory = Tokens.issue_pair(ctx.account_id, nil)
+      assert json_response(post.(body, mallory), 400)["error"]["code"] == "invalid_request"
+
+      # Nor once the first was denied and the device has heard so.
+      assert_reply push(ctx.ch, "enrol_deny", %{"enrolment_id" => first}), :ok, _, @timeout
+      poll = %{enrolment_id: first, poll_secret: ps}
+
+      assert %{"status" => "denied"} =
+               json_response(post_json("/api/v1/enrolments/poll", poll), 200)
+
+      assert json_response(post.(body, mallory), 400)["error"]["code"] == "invalid_request"
+
+      # The device asks again and is approved: its own tokens only.
+      %{"enrolment_id" => again} = json_response(post.(signin_body_later(ctx, n), ctx.pre), 200)
+      entry = add_entry(ctx.account_id, ctx.root, n)
+
+      assert_reply push(ctx.ch, "enrol_approve", %{"enrolment_id" => again, "entry" => entry}),
+                   :ok,
+                   _,
+                   @timeout
+
+      assert {:ok, %{device_id: bound}} = Tokens.authenticate_access(ctx.pre.access_token)
+      assert bound == n.ed_pub
+      assert {:ok, %{device_id: nil}} = Tokens.authenticate_access(mallory.access_token)
+      assert {:ok, %{device_id: nil}} = Tokens.refresh(mallory.refresh_token)
+    end
+
+    # The Rust client signs a request anew for every try.
+    test "a device whose reply was lost signs a new request and gets in", ctx do
+      n = TestDevice.new("New")
+      body = signin_body(ctx, n)
+      post = &post_json("/api/v1/enrolments", &1, ctx.pre.access_token)
+      _lost = json_response(post.(body), 200)
+
+      assert json_response(post.(body), 400)["error"]["code"] == "invalid_request"
+
+      %{"enrolment_id" => id, "poll_secret" => ps} =
+        json_response(post.(signin_body_later(ctx, n)), 200)
+
+      entry = add_entry(ctx.account_id, ctx.root, n)
+
+      assert_reply push(ctx.ch, "enrol_approve", %{"enrolment_id" => id, "entry" => entry}),
+                   :ok,
+                   _,
+                   @timeout
+
+      poll = %{enrolment_id: id, poll_secret: ps}
+
+      assert %{"status" => "approved", "tokens" => %{}} =
+               json_response(post_json("/api/v1/enrolments/poll", poll), 200)
+    end
+
+    # Signed a second later than `signin_body/2`: the time is in the request.
+    defp signin_body_later(ctx, dev) do
+      {request, sig} =
+        TestDevice.enrol_request(
+          dev,
+          Config.origin(),
+          ctx.account_bin,
+          <<0::256>>,
+          System.system_time(:millisecond) + 1_000
+        )
+
+      %{device: TestDevice.device_json(dev), request: request, signature: sig}
+    end
+
     test "a request bound to another account is refused", ctx do
       n = TestDevice.new()
 

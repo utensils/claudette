@@ -12,7 +12,7 @@ defmodule ClaudetteRelay.Enrolments do
   alias ClaudetteRelay.{Accounts, Config, Devices, RateLimit, Repo, Tokens}
   alias ClaudetteRelay.Protocol.{Encoding, Keys, Layouts}
   alias ClaudetteRelay.Realtime.Notify
-  alias ClaudetteRelay.Schemas.{EnrolTicket, Enrolment, Token}
+  alias ClaudetteRelay.Schemas.{Account, EnrolTicket, Enrolment, Token}
 
   ## Tickets
 
@@ -202,15 +202,39 @@ defmodule ClaudetteRelay.Enrolments do
   def create_signin(%Token{}, _params), do: {:error, :invalid_request}
 
   # An approval binds the token families of the device's sign-in enrolments
-  # (`signin_families/2`). Under the account share lock, this one is either
-  # inserted before that and seen by it, or finds the device known.
+  # (`signin_families/2`). Under the account lock, this one is either inserted
+  # before that and seen by it, or finds the device known.
+  #
+  # A request is taken once. It is pushed to every active device of the
+  # account and does not name the poster's tokens, so any of them could post
+  # it again with a pre-enrolment token of its own and have that bound to the
+  # new device. The lock conflicts with itself, so copies run one by one.
   defp insert_signin(token, device, req) do
     Repo.transaction(fn ->
-      Tokens.lock_account_shared(token.account_id)
+      Repo.one(
+        from a in Account,
+          where: a.id == ^token.account_id,
+          select: a.id,
+          lock: "FOR NO KEY UPDATE"
+      )
 
       if Devices.known_device?(device.device_id), do: Repo.rollback(:device_known)
+
+      if request_taken?(token.account_id, device.device_id, req.raw),
+        do: Repo.rollback(:invalid_request)
+
       insert_enrolment(token.account_id, "sign_in", device, req, pre_family: token.family_id)
     end)
+  end
+
+  # The rows are the record of it, so none may go while its request is still
+  # fresh: `clock_skew_s` allows a request at most twice that long, and a row
+  # goes at its expiry (`enrolment_ttl_s`), or once its device is known.
+  defp request_taken?(account_id, device_id, request) do
+    Repo.exists?(
+      from e in Enrolment,
+        where: e.account_id == ^account_id and e.device_id == ^device_id and e.request == ^request
+    )
   end
 
   ## Shared parsing
@@ -383,7 +407,8 @@ defmodule ClaudetteRelay.Enrolments do
   end
 
   # The families this device signed in with: the approved enrolment's, and
-  # those of its other sign-in enrolments, each signed by the device's key.
+  # those of its other sign-in enrolments. Each was the first to post a
+  # request signed by the device's key (`insert_signin/3`).
   defp signin_families(account_id, %Enrolment{device_id: device_id}) do
     Repo.all(
       from e in Enrolment,
@@ -466,8 +491,9 @@ defmodule ClaudetteRelay.Enrolments do
         e.status == "approved" ->
           deliver(e)
 
-        e.status == "denied" ->
-          delete_then(e, {:ok, %{status: "denied"}})
+        e.status == "denied" and DateTime.compare(e.expires_at, DateTime.utc_now()) == :gt ->
+          # Kept until it expires (`request_taken?/3`).
+          {:ok, %{status: "denied"}}
 
         DateTime.compare(e.expires_at, DateTime.utc_now()) != :gt ->
           delete_then(e, {:error, :enrolment_expired})

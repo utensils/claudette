@@ -617,8 +617,11 @@ POST /api/v1/enrolments
 Authorization: Bearer cra_...            (pre-enrolment)
 {"device": {...as above...}, "request": "<enrol_request with account_id set, ticket_hash zero>", "signature": "..."}
 → 200 {"enrolment_id": "...", "poll_secret": "...", "expires_in": 600}
+→ 400 invalid_request                     (this request was already taken; sign a new one)
 → 429 rate_limited                       (3 open sign-in enrolments per account; 10 per hour per account)
 ```
+
+**A sign-in request is taken once.** The relay pushes it to every active device of the account and it does not name the tokens it was posted with, so another device could post a copy with a pre-enrolment token of its own and have that pair bound to the new device on approval (5.1). The relay therefore refuses a request it already took for that account and device with `invalid_request`, whichever token posts it, denied requests included. A client that lost the reply signs a new request, with a new `issued_at`.
 
 The relay pushes `enrol_request` with `"via": "sign_in"` to every online active device of the account. Any of them may approve, with the same mandatory fingerprint comparison. The first approval wins; the relay answers the rest with `enrolment_closed`.
 
@@ -2098,7 +2101,7 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | The relay re-checks that the device is active when a token, an open control socket or a pipe ticket is used, not only when tokens are issued: `401 token_revoked` on bearer routes (the mailbox keeps `403 device_revoked`), `device_revoked` on joins and `device:` events followed by close `4010`, close `4010` on a pipe ticket; a join or event the relay cannot check closes the socket with `1013`; a mailbox post by an inactive device does not count against the account | 5.1, 7.3, 21.6, 22.5 | #1426 |
 | Void invites (inviter device no longer active) do not count toward the per-team, per-(team, target) and per-target open-invite caps, and `team_list` does not list them | 12.1, 12.2, 15 | #1171 |
 | A leave whose reply was lost, or that was refused with `unauthorized`, forgets the team if the first `team_list` read after it with no redeem running no longer lists it, unless the account rejoined in between; what a failed redeem may have joined is hidden at once, before a sync quarantines it (client-side; nothing on the wire changes) | 12.3 | #1374 |
-| An open control socket that only listens is re-checked every 5 minutes and closed with `4010` if its device is no longer active; a `team:` join whose membership lookup fails closes the socket with `1013` instead of answering an error; the tokens of a device's sign-in enrolments are bound to it in the transaction that appends it, and a sign-in enrolment racing that append gets `device_known` | 5.1, 6.4, 7.3, 15 | #1426 |
+| An open control socket that only listens is re-checked every 5 minutes and closed with `4010` if its device is no longer active; a `team:` join whose membership lookup fails closes the socket with `1013` instead of answering an error; the tokens of a device's sign-in enrolments are bound to it in the transaction that appends it, and a sign-in enrolment racing that append gets `device_known`; a sign-in request is taken once, and a copy gets `invalid_request` | 5.1, 6.4, 7.3, 15 | #1426 |
 
 ## 21. Mailbox (phase 3)
 

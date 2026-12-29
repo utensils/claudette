@@ -289,7 +289,8 @@ defmodule ClaudetteRelay.Devices do
   """
   def after_append(account_id, %{head: head, parsed: parsed}) do
     if parsed.type == :revoke, do: revoked(account_id, [parsed.subject])
-    announce(account_id, head)
+    # The append has committed: a failure here must not cost its reply.
+    side_effect("announcing the new log head", fn -> announce(account_id, head) end)
     :ok
   end
 
@@ -334,7 +335,7 @@ defmodule ClaudetteRelay.Devices do
   end
 
   defp side_effect_failed(step, kind),
-    do: Logger.error("after a revocation, #{step} failed (#{kind})")
+    do: Logger.error("after a device log append, #{step} failed (#{kind})")
 
   @doc "Sends `device_log_updated` on `user:<account>` and to recent peers (6.6)."
   def announce(account_id, head) do

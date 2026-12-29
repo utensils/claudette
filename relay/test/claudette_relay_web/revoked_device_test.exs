@@ -481,8 +481,8 @@ defmodule ClaudetteRelayWeb.RevokedDeviceTest do
           capture_log(fn -> assert :ok = Devices.revoked(ctx.account_id, [ctx.dev.ed_pub]) end)
 
         mend_lookup(table)
-        assert log =~ "after a revocation, #{unquote(step)} failed (Postgrex.Error)"
-        assert length(String.split(log, "after a revocation")) == 2
+        assert log =~ "after a device log append, #{unquote(step)} failed (Postgrex.Error)"
+        assert length(String.split(log, "after a device log append")) == 2
         # The kind only: the error itself names columns and values.
         refute log =~ "does not exist"
 
@@ -500,6 +500,46 @@ defmodule ClaudetteRelayWeb.RevokedDeviceTest do
 
         assert left == [table]
       end
+    end
+  end
+
+  describe "when a step after a committed append fails" do
+    @describetag :capture_log
+
+    test "the revoke still gets its reply", ctx do
+      ch = join_device(ctx.root, ctx.tokens)
+      entry = revoke_entry(ctx.account_id, ctx.root, ctx.dev)
+      # Where the peers to tell are looked up.
+      break_lookup("recent_connects")
+
+      log =
+        capture_log(fn ->
+          assert_reply push(ch, "device_log_append", %{"entry" => entry}), :ok, %{head: _}, 5_000
+        end)
+
+      mend_lookup("recent_connects")
+      assert log =~ "announcing the new log head failed (Postgrex.Error)"
+      assert Devices.active_device(ctx.dev.ed_pub) == nil
+    end
+
+    test "closing the pipes does not skip the steps after it", ctx do
+      Repo.insert!(%PushRegistration{
+        device_id: ctx.dev.ed_pub,
+        account_id: ctx.account_id,
+        platform: "fcm",
+        token: "t",
+        token_hash: Keys.sha256("t")
+      })
+
+      revoke_without_side_effects(ctx)
+      # The index the pipes are looked up in is gone.
+      :ok = Supervisor.terminate_child(ClaudetteRelay.Supervisor, Pipe.index())
+      on_exit(fn -> Supervisor.restart_child(ClaudetteRelay.Supervisor, Pipe.index()) end)
+
+      log = capture_log(fn -> assert :ok = Devices.revoked(ctx.account_id, [ctx.dev.ed_pub]) end)
+      assert log =~ "closing the pipes failed (ArgumentError)"
+      assert {:error, :token_revoked} = Tokens.authenticate_access(ctx.dev_tokens.access_token)
+      refute Repo.exists?(PushRegistration)
     end
   end
 
