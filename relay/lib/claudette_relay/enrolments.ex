@@ -185,11 +185,9 @@ defmodule ClaudetteRelay.Enrolments do
              do: :ok,
              else: {:error, {:rate_limited, Config.timeout(:enrolment_ttl_s)}}
            ),
-         :ok <- RateLimit.hit(:signin_enrolment_account, account_id) do
-      {enrolment, _} =
-        created =
-        insert_enrolment(account_id, "sign_in", device, req, pre_family: token.family_id)
-
+         :ok <- RateLimit.hit(:signin_enrolment_account, account_id),
+         {:ok, created} <- insert_signin(token, device, req) do
+      {enrolment, _} = created
       payload = enrol_request_payload(enrolment)
 
       Enum.each(
@@ -202,6 +200,18 @@ defmodule ClaudetteRelay.Enrolments do
   end
 
   def create_signin(%Token{}, _params), do: {:error, :invalid_request}
+
+  # An approval binds the token families of the device's sign-in enrolments
+  # (`signin_families/2`). Under the account share lock, this one is either
+  # inserted before that and seen by it, or finds the device known.
+  defp insert_signin(token, device, req) do
+    Repo.transaction(fn ->
+      Tokens.lock_account_shared(token.account_id)
+
+      if Devices.known_device?(device.device_id), do: Repo.rollback(:device_known)
+      insert_enrolment(token.account_id, "sign_in", device, req, pre_family: token.family_id)
+    end)
+  end
 
   ## Shared parsing
 
@@ -351,16 +361,37 @@ defmodule ClaudetteRelay.Enrolments do
         end
       end
 
-      with {:ok, result} <-
-             Devices.append(account_id, entry, only: :add, check: check, before_insert: claim) do
-        if enrolment.pre_token_family_id,
-          do: Tokens.rebind_family(enrolment.pre_token_family_id, enrolment.device_id)
+      # With the device row, not after it: a pair left without a device would
+      # outlive the device's revocation.
+      bind = fn _parsed ->
+        account_id |> signin_families(enrolment) |> Tokens.rebind_families(enrolment.device_id)
+        :ok
+      end
 
+      with {:ok, result} <-
+             Devices.append(account_id, entry,
+               only: :add,
+               check: check,
+               before_insert: claim,
+               after_insert: bind
+             ) do
         Devices.after_append(account_id, result)
         close_elsewhere(enrolment, approver, "approved_elsewhere")
         {:ok, %{head: result.head}}
       end
     end
+  end
+
+  # The families this device signed in with: the approved enrolment's, and
+  # those of its other sign-in enrolments, each signed by the device's key.
+  defp signin_families(account_id, %Enrolment{device_id: device_id}) do
+    Repo.all(
+      from e in Enrolment,
+        where:
+          e.account_id == ^account_id and e.device_id == ^device_id and
+            not is_nil(e.pre_token_family_id),
+        select: e.pre_token_family_id
+    )
   end
 
   @doc "Denies an open enrolment."

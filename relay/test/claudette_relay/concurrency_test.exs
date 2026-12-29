@@ -29,7 +29,7 @@ defmodule ClaudetteRelay.ConcurrencyTest do
 
   alias ClaudetteRelay.Pipe.Quota
   alias ClaudetteRelay.Protocol.{Encoding, Keys, Layouts}
-  alias ClaudetteRelay.Schemas.{Account, Device, LogEntry, LoginRequest, TeamMember}
+  alias ClaudetteRelay.Schemas.{Account, Device, LogEntry, LoginRequest, TeamMember, Token}
   alias Ecto.Adapters.SQL.Sandbox
 
   @racers 16
@@ -174,6 +174,99 @@ defmodule ClaudetteRelay.ConcurrencyTest do
     send(holder.pid, :commit)
     Task.await(holder)
     assert {:error, :device_revoked} = Task.await(issue)
+  end
+
+  # A sign-in enrolment of `dev` with a pre-enrolment pair of its own.
+  defp signin_enrolment(ctx, dev, pre \\ nil) do
+    pre = pre || Tokens.issue_pair(ctx.account_id, nil)
+    {request, sig} = TestDevice.enrol_request(dev, Config.origin(), ctx.account_bin, <<0::256>>)
+    params = %{"device" => TestDevice.device_json(dev), "request" => request, "signature" => sig}
+    {pre, Enrolments.create_signin(token_row(pre), params)}
+  end
+
+  # Locks a row of `query` until told to go on.
+  defp hold_row(query) do
+    parent = self()
+
+    holder =
+      Task.async(fn ->
+        Repo.transaction(fn ->
+          Repo.one!(from(r in query, lock: "FOR UPDATE"))
+          send(parent, :holding)
+          receive do: (:commit -> :ok)
+        end)
+      end)
+
+    assert_receive :holding, 5_000
+    holder
+  end
+
+  defp approve(ctx, id, dev) do
+    entry = add_entry(ctx.account_id, ctx.root, dev)
+    Task.async(fn -> Enrolments.approve(ctx.account_id, ctx.root.ed_pub, id, entry) end)
+  end
+
+  defp unbound_tokens(account_id) do
+    Repo.aggregate(
+      from(t in Token, where: t.account_id == ^account_id and is_nil(t.device_id)),
+      :count
+    )
+  end
+
+  # The approval stops at the access token it has to bind; the refresh token
+  # is free. Were the device committed by then, the refresh would slip in
+  # between and leave a pair without a device, which no revoke of the device
+  # reaches.
+  test "a refresh during an approval leaves no pair without a device" do
+    ctx = account_with_root()
+    dev = TestDevice.new("New")
+    {pre, {:ok, %{enrolment_id: id}}} = signin_enrolment(ctx, dev)
+
+    holder = hold_row(from t in Token, where: t.id == ^token_row(pre).id)
+    approve = approve(ctx, id, dev)
+    assert blocked?(approve)
+    refresh = Task.async(fn -> Tokens.refresh(pre.refresh_token) end)
+    # Time to slip in, if it can.
+    blocked?(refresh)
+    send(holder.pid, :commit)
+    Task.await(holder)
+
+    assert {:ok, _} = Task.await(approve)
+    assert {:ok, pair} = Task.await(refresh)
+    assert unbound_tokens(ctx.account_id) == 0
+
+    {:ok, _} = Devices.append(ctx.account_id, revoke_entry(ctx.account_id, ctx.root, dev))
+    assert {:error, :token_revoked} = Tokens.refresh(pair.refresh_token)
+  end
+
+  test "an approval binds every family its device signed in with, and no other" do
+    ctx = account_with_root()
+    dev = TestDevice.new("New")
+    {first, {:ok, _}} = signin_enrolment(ctx, dev)
+    {second, {:ok, %{enrolment_id: id}}} = signin_enrolment(ctx, dev)
+    {other, {:ok, _}} = signin_enrolment(ctx, TestDevice.new("Other"))
+
+    assert {:ok, _} = Task.await(approve(ctx, id, dev))
+    for pre <- [first, second], do: assert(token_row(pre).device_id == dev.ed_pub)
+    assert token_row(other).device_id == nil
+  end
+
+  test "a second sign-in enrolment waits for an approval in progress, then is refused" do
+    ctx = account_with_root()
+    dev = TestDevice.new("New")
+    {pre, {:ok, %{enrolment_id: id}}} = signin_enrolment(ctx, dev)
+    late = Tokens.issue_pair(ctx.account_id, nil)
+
+    holder = hold_row(from t in Token, where: t.id == ^token_row(pre).id)
+    approve = approve(ctx, id, dev)
+    assert blocked?(approve)
+    second = Task.async(fn -> signin_enrolment(ctx, dev, late) end)
+    assert blocked?(second)
+    send(holder.pid, :commit)
+    Task.await(holder)
+
+    assert {:ok, _} = Task.await(approve)
+    assert {_, {:error, :device_known}} = Task.await(second)
   end
 
   test "a socket nonce is consumed exactly once" do

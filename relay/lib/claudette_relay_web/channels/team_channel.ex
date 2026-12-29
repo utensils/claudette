@@ -38,7 +38,8 @@ defmodule ClaudetteRelayWeb.TeamChannel do
         subscribe(UserChannel.control_topic(device_id))
 
         with :ok <- ActiveDevice.check_join(socket),
-             true <- Teams.member?(team_id, account_id) do
+             {:ok, true} <-
+               ActiveDevice.join_lookup(socket, fn -> Teams.member?(team_id, account_id) end) do
           send(self(), :after_join)
 
           {:ok,
@@ -49,7 +50,7 @@ defmodule ClaudetteRelayWeb.TeamChannel do
              connectable: false
            )}
         else
-          false -> unauthorized()
+          {:ok, false} -> unauthorized()
           {:error, _} = error -> error
         end
     end
