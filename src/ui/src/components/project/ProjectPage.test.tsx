@@ -16,6 +16,11 @@ vi.mock("./RepoPullRequestsSection", () => ({
 vi.mock("./RepoIssuesSection", () => ({
   RepoIssuesSection: () => <div data-testid="issues" />,
 }));
+vi.mock("../factory/dashboard/FactoriesTile", () => ({
+  FactoriesTile: ({ repositoryId }: { repositoryId?: string }) => (
+    <div data-testid="factories-tile" data-repo={repositoryId ?? ""} />
+  ),
+}));
 
 import "../../i18n";
 import { useAppStore } from "../../stores/useAppStore";
@@ -104,6 +109,7 @@ beforeEach(() => {
   tauri.openUrl.mockReset().mockResolvedValue(undefined);
   useAppStore.setState({
     workspaces: [makeWorkspace("old", "Archived")],
+    factories: [],
     repoPullRequestsByRepoId: {},
     projectViewIssuesPrsEnabled: false,
     defaultBranches: {},
@@ -122,6 +128,7 @@ describe("ProjectPage", () => {
     expect(container.textContent).toContain("/tmp/alpha· branches from main");
     expect(container.querySelector('[data-testid="prs"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="issues"]')).toBeNull();
+    expect(container.querySelector('[data-testid="factories-tile"]')?.getAttribute("data-repo")).toBe("r1");
 
     const open = container.querySelector<HTMLButtonElement>('[aria-label="Open on GitHub"]');
     await actUi(() => open?.click());

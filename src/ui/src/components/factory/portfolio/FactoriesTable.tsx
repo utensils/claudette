@@ -17,6 +17,8 @@ interface FactoriesTableProps {
   budgetUsd: (amount: number) => string;
   /** Today's spend: a dash when no turn of the day is priced, never $0.00. */
   today: (u: PortfolioRow["today"]) => string;
+  /** Show each row's repository name (false when already scoped to one project). */
+  showRepository?: boolean;
 }
 
 const SORTABLE: Partial<Record<string, SortKey>> = {
@@ -26,7 +28,16 @@ const SORTABLE: Partial<Record<string, SortKey>> = {
   spend: "spend",
 };
 
-export function FactoriesTable({ rows, sort, onSort, onOpen, fmt, budgetUsd, today }: FactoriesTableProps) {
+export function FactoriesTable({
+  rows,
+  sort,
+  onSort,
+  onOpen,
+  fmt,
+  budgetUsd,
+  today,
+  showRepository = true,
+}: FactoriesTableProps) {
   const { t } = useTranslation("factoryPortfolio");
   const totals = portfolioTotals(rows);
   // Health keys come from the model as data, so they are not in the typed key set.
@@ -99,7 +110,7 @@ export function FactoriesTable({ rows, sort, onSort, onOpen, fmt, budgetUsd, tod
                 >
                   {r.name}
                 </button>
-                {r.repositoryName && <div className={styles.sub}>{r.repositoryName}</div>}
+                {showRepository && r.repositoryName && <div className={styles.sub}>{r.repositoryName}</div>}
                 {r.deliveryMode === "integration_branch" && (r.integrationBranch || r.prNumber != null) && (
                   <div className={`${styles.sub} ${styles.deliverySub}`}>
                     {r.integrationBranch && (

@@ -108,7 +108,6 @@ function seed(extra: Workspace[] = []) {
       f1: [makeRun("r1", "f1", "t1", { backend_id: "codex", role_kind: "implement" })],
     },
     factoryExpanded: {},
-    factoryPortfolioRepoId: null,
     sessionsByWorkspace: {},
     unreadCompletions: new Set(),
     agentBackends: [],
@@ -190,18 +189,10 @@ describe("FactoryGroup", () => {
     expect(text()).not.toContain("factory_workspace_count");
   });
 
-  it("opens the project's all-factories page when the header row is clicked, without selecting the lead", async () => {
+  it("opens the factory directly by selecting its lead workspace when the header row is clicked", async () => {
     await render();
     await click(container.querySelector('[data-sidebar-workspace-id="lead"]')!);
-    expect(useAppStore.getState().factoryPortfolioRepoId).toBe(factoryNode().factory.repository_id);
-    expect(useAppStore.getState().selectedWorkspaceId).toBeNull();
-  });
-
-  it("clicking a pill or the chevron does not open the all-factories page", async () => {
-    await render();
-    await click(byLabel("factory_expand_aria"));
-    expect(useAppStore.getState().factoryPortfolioRepoId).toBeNull();
-    expect(useAppStore.getState().factoryExpanded).toEqual({ f1: true });
+    expect(useAppStore.getState().selectedWorkspaceId).toBe("lead");
   });
 
   it("selects a worker when its row is clicked", async () => {

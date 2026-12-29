@@ -7,20 +7,18 @@ export type CenterViewState = Pick<
   | "selectedRepositoryId"
   | "schedulerOpen"
   | "documentsOpen"
-  | "factoryPortfolioRepoId"
 >;
 
 /**
- * True on the global dashboard: no workspace, project page, factory page,
- * Loops and Schedules or Documents is open. `goToDashboard` and the
- * sidebar's Dashboard row both read this, so they can't disagree.
+ * True on the global dashboard: no workspace, project page, Loops and
+ * Schedules or Documents is open. `goToDashboard` and the sidebar's
+ * Dashboard row both read this, so they can't disagree.
  */
 export function isOnGlobalDashboard(s: CenterViewState): boolean {
   return (
     s.selectedWorkspaceId === null &&
     s.selectedRepositoryId === null &&
     !s.schedulerOpen &&
-    !s.documentsOpen &&
-    !s.factoryPortfolioRepoId
+    !s.documentsOpen
   );
 }
