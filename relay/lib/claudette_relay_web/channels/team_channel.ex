@@ -16,7 +16,7 @@ defmodule ClaudetteRelayWeb.TeamChannel do
   alias ClaudetteRelay.Protocol.Encoding
   alias ClaudetteRelay.Realtime.DeviceRegistry
   alias ClaudetteRelay.Teams
-  alias ClaudetteRelayWeb.{Errors, Presence, UserChannel}
+  alias ClaudetteRelayWeb.{ActiveDevice, Errors, Presence, UserChannel}
 
   @impl true
   def join("team:" <> team_id, payload, socket) do
@@ -37,7 +37,8 @@ defmodule ClaudetteRelayWeb.TeamChannel do
         subscribe(Teams.share_topic(team_id, device_id))
         subscribe(UserChannel.control_topic(device_id))
 
-        if Teams.member?(team_id, account_id) do
+        with :ok <- ActiveDevice.check_join(socket),
+             true <- Teams.member?(team_id, account_id) do
           send(self(), :after_join)
 
           {:ok,
@@ -48,7 +49,8 @@ defmodule ClaudetteRelayWeb.TeamChannel do
              connectable: false
            )}
         else
-          unauthorized()
+          false -> unauthorized()
+          {:error, _} = error -> error
         end
     end
   end
