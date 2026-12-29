@@ -1298,7 +1298,7 @@ The relay can see team names, membership, the owner, which devices are shared, i
 
 **Leaving and removal (D51).** One transaction deletes the membership, and with it the member's shared devices and the invites the member created. Unused invites addressed to the member go too. A removal also deletes every unused link invite of the team, since the removed member may hold another member's link. From that commit on, the former member has no team presence, no `team_list` entry, no team-based log reads (6.6) and no team-based reachability (8.2). The relay does **not** cancel pending connect requests or close live pipes between the former member and team devices. The host is the authority (11.5), and the former member may still reach some of those devices through another team.
 
-**Invite life.** A successful redeem deletes the joiner's other unused targeted invites to that team. An invite is void once its inviter device is no longer active in the inviter's current log epoch (revoked, or the account recovered, 5.2). Such invites are not deleted; a redeem refuses them. Expired invites are kept one more day, so a late redeem still gets `invite_expired`, then deleted.
+**Invite life.** A successful redeem deletes the joiner's other unused targeted invites to that team. An invite is void once its inviter device is no longer active in the inviter's current log epoch (revoked, or the account recovered, 5.2). Such invites are not deleted, but a redeem refuses them and they do not count toward the open-invite caps (15). Expired invites are kept one more day, so a late redeem still gets `invite_expired`, then deleted.
 
 ### 12.2 Events on `device:<id>`
 
@@ -1625,7 +1625,7 @@ All values are defaults, and the operator may change those marked as `limits` in
 |---|---|---|
 | Teams per account | 50, exact (create and redeem lock the account) | `too_many_teams` |
 | Members per team | 100 | `team_full` |
-| Open (unused, undeclined, unexpired) invites per team | 50 | `too_many_invites` |
+| Open (unused, undeclined, unexpired and not void, 12.1) invites per team | 50 | `too_many_invites` |
 | Open targeted invites per (team, target) | 1 | `too_many_invites` |
 | Open targeted invites per target account, across teams (`open_invites_per_target`) | 20, **best effort**: counted without a lock on the target, so concurrent invites from different teams can exceed it slightly | `too_many_invites` |
 
@@ -2085,6 +2085,7 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | Pages, as built (#1297): the feature flag before the `Accept` and token checks (D88); `403 pre_enrolment_only`; a token/op mismatch as `invalid_request`; a retried publish's answer may be stale; unpublishing a taken-down page changes nothing; report `400` and `403` with the same-origin rule; reports deleted with their page; "page loads" defined; the content host serves only its own `Host`; numeric IPv4 hosts compared canonically | 15, 22 | #1281, review of #1297 |
 | Receiving, as built (#1282): a recipient that cannot verify the sender's current log (refused, unreachable, invalid, rolled back, or an identity change) holds the item instead of falling back to its pin (D93); the per-item fetch cap answers `429 fetch_limit`, apart from the fetch rate's `rate_limited` | 15, 16, 21.6, 21.9 | #1282, review of #1304 |
 | The relay answers a self-revoking `device_log_append` before the revoke's side effects, so that device receives the reply before its socket closes; that device advances its pin from a reply that names exactly the entry it signed, and from nothing else; the reply is the relay's claim, and a relay that lies leaves a wiped device listed as active (accepted) | 6.5 | #1421 |
+| Void invites (inviter device no longer active) do not count toward the per-team, per-(team, target) and per-target open-invite caps | 12.1, 15 | #1171 |
 
 ## 21. Mailbox (phase 3)
 

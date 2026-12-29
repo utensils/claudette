@@ -488,6 +488,22 @@ defmodule ClaudetteRelayWeb.TeamsTest do
       assert error!(ctx.sean, "team_invite_create", payload) == "too_many_invites"
     end
 
+    test "void invites hold no slot of the per-team cap: account recovered", ctx do
+      put_keyword(:policy, open_invites_per_team: 1)
+      team_id = create_team(ctx.sean)
+      add_member(ctx.sean, ctx.kim, team_id)
+      link_invite(ctx.sean, team_id)
+
+      {_, _, record, sig} =
+        TestDevice.team_invite(ctx.kim.root, bin(team_id), ctx.kim.account_bin)
+
+      payload = %{"team_id" => team_id, "invite" => record, "signature" => sig}
+      assert error!(ctx.kim, "team_invite_create", payload) == "too_many_invites"
+
+      {:ok, _} = ClaudetteRelay.Accounts.recover(ctx.sean.account_id)
+      ok!(ctx.kim, "team_invite_create", payload)
+    end
+
     test "a full team refuses a redeem without using up the invite", ctx do
       put_keyword(:policy, members_per_team: 1)
       team_id = create_team(ctx.sean)
@@ -544,6 +560,39 @@ defmodule ClaudetteRelayWeb.TeamsTest do
         )
 
       payload = %{payload | "team_id" => other_team, "invite" => record, "signature" => sig}
+      assert error!(ctx.sean, "team_invite_create", payload) == "too_many_invites"
+    end
+
+    test "void invites hold no slot of the per-target caps: inviter device revoked", ctx do
+      team_id = create_team(ctx.sean)
+      other_team = create_team(ctx.sean, "Other")
+      phone = TestDevice.new("Sean's Phone", 2)
+      phone_tokens = Fixtures.enrol(ctx.sean.account_id, ctx.sean.root, phone)
+      phone_who = %{ctx.sean | root: phone, ch: join_device(phone, phone_tokens)}
+      targeted_invite(phone_who, team_id, ctx.kim)
+
+      entry = revoke_entry(ctx.sean.account_id, ctx.sean.root, phone)
+      ok!(ctx.sean, "device_log_append", %{"entry" => entry})
+
+      # The cap across teams, then one open invite per (team, target).
+      put_keyword(:policy, open_invites_per_target: 1)
+      targeted_invite(ctx.sean, other_team, ctx.kim)
+      put_keyword(:policy, open_invites_per_target: 2)
+      targeted_invite(ctx.sean, team_id, ctx.kim)
+
+      # The live invites still count.
+      {_, nil, record, sig} =
+        TestDevice.team_invite(ctx.sean.root, bin(team_id), ctx.sean.account_bin,
+          target: ctx.kim.account_bin
+        )
+
+      payload = %{
+        "team_id" => team_id,
+        "target_account_id" => ctx.kim.account_id,
+        "invite" => record,
+        "signature" => sig
+      }
+
       assert error!(ctx.sean, "team_invite_create", payload) == "too_many_invites"
     end
 
