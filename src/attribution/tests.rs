@@ -707,3 +707,61 @@ fn a_row_records_whether_its_author_acted_as_the_owner() {
         );
     }
 }
+
+/// Every path in the desktop app that sends a prompt by itself, or for a
+/// CLI call, says so (`not_the_owner`, `as_ipc_caller`), which is what marks
+/// the message (`Database::insert_app_sent_message`). A new path that skips
+/// it would pass for the owner's. Read from here because CI does not run
+/// that crate's tests.
+#[test]
+fn every_send_the_app_makes_says_it_is_not_the_owners() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src-tauri/src");
+    let mut dirs = vec![src.clone()];
+    let mut sends = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let name = path.to_string_lossy().into_owned();
+            if !name.ends_with(".rs") || name.ends_with("tests.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for call in [
+                "send::send_chat_message(",
+                "send::steer_queued_chat_message(",
+            ] {
+                for (at, _) in text.match_indices(call) {
+                    let before = text[..at].trim_end_matches("crate::commands::chat::");
+                    let before = before.trim_end().trim_end_matches("params,").trim_end();
+                    assert!(
+                        before.ends_with("not_the_owner(") || before.ends_with("as_ipc_caller("),
+                        "{name}: {call} runs as the owner"
+                    );
+                    sends += 1;
+                }
+            }
+        }
+    }
+    // The dispatcher and the factory's steer; a send and a steer over IPC.
+    assert_eq!(sends, 4);
+
+    // The paths a remote Owner can set off all end in that dispatcher.
+    let read = |file: &str| std::fs::read_to_string(src.join(file)).unwrap();
+    for file in [
+        "commands/scheduling.rs",
+        "commands/review_workspace.rs",
+        "commands/factory/host.rs",
+        "commands/factory/manage.rs",
+    ] {
+        assert!(read(file).contains("dispatch_prompt_with("), "{file}");
+    }
+    assert!(read("agent_mcp_sink.rs").contains("dispatch_prompt_to_session("));
+    let send = read("commands/chat/send.rs");
+    let save = &send[send.find("fn persist_user_send(").unwrap()..];
+    let save = &save[..save.find("\n}\n").unwrap()];
+    assert!(save.contains("insert_app_sent_message("), "{save}");
+}

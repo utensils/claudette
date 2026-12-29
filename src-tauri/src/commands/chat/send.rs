@@ -41,6 +41,8 @@ use super::{
     start_bridge_and_inject_mcp,
 };
 
+#[cfg(test)]
+mod app_sent_tests;
 mod auth_reset;
 pub(super) mod background_tasks;
 pub(super) mod detached_turns;
@@ -933,9 +935,16 @@ fn prepare_user_send(
     })
 }
 
+/// Save the message. One the app sends by itself (it runs inside
+/// `orchestrator::not_the_owner`) is marked, so that a factory's lead is not
+/// told it is the owner's.
 fn persist_user_send(db: &Database, prepared: &PreparedUserSend) -> Result<(), String> {
-    db.insert_chat_message(&prepared.user_msg)
-        .map_err(|e| e.to_string())?;
+    if crate::commands::factory::orchestrator::by_the_owner() {
+        db.insert_chat_message(&prepared.user_msg)
+    } else {
+        db.insert_app_sent_message(&prepared.user_msg)
+    }
+    .map_err(|e| e.to_string())?;
     if !prepared.att_models.is_empty() {
         db.insert_attachments_batch(&prepared.att_models)
             .map_err(|e| e.to_string())?;

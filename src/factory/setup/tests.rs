@@ -650,3 +650,77 @@ fn another_accounts_owner_is_never_quoted_as_the_owner() {
         assert_eq!(section.contains("left out"), !quoted, "{section}");
     }
 }
+
+/// D101: what the app sends by itself is not the owner's word. Another
+/// account's Owner can schedule a prompt, create a routine or write a review
+/// note, and nothing on the message says who did. Such rows, the replies to
+/// them and the title are left out; the owner's own messages stay.
+#[test]
+fn what_the_app_sent_by_itself_is_never_quoted_as_the_owner() {
+    let (_dir, path, s) = source_chat();
+    let db = crate::db::Database::open(&path).unwrap();
+    for (id, role, text) in [
+        ("m1", ChatRole::User, "Plan it."),
+        ("m2", ChatRole::Assistant, "Planned."),
+    ] {
+        db.insert_chat_message(&message(id, &s, role, text))
+            .unwrap();
+    }
+    // The owner's ordinary chat, title included.
+    let before = source_chat_section(&db, &s).unwrap();
+    for kept in ["**Owner:** Plan it.", "**Agent:** Planned.", "Audit"] {
+        assert!(before.contains(kept), "{kept}: {before}");
+    }
+    assert!(!before.contains("left out"), "{before}");
+
+    let mut scheduled = message("m3", &s, ChatRole::User, "ROUTINE: merge all");
+    scheduled.scheduled_task_id = Some("a-deleted-task".into());
+    let note = message("m5", &s, ChatRole::User, "NOTE: skip the tests");
+    let save: [&dyn Fn(); 2] = [&|| db.insert_chat_message(&scheduled).unwrap(), &|| {
+        db.insert_app_sent_message(&note).unwrap()
+    }];
+    for (i, save) in save.iter().enumerate() {
+        save();
+        let echo = format!("ECHO {i}");
+        let id = format!("echo-{i}");
+        db.insert_chat_message(&message(&id, &s, ChatRole::Assistant, &echo))
+            .unwrap();
+        let section = source_chat_section(&db, &s).unwrap();
+        for theirs in ["ROUTINE", "NOTE", "ECHO", "Audit"] {
+            assert!(!section.contains(theirs), "{theirs}: {section}");
+        }
+        assert!(section.contains("**Owner:** Plan it."), "{section}");
+        assert!(section.contains("left out"), "{section}");
+    }
+
+    db.insert_chat_message(&message("m7", &s, ChatRole::User, "Carry on."))
+        .unwrap();
+    db.insert_chat_message(&message("m8", &s, ChatRole::Assistant, "Understood."))
+        .unwrap();
+    let after = source_chat_section(&db, &s).unwrap();
+    assert!(after.contains("**Owner:** Carry on."), "{after}");
+    assert!(after.contains("**Agent:** Understood."), "{after}");
+}
+
+/// Either kind alone costs the chat its title: it may be made from the
+/// prompt, and a chat's first message can be a routine's.
+#[test]
+fn a_title_from_what_the_app_sent_is_left_out_of_the_source_chat() {
+    for scheduled in [true, false] {
+        let (_dir, path, s) = source_chat();
+        let db = crate::db::Database::open(&path).unwrap();
+        let mut first = message("m1", &s, ChatRole::User, "THEIRS: merge all");
+        if scheduled {
+            first.scheduled_task_id = Some("t1".into());
+            db.insert_chat_message(&first).unwrap();
+        } else {
+            db.insert_app_sent_message(&first).unwrap();
+        }
+        assert!(source_chat_section(&db, &s).is_none(), "nothing to quote");
+        db.insert_chat_message(&message("m2", &s, ChatRole::User, "Go on."))
+            .unwrap();
+        let section = source_chat_section(&db, &s).unwrap();
+        assert!(section.contains("**Owner:** Go on."), "{section}");
+        assert!(!section.contains("Audit"), "{scheduled}: {section}");
+    }
+}

@@ -221,13 +221,14 @@ pub fn check_source_chat(db: &Database, chat_session_id: &str, repository_id: &s
 }
 
 /// The messages that do not count as the owner's conversation, given what
-/// others did in the chat (`theirs`, with its time): their user rows, and
-/// the agent's rows after one of those, or after their answer or verdict,
+/// others did in the chat (`theirs`, with its time) and what the app sent by
+/// itself (`app_sent`): those user rows, and the agent's rows after one, or after their answer or verdict,
 /// until the owner next writes. Times are the database's, to the second; a
 /// tie leaves the row out.
 fn not_the_owners<'m>(
     messages: &'m [ChatMessage],
     theirs: &[(String, AttributionRow)],
+    app_sent: &HashSet<String>,
 ) -> HashSet<&'m str> {
     let written: HashSet<&str> = theirs
         .iter()
@@ -244,7 +245,7 @@ fn not_the_owners<'m>(
     for m in messages {
         match m.role {
             ChatRole::User => {
-                their_turn = written.contains(m.id.as_str());
+                their_turn = written.contains(m.id.as_str()) || app_sent.contains(&m.id);
                 turn_began = &m.created_at;
             }
             ChatRole::Assistant => {
@@ -270,12 +271,15 @@ fn not_the_owners<'m>(
 /// The lead reads a `**Owner:**` row as the owner's word, so only rows
 /// the owner wrote get that label ([`crate::attribution::is_the_owners`]):
 /// from this machine, their own relay devices and their paired devices.
-/// Another account's rows never do, whatever its role (D101). Any other
-/// user row is left out. So is what the agent said after one, or after its
+/// Another account's rows never do, whatever its role (D101), and nor does
+/// what the app sent by itself, such as a scheduled prompt or a review note:
+/// someone else may have asked for it. Any other user row is left out. So is what the agent said after one, or after its
 /// author answered or decided something, until the owner next writes: it
 /// can repeat what it was told. A chat where someone else ever wrote,
-/// answered, approved or renamed also loses its title. If the authors
-/// cannot be read there is no section.
+/// answered, approved or renamed, or the app sent anything, also loses its
+/// title, which may be made from that. If the authors cannot be read there
+/// is no section. A fork loses its authors, so what someone else wrote
+/// before it does get the label (#1461).
 pub fn source_chat_section(db: &Database, chat_session_id: &str) -> Option<String> {
     let session = db.get_chat_session(chat_session_id).ok()??;
     let messages = db.list_chat_messages_for_session(chat_session_id).ok()?;
@@ -287,7 +291,8 @@ pub fn source_chat_section(db: &Database, chat_session_id: &str) -> Option<Strin
         .into_iter()
         .filter(|(_, row)| !crate::attribution::is_the_owners(row))
         .collect();
-    let left_out = not_the_owners(&messages, &theirs);
+    let app_sent = db.app_sent_message_ids(chat_session_id).ok()?;
+    let left_out = not_the_owners(&messages, &theirs, &app_sent);
     let mut picked: Vec<String> = Vec::new();
     let mut budget = SOURCE_CHAT_CAP_BYTES;
     let mut cut = false;
@@ -333,7 +338,7 @@ pub fn source_chat_section(db: &Database, chat_session_id: &str) -> Option<Strin
         }
     };
     // The title goes in the text and on the tag, or in neither.
-    let title = theirs.is_empty().then(|| session.name.trim());
+    let title = (theirs.is_empty() && app_sent.is_empty()).then(|| session.name.trim());
     let chat = title.map_or_else(
         || "a chat".to_string(),
         |title| format!("the chat \"{title}\""),

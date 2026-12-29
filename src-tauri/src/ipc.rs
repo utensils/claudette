@@ -1564,13 +1564,16 @@ async fn handle_steer_queued_chat_message(
     let mentioned_files = parse_optional_param(params, &["mentioned_files", "mentionedFiles"])?;
     let attachments = parse_optional_param(params, &["attachments"])?;
     let state = app_state(app)?;
-    let checkpoint = crate::commands::chat::send::steer_queued_chat_message(
-        chat_session_id,
-        message_id,
-        content,
-        mentioned_files,
-        attachments,
-        state,
+    let checkpoint = crate::commands::factory::orchestrator::as_ipc_caller(
+        params,
+        crate::commands::chat::send::steer_queued_chat_message(
+            chat_session_id,
+            message_id,
+            content,
+            mentioned_files,
+            attachments,
+            state,
+        ),
     )
     .await?;
     serde_json::to_value(checkpoint).map_err(|e| e.to_string())
