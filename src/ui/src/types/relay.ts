@@ -13,7 +13,13 @@ export type RelayPhase =
   | "confirm_account"
   | "enrolled";
 
-export type RelayConnection = "offline" | "connecting" | "connected" | "reconnecting";
+/** `refused`: the relay keeps refusing the socket, which is retried slowly. */
+export type RelayConnection =
+  | "offline"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "refused";
 
 /** Why the socket stopped for good (`StopView` in `src/relay/control/status.rs`). */
 export type RelayStopReason =

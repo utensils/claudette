@@ -1160,6 +1160,7 @@
   "relay_connection_connecting": "Connecting",
   "relay_connection_connected": "Connected",
   "relay_connection_reconnecting": "Reconnecting",
+  "relay_connection_refused": "Offline: the relay keeps refusing this device's connection. Claudette tries again about every 15 minutes. To retry now, turn the relay off and on.",
   "relay_connection_verifying": "Checking your device list",
   "relay_stopped_device_revoked": "Offline: this device was removed from your account",
   "relay_stopped_not_enrolled": "Offline: this device isn't in an account yet",

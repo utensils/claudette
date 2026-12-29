@@ -828,6 +828,29 @@ fn only_a_refusing_relay_marks_the_enrolment_removed() {
     ));
 }
 
+/// A socket the relay keeps refusing ends the wait with its own text; an
+/// ordinary reconnect does not (#1169).
+#[test]
+fn a_refused_socket_ends_the_wait_and_a_reconnect_does_not() {
+    use claudette::relay::channels::ConnectionState as S;
+    let refused = S::Refused {
+        code: "signature_invalid".into(),
+        delay_ms: 900_000,
+    };
+    assert_eq!(wait_end(&refused), Some(WaitEnd::Refused));
+    assert_eq!(
+        wait_end(&S::Stopped(StopReason::DeviceRevoked)),
+        Some(WaitEnd::Stopped(StopReason::DeviceRevoked))
+    );
+    let reconnecting = S::Reconnecting {
+        attempt: 3,
+        delay_ms: 1,
+    };
+    for s in [S::Connecting, S::Connected, reconnecting] {
+        assert_eq!(wait_end(&s), None, "{s:?}");
+    }
+}
+
 /// Enrol this install for real: its own key is the root of a pinned own
 /// log, so the client starts and opens its socket.
 fn enrolled_with_key(path: &Path, store: &MemoryStore) {

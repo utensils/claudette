@@ -174,6 +174,8 @@ export function connectionLabelKey(status: RelayStatus): SettingsKey {
       return "relay_connection_connecting";
     case "reconnecting":
       return "relay_connection_reconnecting";
+    case "refused":
+      return "relay_connection_refused";
     default:
       return status.stop_reason ? STOP_LABEL[status.stop_reason] : "relay_connection_offline";
   }

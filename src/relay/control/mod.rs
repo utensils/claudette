@@ -1272,6 +1272,7 @@ fn connection_view(s: &ConnectionState) -> ConnectionView {
         ConnectionState::Connecting => ConnectionView::Connecting,
         ConnectionState::Connected => ConnectionView::Connected,
         ConnectionState::Reconnecting { .. } => ConnectionView::Reconnecting,
+        ConnectionState::Refused { .. } => ConnectionView::Refused,
         ConnectionState::Stopped(_) => ConnectionView::Offline,
     }
 }

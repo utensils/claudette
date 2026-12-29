@@ -10,7 +10,9 @@
 //! - matches `phx_reply` frames to pushes by `ref`, with a timeout;
 //! - sends a heartbeat every 30 s and treats a missed heartbeat reply as
 //!   a dead socket;
-//! - reconnects with full-jitter exponential backoff (1 s to 60 s);
+//! - reconnects with full-jitter exponential backoff (1 s to 60 s), and
+//!   only about every 15 minutes while the relay keeps refusing the
+//!   socket for the same reason (`refusals`);
 //! - drops frames whose `join_ref` belongs to an earlier join of a topic.
 //!
 //! Frames over 1 MiB are refused by the WebSocket layer.
@@ -33,6 +35,7 @@ use tokio_tungstenite::tungstenite::{
 
 use super::error::{ErrorCode, RelayError, RemoteError};
 use super::http::Secret;
+use super::refusals::{self, Refusals};
 
 /// Phoenix serializer version in the socket URL (`vsn=2.0.0`).
 pub const PHOENIX_VSN: &str = "2.0.0";
@@ -46,6 +49,9 @@ pub struct ChannelsConfig {
     pub connect_timeout: Duration,
     pub backoff_min: Duration,
     pub backoff_max: Duration,
+    /// About how long to wait between attempts while the relay keeps
+    /// refusing the socket (`refusals`).
+    pub refused_retry: Duration,
     pub max_frame_bytes: usize,
 }
 
@@ -57,6 +63,7 @@ impl Default for ChannelsConfig {
             connect_timeout: Duration::from_secs(15),
             backoff_min: Duration::from_secs(1),
             backoff_max: Duration::from_secs(60),
+            refused_retry: Duration::from_secs(15 * 60),
             max_frame_bytes: 1_048_576,
         }
     }
@@ -104,7 +111,20 @@ pub const EVENT_BUFFER: usize = 4096;
 pub enum ConnectionState {
     Connecting,
     Connected,
-    Reconnecting { attempt: u32, delay_ms: u64 },
+    Reconnecting {
+        attempt: u32,
+        delay_ms: u64,
+    },
+    /// The relay refused the socket with this same code (for example
+    /// `signature_invalid`) many times in a row
+    /// (`refusals::MAX_SAME_REFUSALS`). The next attempt comes after a long
+    /// delay, and this stays the state while it runs. Nothing local is
+    /// wrong as far as this device can tell: its keys, tokens and pins
+    /// stay, and starting the client again tries again at once.
+    Refused {
+        code: String,
+        delay_ms: u64,
+    },
     Stopped(StopReason),
 }
 
@@ -514,8 +534,12 @@ impl Runner {
 
     async fn run(mut self) {
         let mut attempt: u32 = 0;
+        let mut streak = Refusals::default();
         while self.stop.is_none() {
-            let _ = self.state.send(ConnectionState::Connecting);
+            // A slow retry does not hide why the client is offline.
+            if streak.persistent().is_none() {
+                let _ = self.state.send(ConnectionState::Connecting);
+            }
             let target = match self.auth.prepare(attempt).await {
                 Ok(t) => Some(t),
                 Err(AuthFailure::Fatal(e)) => {
@@ -524,6 +548,7 @@ impl Runner {
                 }
                 Err(AuthFailure::Retry(why)) => {
                     tracing::debug!(target: "claudette::relay", %why, "socket auth not ready");
+                    streak.reset();
                     None
                 }
             };
@@ -544,6 +569,7 @@ impl Runner {
                     None => break,
                     Some(Ok(ws)) => {
                         attempt = 0;
+                        streak.reset();
                         let _ = self.state.send(ConnectionState::Connected);
                         self.leaving.store(false, Ordering::SeqCst);
                         self.link.send_replace(SocketLink::Open);
@@ -559,15 +585,21 @@ impl Runner {
                     }
                     Some(Err(ConnectError::Rejected { status, body })) => {
                         let code = rejection_code(body.as_deref());
-                        match self.auth.rejected(status, code, &target.token).await {
+                        match self
+                            .auth
+                            .rejected(status, code.clone(), &target.token)
+                            .await
+                        {
                             AuthFailure::Fatal(e) => self.stop = Some(StopReason::from_error(&e)),
                             AuthFailure::Retry(why) => {
                                 tracing::info!(target: "claudette::relay", status, %why, "relay refused socket");
+                                streak.refused(status, code);
                             }
                         }
                     }
                     Some(Err(ConnectError::Other(why))) => {
                         tracing::info!(target: "claudette::relay", %why, "relay socket connect failed");
+                        streak.reset();
                     }
                 }
             }
@@ -576,11 +608,19 @@ impl Runner {
             }
             // Fresh attempt counter after a successful session is 0, so
             // the first retry after a drop waits at most backoff_min.
-            let delay = backoff_delay(&self.config, attempt);
+            let code = streak.persistent().map(|c| c.as_str().to_string());
+            let delay = match code {
+                Some(_) => refusals::slow_delay(self.config.refused_retry),
+                None => backoff_delay(&self.config, attempt),
+            };
+            let delay_ms = delay.as_millis() as u64;
             attempt = attempt.saturating_add(1);
-            let _ = self.state.send(ConnectionState::Reconnecting {
-                attempt,
-                delay_ms: delay.as_millis() as u64,
+            let _ = self.state.send(match code {
+                Some(code) => {
+                    tracing::warn!(target: "claudette::relay", %code, delay_ms, "the relay keeps refusing this device's socket; retrying slowly");
+                    ConnectionState::Refused { code, delay_ms }
+                }
+                None => ConnectionState::Reconnecting { attempt, delay_ms },
             });
             let sleep = tokio::time::sleep(delay);
             tokio::pin!(sleep);

@@ -1,8 +1,8 @@
 //! The Phoenix Channels client against [`FakePhoenix`], which speaks v2
 //! frames and authenticates sockets per §7.2.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine;
@@ -24,6 +24,10 @@ use crate::relay::encoding::{b64, b64_decode_fixed};
 use crate::relay::error::{ErrorCode, RelayError};
 use crate::relay::http::{HttpBackend, HttpRequest, Method, Secret};
 use crate::relay::layouts::socket_auth;
+use crate::relay::refusals::MAX_SAME_REFUSALS;
+
+/// The real interval: the tests that wait for it pause the clock.
+const REFUSED_RETRY: Duration = Duration::from_secs(15 * 60);
 
 pub(crate) fn fast_config() -> ChannelsConfig {
     ChannelsConfig {
@@ -32,6 +36,7 @@ pub(crate) fn fast_config() -> ChannelsConfig {
         connect_timeout: Duration::from_secs(2),
         backoff_min: Duration::from_millis(20),
         backoff_max: Duration::from_millis(100),
+        refused_retry: REFUSED_RETRY,
         max_frame_bytes: 1_048_576,
     }
 }
@@ -43,12 +48,32 @@ struct TestAuth {
     account: Uuid,
     token: Secret,
     prepared: AtomicU32,
+    /// Fail one attempt without a refusal, once the relay refused this
+    /// many.
+    blip: Mutex<Option<(usize, Blip)>>,
+}
+
+/// An attempt that fails before the relay can refuse it.
+#[derive(Clone, Copy)]
+enum Blip {
+    /// No nonce (the relay's HTTPS API did not answer).
+    Prepare,
+    /// The socket's address does not answer.
+    Connect,
 }
 
 #[async_trait::async_trait]
 impl SocketAuth for TestAuth {
     async fn prepare(&self, _attempt: u32) -> Result<SocketTarget, AuthFailure> {
         self.prepared.fetch_add(1, Ordering::SeqCst);
+        let refused = self.relay.lock().socket_rejections.len();
+        let blip = self.blip.lock().unwrap().take_if(|(at, _)| *at == refused);
+        let phoenix_url = match blip {
+            Some((_, Blip::Prepare)) => return Err(AuthFailure::Retry("no nonce".into())),
+            // Port 1: nothing listens there.
+            Some((_, Blip::Connect)) => "ws://127.0.0.1:1/socket",
+            None => &self.phoenix_url,
+        };
         let resp = self
             .relay
             .send(HttpRequest {
@@ -73,7 +98,7 @@ impl SocketAuth for TestAuth {
         Ok(SocketTarget {
             url: format!(
                 "{}?vsn=2.0.0&device_id={}&nonce={}&sig={}",
-                self.phoenix_url,
+                phoenix_url,
                 me.device_id(),
                 b64(&nonce),
                 b64(&sig)
@@ -119,6 +144,7 @@ async fn rig_with(config: ChannelsConfig) -> Rig {
         account: account(),
         token,
         prepared: AtomicU32::new(0),
+        blip: Mutex::new(None),
     });
     let client = ChannelsClient::start(config, auth.clone());
     let events = client.subscribe();
@@ -529,4 +555,162 @@ async fn shutdown_stops_the_task_and_closes_the_socket() {
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(r.phoenix.relay.lock().sockets.is_empty());
+}
+
+/// Wait for the slow retry and return its delay.
+async fn wait_refused(client: &ChannelsClient, expected: &str) -> Duration {
+    wait_state(client, |s| matches!(s, ConnectionState::Refused { .. })).await;
+    match client.state().borrow().clone() {
+        ConnectionState::Refused { code, delay_ms } => {
+            assert_eq!(code, expected);
+            Duration::from_millis(delay_ms)
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Let `by` pass on the paused clock, and every task that is due run.
+async fn pass(by: Duration) {
+    tokio::time::advance(by).await;
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// #1169: a refusal that does not fix itself is retried about every 15
+/// minutes after [`MAX_SAME_REFUSALS`] attempts, and not once in between.
+/// The state keeps saying why, during an attempt too.
+#[tokio::test]
+async fn the_same_refusal_over_and_over_is_retried_slowly() {
+    for code in ["signature_invalid", "nonce_invalid"] {
+        let r = rig().await;
+        r.phoenix.relay.lock().refuse_sockets = Some((code, u32::MAX));
+        r.phoenix.drop_all();
+        let mut delay = wait_refused(&r.client, code).await;
+        let rejections = || r.phoenix.relay.lock().socket_rejections.clone();
+        assert_eq!(
+            rejections(),
+            vec![code.to_string(); MAX_SAME_REFUSALS as usize]
+        );
+        let mut state = r.client.state();
+        state.mark_unchanged();
+        for retry in 1..=2 {
+            assert!(
+                delay >= REFUSED_RETRY.mul_f64(0.8) && delay <= REFUSED_RETRY.mul_f64(1.2),
+                "{delay:?}"
+            );
+            let prepared = r.auth.prepared.load(Ordering::SeqCst);
+            // Only the clock passes: nothing waits on a real socket here.
+            tokio::time::pause();
+            pass(delay - Duration::from_secs(10)).await;
+            assert_eq!(r.auth.prepared.load(Ordering::SeqCst), prepared);
+            pass(Duration::from_secs(11)).await;
+            assert_eq!(r.auth.prepared.load(Ordering::SeqCst), prepared + 1);
+            tokio::time::resume();
+            tokio::time::timeout(Duration::from_secs(5), state.changed())
+                .await
+                .expect("the attempt ended")
+                .unwrap();
+            assert!(
+                matches!(&*state.borrow_and_update(), ConnectionState::Refused { .. }),
+                "no other state in between"
+            );
+            assert_eq!(rejections().len() as u32, MAX_SAME_REFUSALS + retry);
+            delay = wait_refused(&r.client, code).await;
+        }
+    }
+}
+
+/// The first slow retry that succeeds ends the slow retry: the next drop is
+/// reconnected with the usual backoff, and the count starts at zero.
+#[tokio::test]
+async fn a_success_during_the_slow_retry_restores_the_backoff() {
+    let r = rig().await;
+    r.phoenix.relay.lock().refuse_sockets = Some(("nonce_invalid", MAX_SAME_REFUSALS));
+    r.phoenix.drop_all();
+    let delay = wait_refused(&r.client, "nonce_invalid").await;
+    tokio::time::pause();
+    pass(delay + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    wait_state(&r.client, |s| *s == ConnectionState::Connected).await;
+
+    let almost = MAX_SAME_REFUSALS - 1;
+    r.phoenix.relay.lock().refuse_sockets = Some(("nonce_invalid", almost));
+    r.phoenix.drop_all();
+    // In real time, so 15 minutes would not pass.
+    poll_until(|| r.phoenix.relay.lock().connections == 3).await;
+    wait_state(&r.client, |s| *s == ConnectionState::Connected).await;
+}
+
+/// A device revoked while its socket is only retried slowly still learns it:
+/// the next slow retry gets `device_revoked` and stops for good.
+#[tokio::test]
+async fn a_revocation_during_the_slow_retry_stops_the_client() {
+    let r = rig().await;
+    r.phoenix.relay.lock().refuse_sockets = Some(("signature_invalid", u32::MAX));
+    r.phoenix.drop_all();
+    let delay = wait_refused(&r.client, "signature_invalid").await;
+    r.phoenix
+        .relay
+        .lock()
+        .revoked_devices
+        .insert(device_b().public_identity().ed25519_public);
+    tokio::time::pause();
+    pass(delay + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    wait_state(&r.client, |s| {
+        *s == ConnectionState::Stopped(StopReason::DeviceRevoked)
+    })
+    .await;
+}
+
+/// A `403` with a code this client does not know keeps the usual backoff.
+#[tokio::test]
+async fn an_unknown_refusal_is_not_retried_slowly() {
+    let r = rig().await;
+    let refusals = 3 * MAX_SAME_REFUSALS;
+    r.phoenix.relay.lock().refuse_sockets = Some(("from_a_later_relay", refusals));
+    r.phoenix.drop_all();
+    poll_until(|| r.phoenix.relay.lock().connections == 2).await;
+    assert_eq!(
+        r.phoenix.relay.lock().socket_rejections.len() as u32,
+        refusals
+    );
+}
+
+/// One refusal fewer recovers by itself, and a socket that opened starts
+/// the count again.
+#[tokio::test]
+async fn refusals_that_end_before_the_bound_recover() {
+    let r = rig().await;
+    for round in 1..=2 {
+        let almost = MAX_SAME_REFUSALS - 1;
+        r.phoenix.relay.lock().refuse_sockets = Some(("nonce_invalid", almost));
+        r.phoenix.drop_all();
+        poll_until(|| {
+            let st = r.phoenix.relay.lock();
+            st.socket_rejections.len() as u32 == round * almost && st.connections as u32 > round
+        })
+        .await;
+        wait_state(&r.client, |s| *s == ConnectionState::Connected).await;
+    }
+}
+
+/// An attempt that failed for another reason in between starts the count
+/// again: the refusals may have the same passing cause.
+#[tokio::test]
+async fn another_failure_in_between_starts_the_count_again() {
+    for blip in [Blip::Prepare, Blip::Connect] {
+        let r = rig().await;
+        let almost = MAX_SAME_REFUSALS - 1;
+        *r.auth.blip.lock().unwrap() = Some((almost as usize, blip));
+        r.phoenix.relay.lock().refuse_sockets = Some(("nonce_invalid", 2 * almost));
+        r.phoenix.drop_all();
+        poll_until(|| r.phoenix.relay.lock().connections == 2).await;
+        assert!(r.auth.blip.lock().unwrap().is_none(), "the blip happened");
+        assert_eq!(
+            r.phoenix.relay.lock().socket_rejections.len() as u32,
+            2 * almost
+        );
+    }
 }

@@ -83,6 +83,16 @@ async fn start_device(phoenix: &FakePhoenix, instance: &str) -> Device {
 /// Start a device whose identity is test device A (§19), so tests can sign
 /// log records as it.
 async fn start_device_a(phoenix: &FakePhoenix, instance: &str) -> Device {
+    let d = start_device_with(phoenix, instance, store_with_a(phoenix, instance)).await;
+    assert_eq!(
+        d.client.device_id(),
+        device_a().public_identity().device_id()
+    );
+    d
+}
+
+/// A key store in which `instance` is test device A.
+pub(super) fn store_with_a(phoenix: &FakePhoenix, instance: &str) -> MemoryStore {
     let store = MemoryStore::new();
     let mut item = vec![1u8];
     item.extend(0u8..32);
@@ -96,18 +106,22 @@ async fn start_device_a(phoenix: &FakePhoenix, instance: &str) -> Device {
         &item,
     )
     .unwrap();
-    let d = start_device_with(phoenix, instance, store).await;
-    assert_eq!(
-        d.client.device_id(),
-        device_a().public_identity().device_id()
-    );
-    d
+    store
 }
 
 pub(super) async fn start_device_with(
     phoenix: &FakePhoenix,
     instance: &str,
     store: MemoryStore,
+) -> Device {
+    start_device_channels(phoenix, instance, store, client_config()).await
+}
+
+pub(super) async fn start_device_channels(
+    phoenix: &FakePhoenix,
+    instance: &str,
+    store: MemoryStore,
+    channels: ChannelsConfig,
 ) -> Device {
     let dir = tempfile::tempdir().unwrap();
     let path = db_with(dir.path(), Some("true"), phoenix.relay.origin.as_str());
@@ -121,7 +135,7 @@ pub(super) async fn start_device_with(
             identity_account: instance,
             db_path,
             app_version: "0.31.0-test".into(),
-            channels: client_config(),
+            channels,
             clock: None,
         })
     })
