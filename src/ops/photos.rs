@@ -135,6 +135,11 @@ fn too_large(n: usize) -> OpsError {
 pub const SEND_IN_PROGRESS: &str =
     "A send with this message_id is still in progress; retry in a moment";
 
+/// The reply to a repeat of a photo send that already reached the agent.
+pub fn duplicate_reply() -> serde_json::Value {
+    serde_json::json!({ "ok": true, "duplicate": true })
+}
+
 /// What [`SendOnce::begin`] decided.
 #[derive(Debug)]
 pub enum Begin<'a> {

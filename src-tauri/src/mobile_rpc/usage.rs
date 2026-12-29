@@ -215,7 +215,7 @@ where
         .map_err(|e| e.to_string())?
     {
         SendOutcome::Sent => Ok(json!({ "ok": true })),
-        SendOutcome::AlreadySent => Ok(json!({ "ok": true, "duplicate": true })),
+        SendOutcome::AlreadySent => Ok(photos::duplicate_reply()),
     }
 }
 

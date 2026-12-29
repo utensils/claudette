@@ -15,13 +15,20 @@
 //! The transports call [`normalize_params`] before the role check, then
 //! [`claim`] once the call is authorized and [`Pending::finish`] after the
 //! host ran it.
+//!
+//! A client that got no reply sends its prompt again under the same
+//! `message_id`. [`claim`] tells such a retry apart from someone taking
+//! the id: see [`ClaimError`].
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
 use crate::db::{AttributionRow, ClaimMessageError, Database};
 use crate::model::{Author, ChatMessage};
+use crate::ops::photos::SEND_IN_PROGRESS;
 use crate::remote_access::CallerContext;
 
 /// Setting (`"true"` / absent) that lets the agent's prompt name who sent
@@ -59,7 +66,7 @@ impl Action {
     /// The action a remote method performs, if it is attributed.
     pub fn of_method(method: &str) -> Option<Self> {
         match method {
-            "send_chat_message" => Some(Action::Prompt),
+            "send_chat_message" | "send_chat_photos" => Some(Action::Prompt),
             "steer_queued_chat_message" => Some(Action::Steer),
             "submit_agent_answer" => Some(Action::Answer),
             "submit_agent_approval" => Some(Action::Approval),
@@ -251,7 +258,14 @@ pub fn normalize_params(method: &str, params: &mut Value) {
 /// Why an attributed call was refused before it ran.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClaimError {
-    /// The message id is already used by another message.
+    /// The same sender's message is already stored in this chat: a retry
+    /// of a send that landed. Clients read this text as "already sent".
+    AlreadyStored,
+    /// The same sender's first send of this message is still running: the
+    /// client keeps the id and tries again.
+    InProgress,
+    /// The message id is used by another chat or another sender. Says
+    /// nothing about whose it is.
     MessageIdTaken,
     /// The host's database could not record the author.
     Unrecorded(String),
@@ -260,10 +274,125 @@ pub enum ClaimError {
 impl std::fmt::Display for ClaimError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            // The database's own text for a repeated id, which is what a
+            // host answered before messages had authors. Phones already
+            // released match on it (`messageId.ts`), so it is wire format.
+            ClaimError::AlreadyStored => f.write_str("UNIQUE constraint failed: chat_messages.id"),
+            // Phones match this one too.
+            ClaimError::InProgress => f.write_str(SEND_IN_PROGRESS),
             ClaimError::MessageIdTaken => f.write_str("That message id is already in use"),
             ClaimError::Unrecorded(e) => write!(f, "Could not record who sent this: {e}"),
         }
     }
+}
+
+/// A prompt or steer this process is running now.
+struct RunningSend {
+    row: AttributionRow,
+    /// A send that fails removes the message it stored, so a stored
+    /// message says nothing until the send ends.
+    unstores_on_failure: bool,
+}
+
+type RunningKey = (PathBuf, String);
+
+/// The running sends by (database, message id). In memory on purpose: a
+/// claim left in the database by a host that quit is not running, so a
+/// retry may take it over.
+static RUNNING: LazyLock<Mutex<HashMap<RunningKey, RunningSend>>> = LazyLock::new(Mutex::default);
+
+fn running() -> MutexGuard<'static, HashMap<RunningKey, RunningSend>> {
+    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps a send listed in [`RUNNING`] until dropped, also when the call
+/// is cancelled.
+#[derive(Debug)]
+struct RunningGuard(RunningKey);
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        running().remove(&self.0);
+    }
+}
+
+/// Whether `a` and `b` are the same sender's in the same chat. A paired
+/// device is known by its pairing, a relayed one by its account and
+/// device; names prove nothing.
+fn same_sender(a: &AttributionRow, b: &AttributionRow) -> bool {
+    a.chat_session_id == b.chat_session_id
+        && a.author_kind == b.author_kind
+        && match a.author_kind.as_str() {
+            "paired_device" => a.session_id.is_some() && a.session_id == b.session_id,
+            "relay" => {
+                a.device_id.is_some()
+                    && a.device_id == b.device_id
+                    && a.account_id == b.account_id
+                    && a.account_fingerprint == b.account_fingerprint
+            }
+            _ => false,
+        }
+}
+
+/// Claim `row`'s message id for a send that starts now. `Ok(None)`: the
+/// chat does not exist.
+fn claim_message(
+    db_path: &Path,
+    row: &AttributionRow,
+    message_id: &str,
+    unstores_on_failure: bool,
+) -> Result<Option<RunningGuard>, ClaimError> {
+    let db = Database::open(db_path).map_err(|e| ClaimError::Unrecorded(e.to_string()))?;
+    let key = (db_path.to_path_buf(), message_id.to_string());
+    // Held over the database claim, so two copies cannot both decide that
+    // nothing is running.
+    let mut running = running();
+    let first = running.get(&key);
+    if let Some(first) = first {
+        if !same_sender(&first.row, row) {
+            return Err(ClaimError::MessageIdTaken);
+        }
+        if first.unstores_on_failure {
+            return Err(ClaimError::InProgress);
+        }
+    }
+    let is_running = first.is_some();
+    // A claim nothing runs and no message was written under is what a
+    // failed send or a host that quit left: the sender's retry sends. Not
+    // for a steer: the host may still hold it queued.
+    let left_over = |held: &AttributionRow| {
+        let prompt = Action::Prompt.as_str();
+        !is_running && held.action == prompt && row.action == prompt && same_sender(held, row)
+    };
+    match db.claim_message_attribution_replacing(row, left_over) {
+        Ok(()) => {}
+        Err(ClaimMessageError::Stored {
+            attribution: Some(held),
+            chat_session_id,
+        }) if chat_session_id == row.chat_session_id && same_sender(&held, row) => {
+            return Err(ClaimError::AlreadyStored);
+        }
+        Err(ClaimMessageError::Claimed(_)) if is_running => return Err(ClaimError::InProgress),
+        Err(ClaimMessageError::Stored { .. } | ClaimMessageError::Claimed(_)) => {
+            return Err(ClaimError::MessageIdTaken);
+        }
+        // A chat that does not exist fails its foreign key. Any other
+        // constraint failure is an error.
+        Err(ClaimMessageError::Db(rusqlite::Error::SqliteFailure(e, _)))
+            if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY =>
+        {
+            return Ok(None);
+        }
+        Err(ClaimMessageError::Db(e)) => return Err(ClaimError::Unrecorded(e.to_string())),
+    }
+    running.insert(
+        key.clone(),
+        RunningSend {
+            row: row.clone(),
+            unstores_on_failure,
+        },
+    );
+    Ok(Some(RunningGuard(key)))
 }
 
 /// An attributed call between [`claim`] and [`Pending::finish`].
@@ -271,6 +400,9 @@ impl std::fmt::Display for ClaimError {
 pub struct Pending {
     db_path: PathBuf,
     row: AttributionRow,
+    /// Prompts and steers. Dropped last in [`Pending::finish`], once a
+    /// failed send's claim is gone.
+    _running: Option<RunningGuard>,
 }
 
 fn row_for(author: &Author, chat: &str, action: Action) -> AttributionRow {
@@ -351,25 +483,21 @@ pub fn claim(
     let author = Author::from_caller(caller);
     let mut row = row_for(&author, chat, action);
     row.session_id = Some(caller.session_id.clone());
+    let mut running = None;
     if action.creates_message() {
         let Some(message_id) = str_of(params, "message_id") else {
             // `normalize_params` always sets one; fail closed.
             return Err(ClaimError::Unrecorded("no message id".into()));
         };
         row.message_id = Some(message_id.to_string());
-        let db = Database::open(db_path).map_err(|e| ClaimError::Unrecorded(e.to_string()))?;
-        match db.claim_message_attribution(&row) {
-            Ok(()) => {}
-            Err(ClaimMessageError::Taken) => return Err(ClaimError::MessageIdTaken),
-            // A chat that does not exist fails its foreign key: the host
-            // refuses the call too, so let it give its own error. Any
-            // other constraint failure is an error.
-            Err(ClaimMessageError::Db(rusqlite::Error::SqliteFailure(e, _)))
-                if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY =>
-            {
-                return Ok(None);
-            }
-            Err(ClaimMessageError::Db(e)) => return Err(ClaimError::Unrecorded(e.to_string())),
+        // Photo sends (`ops::photos::send_once`) and the desktop's steers
+        // remove their message when they fail.
+        let unstores_on_failure = action == Action::Steer || method == "send_chat_photos";
+        running = claim_message(db_path, &row, message_id, unstores_on_failure)?;
+        if running.is_none() {
+            // The host refuses a call into a chat that does not exist too,
+            // so let it give its own error.
+            return Ok(None);
         }
     } else {
         let Some(tool_use_id) =
@@ -382,6 +510,7 @@ pub fn claim(
     Ok(Some(Pending {
         db_path: db_path.to_path_buf(),
         row,
+        _running: running,
     }))
 }
 

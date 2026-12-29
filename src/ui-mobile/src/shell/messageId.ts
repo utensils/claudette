@@ -22,7 +22,7 @@ export function takeId(state: MessageIdState): { id: string; repeat: boolean } {
   return { id: state.id, repeat: false };
 }
 
-/** The host's wording while the first photo send with this id is still running (A3): retry shortly, same id. */
+/** The host's wording while the first send with this id is still running: retry shortly, same id. */
 const STILL_RUNNING = /still in progress/i;
 
 /** Record how an attempt failed, so the next one reuses the id only when it should. */
@@ -38,16 +38,11 @@ export function settled(state: MessageIdState): void {
 }
 
 /**
- * The host's two ways to say a message id is taken: the key error of a host from before messages had
- * authors, and the refusal of one that records who sent each message (`ClaimError::MessageIdTaken` in
- * `src/attribution.rs`), which answers before it tries to store the row.
- */
-const ID_TAKEN = /UNIQUE constraint failed: chat_messages\.id|That message id is already in use/;
-
-/**
- * Whether a plain `send_chat_message` failure only says the first attempt already reached the host. Counts
- * only for a repeat of an attempt whose outcome was unknown, and only for the host's exact texts.
+ * Whether a plain `send_chat_message` failure only says the first attempt's row is already there. Counts
+ * only for a repeat of an attempt whose outcome was unknown, and only for the host's exact key error: the one
+ * text a host gives for a message that IS stored (`ClaimError::AlreadyStored` in `src/attribution.rs`). "That
+ * message id is already in use" is another chat's or sender's message, never this one.
  */
 export function alreadyStored(error: unknown, repeat: boolean): boolean {
-  return repeat && ID_TAKEN.test(toRpcError(error).message);
+  return repeat && /UNIQUE constraint failed: chat_messages\.id/.test(toRpcError(error).message);
 }

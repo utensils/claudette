@@ -32,8 +32,14 @@ pub struct AttributionRow {
 /// Why a message attribution was not claimed.
 #[derive(Debug)]
 pub enum ClaimMessageError {
-    /// A chat message or an attribution with this id already exists.
-    Taken,
+    /// A chat message with this id exists: the chat it is in, and its
+    /// attribution (`None`: the local user's).
+    Stored {
+        chat_session_id: String,
+        attribution: Option<Box<AttributionRow>>,
+    },
+    /// An attribution holds this id, and no message is written under it.
+    Claimed(Box<AttributionRow>),
     Db(rusqlite::Error),
 }
 
@@ -117,18 +123,35 @@ impl Database {
     /// attribution already uses the id: a caller must not be able to claim
     /// someone else's message.
     pub fn claim_message_attribution(&self, row: &AttributionRow) -> Result<(), ClaimMessageError> {
+        self.claim_message_attribution_replacing(row, |_| false)
+    }
+
+    /// [`Self::claim_message_attribution`], except that a claim no message
+    /// was written under is replaced when `replace` says so of it.
+    pub fn claim_message_attribution_replacing(
+        &self,
+        row: &AttributionRow,
+        replace: impl FnOnce(&AttributionRow) -> bool,
+    ) -> Result<(), ClaimMessageError> {
         let Some(message_id) = row.message_id.as_deref() else {
-            return Err(ClaimMessageError::Taken);
+            return Err(invalid("message id", "").into());
         };
         let tx = self.conn.unchecked_transaction()?;
-        let taken: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM chat_messages WHERE id = ?1) \
-                 OR EXISTS (SELECT 1 FROM chat_attributions WHERE message_id = ?1)",
-            params![message_id],
-            |r| r.get(0),
-        )?;
-        if taken {
-            return Err(ClaimMessageError::Taken);
+        let held = self.message_attributions(&[message_id])?.remove(message_id);
+        if let Some(chat_session_id) = self.chat_session_of_message(message_id)? {
+            return Err(ClaimMessageError::Stored {
+                chat_session_id,
+                attribution: held.map(Box::new),
+            });
+        }
+        if let Some(held) = held {
+            if !replace(&held) {
+                return Err(ClaimMessageError::Claimed(Box::new(held)));
+            }
+            tx.execute(
+                "DELETE FROM chat_attributions WHERE message_id = ?1",
+                params![message_id],
+            )?;
         }
         self.insert_attribution(row, false)?;
         tx.commit()?;

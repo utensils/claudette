@@ -813,13 +813,12 @@ async fn role_and_scope_changes_reach_a_live_session() {
         json!(s.kim_account.to_string())
     );
     assert_eq!(sent["author"]["own_account"], false);
-    // A message id already used is refused before the host runs it.
+    // Kim's own repeat of a stored message is answered before the host runs
+    // it, with the text a phone reads as "already sent".
     let before = s.account.host.calls().len();
     let v = rpc(&kim, "send_chat_message", prompt).await;
-    assert!(
-        v["error"]["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("already in use")),
+    assert_eq!(
+        v["error"]["message"], "UNIQUE constraint failed: chat_messages.id",
         "{v}"
     );
     assert_eq!(

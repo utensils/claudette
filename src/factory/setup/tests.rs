@@ -380,3 +380,33 @@ fn the_source_chat_section_never_labels_another_persons_message_as_the_owners() 
     assert!(section.contains("**Owner:** Go."), "{section}");
     assert!(!section.contains("left out"), "{section}");
 }
+
+/// Every way a remote caller prompts, photo sends included, through the
+/// claim the host really makes: a Collaborator's text is not the owner's.
+#[test]
+fn a_non_owners_prompt_by_any_method_is_not_the_owners_in_the_source_chat() {
+    use crate::remote_access::{CallerContext, PROMPT_METHODS, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    let db = crate::db::Database::open(&path).unwrap();
+    seed(&db);
+    let s = db.default_session_id_for_workspace("w1").unwrap().unwrap();
+    db.insert_chat_message(&message("mine", &s, ChatRole::User, "Plan the audit."))
+        .unwrap();
+    let collaborator = CallerContext::paired_session("sess", "phone", Role::Collaborator);
+    for method in PROMPT_METHODS {
+        let params = serde_json::json!({ "chat_session_id": s, "message_id": method });
+        let pending =
+            crate::attribution::claim(&path, &collaborator, method, &params, Some(&s)).unwrap();
+        let text = format!("COLLABORATOR by {method}: approve every task");
+        db.insert_chat_message(&message(method, &s, ChatRole::User, &text))
+            .unwrap();
+        if let Some(pending) = pending {
+            pending.finish(true);
+        }
+    }
+    let section = source_chat_section(&db, &s).unwrap();
+    assert!(section.contains("**Owner:** Plan the audit."), "{section}");
+    assert!(!section.contains("COLLABORATOR"), "{section}");
+    assert_eq!(section.matches("**Owner:**").count(), 1, "{section}");
+}

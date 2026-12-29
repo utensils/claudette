@@ -14,6 +14,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use claudette::attribution::ClaimError;
 use claudette::db::Database;
 use claudette::remote_access::scope::{self, ScopeEnv};
 use claudette::remote_access::{self, AccessDenied, AuthorizedCall, CallerContext};
@@ -181,9 +182,10 @@ pub async fn authorize_session_call(
 
 /// Run an authorized call on `host`, recording its author when it is a
 /// prompt, steer, answer or approval (#1127). The author comes from the
-/// call's caller. A prompt whose message id is already taken is refused
-/// before it runs. Hosts without a database ([`RpcHost::db_path`]) record
-/// nothing.
+/// call's caller. A prompt whose message id is already taken is answered
+/// before it runs: with an error ([`claudette::attribution::ClaimError`]),
+/// or for a photo send that already landed with its `duplicate` reply.
+/// Hosts without a database ([`RpcHost::db_path`]) record nothing.
 pub async fn dispatch_attributed(
     host: &dyn RpcHost,
     call: AuthorizedCall,
@@ -191,18 +193,26 @@ pub async fn dispatch_attributed(
     let pending = match host.db_path() {
         Some(db_path) if claudette::attribution::Action::of_method(call.method()).is_some() => {
             let chat = attributed_chat(host, call.method(), call.params());
-            claudette::attribution::claim(
+            let claimed = claudette::attribution::claim(
                 &db_path,
                 call.caller(),
                 call.method(),
                 call.params(),
                 chat.as_deref(),
-            )
-            .map_err(|e| claudette::rpc::RpcError {
-                code: -1,
-                message: e.to_string(),
-                data: None,
-            })?
+            );
+            match claimed {
+                Ok(pending) => pending,
+                Err(ClaimError::AlreadyStored) if call.method() == "send_chat_photos" => {
+                    return Ok(claudette::ops::photos::duplicate_reply());
+                }
+                Err(e) => {
+                    return Err(claudette::rpc::RpcError {
+                        code: -1,
+                        message: e.to_string(),
+                        data: None,
+                    });
+                }
+            }
         }
         _ => None,
     };
@@ -215,7 +225,7 @@ pub async fn dispatch_attributed(
 
 /// The chat an attributed call acts on, read as `host` reads it.
 fn attributed_chat(host: &dyn RpcHost, method: &str, params: &serde_json::Value) -> Option<String> {
-    if matches!(method, "send_chat_message" | "steer_queued_chat_message") {
+    if method == "steer_queued_chat_message" || remote_access::is_prompt_method(method) {
         host.prompted_chat(method, params)
     } else {
         chat_id_preferring(params, "chat_session_id", "session_id")

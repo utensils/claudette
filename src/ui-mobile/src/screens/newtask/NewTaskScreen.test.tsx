@@ -329,6 +329,63 @@ describe("start", () => {
     expect(a.params.message_id).toBe(b.params.message_id);
   });
 
+  it("really sends again when the unanswered first send was still running and then failed", async () => {
+    const onStarted = vi.fn();
+    // The host's answers in order: no reply; the first send still runs; it failed, so this one is stored.
+    const answers: unknown[] = [
+      { kind: "offline", connection_id: "saved-1", message: "The connection dropped" },
+      "A send with this message_id is still in progress; retry in a moment",
+    ];
+    const stored: unknown[] = [];
+    const { host, renderUi } = await setup({
+      configure: (h) =>
+        h.reply("send_chat_message", (p) => {
+          if (answers.length > 0) throw answers.shift();
+          stored.push(p.message_id);
+          return { ok: true };
+        }),
+    });
+    renderUi(ui({ onStarted }));
+    await describe_("Go");
+    await userEvent.click(await waitFor(() => start()));
+    await screen.findByText("The connection dropped");
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }));
+    await screen.findByText(/still in progress/);
+    expect(onStarted).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const ids = host.rpcCalls("send_chat_message").map((c) => c.params.message_id);
+    expect(ids).toEqual([ids[0], ids[0], ids[0]]);
+    expect(stored).toEqual([ids[0]]);
+  });
+
+  it("does not take a refused id for a sent message", async () => {
+    const onStarted = vi.fn();
+    const answers: unknown[] = [
+      { kind: "offline", connection_id: "saved-1", message: "The connection dropped" },
+      "That message id is already in use",
+    ];
+    const { host, renderUi } = await setup({
+      configure: (h) =>
+        h.reply("send_chat_message", () => {
+          if (answers.length > 0) throw answers.shift();
+          return { ok: true };
+        }),
+    });
+    renderUi(ui({ onStarted }));
+    await describe_("Go");
+    await userEvent.click(await waitFor(() => start()));
+    await screen.findByText("The connection dropped");
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }));
+    await screen.findByText("That message id is already in use");
+    expect(onStarted).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Send again" }));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    const [a, b, c] = host.rpcCalls("send_chat_message").map((call) => call.params.message_id);
+    expect(b).toBe(a);
+    expect(c).not.toBe(a);
+  });
+
   it("locks the repository once the workspace exists, and edited text is a new message", async () => {
     const store = storingHost(["lost_reply", "ok"]);
     const { host, renderUi } = await setup({ configure: (h) => h.reply("send_chat_message", store.handler) });

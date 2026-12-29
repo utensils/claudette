@@ -46,15 +46,16 @@ pub const FACTORY_PROMPT_METHODS: &[&str] = &[
 pub const FACTORY_VERDICT_METHODS: &[&str] = &["submit_agent_approval", "submit_plan_approval"];
 
 /// Hosts disagree on which spelling of the chat id wins, so each one
-/// present is checked.
-const CHAT_KEYS: &[&str] = &["chat_session_id", "session_id"];
+/// present is checked: the ones the scope check reads (`scope.rs`).
+const CHAT_KEYS: &[&str] = &["chat_session_id", "session_id", "chatSessionId"];
 
 /// Everything a verdict may carry besides its note: which chat, which
-/// request, the verdict and the agent's own option id. Both spellings of
-/// each, as the hosts read them.
+/// request, the verdict and the agent's own option id. Every spelling of
+/// each that a check reads.
 const DENIAL_KEYS: &[&str] = &[
     "chat_session_id",
     "session_id",
+    "chatSessionId",
     "tool_use_id",
     "toolUseId",
     "approved",
@@ -322,6 +323,8 @@ mod tests {
         for params in [
             json!({ "chat_session_id": PLAIN, "session_id": REVIEWER }),
             json!({ "chat_session_id": REVIEWER, "session_id": PLAIN }),
+            json!({ "chat_session_id": PLAIN, "chatSessionId": REVIEWER }),
+            json!({ "chatSessionId": REVIEWER }),
         ] {
             assert!(
                 check_factory_prompt(&caller, &path, "send_chat_message", &params).is_err(),
