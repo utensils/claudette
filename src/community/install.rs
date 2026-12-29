@@ -28,8 +28,11 @@ use std::path::{Component, Path, PathBuf};
 
 use flate2::read::GzDecoder;
 
-use super::types::{ContributionKind, ContributionSource, InstallSource, InstalledMeta};
+use super::types::{
+    ContributionKind, ContributionSource, InstallSource, InstalledMeta, PluginKindWire,
+};
 use super::verify::{self, VerifyError};
+use crate::plugin_runtime::manifest::{PluginKind, parse_manifest};
 
 #[derive(Debug)]
 pub enum InstallError {
@@ -55,6 +58,9 @@ pub enum InstallError {
     },
     Verify(VerifyError),
     MetaJson(serde_json::Error),
+    /// The contribution's `plugin.json` breaks the rules of the kind it was
+    /// listed as. Only decision plugins are checked.
+    InvalidManifest(String),
 }
 
 impl std::fmt::Display for InstallError {
@@ -79,6 +85,7 @@ impl std::fmt::Display for InstallError {
             ),
             Self::Verify(e) => write!(f, "content verification failed: {e}"),
             Self::MetaJson(e) => write!(f, "could not serialize install metadata: {e}"),
+            Self::InvalidManifest(msg) => write!(f, "plugin refused: {msg}"),
         }
     }
 }
@@ -196,6 +203,7 @@ pub fn install(
 
     // Verify content hash before publishing.
     verify::verify(&staging_dir, plan.source.sha256())?;
+    check_decision_manifest(plan, &staging_dir)?;
 
     // Write the install metadata sidecar.
     write_install_meta(&staging_dir, plan)?;
@@ -231,6 +239,30 @@ pub fn install(
     let _ = staging.keep();
 
     Ok(target)
+}
+
+/// A contribution listed as a decision plugin is offered to the user as one
+/// that can do nothing but answer, so the files must say the same: a manifest
+/// of another kind would run with the full host.
+fn check_decision_manifest(plan: &InstallPlan, dir: &Path) -> Result<(), InstallError> {
+    if plan.kind != ContributionKind::Plugin(PluginKindWire::Decision) {
+        return Ok(());
+    }
+    if !plan.granted_capabilities.is_empty() {
+        return Err(InstallError::InvalidManifest(format!(
+            "decision plugin '{}' must not ask for commands",
+            plan.ident
+        )));
+    }
+    let manifest =
+        parse_manifest(&dir.join("plugin.json")).map_err(InstallError::InvalidManifest)?;
+    if manifest.kind != PluginKind::Decision {
+        return Err(InstallError::InvalidManifest(format!(
+            "'{}' is listed as a decision plugin but its manifest says otherwise",
+            plan.ident
+        )));
+    }
+    Ok(())
 }
 
 /// Remove a previously-installed contribution. No-op if not present.
@@ -536,7 +568,6 @@ fn ensure_dir(p: &Path, seen: &mut HashSet<PathBuf>) -> Result<(), InstallError>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::community::types::{ContributionKind, PluginKindWire};
     use flate2::Compression;
     use flate2::write::GzEncoder;
     use std::io::Write;

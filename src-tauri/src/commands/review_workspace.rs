@@ -133,6 +133,7 @@ async fn create_inner(
     let prefix = resolve_branch_prefix(&prefix_mode, &prefix_custom).await;
     let worktree_base = state.worktree_base_dir.read().await.clone();
     let host = AppReviewHost {
+        app,
         state,
         provider: &provider,
         info: super::scm::make_workspace_info_for_repo(&repo),
@@ -190,7 +191,13 @@ async fn create_inner(
         out.outcome != ReviewOutcome::AlreadyRunning,
         out.head_sha.as_deref(),
     ) {
+        let changes = harness_changes(&db, session, backend_id.as_deref(), model.as_deref())?;
         drop(db);
+        if changes {
+            // It ends every agent of the workspace, which bots must not count
+            // as a failure.
+            super::workflow::stop_workspace_runs(app, &out.workspace.id).await;
+        }
         put_on_agent(
             state,
             &out.workspace.id,
@@ -366,6 +373,7 @@ fn choose_agent(
 }
 
 struct AppReviewHost<'a> {
+    app: &'a AppHandle,
     state: &'a AppState,
     provider: &'a str,
     info: WorkspaceInfo,
@@ -374,6 +382,8 @@ struct AppReviewHost<'a> {
 #[async_trait]
 impl StopSessions for AppReviewHost<'_> {
     async fn stop_sessions(&self, workspace_id: &str) -> Result<(), String> {
+        // Before their agents end, or the runs count as failed.
+        super::workflow::stop_workspace_runs(self.app, workspace_id).await;
         super::workspace_code_trust::WorkspaceSessions(self.state)
             .stop_sessions(workspace_id)
             .await
@@ -419,6 +429,7 @@ fn session_is_busy(chat_session_id: &str, session: &AgentSessionState) -> bool {
     session.active_pid.is_some()
         || !session.running_background_tasks.is_empty()
         || session.background_wake_active
+        || session.teardown.is_running()
         || REVIEWS.has_live_children(chat_session_id, Instant::now())
 }
 

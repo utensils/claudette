@@ -370,7 +370,13 @@ impl Database {
             .collect()
     }
 
-    pub fn next_agent_schedule_fire_at(&self) -> Result<Option<String>, rusqlite::Error> {
+    /// When the next task fires, leaving out the tasks in `held`: due ones
+    /// that the scheduler keeps back for now.
+    pub fn next_agent_schedule_fire_at(
+        &self,
+        held: &[String],
+    ) -> Result<Option<String>, rusqlite::Error> {
+        let held = serde_json::to_string(held).unwrap_or_else(|_| "[]".into());
         self.conn
             .query_row(
                 "SELECT t.next_fire_at
@@ -379,6 +385,7 @@ impl Database {
                  LEFT JOIN workspaces w ON w.id = t.workspace_id
                  WHERE t.enabled = 1
                    AND t.next_fire_at IS NOT NULL
+                   AND t.id NOT IN (SELECT value FROM json_each(?1))
                    AND (
                        t.create_new_workspace = 1
                        OR (
@@ -391,7 +398,7 @@ impl Database {
                    )
                  ORDER BY t.next_fire_at
                  LIMIT 1",
-                [],
+                params![held],
                 |row| row.get(0),
             )
             .optional()
@@ -622,6 +629,34 @@ impl Database {
             params![id, next_fire_at.to_rfc3339(), now.to_rfc3339()],
         )?;
         self.get_agent_scheduled_task(id)
+    }
+
+    /// Undo [`Self::mark_agent_scheduled_task_fired`] at `fired_at` for a
+    /// prompt that was not sent, and fire the task at `again_at` instead.
+    /// Does nothing (0) when somebody changed the task meanwhile, above all
+    /// when the user turned it off.
+    pub fn put_off_agent_scheduled_task(
+        &self,
+        task: &ScheduledTask,
+        fired_at: DateTime<Utc>,
+        again_at: DateTime<Utc>,
+    ) -> Result<usize, rusqlite::Error> {
+        let fires_again = task.kind == ScheduledTaskKind::Cron && task.recurring;
+        self.conn.execute(
+            "UPDATE agent_scheduled_tasks
+             SET enabled = 1, next_fire_at = ?3, last_fired_at = ?4
+             WHERE id = ?1
+               AND last_fired_at = ?2 AND updated_at = ?2
+               AND enabled = ?5
+               AND disabled_reason IS NULL",
+            params![
+                task.id,
+                fired_at.to_rfc3339(),
+                again_at.to_rfc3339(),
+                task.last_fired_at,
+                fires_again
+            ],
+        )
     }
 
     /// Record one fire of a task and prune its history to the newest
@@ -879,6 +914,66 @@ mod tests {
         assert!(resume_fire_time(&fired, Utc::now()).is_err());
     }
 
+    /// A prompt that met a bot goes out later, unless the user turned it off
+    /// between the fire and the refusal.
+    #[test]
+    fn a_task_is_put_off_unless_it_was_changed_meanwhile() {
+        let (db, session) = db_with_session();
+        let target = ScheduleTarget::Session(session.id.clone());
+        let past = Utc::now() - chrono::Duration::minutes(1);
+        let wakeup = || {
+            db.create_agent_wakeup(&target, past, "later", None, None, None)
+                .unwrap()
+        };
+        let cron = || {
+            let task = db
+                .create_agent_cron_task(&target, None, "0 * * * *", "check", true, None, None)
+                .unwrap();
+            db.record_agent_scheduled_task_failure(&task.id, past, "boom")
+                .unwrap();
+            db.conn
+                .execute(
+                    "UPDATE agent_scheduled_tasks SET next_fire_at = ?2 WHERE id = ?1",
+                    params![task.id, past.to_rfc3339()],
+                )
+                .unwrap();
+            db.get_agent_scheduled_task(&task.id).unwrap().unwrap()
+        };
+        let read = |id: &str| db.get_agent_scheduled_task(id).unwrap().unwrap();
+        for task in [wakeup(), cron()] {
+            let now = Utc::now();
+            let again = now + chrono::Duration::seconds(15);
+            assert_eq!(db.mark_agent_scheduled_task_fired(&task, now).unwrap(), 1);
+            assert_eq!(
+                db.put_off_agent_scheduled_task(&task, now, again).unwrap(),
+                1
+            );
+            let put_off = read(&task.id);
+            assert!(put_off.enabled);
+            assert_eq!(put_off.next_fire_at, Some(again.to_rfc3339()));
+            assert_eq!(put_off.last_fired_at, None, "it did not fire");
+            assert_eq!(put_off.failure_count, task.failure_count);
+            assert_eq!(put_off.last_error, task.last_error);
+        }
+        for task in [wakeup(), cron()] {
+            let now = Utc::now();
+            db.mark_agent_scheduled_task_fired(&task, now).unwrap();
+            let paused = db
+                .pause_agent_scheduled_task(&task.id, now + chrono::Duration::milliseconds(1))
+                .unwrap()
+                .unwrap();
+            let again = now + chrono::Duration::seconds(15);
+            assert_eq!(
+                db.put_off_agent_scheduled_task(&task, now, again).unwrap(),
+                0
+            );
+            let after = read(&task.id);
+            assert!(!after.enabled, "it stays off");
+            assert_eq!(after.next_fire_at, None);
+            assert_eq!(after.disabled_reason, paused.disabled_reason);
+        }
+    }
+
     #[test]
     fn records_runs_newest_first_and_prunes() {
         let (db, session) = db_with_session();
@@ -1134,7 +1229,7 @@ mod tests {
         // Asleep: not due, and not the scheduler's next deadline (a past
         // deadline would spin the scheduler loop at its 250ms floor).
         assert!(db.due_agent_scheduled_tasks(now).unwrap().is_empty());
-        assert!(db.next_agent_schedule_fire_at().unwrap().is_none());
+        assert!(db.next_agent_schedule_fire_at(&[]).unwrap().is_none());
         // ...and not disabled either: sleep only holds the task.
         let disabled = db
             .disable_due_agent_scheduled_tasks_without_worktrees(now, "workspace_unavailable", "x")
@@ -1207,7 +1302,7 @@ mod tests {
             "invalid scheduled tasks must not keep returning as due",
         );
         assert!(
-            db.next_agent_schedule_fire_at().unwrap().is_none(),
+            db.next_agent_schedule_fire_at(&[]).unwrap().is_none(),
             "invalid scheduled tasks must not keep the scheduler deadline in the past",
         );
 
@@ -1373,7 +1468,7 @@ mod tests {
         let due = db.due_agent_scheduled_tasks(now).unwrap();
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].id, wakeup.id);
-        assert!(db.next_agent_schedule_fire_at().unwrap().is_some());
+        assert!(db.next_agent_schedule_fire_at(&[]).unwrap().is_some());
 
         // Must NOT be disabled by the missing-worktree sweep.
         let disabled = db

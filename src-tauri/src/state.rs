@@ -18,6 +18,7 @@ use claudette::scm::repo_list::RepoScmListsCache;
 use claudette::scm::types::{CiCheck, CiOverallStatus, PullRequest};
 use serde::{Deserialize, Serialize};
 
+use crate::agents::Agents;
 use crate::boot_probation::BootProbationState;
 use crate::commands::agent_backends::BackendGateway;
 use crate::commands::apps::DetectedApp;
@@ -130,6 +131,43 @@ impl ClaudeRemoteControlStatus {
     }
 }
 
+/// Says that somebody is killing a session's processes, and that it must not
+/// count as idle: the agent is gone at once, but its commands may take a while.
+///
+/// Only the [`TeardownGuard`] of whoever kills ends it. What else happens to
+/// the session, such as the clean-up after its agent exited, cannot.
+#[derive(Default)]
+pub struct Teardown(std::sync::Arc<()>);
+
+/// Keep it until the processes are gone.
+#[must_use = "the session counts as idle once this is dropped"]
+pub struct TeardownGuard {
+    running: Option<std::sync::Arc<()>>,
+    workspace_id: String,
+}
+
+impl Drop for TeardownGuard {
+    fn drop(&mut self) {
+        self.running = None;
+        // Not every holder has the map of agents locked, which tells it else.
+        crate::commands::workflow::turn::may_be_free(&self.workspace_id);
+    }
+}
+
+impl Teardown {
+    /// `workspace_id` is the session's.
+    pub fn begin(&self, workspace_id: &str) -> TeardownGuard {
+        TeardownGuard {
+            running: Some(self.0.clone()),
+            workspace_id: workspace_id.to_string(),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        std::sync::Arc::strong_count(&self.0) > 1
+    }
+}
+
 /// Per-session agent state managed on the Rust side. One of these per
 /// active chat session (i.e. per tab). The parent workspace is tracked so
 /// tray/notification code can aggregate across sessions in the same worktree.
@@ -213,6 +251,8 @@ pub struct AgentSessionState {
     /// True while Claudette has an internal wake turn queued/running to let
     /// Claude Code drain task-notification messages for background jobs.
     pub background_wake_active: bool,
+    /// Whether the session's processes are being killed. See [`Teardown`].
+    pub teardown: Teardown,
     /// Trusted output files reported by Claude Code's Bash tool result when a
     /// background task is bound. Task notifications can echo an output-file
     /// path, but the wake-up prompt only reads paths that were first observed
@@ -479,7 +519,7 @@ pub struct AppState {
     /// Agent sessions keyed by `chat_sessions.id` (the tab/session id).
     /// Each value carries its owning `workspace_id` for reverse lookups
     /// (tray aggregation, notifications, worktree path resolution).
-    pub agents: RwLock<HashMap<String, AgentSessionState>>,
+    pub agents: Agents,
     pub(crate) session_startup: SessionStartup,
     /// Active PTY processes keyed by pty_id.
     pub ptys: RwLock<HashMap<u64, PtyHandle>>,
@@ -685,7 +725,7 @@ impl AppState {
         Self {
             db_path,
             worktree_base_dir: RwLock::new(worktree_base_dir),
-            agents: RwLock::new(HashMap::new()),
+            agents: Agents::new(crate::commands::workflow::turn::may_be_free),
             session_startup: SessionStartup::default(),
             ptys: RwLock::new(HashMap::new()),
             agent_task_tailers: RwLock::new(HashMap::new()),

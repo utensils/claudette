@@ -249,6 +249,12 @@ const PREVIOUS_TURN_RELEASE_WAIT: Duration = Duration::from_secs(2);
 const PREVIOUS_TURN_RELEASE_POLL: Duration = Duration::from_millis(50);
 
 async fn claim_turn(app: &AppHandle, chat_session_id: &str, pid: u32) -> bool {
+    // Refused, its process is gone, and nothing is left to watch.
+    let Some(_begun) =
+        crate::commands::workflow::turn::begin_observed_turn(app, chat_session_id, pid).await
+    else {
+        return false;
+    };
     let app_state = app.state::<AppState>();
     let deadline = tokio::time::Instant::now() + PREVIOUS_TURN_RELEASE_WAIT;
     loop {

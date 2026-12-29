@@ -28,6 +28,7 @@ mod repository_input;
 mod terminal_tab;
 pub mod turn_usage;
 pub mod usage_breakdown;
+pub mod workflow;
 mod workspace;
 
 pub use agent_conclusion::AgentConclusion;

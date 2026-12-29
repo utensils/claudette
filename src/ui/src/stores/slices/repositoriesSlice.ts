@@ -1,4 +1,6 @@
 import type { StateCreator } from "zustand";
+import { withoutBotRuns } from "./botsSlice";
+import { withoutComposerState } from "./composerDraftSlice";
 import type { Repository } from "../../types";
 import type { AppState } from "../useAppStore";
 
@@ -54,9 +56,6 @@ export const createRepositoriesSlice: StateCreator<
       }
       const newDiffTabs = { ...s.diffTabsByWorkspace };
       const newDiffSelection = { ...s.diffSelectionByWorkspace };
-      const newChatDrafts = { ...s.chatDrafts };
-      const newDocRefs = { ...s.composerDocRefs };
-      const newPastedTexts = { ...s.composerPastedTextBySession };
       // Mirror `removeWorkspace`'s SCM cleanup so deleting a repository
       // doesn't leave orphaned PR/CI cache entries pinned in the store.
       const newScmSummary = { ...s.scmSummary };
@@ -66,11 +65,6 @@ export const createRepositoriesSlice: StateCreator<
         delete newDiffSelection[wsId];
         delete newScmSummary[wsId];
         delete newScmDetails[wsId];
-        for (const session of s.sessionsByWorkspace[wsId] ?? []) {
-          delete newChatDrafts[session.id];
-          delete newDocRefs[session.id];
-          delete newPastedTexts[session.id];
-        }
       }
       return {
         repositories: s.repositories.filter((r) => r.id !== id),
@@ -89,9 +83,13 @@ export const createRepositoriesSlice: StateCreator<
         activeTerminalPaneId: newActivePane,
         diffTabsByWorkspace: newDiffTabs,
         diffSelectionByWorkspace: newDiffSelection,
-        chatDrafts: newChatDrafts,
-        composerDocRefs: newDocRefs,
-        composerPastedTextBySession: newPastedTexts,
+        ...withoutBotRuns(s, removedWsIds),
+        ...withoutComposerState(
+          s,
+          [...removedWsIds].flatMap((wsId) =>
+            (s.sessionsByWorkspace[wsId] ?? []).map((session) => session.id),
+          ),
+        ),
         scmSummary: newScmSummary,
         scmDetails: newScmDetails,
       };

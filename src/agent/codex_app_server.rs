@@ -346,6 +346,13 @@ impl CodexAppServerSession {
         }
     }
 
+    /// A test session that keeps its process's stdin open, as a real one does.
+    #[doc(hidden)]
+    pub fn with_stdin_for_test(mut self, stdin: tokio::process::ChildStdin) -> Self {
+        self.stdin = Some(Arc::new(tokio::sync::Mutex::new(stdin)));
+        self
+    }
+
     pub fn pid(&self) -> u32 {
         self.pid
     }

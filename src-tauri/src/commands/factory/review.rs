@@ -22,7 +22,8 @@
 //! not already reviewing, recorded as a `fallback_used` note; with none,
 //! its run settles failed with `backend_unavailable`. A failed send is
 //! retried once on such a fallback in a fresh tab; the abandoned tab is
-//! archived and stays capped at `review` (D31).
+//! archived and stays capped at `review` (D31). That holds as well for a
+//! first prompt that waited for a bot (`waiting_sends.rs`).
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -39,11 +40,12 @@ use claudette::factory::review_merge::{
 };
 use claudette::factory::review_rounds::{self as rounds, RoundOpened};
 use claudette::factory::runs::PlanRun;
+use claudette::factory::waiting_sends::Standby;
 use claudette::factory::{FactoryError, orchestration, state as fstate};
 use claudette::model::{Factory, FactoryRun, FactoryTask, RecipeAgent, RoleKind, Workspace};
 
 use super::host::BackendCheck;
-use super::host::{Host, TauriHost};
+use super::host::{Host, SendSpec, TauriHost};
 use super::orchestrator::{
     OrchResult, OrchestratorError, SpawnedRun, SpawningGuard, WorkWorkspace, after_restore,
     base_branch, case_insensitive_paths, codes, db_ok, deadline, effective_task_base_branch,
@@ -641,6 +643,94 @@ fn plan_member<'a>(
     Ok(planned.expect("a planned member"))
 }
 
+/// A run on its fallback agent, whose new session has no prompt yet.
+pub(super) struct MovedRun {
+    pub run: FactoryRun,
+    pub session: String,
+    pub agent: RecipeAgent,
+    pub spec: SendSpec,
+}
+
+/// The agents a run of this round may not fall back to, before any fell back:
+/// the round's reviewers. A merge run may use any.
+pub(super) fn taken_at_start(run: &FactoryRun, role: &ResolvedRole) -> HashSet<String> {
+    if run.role_kind == RoleKind::MergeReview {
+        return HashSet::new();
+    }
+    reviewers(role).iter().map(groups::agent_label).collect()
+}
+
+/// The agents that the other reviewers of the run's group run on now.
+fn taken_by_others(host: &Host, run: &FactoryRun) -> OrchResult<Vec<String>> {
+    let db = open(host)?;
+    let Some(group) = groups::group_of_member(&db, &run.factory_id, &run.id)? else {
+        return Ok(Vec::new());
+    };
+    let mut labels = Vec::new();
+    for id in group.members.iter().filter(|id| **id != run.id) {
+        // One that was never planned has no run.
+        if let Some(other) = db_ok(db.get_factory_run(id))? {
+            labels.push(groups::run_label(&other));
+        }
+    }
+    Ok(labels)
+}
+
+/// D36: a send that fails (sign-in, quota) is retried once on the role's
+/// first usable fallback, in a fresh session at `review`. This moves the run
+/// there; the caller sends. `None` when no fallback is usable.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn move_to_fallback(
+    host: &Host,
+    run: &FactoryRun,
+    role: &ResolvedRole,
+    agent: &RecipeAgent,
+    workspace_id: &str,
+    session: &str,
+    reason: &str,
+    taken: &mut HashSet<String>,
+    left_behind: &mut Option<String>,
+) -> OrchResult<Option<MovedRun>> {
+    *left_behind = Some(format!("session {session}"));
+    let choosing = host.runtime().falling_back.lock().await;
+    taken.extend(taken_by_others(host, run)?);
+    let Fallback::Found(fallback) = usable_fallback(host, role, &[agent], taken).await else {
+        return Ok(None);
+    };
+    // No other member may now fall back to it as well.
+    taken.insert(groups::agent_label(&fallback));
+    let name = if run.role_kind == RoleKind::MergeReview {
+        format!(
+            "{} · {}",
+            claudette::factory::session_identity::merge_session_name(role),
+            super::run_identity::agent_name(host, &fallback)
+        )
+    } else {
+        review_session_name(host, role, &fallback)
+    };
+    let retry = host
+        .create_session(workspace_id, &name)
+        .await
+        .map_err(|e| OrchestratorError::new(codes::SESSION_CREATE_FAILED, e))?;
+    *left_behind = Some(format!("sessions {session} and {retry}"));
+    host.runtime().membership.bind(&retry);
+    let rebound =
+        open(host).and_then(|db| Ok(groups::rebind_run(&db, &run.id, &retry, &fallback)?))?;
+    drop(choosing);
+    // The abandoned tab was sent the review prompt: it stays capped through
+    // the note, and is archived.
+    note_fallback(host, &rebound, agent, reason, Some(session));
+    if let Err(err) = host.archive_session(session).await {
+        tracing::warn!(target: "claudette::factory", error = %err, "could not archive the abandoned review tab");
+    }
+    Ok(Some(MovedRun {
+        run: rebound,
+        session: retry,
+        spec: send_spec(&fallback, permission_for(role)),
+        agent: fallback,
+    }))
+}
+
 /// Create a fresh session for a planned review or merge run and send it
 /// its prompt at the role's (capped) level. A failure settles the run.
 #[allow(clippy::too_many_arguments)]
@@ -668,46 +758,51 @@ async fn spawn_member(
         left_behind = Some(format!("session {session}"));
         let spec = send_spec(agent, permission_for(role));
         let first = prompt.for_agent(host, agent);
-        match start_and_send(host, guard, run, workspace_id, &session, first, &spec).await {
+        let standby = Standby {
+            role: role.clone(),
+            agent: agent.clone(),
+            text: prompt.text.clone(),
+            without_commands: prompt.without_commands.clone(),
+        };
+        match start_and_send(
+            host,
+            guard,
+            run,
+            workspace_id,
+            &session,
+            first,
+            &spec,
+            Some(&standby),
+        )
+        .await
+        {
             Ok(started) => Ok(SpawnedRun {
                 run: started,
                 workspace_id: workspace_id.to_string(),
                 chat_session_id: session,
             }),
-            // D36: a send that fails (sign-in, quota) is retried once on the
-            // role's first usable fallback, in a fresh session at `review`.
             Err(e) if e.code == codes::SEND_FAILED => {
-                let Fallback::Found(fallback) = usable_fallback(host, role, &[agent], taken).await
+                let Some(to) = move_to_fallback(
+                    host,
+                    run,
+                    role,
+                    agent,
+                    workspace_id,
+                    &session,
+                    &e.message,
+                    taken,
+                    &mut left_behind,
+                )
+                .await?
                 else {
                     return Err(e);
                 };
-                // No other member may now fall back to it as well.
-                taken.insert(groups::agent_label(&fallback));
-                let retry_name = if run.role_kind == RoleKind::MergeReview {
-                    format!("{name} · {}", super::run_identity::agent_name(host, &fallback))
-                } else {
-                    review_session_name(host, role, &fallback)
-                };
-                let retry = host
-                    .create_session(workspace_id, &retry_name)
-                    .await
-                    .map_err(|e| OrchestratorError::new(codes::SESSION_CREATE_FAILED, e))?;
-                left_behind = Some(format!("sessions {session} and {retry}"));
-                host.runtime().membership.bind(&retry);
-                let rebound = open(host)
-                    .and_then(|db| Ok(groups::rebind_run(&db, &run.id, &retry, &fallback)?))?;
-                // The abandoned tab was sent the review prompt: it stays
-                // capped through the note, and is archived.
-                note_fallback(host, &rebound, agent, &e.message, Some(&session));
-                if let Err(err) = host.archive_session(&session).await {
-                    tracing::warn!(target: "claudette::factory", error = %err, "could not archive the abandoned review tab");
-                }
-                let spec = send_spec(&fallback, permission_for(role));
-                send_checked(host, &rebound, &retry, prompt.for_agent(host, &fallback), &spec).await?;
+                let first = prompt.for_agent(host, &to.agent);
+                send_checked(host, &to.run, &to.session, first, &to.spec).await?;
                 Ok(SpawnedRun {
-                    run: rebound,
+                    run: to.run,
                     workspace_id: workspace_id.to_string(),
-                    chat_session_id: retry,
+                    chat_session_id: to.session,
                 })
             }
             Err(e) => Err(e),

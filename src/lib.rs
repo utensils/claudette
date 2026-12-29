@@ -1,8 +1,10 @@
 pub mod agent;
 pub mod agent_backend;
 pub mod agent_files;
+pub mod agent_host;
 pub mod agent_mcp;
 pub mod audio;
+pub mod bots;
 pub mod cesp;
 pub mod chat;
 pub mod checkpoint_backfill;
@@ -55,6 +57,7 @@ pub mod slash_commands;
 pub mod snapshot;
 pub mod transport;
 pub mod usage;
+pub mod workflow;
 pub mod workspace_alloc;
 pub mod workspace_sync;
 

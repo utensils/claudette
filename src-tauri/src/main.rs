@@ -3,6 +3,7 @@
 
 mod agent_mcp_documents;
 mod agent_mcp_sink;
+mod agents;
 mod app_info;
 mod boot_probation;
 mod claude_teammate_bridge;
@@ -614,44 +615,7 @@ fn main() {
         // marker — the source-key absence IS the marker.
         migrate_legacy_env_provider_trust(&db);
 
-        if let Ok(entries) = db.list_app_settings_with_prefix("plugin:") {
-            for (key, value) in entries {
-                let rest = &key["plugin:".len()..];
-                if let Some((plugin_name, tail)) = rest.split_once(':') {
-                    if tail == "enabled" && value == "false" {
-                        plugins.set_disabled(plugin_name, true);
-                    } else if let Some(setting_key) = tail.strip_prefix("setting:")
-                        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&value)
-                    {
-                        plugins.set_setting(plugin_name, setting_key, Some(v));
-                    }
-                }
-            }
-        }
-        // Per-repo plugin setting overrides
-        // (`repo:{repo_id}:plugin:{name}:setting:{key} = <json>`). Parsed
-        // into the registry's `repo_setting_overrides` map so the next
-        // env-resolve in that repo sees the override before the user
-        // re-opens Repo Settings.
-        if let Ok(entries) = db.list_app_settings_with_prefix("repo:") {
-            for (key, value) in entries {
-                let rest = &key["repo:".len()..];
-                let Some((repo_id, tail)) = rest.split_once(':') else {
-                    continue;
-                };
-                let Some(rest) = tail.strip_prefix("plugin:") else {
-                    continue;
-                };
-                let Some((plugin_name, tail)) = rest.split_once(':') else {
-                    continue;
-                };
-                if let Some(setting_key) = tail.strip_prefix("setting:")
-                    && let Ok(v) = serde_json::from_str::<serde_json::Value>(&value)
-                {
-                    plugins.set_repo_setting(repo_id, plugin_name, setting_key, Some(v));
-                }
-            }
-        }
+        plugins.hydrate_from_db(&db);
     }
 
     let sweep_trash_base = peer_instances.is_empty().then(|| worktree_base_dir.clone());
@@ -990,6 +954,7 @@ fn main() {
             // the same chat-send path as user-entered prompts.
             commands::scheduling::start_scheduler(app.handle().clone());
             commands::factory::supervisor::start(app.handle());
+            commands::workflow::start_supervisor(app.handle());
 
             // Build the env-provider fs watcher now that the AppHandle
             // exists. On a change: invalidate the matching cache entry
@@ -1325,6 +1290,19 @@ fn main() {
             commands::scheduling::pause_scheduled_routine,
             commands::scheduling::resume_scheduled_routine,
             commands::scheduling::list_scheduled_task_runs,
+            commands::bots::list_bots,
+            commands::bots::get_bot,
+            commands::bots::create_bot,
+            commands::bots::update_bot,
+            commands::bots::delete_bot,
+            commands::bots::approve_repository_bot,
+            commands::bots::revoke_repository_bot_approval,
+            commands::workflow::start_bot_run,
+            commands::workflow::stop_workflow_run,
+            commands::workflow::answer_workflow_run,
+            commands::workflow::get_workflow_run,
+            commands::workflow::list_workflow_runs,
+            commands::workflow::turn::get_workspace_turn,
             commands::factory::list_factories,
             commands::factory::get_factory,
             commands::factory::list_factory_tasks,
@@ -1681,9 +1659,8 @@ fn cleanup_subprocesses_on_exit(app_state: &state::AppState) {
 
     if let Ok(agents) = app_state.agents.try_read() {
         for ag in agents.values() {
-            if let Some(sess) = &ag.persistent_session {
-                roots.push(sess.pid() as i32);
-            }
+            let pids = commands::chat::background_stop::agent_pids(ag);
+            roots.extend(pids.into_iter().map(|pid| pid as i32));
         }
     }
 
@@ -1710,6 +1687,7 @@ fn shutdown_runtime_handler(_app: &tauri::AppHandle, _event: tauri::RunEvent) {
         tauri::RunEvent::Exit => {
             let app_state = _app.state::<state::AppState>();
             state::APP_SHUTTING_DOWN.store(true, std::sync::atomic::Ordering::SeqCst);
+            commands::workflow::shut_down();
 
             // Kill all spawned children (PTY shells + Claude CLI agent
             // subprocesses) before our process dies, otherwise they
