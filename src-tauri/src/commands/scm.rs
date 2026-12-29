@@ -2362,7 +2362,7 @@ async fn auto_archive_workspace(
     // Stop any running agents for sessions belonging to this workspace.
     // Collect PIDs under the lock, drop the lock, then perform the async
     // process teardowns to avoid stalling other agent operations.
-    let pids_to_stop: Vec<u32> = {
+    let removed: Vec<(String, crate::state::AgentSessionState)> = {
         let mut agents = app_state.agents.write().await;
         let to_remove: Vec<String> = agents
             .iter()
@@ -2372,11 +2372,16 @@ async fn auto_archive_workspace(
         crate::commands::chat::send::turn_usage::forget(&to_remove);
         to_remove
             .into_iter()
-            .filter_map(|key| agents.remove(&key).and_then(|s| s.active_pid))
+            .filter_map(|key| agents.remove(&key).map(|s| (key, s)))
             .collect()
     };
-    for pid in pids_to_stop {
-        let _ = claudette::agent::stop_agent(pid).await;
+    for (chat_session_id, session) in removed {
+        app_state
+            .drain_mcp_replies_for_session(&chat_session_id)
+            .await;
+        for pid in crate::commands::chat::background_stop::agent_pids(&session) {
+            let _ = claudette::agent::stop_agent(pid).await;
+        }
     }
 
     // Now that async cleanup is done, persist the archive/delete mutation.

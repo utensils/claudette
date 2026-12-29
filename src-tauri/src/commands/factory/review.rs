@@ -876,6 +876,7 @@ pub(crate) async fn resolve_groups_with(host: &Host, factory_id: &str) {
 pub(crate) async fn resolve_rounds(host: &Host, factory_id: &str) {
     match rounds::resolve::sweep(host.db_path(), factory_id, chrono::Utc::now()).await {
         Ok(resolved) if !resolved.is_empty() => {
+            archive_resolved_round_sessions(host, &resolved).await;
             host.emit_factory_updated(factory_id);
             for r in resolved.iter().filter(|r| r.asked) {
                 let title = open(host)
@@ -896,6 +897,53 @@ pub(crate) async fn resolve_rounds(host: &Host, factory_id: &str) {
             error = %e,
             "could not resolve review rounds; retrying on the next trigger"
         ),
+    }
+}
+
+/// Archive the review and merge-review tabs of every round that just resolved,
+/// freeing their UI tabs and any lingering agent state. Transcripts remain
+/// persisted and one click away from Factory views (which restore on open).
+async fn archive_resolved_round_sessions(host: &Host, resolved: &[rounds::resolve::ResolvedRound]) {
+    let mut seen = HashSet::new();
+    for round in resolved {
+        for session_id in &round.chat_session_ids {
+            if !seen.insert(session_id.as_str()) {
+                continue;
+            }
+            archive_round_session(host, session_id).await;
+        }
+    }
+}
+
+/// Archive a single resolved review-round session unless the user currently has
+/// it focused or its agent is not idle (a still-wrapping turn is deferred and
+/// archived when its turn finishes).
+pub(super) async fn archive_round_session(host: &Host, session_id: &str) {
+    if host.focused_session_id().as_deref() == Some(session_id) {
+        return;
+    }
+    if host.session(session_id).await.is_some_and(|l| !l.idle()) {
+        host.runtime()
+            .deferred_round_archives
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session_id.to_string());
+        return;
+    }
+    let already_archived = open(host)
+        .ok()
+        .and_then(|db| db.get_chat_session(session_id).ok().flatten())
+        .is_none_or(|s| s.status == claudette::model::SessionStatus::Archived);
+    if already_archived {
+        return;
+    }
+    if let Err(err) = host.archive_session(session_id).await {
+        tracing::warn!(
+            target: "claudette::factory",
+            chat_session_id = %session_id,
+            error = %err,
+            "could not archive resolved review round tab"
+        );
     }
 }
 

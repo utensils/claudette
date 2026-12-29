@@ -1247,6 +1247,7 @@ fn main() {
             commands::chat::session::reorder_chat_sessions,
             commands::chat::session::archive_chat_session,
             commands::chat::session::restore_chat_session,
+            commands::chat::session::set_selected_chat_session,
             // Plan
             commands::plan::read_plan_file,
             // Agent-managed files (plans, memory, …)
