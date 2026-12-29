@@ -54,9 +54,10 @@ defmodule ClaudetteRelayWeb.PipeSocket do
 
       # A revoke closes the device's pipes only as a side effect, which may
       # have failed, so a ticket is not enough. Checked after the claim: a
-      # revoke that commits later finds this end registered and closes it.
+      # revoke that commits later finds this end registered and closes it. The
+      # second end to arrive checks both, as the first may have waited a while.
       cond do
-        Devices.active_device(pipe.device) == nil ->
+        not Enum.all?(pipe.devices, &Devices.active_device/1) ->
           Server.close_all(pipe.server, 4010)
           stop(4010, state)
 

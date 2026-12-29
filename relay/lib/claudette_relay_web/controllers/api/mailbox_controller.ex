@@ -58,7 +58,7 @@ defmodule ClaudetteRelayWeb.API.MailboxController do
 
     with :ok <- declared_length(conn, Mailbox.max_upload_bytes()),
          :ok <- content_type(conn),
-         :ok <- RateLimit.hit(:mailbox_post_account, ctx.account_id),
+         :ok <- RateLimit.hit(:mailbox_post_account, post_limit_key(ctx)),
          {:ok, body, conn} <- read_chunks(conn, Mailbox.max_upload_bytes(), [], 0),
          {:ok, stored} <- Mailbox.post(ctx, body, received_ms) do
       conn |> put_status(201) |> json(stored)
@@ -77,6 +77,16 @@ defmodule ClaudetteRelayWeb.API.MailboxController do
       {:error, code} ->
         Errors.send_error(conn, code)
     end
+  end
+
+  # 21.6 puts the limit before the device check, which needs the body. A
+  # device no longer active counts against itself, not against the account,
+  # so it cannot use up the account's posts; it still has a limit, as each
+  # post costs an upload.
+  defp post_limit_key(ctx) do
+    if Mailbox.active_in?(ctx.device_id, ctx.account_id),
+      do: ctx.account_id,
+      else: {:inactive, ctx.device_id}
   end
 
   @doc "`GET /api/v1/mailbox/items`: pending items for this device."

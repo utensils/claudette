@@ -40,14 +40,25 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
   # The reply goes out before the close, or the device would never see it.
   @impl true
   def handle_in(event, payload, socket) do
-    if ActiveDevice.active?(socket) do
-      handle_event(event, payload, socket)
-    else
-      reply(socket_ref(socket), {:error, ActiveDevice.error()})
-      ActiveDevice.close(socket)
-      {:noreply, socket}
+    case ActiveDevice.check(socket) do
+      :active ->
+        handle_event(event, payload, socket)
+
+      :inactive ->
+        reply_now(socket, {:error, ActiveDevice.error()})
+        ActiveDevice.close(socket)
+        {:noreply, socket}
+
+      :unavailable ->
+        ActiveDevice.drop(socket)
+        {:noreply, socket}
     end
   end
+
+  # Replies before this callback returns. A push with a null ref asked for no
+  # reply, and `socket_ref/1` raises on it: what follows must still run.
+  defp reply_now(%{ref: nil}, _reply), do: :ok
+  defp reply_now(socket, reply), do: reply(socket_ref(socket), reply)
 
   # 6.5: this event appends revocations. New devices are added only through
   # enrol_approve, where the relay matches the key to the enrolment.
@@ -64,7 +75,7 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
     case Devices.append(account_id, entry, only: :revoke) do
       {:ok, %{head: head, parsed: %{subject: subject}} = result}
       when subject == socket.assigns.device_id ->
-        reply(socket_ref(socket), {:ok, %{head: head}})
+        reply_now(socket, {:ok, %{head: head}})
         Devices.after_append(account_id, result)
         {:noreply, socket}
 

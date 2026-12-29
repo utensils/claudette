@@ -47,6 +47,7 @@ defmodule ClaudetteRelay.Pipe.Server do
        pipe_id: args.pipe_id,
        guest_account: args.guest_account,
        tickets: args.tickets,
+       devices: %{initiator: args.guest_device, responder: args.host_device},
        tickets_expire_at: now_ms() + ticket_ms,
        ends: %{},
        counters: :atomics.new(4, signed: true),
@@ -60,7 +61,7 @@ defmodule ClaudetteRelay.Pipe.Server do
       {nil, _} ->
         {:reply, :error, state}
 
-      {{role, device}, tickets} ->
+      {{role, _device}, tickets} ->
         Registry.unregister(@index, {:ticket, hash})
         state = %{state | tickets: tickets}
 
@@ -70,7 +71,7 @@ defmodule ClaudetteRelay.Pipe.Server do
           Process.monitor(end_pid)
           ends = Map.put(state.ends, role, end_pid)
           state = %{state | ends: ends}
-          pipe = pipe_info(state, role, device)
+          pipe = pipe_info(state, role)
 
           case ends do
             %{initiator: i, responder: r} ->
@@ -130,11 +131,12 @@ defmodule ClaudetteRelay.Pipe.Server do
     {:stop, :normal, state}
   end
 
-  defp pipe_info(state, role, device),
+  defp pipe_info(state, role),
     do: %{
       pipe_id: state.pipe_id,
       role: role,
-      device: device,
+      # The devices of the ends here so far, this one included.
+      devices: state.devices |> Map.take(Map.keys(state.ends)) |> Map.values(),
       server: self(),
       counters: state.counters,
       guest_account: state.guest_account
