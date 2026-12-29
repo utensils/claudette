@@ -21,6 +21,8 @@ pub mod error_codes {
     pub const METHOD_NOT_FOUND: i32 = -32601;
     pub const INVALID_PARAMS: i32 = -32602;
     pub const INTERNAL_ERROR: i32 = -32603;
+    /// MCP 2024-11-05, "Server Features > Resources > Error Handling".
+    pub const RESOURCE_NOT_FOUND: i32 = -32002;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,6 +75,20 @@ impl JsonRpcResponse {
                 data: None,
             }),
         }
+    }
+
+    /// [`Self::error`] with a `data` member.
+    pub fn error_with_data(
+        id: serde_json::Value,
+        code: i32,
+        message: impl Into<String>,
+        data: serde_json::Value,
+    ) -> Self {
+        let mut resp = Self::error(id, code, message);
+        if let Some(err) = resp.error.as_mut() {
+            err.data = Some(data);
+        }
+        resp
     }
 }
 

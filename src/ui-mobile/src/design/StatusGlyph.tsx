@@ -29,7 +29,7 @@ export interface StatusGlyphProps {
 type CellIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 /** The outer ring, clockwise from the top-left corner (the running snake's path).
- *  Copied from the desktop's `AgentStatus.tsx`; `StatusGlyph.drift.test.ts`
+ *  Copied from the desktop's `AgentStatusGlyph.tsx`; `StatusGlyph.drift.test.ts`
  *  fails when the two differ. */
 export const RING_ORDER: readonly CellIndex[] = [0, 1, 2, 5, 8, 7, 6, 3];
 

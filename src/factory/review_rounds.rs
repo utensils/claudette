@@ -106,7 +106,8 @@ pub fn no_loop_line() -> String {
     let p = no_loop_policy();
     format!(
         "no loop: {n} review round(s), then {n} fix round(s) for the blocking findings, then \
-         {}; a second review only for a risky change substantially rewritten in its fix",
+         {}; a second review only for a risky change substantially rewritten in its fix (with \
+         auto_approve_tasks, after every fix)",
         p.then.as_str(),
         n = p.auto_rounds
     )
@@ -335,6 +336,9 @@ pub struct TaskLoop {
     /// The owner requested changes since the newest round that counted: a
     /// grant of one more round past the allowance once the loop finished.
     pub owner_requested_changes: bool,
+    /// When the owner last requested changes since the last restart,
+    /// whatever rounds ran since.
+    pub changes_requested_at: Option<String>,
 }
 
 fn note_key(event: &FactoryEvent) -> Option<&str> {
@@ -372,6 +376,7 @@ impl TaskLoop {
         let mut pending: Vec<&FactoryEvent> = Vec::new();
         let mut open_asks = Vec::new();
         let mut owner_requested_changes = false;
+        let mut changes_requested_at = None;
         let mut used_change_request: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         for e in task_events {
@@ -389,11 +394,13 @@ impl TaskLoop {
                     pending.clear();
                     used_change_request.clear();
                     owner_requested_changes = false;
+                    changes_requested_at = None;
                 }
                 Some(super::owner_review::OWNER_CHANGES_REQUESTED)
                     if e.kind == FactoryEventKind::Note =>
                 {
                     owner_requested_changes = true;
+                    changes_requested_at = Some(e.created_at.clone());
                 }
                 Some(REVIEW_LOOP_OVERRIDE) => {
                     let value = e
@@ -496,6 +503,7 @@ impl TaskLoop {
             closed: None,
             open_asks,
             owner_requested_changes,
+            changes_requested_at,
         };
         out.count_grants();
         out.closed = out.closing();
@@ -549,6 +557,18 @@ impl TaskLoop {
     /// The loop applies to this task.
     pub fn is_on(&self) -> bool {
         self.review_loop.is_some()
+    }
+
+    /// Whether the owner's latest change request came after `run` was
+    /// planned (or either time cannot be read), so the run did not answer it.
+    pub fn change_request_after(&self, run: &crate::model::FactoryRun) -> bool {
+        let Some(asked) = self.changes_requested_at.as_deref() else {
+            return false;
+        };
+        match (super::parse_time(asked), super::parse_time(&run.created_at)) {
+            (Some(asked), Some(planned)) => planned < asked,
+            _ => true,
+        }
     }
 
     /// Rounds that count toward the cap.

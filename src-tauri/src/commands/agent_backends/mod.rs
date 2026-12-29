@@ -45,6 +45,7 @@ pub use gateway::BackendGateway;
 pub(crate) use harness::{agent_identity, lacks_slash_commands};
 pub use runtime_dispatch::{
     backend_kind_for_id, resolve_backend_request_defaults, resolve_backend_runtime,
+    resolve_naming_target,
 };
 
 pub(crate) use codex_gate::provider_gates;
@@ -264,6 +265,9 @@ pub async fn delete_agent_backend(
     let mut backends = load_backend_configs(&db)?;
     backends.retain(|backend| backend.id != backend_id);
     save_backend_configs(&db, &backends)?;
+    let _ = db.delete_app_setting(&claudette::agent::workspace_naming_model_setting_key(
+        &backend_id,
+    ));
     let _ = delete_secure_secret(SECRET_BUCKET, &backend_id);
     load_backend_configs(&db)
 }
@@ -1055,7 +1059,12 @@ mod tests {
                 .iter()
                 .map(|model| model.id.as_str())
                 .collect::<Vec<_>>(),
-            vec!["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"]
+            vec![
+                "gpt-6.2-sol",
+                "gpt-6.3-astra",
+                "gpt-6.2-astra",
+                "gpt-6-luna"
+            ]
         );
         assert!(models.iter().all(|model| model.discovered));
         assert_eq!(models[0].label, "gpt-6.2-sol");

@@ -3,11 +3,13 @@ pub mod antigravity_acp;
 mod args;
 pub mod background;
 mod binary;
+mod claude_subagents;
 pub mod codex_app_server;
 pub mod detached_turn;
 mod environment;
 pub mod harness;
 pub mod history_seeder;
+pub mod model_aliases;
 mod naming;
 mod process;
 mod provider_subagents;
@@ -41,6 +43,7 @@ pub use binary::{
     resolve_agy_path, resolve_agy_path_blocking, resolve_claude_path, resolve_claude_path_blocking,
     resolve_codex_path, resolve_codex_path_blocking,
 };
+pub use claude_subagents::is_interactive_control_tool;
 pub use codex_app_server::{
     CodexAppServerOptions, CodexAppServerSession, CodexCreditsSnapshot, CodexPermissionLevel,
     CodexRateLimitSnapshot, CodexRateLimitWindow, build_codex_approval_response_payload,
@@ -52,11 +55,16 @@ pub use harness::{
     PersistentSessionStart,
 };
 pub use naming::{
-    generate_branch_name, generate_session_name, persist_claude_custom_title, sanitize_branch_name,
+    DEFAULT_CLAUDE_NAMING_MODEL, NamingTarget, WORKSPACE_NAMING_MODEL_SETTING_PREFIX,
+    default_auto_naming_model, generate_branch_name, generate_branch_name_with_target,
+    generate_session_name, generate_session_name_with_target, persist_claude_custom_title,
+    resolve_naming_model, sanitize_branch_name, workspace_naming_model_setting_key,
 };
 pub use process::{AgentEvent, TurnHandle, run_turn, stop_agent, stop_agent_graceful};
-pub use provider_subagents::ChildControlReplay;
-pub use session::PersistentSession;
+pub use provider_subagents::{
+    ChildControlReplay, strip_subagent_run_id, strip_subagent_run_id_in_place,
+};
+pub use session::{ExternalTurnMonitorGuard, PersistentSession};
 pub use types::{
     AdvisorResultContent, AssistantMessage, CompactMetadata, ContentBlock, ControlRequestInner,
     ControlResponsePayload, Delta, FileAttachment, InnerStreamEvent, StartContentBlock,

@@ -108,12 +108,23 @@ impl LayoutWriter {
         Self(prefix(label))
     }
 
+    /// A writer with no prefix, for framings that are not signed on their
+    /// own (the phase 3 bodies and upload framings).
+    pub fn raw() -> Self {
+        Self(Vec::new())
+    }
+
     pub fn u8(mut self, v: u8) -> Self {
         self.0.push(v);
         self
     }
 
     pub fn u16(mut self, v: u16) -> Self {
+        self.0.extend_from_slice(&v.to_be_bytes());
+        self
+    }
+
+    pub fn u32(mut self, v: u32) -> Self {
         self.0.extend_from_slice(&v.to_be_bytes());
         self
     }
@@ -163,7 +174,14 @@ impl<'a> LayoutReader<'a> {
         Ok(Self { buf, pos: p.len() })
     }
 
-    fn take(&mut self, n: usize, field: &'static str) -> Result<&'a [u8], EncodingError> {
+    /// A reader with no prefix to check, for framings that are not signed
+    /// on their own.
+    pub fn raw(buf: &'a [u8]) -> Self {
+        Self { buf, pos: 0 }
+    }
+
+    /// The next `n` bytes, or [`EncodingError::Truncated`].
+    pub fn take(&mut self, n: usize, field: &'static str) -> Result<&'a [u8], EncodingError> {
         let end = self
             .pos
             .checked_add(n)
@@ -181,6 +199,11 @@ impl<'a> LayoutReader<'a> {
     pub fn u16(&mut self, field: &'static str) -> Result<u16, EncodingError> {
         let b = self.array::<2>(field)?;
         Ok(u16::from_be_bytes(b))
+    }
+
+    pub fn u32(&mut self, field: &'static str) -> Result<u32, EncodingError> {
+        let b = self.array::<4>(field)?;
+        Ok(u32::from_be_bytes(b))
     }
 
     pub fn u64(&mut self, field: &'static str) -> Result<u64, EncodingError> {
@@ -212,6 +235,11 @@ impl<'a> LayoutReader<'a> {
             return Err(EncodingError::Text { field });
         }
         String::from_utf8(bytes.to_vec()).map_err(|_| EncodingError::Text { field })
+    }
+
+    /// How many bytes are left.
+    pub fn remaining(&self) -> usize {
+        self.buf.len() - self.pos
     }
 
     /// Fail if any byte is left.

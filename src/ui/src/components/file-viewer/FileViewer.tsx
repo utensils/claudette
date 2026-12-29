@@ -40,6 +40,7 @@ import { SegmentedControl } from "../shared/SegmentedControl";
 import { IconButton } from "../shared/IconButton";
 import { SessionTabs } from "../chat/SessionTabs";
 import { MessageMarkdown } from "../chat/MessageMarkdown";
+import { ChooseAvailableContext } from "../chat/richBlocks/ChooseAvailableContext";
 import { MarkdownImageBaseProvider } from "../chat/MarkdownImage";
 import { DiscardUnsavedChangesConfirm } from "../files/DiscardUnsavedChangesConfirm";
 import { imageMediaType, isImagePath } from "../../utils/fileIcons";
@@ -596,7 +597,9 @@ function FileViewerInner({ workspaceId, path, t }: FileViewerInnerProps) {
         ) : showMarkdownPreview ? (
           <div className={styles.markdownBody}>
             <MarkdownImageBaseProvider value={markdownImageBase}>
-              <MessageMarkdown content={bufferState.buffer} />
+              <ChooseAvailableContext.Provider value={false}>
+                <MessageMarkdown content={bufferState.buffer} />
+              </ChooseAvailableContext.Provider>
             </MarkdownImageBaseProvider>
           </div>
         ) : showSourceEditor ? (

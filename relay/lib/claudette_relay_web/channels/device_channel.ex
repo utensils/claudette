@@ -7,7 +7,7 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
 
   use ClaudetteRelayWeb, :channel
 
-  alias ClaudetteRelay.{Devices, Enrolments, Realtime, Teams}
+  alias ClaudetteRelay.{Devices, Enrolments, Push, Realtime, Teams}
   alias ClaudetteRelay.Protocol.Encoding
   alias ClaudetteRelay.Realtime.DeviceRegistry
   alias ClaudetteRelayWeb.Errors
@@ -34,7 +34,35 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
     :ok
   end
 
+  # 6.5: this event appends revocations. New devices are added only through
+  # enrol_approve, where the relay matches the key to the enrolment.
+  #
+  # A device that revokes itself gets its reply before the side effects.
+  # Revoking the subject's tokens closes its sockets, here this one: a reply
+  # returned after that would queue behind the close and never reach the
+  # device, which needs it to know its entry was accepted. For any other
+  # subject the side effects still come first, so the reply means they are
+  # done.
   @impl true
+  def handle_in("device_log_append", %{"entry" => entry}, socket) do
+    account_id = socket.assigns.account_id
+
+    case Devices.append(account_id, entry, only: :revoke) do
+      {:ok, %{head: head, parsed: %{subject: subject}} = result}
+      when subject == socket.assigns.device_id ->
+        reply(socket_ref(socket), {:ok, %{head: head}})
+        Devices.after_append(account_id, result)
+        {:noreply, socket}
+
+      {:ok, result} ->
+        Devices.after_append(account_id, result)
+        respond({:ok, %{head: result.head}}, socket)
+
+      {:error, _code} = error ->
+        respond(error, socket)
+    end
+  end
+
   def handle_in(event, payload, socket) when is_map(payload) do
     socket |> ctx() |> dispatch(event, payload) |> respond(socket)
   end
@@ -63,21 +91,16 @@ defmodule ClaudetteRelayWeb.DeviceChannel do
     with :ok <- Enrolments.deny(ctx.account_id, ctx.device_id, id), do: {:ok, %{}}
   end
 
-  # 6.5: this event appends revocations. New devices are added only through
-  # enrol_approve, where the relay matches the key to the enrolment.
-  defp dispatch(ctx, "device_log_append", %{"entry" => entry}) do
-    with {:ok, result} <- Devices.append(ctx.account_id, entry, only: :revoke) do
-      Devices.after_append(ctx.account_id, result)
-      {:ok, %{head: result.head}}
-    end
-  end
-
   defp dispatch(ctx, "presence_update", %{"connectable" => connectable})
        when is_boolean(connectable) do
     DeviceRegistry.set_connectable(ctx.device_id, connectable)
     notify_connectable(ctx.device_id)
     {:ok, %{}}
   end
+
+  # 13: push registration (own device only) and host wakes (own account only).
+  defp dispatch(ctx, "push_register", p), do: Push.register(ctx, p)
+  defp dispatch(ctx, "push_wake", p), do: Push.wake(ctx, p)
 
   # 12.2: teams, sharing and invites.
   defp dispatch(ctx, "team_" <> _ = event, p), do: Teams.dispatch(event, ctx, p)

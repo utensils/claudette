@@ -487,6 +487,23 @@ pub fn verify_upgrade(
         .get(&req.session_id)
         .filter(|s| !s.is_ended())
         .ok_or(UpgradeRefusal::SessionGone)?;
+    // An upgrade with a live token for a live session counts as an
+    // attempt (#1130); the attach that follows counts its success.
+    session.path_meter().upgrade_attempted();
+    let checked = check_upgrade(ctx, own_fingerprint, req, &session);
+    if checked.is_err() {
+        session.path_meter().upgrade_failed();
+    }
+    checked.map(|()| session)
+}
+
+/// The checks of [`verify_upgrade`] after the token was redeemed.
+fn check_upgrade(
+    ctx: &DirectContext,
+    own_fingerprint: &[u8; 32],
+    req: &UpgradeRequest,
+    session: &LogicalSession,
+) -> Result<(), UpgradeRefusal> {
     // The device the session was created for, not the one the request
     // names (the token binding already matched them).
     let guest = session.guest.device_id;
@@ -508,8 +525,7 @@ pub fn verify_upgrade(
         own_fingerprint,
     );
     verify_device_signature(&guest, &message, &req.signature)
-        .map_err(|_| UpgradeRefusal::BadSignature)?;
-    Ok(session)
+        .map_err(|_| UpgradeRefusal::BadSignature)
 }
 
 /// Host: mint a token for `session` and build its `direct_candidates`.

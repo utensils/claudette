@@ -43,6 +43,15 @@ pub struct ClaudeAuthStatus {
     pub auth_method: Option<String>,
     pub api_provider: Option<String>,
     pub message: Option<String>,
+    /// Signed-in email, when the CLI reports one.
+    #[serde(default)]
+    pub email: Option<String>,
+    /// Organization name, when the CLI reports one.
+    #[serde(default)]
+    pub org_name: Option<String>,
+    /// Subscription type (`pro`, `max`, ...), when the CLI reports one.
+    #[serde(default)]
+    pub subscription_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +60,12 @@ struct ClaudeAuthStatusJson {
     logged_in: bool,
     auth_method: Option<String>,
     api_provider: Option<String>,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    org_name: Option<String>,
+    #[serde(default)]
+    subscription_type: Option<String>,
 }
 
 const AUTH_STATUS_TIMEOUT: Duration = Duration::from_millis(1_500);
@@ -71,6 +86,7 @@ pub async fn get_claude_auth_status(
     app: AppHandle,
     validate: Option<bool>,
     quiet: Option<bool>,
+    account_id: Option<String>,
 ) -> Result<ClaudeAuthStatus, String> {
     let claude_path = claudette::agent::resolve_claude_path().await;
     let mut command = claudette::process::command(&claude_path);
@@ -82,6 +98,9 @@ pub async fn get_claude_auth_status(
         .kill_on_drop(true)
         .env("PATH", claudette::env::enriched_path());
     sanitize_claude_subprocess_env(&mut command);
+    if let Some(id) = account_id.as_deref() {
+        claudette::claude_accounts::apply_account_to_command(&mut command, id)?;
+    }
 
     let output = timeout(AUTH_STATUS_TIMEOUT, command.output()).await;
 
@@ -104,9 +123,12 @@ pub async fn get_claude_auth_status(
                 auth_method: None,
                 api_provider: None,
                 message: Some("Claude Code auth status check timed out.".into()),
+                email: None,
+                org_name: None,
+                subscription_type: None,
             };
             if validate == Some(true) {
-                return validate_claude_auth(app, claude_path, status).await;
+                return validate_claude_auth(app, claude_path, status, account_id.as_deref()).await;
             }
             return Ok(status);
         }
@@ -121,7 +143,7 @@ pub async fn get_claude_auth_status(
     };
 
     if validate == Some(true) {
-        return validate_claude_auth(app, claude_path, status).await;
+        return validate_claude_auth(app, claude_path, status, account_id.as_deref()).await;
     }
 
     Ok(status)
@@ -141,6 +163,9 @@ fn parse_auth_status(stdout: &str) -> Result<ClaudeAuthStatus, String> {
         auth_method: parsed.auth_method,
         api_provider: parsed.api_provider,
         message: None,
+        email: parsed.email,
+        org_name: parsed.org_name,
+        subscription_type: parsed.subscription_type,
     })
 }
 
@@ -170,6 +195,9 @@ fn auth_status_from_failed_output(stdout: &str, stderr: &str) -> ClaudeAuthStatu
         auth_method: None,
         api_provider: None,
         message: Some(message),
+        email: None,
+        org_name: None,
+        subscription_type: None,
     }
 }
 
@@ -177,6 +205,7 @@ async fn validate_claude_auth(
     app: AppHandle,
     claude_path: std::ffi::OsString,
     local_status: ClaudeAuthStatus,
+    account_id: Option<&str>,
 ) -> Result<ClaudeAuthStatus, String> {
     let mut command = claudette::process::command(&claude_path);
     command
@@ -201,6 +230,9 @@ async fn validate_claude_auth(
         .kill_on_drop(true)
         .env("PATH", claudette::env::enriched_path());
     sanitize_claude_subprocess_env(&mut command);
+    if let Some(id) = account_id {
+        claudette::claude_accounts::apply_account_to_command(&mut command, id)?;
+    }
 
     let output = timeout(AUTH_VALIDATE_TIMEOUT, command.output()).await;
     let output = match output {
@@ -219,6 +251,9 @@ async fn validate_claude_auth(
                 logged_in: local_status.logged_in,
                 auth_method: local_status.auth_method,
                 api_provider: local_status.api_provider,
+                email: local_status.email,
+                org_name: local_status.org_name,
+                subscription_type: local_status.subscription_type,
             });
         }
     };
@@ -239,6 +274,9 @@ async fn validate_claude_auth(
         auth_method: local_status.auth_method,
         api_provider: local_status.api_provider,
         message: Some(message),
+        email: local_status.email,
+        org_name: local_status.org_name,
+        subscription_type: local_status.subscription_type,
     })
 }
 
@@ -300,7 +338,11 @@ pub(crate) fn looks_like_auth_failure(message: &str) -> bool {
 /// Returns immediately after spawning; the caller should subscribe to the events
 /// above to drive UI state. Call [`cancel_claude_auth_login`] to abort.
 #[tauri::command]
-pub async fn claude_auth_login(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn claude_auth_login(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+) -> Result<(), String> {
     // Resolve the binary path before taking the lock — path resolution can do
     // filesystem work, and holding `auth_login_cancel` across that await would
     // stall a concurrent Cancel unnecessarily.
@@ -320,6 +362,11 @@ pub async fn claude_auth_login(app: AppHandle, state: State<'_, AppState>) -> Re
         .env("PATH", claudette::env::enriched_path())
         .kill_on_drop(true);
     sanitize_claude_subprocess_env(&mut command);
+    if let Some(id) = account_id.as_deref() {
+        // Sign the account in inside its own config dir, never the system
+        // login's.
+        claudette::claude_accounts::apply_account_to_command(&mut command, id)?;
+    }
 
     let mut child = command.spawn().map_err(|e| {
         let err = claudette::missing_cli::map_spawn_err(&e, "claude", || {
@@ -555,6 +602,9 @@ mod tests {
             auth_method: None,
             api_provider: Some("firstParty".to_string()),
             message: Some("Claude Code auth status check timed out.".to_string()),
+            email: None,
+            org_name: None,
+            subscription_type: None,
         });
 
         assert_eq!(status.state, ClaudeAuthState::SignedIn);

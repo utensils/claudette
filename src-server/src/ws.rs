@@ -56,6 +56,8 @@ pub struct ServerState {
     /// Each chat's plan mode and model as its last turn here ran with them,
     /// reported on `get_chat_snapshot`. In memory.
     pub turn_settings: claudette::chat_turn_settings::TurnSettingsBook,
+    /// Who is in which workspace (#1127), published on [`Self::events`].
+    pub presence: Arc<claudette::presence::PresenceHub>,
 }
 
 /// Capacity of [`ServerState::events`]. Agent streams are bursty; a
@@ -99,11 +101,20 @@ pub struct AgentSessionState {
     /// Spawn-time agent flags of `persistent_session` (see
     /// `handler::spawn_signature`); a change restarts the CLI.
     pub spawn_signature: String,
+    /// Spawn-time allowed-tools list used by `build_permission_response` for
+    /// non-interactive `can_use_tool` requests (including idle subagents).
+    pub session_allowed_tools: Vec<String>,
+    /// Spawn-time plan-mode flag for `build_permission_response`.
+    pub session_plan_mode: bool,
+    /// Set once `ExitPlanMode` is observed so subsequent tool calls in the
+    /// same subprocess aren't denied as still in plan mode.
+    pub session_exited_plan: bool,
 }
 
 /// Snapshot of a `can_use_tool` request waiting for a client response.
 #[derive(Debug, Clone)]
 pub struct PendingPermission {
+    pub child_owned: bool,
     pub request_id: String,
     pub tool_name: String,
     pub original_input: serde_json::Value,
@@ -126,11 +137,25 @@ pub struct PtyHandle {
     pub child: Mutex<Box<dyn portable_pty::Child + Send>>,
 }
 
+/// A presence hub that publishes on `events`.
+fn presence_hub(
+    events: &broadcast::Sender<serde_json::Value>,
+) -> Arc<claudette::presence::PresenceHub> {
+    let events = events.clone();
+    claudette::presence::PresenceHub::new(move |presence| {
+        let _ = events.send(serde_json::json!({
+            "event": claudette::presence::PRESENCE_EVENT,
+            "payload": presence,
+        }));
+    })
+}
+
 impl ServerState {
     /// Construct a `ServerState` without plugin discovery. Used by tests
     /// that don't exercise the env-provider path; production callers
     /// should use `new_with_plugins`.
     pub fn new(db_path: PathBuf, worktree_base_dir: PathBuf) -> Self {
+        let events = broadcast::channel(EVENT_CHANNEL_CAPACITY).0;
         Self {
             db_path,
             worktree_base_dir: RwLock::new(worktree_base_dir),
@@ -140,7 +165,8 @@ impl ServerState {
             plugins: None,
             env_cache: Arc::new(EnvCache::new()),
             claude_flag_defs: RwLock::new(None),
-            events: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
+            presence: presence_hub(&events),
+            events,
             turn_settings: Default::default(),
         }
     }
@@ -154,6 +180,7 @@ impl ServerState {
         worktree_base_dir: PathBuf,
         plugins: PluginRegistry,
     ) -> Self {
+        let events = broadcast::channel(EVENT_CHANNEL_CAPACITY).0;
         Self {
             db_path,
             worktree_base_dir: RwLock::new(worktree_base_dir),
@@ -163,7 +190,8 @@ impl ServerState {
             plugins: Some(RwLock::new(plugins)),
             env_cache: Arc::new(EnvCache::new()),
             claude_flag_defs: RwLock::new(None),
-            events: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
+            presence: presence_hub(&events),
+            events,
             turn_settings: Default::default(),
         }
     }
@@ -673,7 +701,7 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
                     return;
                 }
             };
-            let result = host.dispatch_rpc(call).await;
+            let result = crate::host::dispatch_attributed(&*host, call).await;
             track_connection_ptys(&opened_ptys, method, closing_pty, result.as_ref().ok());
             let result = result.map(|v| capabilities::role::for_caller(&caller, method, v));
             send_message(&writer, &handler::rpc_envelope_with_data(id, result)).await;
@@ -698,5 +726,6 @@ async fn serve_authenticated(ctx: ConnectionContext, established: Established, a
         }
     }
 
+    host.caller_left(&caller);
     tracing::info!(target: "claudette::ws", peer = %addr, "disconnected");
 }

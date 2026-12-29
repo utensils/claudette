@@ -645,16 +645,29 @@ impl Database {
     /// snapshot the cascade-row count inside the transaction and run GC
     /// once the rows are gone.
     pub fn delete_workspace_with_summary(&self, id: &str) -> Result<(), rusqlite::Error> {
-        let tx = self.conn.unchecked_transaction()?;
-        super::factory::refuse_if_running_lead(&tx, id)?;
-        Self::materialize_workspace_summary_tx(&tx, id)?;
-        let file_rows = self.count_workspace_checkpoint_files(id)?;
-        let deleted = tx.execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
-        tx.commit()?;
-        self.gc_orphan_blobs_after_delete(file_rows);
-        self.best_effort_incremental_vacuum_after_delete(file_rows + deleted);
-        self.sweep_child_run_logs_after_delete(deleted);
+        let work = self.delete_workspace_with_summary_deferring_housekeeping(id)?;
+        self.run_post_delete_housekeeping(work);
         Ok(())
+    }
+
+    /// As [`Self::delete_workspace_with_summary`], but returns the owed
+    /// post-delete housekeeping (orphan-blob GC, incremental vacuum, child-run
+    /// log sweep) instead of running it inline. Interactive delete paths run
+    /// [`Database::run_post_delete_housekeeping`] in the background so the
+    /// command returns as soon as the workspace row is committed gone.
+    pub fn delete_workspace_with_summary_deferring_housekeeping(
+        &self,
+        id: &str,
+    ) -> Result<PostDeleteHousekeeping, rusqlite::Error> {
+        retry_on_busy(|| {
+            let tx = self.conn.unchecked_transaction()?;
+            super::factory::refuse_if_running_lead(&tx, id)?;
+            Self::materialize_workspace_summary_tx(&tx, id)?;
+            let file_rows = self.count_workspace_checkpoint_files(id)?;
+            let deleted = tx.execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
+            tx.commit()?;
+            Ok(PostDeleteHousekeeping { file_rows, deleted })
+        })
     }
 
     /// Atomically transition a workspace from `Archived` to `Active`.
@@ -1642,6 +1655,31 @@ mod tests {
             ),
             0
         );
+    }
+
+    #[test]
+    fn test_delete_workspace_deferring_housekeeping_commits_and_returns_work() {
+        let db = setup_db_with_workspace();
+        let work = db
+            .delete_workspace_with_summary_deferring_housekeeping("w1")
+            .unwrap();
+        assert!(!work.is_empty());
+        assert!(db.list_workspaces().unwrap().is_empty());
+        assert_eq!(
+            count_rows(
+                &db,
+                "SELECT COUNT(*) FROM deleted_workspace_summaries WHERE workspace_id = 'w1'"
+            ),
+            1
+        );
+        // Running the deferred housekeeping afterwards succeeds and is safe
+        // on an already-deleted row.
+        db.run_post_delete_housekeeping(work);
+        // Second call on missing row is an idempotent no-op with empty work.
+        let again = db
+            .delete_workspace_with_summary_deferring_housekeeping("w1")
+            .unwrap();
+        assert!(again.is_empty());
     }
 
     #[test]

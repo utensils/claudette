@@ -77,12 +77,16 @@ pub(crate) fn move_task_with<H: FactoryHost>(
     scoped_task(&db, factory_id, task_id)?;
     let task = state::move_task(&db, task_id, to, reason)?;
     host.factory_updated(factory_id);
+    if to == TaskStage::Done {
+        host.wake_lead(factory_id);
+    }
     Ok(task)
 }
 
 /// [`move_task_with`] as the lead's `task_update` tool makes it: a move to
 /// `done` is refused with `approval_required` unless the owner approved the
-/// task's current round, checked in the same transaction as the move
+/// task's current round, or auto-approval stands on a review of `head` (the
+/// task branch's commit now), checked in the same transaction as the move
 /// (`state::move_task_for_agent`). The CLI and the app call
 /// [`move_task_with`]: they are the owner's (D32).
 pub(crate) fn move_task_for_agent_with<H: FactoryHost>(
@@ -91,10 +95,11 @@ pub(crate) fn move_task_for_agent_with<H: FactoryHost>(
     task_id: &str,
     to: TaskStage,
     reason: Option<&str>,
+    head: Option<&str>,
 ) -> CmdResult<FactoryTask> {
     let db = open(host.db_path())?;
     scoped_task(&db, factory_id, task_id)?;
-    let task = state::move_task_for_agent(&db, task_id, to, reason)?;
+    let task = state::move_task_for_agent(&db, task_id, to, reason, head)?;
     host.factory_updated(factory_id);
     Ok(task)
 }

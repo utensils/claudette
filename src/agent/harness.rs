@@ -213,10 +213,20 @@ impl AgentSession {
     /// Retained child prompts for this connection, independent of stream lag.
     pub fn child_control_replay(&self) -> Option<super::ChildControlReplay> {
         match self {
-            Self::ClaudeCode(_) => None,
+            Self::ClaudeCode(session) => Some(session.child_control_replay()),
             Self::CodexAppServer(session) => Some(session.child_control_replay()),
             Self::AntigravityAcp(session) => Some(session.child_control_replay()),
             Self::Acp(session) => Some(session.child_control_replay()),
+        }
+    }
+
+    /// Mark an external-turn monitor (Claude Remote Control) active on this
+    /// session for the lifetime of the returned guard. `None` for harnesses
+    /// without Remote Control.
+    pub fn attach_external_turn_monitor(&self) -> Option<super::ExternalTurnMonitorGuard> {
+        match self {
+            Self::ClaudeCode(session) => Some(session.attach_external_turn_monitor()),
+            Self::CodexAppServer(_) | Self::AntigravityAcp(_) | Self::Acp(_) => None,
         }
     }
 

@@ -9,7 +9,9 @@
 //! attention flags are synced from the live sessions, reconcile runs again,
 //! silent runs are found (`stall.rs`), member prompts the lead left
 //! unanswered escalate to the owner (`prompt_escalation.rs`), and pending
-//! wakes are re-triggered.
+//! wakes are re-triggered. A separate background loop archives the
+//! workspaces of finished tasks (`done_workers.rs`) so slow worktree cleanup
+//! never starves the 30 s tick.
 //!
 //! It touches no microphone or other permission-prompting API, and never
 //! holds a DB connection across an await. Its only sound is an escalated
@@ -19,7 +21,7 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use claudette::factory::orchestration as orch;
 use claudette::factory::runs::{self, LiveSessions, RunOutcome};
@@ -40,12 +42,33 @@ pub(crate) const MEMBERSHIP_REFRESH_TICKS: u64 = 4;
 /// Start the supervisor. Call once from app setup.
 pub(crate) fn start(app: &AppHandle) {
     let host = TauriHost::for_app(app);
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
         load_membership(&host);
         startup(&host, Utc::now()).await;
+        // Archive finished worker workspaces on an independent loop so a
+        // backlog of slow worktree removals never starves the 30 s tick.
+        start_done_worker_sweeper(app, host.clone());
         loop {
             tokio::time::sleep(TICK).await;
             tick(&host, Utc::now()).await;
+        }
+    });
+}
+
+fn start_done_worker_sweeper(app: AppHandle, host: Host) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(TICK).await;
+            if !host.runtime().membership.may_be_open() {
+                continue;
+            }
+            let state = app.state::<crate::state::AppState>();
+            let manager = super::manage::TauriHost {
+                app: &app,
+                state: &state,
+            };
+            super::done_workers::sweep(&manager, &host).await;
         }
     });
 }
@@ -91,6 +114,7 @@ pub(crate) async fn tick(host: &Host, now: DateTime<Utc>) {
     log(sync_attention(host).await, "attention sync");
     log(reconcile_now(host, now).await, "reconcile");
     super::review::resolve_all_groups(host, false).await;
+    super::state_machine::advance_all(host).await;
     log(
         super::stall::watch_silence(host, now).await,
         "silence check",
@@ -145,7 +169,9 @@ pub(crate) async fn time_out_overdue(host: &Host, now: DateTime<Utc>) -> OrchRes
 pub(crate) async fn reconcile_now(host: &Host, now: DateTime<Utc>) -> OrchResult<()> {
     let captured_at = now;
     let spawning_run_ids = host.runtime().spawning_snapshot();
-    let session_ids = host.live_sessions().await.into_keys().collect();
+    let live = host.live_sessions().await;
+    host.runtime().stall.set_live(live.clone());
+    let session_ids = live.into_keys().collect();
     let settled = runs::reconcile(
         &open(host)?,
         &LiveSessions {

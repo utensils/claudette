@@ -174,8 +174,8 @@ export function useClaudeAuthRecovery() {
     ],
   );
 
-  const validateAuthLoginSuccess = useCallback(async () => {
-    const value = await getClaudeAuthStatus(true);
+  const validateAuthLoginSuccess = useCallback(async (accountId: string | null = null) => {
+    const value = await getClaudeAuthStatus(true, { accountId });
     applyAuthStatusRecovery(value, true);
     if (value.state !== "signed_in" || !value.verified) {
       throw new Error(
@@ -192,12 +192,21 @@ export function useClaudeAuthRecovery() {
   };
 }
 
+/**
+ * Drive `claude auth login`. `accountId` signs in one of Claudette's extra
+ * Claude accounts instead of the system login. The login events are global,
+ * so a controller only reacts to them while its own sign-in is in flight;
+ * otherwise every mounted controller would report another's result.
+ */
 export function useClaudeAuthLogin({
   onSuccess,
+  accountId = null,
 }: {
   onSuccess?: () => void | Promise<void>;
+  accountId?: string | null;
 } = {}) {
   const onSuccessRef = useRef(onSuccess);
+  const loginInFlightRef = useRef(false);
   const [authState, setAuthState] = useState<ClaudeAuthLoginState>({
     status: "idle",
   });
@@ -211,6 +220,7 @@ export function useClaudeAuthLogin({
     let cancelled = false;
 
     listen<AuthLoginProgress>("auth://login-progress", (event) => {
+      if (!loginInFlightRef.current) return;
       const { line } = event.payload;
       const match = line.match(AUTH_URL_PATTERN);
       if (!match) return;
@@ -230,6 +240,8 @@ export function useClaudeAuthLogin({
       });
 
     listen<AuthLoginComplete>("auth://login-complete", (event) => {
+      if (!loginInFlightRef.current) return;
+      loginInFlightRef.current = false;
       const { success, error } = event.payload;
       if (!success) {
         setAuthState({
@@ -268,13 +280,15 @@ export function useClaudeAuthLogin({
   }, []);
 
   const startAuthLogin = useCallback(async () => {
+    loginInFlightRef.current = true;
     setAuthState({ status: "running", manualUrl: null });
     try {
-      await claudeAuthLogin();
+      await claudeAuthLogin(accountId);
     } catch (e) {
+      loginInFlightRef.current = false;
       setAuthState({ status: "error", error: String(e) });
     }
-  }, []);
+  }, [accountId]);
 
   const cancelAuthLogin = useCallback(async () => {
     try {

@@ -6,7 +6,8 @@ import type {
   DocumentsUpdatedFilter,
   DocumentsViewMode,
 } from "../../../stores/slices/documentsSlice";
-import type { DocumentFacets } from "../../../types/documents";
+import type { DocumentFacets, DocumentStatus } from "../../../types/documents";
+import { DOCUMENT_STATUSES, statusKey } from "../status/statusModel";
 import { entryLabel, harnessLabel, hasActiveFilters, workspaceChoices } from "./libraryModel";
 import styles from "./LibraryFilters.module.css";
 
@@ -135,6 +136,20 @@ export function LibraryFilters({
         {facets.tags.map((tag) => (
           <option key={tag} value={tag}>
             {tag}
+          </option>
+        ))}
+      </select>
+
+      <select
+        className={styles.select}
+        aria-label={t("lifecycle.filter_status")}
+        value={filters.status ?? ""}
+        onChange={(e) => onChange({ status: (e.target.value || null) as DocumentStatus | null })}
+      >
+        <option value="">{t("lifecycle.any_status")}</option>
+        {DOCUMENT_STATUSES.map((status) => (
+          <option key={status} value={status}>
+            {t(statusKey(status))}
           </option>
         ))}
       </select>

@@ -17,16 +17,20 @@ use serde_json::{Value, json};
 use crate::agent_backend::AgentBackendRuntimeHarness;
 use crate::agent_mcp::protocol::{BridgePayload, BridgeResponse};
 use crate::agent_mcp::tools::documents::{
-    DEFAULT_GET_BYTES, DocGetArgs, DocScope, DocSearchArgs, DocVersionsArgs,
+    DEFAULT_GET_BYTES, DocGetArgs, DocScope, DocSearchArgs, DocSearchKind, DocVersionsArgs,
 };
 use crate::db::Database;
 use crate::documents::error::DocumentError;
 use crate::documents::store::{DocumentStore, document_url};
-use crate::documents::{guide, settings};
+use crate::documents::{guide, lifecycle, settings};
 use crate::model::{
-    DocumentAuthor, DocumentMetaResult, DocumentMetaUpdate, DocumentSearch, DocumentWriteResult,
+    DecisionFilter, DocumentAuthor, DocumentMetaResult, DocumentSearch, DocumentWriteResult,
     NewDocument, SearchScope, WriteOrigin, WriteSource,
 };
+
+/// Decisions `doc_search` returns per call; the search default for
+/// documents, so a reply stays small.
+const DECISIONS_PER_SEARCH: u32 = crate::documents::search::DEFAULT_LIMIT;
 
 /// Who is calling, from the bridge sink's own state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +141,9 @@ pub fn handle(
                     "guide_markdown": b.guide_markdown,
                     "theme_css": b.theme_css,
                     "cdn_allowlist": b.cdn_allowlist,
+                    "blocks": b.blocks,
+                    "kit": b.kit,
+                    "status": b.status,
                     "warnings": [],
                 }),
                 None,
@@ -174,24 +181,19 @@ pub fn handle(
             .map(|r| written(r, DocumentChangeKind::Replaced)),
         BridgePayload::DocGet(a) => get(&store, a),
         BridgePayload::DocVersions(a) => versions(&store, a),
-        BridgePayload::DocUpdateMeta(a)
-            if a.title.is_none() && a.description.is_none() && a.tags.is_none() =>
-        {
-            Err(DocumentError::Invalid {
-                field: "arguments",
-                message: "nothing to change: pass title, description or tags".into(),
-            })
+        BridgePayload::DocUpdateMeta(a) => {
+            let (id, update) = a.into_update();
+            if update.is_empty() {
+                Err(DocumentError::Invalid {
+                    field: "arguments",
+                    message: "nothing to change: pass title, description, tags, status, author, \
+                              for, reviewers, links or supersedes"
+                        .into(),
+                })
+            } else {
+                store.update_meta(&id, &update).map(meta_written)
+            }
         }
-        BridgePayload::DocUpdateMeta(a) => store
-            .update_meta(
-                &a.id,
-                &DocumentMetaUpdate {
-                    title: a.title,
-                    description: a.description,
-                    tags: a.tags,
-                },
-            )
-            .map(meta_written),
         _ => unreachable!("checked by is_document_payload"),
     };
     match result {
@@ -243,16 +245,20 @@ fn failure(e: DocumentError) -> DocOutcome {
 
 fn written(r: DocumentWriteResult, kind: DocumentChangeKind) -> (Value, Option<DocumentChange>) {
     let n = r.version.number;
+    let mut message =
+        format!("Saved version {n}. Use base_version {n} for your next doc_edit or doc_replace.");
+    if r.returned_to_review {
+        message.push_str(RETURNED_TO_REVIEW);
+    }
     let data = json!({
         "id": r.document.id,
         "version": n,
         "url": r.url,
         "title": r.document.title,
+        "status": r.document.status,
         "warnings": r.warnings,
         "diff_from_previous": r.diff_from_previous,
-        "message": format!(
-            "Saved version {n}. Use base_version {n} for your next doc_edit or doc_replace."
-        ),
+        "message": message,
     });
     let change = DocumentChange {
         document_id: r.document.id,
@@ -262,10 +268,20 @@ fn written(r: DocumentWriteResult, kind: DocumentChangeKind) -> (Value, Option<D
     (data, Some(change))
 }
 
+/// Appended to a write's message when it moved an accepted document back
+/// to review. Shared with the CLI.
+pub const RETURNED_TO_REVIEW: &str = " The document was accepted; this change returned it to \
+     in-review, and the user must accept it again.";
+
 fn meta_written(r: DocumentMetaResult) -> (Value, Option<DocumentChange>) {
     let d = r.document;
     let n = d.current_version;
-    let data = json!({
+    let mut message = format!("Metadata saved; no new version. base_version stays {n}.");
+    if let Some(notice) = &r.notice {
+        message.push(' ');
+        message.push_str(notice);
+    }
+    let mut data = json!({
         "id": d.id,
         "version": n,
         "url": document_url(&d.id, n),
@@ -273,8 +289,11 @@ fn meta_written(r: DocumentMetaResult) -> (Value, Option<DocumentChange>) {
         "description": d.description,
         "tags": d.tags,
         "warnings": r.warnings,
-        "message": format!("Metadata saved; no new version. base_version stays {n}."),
+        "message": message,
     });
+    if let Some(o) = data.as_object_mut() {
+        o.extend(lifecycle::meta_json(&d));
+    }
     let change = DocumentChange {
         document_id: d.id,
         version: n,
@@ -302,6 +321,17 @@ fn search(
             }
         },
     };
+    if a.kind == Some(DocSearchKind::Decisions) {
+        let rows = store.list_decisions(&DecisionFilter {
+            query: a.query,
+            tags: a.tags,
+            status: a.status,
+            scope,
+            limit: Some(DECISIONS_PER_SEARCH),
+            ..Default::default()
+        })?;
+        return Ok((crate::documents::decisions::results_json(rows, used), None));
+    }
     let hits = store.search(&DocumentSearch {
         query: a.query,
         tags: a.tags,
@@ -372,8 +402,8 @@ fn get(store: &DocumentStore<'_>, a: DocGetArgs) -> Handled {
             id = a.id
         ));
     }
-    Ok((
-        json!({
+    let meta = lifecycle::meta_json(&document);
+    let mut data = json!({
             "id": document.id,
             "title": document.title,
             "description": document.description,
@@ -390,9 +420,11 @@ fn get(store: &DocumentStore<'_>, a: DocGetArgs) -> Handled {
             "next_call": next_call,
             "message": message,
             "html": &html[start..end],
-        }),
-        None,
-    ))
+    });
+    if let Some(o) = data.as_object_mut() {
+        o.extend(meta);
+    }
+    Ok((data, None))
 }
 
 fn floor_boundary(s: &str, mut i: usize) -> usize {

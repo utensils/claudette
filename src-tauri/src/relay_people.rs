@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
 use claudette::db::Database;
+use claudette::relay::control::{RelayUiError, code};
 use claudette::relay::encoding::RelayOrigin;
 use claudette::relay::grants::PersonGrants;
 use claudette::relay::session::{JoinApprovals, JoinRequest, SessionRegistry};
@@ -72,18 +73,20 @@ pub fn approvals(app: &AppHandle) -> Arc<JoinApprovals> {
 /// when it runs (so changes reach them at once).
 pub async fn grants(
     app: &AppHandle,
-) -> Result<(PersonGrants, Option<Arc<SessionRegistry>>), String> {
+) -> Result<(PersonGrants, Option<Arc<SessionRegistry>>), RelayUiError> {
     #[cfg(feature = "server")]
     if let Some((grants, sessions)) = crate::relay_host::running(app).await {
         return Ok((grants, Some(sessions)));
     }
     let db_path = app.state::<AppState>().db_path.clone();
+    let db_err = |e: String| RelayUiError::new(code::DATABASE, e);
     let url = Database::open(&db_path)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| db_err(e.to_string()))?
         .get_app_setting(claudette::relay::SETTING_URL)
-        .map_err(|e| e.to_string())?
-        .ok_or("no relay is configured")?;
-    let origin = RelayOrigin::parse(&url).map_err(|e| e.to_string())?;
+        .map_err(|e| db_err(e.to_string()))?
+        .ok_or_else(|| RelayUiError::new(code::RELAY_DISABLED, "no relay is configured"))?;
+    let origin = RelayOrigin::parse(&url)
+        .map_err(|e| RelayUiError::new(code::INVALID_URL, e.to_string()))?;
     Ok((PersonGrants::new(db_path, origin), None))
 }
 

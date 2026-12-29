@@ -68,6 +68,7 @@ pub struct WssAttachment {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PendingAgentControl {
+    pub child_owned: bool,
     pub tool_use_id: String,
     pub tool_name: String,
     pub input: serde_json::Value,
@@ -100,6 +101,7 @@ pub fn pending_controls_for_session(agent: Option<&AgentSessionState>) -> Vec<Pe
         .pending_permissions
         .iter()
         .map(|(tool_use_id, pending)| PendingAgentControl {
+            child_owned: pending.child_owned,
             tool_use_id: tool_use_id.clone(),
             tool_name: pending.tool_name.clone(),
             input: pending.original_input.clone(),
@@ -134,6 +136,7 @@ pub async fn build(
         .list_chat_messages_page(chat_session_id, limit + 1, before_message_id)
         .map_err(|e| e.to_string())?;
     let has_more = trim_peeked_message_page(&mut messages, limit);
+    claudette::attribution::attach_authors(&db, &mut messages);
 
     let total_count = db
         .count_chat_messages_for_session(chat_session_id)

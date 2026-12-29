@@ -10,10 +10,13 @@
 //! 2. **Commit, under the lock.** `BEGIN IMMEDIATE` takes the database write
 //!    lock; re-check that `base_version` is still current; insert the
 //!    version row (the `UNIQUE(document_id, number)` index and an insert
-//!    trigger back the check); stage the file and rename it into place;
-//!    update the document and its search row; commit. A failure before the
-//!    rename leaves nothing; a failure after it removes the renamed file. A
-//!    crash after the rename leaves a file with no row, which is never served
+//!    trigger back the check); stage the file and its resources sidecar
+//!    ([`super::resources`], #1220) and rename both into place (or remove an
+//!    orphan sidecar at that number when the version has none);
+//!    update the document, its decisions index ([`super::decisions`]) and
+//!    its search row; commit. A failure before the
+//!    renames leaves nothing; a failure after them removes the renamed files.
+//!    A crash after a rename leaves files with no row, which are never served
 //!    (see [`super::blob`]). Staging and renaming stay under the lock because
 //!    `sweep_orphans` relies on it.
 
@@ -24,14 +27,16 @@ use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
 use crate::db::Database;
 use crate::model::{
     DiffStats, Document, DocumentAuthor, DocumentEdit, DocumentMetaResult, DocumentMetaUpdate,
-    DocumentSource, DocumentVersion, DocumentWarning, DocumentWriteResult, NewDocument,
-    WriteOrigin,
+    DocumentSource, DocumentStatus, DocumentVersion, DocumentWarning, DocumentWriteResult,
+    NewDocument, WriteOrigin,
 };
 
 use super::blob::BlobDir;
+use super::checks::{self, PublishContext, SupersedesMeta};
+use super::decisions::{self, IndexedDecision};
 use super::error::DocumentError;
 use super::rows::{self, load_document, load_version, now, resolve_provenance};
-use super::{diff, html, rules, scan, settings};
+use super::{blocks, diff, html, lifecycle, resources, rules, scan, settings};
 
 /// URL scheme the app serves documents on.
 pub const URL_SCHEME: &str = "claudette-doc";
@@ -73,21 +78,69 @@ struct Prepared {
     word_count: u64,
     hosts: Vec<String>,
     warnings: Vec<DocumentWarning>,
+    /// The valid decision blocks, for the decisions index.
+    decisions: Vec<IndexedDecision>,
+    /// The resources sidecar to store with the version, if any (#1220).
+    resources: Option<String>,
+}
+
+/// Where a version's resources sidecar comes from.
+enum Sidecar {
+    /// Resolve the file-backed blocks against the write's workspace.
+    Resolve,
+    /// A restore: the restored version's sidecar, and the
+    /// `resource_unavailable` warnings it was saved with.
+    Copy(Option<String>, Vec<DocumentWarning>),
 }
 
 impl Prepared {
-    /// Limits, visible text and host scan. Never called under the lock.
-    fn new(html: String, allowlist: &[String]) -> Result<Self, DocumentError> {
+    /// Limits, the publish checks (a secret refuses the write here, before
+    /// anything is staged), visible text, host scan and decision blocks.
+    /// Never called under the lock.
+    /// `settable` says whether the document's `supersedes` metadata could
+    /// be set to an id (for the `supersedes_mismatch` wording).
+    fn new(
+        html: String,
+        allowlist: &[String],
+        ctx: &PublishContext,
+        settable: &dyn Fn(&str) -> bool,
+        sidecar: Sidecar,
+    ) -> Result<Self, DocumentError> {
         rules::check_html(&html)?;
+        let extraction = blocks::extract(&html);
+        let mut ctx = ctx.clone();
+        ctx.supersedes.settable = checks::decision_supersedes(&extraction)
+            .filter(|t| settable(t))
+            .map(str::to_string)
+            .collect();
+        let checked = checks::run_extracted(&html, &extraction, &ctx)?;
         let text = html::visible_text(&html);
         let found = scan::scan(&html, allowlist);
+        let mut warnings = found.warnings;
+        warnings.extend(checked);
+        // After the checks, so a secret in the HTML is refused before any
+        // file is read. `resource_unavailable` sorts last, so appending
+        // keeps the warnings in code order.
+        let resources = match sidecar {
+            Sidecar::Resolve => {
+                let resolved = resources::resolve(&extraction, &ctx.workspace)?;
+                warnings.extend(resolved.warnings);
+                resolved.resources.as_ref().map(resources::to_sidecar)
+            }
+            Sidecar::Copy(stored, carried) => {
+                warnings.extend(carried);
+                stored
+            }
+        };
         prepared_hook();
         Ok(Self {
             word_count: text.split_whitespace().count() as u64,
             text,
             hosts: found.hosts,
-            warnings: found.warnings,
+            warnings,
+            decisions: decisions::from_extraction(&extraction),
             html,
+            resources,
         })
     }
 }
@@ -118,20 +171,22 @@ struct VersionMeta {
     author: DocumentAuthor,
 }
 
-/// Removes a renamed-in blob unless the transaction committed.
-struct PlacedBlob(Option<PathBuf>);
+/// Removes renamed-in files (the HTML and its sidecar) unless the
+/// transaction committed.
+struct PlacedBlob(Vec<PathBuf>);
 
 impl PlacedBlob {
     fn keep(mut self) {
-        self.0 = None;
+        self.0.clear();
     }
 }
 
 impl Drop for PlacedBlob {
     fn drop(&mut self) {
-        if let Some(path) = self.0.take()
-            && let Err(e) = std::fs::remove_file(&path)
-        {
+        for path in self.0.drain(..) {
+            let Err(e) = std::fs::remove_file(&path) else {
+                continue;
+            };
             tracing::warn!(
                 target: "claudette::documents",
                 path = %path.display(),
@@ -164,7 +219,7 @@ impl<'a> DocumentStore<'a> {
         self.db.documents_conn()
     }
 
-    fn begin(&self) -> Result<Transaction<'_>, DocumentError> {
+    pub(crate) fn begin(&self) -> Result<Transaction<'_>, DocumentError> {
         Ok(Transaction::new_unchecked(
             self.conn(),
             TransactionBehavior::Immediate,
@@ -193,7 +248,13 @@ impl<'a> DocumentStore<'a> {
         let description = rules::description(new.description.as_deref().unwrap_or(""))?;
         let tags = rules::tags(&new.tags)?;
         let change_summary = rules::change_summary(new.change_summary.as_deref())?;
-        let prepared = Prepared::new(new.html.clone(), &settings::cdn_allowlist(self.db))?;
+        let prepared = Prepared::new(
+            new.html.clone(),
+            &settings::cdn_allowlist(self.db),
+            &self.publish_context(&origin.author),
+            &|t| self.document_exists(t),
+            Sidecar::Resolve,
+        )?;
 
         let id = uuid::Uuid::new_v4().to_string();
         let tx = self.begin()?;
@@ -232,6 +293,7 @@ impl<'a> DocumentStore<'a> {
             },
             &at,
         )?;
+        decisions::write_index(&tx, &id, 1, &prepared.decisions)?;
         reindex(&tx, &id)?;
         let document = load_document(&tx, &id)?;
         tx.commit()?;
@@ -252,7 +314,14 @@ impl<'a> DocumentStore<'a> {
         self.check_enabled()?;
         rules::check_edit_count(edits)?;
         let meta = agent_meta(origin, rules::change_summary(change_summary)?);
-        self.write_version(id, Base::Exact(base_version), Content::Edits(edits), meta)
+        let ctx = self.publish_context(&origin.author);
+        self.write_version(
+            id,
+            Base::Exact(base_version),
+            Content::Edits(edits),
+            meta,
+            &ctx,
+        )
     }
 
     /// Replace the whole HTML on top of `base_version`.
@@ -291,7 +360,8 @@ impl<'a> DocumentStore<'a> {
         self.check_enabled()?;
         let meta = agent_meta(origin, rules::change_summary(change_summary)?);
         rules::check_html(html)?;
-        self.write_version(id, base, Content::Html(html.to_string()), meta)
+        let ctx = self.publish_context(&origin.author);
+        self.write_version(id, base, Content::Html(html.to_string()), meta, &ctx)
     }
 
     /// Make version `number` current again by copying it into a new version
@@ -309,12 +379,45 @@ impl<'a> DocumentStore<'a> {
             change_summary: Some(format!("Restored version {number}")),
             author: DocumentAuthor::user(),
         };
+        // A restore copies a version already stored, so it never refuses;
+        // its warnings are recomputed with no workspace.
+        let ctx = PublishContext {
+            refuse_secrets: false,
+            ..PublishContext::without_workspace()
+        };
         self.write_version(
             id,
             Base::Exact(base_version),
             Content::Restore(number),
             meta,
+            &ctx,
         )
+    }
+
+    /// Whether a document with this id exists (read without the lock; it
+    /// only words a warning).
+    fn document_exists(&self, id: &str) -> bool {
+        self.conn()
+            .query_row("SELECT 1 FROM documents WHERE id = ?1", [id], |_| Ok(()))
+            .is_ok()
+    }
+
+    /// The workspace a write's checks run against: the author's worktree,
+    /// if the write names a workspace and it still has one.
+    fn publish_context(&self, author: &DocumentAuthor) -> PublishContext {
+        let Some(workspace_id) = author.workspace_id.as_deref() else {
+            return PublishContext::without_workspace();
+        };
+        let path: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT worktree_path FROM workspaces WHERE id = ?1",
+                [workspace_id],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten();
+        PublishContext::for_worktree(path.as_deref())
     }
 
     /// Refuse agent and CLI writes unless documents are available and
@@ -339,17 +442,26 @@ impl<'a> DocumentStore<'a> {
         base: Base,
         content: Content<'_>,
         meta: VersionMeta,
+        ctx: &PublishContext,
     ) -> Result<DocumentWriteResult, DocumentError> {
         // Phase 1, no lock. Versions are immutable, so reading the base and
         // the restored version outside the transaction is safe; the base
         // check is repeated under the lock.
-        let seen = load_document(self.conn(), id)?.current_version;
+        let seen_doc = load_document(self.conn(), id)?;
+        let seen = seen_doc.current_version;
+        // The supersedes check reads the metadata as it was here; it only
+        // words a warning.
+        let ctx = &PublishContext {
+            supersedes: SupersedesMeta::of(&seen_doc),
+            ..ctx.clone()
+        };
         let base_version = match base {
             Base::Exact(n) if n != seen => return Err(self.conflict(id, n)),
             Base::Exact(n) => n,
             Base::Current => seen,
         };
         let mut base_html: Option<String> = None;
+        let mut sidecar = Sidecar::Resolve;
         let new_html = match content {
             // Only an edit depends on the base's bytes, so only an edit
             // needs its file.
@@ -367,14 +479,24 @@ impl<'a> DocumentStore<'a> {
                         format!("version {number} is already the current version"),
                     ));
                 }
+                // A restore copies the version's resources as they were
+                // stored; nothing is read from a workspace again.
+                sidecar = self.restored_sidecar(id, number)?;
                 self.version_html(id, number)?
             }
         };
-        let prepared = Prepared::new(new_html, &settings::cdn_allowlist(self.db))?;
+        let prepared = Prepared::new(
+            new_html,
+            &settings::cdn_allowlist(self.db),
+            ctx,
+            &|t| t != id && self.document_exists(t),
+            sidecar,
+        )?;
 
         // Phase 2, under the lock.
         let tx = self.begin()?;
-        let current = load_document(&tx, id)?.current_version;
+        let before = load_document(&tx, id)?;
+        let current = before.current_version;
         let base_version = match base {
             Base::Current => current,
             Base::Exact(_) => base_version,
@@ -395,8 +517,13 @@ impl<'a> DocumentStore<'a> {
             }
             other => other?,
         };
+        decisions::write_index(&tx, id, number, &prepared.decisions)?;
+        // New content on an accepted document needs review again (D5); a
+        // superseded one keeps its status.
         tx.execute(
-            "UPDATE documents SET current_version = ?2, updated_at = ?3 WHERE id = ?1",
+            "UPDATE documents SET current_version = ?2, updated_at = ?3,
+                 status = CASE status WHEN 'accepted' THEN 'in-review' ELSE status END
+             WHERE id = ?1",
             params![id, number, at],
         )?;
         reindex(&tx, id)?;
@@ -411,7 +538,9 @@ impl<'a> DocumentStore<'a> {
             None => self.version_html(id, base_version).ok(),
         };
         let stats = base_html.map(|b| diff::stats(&b, &prepared.html));
-        Ok(write_result(document, version, stats))
+        let mut result = write_result(document, version, stats);
+        result.returned_to_review = before.status == DocumentStatus::Accepted;
+        Ok(result)
     }
 
     /// Insert a version row, then stage and rename its HTML into place.
@@ -428,6 +557,11 @@ impl<'a> DocumentStore<'a> {
     ) -> Result<(DocumentVersion, PlacedBlob), DocumentError> {
         let provenance = resolve_provenance(tx, &meta.author)?;
         let staged = self.blobs.stage(id, &p.html)?;
+        let staged_resources = p
+            .resources
+            .as_deref()
+            .map(|r| self.blobs.stage(id, r))
+            .transpose()?;
         let version = DocumentVersion {
             id: uuid::Uuid::new_v4().to_string(),
             document_id: id.to_string(),
@@ -443,13 +577,47 @@ impl<'a> DocumentStore<'a> {
             created_at: at.to_string(),
         };
         insert_version_row(tx, &version, &staged.sha256, &p.text)?;
-        let path = self.blobs.commit(staged, id, number)?;
-        Ok((version, PlacedBlob(Some(path))))
+        // The row is in, so this number is ours: whatever sidecar file is
+        // at it is an orphan. Each renamed file joins the guard at once.
+        let mut placed = PlacedBlob(Vec::new());
+        match staged_resources {
+            Some(r) => placed.0.push(self.blobs.commit_resources(r, id, number)?),
+            None => self.blobs.clear_resources(id, number)?,
+        }
+        placed.0.push(self.blobs.commit(staged, id, number)?);
+        Ok((version, placed))
+    }
+
+    /// What a restore of `number` stores: its sidecar bytes, and the
+    /// `resource_unavailable` warnings it was saved with (still true of the
+    /// copy).
+    fn restored_sidecar(&self, id: &str, number: u32) -> Result<Sidecar, DocumentError> {
+        let (version, _) = load_version(self.conn(), id, number)?;
+        let carried = version
+            .warnings
+            .into_iter()
+            .filter(|w| w.code == crate::model::WarningCode::ResourceUnavailable)
+            .collect();
+        Ok(Sidecar::Copy(
+            self.blobs.read_resources(id, number)?,
+            carried,
+        ))
+    }
+
+    /// The resources sidecar of a version, `None` when it has none (any
+    /// version written before #1220, or one without file-backed blocks).
+    pub fn version_resources(
+        &self,
+        id: &str,
+        number: u32,
+    ) -> Result<Option<String>, DocumentError> {
+        load_version(self.conn(), id, number)?;
+        self.blobs.read_resources(id, number)
     }
 
     /// Build the conflict for a stale base, reading after the write
     /// transaction ended so it shows what the caller missed.
-    fn conflict(&self, id: &str, base_version: u32) -> DocumentError {
+    pub(crate) fn conflict(&self, id: &str, base_version: u32) -> DocumentError {
         match self.build_conflict(id, base_version) {
             Ok(c) => DocumentError::Conflict(Box::new(c)),
             Err(e) => e,
@@ -489,8 +657,10 @@ impl<'a> DocumentStore<'a> {
         self.blobs.read(id, number, v.byte_size, &sha)
     }
 
-    /// Change title, description or tags (`tags` replaces the list). Takes no
-    /// base version and creates no version (D17).
+    /// Change title, description, tags, status or the lifecycle metadata
+    /// (lists replace the whole list). Status follows the agent rules
+    /// whoever calls ([`super::lifecycle`]). Takes no base version and
+    /// creates no version (D17).
     pub fn update_meta(
         &self,
         id: &str,
@@ -503,8 +673,10 @@ impl<'a> DocumentStore<'a> {
             .map(rules::description)
             .transpose()?;
         let tags = update.tags.as_deref().map(rules::tags).transpose()?;
+        let lifecycle = lifecycle::MetaFields::check(update)?;
         let tx = self.begin()?;
-        load_document(&tx, id)?;
+        let before = load_document(&tx, id)?;
+        let notice = lifecycle.apply(&tx, &before)?;
         tx.execute(
             "UPDATE documents SET title = COALESCE(?2, title),
                  description = COALESCE(?3, description), updated_at = ?4
@@ -517,7 +689,10 @@ impl<'a> DocumentStore<'a> {
         reindex(&tx, id)?;
         let document = load_document(&tx, id)?;
         tx.commit()?;
-        Ok(meta_result(document))
+        Ok(DocumentMetaResult {
+            notice,
+            ..meta_result(document)
+        })
     }
 
     /// Pin or unpin. Does not change `updated_at`.
@@ -573,6 +748,7 @@ fn write_result(
         document,
         version,
         diff_from_previous,
+        returned_to_review: false,
     }
 }
 
@@ -580,6 +756,7 @@ fn meta_result(document: Document) -> DocumentMetaResult {
     DocumentMetaResult {
         document,
         warnings: Vec::new(),
+        notice: None,
     }
 }
 

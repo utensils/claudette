@@ -20,6 +20,9 @@ use crate::model::TaskRisk;
 use crate::model::factory_proposal::{FactoryProposal, ProposalPayload, ProposedTask};
 
 use super::factory::ToolError;
+use super::serde_helpers::{
+    has_null_array_element, null_array_element_hint, null_as_default, vec_or_json_string,
+};
 
 pub const NAME: &str = "propose_factory";
 
@@ -104,15 +107,15 @@ pub fn listing(db: &Database, chat_session_id: &str) -> Result<Vec<Value>, ToolE
 #[serde(deny_unknown_fields)]
 struct TaskArgs {
     title: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     spec: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     acceptance: Vec<String>,
     #[serde(default)]
     risk: Option<TaskRisk>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     depends_on: Vec<usize>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     hot_files: Vec<String>,
 }
 
@@ -122,6 +125,7 @@ struct Args {
     goal: String,
     #[serde(default)]
     name: Option<String>,
+    #[serde(deserialize_with = "vec_or_json_string")]
     tasks: Vec<TaskArgs>,
     reason: String,
     #[serde(default)]
@@ -145,8 +149,15 @@ fn refused(r: Refusal) -> ToolError {
 /// Parse the arguments. Unknown fields (a budget, permissions) are refused.
 fn parse(args: Value) -> Result<ProposalPayload, ToolError> {
     let args = if args.is_null() { json!({}) } else { args };
-    let a: Args = serde_json::from_value(args)
-        .map_err(|e| ToolError::new("invalid", format!("{NAME}: invalid arguments: {e}")))?;
+    let null_task_elements = has_null_array_element(&args, "tasks");
+    let a: Args = serde_json::from_value(args).map_err(|e| {
+        let hint = if null_task_elements {
+            null_array_element_hint("tasks")
+        } else {
+            String::new()
+        };
+        ToolError::new("invalid", format!("{NAME}: invalid arguments: {e}{hint}"))
+    })?;
     Ok(ProposalPayload {
         goal: a.goal,
         name: a.name,

@@ -631,3 +631,64 @@ async fn a_never_started_draft_reports_no_stall_and_wakes_nobody() {
             .all(|id| *id != draft.id)
     );
 }
+
+#[tokio::test]
+async fn unflushed_stream_activity_keeps_snapshot_from_reporting_stalled() {
+    use claudette::factory::status::factory_status_with;
+    let f = fx();
+    let run = f.running();
+    let started = parse(run.last_activity_at.as_deref().unwrap());
+    // Stream events arrive in memory while the supervisor tick has not flushed
+    // them to SQLite yet (e.g. between ticks or while another task is busy).
+    let recent = started + Span::seconds(650);
+    let mut observer = TurnObserver::for_session("s1");
+    observer.observe_in(f.host.runtime(), &text_event(), recent);
+    assert_eq!(f.run(&run.id).last_activity_at, run.last_activity_at);
+
+    let now = started + Span::seconds(700);
+    let inputs = f.host.runtime().stall.inputs(600);
+    let snap = factory_status_with(&f.db(), &f.factory.id, now, &inputs).unwrap();
+    let task_id = run.task_id.as_deref().unwrap();
+    let task = snap
+        .stages
+        .iter()
+        .flat_map(|c| &c.tasks)
+        .find(|t| t.id == task_id)
+        .unwrap();
+    assert_eq!(task.stall, None);
+    assert!(!task.stalled);
+    let active = snap.active_runs.iter().find(|r| r.id == run.id).unwrap();
+    assert!(!active.silent);
+    assert_eq!(active.silent_seconds, Some(50));
+    assert_eq!(active.last_activity_at, Some(stall::stamp(recent)));
+
+    // Once silent past the threshold from the in-memory timestamp, it reports
+    // silence measured from that timestamp, not the older persisted one.
+    let later = recent + Span::seconds(650);
+    let snap = factory_status_with(&f.db(), &f.factory.id, later, &inputs).unwrap();
+    let task = snap
+        .stages
+        .iter()
+        .flat_map(|c| &c.tasks)
+        .find(|t| t.id == task_id)
+        .unwrap();
+    let stall = task.stall.as_ref().unwrap();
+    assert_eq!(stall.cause, claudette::model::StallCause::RunSilent);
+    assert_eq!(stall.since, stall::stamp(recent));
+    assert_eq!(stall.detail.silent_seconds, Some(650));
+}
+
+#[test]
+fn done_worker_sweeper_does_not_block_supervisor_tick_loop() {
+    let src = include_str!("supervisor.rs");
+    let start = &src[src.find("pub(crate) fn start").unwrap()..];
+    let start = &start[..start.find("\n}\n").unwrap()];
+    assert!(
+        !start.contains("done_workers::sweep"),
+        "done_workers::sweep must run in its own task, not inline in supervisor::start's tick loop"
+    );
+    assert!(
+        src.contains("done_workers::sweep"),
+        "supervisor.rs must still run done_workers::sweep"
+    );
+}

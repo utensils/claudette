@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use claudette::agent::{
-    self, AgentEvent, AgentSettings, ControlRequestInner, InnerStreamEvent, PersistentSession,
-    StreamEvent,
+    self, AgentEvent, AgentSettings, InnerStreamEvent, PersistentSession, StreamEvent,
 };
 use claudette::chat::{
     CheckpointArgs, PersistAssistantArgs, create_turn_checkpoint, persist_main_chat_assistant,
@@ -12,7 +11,7 @@ use claudette::model::{ChatMessage, ChatRole};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use serde_json::json;
 
-use crate::ws::{AgentSessionState, PendingPermission, PtyHandle, QueuedMessage, ServerState};
+use crate::ws::{AgentSessionState, PtyHandle, QueuedMessage, ServerState};
 
 use claudette::permissions::tools_for_level;
 
@@ -749,9 +748,10 @@ async fn handle_load_chat_history(
     chat_session_id: &str,
 ) -> Result<serde_json::Value, String> {
     let db = open_db(state)?;
-    let messages = db
+    let mut messages = db
         .list_chat_messages_for_session(chat_session_id)
         .map_err(|e| e.to_string())?;
+    claudette::attribution::attach_authors(&db, &mut messages);
     Ok(serde_json::to_value(messages).unwrap_or_default())
 }
 
@@ -815,6 +815,7 @@ async fn handle_send_chat_message(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
     db.insert_chat_message(&user_msg)
         .map_err(|e| e.to_string())?;
@@ -833,6 +834,8 @@ async fn handle_send_chat_message(
         mentioned_files.as_deref().unwrap_or(&[]),
     )
     .await;
+    // Name who sent it, when the user asked for that (#1127).
+    let prompt = claudette::attribution::with_agent_context(&db, &user_msg.id, prompt);
 
     // Build workspace env vars for the agent subprocess.
     let repo_path = repo.as_ref().map(|r| r.path.as_str()).unwrap_or("");
@@ -905,6 +908,9 @@ async fn handle_send_chat_message(
             pending_permissions: std::collections::HashMap::new(),
             pending_message_queue: std::collections::VecDeque::new(),
             spawn_signature: String::new(),
+            session_allowed_tools: Vec::new(),
+            session_plan_mode: false,
+            session_exited_plan: false,
         }
     });
 
@@ -945,10 +951,16 @@ async fn handle_send_chat_message(
     let additional_dirs =
         claudette::session_dirs::list_session_dirs(&db, &chat_session_id).unwrap_or_default();
 
+    // Run as the workspace's Claude account (none = the system login).
+    let mut backend_runtime = claudette::agent_backend::AgentBackendRuntime::default();
+    claudette::claude_accounts::apply_workspace_account(&db, &ws.id, &mut backend_runtime)?;
+
     // The CLI's model, permission and mode flags are fixed at spawn. When
     // the client changes any of them (e.g. plan mode turning off after a
     // plan is approved), restart the process on the same conversation so
     // the new flags apply. Mirrors the desktop's flag-change respawn.
+    // The account is part of the signature too, so switching it restarts
+    // the process the same way.
     let spawn_signature = spawn_signature(
         level,
         model.as_deref(),
@@ -959,7 +971,8 @@ async fn handle_send_chat_message(
         chrome_enabled,
         disable_1m_context,
         &additional_dirs,
-    );
+    ) + "|"
+        + &backend_runtime.hash;
     if session.persistent_session.is_some() && session.spawn_signature != spawn_signature {
         tracing::info!(
             target: "claudette::ws",
@@ -1008,7 +1021,7 @@ async fn handle_send_chat_message(
         // bridge child-mode args, so do not ask Claude Code to launch it as the
         // teammate command from headless remote sessions.
         team_agent_session_tabs_enabled: false,
-        backend_runtime: Default::default(),
+        backend_runtime,
         hook_bridge: None,
         extra_claude_flags,
         review_session: level == "review",
@@ -1075,16 +1088,21 @@ async fn handle_send_chat_message(
             };
             crate::subagents::observe_process(
                 state.clone(),
+                workspace_id.clone(),
                 chat_session_id.clone(),
                 ps.pid(),
                 db.begin_subagent_generation(&chat_session_id)
                     .map_err(|e| e.to_string())?,
                 ps.subscribe(),
+                ps.child_control_replay(),
             );
             state.emit(json!({"event":"subagent-runs-invalidated","payload":{"session_id":chat_session_id}}));
             let arc = Arc::new(ps);
             session.persistent_session = Some(Arc::clone(&arc));
             session.spawn_signature = spawn_signature;
+            session.session_allowed_tools = allowed_tools.clone();
+            session.session_plan_mode = agent_settings.plan_mode;
+            session.session_exited_plan = false;
             arc
         }
     };
@@ -1183,6 +1201,14 @@ pub fn spawn_turn_event_bridge(
             server_turn_context(&ws_id, &chat_session_id_for_stream),
         );
         while let Some(event) = rx.recv().await {
+            if matches!(
+                event,
+                AgentEvent::SubagentRun(_)
+                    | AgentEvent::SubagentControl(_)
+                    | AgentEvent::SubagentControlResolved { .. }
+            ) {
+                continue;
+            }
             if let AgentEvent::Stream(StreamEvent::System { ref subtype, .. }) = event
                 && subtype == "init"
             {
@@ -1208,51 +1234,18 @@ pub fn spawn_turn_event_bridge(
                 tracing::warn!(target: "claudette::ws", error = %e, "persist cli_invocation failed");
             }
 
-            // Capture pending `can_use_tool` requests (AskUserQuestion,
-            // ExitPlanMode) into per-session state so `submit_agent_answer`
-            // / `submit_plan_approval` can look them up by `tool_use_id` and
-            // write the matching `control_response` back to the CLI's
-            // stdin. Mirrors the desktop's `queue_control_prompt` path in
-            // `src-tauri/src/commands/chat/send.rs`. The same event is also
-            // forwarded in the `agent-stream` payload below so the client
-            // sees the tool call in the transcript and renders the prompt
-            // UI off the snapshot it already maintains.
-            if let AgentEvent::Stream(StreamEvent::ControlRequest {
-                ref request_id,
-                ref request,
-            }) = event
-                && let ControlRequestInner::CanUseTool {
-                    tool_name,
-                    tool_use_id,
-                    input,
-                } = request
-            {
-                let mut agents = state.agents.write().await;
-                if let Some(session) = agents.get_mut(&chat_session_id_for_stream) {
-                    session.pending_permissions.insert(
-                        tool_use_id.clone(),
-                        PendingPermission {
-                            request_id: request_id.clone(),
-                            tool_name: tool_name.clone(),
-                            original_input: input.clone(),
-                        },
-                    );
-                }
-                drop(agents);
-
-                let prompt_msg = json!({
-                    "event": "agent-permission-prompt",
-                    "payload": {
-                        "workspace_id": ws_id,
-                        "chat_session_id": chat_session_id_for_stream,
-                        "tool_use_id": tool_use_id,
-                        "tool_name": tool_name,
-                        "request_id": request_id,
-                        "input": input,
-                    }
-                });
-                state.emit(prompt_msg);
-            }
+            // Route `can_use_tool` requests: interactive prompts queue into
+            // `pending_permissions` and emit `agent-permission-prompt`, while
+            // non-interactive permission checks (`Bash`, etc.) are answered
+            // immediately via `build_permission_response`.
+            crate::subagents::route_control_request(
+                &state,
+                &ws_id,
+                &chat_session_id_for_stream,
+                &event,
+                None,
+            )
+            .await;
 
             if let AgentEvent::ProcessExited(code) = &event {
                 // The CLI subprocess died — drop the session entry entirely
@@ -1466,6 +1459,7 @@ async fn handle_stop_agent(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
     db.insert_chat_message(&msg).map_err(|e| e.to_string())?;
     Ok(json!(null))
@@ -1517,6 +1511,9 @@ pub async fn handle_submit_agent_answer(
     let mut updated_input = pending.original_input.clone();
     if !updated_input.is_object() {
         updated_input = serde_json::Value::Object(serde_json::Map::new());
+    }
+    if pending.child_owned {
+        claudette::agent::strip_subagent_run_id_in_place(&mut updated_input);
     }
     if let Some(obj) = updated_input.as_object_mut() {
         let answers_value =
@@ -1633,9 +1630,14 @@ pub async fn handle_submit_approval(
     }
 
     let response = if approved {
+        let updated_input = if pending.child_owned {
+            claudette::agent::strip_subagent_run_id(&pending.original_input)
+        } else {
+            pending.original_input.clone()
+        };
         json!({
             "behavior": "allow",
-            "updatedInput": pending.original_input,
+            "updatedInput": updated_input,
         })
     } else {
         let feedback = reason.unwrap_or_else(|| "Plan denied. Please revise the approach.".into());
@@ -1745,6 +1747,7 @@ async fn dispatch_queued_message(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
     db.insert_chat_message(&user_msg)
         .map_err(|e| e.to_string())?;
@@ -1756,6 +1759,7 @@ async fn dispatch_queued_message(
         &queued.mentioned_files,
     )
     .await;
+    let prompt = claudette::attribution::with_agent_context(&db, &user_msg.id, prompt);
     let turn_handle = ps_arc.send_turn(&prompt, &[]).await?;
 
     {
@@ -2404,8 +2408,10 @@ mod tests {
                 "authorize_session_call(&*host, &caller, method, params, &owns)",
             ),
         ] {
+            // `dispatch_attributed` records the author around
+            // `dispatch_rpc` (#1127); pinned below.
             let dispatched = src
-                .find("let result = host.dispatch_rpc(call).await;")
+                .find("let result = crate::host::dispatch_attributed(&*host, call).await;")
                 .unwrap_or_else(|| panic!("{name} does not dispatch_rpc the checked call"));
             let checked = src
                 .find(check)
@@ -2416,6 +2422,13 @@ mod tests {
                 "{name}"
             );
         }
+        let host = include_str!("host.rs");
+        let attributed = &host[host.find("pub async fn dispatch_attributed(").unwrap()..];
+        let attributed = &attributed[..attributed.find("\n}\n").unwrap()];
+        assert!(
+            attributed.contains("host.dispatch_rpc(call).await"),
+            "dispatch_attributed does not dispatch_rpc the checked call"
+        );
     }
 
     /// The turn bridge cannot run in a unit test; pin its one usage call:
@@ -2605,6 +2618,7 @@ mod tests {
             pending_permissions.insert(
                 "plan-1".to_string(),
                 crate::ws::PendingPermission {
+                    child_owned: false,
                     request_id: "req-1".to_string(),
                     tool_name: "ExitPlanMode".to_string(),
                     original_input: json!({ "plan": "edit files" }),
@@ -2623,6 +2637,9 @@ mod tests {
                     pending_permissions,
                     pending_message_queue: std::collections::VecDeque::new(),
                     spawn_signature: String::new(),
+                    session_allowed_tools: Vec::new(),
+                    session_plan_mode: false,
+                    session_exited_plan: false,
                 },
             );
         }

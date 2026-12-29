@@ -382,6 +382,22 @@ pub(super) fn fail_spawn(
     err
 }
 
+/// Link a workspace still being set up to its run's task and tell the
+/// board. Best effort: `mark_running` attaches it, or refuses the run, once
+/// setup is done.
+fn link_provisioning(host: &Host, run: &FactoryRun, workspace_id: &str) {
+    match open(host).and_then(|db| Ok(runs::attach_provisioning(&db, &run.id, workspace_id)?)) {
+        Ok(_) => host.emit_factory_updated(&run.factory_id),
+        Err(e) => tracing::warn!(
+            target: "claudette::factory",
+            run_id = %run.id,
+            workspace_id = %workspace_id,
+            error = %e,
+            "could not link a worker workspace to its task before setup"
+        ),
+    }
+}
+
 /// `mark_running`, then send, refusing to send if the run was settled in
 /// the meantime (a stop or timeout during a slow setup). Takes the run's
 /// [`SpawningGuard`] so it cannot be dropped before the session is live.
@@ -751,6 +767,9 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
 
     let mut left_behind = None;
     let result = async {
+        // A fresh workspace's chat exists, while the setup script runs,
+        // before the run names it: held as the factory's until then.
+        let mut _hold = None;
         let (workspace_id, session_id, worktree, branch) = match &existing {
             Some(ws) => {
                 let session = host
@@ -770,11 +789,19 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
             }
             None => {
                 let name = worker_workspace_name(&factory.name, &task.title);
+                _hold = Some(claudette::factory::workspace_hold::WorkspaceHold::begin(
+                    host.db_path(),
+                    &factory.repository_id,
+                )?);
+                // Setup can take a minute: link the workspace to its task
+                // first, so the sidebar nests it in the factory throughout.
+                let link = |ws_id: &str| link_provisioning(host, &run, ws_id);
                 let ws = host
                     .create_workspace(
                         &factory.repository_id,
                         &name,
                         worker_base_branch_override(&factory),
+                        &link,
                     )
                     .await
                     .map_err(|e| OrchestratorError::new(codes::WORKSPACE_CREATE_FAILED, e))?;

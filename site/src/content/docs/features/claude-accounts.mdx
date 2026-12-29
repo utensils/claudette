@@ -1,0 +1,63 @@
+---
+title: Multiple Claude accounts
+description: Sign in to more than one Claude account and choose which accounts each repository's workspaces may use.
+---
+
+Claudette can run Claude Code as more than one account, for example a work subscription and a personal one. Each repository lists the accounts its workspaces may use and which one they use by default, and each workspace can switch between them from the composer.
+
+If you never add an account, nothing changes: every workspace uses the account `claude` is signed in to on your machine, which Claudette calls the **system login**.
+
+## Add an account
+
+1. Open **Settings › Models**. Under **Claude Code** is a **Claude accounts** card.
+2. Click **Add account**, name it (for example "Work") and click **Add**.
+3. Click **Sign in** on the new row. Claudette runs `claude auth login` for that account only; finish the browser flow, pasting the code back if Claude Code asks for one.
+
+The row then shows the signed-in email. **Rename** changes the name, the refresh button re-checks the login with a real request, and **Remove** (click twice to confirm) signs the account out and deletes it.
+
+## Choose accounts for a repository
+
+In **Settings › Repository**, the **Claude accounts** section lists every account with a checkbox:
+
+- Tick the accounts this repository's workspaces may use. An account that is not ticked is never used in this repository.
+- **Default** picks the account a workspace uses until it chooses another. It can be the system login or any ticked account.
+
+## Switch a workspace's account
+
+When the repository has at least one account ticked and the chat uses Claude Code's own login (not an Ollama, OpenAI or custom endpoint), the composer toolbar shows an account pill. Its menu offers:
+
+- **Repository default**, which follows the repository's default (shown underneath) even if that changes later.
+- **System login**.
+- Each account ticked for the repository.
+
+The choice applies to the whole workspace and takes effect on the next message: the running Claude process restarts as the new account and resumes the same conversation.
+
+If a workspace's account is later unticked for the repository or removed, the workspace falls back to the repository default; if the default account is removed, it falls back to the system login.
+
+## How it works
+
+Claude Code keeps its login with its config directory (`CLAUDE_CONFIG_DIR`). Claudette gives each account its own directory under `~/.claudette/claude-accounts/<id>/` and starts Claude with `CLAUDE_CONFIG_DIR` pointing there, so each account has its own login: a separate keychain entry on macOS, a separate `.credentials.json` on Linux and Windows.
+
+So that conversations, settings and plugins stay the same whichever account runs, each account directory links these back to your normal Claude config directory (`~/.claude`, or `$CLAUDE_CONFIG_DIR` if you set one):
+
+- folders: `projects`, `file-history`, `plugins`, `agents`, `commands`, `skills`, `output-styles`, `themes`, `todos`, `plans`, `teams`, `tasks`
+- files, when they exist: `settings.json`, `settings.local.json`, `CLAUDE.md`, `keybindings.json`, `history.jsonl`
+
+A folder missing from your config directory is created there first, so the link always resolves. Anything already present in an account directory is left alone.
+
+Transcripts and Claude Code's checkpoints are shared, so a chat resumes under the new account after a switch. On Windows, folders are linked with a junction when a symbolic link isn't allowed; files need a symbolic link, which Windows allows only with Developer Mode on or as administrator, so otherwise each account keeps its own `settings.json` and `CLAUDE.md`.
+
+What stays per account:
+
+- **The login** (`.credentials.json` or the keychain entry).
+- **`.claude.json`**, which holds the account's identity and the MCP servers added with `claude mcp add --scope user`. Add a user-scoped MCP server again for an account if you want it there, or configure it per repository instead.
+
+While an account is in use, `ANTHROPIC_API_KEY` is not passed to Claude, whether it comes from your shell or an environment provider such as direnv, so the account's own login is what gets used.
+
+## Limits and notes
+
+- Accounts apply to the Claude Code harness only. Codex, Antigravity and custom endpoints have their own sign-in.
+- The **Usage** panel and the composer's usage meter show the system login's subscription usage, whichever account the workspace runs as.
+- The model picker's subscription-only models follow the system login's sign-in method.
+- Accounts are managed in the desktop app only; the `claudette` CLI and paired remote clients have no account commands. Chats started from them still run as the workspace's account.
+- Workspace and session names are generated with the workspace's account, like its chats.

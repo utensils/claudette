@@ -6,6 +6,7 @@ import {
   MAX_URL_LENGTH,
   createRateLimiter,
   documentFrameSrc,
+  choiceActivation,
   hasUserActivation,
   isOpenLinkAttempt,
   parseDocumentFrameMessage,
@@ -35,6 +36,15 @@ describe("documentFrameSrc", () => {
     expect(documentFrameSrc(ID, 3, "mac")).toBe(`claudette-doc://${ID}/v3`);
     expect(documentFrameSrc(ID, 3, "linux")).toBe(`claudette-doc://${ID}/v3`);
     expect(documentFrameSrc(ID, 3, "windows")).toBe(`http://claudette-doc.localhost/${ID}/v3`);
+  });
+
+  it("puts a received document under its own namespace on every platform", () => {
+    expect(documentFrameSrc(ID, 3, "mac", "received")).toBe(`claudette-doc://received/${ID}/v3`);
+    expect(documentFrameSrc(ID, 3, "linux", "received")).toBe(`claudette-doc://received/${ID}/v3`);
+    expect(documentFrameSrc(ID, 3, "windows", "received")).toBe(
+      `http://claudette-doc.localhost/received/${ID}/v3`,
+    );
+    expect(documentFrameSrc("../x", 1, "mac", "received")).toBe("claudette-doc://received/..%2Fx/v1");
   });
 
   it("cannot be steered by a hostile id", () => {
@@ -204,6 +214,16 @@ describe("createRateLimiter", () => {
   });
 });
 
+describe("choiceActivation", () => {
+  it("is unsupported without the API, otherwise follows isActive", () => {
+    expect(choiceActivation(undefined)).toBe("unsupported");
+    expect(choiceActivation({} as Navigator)).toBe("unsupported");
+    expect(choiceActivation({ userActivation: { isActive: true } } as unknown as Navigator)).toBe("active");
+    expect(choiceActivation({ userActivation: { isActive: false } } as unknown as Navigator)).toBe("inactive");
+    expect(choiceActivation({ userActivation: { isActive: "yes" } } as unknown as Navigator)).toBe("inactive");
+  });
+});
+
 describe("hasUserActivation", () => {
   it("follows navigator.userActivation when present", () => {
     expect(hasUserActivation({ userActivation: { isActive: false } } as unknown as Navigator)).toBe(false);
@@ -245,5 +265,57 @@ describe("splitUrlForDisplay", () => {
     expect(splitUrlForDisplay("https://EXAMPLE.com")).toBeNull();
     expect(splitUrlForDisplay("https://user@example.com/")).toBeNull();
     expect(splitUrlForDisplay("javascript:alert(1)")).toBeNull();
+  });
+});
+
+describe("parseDocumentFrameMessage: choice", () => {
+  const pick = { kind: "choice", optionId: "B", optionName: "Catch up on wake", caption: "Missed runs" };
+
+  it("accepts a pick from the mounted frame and binds it to the mounted version", () => {
+    expect(parseDocumentFrameMessage(msg(pick), frameWindow, mounted)).toEqual({
+      ...pick,
+      documentId: ID,
+      version: 3,
+    });
+    // Exactly at the caps.
+    const full = { ...pick, optionId: "x".repeat(16), optionName: "n".repeat(200), caption: "c".repeat(200) };
+    expect(parseDocumentFrameMessage(msg(full), frameWindow, mounted)).not.toBeNull();
+  });
+
+  it("drops each malformed variant", () => {
+    const bad: Array<Record<string, unknown>> = [
+      { optionId: undefined },
+      { optionId: 7 },
+      { optionName: null },
+      { caption: ["Missed runs"] },
+      { optionId: "" },
+      { optionName: "   " },
+      { optionId: "x".repeat(17) },
+      { optionName: "n".repeat(201) },
+      { caption: "c".repeat(201) },
+      { optionName: "line\nbreak" },
+      { caption: "bell\u0007" },
+      { optionId: "B\u0085" },
+    ];
+    for (const fields of bad) {
+      expect(parseDocumentFrameMessage(msg({ ...pick, ...fields }), frameWindow, mounted), JSON.stringify(fields)).toBeNull();
+    }
+  });
+
+  it("removes bidi controls from the name and caption, and drops a field left blank", () => {
+    const rlo = { ...pick, optionName: "\u202eekaw no pu hctaC", caption: "\u2066Missed\u2069 runs\u202a\u202c" };
+    expect(parseDocumentFrameMessage(msg(rlo), frameWindow, mounted)).toMatchObject({
+      optionName: "ekaw no pu hctaC",
+      caption: "Missed runs",
+    });
+    expect(parseDocumentFrameMessage(msg({ ...pick, optionName: "\u202d\u2067 " }), frameWindow, mounted)).toBeNull();
+  });
+
+  it("drops a forged id, version or source", () => {
+    expect(parseDocumentFrameMessage(msg({ ...pick, documentId: "other" }), frameWindow, mounted)).toBeNull();
+    expect(parseDocumentFrameMessage(msg({ ...pick, version: 2 }), frameWindow, mounted)).toBeNull();
+    expect(parseDocumentFrameMessage(msg({ ...pick, version: "3" }), frameWindow, mounted)).toBeNull();
+    expect(parseDocumentFrameMessage(msg(pick, { name: "other frame" }), frameWindow, mounted)).toBeNull();
+    expect(parseDocumentFrameMessage(msg(pick, null), frameWindow, mounted)).toBeNull();
   });
 });

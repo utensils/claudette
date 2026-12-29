@@ -508,7 +508,10 @@ async fn ensure_persistent_session_for_remote_control(
     // Remote-control sessions always launch through Claude CLI, so the
     // Claude-Code MCP rule block applies; it steers to our interaction tools
     // when the experimental feature is on (else the native AskUserQuestion).
-    let claude_mcp_rules = claudette::agent_mcp::claude_code_mcp_rules(interaction_enabled);
+    let claude_mcp_rules = claudette::agent_mcp::claude_code_mcp_rules_with_blocks(
+        interaction_enabled,
+        rich_blocks_enabled,
+    );
     let custom_instructions = claudette::global_prompt::compose_system_prompt(
         instructions.as_deref(),
         Some(nudge.as_str()),
@@ -537,12 +540,21 @@ async fn ensure_persistent_session_for_remote_control(
             launch_options.model.as_deref(),
         )?
     };
-    let backend_runtime = crate::commands::agent_backends::resolve_backend_runtime(
+    let mut backend_runtime = crate::commands::agent_backends::resolve_backend_runtime(
         state,
         resolved_backend_id.as_deref(),
         resolved_model.as_deref(),
     )
     .await?;
+    {
+        // Run as the workspace's Claude account (none = the system login).
+        let db = Database::open(db_path).map_err(|e| e.to_string())?;
+        claudette::claude_accounts::apply_workspace_account(
+            &db,
+            &workspace.id,
+            &mut backend_runtime,
+        )?;
+    }
     // Claude Remote Control is a Claude-CLI feature (it requires the
     // `--remote-control` flag and the Claudette MCP bridge that ships
     // with the CLI). If the selected backend resolves to any other
@@ -928,6 +940,7 @@ async fn ensure_remote_control_monitor(
     }
 
     tokio::spawn(async move {
+        let _external_turn_monitor = ps.attach_external_turn_monitor();
         let mut rx = ps.subscribe();
         let mut remote_turn_active = false;
         let mut remote_user_msg_id: Option<String> = None;
@@ -1033,6 +1046,7 @@ async fn ensure_remote_control_monitor(
                     cache_read_tokens: None,
                     cache_creation_tokens: None,
                     scheduled_task_id: None,
+                    author: None,
                 };
                 if let Ok(db) = Database::open(&db_path) {
                     let _ = db.insert_chat_message(&msg);
@@ -1124,6 +1138,7 @@ async fn ensure_remote_control_monitor(
                     cache_read_tokens: None,
                     cache_creation_tokens: None,
                     scheduled_task_id: None,
+                    author: None,
                 };
                 let _ = db.insert_chat_message(&msg);
             }
@@ -1478,6 +1493,7 @@ mod tests {
             cache_read_tokens: None,
             cache_creation_tokens: None,
             scheduled_task_id: None,
+            author: None,
         }
     }
 

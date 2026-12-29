@@ -10,6 +10,15 @@ defmodule ClaudetteRelayWeb.Router do
     plug ClaudetteRelayWeb.Plugs.Bearer
   end
 
+  # The mailbox (21.6) answers JSON and binary items, so it does not use
+  # :api's JSON-only Accept check. The feature is checked before the token
+  # (D88), so a disabled mailbox answers feature_disabled with or without one.
+  pipeline :mailbox do
+    plug ClaudetteRelayWeb.Plugs.ClientIp
+    plug ClaudetteRelayWeb.Plugs.Feature, :mailbox
+    plug ClaudetteRelayWeb.Plugs.Bearer
+  end
+
   pipeline :browser do
     plug :accepts, ["html"]
   end
@@ -52,6 +61,31 @@ defmodule ClaudetteRelayWeb.Router do
     post "/socket/nonce", SocketController, :nonce
   end
 
+  # Phase 3 mailbox (21.6): `mailbox` on, then a device-bound token.
+  scope "/api/v1/mailbox", ClaudetteRelayWeb.API do
+    pipe_through :mailbox
+
+    post "/items", MailboxController, :create
+    get "/items", MailboxController, :index
+    get "/items/:item_id", MailboxController, :show
+    post "/items/:item_id/ack", MailboxController, :ack
+    delete "/items/:item_id", MailboxController, :delete
+    get "/sent", MailboxController, :sent
+  end
+
+  # Pages (22.5, D88): feature_disabled first, before the Accept and token
+  # checks, so it is the answer whatever the request sends.
+  pipeline :pages do
+    plug ClaudetteRelayWeb.Plugs.Feature, :pages
+  end
+
+  scope "/api/v1", ClaudetteRelayWeb.API do
+    pipe_through [:pages, :api, :bearer]
+
+    get "/pages", PageController, :index
+    post "/pages", PageController, :publish
+  end
+
   scope "/api", ClaudetteRelayWeb.API do
     pipe_through :api
 
@@ -61,6 +95,16 @@ defmodule ClaudetteRelayWeb.Router do
   # The blind pipe: a plain binary WebSocket, outside Channels (9.1).
   scope "/pipe", ClaudetteRelayWeb do
     get "/v1", PipeController, :upgrade
+  end
+
+  # Development only (never compiled into a release): what the push test
+  # sender recorded, for the end-to-end harness (scripts/relay-e2e.sh).
+  if Application.compile_env(:claudette_relay, :dev_routes) do
+    scope "/dev", ClaudetteRelayWeb do
+      pipe_through :api
+
+      get "/push/deliveries", DevPushController, :index
+    end
   end
 
   # Browser pages: OIDC sign-in (5.3), the enrolment QR landing page (6.4)

@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { ChatMessage } from "../../../types/chat";
-import { parseMessageDocRefs, type DocRef } from "./docRefBlock";
+import { parseMessageRefs, type MessageRef } from "./composerRefs";
 import { DocRefPillList } from "./DocRefPill";
 import styles from "./DocRefPill.module.css";
 
-const NONE: DocRef[] = [];
+const NONE: MessageRef[] = [];
 
 /**
  * A transcript message split into its typed text and document references.
@@ -15,22 +15,24 @@ const NONE: DocRef[] = [];
 export function useUserMessageDocRefs(
   role: ChatMessage["role"],
   content: string,
-): { userText: string; docRefs: DocRef[] } {
+): { userText: string; docRefs: MessageRef[] } {
   return useMemo(() => {
     if (role !== "User") return { userText: content, docRefs: NONE };
-    const parsed = parseMessageDocRefs(content);
+    const parsed = parseMessageRefs(content);
     return { userText: parsed.text, docRefs: parsed.refs };
   }, [role, content]);
 }
 
 /** The pills of a sent message; clicking one opens the document. */
-export function MessageDocRefPills({ refs }: { refs: readonly DocRef[] }) {
+export function MessageDocRefPills({ refs }: { refs: readonly MessageRef[] }) {
   const openDocumentPane = useAppStore((s) => s.openDocumentPane);
   return (
     <DocRefPillList
       refs={refs}
       className={styles.messageList}
-      onOpen={(ref) => openDocumentPane(ref.documentId, ref.quote === null ? null : ref.version)}
+      onOpen={(ref) => {
+        if (ref.documentId !== null) openDocumentPane(ref.documentId, ref.quote === null ? null : ref.version);
+      }}
     />
   );
 }

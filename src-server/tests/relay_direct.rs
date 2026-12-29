@@ -21,6 +21,7 @@ use claudette::relay::device_log::{
 };
 use claudette::relay::encoding::RelayOrigin;
 use claudette::relay::enrol::{revoke_entry, root_entry};
+use claudette::relay::path_stats::PathStatsRecorder;
 use claudette::relay::session::acceptor::AcceptorConfig;
 use claudette::relay::session::direct::{DirectContext, UpgradeToken};
 use claudette::relay::session::loopback::{LoopbackDevice, LoopbackRelay};
@@ -229,6 +230,8 @@ struct World {
     b: Arc<LoopbackDevice>,
     c: Arc<LoopbackDevice>,
     _tls: tempfile::TempDir,
+    /// The host's path counters (#1130), queued, never written.
+    stats: PathStatsRecorder,
 }
 
 impl World {
@@ -273,6 +276,8 @@ impl World {
                 access: None,
             },
         );
+        let stats = PathStatsRecorder::unstarted(&tls.path().join("claudette.db"));
+        acceptor.registry().record_paths(stats.clone());
         Self {
             relay,
             account,
@@ -285,6 +290,7 @@ impl World {
             b,
             c,
             _tls: tls,
+            stats,
         }
     }
 
@@ -909,7 +915,19 @@ async fn a_role_change_reaches_a_direct_session() {
     let mut events = t.event_stream();
     let session = w.acceptor.registry().get(&t.session_id()).unwrap();
     session.set_role(Role::Viewer);
-    let changed = next_event(&mut events, claudette::relay::session::ROLE_CHANGED_EVENT).await;
+    // Refused from the next request on, whether or not the notice has
+    // arrived yet.
+    let r = call(&t, "spawn_pty", json!({})).await;
+    assert_eq!(r["error"]["code"], FORBIDDEN_RPC_CODE, "{r}");
+    // A direct socket states the role it starts with, and that notice may
+    // still be on its way when the stream is opened: any event before the
+    // change says "owner".
+    let changed = loop {
+        let e = next_event(&mut events, claudette::relay::session::ROLE_CHANGED_EVENT).await;
+        if e.payload["role"] != "owner" {
+            break e;
+        }
+    };
     assert_eq!(changed.payload["role"], "viewer");
     assert_eq!(*t.role().borrow(), Some(Role::Viewer));
     let r = call(&t, "spawn_pty", json!({})).await;
@@ -1136,6 +1154,7 @@ impl RawPipe {
                 device_name: "Pixel".into(),
                 device_fingerprint: String::new(),
                 account_fingerprint: String::new(),
+                display_name: None,
             },
             Role::Owner,
             claudette::remote_access::scope::Scope::Machine,
@@ -1324,6 +1343,7 @@ async fn an_upgrade_dropped_mid_handoff_leaves_the_session_to_its_grace() {
             device_name: "Pixel".into(),
             device_fingerprint: String::new(),
             account_fingerprint: String::new(),
+            display_name: None,
         },
         Role::Owner,
         claudette::remote_access::scope::Scope::Machine,
@@ -1442,6 +1462,7 @@ async fn a_role_change_during_the_cutover_reaches_the_direct_socket() {
             device_name: "Pixel".into(),
             device_fingerprint: String::new(),
             account_fingerprint: String::new(),
+            display_name: None,
         },
         Role::Owner,
         claudette::remote_access::scope::Scope::Machine,
@@ -1531,3 +1552,6 @@ async fn an_offer_racing_the_idle_stop_gets_a_listener_that_answers() {
     .await;
     assert!(conn.is_ok(), "the offered listener answers");
 }
+
+#[path = "relay_direct/path_stats.rs"]
+mod path_stats;

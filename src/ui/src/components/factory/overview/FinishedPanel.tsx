@@ -1,16 +1,25 @@
 import { AgentStatus } from "../../ui";
 import { openUrl } from "../../../services/tauri";
-import type { FactoryOverview } from "../../../types/factory";
+import type { FactoryOverview, FinishedItem } from "../../../types/factory";
 import { Panel } from "../shared/Panel";
 import { useOverviewFormat } from "./useOverviewFormat";
 import { TaskTitleLink } from "./TaskTitleLink";
 import styles from "./FactoryOverview.module.css";
 
+/** Which chip an unfinished row wears. Only an open approval ask waits on you;
+ *  once you answer (approve or ask for changes) the task waits on the lead
+ *  until it moves the stage. */
+export function finishedChip(f: FinishedItem): "awaiting" | "changes_in_progress" | "with_lead" | null {
+  if (f.stage === "done") return null;
+  if (f.pending_approval_action_id != null) return "awaiting";
+  return f.changes_requested ? "changes_in_progress" : "with_lead";
+}
+
 /** Merged work with its cycle time, fix rounds and cost; what waits on you comes first, with a chip. */
 export function FinishedPanel({ factoryId, overview }: { factoryId: string; overview: FactoryOverview }) {
   const { t, usd, dur } = useOverviewFormat();
-  const waiting = overview.finished.filter((f) => f.stage !== "done").length;
-  const merged = overview.finished.length - waiting;
+  const waiting = overview.finished.filter((f) => finishedChip(f) === "awaiting").length;
+  const merged = overview.finished.filter((f) => f.stage === "done").length;
   const integration = overview.delivery_mode === "integration_branch";
   const count = integration
     ? waiting > 0
@@ -32,20 +41,17 @@ export function FinishedPanel({ factoryId, overview }: { factoryId: string; over
       ) : (
         <ul className={styles.rows}>
           {overview.finished.map((f) => {
-            const awaiting = f.stage !== "done";
+            const chip = finishedChip(f);
+            const awaiting = chip === "awaiting";
             return (
               <li key={f.task_id} className={styles.row} data-task-id={f.task_id} data-awaiting={awaiting || undefined}>
-                <AgentStatus state={awaiting ? "needs-you" : "done"} decorative />
+                <AgentStatus state={awaiting ? "needs-you" : chip ? "idle" : "done"} decorative />
                 <span className={styles.rowTitle}>
                   <TaskTitleLink factoryId={factoryId} taskId={f.task_id}>
                     {f.title}
                   </TaskTitleLink>
                 </span>
-                {awaiting && (
-                  <span className={styles.chip}>
-                    {t(f.changes_requested ? "finished.changes_in_progress" : "finished.awaiting")}
-                  </span>
-                )}
+                {chip && <span className={styles.chip}>{t(`finished.${chip}`)}</span>}
                 {f.pr_number != null &&
                   (f.pr_url ? (
                     <button

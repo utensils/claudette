@@ -1,4 +1,5 @@
-//! `claudette doc …` — publish and search HTML documents.
+//! `claudette doc …` — publish and search HTML documents, and set their
+//! status and metadata.
 //!
 //! A CLI for anything that can run a shell, writing to the same store under
 //! the same rules as an agent's `doc_*` tools. Limits, warnings and version
@@ -29,6 +30,10 @@ pub enum Action {
         id, version and claudette-doc:// URL, then any warnings (for example \
         a script loaded from a host the document sandbox will block), one \
         per line. With --json, prints the result object instead.\n\n\
+        Nothing is saved, and the command exits non-zero, when the HTML holds \
+        what looks like a secret (an API key, token or private key, or a \
+        value from the workspace's .env files); the error names the kind and \
+        the line, never the value.\n\n\
         Fails with a clear message while documents are switched off in \
         Settings or unavailable on this platform.\n\n\
         Examples:\n  \
@@ -67,8 +72,16 @@ pub enum Action {
         documents with every tag given. Prints one line per document: id, \
         current version, title, tags. With --json, prints the result \
         object. Works while publishing is switched off in Settings.\n\n\
-        Example:\n  \
-        claudette doc search flake --tag ci --json"
+        With --decisions, searches the decision blocks (cd-decision) of \
+        every document's current version instead, newest first: QUERY words \
+        must each appear in the decision, its reasons, the rejected options \
+        or the revisit-if text. --status keeps decisions in documents with \
+        that status. Prints one line per decision: date, document status, \
+        the decision, then the document's title and id (and what superseded \
+        it).\n\n\
+        Examples:\n  \
+        claudette doc search flake --tag ci --json\n  \
+        claudette doc search --decisions sqlite --status accepted"
     )]
     Search {
         /// Words to search for.
@@ -76,7 +89,73 @@ pub enum Action {
         /// Only documents with this tag; repeat to require several.
         #[arg(long = "tag")]
         tags: Vec<String>,
+        /// Search decision blocks instead of documents.
+        #[arg(long)]
+        decisions: bool,
+        /// With --decisions: only decisions in documents with this status.
+        #[arg(
+            long,
+            requires = "decisions",
+            value_parser = ["draft", "in-review", "accepted", "superseded"]
+        )]
+        status: Option<String>,
     },
+    /// Set a document's status and metadata without a new version.
+    #[command(
+        long_about = "Set a document's status and metadata. Creates no new version.\n\n\
+        --status takes draft or in-review. Asking for accepted records it as \
+        proposed (proposed_status = accepted) and leaves the status alone: \
+        only the user accepts a document, from the viewer in the app. \
+        superseded is never settable, and an accepted or superseded \
+        document's status cannot be changed.\n\n\
+        --reviewer and --link replace the whole list; repeat them for \
+        several (at most 10 each). A link is kind:target[:label], where kind \
+        is document (a document id), workspace (a path relative to the \
+        workspace) or url (an https:// address). The label is whatever \
+        follows the last colon, unless that looks like a port or the \
+        :// of a URL. An empty --author, --for or --supersedes clears it; \
+        --clear-reviewers and --clear-links empty those lists.\n\n\
+        Examples:\n  \
+        claudette doc meta <id> --status in-review --reviewer Sam\n  \
+        claudette doc meta <id> --link url:https://example.com/spec:Spec --supersedes <old-id>"
+    )]
+    Meta(MetaArgs),
+}
+
+/// `claudette doc meta` flags.
+#[derive(clap::Args)]
+pub struct MetaArgs {
+    /// The document's id.
+    pub id: String,
+    /// draft or in-review; accepted only proposes acceptance.
+    #[arg(long, value_parser = ["draft", "in-review", "accepted", "superseded"])]
+    pub status: Option<String>,
+    /// Who wrote it, if not the harness (up to 80 characters).
+    #[arg(long)]
+    pub author: Option<String>,
+    /// Who it is for (up to 200 characters).
+    #[arg(long = "for", value_name = "AUDIENCE")]
+    pub audience: Option<String>,
+    /// Reviewer; repeat for several. Replaces the list.
+    #[arg(long = "reviewer", conflicts_with = "clear_reviewers")]
+    pub reviewers: Vec<String>,
+    /// Remove every reviewer.
+    #[arg(long)]
+    pub clear_reviewers: bool,
+    /// kind:target[:label]; repeat for several. Replaces the list.
+    #[arg(
+        long = "link",
+        value_name = "KIND:TARGET[:LABEL]",
+        value_parser = parse_link,
+        conflicts_with = "clear_links"
+    )]
+    pub links: Vec<Value>,
+    /// Remove every link.
+    #[arg(long)]
+    pub clear_links: bool,
+    /// Id of the document this one replaces once the user accepts it.
+    #[arg(long, value_name = "ID")]
+    pub supersedes: Option<String>,
 }
 
 pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
@@ -113,7 +192,29 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
                 print!("{}", render_published(&value));
             }
         }
-        Action::Search { query, tags } => {
+        Action::Search {
+            query,
+            tags,
+            decisions: true,
+            status,
+        } => {
+            let info = discovery::read_app_info()?;
+            let params = json!({ "query": query, "tags": tags, "status": status });
+            let value = ipc::call(&info, "doc.decisions", params)
+                .await
+                .map_err(|e| render_decisions_error(e, json))?;
+            if json {
+                output::print_json(&value)?;
+            } else {
+                print!("{}", render_decisions(&value));
+            }
+        }
+        Action::Search {
+            query,
+            tags,
+            decisions: false,
+            ..
+        } => {
             let info = discovery::read_app_info()?;
             let params = json!({ "query": query, "tags": tags });
             let value = ipc::call(&info, "doc.search", params)
@@ -125,8 +226,99 @@ pub async fn run(action: Action, json: bool) -> Result<(), Box<dyn Error>> {
                 print!("{}", render_hits(&value));
             }
         }
+        Action::Meta(args) => {
+            let params = meta_params(&args);
+            let info = discovery::read_app_info()?;
+            let value = ipc::call(&info, "doc.meta", params)
+                .await
+                .map_err(|e| render_error(e, json))?;
+            if json {
+                output::print_json(&value)?;
+            } else {
+                print!("{}", render_meta(&value));
+            }
+        }
     }
     Ok(())
+}
+
+/// The `doc.meta` params. Fields not given are left out, so they stay as
+/// they are; a repeated flag given at least once replaces its list, and a
+/// `--clear-*` flag sends an empty one.
+fn meta_params(a: &MetaArgs) -> Value {
+    let mut p = serde_json::Map::new();
+    p.insert("id".into(), json!(a.id));
+    let mut put = |k: &str, v: Option<Value>| {
+        if let Some(v) = v {
+            p.insert(k.into(), v);
+        }
+    };
+    let list = |items: Value, given: bool, clear: bool| (given || clear).then_some(items);
+    put("status", a.status.clone().map(Value::from));
+    put("author", a.author.clone().map(Value::from));
+    put("for", a.audience.clone().map(Value::from));
+    put(
+        "reviewers",
+        list(
+            json!(a.reviewers),
+            !a.reviewers.is_empty(),
+            a.clear_reviewers,
+        ),
+    );
+    put(
+        "links",
+        list(json!(a.links), !a.links.is_empty(), a.clear_links),
+    );
+    put("supersedes", a.supersedes.clone().map(Value::from));
+    Value::Object(p)
+}
+
+/// `kind:target[:label]`. The label is what follows the last colon, unless
+/// that is the `//` of a URL or a port (`:8080`, `:8080/path`), which stay
+/// in the target.
+fn parse_link(s: &str) -> Result<Value, String> {
+    let (kind, rest) = s
+        .split_once(':')
+        .ok_or_else(|| format!("{s:?}: expected kind:target[:label]"))?;
+    if !matches!(kind, "document" | "workspace" | "url") {
+        return Err(format!(
+            "{kind:?}: the link kind must be document, workspace or url"
+        ));
+    }
+    let (target, label) = match rest.rsplit_once(':') {
+        Some((t, l)) if !t.is_empty() && !l.starts_with("//") && !is_port(l) => (t, Some(l)),
+        _ => (rest, None),
+    };
+    if target.is_empty() {
+        return Err(format!("{s:?}: the link needs a target"));
+    }
+    let mut v = json!({ "kind": kind, "target": target });
+    if let Some(l) = label.filter(|l| !l.is_empty()) {
+        v["label"] = json!(l);
+    }
+    Ok(v)
+}
+
+fn is_port(s: &str) -> bool {
+    let digits = s.split('/').next().unwrap_or("");
+    !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+}
+
+/// `updated <id> · <status>`, then the notice and the proposal, if any.
+fn render_meta(value: &Value) -> String {
+    let s = |k: &str| value.get(k).and_then(Value::as_str);
+    let mut out = format!(
+        "updated {} \u{b7} {}\n",
+        s("id").unwrap_or("?"),
+        s("status").unwrap_or("?")
+    );
+    if let Some(p) = s("proposed_status") {
+        out.push_str(&format!("proposed: {p}\n"));
+    }
+    if let Some(n) = s("notice") {
+        out.push_str(&format!("note: {n}\n"));
+    }
+    out
 }
 
 /// Read `path` as UTF-8 text within the size limit; every failure is one
@@ -170,6 +362,12 @@ fn render_published(value: &Value) -> String {
     let s = |k: &str| value.get(k).and_then(Value::as_str).unwrap_or("?");
     let version = value.get("version").and_then(Value::as_u64).unwrap_or(0);
     let mut out = format!("published {} v{version} \u{b7} {}\n", s("id"), s("url"));
+    if value.get("returned_to_review").and_then(Value::as_bool) == Some(true) {
+        out.push_str(
+            "note: the document was accepted; this version returned it to in-review, and the \
+             user must accept it again\n",
+        );
+    }
     for w in value
         .get("warnings")
         .and_then(Value::as_array)
@@ -212,6 +410,53 @@ fn render_hits(value: &Value) -> String {
     out
 }
 
+/// One line per decision: `<date>  <status>  <decided>  · <title> (<id>)`,
+/// plus `superseded by <title> (<id>)` when it was.
+fn render_decisions(value: &Value) -> String {
+    let Some(results) = value.get("results").and_then(Value::as_array) else {
+        return "(unexpected response shape; try --json)\n".into();
+    };
+    if results.is_empty() {
+        return "no decisions\n".into();
+    }
+    let mut out = String::new();
+    for r in results {
+        let s = |p: &str| r.pointer(p).and_then(Value::as_str).unwrap_or("?");
+        let date = s("/written_at").get(..10).unwrap_or("?");
+        out.push_str(&format!(
+            "{date}  {}  {}  \u{b7} {} ({})",
+            s("/status"),
+            s("/decided"),
+            s("/document/title"),
+            s("/document/id")
+        ));
+        if r.get("superseded_by").is_some_and(|v| !v.is_null()) {
+            out.push_str(&format!(
+                "  \u{b7} superseded by {} ({})",
+                s("/superseded_by/title"),
+                s("/superseded_by/id")
+            ));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// [`render_error`], plus a hint when the app predates `doc.decisions`.
+fn render_decisions_error(e: ipc::CallError, json: bool) -> Box<dyn Error> {
+    if let ipc::CallError::Server(err) = &e
+        && err.message.contains("Unknown method: doc.decisions")
+    {
+        return format!(
+            "{}. This version of the Claudette app cannot search decisions; update the \
+             Claudette app.",
+            err.message
+        )
+        .into();
+    }
+    render_error(e, json)
+}
+
 /// Turn an IPC failure into the text `error:` prints. The app sends the
 /// store's JSON error body; a conflict lists what changed. With `--json`
 /// the body is passed through as is.
@@ -229,6 +474,11 @@ fn render_error(e: ipc::CallError, json: bool) -> Box<dyn Error> {
         return Box::new(e);
     };
     let mut out = message.to_string();
+    if body.get("error").and_then(Value::as_str) == Some("secret_detected")
+        && let Some(hint) = body.get("hint").and_then(Value::as_str)
+    {
+        out.push_str(&format!("\n  {hint}"));
+    }
     if body.get("error").and_then(Value::as_str) == Some("version_conflict") {
         for c in body
             .get("changes_since")

@@ -215,6 +215,7 @@ mod tests {
             relay_sign_out,
             relay_remove_here,
             relay_connect_device,
+            crate::commands::relay_stats::relay_path_stats,
         );
         let names = [
             "relay_get_status",
@@ -236,8 +237,9 @@ mod tests {
             "relay_sign_out",
             "relay_remove_here",
             "relay_connect_device",
+            "relay_path_stats",
         ];
-        assert_eq!(names.len(), 19);
+        assert_eq!(names.len(), 20);
         for name in names {
             assert!(
                 LOCAL_ONLY_METHODS.contains(&name),

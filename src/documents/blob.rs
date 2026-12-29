@@ -6,6 +6,14 @@
 //! commit) is never served. It is overwritten by the next write of that
 //! number, which reuses the number because the row never committed, or
 //! removed by [`super::store::DocumentStore::sweep_orphans`].
+//!
+//! A version whose file-backed blocks were resolved at publish (#1220) also
+//! has `<root>/<document-id>/<number>.resources.json`, the
+//! [`super::block_resources::BlockResources`] sidecar. It is staged and
+//! renamed into place in the same locked step as the HTML, never rewritten,
+//! and like the HTML it is only read through an existing version row, so an
+//! orphan from a crash is never served. A version without a sidecar has no
+//! file-backed data (and every version written before #1220 has none).
 
 use std::fs;
 use std::io::Write;
@@ -14,6 +22,9 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use super::error::DocumentError;
+
+/// File name suffix of a version's resources sidecar: `<number>.resources.json`.
+pub(crate) const RESOURCES_SUFFIX: &str = ".resources.json";
 
 #[derive(Debug, Clone)]
 pub(crate) struct BlobDir {
@@ -55,6 +66,57 @@ impl BlobDir {
         Ok(self
             .document_dir(document_id)?
             .join(format!("{number}.html")))
+    }
+
+    /// The version's resources sidecar.
+    pub fn resources_path(&self, document_id: &str, number: u32) -> Result<PathBuf, DocumentError> {
+        Ok(self
+            .document_dir(document_id)?
+            .join(format!("{number}{RESOURCES_SUFFIX}")))
+    }
+
+    /// Move a staged sidecar to the version's sidecar name, replacing any
+    /// orphan there. Call only while holding the database write lock.
+    pub fn commit_resources(
+        &self,
+        staged: StagedBlob,
+        document_id: &str,
+        number: u32,
+    ) -> Result<PathBuf, DocumentError> {
+        let path = self.resources_path(document_id, number)?;
+        staged
+            .temp
+            .persist(&path)
+            .map_err(|e| DocumentError::Io(e.error))?;
+        Ok(path)
+    }
+
+    /// Remove an orphan sidecar left at `number` by a write that never
+    /// committed, so a new version without resources cannot inherit it.
+    /// Call only while holding the database write lock, for a number whose
+    /// row was just inserted.
+    pub fn clear_resources(&self, document_id: &str, number: u32) -> Result<(), DocumentError> {
+        match fs::remove_file(self.resources_path(document_id, number)?) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The stored sidecar of a version whose row exists, or `None` when it
+    /// has none.
+    pub fn read_resources(
+        &self,
+        document_id: &str,
+        number: u32,
+    ) -> Result<Option<String>, DocumentError> {
+        let path = self.resources_path(document_id, number)?;
+        match fs::read(&path) {
+            Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|_| {
+                DocumentError::Corrupt(format!("version {number} resources are not UTF-8"))
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Write `html` to a uniquely named temp file in the document's folder

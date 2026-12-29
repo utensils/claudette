@@ -7,10 +7,12 @@ mod app_info;
 mod boot_probation;
 mod claude_teammate_bridge;
 mod commands;
+mod doc_kit;
 mod doc_protocol;
 mod document_events;
 mod ipc;
 mod ipc_documents;
+mod ipc_local_cli;
 mod mdns;
 mod missing_cli;
 mod mobile_rpc;
@@ -19,6 +21,7 @@ mod notification_macos;
 mod ops_hooks;
 #[cfg(feature = "voice")]
 mod platform_speech;
+mod presence;
 mod pty;
 mod pty_tracker;
 #[cfg(feature = "server")]
@@ -517,6 +520,14 @@ fn main() {
         let now = chrono::Utc::now().to_rfc3339();
         let _ = db.set_app_setting("install_date", &now);
     }
+    // Nothing in this process can be creating a factory workspace yet (no
+    // window, IPC socket or remote session is up), so a hold found now was
+    // left by a crash. Skipped when a peer instance shares the database, as
+    // the sweep below is: the hold may be its live one. One short write; a
+    // hold left in place lapses after a day.
+    if peer_instances.is_empty() {
+        let _ = claudette::factory::workspace_hold::clear_at_startup(&db_path);
+    }
 
     // Resolve `Workflow` activities that a previous app session left mid-run.
     // Background tasks live inside the Claude CLI process and none survive a
@@ -658,6 +669,7 @@ fn main() {
         }
     }
 
+    let sweep_trash_base = peer_instances.is_empty().then(|| worktree_base_dir.clone());
     let app_state = state::AppState::new(db_path.clone(), worktree_base_dir, plugins);
 
     let remote_manager = remote::RemoteConnectionManager::new();
@@ -674,6 +686,7 @@ fn main() {
         .manage(remote_manager)
         .manage(relay_ui::RelayUiState::default())
         .manage(relay_people::RelayPeopleState::default())
+        .manage(presence::PresenceState::default())
         .manage(mcp_supervisor)
         .manage(claudette::process_watch::ChildProcessWatch::default());
     #[cfg(feature = "server")]
@@ -788,6 +801,9 @@ fn main() {
             boot_probation::start_monitor(app.handle().clone(), boot_state, data_dir.clone());
             commands::chat::child_runs::reconcile_on_start(app.handle());
             doc_protocol::init_availability(app.handle());
+            if let Some(trash_base) = sweep_trash_base {
+                tauri::async_runtime::spawn(claudette::git::sweep_worktree_trash(trash_base));
+            }
 
             // Start mDNS browser to discover nearby claudette-server instances.
             if let Err(e) = mdns::start_mdns_browser(app.handle()) {
@@ -1226,6 +1242,7 @@ fn main() {
             commands::files::workspace_ops::read_workspace_file_for_viewer,
             commands::files::workspace_ops::read_workspace_file_bytes,
             commands::files::workspace_ops::read_workspace_file_at_revision,
+            commands::files::code_excerpt::read_workspace_code_excerpt,
             commands::files::workspace_ops::write_workspace_file,
             commands::files::workspace_ops::resolve_workspace_path,
             commands::files::workspace_ops::open_workspace_path,
@@ -1494,6 +1511,13 @@ fn main() {
             commands::relay::relay_sign_out,
             commands::relay::relay_remove_here,
             commands::relay::relay_connect_device,
+            commands::relay_stats::relay_path_stats,
+            commands::relay_shares::relay_doc_share,
+            commands::relay_shares::relay_doc_withdraw,
+            commands::relay_shares::relay_doc_shares,
+            commands::relay_shares::relay_received_docs,
+            commands::relay_shares::relay_received_doc_get,
+            commands::relay_shares::relay_received_doc_delete,
             commands::relay_people::relay_list_people,
             commands::relay_people::relay_person_fingerprint,
             commands::relay_people::relay_grant_person,
@@ -1504,6 +1528,29 @@ fn main() {
             commands::relay_people::relay_answer_join_request,
             commands::relay_people::relay_propose_invite_grant,
             commands::relay_people::relay_confirm_invite_grant,
+            commands::relay_people::relay_dismiss_invite_proposal,
+            commands::presence::presence_report_local,
+            commands::presence::presence_leave_local,
+            commands::relay_teams::relay_team_create,
+            commands::relay_teams::relay_team_rename,
+            commands::relay_teams::relay_team_leave,
+            commands::relay_teams::relay_team_remove_member,
+            commands::relay_teams::relay_team_share_device,
+            commands::relay_teams::relay_team_invite_link,
+            commands::relay_teams::relay_team_invite_account,
+            commands::relay_teams::relay_team_redeem_link,
+            commands::relay_teams::relay_team_accept_invite,
+            commands::relay_teams::relay_team_decline_invite,
+            commands::relay_teams::relay_contact_reverify,
+            commands::relay_teams::relay_contact_compare_fingerprint,
+            commands::relay_contacts::relay_team_inspect_link,
+            commands::relay_contacts::relay_contact_forget_binding,
+            commands::relay_contacts::relay_team_invite,
+            commands::relay_contacts::relay_connect_contact,
+            commands::relay_pages::relay_page_publish,
+            commands::relay_pages::relay_page_republish,
+            commands::relay_pages::relay_page_unpublish,
+            commands::relay_pages::relay_pages,
             // Usage
             commands::usage::get_claude_code_usage,
             commands::usage::get_session_usage,
@@ -1513,6 +1560,14 @@ fn main() {
             commands::usage::open_release_notes,
             // Auth
             commands::auth::get_claude_auth_status,
+            commands::claude_accounts::list_claude_accounts,
+            commands::claude_accounts::create_claude_account,
+            commands::claude_accounts::rename_claude_account,
+            commands::claude_accounts::delete_claude_account,
+            commands::claude_accounts::get_repository_claude_accounts,
+            commands::claude_accounts::set_repository_claude_accounts,
+            commands::claude_accounts::get_workspace_claude_account,
+            commands::claude_accounts::set_workspace_claude_account,
             commands::auth::claude_auth_login,
             commands::auth::submit_claude_auth_code,
             commands::auth::cancel_claude_auth_login,
@@ -1584,6 +1639,7 @@ fn main() {
             commands::documents::documents_search,
             commands::documents::documents_count,
             commands::documents::documents_facets,
+            commands::documents::documents_decisions,
             commands::documents::documents_get,
             commands::documents::documents_get_version,
             commands::documents::documents_versions,
@@ -1592,6 +1648,7 @@ fn main() {
             commands::documents::documents_set_pinned,
             commands::documents::documents_set_archived,
             commands::documents::documents_update_meta,
+            commands::documents::documents_accept,
             commands::documents::documents_export_file_name,
             commands::documents::documents_export_html,
             commands::documents::documents_open_in_browser,

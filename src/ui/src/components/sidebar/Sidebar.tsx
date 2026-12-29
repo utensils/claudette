@@ -18,8 +18,7 @@ import {
 } from "../../services/tauri";
 import { createWorkspaceOrchestrated } from "../../hooks/useCreateWorkspace";
 import { Icon, LoadingLabel } from "../ui";
-import { SchedulerButton } from "./SchedulerButton";
-import { DocumentsButton } from "./DocumentsButton";
+import { SidebarNav } from "./SidebarNav";
 import { RepoIcon } from "../shared/RepoIcon";
 import { useWorkspaceSleep } from "./useWorkspaceSleep";
 import { HelpMenu } from "./HelpMenu";
@@ -61,6 +60,7 @@ import {
 } from "./workspaceContextMenu";
 import { RemoteSections } from "./RemoteSections";
 import { MyMachines } from "./MyMachines";
+import { PeopleSection } from "../people/PeopleSection";
 import { JumpShortcutBadge } from "./JumpShortcutBadge";
 import { WorkspaceRow, type WorkspaceRowActions } from "./WorkspaceRow";
 import type { SidebarRowRenderer } from "./FactoryGroup";
@@ -102,7 +102,6 @@ export const Sidebar = memo(function Sidebar() {
   const selectWorkspace = useAppStore((s) => s.selectWorkspace);
   const selectedRepositoryId = useAppStore((s) => s.selectedRepositoryId);
   const selectRepository = useAppStore((s) => s.selectRepository);
-  const goToDashboard = useAppStore((s) => s.goToDashboard);
   const sidebarGroupBy = useAppStore((s) => s.sidebarGroupBy);
   const sidebarSortBy = useAppStore((s) => s.sidebarSortBy);
   const sidebarRepoFilter = useAppStore((s) => s.sidebarRepoFilter);
@@ -749,18 +748,11 @@ export const Sidebar = memo(function Sidebar() {
   return (
     <div className={styles.sidebar}>
       <div className={styles.header} data-tauri-drag-region>
-        <span className={styles.title}>{t("sidebar_title")}</span>
-        <div className={styles.headerActions}>
-          <button
-            className={styles.dashboardBtn}
-            onClick={goToDashboard}
-            title={t("back_to_dashboard")}
-            aria-label={t("back_to_dashboard")}
-          >
-            <Icon name="dashboard" size={14} />
-          </button>
-          <SchedulerButton />
-          <DocumentsButton />
+        <SidebarNav />
+        <div className={styles.headingRow} data-tauri-drag-region>
+          <h2 className={styles.title} data-tauri-drag-region>
+            {t("sidebar_title")}
+          </h2>
           <WorkspaceViewMenu />
         </div>
       </div>
@@ -1169,6 +1161,7 @@ export const Sidebar = memo(function Sidebar() {
 
         <RemoteSections />
         <MyMachines />
+        <PeopleSection />
       </div>
 
       <UpdateBanner />

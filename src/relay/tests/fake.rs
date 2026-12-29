@@ -20,9 +20,11 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use uuid::Uuid;
 
-use crate::relay::device_log::{LogEntry, VerifiedLog, WireEntry, decode_wire};
+use crate::relay::device_log::{DeviceRecord, LogEntry, VerifiedLog, WireEntry, decode_wire};
 use crate::relay::encoding::{RelayOrigin, b64, b64_decode, b64_decode_fixed};
 use crate::relay::http::{HttpBackend, HttpRequest, HttpResponse, Method};
 use crate::relay::layouts::{TokenOpKind, socket_auth, token_op, verify_device_signature};
@@ -50,8 +52,35 @@ pub enum TokenTamper {
     Device(Option<[u8; 32]>),
 }
 
+/// How the relay answers a device that revokes itself. `Pretended` and
+/// `AckedUnappended` append nothing, the others append the entry; every
+/// one refuses the device's tokens, pushes `device_revoked` and closes its
+/// socket.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SelfRevoke {
+    /// The relay as specified (§6.5, #1421): the reply, then the close.
+    #[default]
+    Acked,
+    /// The close comes first, so the reply never arrives (a relay from
+    /// before #1421, or a reply lost on the way).
+    Unacked,
+    /// An `ok` reply whose head hash is not the entry the device signed.
+    WrongHead,
+    /// An `ok` reply with the entry's hash under another seq.
+    WrongSeq,
+    /// An `ok` reply naming the entry, which the relay did not append.
+    AckedUnappended,
+    /// Nothing is appended and nothing is answered: the relay only says
+    /// the device is revoked.
+    Pretended,
+}
+
 #[derive(Default)]
 pub struct FakeState {
+    /// Hold the next successful reply to this push event (computed at
+    /// once) until released. Later frames on the socket are still answered
+    /// meanwhile.
+    pub reply_gate: Option<(&'static str, std::sync::Arc<super::fake_pages::ListGate>)>,
     pub discovery: Value,
     pub discovery_fetches: usize,
     pub accounts: HashMap<Uuid, (String, Vec<LogEntry>)>,
@@ -66,6 +95,8 @@ pub struct FakeState {
     pub tamper_tokens: Option<TokenTamper>,
     /// Every HTTP request fails as if the relay were unreachable.
     pub unreachable: bool,
+    /// Answer the next refresh with this status and error code.
+    pub refresh_error: Option<(u16, String)>,
     /// `browser_url` returned by `POST /login/oidc`.
     pub oidc_browser_url: Option<String>,
     pub access: HashMap<String, AccessRec>,
@@ -81,6 +112,10 @@ pub struct FakeState {
     /// nonce -> (account, device, the access token that fetched it).
     pub socket_nonces: HashMap<[u8; 32], (Uuid, [u8; 32], String)>,
     pub revoked_devices: HashSet<[u8; 32]>,
+    /// What the relay does when a device revokes itself (§6.5).
+    pub self_revoke: SelfRevoke,
+    /// A device to cut off once the reply in hand is sent.
+    cut_after_reply: Option<[u8; 32]>,
     pub enrolments: HashMap<String, Enrolment>,
     /// ticket id -> (account, creator, SHA-256 of code, SHA-256 of secret).
     pub tickets: HashMap<String, TicketRow>,
@@ -94,6 +129,8 @@ pub struct FakeState {
     pub sockets: HashMap<[u8; 32], mpsc::UnboundedSender<Message>>,
     pub socket_accounts: HashMap<[u8; 32], Uuid>,
     pub joins: Vec<(String, Value)>,
+    /// Every `phx_join`, by topic and joining device.
+    pub joins_by: Vec<(String, [u8; 32])>,
     pub pushes: Vec<(String, String, Value)>,
     /// Rejoin payloads: the frames a socket sent, in order.
     pub frames: Vec<Value>,
@@ -106,9 +143,47 @@ pub struct FakeState {
     pub oidc_script: std::collections::VecDeque<&'static str>,
     /// When each `POST /login/poll` arrived.
     pub oidc_polls: Vec<tokio::time::Instant>,
+    /// Teams, invites and team presence (`fake_teams`).
+    pub teams_fake: super::fake_teams::TeamsFake,
+    /// Pages and the content host (`fake_pages`).
+    pub pages_fake: super::fake_pages::PagesFake,
+    /// The mailbox (`fake_mailbox`).
+    pub mailbox_fake: super::fake_mailbox::MailboxFake,
 }
 
 impl FakeState {
+    /// What the relay does to a revoked device (§6.5): refuse its tokens,
+    /// tell it, and close its socket with `4010`.
+    pub fn cut_off(&mut self, device: &[u8; 32]) {
+        self.revoked_devices.insert(*device);
+        let families: Vec<u64> = (self.access.values())
+            .filter(|r| r.device == Some(*device))
+            .map(|r| r.family)
+            .chain(
+                (self.refresh.values())
+                    .filter(|r| r.device == Some(*device))
+                    .map(|r| r.family),
+            )
+            .collect();
+        self.revoked_families.extend(families);
+        if let Some(tx) = self.sockets.get(device) {
+            let id = b64(device);
+            let push =
+                json!([null, null, format!("device:{id}"), "device_revoked", {"device_id": id}]);
+            let _ = tx.send(Message::Text(push.to_string().into()));
+            // The writer stops at a close: frames queued after it are lost.
+            let _ = tx.send(Message::Close(Some(CloseFrame {
+                code: CloseCode::from(4010),
+                reason: "token_revoked".into(),
+            })));
+        }
+    }
+
+    /// Whether discovery offers teams (off by default, as before #1166).
+    pub fn teams_enabled(&self) -> bool {
+        self.discovery["features"]["teams"] == json!(true)
+    }
+
     fn tamper(&self, mut issued: Value) -> Value {
         match &self.tamper_tokens {
             Some(TokenTamper::Account(a)) => issued["account_id"] = json!(a.to_string()),
@@ -154,7 +229,7 @@ impl FakeState {
         })
     }
 
-    fn access(&self, token: Option<&str>) -> Option<AccessRec> {
+    pub(super) fn access(&self, token: Option<&str>) -> Option<AccessRec> {
         let rec = self.access.get(token?)?;
         if rec.expired || self.revoked_families.contains(&rec.family) {
             return None;
@@ -192,7 +267,7 @@ pub struct FakeRelay {
     pub state: Arc<Mutex<FakeState>>,
 }
 
-fn err(status: u16, code: &str) -> HttpResponse {
+pub(super) fn err(status: u16, code: &str) -> HttpResponse {
     HttpResponse {
         status,
         body: json!({"error": {"code": code, "message": code}})
@@ -201,7 +276,7 @@ fn err(status: u16, code: &str) -> HttpResponse {
     }
 }
 
-fn ok(v: Value) -> HttpResponse {
+pub(super) fn ok(v: Value) -> HttpResponse {
     HttpResponse {
         status: 200,
         body: v.to_string().into_bytes(),
@@ -247,6 +322,13 @@ impl FakeRelay {
         };
         let bearer = req.bearer.as_ref().map(|b| b.expose().to_string());
         let mut st = self.lock();
+        if let Some(resp) =
+            super::fake_pages::route(&self.origin, &mut st, req, &path, bearer.as_deref()).or_else(
+                || super::fake_mailbox::route(&self.origin, &mut st, req, &path, bearer.as_deref()),
+            )
+        {
+            return resp;
+        }
         match (req.method, path.as_str()) {
             (Method::Get, "/.well-known/claudette-relay") => {
                 st.discovery_fetches += 1;
@@ -264,6 +346,9 @@ impl FakeRelay {
             }
             (Method::Post, "/api/v1/tokens/refresh") => {
                 st.refresh_calls += 1;
+                if let Some((status, code)) = st.refresh_error.take() {
+                    return err(status, &code);
+                }
                 let token = s("refresh_token");
                 let Some(rec) = st.refresh.get(&token).cloned() else {
                     return err(401, "token_invalid");
@@ -499,7 +584,41 @@ impl HttpBackend for FakeRelay {
         if self.lock().unreachable {
             return Err("connection refused".into());
         }
-        Ok(self.handle(&request))
+        let response = self.handle(&request);
+        if request.url.ends_with("/api/v1/mailbox/items") && request.method == Method::Post {
+            let (lost, gate) = {
+                let mut st = self.lock();
+                (
+                    std::mem::take(&mut st.mailbox_fake.lose_answer),
+                    st.mailbox_fake.post_gate.clone(),
+                )
+            };
+            if let Some(gate) = gate {
+                gate.arrived.notify_one();
+                gate.release.notified().await;
+            }
+            if lost {
+                return Err("connection reset".into());
+            }
+        }
+        if request.url.ends_with("/api/v1/pages") {
+            let gate = {
+                let mut st = self.lock();
+                match request.method {
+                    Method::Post if st.pages_fake.drop_answers > 0 => {
+                        st.pages_fake.drop_answers -= 1;
+                        return Err("connection reset".into());
+                    }
+                    Method::Get => st.pages_fake.list_gate.take(),
+                    _ => None,
+                }
+            };
+            if let Some(gate) = gate {
+                gate.arrived.notify_one();
+                gate.release.notified().await;
+            }
+        }
+        Ok(response)
     }
 }
 
@@ -572,9 +691,9 @@ impl FakePhoenix {
     }
 }
 
-struct Authed {
-    account: Uuid,
-    device: [u8; 32],
+pub struct Authed {
+    pub account: Uuid,
+    pub device: [u8; 32],
 }
 
 fn reject(code: &str) -> ErrorResponse {
@@ -720,7 +839,11 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                 }
             }
             "phx_join" => {
-                relay.lock().joins.push((topic_s.clone(), payload.clone()));
+                {
+                    let mut st = relay.lock();
+                    st.joins.push((topic_s.clone(), payload.clone()));
+                    st.joins_by.push((topic_s.clone(), me.device));
+                }
                 if topic_s == device_topic {
                     send(reply("ok", json!({})));
                 } else if topic_s == user_topic {
@@ -741,11 +864,28 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                             let _ = other.send(Message::Text(diff.to_string().into()));
                         }
                     }
+                } else if topic_s.starts_with("team:") {
+                    let joined = super::fake_teams::join(&mut relay.lock(), &me, &topic_s);
+                    match joined {
+                        Ok(state) => {
+                            send(reply("ok", json!({})));
+                            send(json!([join_ref, null, topic_s, "presence_state", state]));
+                        }
+                        Err(code) => send(reply("error", json!({"code": code}))),
+                    }
                 } else {
                     send(reply("error", json!({"code": "unauthorized_topic"})));
                 }
             }
-            "phx_leave" => send(reply("ok", json!({}))),
+            "phx_leave" => {
+                if let Ok(team) = Uuid::parse_str(topic_s.strip_prefix("team:").unwrap_or("")) {
+                    let mut st = relay.lock();
+                    if let Some(j) = st.teams_fake.joined.get_mut(&team) {
+                        j.remove(&me.device);
+                    }
+                }
+                send(reply("ok", json!({})));
+            }
             // Never answered: lets tests exercise the reply timeout.
             "black_hole" => {}
             ev => {
@@ -754,9 +894,33 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                     .pushes
                     .push((topic_s.clone(), ev.to_string(), payload.clone()));
                 let response = handle_push(&relay, &me, ev, &payload);
+                let dropped =
+                    ev == "team_invite_redeem" && relay.lock().teams_fake.drop_redeem_reply;
+                // Only a reply that succeeded uses the gate up.
+                let gate = match &response {
+                    Ok(_) => relay.lock().reply_gate.take_if(|(e, _)| *e == ev),
+                    Err(_) => None,
+                };
+                if let (Some((_, gate)), Ok(v)) = (gate, &response) {
+                    // Answered, but the answer is held: the read loop goes
+                    // on, so pushes sent meanwhile are answered first.
+                    let tx = tx.clone();
+                    let frame = reply("ok", v.clone());
+                    tokio::spawn(async move {
+                        gate.arrived.notify_one();
+                        gate.release.notified().await;
+                        let _ = tx.send(Message::Text(frame.to_string().into()));
+                    });
+                    continue;
+                }
                 match response {
+                    _ if dropped => {}
                     Ok(v) => send(reply("ok", v)),
                     Err(code) => send(reply("error", json!({"code": code, "message": code}))),
+                }
+                let cut = relay.lock().cut_after_reply.take();
+                if let Some(device) = cut {
+                    relay.lock().cut_off(&device);
                 }
             }
         }
@@ -769,6 +933,9 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
             .is_some_and(|t| t.same_channel(&tx))
         {
             st.sockets.remove(&me.device);
+            for j in st.teams_fake.joined.values_mut() {
+                j.remove(&me.device);
+            }
         }
     }
     drop(tx);
@@ -782,8 +949,19 @@ fn handle_push(
     payload: &Value,
 ) -> Result<Value, &'static str> {
     let mut st = relay.lock();
+    if event.starts_with("team_") {
+        return super::fake_teams::handle(&mut st, me, event, payload);
+    }
     match event {
         "presence_update" => Ok(json!({})),
+        // §13: the fake records the push (above) and checks only the flag.
+        "push_register" | "push_wake" => {
+            if st.discovery["features"]["push"] == json!(true) {
+                Ok(json!({}))
+            } else {
+                Err("feature_disabled")
+            }
+        }
         "enrol_ticket_create" => {
             use sha2::{Digest, Sha256};
             let ticket_id = Uuid::new_v4().to_string();
@@ -834,6 +1012,15 @@ fn handle_push(
             let entry = decode_wire(&[wire])
                 .map_err(|_| "invalid_request")?
                 .remove(0);
+            // §6.5: a device that revokes itself loses its tokens and its
+            // socket with the append.
+            let own_revoke = (event == "device_log_append"
+                && DeviceRecord::parse(&entry.record).is_ok_and(|r| r.subject == me.device))
+            .then_some(st.self_revoke);
+            if own_revoke == Some(SelfRevoke::Pretended) {
+                st.cut_off(&me.device);
+                return Err("unanswered");
+            }
             let log = &mut st.accounts.get_mut(&me.account).unwrap().1;
             if entry.seq != log.len() as u64 {
                 return Err("seq_conflict");
@@ -843,13 +1030,26 @@ fn handle_push(
             if VerifiedLog::verify(me.account, &next).is_err() {
                 return Err("device_log_invalid");
             }
-            *log = next;
+            if own_revoke != Some(SelfRevoke::AckedUnappended) {
+                *log = next;
+            }
             if event == "enrol_approve" {
                 let id = payload["enrolment_id"].as_str().unwrap_or("").to_string();
                 let log = log.clone();
                 if let Some(e) = st.enrolments.get_mut(&id) {
                     e.approved_log = Some(log);
                 }
+            }
+            match own_revoke {
+                Some(SelfRevoke::Unacked) => st.cut_off(&me.device),
+                Some(_) => st.cut_after_reply = Some(me.device),
+                None => {}
+            }
+            if own_revoke == Some(SelfRevoke::WrongHead) {
+                return Ok(json!({"head": {"seq": entry.seq, "hash": b64(&[7u8; 32])}}));
+            }
+            if own_revoke == Some(SelfRevoke::WrongSeq) {
+                return Ok(json!({"head": {"seq": entry.seq + 1, "hash": b64(&entry.hash())}}));
             }
             Ok(json!({"head": {"seq": entry.seq, "hash": b64(&entry.hash())}}))
         }

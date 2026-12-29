@@ -2,7 +2,7 @@
 
 Status: **v1, amended to match phases 0 to 2 as built** (issue #1115, tracking #1111). [Section 20](#20-changelog) lists every amendment since the first draft. This is the contract that the Phoenix relay in `relay/`, the Rust clients (desktop app, `claudette-server`, CLI) and the mobile app are built against. When code and this document disagree, the document wins until it is amended by a reviewed PR.
 
-Sections marked **(phase 2)** or **(phase 4)** describe later work. They are specified here so that v1 leaves room for them. The relay side of phase 2 (section 12) is built; its clients are not yet. Implementations of phase 1 may skip them, but must not reuse their names for something else.
+Sections marked **(phase 2)**, **(phase 3)** or **(phase 4)** describe later work. They are specified here so that v1 leaves room for them. The relay side of phase 2 (section 12) is built; its clients are not yet. Phase 3 (sections 21 and 22: the mailbox and pages) is specified ahead of its code (#1278); the relay, envelope and client issues (#1279 to #1283) build against it. Implementations of phase 1 may skip them, but must not reuse their names for something else.
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -28,6 +28,8 @@ The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 18. [Libraries](#18-libraries)
 19. [Test vectors](#19-test-vectors)
 20. [Changelog](#20-changelog)
+21. [Mailbox (phase 3)](#21-mailbox-phase-3)
+22. [Pages (phase 3)](#22-pages-phase-3)
 
 ---
 
@@ -43,6 +45,8 @@ The relay provides:
 | Accounts | HTTPS JSON, `/api/v1/...` | Invite-code and OIDC sign-in, tokens, enrolment redemption. |
 | Control | Phoenix Channels, `/socket/v1/websocket` | Own-device presence, device log distribution, enrolment approval, connect signalling. |
 | Blind pipe | Plain binary WebSocket, `/pipe/v1` | Pairs two authenticated sockets and forwards opaque binary frames. |
+| Mailbox (phase 3) | HTTPS binary, `/api/v1/mailbox/...` | Stores end-to-end encrypted document versions for a set of devices until they fetch them (21). |
+| Pages (phase 3) | HTTPS on a separate content origin; `/api/v1/pages` | Public pages and encrypted private links at unguessable addresses (22). |
 
 A relayed session runs like this. A guest device sends a connect request, signed with its device key, to a host device. The relay delivers it. The host checks the guest's identity and role and answers. The relay issues one pipe ticket to each side. Both sides open the pipe and run a Noise `KK` handshake between their device keys. The existing Claudette JSON-RPC envelope then flows inside Noise. If the host has a direct WSS listener, it sends its addresses and a one-time upgrade token inside the encrypted session. The guest moves the session to the first address that answers, and the pipe closes.
 
@@ -54,8 +58,9 @@ The relay never sees RPC content, never enforces roles (B12), and cannot imperso
 
 - **Keys, signatures, hashes, nonces, tokens and canonical records** are encoded as **base64url without padding** (RFC 4648 section 5). This is the encoding `claudette-server` already uses for tokens (`src-server/src/auth.rs`, `URL_SAFE_NO_PAD`). A 32-byte value is 43 characters, and a 64-byte value is 86. Decoders MUST reject padding, characters outside the base64url alphabet, and non-canonical trailing bits. They MUST also reject a decoded length that differs from the field's fixed length.
 - **The TLS certificate fingerprint** keeps its existing format: lowercase hex SHA-256 of the DER certificate, 64 characters (`src/transport/ws.rs`, `FingerprintCapturingVerifier`). Inside signed structures it appears as its 32 raw bytes.
-- **16-byte identifiers** are carried in JSON as lowercase hyphenated UUID strings (`0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e`). This covers `account_id`, `team_id`, `request_id`, `session_id`, `pipe_id`, `enrolment_id`, `ticket_id` and `invite_id`. In signed structures they appear as the 16 bytes of the UUID in network order. The relay generates account, team, pipe, enrolment and ticket ids. Clients generate `request_id`. The inviter's device generates `invite_id` and signs it inside the invite record (12.3). The host generates `session_id`. Client-generated ids MUST be UUIDv4 or UUIDv7 drawn from a CSPRNG (at least 122 random bits for v4, at least 74 for v7).
+- **16-byte identifiers** are carried in JSON as lowercase hyphenated UUID strings (`0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e`). This covers `account_id`, `team_id`, `request_id`, `session_id`, `pipe_id`, `enrolment_id`, `ticket_id`, `invite_id`, and in phase 3 `item_id` and `share_id`. In signed structures they appear as the 16 bytes of the UUID in network order. The relay generates account, team, pipe, enrolment and ticket ids. Clients generate `request_id`. The inviter's device generates `invite_id` and signs it inside the invite record (12.3). The host generates `session_id`. The sending device generates `item_id` and `share_id` (21.1). Client-generated ids MUST be UUIDv4 or UUIDv7 drawn from a CSPRNG (at least 122 random bits for v4, at least 74 for v7).
 - **A device id** is the device's Ed25519 public key, base64url without padding (43 characters). It is safe in Phoenix topic names and URLs.
+- **A page id** (phase 3) is 16 random bytes generated by the publishing device, base64url without padding (22 characters). It is not a UUID, and it is a secret (22.1).
 
 ### 2.2 Canonical signed structures
 
@@ -71,7 +76,7 @@ Field encodings inside layouts:
 
 | Notation | Encoding |
 |---|---|
-| `u8`, `u16`, `u64` | Unsigned integer, big-endian. |
+| `u8`, `u16`, `u32`, `u64` | Unsigned integer, big-endian. (`u32` is used only by the phase 3 layouts.) |
 | `bytes[n]` | Exactly `n` raw bytes. |
 | `str16` | `u16` byte length, then that many UTF-8 bytes. No NUL terminator. The maximum is given per field. |
 | `uuid` | `bytes[16]`. |
@@ -93,6 +98,13 @@ Each label is used for exactly one layout:
 | `iroh-binding` | 32 | iroh EndpointId binding (phase 4) | 14.2 |
 | `token-op` | 28 | Device-signed token issue and revoke-all | 5.4 |
 | `enrol-request` | 33 | New device's signed enrolment request | 6.4 |
+| `mailbox-item` | 32 | Mailbox item header (phase 3) | 21.2 |
+| `mailbox-body` | 32 | Associated data of a mailbox body (phase 3) | 21.2 |
+| `mailbox-wrap` | 32 | Noise `K` prologue of a mailbox key wrap (phase 3) | 21.4 |
+| `page-op` | 27 | Publish, republish and unpublish of a page (phase 3) | 22.5 |
+| `page-link` | 29 | Associated data of a private-link blob (phase 3) | 22.4 |
+
+In the phase 3 layouts (21, 22), `relay_origin` is at most 255 bytes; a parser rejects a longer one.
 
 A new protocol version that changes any layout MUST use `v2` in the prefix, so a v1 signature can never verify as v2.
 
@@ -130,13 +142,24 @@ No authentication. The response is `200`, `Content-Type: application/json`, `Cac
     "push": false,
     "teams": false,
     "oidc": true,
-    "invite_codes": true
+    "invite_codes": true,
+    "mailbox": false,
+    "pages": false
   },
   "limits": {
     "pipe_max_bytes": 1073741824,
     "pipe_max_seconds": 14400,
     "pipe_frame_max_bytes": 65535,
-    "account_daily_pipe_bytes": 10737418240
+    "account_daily_pipe_bytes": 10737418240,
+    "mailbox_item_max_bytes": 8388608,
+    "mailbox_max_recipients": 256,
+    "mailbox_max_expiry_seconds": 2592000,
+    "mailbox_account_stored_bytes": 268435456,
+    "mailbox_pending_per_device": 500,
+    "page_max_bytes": 8388608,
+    "page_max_expiry_seconds": 2592000,
+    "account_live_pages": 100,
+    "account_page_bytes": 268435456
   }
 }
 ```
@@ -147,9 +170,9 @@ No authentication. The response is `200`, `Content-Type: application/json`, `Cac
 | `versions` | integer array, ascending | Protocol versions the relay serves. Version `n` is served under `/api/v{n}`, `/socket/v{n}` and `/pipe/v{n}`. |
 | `server_version` | string | The relay's release version (its own release-please line, B2). Informational only. |
 | `features` | object of booleans | See 3.2. A missing key means `false`. Unknown keys are ignored. |
-| `limits` | object of integers | Limits in bytes or seconds. Pipe byte limits are metered with a per-frame overhead (9.2). The defaults are shown above. A missing key means the default in [section 15](#15-limits-timeouts-and-rate-limits). `pipe_frame_max_bytes` is **fixed** at 65535, the Noise message maximum, and is listed for information only. The others are operator-configurable. |
+| `limits` | object of integers | Limits in bytes, seconds or counts. Pipe byte limits are metered with a per-frame overhead (9.2). The defaults are shown above. A missing key means the default in [section 15](#15-limits-timeouts-and-rate-limits). `pipe_frame_max_bytes` is **fixed** at 65535, the Noise message maximum, and is listed for information only. The others are operator-configurable. |
 
-When a feature that has its own settings is on, the document gains an object of the same name next to `features`. For example, `"oidc": {"display_name": "Acme SSO"}` (5.3) and `"iroh": {"relay_url": "https://iroh.example.com"}` (14.1). Clients ignore unknown top-level keys.
+When a feature that has its own settings is on, the document gains an object of the same name next to `features`. For example, `"oidc": {"display_name": "Acme SSO"}` (5.3), `"push": {"platforms": ["apns", "fcm"]}` (13.1), `"iroh": {"relay_url": "https://iroh.example.com"}` (14.1) and `"pages": {"content_origin": "https://pages.example.net"}` (22.2). Clients ignore unknown top-level keys.
 
 ### 3.2 Feature flags and degradation
 
@@ -158,12 +181,14 @@ When a feature that has its own settings is on, the document gains an object of 
 | `pipe` | Cannot open remote sessions through this relay. It still shows sign-in, own-device presence and enrolment. |
 | `direct_wss` | Does not attempt the direct upgrade (section 11) and stays on the pipe. Advisory: the relay never sees candidates, so this is the operator's recommendation, for example for networks where direct paths are never reachable. |
 | `iroh` | Never offers or accepts iroh candidates (section 14). |
-| `push` | Hides push registration. Offline devices are shown as offline. |
+| `push` | Hides push registration and asks for no wakes. Offline devices are shown as offline. |
 | `teams` | Hides teams, team presence and invites. Only own devices are visible. |
 | `oidc` | Hides the "Sign in with SSO" option. |
+| `mailbox` (phase 3) | Hides sharing a document with people or other devices, and never fetches items. Received copies already stored stay readable. |
+| `pages` (phase 3) | Hides public pages and private links. Off by default (22). Also treated as off when discovery has no valid `pages.content_origin` (22.2). Pages already published stay listed locally but cannot be republished or unpublished until it is on again. |
 | `invite_codes` | Hides the invite-code field. If both `oidc` and `invite_codes` are `false`, new accounts cannot be created; existing devices keep working, and new devices can still join by enrolment ticket. |
 
-An HTTP endpoint or Channels event that belongs to a feature switched off here returns `404 feature_disabled` (HTTP), or the error `feature_disabled` (Channels). `oidc` is reported `true` only when it is switched on **and** configured.
+An HTTP endpoint or Channels event that belongs to a feature switched off here returns `404 feature_disabled` (HTTP), or the error `feature_disabled` (Channels). `oidc` and `push` are reported `true` only when they are switched on **and** configured: `push` needs APNs or FCM credentials from the operator (13.1).
 
 ### 3.3 Version selection and compatibility window
 
@@ -184,7 +209,7 @@ Each install has one device identity (B11), created lazily when the user first e
 | Signing key | Ed25519 | `device_id`, 32 bytes as base64url (43 characters) |
 | Key-agreement key | X25519 | `x25519_pub`, 32 bytes as base64url |
 
-The X25519 key is used only as the Noise static key (section 10). The Ed25519 key signs everything else. The two keys MUST be generated independently. X25519 is not derived from the Ed25519 key.
+The X25519 key is used only as a Noise static key: in the `KK` session of section 10 and, phase 3, as the sender's and the recipient's static key in the one-way `K` mailbox wraps of 21.4. The two uses have different Noise protocol names, which start Noise's handshake hash and chaining key and so feed every key it derives, and different prologue prefixes, so a message of one can never be taken for the other. The Ed25519 key signs everything else. The two keys MUST be generated independently. X25519 is not derived from the Ed25519 key.
 
 Every client verifier MUST reject:
 
@@ -609,7 +634,11 @@ Any active device can revoke any active device of the same account, including it
 
 When the relay accepts a revoke, it revokes all tokens bound to the subject, sends `device_revoked` on `device:<subject>`, closes the subject's control sockets and pipes (close code `4010`), and broadcasts `device_log_updated` (7.4).
 
+When a device revokes **itself**, the relay sends the reply to `device_log_append` (`{"head"}`: the `seq` and `entry_hash` of the accepted entry) **before** it does any of that, so the device receives the reply on the socket the relay is about to close (#1421). For any other subject the reply comes after the tokens are revoked.
+
 **The relay's word is not enough to forget an account.** A `device_revoked` push, a `4010` close, or a refused token is a hint from the relay, not a verified fact. A client MUST NOT forget its account, its pins or its key on any of these alone. It forgets only when its verified own log (6.6) shows this device revoked. Otherwise it goes offline, shows `device_revoked` as the reason, and keeps its pin (D63). In practice the relay revokes a revoked device's tokens and closes its sockets first, so that device usually cannot fetch the log that would confirm it (7.2 refuses it with `device_revoked`, and so does 5.4).
+
+**A device that revokes itself** cannot fetch the log afterwards, for the same reason, so it cannot verify its own revocation in a served log. What it has is the reply to its own append, which is the relay's unauthenticated claim that it appended the entry. The device checks two things and no more: that the reply is `ok` with `head.seq` and `head.hash` equal to the `seq` and `entry_hash` of the exact entry it signed, and that this entry extends its pin as a served one would (6.3, 6.6). It then advances its pin with the entry and forgets the account. An error reply, a reply naming another head, a closed socket, a `device_revoked` push or no reply at all leaves the pin unchanged and the account in place. If the reply is lost on the way, the device cannot tell whether its entry was accepted, and it falls back to local removal (below). **Accepted limit:** a relay that sends this reply without appending the entry leaves the device wiped while the account's log still lists it as active. The device's key is destroyed, so nobody can act as that device; the cost is a stale active entry, which any other device of the account can revoke. The pin is advanced before anything is deleted. If the client then stops before its local deletion begins, signing out again while it still runs finishes from the pin with no relay round trip. Once the deletion has begun and failed, or after a restart (the client takes no own account from a pin in which this device is not active), local removal clears what is left.
 
 **Local removal.** For that reason a client always offers a user-confirmed, local "remove the relay from this device" action that needs no relay round trip (D63). It stops the client, deletes the device key and this install's tokens for every relay the key was used with (the key is per install, not per relay), deletes its own-account pins for those relays, and resets its relay settings. The keychain delete runs first: if it fails, nothing else is deleted, so a retry finds the same state. A later enrolment makes a new key, as rule 7 of 6.3 requires. The old device stays listed in the account's log until another device revokes it. A successful sign-out (a self-revoke) also replaces the key in the same way, keeping the settings. A relay-triggered event never runs this action.
 
@@ -624,7 +653,11 @@ When the relay accepts a revoke, it revokes all tokens bound to the subject, sen
 
 - it shares a team with that account (phase 2);
 - a device of that account sent it a connect offer within the last 24 hours;
-- it sent a device of that account a connect request that was accepted within the last 24 hours.
+- it sent a device of that account a connect request that was accepted within the last 24 hours;
+- **(phase 3)** that account sent an item with a pending delivery to this device (21.6), so a recipient can always check the sender;
+- **(phase 3)** this device's account may address that account under the relay's rule of 21.8. That rule is evaluated **per account**: an accepted connect between any device of either account counts for every device of both, not only for the two devices that took part. A sender can therefore always fetch the logs of the recipients it may address.
+
+The two phase 3 rules apply only while `mailbox` is on (3.2). With it off, log reads follow the earlier rules alone. Posting an item never gives the sender read access to a recipient's log; only the recipient gains access to the sender's, through its pending delivery.
 
 A client keeps a **pin** for its own account and for every account it has accepted, stored in its local database:
 
@@ -771,6 +804,7 @@ Joining any other topic fails with `{"status": "error", "response": {"code": "un
 | `device_log_get` | `{"account_id", "since_seq"?}` | `{"account_id", "entries", "head"}` | 6.6 |
 | `presence_update` | `{"connectable"}` | `{}` | 7.5 |
 | `push_register` **(phase 4)** | 13.1 | `{}` | 13 |
+| `push_wake` **(phase 4)** | `{}` | `{}` | 13 |
 | `iroh_register` **(phase 4)** | 14.2 | `{}` | 14 |
 | `team_*` **(phase 2)** | 12 | 12 | 12 |
 
@@ -787,6 +821,7 @@ Joining any other topic fails with `{"status": "error", "response": {"code": "un
 | `device_revoked` | `{"device_id"}` | 6.5 |
 | `device_log_updated` | `{"account_id", "head"}`, for another account this device has a recent session with | 6.6 |
 | `team_invited`, `team_member_joined`, `team_member_left`, `team_renamed` **(phase 2)** | 12.2 | 12.2 |
+| `mailbox_item` **(phase 3)** | `{"item_id", "sender_account_id", "sender_device_id", "padded_size", "expires_at"}` | 21.7 |
 
 **On `user:<account_id>`, relay to client:** `presence_state` and `presence_diff` (standard `Phoenix.Presence`, 7.5), and `device_log_updated` with `{"account_id", "head": {"seq", "hash"}}`. A client that receives `device_log_updated` fetches with `device_log_get` and `since_seq = its pinned head_seq`, then validates.
 
@@ -1220,6 +1255,32 @@ The host is the authority (B12), so it MUST apply access changes to **every live
 - **Session list:** the host keeps a list of live logical sessions (guest account, device name from the log, fingerprint, role, transport (`pipe` or `direct`), start time) that its UI can show. The user can end any session from it (reason `ended_by_host`).
 - **Implementation note:** the role code (#1112) resolves the caller once, at authentication. Hosts MUST make the caller's role in a live session updatable, for example through a shared per-session cell that each dispatch reads, so that these rules hold.
 
+### 11.6 Attribution and workspace presence (phase 2)
+
+Both run inside the session as ordinary RPC and events, the same on the pipe, on direct WSS and on a paired (non-relay) connection. The relay sees neither.
+
+**Attribution.** The host records the author of every `send_chat_message`, `steer_queued_chat_message`, `submit_agent_answer`, `submit_agent_approval` and `submit_plan_approval` that a guest sends. The author is the session's caller, never a request field: for a relayed session the guest's account id, the account fingerprint of its pinned log (6.3, the identity), the device id and device name from that log, and the account name from the connect offer, kept as an unverified label only; for a paired device the name it paired with. An action from the host's own user records nothing, so anything without a record, including history from before attribution, is the host user's.
+
+- The host gives every prompt and steer a `message_id` before the role check: the client's (`message_id`, or `messageId`) when it sent a non-empty one, a fresh UUID otherwise. It records the author against that id **before** the host writes the message, so the message never exists without its author. A `message_id` already used by a message or by another record is refused, so a guest cannot claim someone else's message. If the call fails and the message was never written, the record is dropped; a host may queue a steer and write it later, so a call that succeeded keeps it.
+- Answers and approvals are recorded against `(chat, tool_use_id)` once they succeeded.
+- Chat history (`load_chat_history`, `get_chat_snapshot`, the desktop's history pages) carries an `author` on each message that has one: `{"kind": "relay", "account_id", "account_fingerprint", "device_id", "device_name", "display_name"?, "own_account"}` or `{"kind": "paired_device", "device_name"}`. Older clients ignore it. A message without `author` is the host user's, except one the guest sent itself; a guest that does not know whether the host records authors (it has not answered `presence.update`) keeps showing unattributed messages as its own, as before attribution. Clients MUST accept an `author.kind` they do not know and show it as another device: later releases reserve `agent` and `factory`. Device and account names are stored without control or Unicode format characters (bidi controls, zero-width characters) and at most 64 characters.
+- With the host setting `relay_name_authors_for_agent` on (off by default; a `relay_` setting, so no remote caller can write it), the prompt the agent receives starts with one line naming a remote author. Names in it are reduced to printable text without brackets, quotes or newlines, and at most 48 characters, and a relay-supplied name is called unverified. A line of the prompt that starts with `[Claudette:` (any case, ignoring leading whitespace, format characters such as zero-width or bidi controls, and full-width forms such as `［`) is prefixed with `(quoted by the sender)`, so only the host's line reads as one. The stored message stays as sent.
+
+**Workspace presence.** Who is viewing a workspace, typing in one of its chats, or in one of its terminals. It is small, frequent and droppable.
+
+| Method | Minimum role | Scope | Params | Result |
+|---|---|---|---|---|
+| `presence.update` | Viewer | `workspace_id` in scope | `workspace_id`, `chat_session_id`?, `typing`?, `in_terminal`? | `{"you": <key>, "presence": <workspace-presence>}` |
+| `presence.leave` | Viewer | none | `{}` | `{"ok": true}` |
+
+- A report lasts **30 s**; clients report every **10 s** while they show a workspace, at once on a chat switch, when typing starts (at most every 2.5 s) and when a terminal gains or loses focus. "Typing" lasts **6 s** after the report that set it. A participant is in one workspace at a time.
+- The host drops `typing` from a caller below Collaborator and `in_terminal` below Operator, and drops a `chat_session_id` that is not a chat of `workspace_id`, for its own user's reports too. It refuses a report whose `workspace_id` is not a workspace it holds, or whose ids are longer than 128 bytes.
+- One participant causes at most one `workspace-presence` event per **250 ms**, counting both reports and leaves; a change that comes sooner is published with the host's next sweep (every 2 s).
+- The participant key is opaque (`p-` and 16 hex digits derived from the session id), so one guest never learns another's session id. The host's own user is `"local"`. The host forgets a participant when it sends `presence.leave`, when its session ends or its paired socket closes, and otherwise when its report runs out.
+- Whenever what a workspace shows changes, the host publishes `workspace-presence` with `{"workspace_id", "participants": [{"key", "author", "chat_session_id", "typing", "in_terminal"}]}`, `author` as in history and `null` for the host's user. Its minimum role is Viewer, and it carries `workspace_id`, so a caller with a narrower scope receives it only for workspaces in its scope. Participants carry flags and names only, never terminal content.
+- A transport whose guest falls behind drops `workspace-presence` events without counting them toward `server-events-dropped`: the next report replaces them.
+- A host without presence answers `Unknown method`; guests ignore errors from both methods.
+
 ## 12. Teams and invites (phase 2)
 
 ### 12.1 What the relay stores
@@ -1337,7 +1398,7 @@ Examples:
 ["6", "6", "team:0190f5a6-0000-7000-8000-000000000001", "phx_close", {}]
 ```
 
-`team_share_device` applies to the sending device. In `team_list`, `display_name` and `head` are relay-supplied hints. Clients fetch and validate each member's log (6.6) before trusting any device, and use `head` only to notice that a pinned log has moved. A targeted invite has `target_account_id` set and is redeemed without `secret`.
+`team_share_device` applies to the sending device. In `team_list`, `display_name` and `head` are relay-supplied hints. Clients fetch and validate each member's log (6.6) before trusting any device, and use `head` only to notice that a pinned log has moved. The limit of that shortcut: while the relay keeps reporting the pinned head, the client does not re-read the log, so a relay that hides a revocation can keep a revoked device of a teammate listed in a team for as long as it likes. Connecting to a contact's device (phase 2) always re-reads the log and checks that the device is active in it, so the shortcut never lets a revoked device in. A targeted invite has `target_account_id` set and is redeemed without `secret`.
 
 Team presence on `team:<team_id>` uses the same Phoenix Presence frames as 7.5, keyed by `device_id`, plus `account_id` in the meta. It contains only shared devices. Any socket of a member account may join, and a client joins `team:<id>` for each of its teams to appear in team presence. The join payload may carry `{"app_version": "0.31.0"}`, as on `user:` (7.5); without it, `app_version` is `null`. `connectable` follows the device's `presence_update`. Unsharing drops the device from the team's presence at once, and the channel stays. Leaving or removal stops every `team:<id>` channel of that account with `phx_close` (7.3), which drops its presence.
 
@@ -1355,24 +1416,37 @@ team_invite = prefix("team-invite")    bytes[31]
             || expires_at              ts_ms
 ```
 
-The inviter's device signs it. Every invite, link or targeted, is single use and expires in at most 7 days (the relay allows the 120 s skew of 2.5 on top). A **link invite** looks like:
+The inviter's device signs it. Every invite, link or targeted, is single use and expires in at most 7 days (the relay allows the 120 s skew of 2.5 on top). The client refuses a redeemed record whose `expires_at` plus 120 s has passed, whatever the relay accepted. A **link invite** looks like:
 
 ```
-https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004#k=<secret b64url>&fp=805508403813966578202400048639
+https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004#v=2&k=<secret b64url>&fp=805508403813966578202400048639&a=0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e&t=0190f5a6-0000-7000-8000-000000000001
 ```
 
-The fragment (`k` = 32-byte secret, `fp` = inviter account fingerprint without spaces) never reaches the relay over HTTP. If the link is opened in a browser, `GET /i/<invite_id>` shows a page that only tells the user to paste it into Claudette, and says nothing about the invite or the team. With `teams` off it returns `404 feature_disabled` (3.2) instead. There is no browser guest (B9). The recipient's app redeems with `secret`, then:
+The fragment never reaches the relay over HTTP. Its fields: `v` = link version (`2`), `k` = 32-byte secret, `fp` = inviter account fingerprint without spaces, `a` = inviter account id, `t` = team id. Version 2 is the only link format (D72): a link without `v=2`, or without `a` or `t`, is malformed and refused. (An earlier `#k=..&fp=..` form never shipped.) If the link is opened in a browser, `GET /i/<invite_id>` shows a page that only tells the user to paste it into Claudette, and says nothing about the invite or the team. With `teams` off it returns `404 feature_disabled` (3.2) instead. There is no browser guest (B9). The recipient's app:
 
-1. Fetches the inviter's log.
-2. Checks that the root's fingerprint equals `fp`, and **fails hard** if it does not.
+0. Before sending anything, binds `fp` to account `a` and persists it (per relay origin and account): from then on, `a` is pinned on first use, through this redeem or any team, only if its root has that fingerprint. The binding is **tentative** until a redeem of a link with that fingerprint passes every check below, which **confirms** it. A later link for `a` with another fingerprint replaces a tentative binding. Nothing the relay answers drops or weakens a binding, an error reply such as `invalid_invite` included: the relay chooses which failure the client sees, so a binding dropped on one of its answers would let it turn a link back into trust on first use (D74). A link naming `a` with a made-up secret and a wrong `fp` therefore blocks `a` on that device until the user recovers it as below. A confirmed binding is never replaced: a link with another fingerprint for `a` is refused (`fingerprint_bound`, client-side) before anything is sent. The user may forget a binding on their own device only by typing the fingerprint `a` reads out to them over another channel (D74). The client fetches and verifies `a`'s log and acts only when the typed fingerprint is the fingerprint of that log: it then lifts a refusal of `a` (which only a contradicted link causes), binds that fingerprint, confirmed, and records `a` as verified by comparison. If the typed fingerprint is instead the binding's own, the relay is serving a different key than the link, and nothing changes (`served_key_differs`, client-side); any other fingerprint also changes nothing. A refusal of `a` is lifted only by this typed comparison or by a later redeem whose link fingerprint `a`'s served log matches and which passes every check; replacing or forgetting a binding never lifts one. While `a` is pinned, the typed comparison runs against the pin, so an identity change of `a` fails it and is recovered through the identity-change flow (below), and a pin of `a` still checks every redeem. Accepting an identity change of `a` after an out-of-band comparison replaces a binding for `a` with the new fingerprint, confirmed. It also notes the teams this account is in now: those `team_list` lists now, those in the client's cached list, and every team a settled sync ever listed (persisted, and forgotten only when the user leaves the team or it is quarantined), so a relay that hides a team, from that one read or for longer, cannot make it look new.
+1. Redeems with `secret`, and checks that the record and the reply name account `a` and team `t`, and that the record has not expired.
+2. Fetches the inviter's log, and checks that the root's fingerprint equals `fp`. It **fails hard** if it does not.
 3. Verifies the invite signature under `inviter_device_id`, which must be active in that log, and checks `SHA-256(secret) == secret_hash`.
-4. Pins the inviter's account.
+4. Pins the inviter's account, recorded as verified by the link.
+
+If any step fails, or its outcome cannot be read (the relay unreachable mid-way included), the app **quarantines** every team listed now that was not listed before the redeem, and team `t` unless it was listed before (whether or not the relay lists or names it now): it persists them, never shows them, never pins a member through them on first use, and leaves them (again at each sync while the relay lists them). If `a`'s log contradicted `fp`, it also refuses `a`, persistently, for first-use pins; a later link with the same fingerprint whose checks pass lifts that refusal.
+
+**Nothing the relay alone named is refused or quarantined.** A team or an inviter that appears only in the record or the reply (a rewritten reply can name an innocent account, or one of the user's own teams) is neither refused nor left; only `a`, `t` and the teams that really appeared are acted on. Accepting a targeted invite follows the same rule: if a check fails, the teams that appeared since the redeem began are quarantined and left, and no account is refused. A transport error (a lost reply, the relay unreachable mid-way) is not a failed check for a targeted invite: the membership is kept and the inviter is pinned on first use at the next sync, as for any teammate, since a targeted invite carries no fingerprint to protect (6.7).
+
+When the team list cannot be read after a failure, the next sync does the comparison; that pending comparison is kept in memory only, and team `t` is quarantined regardless. Nothing is quarantined or left while a redeem runs, so a later redeem can rejoin a quarantined team, and lifts its quarantine on success.
+
+Each pinned teammate records how it was confirmed (`verified_by`): `link` (a link's fingerprint matched), `compared` (the user compared the fingerprint out of band, or re-verified an identity change), or `first_use` (6.7).
 
 The inviter pins the new member on `team_member_joined` from the member's verified log (6.7) and shows the member's fingerprint for optional comparison.
+
+**Confirming a proposed grant (host side).** An invite may carry a role and scope proposed for the inviter's machine (11.5), stored with the invite's team and, for a targeted invite, its target. A link names nobody and the relay alone says who redeemed it, so the host stores the team's members when it creates a link and confirms its proposal only for an account that the team lists now (a fresh `team_list`) and that was not among those members. A targeted invite's proposal is confirmed only for its target, once the team lists it. A link proposal stored without the members is confirmed for nobody. In every case the host user types the account fingerprint the person reads out, and nothing is granted unless it matches the pinned account.
 
 **Operator note on logs.** The relay filters the `invite` parameter from its logs, like `record` and `entry`, although the record is not secret. Phoenix filters by substring, so every parameter whose name contains `invite` (`invite_id` included) also shows as `[FILTERED]` in request and channel logs.
 
 ## 13. Push wake (phase 4)
+
+A content-free push that brings a sleeping phone back online when an agent on one of its account's machines needs the user. It carries nothing: the phone learns what is waiting by connecting and opening its session, as at any other time.
 
 ### 13.1 Registration
 
@@ -1381,17 +1455,47 @@ The inviter pins the new member on `team_member_joined` from the member's verifi
  {"platform": "apns", "token": "<platform push token>", "environment": "production"}]
 ```
 
-`platform` is `apns` or `fcm`. `environment` is `production` or `sandbox`, and applies to APNs only. Sending `{"platform": null}` removes the registration. The operator supplies APNs and FCM credentials in relay configuration. CI uses a test adapter, and real delivery is unverified (#1111 phase 4).
+- `platform` is `apns` or `fcm`. `environment` is `production` (the default) or `sandbox`, and applies to APNs only. `token` is 16 to 4096 characters of `A-Z a-z 0-9 _ - : .`. Anything else is `invalid_request`.
+- A device registers **only itself**: the relay takes the device from the socket, never from the payload. Only an enrolled, active device has a socket (7.2), so only such a device can register. The relay stores at most one registration per device, and a new one replaces it. Sending `{"platform": null}` removes it.
+- Under the account's share lock, as for token issuance (5.1), the relay re-checks that the device is active. A device revoked meanwhile gets `device_revoked`.
+- **One token belongs to one device.** Registering a token that another device of the **same account** holds moves it (a phone that enrolled again under a new key). A token held by an **active device of another account** is refused with `unauthorized` and stays where it is: only the phone knows its token, so another account presenting it must not take that phone's wakes. Once the holder is no longer active, the token is free. Registrations of one token, and of one account, are serialised, so two at once cannot both win.
+- **At most 10 devices of an account hold a registration** (15). Registering one more device gets `too_many_push_registrations`; replacing a device's own token, or removing one, is always allowed.
+- **Revocation and recovery delete the device's registration** (6.5, 5.2). The sweeper also drops any registration of a device that is no longer active.
+- A platform the operator did not configure is `feature_disabled`. The discovery document lists the configured ones in `"push": {"platforms": [...]}` (3.1).
+- The operator supplies APNs and FCM credentials in relay configuration. Without any, `push` is reported `false`. CI and the end-to-end harness use a test adapter that sends nothing. Real delivery to APNs and FCM is unverified (#1132).
+- Clients register only after the user turned wake-ups on. Asking the platform for notification permission happens then, never at launch. Turning the relay off or removing it from the device removes the registration first.
 
-### 13.2 Wake
+### 13.2 Host wake
 
-If a `connect_request` targets a device that is offline but has a push registration, and the guest may reach it, the relay:
+When an agent needs the user (a question, a plan to approve, a tool to approve), a host pushes:
 
-1. Holds the request for up to **30 s** instead of failing with `device_offline`, and replies `{"request_id", "waking": true}`.
-2. Sends a **content-free** push: an APNs background notification with `{"aps": {"content-available": 1}}`, or an FCM data message with `{"t": "wake"}`. The push carries no device, account, session or guest identifiers.
-3. Delivers the held `connect_offer` when the device connects and joins `device:<id>`. If it does not connect in time, the relay sends `connect_cancelled` with `"reason": "timeout"`.
+```json
+["4", "42", "device:A6EH...", "push_wake", {}]
+```
 
-Wakes are limited to 1 per target device per 60 s.
+The payload is empty, and the reply is `{}` whatever was woken. The relay then wakes each device that is:
+
+- in the **sender's own account**, and active in its current log epoch;
+- not the sender;
+- registered (13.1);
+- offline, with no joined `device:` topic. A device that is online needs no wake.
+
+**Only the sender's own account.** The relay never wakes another account's device: not a teammate's, not a device shared with a team both are in (12), and not the device of someone the host granted access to. A host has no way to name a target. A wake therefore tells nobody outside the account that a workspace exists, that a grant covers it, or that anything happened in it (17.1).
+
+Each woken device gets one **content-free** push:
+
+- **APNs:** a background notification with exactly `{"aps": {"content-available": 1}}`, sent with `apns-push-type: background`, `apns-priority: 5`, `apns-collapse-id: wake`, the operator's topic and a 300 s expiry.
+- **FCM:** a data message with exactly `"data": {"t": "wake"}`, Android priority `high`, TTL `300s` and collapse key `wake`.
+
+The push carries no device, account, session, workspace, host or guest identifier, and no hint of which machine asked.
+
+**Limits (15).** A device is woken at most once per 60 s; a target over its limit is skipped silently. An account may send 30 `push_wake` per hour, and gets `rate_limited` past that. A host client asks at most once per 60 s on its own side. A token the platform reports dead (APNs `Unregistered`, `BadDeviceToken` or `DeviceTokenNotForTopic`; FCM `UNREGISTERED`) is deleted. Other delivery failures keep the token and are logged without it.
+
+**On a wake,** the phone connects its control socket, so it is online and gets no more wakes. If the machine it used last is online, it reopens a session to it, then fetches as on any connect.
+
+### 13.3 Connect wake (not built)
+
+An earlier draft of this section had the relay hold a `connect_request` for up to 30 s and wake an offline **target**, replying `{"request_id", "waking": true}`. No v1 relay does this: phones are the devices that sleep, and phones never host. A `connect_request` to an offline device fails with `device_offline`, as in 8.2. A relay that adds it later must advertise it with a new feature flag.
 
 ## 14. iroh (phase 4, optional)
 
@@ -1476,6 +1580,11 @@ All values are defaults, and the operator may change those marked as `limits` in
 | Team invite (link or targeted) | at most 7 days, plus the 120 s skew allowance |
 | Token nonce (`/tokens/nonce`) | 60 s, single use |
 | Rekey | 65536 messages or 30 min per direction |
+| Mailbox item expiry (phase 3) | at most 30 days after `created_at`; client default 7 days (21.10) |
+| Mailbox body buckets (phase 3) | powers of two from 64 KiB to 8 MiB (21.2) |
+| Mailbox caps (phase 3) | 256 recipients per item; 256 MiB stored per sender account; 500 pending deliveries per device, 50 per (sender account, device) (21.10) |
+| Page expiry (phase 3) | at most 30 days after the publishing operation; app default 7 days (22.6) |
+| Page caps (phase 3) | 8 MiB per page; 100 live pages and 256 MiB per account (22.7) |
 
 **Rate limits** (relay; exceeding one returns HTTP `429` or Channels error `rate_limited`, with `retry_after` in seconds):
 
@@ -1495,11 +1604,20 @@ All values are defaults, and the operator may change those marked as `limits` in
 | `POST /api/v1/tokens/nonce` | 30 per hour per IP; at most 4 outstanding nonces per (account, device), oldest evicted |
 | `POST /api/v1/tokens/device` | 30 per hour per IP; 10 per hour per device, counting only calls whose signature verifies |
 | `device_log_get` | 60 per minute per device |
-| Push wakes | 1 per 60 s per target device |
+| `push_register` | 30 per hour per device; at most 10 devices per account with a registration (`too_many_push_registrations`) |
+| `push_wake` | 30 per hour per account (`rate_limited`); each target device is woken at most once per 60 s (skipped silently) |
 | `team_create` | 10 per hour per account |
 | `team_invite_create` | 30 per hour per account |
 | `team_invite_redeem` | 30 per hour per device |
 | Every other `team_*` event (`team_list`, `team_share_device`, `team_leave`, `team_rename`, `team_remove_member`, `team_invite_decline`) | 60 per minute per device |
+| `POST /api/v1/mailbox/items` (phase 3) | 60 per hour per account |
+| `GET /api/v1/mailbox/items` and `/mailbox/sent` (phase 3) | 60 per minute per device |
+| Mailbox fetch and ack (phase 3) | 600 per minute per device each, so a full inbox of 500 drains within a minute; at most 3 fetches per (item, device), then `fetch_limit` (21.6) |
+| Mailbox withdraw (phase 3) | 60 per minute per device |
+| `POST /api/v1/pages` (phase 3; publish, republish and unpublish together) | 30 per hour per account |
+| `GET /api/v1/pages` (phase 3) | 60 per minute per device |
+| Content host page loads (phase 3): every request to a `/p/<page_id>` or `/l/<page_id>` path, its document, blob, shell and report paths included; not `/_/` assets or `/robots.txt` | 300 per minute per IP |
+| Page reports (phase 3) | 10 per hour per IP; per page, counts always kept and the first 50 and newest 50 stored (22.6) |
 
 **Team caps** (relay, phase 2):
 
@@ -1513,7 +1631,7 @@ All values are defaults, and the operator may change those marked as `limits` in
 
 **Keying.** IPv4 clients are keyed by address, and IPv6 clients by their /64 prefix. The relay uses `X-Forwarded-For` only when the socket peer is in `RELAY_TRUSTED_PROXIES`, and otherwise the socket peer. Counters are fixed windows and may reset when the relay restarts.
 
-**Retention.** The relay keeps expired rows long enough that a late request still gets the precise code: expired tickets for 1 more day (`ticket_expired`, not `invalid_ticket`), and expired or revoked tokens for 60 more days, one refresh lifetime (`token_expired` or `token_revoked` rather than `token_invalid`, and refresh reuse is still detected). Expired team invites are kept 1 more day (`invite_expired`, not `invalid_invite`). Nonces, login requests, enrolments and the 24 h connect records are deleted once expired.
+**Retention.** The relay keeps expired rows long enough that a late request still gets the precise code: expired tickets for 1 more day (`ticket_expired`, not `invalid_ticket`), and expired or revoked tokens for 60 more days, one refresh lifetime (`token_expired` or `token_revoked` rather than `token_invalid`, and refresh reuse is still detected). Expired team invites are kept 1 more day (`invite_expired`, not `invalid_invite`). Mailbox items are deleted at expiry (21.10). Page content is deleted at unpublish, takedown or expiry; the page row is kept until its last signed `expires_at`, so its id is not reused and a taken-down page keeps answering `410`, and is then deleted with the page's stored reports and counts (22.6). Nonces, login requests, enrolments and the 24 h connect records are deleted once expired.
 
 ## 16. Error codes
 
@@ -1523,15 +1641,16 @@ HTTP errors use the status code shown and this body:
 {"error": {"code": "invalid_ticket", "message": "Human-readable text", "retry_after": 30}}
 ```
 
-`retry_after` is present only with `429`. Channels errors are `phx_reply` frames with `{"status": "error", "response": {"code": "...", "message": "..."}}`. Pipe errors are close codes (9.3). Noise-session errors are `CONTROL {"type": "error", "code", "message"}`.
+`retry_after` is present only with `429`. `device_ids`, an array of device ids, is present only with `not_reachable` and `mailbox_full` on `POST /api/v1/mailbox/items` (21.6). Channels errors are `phx_reply` frames with `{"status": "error", "response": {"code": "...", "message": "..."}}`. Pipe errors are close codes (9.3). Noise-session errors are `CONTROL {"type": "error", "code", "message"}`.
 
 | Code | Where | Meaning |
 |---|---|---|
 | `unsupported_version` | HTTP 404 on an unknown `/api/vN` | Re-fetch discovery. |
-| `not_found` | HTTP 404 | An unknown path under a supported `/api/v1`. |
+| `not_found` | HTTP 404 | An unknown path under a supported `/api/v1`. On mailbox and page operations (phase 3), also an unknown, expired, withdrawn or acknowledged item, or one not addressed to the caller; and an unknown, expired or unpublished page, another account's, or one of another mode (21.6, 22.5). |
 | `feature_disabled` | HTTP 404, Channels, Channels join | The endpoint, event or topic (`team:`, 7.3) belongs to a feature that is off in discovery (3.2). |
-| `unauthorized` | Channels | The device may not perform this action, for example `device_log_get` for a log it may not read (6.6), a team the caller is not in, or an owner-only team action (12.2). |
+| `unauthorized` | Channels | The device may not perform this action, for example `device_log_get` for a log it may not read (6.6), a team the caller is not in, an owner-only team action (12.2), or a push token held by another account's active device (13.1). |
 | `too_many_tickets` | Channels | 6.4 |
+| `too_many_push_registrations` | Channels: `push_register` | 13.1, 15 |
 | `invalid_request` | HTTP 400, Channels | Malformed JSON, a bad base64url value, or a wrong length. |
 | `invalid_invite`, `invite_expired` | HTTP 400 / 410 | 5.2 |
 | `invalid_invite`, `invite_expired` | Channels: `team_invite_redeem`; `invalid_invite` also for `team_invite_decline` | 12.2 |
@@ -1559,9 +1678,17 @@ HTTP errors use the status code shown and this body:
 | `device_offline`, `not_reachable`, `too_many_pending`, `too_many_pipes` | Channels | 8.2, 9.2 |
 | `quota_exceeded` | Channels | 9.2 |
 | `rate_limited` | HTTP 429, Channels | 15 |
+| `fetch_limit` | HTTP 429 on `GET /api/v1/mailbox/items/<item_id>` | This device has used its 3 fetches of the item (21.6). `retry_after` is the time until the item expires; the count never resets, so the client does not retry. |
 | `handshake_timeout`, `message_too_large`, `unknown_frame` | client, Noise control | 10 |
 | `protocol_error` | Noise control | Any other session protocol violation, including a `hello` with a missing or wrong `head` (10.5). |
 | `device_log_unavailable` | client | 6.6 |
+| `not_reachable` | HTTP 403 on `POST /api/v1/mailbox/items` | One or more recipients are not addressable (21.8); `device_ids` lists every one. |
+| `quota_exceeded` | HTTP 403 on `POST /api/v1/mailbox/items` | The sender account's stored mailbox bytes are at the cap (21.10). |
+| `mailbox_full` | HTTP 409 | One or more recipient devices have too many pending deliveries (21.10); `device_ids` lists every one. |
+| `item_too_large`, `page_too_large` | HTTP 413 | 21.5, 21.10, 22.5 |
+| `revision_conflict`, `too_many_pages` | HTTP 409 | 22.5, 22.7 |
+| `invalid_request` | HTTP 405 on `HEAD /api/v1/mailbox/items/<item_id>` | A fetch is counted (21.6), so `HEAD` is refused, with `Allow: GET`, and not counted. |
+| `page_taken_down` | HTTP 410 | 22.5, 22.6. The content host answers `410` with an HTML page, not this JSON body. |
 
 ## 17. Threat model
 
@@ -1571,6 +1698,9 @@ HTTP errors use the status code shown and this body:
 - **Devices:** public keys, names, kinds, enrolment and revocation history (the log is public to anyone allowed to read it), app versions and online times.
 - **Connections:** who tried to connect to which device and when, accept and deny decisions with reasons, and per-pipe byte counts, timing and frame sizes. That is traffic analysis, not content.
 - **Teams (phase 2):** names, owners, membership, shared devices, and invites (who invited whom, and whether it was used or declined).
+- **Push (phase 4):** each registered device's platform push token and platform, and when a host asked to wake its account's devices. Not why: the wake request is empty, and the push it sends carries only a wake marker (13.2). Apple or Google see a push to a token of the operator's app, with no content.
+- **Mailbox (phase 3):** every item's header: sender account and device, recipient devices, creation and expiry times, the padded size bucket and the ciphertext hash; and when each recipient lists, fetches and acknowledges, and from which IP. Not the share thread, the version number, the title, tags, description or HTML, which are only in the encrypted body (D86). Timing and recipient sets can still suggest which items belong together.
+- **Pages (phase 3):** the full content of every **public page**, and its publisher. For a **private link**: the publisher, the blob's size, and when and from which IPs it is loaded, but not the content or the key. Reports and their text.
 - **Never:** RPC content, chat, diffs, terminal output, LAN addresses or certificate fingerprints of hosts (they travel inside Noise), private keys, or role grants.
 
 ### 17.2 What a malicious relay can and cannot do
@@ -1591,10 +1721,21 @@ HTTP errors use the status code shown and this body:
 | Impersonate a user to a person who has never pinned them | **Can**, at first contact through a targeted invite or team join, unless the user compares fingerprints. Invite links carry the expected fingerprint, which closes this for link invites. A connect offer from an unpinned account is never shown to the user (D66), so it cannot be used for this. |
 | Learn metadata (17.1) | **Can.** It is inherent to a rendezvous service. |
 | Steal sign-in via an OIDC link sent to a victim | Mitigated by the `user_code` confirmation page (5.3). |
+| Forge a mailbox item (phase 3) | **Cannot.** The header is signed by the sender device, whose key comes from the sender's validated log (21.9). A wrap made by someone holding a recipient's X25519 key (key-compromise impersonation, which `K` allows) still needs a header signed with the sender's Ed25519 key. |
+| Move a mailbox item: deliver it to another device, change its recipients, or graft a wrap or body onto another header | **Detected.** The recipient set is signed and the recipient must find itself in it; each wrap's prologue binds the item, sender, recipient and header hash; the body is bound by the signed `body_hash` and by its associated data. |
+| Substitute a key for a mailbox item | **Detected**, as for sessions: the sender wraps only to X25519 keys from validated logs and the recipient opens only with the sender key from a validated log, each checked against its binding signature (4.2, 6.3). |
+| Replay, withhold or delay a mailbox item | Replays are **rejected**: recipients remember accepted and dropped item ids until expiry, and expired items fail (21.9). Withholding or delaying an item **can** go unnoticed: version numbers are the document's, so a gap is not evidence. |
+| Keep mailbox ciphertext after expiry, withdraw or acknowledgement | **Can.** Expiry and withdraw are enforced by the relay alone. Reading a retained item still needs a recipient's X25519 secret. |
+| Read retained items after a recipient's key leaks | **Can.** A `K` wrap has no forward secrecy against the recipient's static key: whoever holds a recipient's X25519 secret and a retained item can read it, even after that device is revoked. The sender's static key alone is not enough, because the wrap key also depends on `es`. Accepted for v1 (D77). |
+| Serve a dishonest reader page for a private link | **Can.** The reader page and its script come from the relay's content host. An operator, or anyone controlling that host, can serve a script that sends the fragment's key and the plaintext elsewhere. A private link protects its content only while the relay serves an honest reader page (D83). The app shows this when it makes a link. |
+| Serve an older blob of a private link, or keep serving a page after unpublish or expiry | **Can**, even with an honest reader page. The relay, its database or its backups can keep any blob or page and serve it later, and the link's AAD has no revision (22.4), so the reader cannot tell an older version from the latest. Unpublish and expiry are enforced by the relay alone. |
+| Let a public page open popups | **Can**, accepted. The document sandbox allows `allow-popups` (D5), so a page on the content origin can open new windows, for example a phishing form. The separate registrable domain, the publisher bar, `noindex`, Report and takedown limit it. |
+| Read, change or take down a public page | **Can.** A public page is stored readable and served by the relay; browsers check no signature. The app tells the user before publishing one (22). |
+| Probe page ids or mailbox item ids | **Fails.** Page ids are 128 random bits, unknown and expired ids answer identically, and loads are rate limited (15). Item ids reach only their recipients. |
 
 ### 17.3 Other attackers
 
-- **Stolen access token:** it cannot open a control socket or revoke other devices' tokens without the device key (7.2, 5.1). It expires within 1 h.
+- **Stolen access token:** it cannot open a control socket or revoke other devices' tokens without the device key (7.2, 5.1). It expires within 1 h. It cannot post a mailbox item or change a page either, since both are signed with the device key (21.2, 22.5), but it can list, fetch (as ciphertext) and acknowledge the device's pending items, list and withdraw items its account sent, and list the account's page ids (`GET /api/v1/pages`), which lets its holder read every public page of the account and fetch the ciphertext, not the key, of each private link.
 - **Lost tokens:** an enrolled device recovers with its device key alone (5.4). No sign-in and no re-enrolment are needed.
 - **Stolen refresh token:** reuse detection revokes the family (5.1).
 - **Stolen device:** another device revokes it (6.5). Hosts end its sessions. The reverse holds too: any active device can revoke all the others, so a thief with an unlocked device can lock the owner out. Recovery then needs an operator recovery code (5.2), and every peer sees an identity change. v1 accepts this; a quorum or delay for revocations is a possible later change.
@@ -1606,7 +1747,7 @@ HTTP errors use the status code shown and this body:
 
 ### 17.4 DoS considerations
 
-The relay limits every unauthenticated endpoint per IP, and every authenticated action per device and account (15). Pipes are capped per pipe, per account and per day. The relay caps pending offers per host device (20, 15). A host verifies at most 16 offers at once, drops the rest unanswered, and drops offers from unpinned accounts unanswered and never prompts for them (8.2, D66). The relay meters every pipe frame with a 64-byte overhead (9.2), so floods of tiny frames are charged too. Signature verification happens only after cheap checks (lengths, rate limits, socket identity).
+The relay limits every unauthenticated endpoint per IP, and every authenticated action per device and account (15). Pipes are capped per pipe, per account and per day. The relay caps pending offers per host device (20, 15). A host verifies at most 16 offers at once, drops the rest unanswered, and drops offers from unpinned accounts unanswered and never prompts for them (8.2, D66). The relay meters every pipe frame with a 64-byte overhead (9.2), so floods of tiny frames are charged too. Signature verification happens only after cheap checks (lengths, rate limits, socket identity). Mailbox and page uploads are refused by length before they are read, and are capped per item, per recipient device, per sender account and per account's pages (21.10, 22.7). Mailbox egress is bounded by at most 3 fetches of each item per recipient device (21.6); mailbox fetches do not count against `account_daily_pipe_bytes`, which meters pipes only, so the per-item fetch cap and the per-device fetch rate are their only bound; page reports are capped per IP and per page (15).
 
 ## 18. Libraries
 
@@ -1621,8 +1762,15 @@ Versions were checked against crates.io, hex.pm and the projects' current docs o
 | Relay framework | Phoenix | 1.8.17 | Channels with `Phoenix.Socket.V2.JSONSerializer` (`vsn=2.0.0`). Socket `auth_token: true` (token in `Sec-WebSocket-Protocol`, read from `connect_info[:auth_token]`). Websocket `max_frame_size` and `error_handler` options. `Phoenix.Presence`. `Phoenix.Token` is **not** used for account tokens (5.1). |
 | Relay crypto | Erlang/OTP `:crypto` | OTP in mise (B3) | `:crypto.verify(:eddsa, :none, msg, sig, [pub, :ed25519])` and `:crypto.hash(:sha256, ...)`. The relay verifies but never signs device structures. |
 | OIDC (relay) | `oidcc` (OpenID-certified, Erlang Ecosystem Foundation) | 3.9.2 (`~> 3.9`) | Discovery, JWKS, PKCE `S256` and nonce. The relay also checks `iss` and `iat` itself. The checks required are listed in 5.3. |
+| Push (relay, phase 4) | `pigeon` | 2.1.0 (`~> 2.1`, checked on hex.pm 2026-12-10) | `Pigeon.APNS` with token (JWT, `.p8`) auth, one dispatcher per APNs environment; `Pigeon.FCM` (HTTP v1) with a `Goth` 1.4 worker for the service account. Wakes are built as `Pigeon.APNS.Notification` and `Pigeon.FCM.Notification` structs and encoded by Pigeon. |
 | iroh (phase 4) | `iroh`, `iroh-relay` | 1.6.0 | `Builder::secret_key`, `SecretKey::from_bytes`. HTTP access callout as in 14.2. The header encoding is unconfirmed. |
 | Rust Channels client | small owned client, or a vetted crate (B10) | n/a | It must speak exactly the frames in 7.1. |
+| Mailbox key wrap (phase 3) | `snow` | 0.10.3 | `Noise_K_25519_ChaChaPoly_BLAKE2s`: `HandshakePattern::K` is listed on docs.rs, and snow's `vector-tests` run the cacophony vectors, one-way patterns included. In review of #1293 both wraps in 19 were reproduced byte for byte with `snow` =0.10.3, so one-way `K` works with our keys; #1279 keeps its spike as the first test (D77). One `write_message` / `read_message`, no transport mode. `read_message` does **not** reject a non-contributory ephemeral: the recipient MUST run the 4.1 test on the wrap's first 32 bytes first (21.4; the §4.1 check in `src/device_identity/`, a private helper that #1279 must expose as `pub(crate)`). Tests may pin the ephemeral with the `#[doc(hidden)]` `Builder::fixed_ephemeral_key_for_testing_only` to reproduce 19's wraps. Fallback if the spike fails: HPKE Auth mode, by lead decision (D77). |
+| Mailbox body (phase 3) | `chacha20poly1305` | 0.11.0 (in `Cargo.lock` through `snow`) | RFC 8439 ChaCha20-Poly1305 with a 12-byte nonce. A direct dependency at the same version adds no crate tree. |
+| Private-link seal (phase 3, app) | `ring` 0.17.14 or `aws-lc-rs` 1.16.2 | both in `claudette-tauri`'s tree through `rustls` (`cargo tree -i`, 2026-12-10) | `AES_256_GCM`. #1279 picks one and records the size delta (D83). |
+| Private-link open (phase 3, browser) | WebCrypto `SubtleCrypto.decrypt` | browser built-in | `{name: "AES-GCM", iv, additionalData, tagLength: 128}`. No third-party script on the content host. |
+| Relay mailbox and pages (phase 3) | Erlang/OTP `:crypto` | OTP in mise (B3) | `:crypto.hash(:sha256, ...)` for `body_hash` and `content_hash`, and the Ed25519 check of 2.3. The relay never decrypts. |
+| Vector generator (phase 3) | Python `cryptography` | 45.0.6 | `relay/test/vectors/phase3_vectors.py`: X25519, Ed25519, ChaCha20Poly1305, AESGCM; Noise `K` written by hand from the Noise specification and checked against the cacophony vector before it prints anything. |
 
 ## 19. Test vectors
 
@@ -1744,6 +1892,139 @@ c2f480d4dda9f4522b9f6d590011636d904accfe59f12f9d66a0221c2558e3a2
 ```
 
 - `signature`: `k9VqkETpDtlr8S1rk4F5K3Z513P7t-EL2k3MoLdOCrxuQkn5QN1hOj-kXBYFCJhHqFPDrYHM8nB1BhqE8PbuDQ`
+- The link for it (`k` = the secret as base64url, `fp` = A's account fingerprint, A being the account's root):
+
+  ```
+  https://relay.example.com/i/0190f5a6-0000-7000-8000-000000000004#v=2&k=zMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMw&fp=805508403813966578202400048639&a=0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e&t=0190f5a6-0000-7000-8000-000000000001
+  ```
+
+### Phase 3 vectors
+
+These were computed by `relay/test/vectors/phase3_vectors.py` (`python3 -I relay/test/vectors/phase3_vectors.py`, Python `cryptography` 45.0.6), an implementation independent of the Rust and Elixir code. Before printing, the script checks its hand-written Noise `K` against the published cacophony vector for `Noise_K_25519_ChaChaPoly_BLAKE2s` and re-derives devices A and B above. Every key, nonce and ephemeral secret here is a fixed test value. Implementations MUST reproduce the signatures, layouts, hashes and the link blob, MUST open the wraps, and MUST reject the negative wrap; reproducing the wraps byte for byte needs the stated ephemeral secrets (21.4). The Noise `K` pattern is the one in section 7.4 of the Noise specification, revision 34.
+
+**Device C** (a third test device, new in phase 3): the Ed25519 seed is `0x80..0x9f`, and the X25519 secret is `0xa0..0xbf`.
+
+| | Device C |
+|---|---|
+| Ed25519 public (hex) | `cd14b37f956e953194ff7fb73b3d81dcc561d61a7538094b7c3e1a643ee5f3aa` |
+| `device_id` | `zRSzf5VulTGU_3-3Oz2B3MVh1hp1OAlLfD4aZD7l86o` |
+| X25519 public (hex) | `605a725d2a4adfeeb1a29e17edd621c1b7593ee8cdbc44ac6c4ab6e2f805d23c` |
+| `binding_sig` | `rc9bV4tzXODkq5IkGu9t333PDeET5fsGQExgnW5e0mzOIuul9Kt1cBmIqGBlTcl9gCNPcfy5taZ3KJWuugbGBA` |
+| Fingerprint | `18471 19525 54650 81840 12110 65973` |
+
+**Mailbox item from A to B and C** (21): `relay_origin` `https://relay.example.com`, `item_id` `0190f5a8-0000-7000-8000-000000000001`, `content_kind` 1, sender account `0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e` and device A, `created_at` 1765300200000, `expires_at` 1765905000000 (7 days later), content key = 32 bytes of `0x11`. In the encrypted body: `share_id` `0190f5a8-0000-7000-8000-000000000002` and `doc_version` 3.
+
+The document: title `Weekly report`, description `Numbers for the week.`, tags `report` and `weekly`, and this 94-byte HTML:
+
+```
+<!DOCTYPE html><html><head><title>Weekly report</title></head><body><p>Hello</p></body></html>
+```
+
+`content_hash` = `024dd07b14e95feb9eceb34c961364913d9b39db113a812dea243081c5745022`. `document_body` is 205 bytes:
+
+```
+0190f5a800007000800000000000000200000003000d5765656b6c7920726570
+6f727400154e756d6265727320666f7220746865207765656b2e020006726570
+6f727400067765656b6c79024dd07b14e95feb9eceb34c961364913d9b39db11
+3a812dea243081c57450220000005e3c21444f43545950452068746d6c3e3c68
+746d6c3e3c686561643e3c7469746c653e5765656b6c79207265706f72743c2f
+7469746c653e3c2f686561643e3c626f64793e3c703e48656c6c6f3c2f703e3c
+2f626f64793e3c2f68746d6c3e
+```
+
+It pads to the 64 KiB bucket: `padded_plaintext` is `000000cd`, the body, then zero bytes to 65520 bytes, and the ciphertext is 65536 bytes. `body_aad` is 107 bytes:
+
+```
+636c617564657474652d72656c6179006d61696c626f782d626f647900763100
+001968747470733a2f2f72656c61792e6578616d706c652e636f6d0190f5a800
+007000800000000000000103a107bff3ce10be1d70dd18e74bc09967e4d6309b
+a50d5f1ddc8664125531b8
+```
+
+- Ciphertext, first 32 bytes: `a5bc975b780966f1c74238026a2f173ea13130040c390df33b659d0354f27ec2`
+- Ciphertext, last 16 bytes (the tag): `1997385a105e0e804c2a81f1776ea238`
+- `body_hash`: `2a283c6792b89444e95590d3339faa168356c3beabf45755d87c4fda60555980`
+
+The header is 242 bytes (B's id sorts before C's):
+
+```
+636c617564657474652d72656c6179006d61696c626f782d6974656d00763100
+001968747470733a2f2f72656c61792e6578616d706c652e636f6d0190f5a800
+0070008000000000000001010190f5a27c3e7b1a9d2e3f4a5b6c7d8e03a107bf
+f3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b80000019b
+041762400000019b2823e640000100002a283c6792b89444e95590d3339faa16
+8356c3beabf45755d87c4fda6055598000022543b92ff1095511476adc8369db
+6ddc933665a11978dda1404ee1066ca9559dcd14b37f956e953194ff7fb73b3d
+81dcc561d61a7538094b7c3e1a643ee5f3aa
+```
+
+- `signature` (A): `Hgjqmh7ViMb1xvrPCixCrctx4ypBvi5nyxAcDgJ5SosenoIizsMArY2Wg-BzlWkz8EwGQ7M4iWZ-WumpeSqjCw`
+- `header_hash`: `e233994c9408c928c78613979508d3f7122b8a431dcdc792de402233a26fb142`
+
+**Wrap to B** (A's X25519 static, B's X25519 public, ephemeral secret = 32 bytes of `0x22`, payload = the content key). The prologue is 171 bytes:
+
+```
+636c617564657474652d72656c6179006d61696c626f782d7772617000763100
+001968747470733a2f2f72656c61792e6578616d706c652e636f6d0190f5a800
+007000800000000000000103a107bff3ce10be1d70dd18e74bc09967e4d6309b
+a50d5f1ddc8664125531b82543b92ff1095511476adc8369db6ddc933665a119
+78dda1404ee1066ca9559de233994c9408c928c78613979508d3f7122b8a431d
+cdc792de402233a26fb142
+```
+
+- Wrap (80 bytes): `0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f2023216578ff4f899dcb17fb70a36f1664207ebdb05a1cb62ac2d8a49cc53e4146d460e259e404a6acb5518dc9126f9ec7`
+- Handshake hash: `580e73cf532121729a23e1eb27011cb0f343681aab93cf7a03fd122e12b84452`
+
+**Wrap to C** (ephemeral secret = 32 bytes of `0x33`). Its prologue is B's with C's `device_id` (`cd14b37f...e5f3aa`) in place of B's.
+
+- Wrap (80 bytes): `7b0d47d93427f8311160781c7c733fd89f88970aef490d8aa0ee19a4cb8a1b149d777a97e252447372be699278a67f6caf939fd9489a2912d763b164295b8e7d8af1e584eb388a833406fb0c1e25260f`
+- Handshake hash: `3d79731f47fba6e46d5743233c517cf276b3d908cdb598bfd2c0b1962baac8a4`
+
+**Negative: a wrap to B with the all-zero ephemeral.** A recipient MUST reject it (21.4). It uses B's prologue above and `e` = 32 zero bytes, so `es` is 32 zero bytes; `ss` and the payload are as above. Only a holder of A's X25519 secret can make it. A reader that skips the 4.1 check on `e` (snow's `read_message` on its own, for one) opens it and gets the content key.
+
+- Wrap (80 bytes): `0000000000000000000000000000000000000000000000000000000000000000fb0214339f4ceaaea936b4dd9f788812ff6c83d5ae32e99ac429345b6dac753cb748d1ab2b9bb0c77faa0f9dbb72336d`
+
+**Private link** (22.4): `page_id` = 16 bytes of `0x44` (`RERERERERERERERERERERA`), `link_key` = 32 bytes of `0x66`, nonce = 12 bytes of `0x77`, plaintext = the 94-byte HTML above (a real export also carries the byte order mark and meta policy; the vector does not, to stay short). The AAD is 46 bytes: `636c617564657474652d72656c617900706167652d6c696e6b007631000144444444444444444444444444444444`. `link_blob` is 123 bytes:
+
+```
+01777777777777777777777777e12bef0484f3ce459dc6adb9f233a63e610a07
+7d063c72f32ac6d4095176c74f5491bd78af61557505858e893fb2ef5a903a1f
+e5a5ee5a81cb4d0d66b142325c13f1ccd629e1a221f400f647e502e345c55de2
+6f1f54b5de2a8ddfe1c4fe804681ce4ee6b8fba4e1fcb756646800
+```
+
+- SHA-256 of the blob: `535f13d2d7439d03832d169555ef79628c069ead5f91bf46258583e1d8b983a4`
+- The link, with an example content origin (a test key only):
+
+  ```
+  https://pages.example.net/l/RERERERERERERERERERERA#v=1&k=ZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmY
+  ```
+
+**Publishing that link, by A** (22.5; op 1, mode 2, revision 1, `issued_at` 1765300300000, `expires_at` 1765905100000, content = the blob). It is 176 bytes:
+
+```
+636c617564657474652d72656c617900706167652d6f70007631000100196874
+7470733a2f2f72656c61792e6578616d706c652e636f6d444444444444444444
+44444444444444020190f5a27c3e7b1a9d2e3f4a5b6c7d8e03a107bff3ce10be
+1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b80000019b0418e8e0
+000000010000019b28256ce00000007b535f13d2d7439d03832d169555ef7962
+8c069ead5f91bf46258583e1d8b983a4
+```
+
+- `signature`: `HgKfQzjidJTefXLZ2VCYR_VLKpnQjw4_7I29-74Gnon570egBqfTQCx74FloXpR1DUwnn7mBnVfJO25GVQi4Cg`
+
+**Unpublishing it, by A** (op 3, mode 2, revision 1, `issued_at` 1765300360000; `expires_at`, `content_size` and `content_hash` zero). It is 176 bytes:
+
+```
+636c617564657474652d72656c617900706167652d6f70007631000300196874
+7470733a2f2f72656c61792e6578616d706c652e636f6d444444444444444444
+44444444444444020190f5a27c3e7b1a9d2e3f4a5b6c7d8e03a107bff3ce10be
+1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b80000019b0419d340
+0000000100000000000000000000000000000000000000000000000000000000
+00000000000000000000000000000000
+```
+
+- `signature`: `4zCsAySyWkVc82piCurNjk88JXwhU-Ptb3P0aN_LMpXk1rnM_-al-8nS5v15M_fFpk1cEG735lB6TLD_cF6tCg`
 
 ## 20. Changelog
 
@@ -1787,3 +2068,499 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | A sender MUST NOT send a `null` hello head; `too_many_invites` must name the cap hit; both tracked in #1170 | 10.5, 16 | lead decision on #1167 |
 | Team invites may expire up to 7 days plus the 120 s skew allowance, as intended | 12.3, 15 | lead decision on #1167 |
 | Only link invites carry the expected fingerprint; trust in another account is conferred by a host grant, and the grant UI shows the account's fingerprint; leftover prompt wording removed | 6.7, 8.2, 17.2 | review of #1167 |
+| Attribution of prompts, steers, answers and approvals, and workspace presence (`presence.update`, `presence.leave`, `workspace-presence`) | 11.6 | #1127 |
+| Link version 2 (`v`, `a`, `t` in the fragment): the link's fingerprint is bound to the inviter account before the redeem and persisted; a failed or unresolved link redeem quarantines the teams that appeared; pins record `verified_by`; the client checks invite expiry itself; §19 gains the link; the limit of the `head` shortcut is stated (D71) | 12.2, 12.3, 19 | review of #1227 |
+| Version 2 is the only link format, a link without `v=2`, `a` or `t` is malformed; a bound fingerprint is never replaced; on a failed redeem only `t` and the teams that appeared are quarantined, and only `a`, when its log contradicts `fp`, is refused: nothing the relay alone named is (D72) | 12.3, 19 | review of #1227 |
+| Push wake: `push_register` rules (own device only, re-checked active under the account share lock, one device per token, deleted on revoke and recovery, platforms in discovery); host wake `push_wake` to the sender's own account only, never another account, team or grantee, and no target can be named; exact APNs and FCM payloads and headers; limits per device and per account; dead tokens dropped; the held-connect wake of the earlier draft is not built (13.3) | 3.1, 3.2, 7.4, 13, 15, 17.1, 18 | #1132. PROTOCOL did not say whom a host may wake, so wakes are limited to the own account |
+| Push wake, after review: a token held by another account's active device is refused (`unauthorized`), not moved; at most 10 devices per account hold a registration (`too_many_push_registrations`); registrations of one token and of one account are serialised | 13.1, 15, 16 | #1132 (review of #1269) |
+| Phase 3, additive: the mailbox (21) with its signed header (`share_id` and `doc_version` in the encrypted body, D86), desktop-only recipients (D85), padded body, Noise `K` key wraps, endpoints, `mailbox_item` event, addressing rule and caps (D76 to D78, D81); pages (22) with the content host, public pages, private links, signed page operations, reports and takedown, `pages` off by default (D83); the `mailbox` and `pages` flags and limits; `u32` notation and five labels; the X25519 key's second use in `K` wraps; threat rows; libraries; phase 3 vectors with device C | 1, 2.1, 2.2, 3.1, 3.2, 4.1, 7.4, 15, 16, 17, 18, 19, 21, 22 | #1278, ahead of the code (#1279 to #1283); vectors from `relay/test/vectors/phase3_vectors.py` |
+| Phase 3, after review of #1293: log reads for mailbox senders and addressable accounts, per account (6.6); a recipient that cannot read the sender's log drops the item unless its pin suffices (21.9); `device_ids` in `not_reachable` and `mailbox_full`, and the one-reseal retry rule; the relay refuses non-desktop recipients (D85); the 4.1 check before `read_message`, with a negative vector; idempotent re-posts and publish retries; a sent-items list; fetch and ack limits; the link version in its AAD; strict fragment parsing; report counts with first and newest reports kept; taken-down pages keep their slot; private links are republished in place only when the old link is pasted back (D85) | 6.6, 15, 16, 17, 18, 19, 21, 22 | review of #1293 |
+| Mailbox, as built: feature checked before the token on every mailbox endpoint (D88); `device_revoked` for an inactive calling device; check order of a post written out, with the codes for a wrong origin, a sender mismatch and a `body_hash` mismatch (`invalid_request`) and an inactive sender (`device_revoked`); the stored-header idempotency check moved before the time and addressing checks; re-posts count against the post limit; addressing re-checked under locks; `retry_after` on the fetch cap is not a backoff; `HEAD` on a fetch refused; a lost body deletes its item; `next` is `null` when `more` is `false`; `405` on `HEAD` in 16 | 16, 21.6 | #1280 (review of #1296) |
+| Envelope, as built: a header with more than 256 recipients is refused as the protocol maximum, a relay's lower cap being the relay's to enforce; an item is expired only when the clock is after `expires_at` + 120 s; title, description and tag limits count Unicode scalar values; a fragment without `v` is malformed, nothing in it is percent-decoded, and the browser reader applies the same rules; clients refuse phase 3 features on an origin over 255 bytes; an item refused at step 4 for anything but expiry keeps its replay record 30 days from first sight, and an item whose expiry was validated keeps it until `expires_at` + 120 s with no other cap | 21, 21.2, 21.9, 22.1, 22.2 | #1279 (review of #1299) |
+| The phase 3 log-read rules apply only while `mailbox` is on, and posting gives the sender no read access to a recipient's log | 6.6 | #1280 (review of #1296) |
+| Mailbox fetches do not count against `account_daily_pipe_bytes` | 17.4 | #1280 (review of #1296) |
+| A link's fingerprint binding is tentative until a passing redeem confirms it, and a later link replaces a tentative one; the local "forget this binding"; the pre-redeem team snapshot includes the cached list; a targeted accept keeps its membership on transport errors | 12.3 | #1256 |
+| An accepted identity change rebinds; the pre-redeem snapshot adds every team a settled sync listed; a proposed grant is confirmed only for its target, or for a link only for someone who joined after it was created | 12.3 | #1268 |
+| No relay answer drops or weakens a link's fingerprint binding; forgetting a binding takes the fingerprint the person reads out and acts only when it is the one the relay serves now, then lifts a refusal and binds that fingerprint confirmed, verified by comparison (a refusal is otherwise lifted only by a passing redeem whose link fingerprint matches the served log); typing the link's fingerprint while the relay serves another key changes nothing (`served_key_differs`) | 12.3 | D74, #1268 |
+| Pages, as built (#1297): the feature flag before the `Accept` and token checks (D88); `403 pre_enrolment_only`; a token/op mismatch as `invalid_request`; a retried publish's answer may be stale; unpublishing a taken-down page changes nothing; report `400` and `403` with the same-origin rule; reports deleted with their page; "page loads" defined; the content host serves only its own `Host`; numeric IPv4 hosts compared canonically | 15, 22 | #1281, review of #1297 |
+| Receiving, as built (#1282): a recipient that cannot verify the sender's current log (refused, unreachable, invalid, rolled back, or an identity change) holds the item instead of falling back to its pin (D93); the per-item fetch cap answers `429 fetch_limit`, apart from the fetch rate's `rate_limited` | 15, 16, 21.6, 21.9 | #1282, review of #1304 |
+| The relay answers a self-revoking `device_log_append` before the revoke's side effects, so that device receives the reply before its socket closes; that device advances its pin from a reply that names exactly the entry it signed, and from nothing else; the reply is the relay's claim, and a relay that lies leaves a wiped device listed as active (accepted) | 6.5 | #1421 |
+
+## 21. Mailbox (phase 3)
+
+The mailbox carries a document version from one device to a set of other devices, encrypted end to end, whether or not the recipients are online (D76). The relay stores each item as ciphertext until every recipient has acknowledged it, the sender withdraws it, or it expires. It can read the header (who sent what size to whom, and when) but never the document. A client whose relay origin is longer than 255 bytes (2.2) offers neither the mailbox nor pages on that relay. Sections 21.2 to 21.5 are what the envelope module (#1279) implements; 21.6 to 21.10 are what the relay (#1280) and the client (#1282) implement.
+
+### 21.1 Model
+
+- An **item** is one sealed document version addressed to 1 to `mailbox_max_recipients` recipient **devices**. It has a client-generated `item_id` (2.1), one signed header, one Ed25519 signature, one 80-byte key wrap per recipient (21.4) and one body ciphertext (21.2).
+- Every item has its own **content key**: 32 bytes from a CSPRNG, used to seal exactly one body and never stored by the sender after the item is sent. The body is sealed once and the key wrapped once per recipient.
+- A **share** is a thread of items from one sender account: the sender picks a random `share_id` (a UUID, 2.1) when the user first shares a document with a set of people, and reuses it for every later version shared in that thread (D80, D81). It is never the local document id. A share whose eligible recipient devices exceed `mailbox_max_recipients` is sent as several items with the same `share_id` and `doc_version`, each with its own `item_id` and content key and a disjoint recipient set.
+- A **delivery** is the relay's record that one recipient device has not yet acknowledged one item.
+
+### 21.2 Layouts
+
+**Header.** The sender's device signs this layout:
+
+```
+mailbox_header = prefix("mailbox-item")       bytes[32]
+               || relay_origin                str16      at most 255 bytes
+               || item_id                     uuid
+               || content_kind                u8         1 = document version; no other value is defined
+               || sender_account_id           uuid
+               || sender_device_id            bytes[32]
+               || created_at                  ts_ms
+               || expires_at                  ts_ms
+               || padded_size                 u32        length of the body ciphertext, a bucket (below)
+               || body_hash                   bytes[32]  SHA-256 of the body ciphertext
+               || recipient_count             u16        1 .. mailbox_max_recipients
+               || recipient_device_ids        bytes[32] × recipient_count
+signature   = Ed25519-Sign(sender_device_secret, mailbox_header)
+header_hash = SHA-256(mailbox_header)
+```
+
+The header is 153 bytes plus the origin's byte length plus 32 bytes per recipient (242 bytes for the vector in 19, with a 25-byte origin and two recipients). `recipient_device_ids` are sorted in ascending order of their raw bytes (unsigned, lexicographic) and contain no duplicates. A parser MUST reject a header with a trailing byte, an unknown `content_kind`, a `recipient_count` of 0 or over 256, or recipients out of order or repeated. 256 is the protocol maximum; a relay that advertises a lower `mailbox_max_recipients` enforces it itself when an item is posted (21.6), and a client parsing a header uses 256.
+
+**Document body.** For `content_kind = 1` the plaintext body is:
+
+```
+document_body = share_id       uuid       21.1
+              || doc_version   u32        the document's version number, 1 or more
+              || title         str16      1 .. 800 bytes of UTF-8, at most 200 characters
+              || description   str16      0 .. 8000 bytes, at most 2000 characters
+              || tag_count     u8         0 .. 32
+              || tags          str16 × tag_count, each 1 .. 160 bytes, at most 40 characters
+              || content_hash  bytes[32]  SHA-256 of html
+              || html_len      u32        1 .. 5000000
+              || html          bytes[html_len]   UTF-8
+```
+
+The character limits count Unicode scalar values, as the app's document rules do (`src/documents/rules.rs`), and the recipient applies its own rules again (D82). The body carries nothing else (D81): no repository, workspace, chat or harness name, no local document id, and no provenance. The sender's account and device are in the header. `share_id`, `doc_version` and `content_hash` are inside the body, not the header (D86): none of the relay's checks uses them, and in the header they would let the relay group items into threads, count a document's versions, or match a shared version with a public page of the same HTML. They are still covered by the signature, through `body_hash`. A sender with more than 32 tags sends the first 32.
+
+**Padding (D81).** The body is padded to a **bucket**: the smallest power of two that is at least 65536 (64 KiB) and at least `4 + len(document_body) + 16`. The largest bucket is 8388608 (8 MiB), so the buckets are 64 KiB, 128 KiB, 256 KiB, 512 KiB, 1 MiB, 2 MiB, 4 MiB and 8 MiB. A body that needs more than 8 MiB cannot be sent.
+
+```
+padded_plaintext = body_len         u32        len(document_body)
+                 || document_body   bytes[body_len]
+                 || zero bytes      until len(padded_plaintext) = bucket - 16
+```
+
+`padded_size` in the header is the bucket, which is the length of the ciphertext (the padded plaintext plus the 16-byte tag), not of the plaintext.
+
+**Body encryption.** ChaCha20-Poly1305 (RFC 8439, the IETF variant: 12-byte nonce, 16-byte tag):
+
+```
+body_aad   = prefix("mailbox-body")   bytes[32]
+           || relay_origin            str16
+           || item_id                 uuid
+           || sender_device_id        bytes[32]
+ciphertext = ChaCha20-Poly1305-Seal(key = content_key, nonce = 12 zero bytes,
+                                    aad = body_aad, plaintext = padded_plaintext)
+```
+
+The all-zero nonce is safe only because every content key seals exactly one body. A sender MUST NOT seal two bodies, or the same body twice, under one content key.
+
+### 21.3 Sealing an item
+
+The sender performs these steps in this order. Nothing an earlier step takes as input depends on a later one:
+
+1. Build `document_body` and `padded_plaintext` (21.2).
+2. Draw `content_key` (32 bytes) and `item_id` from a CSPRNG.
+3. Seal the body: `ciphertext` (21.2). `padded_size = len(ciphertext)`.
+4. `body_hash = SHA-256(ciphertext)`.
+5. Build `mailbox_header` with the sorted recipient set, and sign it.
+6. `header_hash = SHA-256(mailbox_header)`.
+7. For each recipient, in header order, build its `wrap_prologue` and its wrap (21.4).
+8. Erase `content_key` and every ephemeral secret.
+
+The signature covers the header only. The wraps cannot be signed, because each wrap's prologue includes `header_hash`, and the body is covered through `body_hash`. Each wrap is authenticated to the recipient by the Noise `ss` term (the sender's static key) and bound to this header by its prologue.
+
+### 21.4 Key wrap (Noise `K`)
+
+Each recipient device gets the content key in one Noise **one-way** handshake message, pattern `K`, protocol name:
+
+```
+Noise_K_25519_ChaChaPoly_BLAKE2s
+```
+
+The name is exactly 32 bytes, so Noise's initial `h` is the name itself with no padding and no hashing. Pattern `K` (Noise specification, revision 34, section 7.4) is:
+
+```
+K:
+  -> s
+  <- s
+  ...
+  -> e, es, ss
+```
+
+- **Initiator:** the sender. Its static key is its X25519 key (4.1). The remote static is the recipient's `x25519_pub` from the recipient's add record in a log the sender has just fetched and validated (6.3, 21.8), with its binding signature checked (4.2).
+- **Responder:** the recipient. Its static key is its own X25519 key. The remote static is the sender device's `x25519_pub` from the sender account's validated log.
+- **Prologue:**
+
+  ```
+  wrap_prologue = prefix("mailbox-wrap")   bytes[32]
+                || relay_origin            str16
+                || item_id                 uuid
+                || sender_device_id        bytes[32]
+                || recipient_device_id     bytes[32]
+                || header_hash             bytes[32]
+  ```
+
+  It is 171 bytes with the 25-byte example origin.
+- **Payload:** exactly the 32-byte `content_key`. The ephemeral key is fresh for every wrap.
+- **Wrap:** the single handshake message, exactly **80 bytes**: the ephemeral public key (32), then the encrypted payload (32) and its tag (16).
+
+The handshake is not continued: neither side calls `into_transport_mode()`, and no transport messages exist. Before it reads the message, the recipient MUST apply the X25519 test of 4.1 to the wrap's first 32 bytes (the ephemeral key) and reject a non-contributory one. `read_message` alone does not satisfy this: snow 0.10.3 accepts an all-zero `es` output and opens such a wrap (the negative vector in 19). In this repository that is the §4.1 check in `src/device_identity/` (`is_low_order_x25519`, today a private helper, which #1279 must expose as `pub(crate)`). The recipient then reads the message with `read_message` and MUST reject a payload that is not exactly 32 bytes. Any failure is fatal for the item.
+
+The sender's `es` and `ss` terms use the X25519 key that also serves as the Noise `KK` static key (10.1). The distinct protocol name (it is Noise's initial handshake hash and chaining key, so every derived key depends on it) and the `mailbox-wrap` prologue keep the two uses apart (4.1).
+
+**Implementation note.** `snow` 0.10.3 lists `K` among its `HandshakePattern` variants, and its vector tests (`tests/vectors.rs`, behind its `vector-tests` feature) run every cacophony vector, one-way patterns included, which covers `Noise_K_25519_ChaChaPoly_BLAKE2s`. That harness pins the ephemeral with `Builder::fixed_ephemeral_key_for_testing_only`, a `#[doc(hidden)]` method with no feature gate; an implementation may use it in tests only, to reproduce the wraps in 19, and MUST NOT call it outside tests. In review of #1293 both wraps in 19 were reproduced byte for byte with `snow` =0.10.3 and that method, so one-way `K` works with our keys; the envelope issue (#1279) still keeps its spike as the first test (D77). At minimum an implementation MUST open the wraps in 19 and reject the negative one.
+
+### 21.5 Upload and delivery framing
+
+Items cross HTTP as one binary body, never as base64 in JSON. Content type `application/vnd.claudette.mailbox-item`.
+
+```
+item_upload   = header_len   u32
+              || header      bytes[header_len]    mailbox_header
+              || signature   bytes[64]
+              || wraps       bytes[80] × recipient_count, in the header's recipient order
+              || ciphertext  bytes[padded_size]
+
+item_delivery = header_len   u32
+              || header      bytes[header_len]
+              || signature   bytes[64]
+              || wrap        bytes[80]            the fetching device's wrap only
+              || ciphertext  bytes[padded_size]
+```
+
+Both are parsed exactly: a short or long body, or a `header_len` that disagrees with the header's own length, is `invalid_request`. The largest upload is 4 + 8600 + 64 + 80 × 256 + 8388608 bytes with the default caps; the relay refuses a request body over `mailbox_item_max_bytes` + 65536 bytes with `413 item_too_large` before reading the rest of it.
+
+### 21.6 Endpoints
+
+Every mailbox endpoint is on the relay origin. The relay checks the feature first: with `mailbox` off (3.2) every mailbox endpoint returns `404 feature_disabled`, whether or not the request carries a token, valid or not (D88). Then it checks the token: a missing or bad one is `401` (5.1), a pre-enrolment one `403 pre_enrolment_only`, and a token whose device is no longer active in its account's current log epoch `403 device_revoked`. For a post, that device check is step 5 of the order below; on every other endpoint it comes right after the token.
+
+**Post an item.**
+
+```
+POST /api/v1/mailbox/items
+Authorization: Bearer cra_...
+Content-Type: application/vnd.claudette.mailbox-item
+<item_upload>
+→ 201 {"item_id": "0190f5a8-0000-7000-8000-000000000001", "expires_at": 1765905000000, "recipients": 2}
+→ 400 invalid_request | clock_skew
+→ 403 signature_invalid | device_revoked | not_reachable | quota_exceeded
+→ 409 mailbox_full
+→ 413 item_too_large
+→ 429 rate_limited
+```
+
+The relay checks, in this order:
+
+1. The body length (`413 item_too_large`), before the content type and before reading the body.
+2. The content type and the post rate limit (15). The limit counts every post, an identical re-post included.
+3. The framing and header parse exactly (21.2, 21.5) (`invalid_request`).
+4. `relay_origin` is its own (`invalid_request`).
+5. `sender_account_id` and `sender_device_id` are the token's (`invalid_request`), and that device is active (`403 device_revoked`).
+6. No item with this `item_id` is currently stored. A re-post of the identical header (same `header_hash`) of an item still stored returns the same `201` and changes nothing, so a client can retry a post whose answer it lost even after its clock skew allowance has passed or a recipient has stopped being addressable. Any other reuse is `invalid_request`. An expired item no longer counts as stored.
+7. `created_at` within ±120 s of its clock (2.5), read when the request's headers arrived, so upload time does not count (`clock_skew`).
+8. `expires_at` is after `created_at` and at most `mailbox_max_expiry_seconds` after it (`invalid_request`).
+9. `padded_size` is a bucket (`invalid_request`) not above `mailbox_item_max_bytes` (`413 item_too_large`) and equals the ciphertext's length.
+10. `SHA-256(ciphertext) == body_hash` (`invalid_request`).
+11. The signature verifies under `sender_device_id` (2.3) (`403 signature_invalid`).
+12. Every recipient is addressable (21.8), else `not_reachable`.
+13. The caps of 21.10, `quota_exceeded` before `mailbox_full`.
+
+The relay checks addressing again, and the stored-id rule, under locks that serialise the post with a revocation or recovery of the sender's or any recipient's account, so a post never leaves a delivery to a device revoked before it committed. For `not_reachable` and `mailbox_full` the relay checks **every** recipient and lists each failing one in the error's `device_ids` (21.6). It then stores the item, creates one delivery per recipient, and pushes `mailbox_item` (21.7). The relay never opens a wrap or the ciphertext; its signature check only keeps junk out, and recipients verify everything again (21.9).
+
+`not_reachable` and `mailbox_full` carry the failing devices in the error object (16):
+
+```json
+{"error": {"code": "not_reachable", "message": "2 recipients cannot be addressed",
+           "device_ids": ["zRSzf5VulTGU_3-3Oz2B3MVh1hp1OAlLfD4aZD7l86o", "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0"]}}
+```
+
+**Retry rule.** On either error the client removes the listed devices from the recipient set and, if any recipient is left, seals a new item once (a new `item_id`, content key and signature; 21.3). If that post fails too, it stops and tells the user which recipients it could not reach. It never retries a `not_reachable` device for the same send.
+
+**List sent items** of the caller's account that are still stored, newest first:
+
+```
+GET /api/v1/mailbox/sent?before=<cursor>
+→ 200 {"items": [{"item_id": "0190f5a8-...", "sender_device_id": "A6EH...", "created_at": 1765300200000,
+                  "expires_at": 1765905000000, "padded_size": 65536,
+                  "pending_device_ids": ["JUO5...", "zRSz..."]}],
+       "more": true, "next": "1765300200000.0190f5a8-0000-7000-8000-000000000001"}
+```
+
+Items are ordered by (`created_at`, `item_id`) descending, the `item_id` compared as its 16 bytes. At most 1000 items per reply. `more` says whether older items remain; when it is `false`, `next` is `null`. When it is `true`, `next` is an opaque cursor (currently `<created_at>.<item_id>`) to pass as `before`, which returns the items strictly after that position in this order, so items with the same `created_at` are neither skipped nor repeated. Without `before` the list starts at the newest item. `pending_device_ids` are the recipients that have not acknowledged. The list holds no `share_id` or title, which only the sender's own records know (D86).
+
+**List pending items** for the calling device, oldest first:
+
+```
+GET /api/v1/mailbox/items
+→ 200 {"items": [{"item_id": "0190f5a8-...", "sender_account_id": "0190f5a2-...",
+                  "sender_device_id": "A6EH...", "created_at": 1765300200000,
+                  "expires_at": 1765905000000, "padded_size": 65536}]}
+```
+
+The list holds every unexpired, unacknowledged delivery to this device, at most `mailbox_pending_per_device` entries. Its fields are relay-supplied hints: the client takes every value it acts on from the verified header.
+
+**Fetch one item.**
+
+```
+GET /api/v1/mailbox/items/<item_id>
+→ 200 Content-Type: application/vnd.claudette.mailbox-item
+      <item_delivery>
+→ 404 not_found
+```
+
+`not_found` covers an unknown, expired, withdrawn or acknowledged item and one not addressed to this device, so ids cannot be probed. Fetching does not acknowledge. Each device may fetch each item at most **3** times; a further fetch gets `429 fetch_limit`, so re-fetching an 8 MiB item cannot be used for unlimited egress (the relay, #1280, MUST enforce this). Its `retry_after` is the time until the item expires, not a backoff: the count never resets, and a client does not retry the fetch; it drops the item as unreadable and acknowledges it. `fetch_limit` is distinct from the per-device fetch rate (15), which answers `429 rate_limited` with a short `retry_after` after which the fetch may be retried. A relay from before this change answers the cap with `rate_limited` too; a client tells them apart by its own count of fetches of the item, or by a `retry_after` longer than 300 s. `HEAD` on this path is refused (`405`) and not counted. If the relay has lost an item's body, it deletes the item and answers `not_found`. A client that has fetched an item keeps it until it has acknowledged it.
+
+**Acknowledge** after the item is stored locally or deliberately dropped (21.9):
+
+```
+POST /api/v1/mailbox/items/<item_id>/ack
+→ 200 {}
+→ 404 not_found
+```
+
+The relay deletes this device's delivery. When an item has no delivery left, it deletes the item.
+
+**Withdraw** an item the caller's account sent:
+
+```
+DELETE /api/v1/mailbox/items/<item_id>
+→ 200 {"pending": 1}
+→ 404 not_found
+```
+
+Any active device of the sender's account may withdraw. The relay deletes the item and every remaining delivery at once; `pending` is how many deliveries it deleted. A device learns the ids of items its account's other devices sent from the sent list below. A withdraw cannot recall a copy a recipient has already fetched: the client says so (#1282). An item of another account, or an unknown one, is `not_found`.
+
+### 21.7 The `mailbox_item` event
+
+When it stores an item, the relay pushes to every recipient device on `device:<id>`:
+
+```json
+[null, null, "device:JUO5...", "mailbox_item",
+ {"item_id": "0190f5a8-0000-7000-8000-000000000001", "sender_account_id": "0190f5a2-7c3e-7b1a-9d2e-3f4a5b6c7d8e",
+  "sender_device_id": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg", "padded_size": 65536, "expires_at": 1765905000000}]
+```
+
+The payload is a hint, like the list. Pushes are not re-delivered (7.3), so a client lists pending items (21.6) after every `ok` reply to its `device:<self>` join, as well as on each `mailbox_item`. Nothing in the mailbox runs at app launch unless the relay client has been started (#1282).
+
+### 21.8 Who may address whom
+
+**The relay's rule.** Each recipient device MUST be active in its account's current log epoch and be a desktop (`device_kind = 1` in its add record, D85), and its account MUST be one of:
+
+- the sender's own account;
+- an account that shares a team with the sender's account (only while `teams` is on; the device need not be shared to the team, 12.1);
+- an account with which the sender's account had a connect request **accepted** within the last 24 hours: a device of either account sent a device of the other a connect request, and the host accepted it (8.3). This is per account, not per device, and unlike the log-read rule of 6.6 an offer that was not accepted does not count.
+
+Otherwise the post fails with `not_reachable`, listing every failing device (21.6). The rule limits who can be sent unsolicited ciphertext; it is not a trust decision. Phones and servers therefore never have a delivery, and never list, fetch or acknowledge mailbox items.
+
+**The client's rule (D78)** is stricter, and the relay cannot check it. A sender includes only:
+
+- its own account's other **desktop** devices (`device_kind = 1`), not itself;
+- desktop devices of another account whose pin was confirmed by `link` or `compared` (12.3). A `first_use` account must be compared first. A refused account, or one known only through a quarantined team, cannot receive.
+
+Phones (`device_kind = 2`) and servers (`device_kind = 3`) are not addressed: they have no document viewer (D85), and the relay refuses them. The recipient keys come from logs fetched and validated (6.3, 6.6) while sending, never from a cached pin alone. A team share is addressed to the eligible members' desktops at send time; a member who joins later gets nothing sent earlier.
+
+### 21.9 Opening an item
+
+A recipient that fetches an item MUST, in this order:
+
+1. Parse `item_delivery` and the header exactly (21.2, 21.5). Check that `relay_origin` is its configured relay, `item_id` is the one it fetched, and its own `device_id` is in `recipient_device_ids`.
+2. Check the sender. The sender account is its own, or a pinned account that is not refused and not known only through a quarantined team; it fetches and validates that account's log (6.6), and `sender_device_id` MUST be active in it **now**. Otherwise it drops the item unopened and acknowledges it (D82). An item whose sender device has since been revoked is dropped the same way. A recipient may always read the sender's log (6.6). If the relay still refuses it (`unauthorized`), cannot be reached, serves a log that fails validation or rolls back the pin (`device_log_invalid`, `device_log_rollback`), or serves one that shows an identity change (6.7), the client **holds** the item: it does not fetch, open, store or acknowledge it (D93). A client that has listed but not yet fetched the item skips the fetch by the sender in the pending list (21.6), so a held item spends none of its 3 fetches. It tries again on a later listing, and the item stays held until the sender's log verifies against the pin, the user accepts a new identity (6.7; an item whose `sender_device_id` is not active in the accepted log is then dropped and acknowledged as above), or the item expires. The client never falls back to its stored pin to open an item whose sender's current log it could not verify. A held item keeps its pending slot (21.10) until then. This is client policy: the relay's behaviour is unchanged.
+3. Verify `signature` under `sender_device_id` with `verify_strict` (2.3).
+4. Check the times: `created_at` at most 120 s in its future, `expires_at` after `created_at` and at most 30 days after it, and not expired: the item is rejected when the recipient's clock is after `expires_at` + 120 s, so a clock exactly at `expires_at` + 120 s still accepts it.
+5. Check `padded_size` is a bucket, equals the ciphertext's length, and `SHA-256(ciphertext) == body_hash`.
+6. Read the wrap (21.4) with its own X25519 key, the sender device's `x25519_pub` from step 2 and the prologue rebuilt from the verified header. The payload is the 32-byte content key.
+7. Open the body (21.2). Check `body_len ≤ padded_size − 20`, and that every padding byte is zero.
+8. Parse `document_body` exactly, check `SHA-256(html) == content_hash`, and apply its own document rules (D82).
+
+Any failure in steps 1 or 3 to 8 discards the item; the client acknowledges it so the relay can delete it, and records the failure locally without the item's contents. A client never shows any part of an item that failed a step.
+
+**Replays and versions.** The client keeps every `item_id` it has accepted or dropped. When step 4 has validated `expires_at` (an accepted item, or one dropped as expired or at a later step), it keeps it until `expires_at` + 120 s, with no further cap: step 4 already bounds that to 30 days after `created_at`, and `created_at` to 120 s past the client's clock. An item dropped before step 4 validated its times, including one refused at step 4 for a future `created_at` or an invalid `expires_at`, is kept until 30 days after the client first saw it. The client acknowledges and ignores a repeat. Within one share (`sender_account_id`, `share_id`), the highest `doc_version` is the latest. A second item with a `doc_version` already held but a different `content_hash` is discarded, and the share is marked as having conflicting versions. The relay can still withhold or delay an item (17.2). Recipients of one item are not promised the same plaintext: ChaCha20-Poly1305 does not commit to its key, so a malicious sender can make wraps under which the one ciphertext opens to different documents for different recipients. Each recipient's check is only that the sender signed what it received.
+
+### 21.10 Caps, expiry and retention
+
+| Cap | Default | Discovery key | Error |
+|---|---|---|---|
+| Body ciphertext (largest bucket) | 8388608 bytes; the operator may lower it to a smaller bucket | `mailbox_item_max_bytes` | `413 item_too_large` |
+| Recipients per item | 256 | `mailbox_max_recipients` | `400 invalid_request` |
+| Expiry after `created_at` | at most 30 days; the client's default is 7 days (D81). The operator may lower it, never raise it; clients always refuse more than 30 days (21.9) | `mailbox_max_expiry_seconds` (2592000) | `400 invalid_request` |
+| Stored bytes per sender account (`padded_size` of its items with a pending delivery, each item counted once) | 268435456 (256 MiB) | `mailbox_account_stored_bytes` | `403 quota_exceeded` |
+| Pending deliveries per recipient device | 500 | `mailbox_pending_per_device` | `409 mailbox_full` |
+| Pending deliveries per (sender account, recipient device) | 50 | none | `409 mailbox_full` |
+
+`mailbox_full` lists the full recipient devices in `device_ids` (21.6). The relay deletes an item at `expires_at`, on withdraw, or when its last delivery is acknowledged, whichever is first. It deletes the deliveries to a device when that device is revoked, and every delivery of an account when it is recovered (5.2); an item whose last delivery goes this way is deleted too. It SHOULD delete items whose sender device is revoked, which recipients would drop anyway. A deleted `item_id` is `not_found` everywhere. Received copies on the recipient stay until the user deletes them, labelled with the expiry (D81). The relay keeps no expired item for a late request.
+
+## 22. Pages (phase 3)
+
+A page is a snapshot of one document version at an unguessable address on a **content host**, a second origin the relay serves (D83). There are two modes:
+
+- **Public page.** The relay stores the HTML and serves it inside a fixed publisher frame. The relay can read it, which lets the operator take abuse down. The app MUST get the user's explicit confirmation that the relay operator can read the page before it publishes one.
+- **Private link.** The app encrypts the HTML with a random key that appears only in the link's `#` fragment. The relay stores ciphertext and serves a fixed reader page that decrypts it in the browser. The protection holds only while the relay serves an honest reader page (17.2).
+
+Publishing needs an account and a device key. Nothing is followed automatically: a new version reaches a page only when its owner republishes it (D80). The app's commands are local-only (D79). The `pages` flag is **off by default**: a relay reports it `true` only when the operator switches it on and configures a valid content host (22.2).
+
+### 22.1 Page id and URLs
+
+`page_id` is **16 random bytes** from the publishing client's CSPRNG, carried as base64url without padding (22 characters). It is not a UUID. It is a capability: whoever has a public page's URL can read the page. Clients and the relay treat page ids, page URLs and link fragments as secrets: never in logs, events, errors, PRs, screenshots or test output (D83). The relay never logs a page operation's body or a page id, and the content host logs requests without their path.
+
+| Mode | URL |
+|---|---|
+| Public page | `<content_origin>/p/<page_id>` |
+| Private link | `<content_origin>/l/<page_id>#v=1&k=<key>` |
+
+The private-link fragment has exactly two fields: `v`, the link version (`1`), and `k`, the 32-byte AES key as base64url (43 characters). The fragment after `#` is split on `&` into `name=value` pairs; their order does not matter. It is malformed, and the reader refuses it without fetching anything, when a pair has no `=`, a name appears twice, a name other than `v` and `k` appears, `v` is not exactly `1`, or `k` is missing or fails the strict base64url decode of 2.1 (padding, characters outside the alphabet, non-canonical trailing bits, or a decoded length other than 32). A missing `v` is malformed too. Names and values are compared as they appear, with no percent-decoding. The browser reader and the app apply exactly these rules. The fragment never reaches the relay over HTTP.
+
+### 22.2 The content host
+
+- **Origin.** The operator sets `CONTENT_HOST`. Discovery then carries `"pages": {"content_origin": "https://pages.example.net"}` next to `features` (3.1), canonical as in 2.4 and at most 255 bytes, like `relay_origin` (2.2). The relay refuses to turn `pages` on when the content host is the relay's own host, and logs a warning when the two share a registrable domain. Operators SHOULD use a separate registrable domain (like `githubusercontent.com`). An IPv4 address is accepted only as a dotted quad, and the two hosts are compared in canonical form: `127.1`, `2130706433`, `0x7f000001` and `0177.0.0.1` all name `127.0.0.1`, so the relay refuses a content host whose last label is all digits or hexadecimal in any form but a dotted quad, and compares the dotted quad of any numeric relay host. IPv6 literals are refused. A client treats `pages` as off when `content_origin` is missing, is longer than 255 bytes, has the relay's host, or is not `https` (a plain `http` origin is allowed only on localhost for development, as in 2.4).
+- **No state.** The content host has no session and no API. It never sends `Set-Cookie` and ignores `Cookie`. It serves only the paths below, and only for requests whose `Host` is the content origin's host (any port); anything else is `404` with `Content-Security-Policy: default-src 'none'`. Only `/robots.txt` is served for any `Host`. The relay origin serves none of these paths: `GET <relay_origin>/p/<page_id>` is `404`.
+- **Headers on every response:** `X-Robots-Tag: noindex, nofollow, noarchive`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store` (so unpublish and takedown take effect at once), `Cross-Origin-Resource-Policy: same-origin`, the `Permissions-Policy` of the document sandbox (`camera=(), microphone=(), geolocation=(), usb=(), payment=(), clipboard-read=()`), and `Strict-Transport-Security: max-age=31536000` over `https`. `GET /robots.txt` returns `User-agent: *` and `Disallow: /`.
+
+| Path | Serves |
+|---|---|
+| `GET /p/<page_id>` | Publisher frame of a public page (22.3) |
+| `GET /p/<page_id>/doc` | The public page's HTML (22.3) |
+| `GET /l/<page_id>` | Reader page of a private link, the same bytes for every link (22.4) |
+| `GET /l/<page_id>/blob` | The private link's ciphertext (22.4), `Content-Type: application/octet-stream` |
+| `GET /l/<page_id>/frame` | The sandbox shell the reader renders into (22.4) |
+| `GET`, `POST /p/<page_id>/report` and `/l/<page_id>/report` | Report form and submission (22.6) |
+| `GET /_/reader.js`, `GET /_/page.css` | Static assets of the frame and reader pages |
+| `GET /robots.txt` | As above |
+
+For an unknown, expired or unpublished page every page path is `404`, identical in each case, so ids cannot be probed. A taken-down page is `410` (22.6). A relay with `pages` off binds no content port, so nothing answers on the content host. Only while a content host is running with `pages` off does every content-host path except `/robots.txt` answer `404 feature_disabled` (as a plain page). `/api/v1/pages` on the relay origin answers `404 feature_disabled` whenever `pages` is off (3.2). Stored pages are not served until it is on again.
+
+**The document policy.** Wherever a page's HTML runs (`/p/<page_id>/doc` and `/l/<page_id>/frame`), the response carries the document sandbox's header policy (D5, `src/documents/csp.rs` `header_policy`) built from the relay's `PAGES_CDN_HOSTS` (default: the app's default allowlist) with `frame-ancestors <content_origin>`, and so ending in `sandbox allow-scripts allow-popups`. The `sandbox` directive gives the document an opaque origin even when the URL is opened directly. The app also inserts the meta policy (D10, `with_meta_csp`) with the publisher's own allowlist before uploading, so a page runs under the intersection of the two.
+
+### 22.3 Public pages
+
+`GET /p/<page_id>` returns a relay-built HTML page with the policy `default-src 'none'; style-src 'self'; img-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`. It has a fixed bar the page cannot cover or script, then the document:
+
+- The bar names the publisher: the account's `display_name`, labelled as self-chosen and unverified (5.1), and the account fingerprint (4.3) of the publishing account's root. It says the page was published through this relay and that the relay did not check it, gives the expiry date, and links to **Report** (`/p/<page_id>/report`).
+- The document is `<iframe sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer" src="/p/<page_id>/doc">`.
+
+`GET /p/<page_id>/doc` returns the stored HTML byte for byte, `Content-Type: text/html; charset=utf-8`, with the document policy (22.2). The relay never rewrites it. A request whose `Sec-Fetch-Dest` header is present and is not `iframe` (the URL opened directly) gets `303` to `/p/<page_id>`, so a browser always shows the publisher bar. A client that sends no `Sec-Fetch-Dest` gets the HTML without the bar; it still runs under the `sandbox` directive.
+
+### 22.4 Private links
+
+**Blob.**
+
+```
+link_blob = version      u8          1
+          || nonce       bytes[12]   random, fresh for every seal
+          || ciphertext  bytes[n + 16]
+ciphertext = AES-256-GCM-Seal(key = link_key, nonce = nonce,
+                              aad = link_aad, plaintext = html)
+
+link_aad  = prefix("page-link")   bytes[29]
+          || version              u8          1, the blob's first byte
+          || page_id              bytes[16]
+```
+
+`link_key` is 32 bytes from a CSPRNG, made for one page. `html` is the document exactly as the app exports it (D10: a byte order mark, the meta policy, then the stored HTML), `n` bytes of UTF-8. The tag is 16 bytes. The AAD (46 bytes) binds the blob to its format version and its page; it holds no origin because the reader page cannot learn the relay origin, and the key is already unique to the page. It holds no revision either, so the relay can serve an older blob of the same link (17.2). A blob is at most `page_max_bytes`.
+
+**Reader page.** `GET /l/<page_id>` returns a static page with the policy `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`. Its only script, `/_/reader.js`:
+
+1. Parses the fragment (22.1). If it is malformed, it says the link is incomplete and fetches nothing.
+2. Fetches `/l/<page_id>/blob` (same origin, `credentials: "omit"`, `referrerPolicy: "no-referrer"`). A `404` or `410` is shown as such.
+3. Checks the version byte, then decrypts with WebCrypto `AES-GCM` (`iv` = nonce, `additionalData` = the AAD, `tagLength` 128). A failure says the link is damaged or changed and renders nothing.
+4. Decodes the plaintext with `TextDecoder("utf-8", {fatal: true})`, which fails on invalid bytes and drops the leading byte order mark.
+5. Creates `<iframe sandbox="allow-scripts allow-popups" referrerpolicy="no-referrer" src="/l/<page_id>/frame">` and, once it has loaded, posts it exactly one message `{"type": "claudette-page", "html": "<the plaintext>"}` with target origin `"*"` (a sandboxed frame's origin is opaque).
+
+The reader never writes the key into a URL, storage, a cookie or a message, and sends nothing to any host but its own. It shows the same Report link as a public page.
+
+**Sandbox shell.** `GET /l/<page_id>/frame` returns a fixed page under the document policy (22.2). Its inline script accepts the first message whose `source` is `window.parent` and whose `type` is `claudette-page`, ignores every other message, then replaces itself with the HTML (`document.open()`, `document.write(html)`, `document.close()`). The document then runs under the shell's header policy and its own meta policy. A frame with an opaque origin cannot read the reader page's fragment.
+
+### 22.5 Publish, republish and unpublish
+
+Every change to a page is signed by a device of the publishing account:
+
+```
+page_op = prefix("page-op")     bytes[27]
+        || op                   u8         1 = publish, 2 = republish, 3 = unpublish
+        || relay_origin         str16
+        || page_id              bytes[16]
+        || mode                 u8         1 = public page, 2 = private link
+        || account_id           uuid
+        || device_id            bytes[32]
+        || issued_at            ts_ms
+        || revision             u32        1 on publish; the new revision on republish; the current one on unpublish
+        || expires_at           ts_ms      0 on unpublish
+        || content_size         u32        length of the content; 0 on unpublish
+        || content_hash         bytes[32]  SHA-256 of the content; 32 zero bytes on unpublish
+signature = Ed25519-Sign(device_secret, page_op)
+```
+
+`page_op` is 151 bytes plus the origin's length (176 with the example origin). The **content** is the HTML (UTF-8) for a public page and `link_blob` for a private link. All three operations use one endpoint on the relay origin, with a device-bound token, and a binary body (content type `application/vnd.claudette.page-op`):
+
+```
+page_upload = op_len       u32
+            || page_op     bytes[op_len]
+            || signature   bytes[64]
+            || content     bytes[content_size]
+
+POST /api/v1/pages
+Authorization: Bearer cra_...
+→ 200 {"url": "https://pages.example.net/l/RERERERERERERERERERERA", "revision": 1, "expires_at": 1765905100000}
+→ 200 {}                                         (unpublish)
+→ 400 invalid_request | clock_skew
+→ 401 token_invalid | token_expired | token_revoked
+→ 403 signature_invalid | device_revoked | pre_enrolment_only
+→ 404 not_found | feature_disabled
+→ 409 revision_conflict | too_many_pages
+→ 410 page_taken_down
+→ 413 page_too_large
+→ 429 rate_limited
+```
+
+`url` never includes a fragment; the app appends `#v=1&k=...` itself for a private link and shows the link once. The page id travels only inside the signed body, never in an API path, so it stays out of relay access logs. Both `/api/v1/pages` routes check, in this order (D88): the feature flag, so with `pages` off the answer is `404 feature_disabled` whatever the `Accept` header or token; then the token, which must be device-bound (a pre-enrolment token is `403 pre_enrolment_only`). The relay then checks, in this order: the body length (at most `page_max_bytes` + 65536, else `413 page_too_large`); the framing and `page_op` parse exactly; `relay_origin` is its own; `account_id` and `device_id` are the token's (else `invalid_request`), and the device is active (else `device_revoked`); `issued_at` within ±120 s of the time the request's headers arrived; then by `op`:
+
+- **Publish (1):** the `page_id` is not stored, including unpublished and taken-down ids until their last signed `expires_at` (`invalid_request`), except that a retry of the identical publish (the same `page_op` bytes) of a page still live returns the same `200` and changes nothing (the answer to that publish: revision 1 and its `expires_at`, which are stale if the page was republished since); `revision` is 1; `expires_at` is after `issued_at` and at most `page_max_expiry_seconds` after it; `content_size` is 1 to `page_max_bytes` and equals the content's length, and its SHA-256 equals `content_hash`; a public page is valid UTF-8, and a private link's first byte is 1 and its length at least 29; the account is under `account_live_pages` and `account_page_bytes` (`too_many_pages`). Taken-down pages count toward `account_live_pages` until their last signed `expires_at`, with zero bytes, so a takedown does not free a slot.
+- **Republish (2):** the page exists, belongs to `account_id` and has the same `mode` (else `not_found`); it is not taken down (`410 page_taken_down`); `revision` is exactly the stored revision + 1 (`409 revision_conflict`); the expiry and content rules of publish. The new content replaces the old atomically, and the URL does not change. A private link must be resealed under the **same** `link_key` with a fresh nonce, or links already handed out stop working. The app never stores the key (D83, D85), so it republishes a private link in place only when the person pastes the old link back; otherwise republishing makes a new link, which the app offers to show alongside unpublishing the old one.
+- **Unpublish (3):** the page exists, belongs to `account_id` and has the same `mode` (else `not_found`), and `revision` equals the stored revision (`409 revision_conflict`); `expires_at`, `content_size` and `content_hash` are zero. The relay deletes the content at once. The content host then answers `404`. Unpublishing a taken-down page answers `200 {}` and changes nothing: it stays `taken_down`, keeps answering `410`, is listed, and counts toward `account_live_pages` until its last signed `expires_at`.
+
+The signature is checked last, under `device_id` (2.3). Any active device of the account may republish or unpublish a page another of its devices published. `issued_at`, the exact revision and the single-use page id make a captured operation useless later.
+
+**Listing** the account's pages:
+
+```
+GET /api/v1/pages
+→ 200 {"pages": [{"page_id": "RERERERERERERERERERERA", "mode": "private_link", "revision": 1,
+                  "expires_at": 1765905100000, "state": "live", "device_id": "A6EH..."}]}
+```
+
+It lists every unexpired page of the account that is not unpublished, live or taken down. Both count toward `account_live_pages`, so the list has at most that many entries. `state` is `live` or `taken_down`; `mode` is `public` or `private_link`; `device_id` is the device that last published or republished it.
+
+### 22.6 Expiry, reports and takedown
+
+**Expiry.** Every page expires at its last signed `expires_at`: at most 30 days after the operation that set it; the app's default is 7 days. The relay deletes the content then, and every path of the page is `404`. **Retention:** content is deleted at unpublish, takedown or expiry; the page row (id, account, mode, revision, state, last signed `expires_at`, report counts) and its stored reports are kept until that `expires_at`, so the id is never reused while a link to it may still circulate and a taken-down page keeps answering `410`; then the row and its reports are deleted.
+
+**Reports.** The Report link opens `GET <content_origin>/<p|l>/<page_id>/report`, a form under the frame page's policy. It submits:
+
+```
+POST <content_origin>/<p|l>/<page_id>/report
+Content-Type: application/x-www-form-urlencoded
+reason=phishing&details=...
+→ 200 (a page that thanks the reporter)
+→ 400 (the form again: a `reason` outside the list, `details` over 2000 bytes or not UTF-8, or another content type)
+→ 403 (a submission from another origin, below)
+→ 429 (a page that says to try later)
+```
+
+A submission must come from the content host's own form: when the request carries `Sec-Fetch-Site` it must be `same-origin`; otherwise an `Origin` header, when present, must equal the content origin. Anything else is `403` and is not counted. A request with neither header (not a browser) is accepted, under the rate limit.
+
+`reason` is one of `spam`, `phishing`, `malware`, `illegal`, `abuse` and `other`; `details` is 0 to 2000 bytes of UTF-8. No sign-in, cookie or token is needed or used. For every page the relay always keeps a total and a count per `reason`, however many reports arrive. It stores the full report (page id, reason, details, time) for the first 50 reports of a page and for the newest 50, replacing older ones among the newest; when reports were dropped between the two sets it marks the page `reports_capped`, which the operator's report listing shows. The reporter gets the same answer either way. Nothing about the reporter is stored beyond the rate-limit counter. A report about a private link never carries the key: the form neither reads nor sends the fragment, so the operator can act on the page id but cannot read the page.
+
+**Takedown.** The operator takes a page down by id, with a release command (`bin/...` `eval`) or a mix task; there is no admin surface yet (D83). The relay deletes the content and keeps the page row in state `taken_down` until its last signed `expires_at`. Every path of the page, the report form included, then answers `410` with a fixed page saying the relay operator removed it, and nothing of the publisher's content. Republishing it is `410 page_taken_down`; `GET /api/v1/pages` shows `taken_down`.
+
+### 22.7 Limits
+
+| Cap | Default | Discovery key | Error |
+|---|---|---|---|
+| Content per page (HTML, or link blob) | 8388608 bytes | `page_max_bytes` | `413 page_too_large` |
+| Expiry after the publishing operation | at most 30 days (2592000 s); the app's default is 7 days. The operator may lower it, never raise it | `page_max_expiry_seconds` | `400 invalid_request` |
+| Live pages per account | 100 | `account_live_pages` | `409 too_many_pages` |
+| Stored page bytes per account | 268435456 (256 MiB) | `account_page_bytes` | `409 too_many_pages` |

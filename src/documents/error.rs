@@ -40,6 +40,22 @@ pub enum DocumentError {
     Io(std::io::Error),
     /// Stored HTML is missing or does not match its row.
     Corrupt(String),
+    /// The HTML holds what looks like a secret (D9). Nothing was saved.
+    /// Carries the kind and line only, never the matched text.
+    SecretDetected(crate::secrets::SecretFinding),
+    /// A workspace file a block reads at publish (#1220) holds what looks
+    /// like a secret. Nothing was saved. Names the block and the path the
+    /// block wrote (which already passed the secret check as part of the
+    /// HTML), never the matched text.
+    SecretInResource {
+        finding: crate::secrets::SecretFinding,
+        /// The block's tag, e.g. `cd-table`.
+        tag: &'static str,
+        /// 1-based line of the block in the HTML.
+        block_line: u32,
+        /// The workspace-relative path as the block wrote it.
+        path: String,
+    },
 }
 
 impl DocumentError {
@@ -58,6 +74,7 @@ impl DocumentError {
             Self::Conflict(_) => "version_conflict",
             Self::EditFailed { .. } => "edit_failed",
             Self::Disabled { .. } => "documents_disabled",
+            Self::SecretDetected(_) | Self::SecretInResource { .. } => "secret_detected",
             Self::Db(_) | Self::Io(_) | Self::Corrupt(_) => "internal",
         }
     }
@@ -73,10 +90,36 @@ impl DocumentError {
             matches: None,
             conflict: None,
             hint: None,
+            secret_kind: None,
+            line: None,
+            path: None,
         };
         match self {
             Self::Invalid { field, .. } => body.field = Some(field),
             Self::Disabled { reason } => body.reason = *reason,
+            Self::SecretDetected(found) => {
+                body.secret_kind = Some(found.kind.as_str());
+                body.line = Some(found.line);
+                body.hint = Some(
+                    "Take the secret out of the HTML (refer to it by name instead), then retry."
+                        .into(),
+                );
+            }
+            Self::SecretInResource {
+                finding,
+                block_line,
+                path,
+                ..
+            } => {
+                body.secret_kind = Some(finding.kind.as_str());
+                body.line = Some(*block_line);
+                body.path = Some(path.clone());
+                body.hint = Some(
+                    "Point the block at a file without the secret, or remove the block, then \
+                     retry."
+                        .into(),
+                );
+            }
             Self::EditFailed { index, matches } => {
                 body.index = Some(*index);
                 body.matches = Some(*matches);
@@ -144,6 +187,25 @@ impl fmt::Display for DocumentError {
             Self::Db(e) => write!(f, "Database error: {e}"),
             Self::Io(e) => write!(f, "File error: {e}"),
             Self::Corrupt(msg) => write!(f, "Stored document is damaged: {msg}"),
+            Self::SecretDetected(found) => write!(
+                f,
+                "Line {} holds what looks like {}. Documents never store secrets, so nothing \
+                 was saved.",
+                found.line,
+                found.kind.describe()
+            ),
+            Self::SecretInResource {
+                finding,
+                tag,
+                block_line,
+                path,
+            } => write!(
+                f,
+                "<{tag}> on line {block_line} reads {path}, and line {} of that file holds what \
+                 looks like {}. Documents never store secrets, so nothing was saved.",
+                finding.line,
+                finding.kind.describe()
+            ),
         }
     }
 }
@@ -189,4 +251,15 @@ pub struct DocumentErrorBody {
     pub conflict: Option<DocumentConflict>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// For `secret_detected`: the kind of secret ([`crate::secrets::SecretKind::as_str`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secret_kind: Option<&'static str>,
+    /// For `secret_detected`: the 1-based line of the HTML it is on (for a
+    /// secret in a file a block reads, the block's line).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// For `secret_detected` in a file a block reads: that file's
+    /// workspace-relative path, as the block wrote it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }

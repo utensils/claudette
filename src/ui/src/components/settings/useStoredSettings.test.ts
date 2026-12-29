@@ -31,7 +31,7 @@ describe("normalizeDefaultsForModel", () => {
   });
 
   it("keeps values the model supports", () => {
-    expect(normalizeDefaultsForModel("opus", undefined, { effort: "xhigh", fastMode: true })).toEqual({
+    expect(normalizeDefaultsForModel("claude-opus-5-5", undefined, { effort: "xhigh", fastMode: true })).toEqual({
       effort: "xhigh",
       fastMode: true,
     });
@@ -59,8 +59,8 @@ describe("resetting the default model from search", () => {
     expect(db.get("default_model")).toBe("opus");
     expect(db.get("default_agent_backend")).toBe("anthropic");
     expect(db.get("default_effort")).toBe("auto");
-    // Opus supports fast mode, so the user's choice survives.
-    expect(db.get("default_fast_mode")).toBe("true");
+    // The default Opus 5.6 clears fast mode on the Anthropic API.
+    expect(db.get("default_fast_mode")).toBe("false");
   });
 
   it("keeps a Codex effort level that the reset model also accepts", async () => {

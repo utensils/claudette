@@ -53,6 +53,15 @@ pub enum ErrorCode {
     /// The device may not do this (for example read another account's
     /// log).
     Unauthorized,
+    /// Teams (§12, #1166): the account is already in the team.
+    AlreadyMember,
+    /// The account is in the maximum number of teams.
+    TooManyTeams,
+    /// The team has the maximum number of members.
+    TeamFull,
+    /// Too many open invites for the team or for the target account, or
+    /// one is already open for this target in this team.
+    TooManyInvites,
     Other(String),
 }
 
@@ -93,6 +102,10 @@ impl ErrorCode {
             "feature_disabled" => Self::FeatureDisabled,
             "too_many_tickets" => Self::TooManyTickets,
             "unauthorized" => Self::Unauthorized,
+            "already_member" => Self::AlreadyMember,
+            "too_many_teams" => Self::TooManyTeams,
+            "team_full" => Self::TeamFull,
+            "too_many_invites" => Self::TooManyInvites,
             other => Self::Other(other.to_string()),
         }
     }
@@ -134,6 +147,10 @@ impl ErrorCode {
             Self::FeatureDisabled => "feature_disabled",
             Self::TooManyTickets => "too_many_tickets",
             Self::Unauthorized => "unauthorized",
+            Self::AlreadyMember => "already_member",
+            Self::TooManyTeams => "too_many_teams",
+            Self::TeamFull => "team_full",
+            Self::TooManyInvites => "too_many_invites",
             Self::Other(code) => code,
         }
     }
@@ -195,6 +212,11 @@ pub enum RelayError {
     /// A signed message does not match what it answers (wrong device,
     /// request, origin, enrolment or ticket).
     Mismatch(&'static str),
+    /// An invite link names another fingerprint for its inviter than the
+    /// one a redeem whose checks passed confirmed (#1256). Nothing was
+    /// sent. Both are public account fingerprints; the user may forget
+    /// the binding locally after comparing them out of band.
+    FingerprintBound { bound: String, link: String },
     /// This client does not do what was asked yet (not a relay's
     /// refusal, and not a failed check).
     Unsupported(&'static str),
@@ -239,8 +261,18 @@ impl RelayError {
             Self::Incompatible { .. } => Some("unsupported_version"),
             Self::Signature(_) => Some("signature_invalid"),
             Self::NotConfirmed => Some("identity_changed"),
+            Self::FingerprintBound { .. } => Some("fingerprint_bound"),
             _ => None,
         }
+    }
+
+    /// The relay could not be reached or did not answer: nothing about the
+    /// request's outcome can be concluded.
+    pub fn is_transport(&self) -> bool {
+        matches!(
+            self,
+            Self::Network(_) | Self::Timeout | Self::NotConnected | Self::Closed
+        )
     }
 
     pub(crate) fn remote_code(&self) -> Option<&ErrorCode> {
@@ -274,6 +306,11 @@ impl fmt::Display for RelayError {
                  more than 120 s; check this computer's clock"
             ),
             Self::Mismatch(what) => write!(f, "signed message does not match: {what}"),
+            Self::FingerprintBound { bound, link } => write!(
+                f,
+                "another fingerprint ({bound}) is already bound to this inviter; the link \
+                 names {link}"
+            ),
             Self::Unsupported(what) => write!(f, "this client cannot {what} yet"),
             Self::Replay => f.write_str("connect request was replayed"),
             Self::SignInRequired => f.write_str("sign in to the relay again"),
@@ -351,6 +388,13 @@ mod tests {
         assert_eq!(ErrorCode::parse("clock_skew"), ErrorCode::ClockSkew);
         assert_eq!(ErrorCode::parse("unauthorized"), ErrorCode::Unauthorized);
         assert_eq!(ErrorCode::parse("refresh_reused"), ErrorCode::RefreshReused);
+        assert_eq!(ErrorCode::parse("already_member"), ErrorCode::AlreadyMember);
+        assert_eq!(ErrorCode::parse("too_many_teams"), ErrorCode::TooManyTeams);
+        assert_eq!(ErrorCode::parse("team_full"), ErrorCode::TeamFull);
+        assert_eq!(
+            ErrorCode::parse("too_many_invites"),
+            ErrorCode::TooManyInvites
+        );
         assert_eq!(
             ErrorCode::parse("brand_new_code"),
             ErrorCode::Other("brand_new_code".into())
@@ -368,6 +412,11 @@ mod tests {
             "device_revoked",
             "too_many_tickets",
             "rate_limited",
+            "already_member",
+            "too_many_teams",
+            "team_full",
+            "too_many_invites",
+            "invite_expired",
             "brand_new_code",
         ] {
             assert_eq!(ErrorCode::parse(code).as_str(), code);

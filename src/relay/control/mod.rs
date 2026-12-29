@@ -12,9 +12,14 @@
 //! socket is open, [`RelayControlHooks::start_host`] hands the shared
 //! client to whatever serves relayed sessions (the app's relay host).
 
+mod contacts;
 mod error;
+mod origin;
+mod pages;
 mod requests;
+mod share;
 mod status;
+mod teams;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -24,11 +29,15 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+pub use contacts::LinkPreview;
 pub use error::{RelayUiError, code};
+pub use pages::CONFIRMATION_REQUIRED;
+pub use share::{INVALID_TARGET, parse_target};
 pub use status::{
     AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, SignInView, StopView,
     TicketView,
 };
+pub use teams::{InviteView, parse_role};
 
 use requests::Request;
 
@@ -37,7 +46,6 @@ use super::device_log::{DeviceKind, Pin, RevokeReason};
 use super::encoding::{RelayOrigin, b64_decode_fixed};
 use super::enrol::{EnrolQr, UserConfirmed};
 use super::signaling::RelayEvent;
-use super::tokens::token_account;
 use super::{
     ApprovedEnrolment, EnrolmentStatus, EnrolmentWaiter, OwnDevice, RelayClient, RelayDeps,
     RelayError, RelaySettings, SETTING_DIRECT, SETTING_ENABLED, SETTING_URL, TicketInput,
@@ -64,6 +72,9 @@ pub trait RelayControlHooks: Send + Sync + 'static {
     async fn stop_host(&self);
     /// The status changed.
     fn status_changed(&self, status: &RelayStatus);
+    /// A shared document arrived (#1282). The notice carries a local id
+    /// only.
+    fn document_received(&self, _notice: &crate::relay::share::DocumentReceived) {}
 }
 
 /// Builds the client's dependencies (keychain, HTTP). Called only when
@@ -111,6 +122,7 @@ struct State {
     stop_reason: Option<StopView>,
     ready: bool,
     devices: Vec<OwnDevice>,
+    teams: crate::relay::teams::TeamsSnapshot,
     requests: Vec<Request>,
     ticket: Option<TicketView>,
     account_name: Option<String>,
@@ -130,6 +142,12 @@ pub struct RelayControl {
     state: Mutex<State>,
     /// Serializes start, stop and URL changes.
     lifecycle: tokio::sync::Mutex<()>,
+    /// Serializes the page operations, so a list never reconciles rows
+    /// against a relay answer that predates a publish (#1283). A `list`
+    /// can therefore wait behind an upload: up to about 5 minutes for an
+    /// 8 MiB page sent twice (30 s + 1 s per 64 KiB each), plus its
+    /// clean-up. The UI (#1284) must show a loading state.
+    pages_lock: tokio::sync::Mutex<()>,
 }
 
 /// Whether this device's verified own pin shows it revoked. The relay's
@@ -162,7 +180,7 @@ impl RelayControl {
         let url = get(SETTING_URL)?.unwrap_or_default();
         // Parsed exactly as the host and guest paths do (#1150).
         let direct = direct_connections_enabled(&db);
-        let local_account = !db.relay_own_pins().map_err(db_error)?.is_empty();
+        let local_account = origin::has_local_account(&db, &url)?;
         Ok(Arc::new(Self {
             db_path,
             device_name,
@@ -182,6 +200,7 @@ impl RelayControl {
                 stop_reason: None,
                 ready: false,
                 devices: Vec::new(),
+                teams: Default::default(),
                 requests: Vec::new(),
                 ticket: None,
                 account_name: None,
@@ -190,6 +209,7 @@ impl RelayControl {
                 log_problem: None,
             }),
             lifecycle: tokio::sync::Mutex::new(()),
+            pages_lock: tokio::sync::Mutex::new(()),
         }))
     }
 
@@ -205,9 +225,11 @@ impl RelayControl {
 
     fn publish(&self) {
         // Database only; a failed read keeps the last value.
-        if let Ok(own) = open_db(&self.db_path).and_then(|db| db.relay_own_pins().map_err(db_error))
+        let url = self.lock().url.clone();
+        if let Ok(local) = open_db(&self.db_path)
+            .and_then(|db| origin::has_local_account(&db, &url).map_err(RelayUiError::from))
         {
-            self.lock().local_account = !own.is_empty();
+            self.lock().local_account = local;
         }
         let status = self.status();
         self.hooks.status_changed(&status);
@@ -345,6 +367,7 @@ impl RelayControl {
             st.stop_reason = None;
             st.ready = false;
             st.devices.clear();
+            st.teams = Default::default();
             st.requests.clear();
             st.ticket = None;
             st.account_name = None;
@@ -371,6 +394,7 @@ impl RelayControl {
             st.stop_reason = None;
             st.ready = false;
             st.devices.clear();
+            st.teams = Default::default();
             st.requests.clear();
             st.ticket = None;
             st.account_name = None;
@@ -426,14 +450,19 @@ impl RelayControl {
         };
         let changed = {
             let _guard = self.lifecycle.lock().await;
-            let same = self.lock().url == canonical;
-            if same {
+            let old = self.lock().url.clone();
+            if old == canonical {
                 false
             } else {
-                self.write_setting(SETTING_URL, &canonical)?;
+                // Stop the old relay's client and host before its settings
+                // are parked: the per-relay settings move with the URL
+                // (#1176).
                 self.teardown().await;
+                let db = open_db(&self.db_path)?;
+                origin::switch_url(&db, &old, &canonical)?;
                 let mut st = self.lock();
                 st.url = canonical.clone();
+                st.direct = direct_connections_enabled(&db);
                 st.error = None;
                 true
             }
@@ -887,6 +916,12 @@ impl RelayControl {
     /// (§6.3 rule 7 never re-adds a revoked key). If the relay refuses this
     /// device (`not_connected`, `closed` or `device_revoked`), nothing is forgotten
     /// and the error is returned: the UI then offers [`Self::remove_here`].
+    /// The exception is a running client whose pin already shows this
+    /// device revoked (the entry was acknowledged but the wipe never
+    /// began): that finishes here without the relay. A wipe that began and
+    /// failed has already stopped the client, and after a restart the
+    /// client takes no account from such a pin; in both cases
+    /// [`Self::remove_here`] clears what is left.
     pub async fn sign_out(self: &Arc<Self>) -> Result<(), RelayUiError> {
         self.leave_account(RevokeReason::Retired).await
     }
@@ -902,54 +937,46 @@ impl RelayControl {
         self.wipe_here(true).await
     }
 
-    /// Stop everything, then delete the key, and the tokens and own pins
-    /// for every relay this instance used (they share the key); with
-    /// `reset_settings`, also the relay settings. The keychain goes first: if it fails, nothing else is
+    /// Stop everything, then delete the configured relay's device key and
+    /// tokens and every pin on it (each relay has its own key, #1176; with
+    /// no relay URL saved, every relay's); with `reset_settings`, also the
+    /// relay settings. The keychain goes first: if it fails, nothing else is
     /// deleted, so a retry finds the same state (keeping the old key would
     /// leave a device that can never enrol again).
     async fn wipe_here(self: &Arc<Self>, reset_settings: bool) -> Result<(), RelayUiError> {
         let restart = {
             let _guard = self.lifecycle.lock().await;
             self.teardown().await;
-            // The key is one per instance and shared by every relay this
-            // instance used, so every origin's tokens and own pins go.
             let db = open_db(&self.db_path)?;
-            let mut origins: Vec<RelayOrigin> = db
-                .relay_pin_origins()
-                .map_err(db_error)?
-                .iter()
-                .filter_map(|o| RelayOrigin::parse(o).ok())
-                .collect();
-            if let Ok(current) = RelayOrigin::parse(&self.lock().url)
-                && !origins.contains(&current)
-            {
-                origins.push(current);
-            }
             let deps = (self.deps)().map_err(|e| self.fail(e))?;
+            let url = self.lock().url.clone();
+            let departure = origin::departure(&db, &deps.identity_account, &url)?;
             let store = Arc::clone(&deps.store);
-            let identity = deps.identity_account.clone();
-            let tokens: Vec<String> = origins
-                .iter()
-                .map(|o| token_account(&identity, o))
-                .collect();
+            let items = departure.keychain_items.clone();
             tokio::task::spawn_blocking(move || {
-                for t in &tokens {
-                    store.delete(t)?;
-                }
                 // Deleting an identity item is otherwise never done: the
                 // client using it was just stopped, and the next start
                 // creates a new key.
-                store.delete(&identity)
+                items.iter().try_for_each(|item| store.delete(item))
             })
             .await
             .map_err(|e| self.fail(RelayUiError::new(code::KEYCHAIN, e.to_string())))?
             .map_err(|e| self.fail(RelayError::from(e)))?;
-            for (origin, account) in db.relay_own_pins().map_err(db_error)? {
-                db.relay_pin_delete(&origin, &account).map_err(db_error)?;
-            }
+            // Every pin on those relays goes, teammates' too, with what this
+            // device learned about them (expected fingerprints, refusals,
+            // quarantined teams): a teammate pinned as another account
+            // would otherwise block enrolling into that account later.
+            // `relay_pages` rows are kept on purpose: a published page
+            // stays live on the relay until it expires, and its row is how
+            // this device names it for an unpublish once it enrols in that
+            // account again, under its new identity (any device of the
+            // account can unpublish it too).
+            origin::forget(&db, &departure, reset_settings)?;
             if reset_settings {
-                let db = open_db(&self.db_path)?;
-                for key in [SETTING_URL, SETTING_ENABLED, SETTING_DIRECT] {
+                let keys = [SETTING_URL, SETTING_ENABLED]
+                    .into_iter()
+                    .chain(origin::PER_RELAY_SETTINGS.iter().copied());
+                for key in keys {
                     db.delete_app_setting(key).map_err(db_error)?;
                 }
                 let mut st = self.lock();
@@ -974,14 +1001,22 @@ impl RelayControl {
         if account.is_some() {
             let me = b64_decode_fixed::<32>("device_id", &client.device_id())
                 .map_err(|e| self.fail(RelayError::from(e)))?;
-            // The client re-checks the log after appending; once this
-            // device is revoked that check says so, which is the goal. A
-            // `device_revoked` the verified pin does not show (the relay
-            // refusing this device's tokens) is an error, not success.
-            match client.revoke_device(me, reason).await {
-                Ok(_) => {}
-                Err(RelayError::DeviceRevoked) if revoked_in_pin(&client) => {}
-                Err(e) => return Err(self.fail(e)),
+            // Only the pin decides. It shows this device revoked once the
+            // relay acknowledged the entry this device signed (the client
+            // then extends the pin with it; the acknowledgement is the
+            // relay's claim, §6.5), or once a fetched log did. A pin that
+            // already shows it is a sign-out that stopped before the wipe
+            // began: no round trip, the relay refuses this device by now. A `device_revoked` the pin does not show
+            // (the relay refusing this device's tokens), a closed socket
+            // or any other error is an error, not success.
+            if !revoked_in_pin(&client) {
+                let sent = client.revoke_device(me, reason).await;
+                if !revoked_in_pin(&client) {
+                    let e = sent.err().unwrap_or_else(|| {
+                        RelayError::Protocol("the revocation is not in the device log".into())
+                    });
+                    return Err(self.fail(e));
+                }
             }
             return self.wipe_here(false).await;
         }
@@ -993,6 +1028,11 @@ impl RelayControl {
     /// user left).
     async fn forget_here(&self, client: &RelayClient, account: Option<Uuid>) {
         let _guard = self.lifecycle.lock().await;
+        self.forget_locked(client, account).await;
+    }
+
+    /// [`Self::forget_here`] for a caller that holds the lifecycle lock.
+    async fn forget_locked(&self, client: &RelayClient, account: Option<Uuid>) {
         self.go_offline().await;
         match account {
             Some(a) => {
@@ -1012,7 +1052,7 @@ impl RelayControl {
     /// is not trusted: the pin is forgotten only if the verified own log
     /// shows this device revoked. Otherwise the device goes offline with
     /// the error shown and keeps its pin.
-    async fn on_revoked_push(&self, client: &RelayClient) {
+    async fn on_revoked_push(&self, client: &Arc<RelayClient>) {
         let account = client.own_account();
         // `DeviceRevoked` also comes from the relay refusing tokens, so
         // only the verified pin counts.
@@ -1020,19 +1060,27 @@ impl RelayControl {
             client.refresh_own_log().await,
             Err(RelayError::DeviceRevoked)
         ) && revoked_in_pin(client);
-        self.lock().error = Some(RelayError::DeviceRevoked.into());
-        if confirmed {
-            self.forget_here(client, account).await;
+        let _guard = self.lifecycle.lock().await;
+        // The relay sends this push for a sign-out too. If the sign-out
+        // finished first, `client` is gone and the state belongs to its
+        // successor: nothing here may take that offline or mark it.
+        if !matches!(&self.lock().client, Some(c) if Arc::ptr_eq(c, client)) {
             return;
         }
-        tracing::warn!(
-            target: "claudette::relay",
-            "the relay says this device was revoked but the verified device log does not; keeping the account"
-        );
-        {
-            let _guard = self.lifecycle.lock().await;
-            self.go_offline().await;
+        self.lock().error = Some(RelayError::DeviceRevoked.into());
+        if confirmed {
+            self.forget_locked(client, account).await;
+            return;
         }
+        // A pin that shows it without a fetched log to match is this
+        // device's own sign-out, still to finish ([`Self::leave_account`]).
+        if !revoked_in_pin(client) {
+            tracing::warn!(
+                target: "claudette::relay",
+                "the relay says this device was revoked but the verified device log does not; keeping the account"
+            );
+        }
+        self.go_offline().await;
         self.publish();
     }
 
@@ -1082,7 +1130,16 @@ impl RelayControl {
             ConnectOptions { direct_wss },
         )
         .await?;
+        self.record_paths(&transport);
         Ok((transport, name))
+    }
+
+    /// Record a guest session's path counters on this machine (#1130),
+    /// for own-device and teammate connects alike. Local only.
+    pub(super) fn record_paths(&self, transport: &RelayTransport) {
+        transport.record_paths(&crate::relay::path_stats::PathStatsRecorder::for_database(
+            &self.db_path,
+        ));
     }
 }
 
@@ -1249,6 +1306,11 @@ fn build_status(st: &State) -> RelayStatus {
         stop_reason: if st.live { st.stop_reason } else { None },
         ready: st.live && st.ready,
         devices: st.devices.clone(),
+        teams: if st.live {
+            st.teams.clone()
+        } else {
+            Default::default()
+        },
         sign_in,
         enrolment,
         requests: st.requests.iter().map(|r| r.pending.clone()).collect(),
@@ -1262,8 +1324,10 @@ fn build_status(st: &State) -> RelayStatus {
 /// events the UI acts on.
 async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, generation: u64) {
     let mut presence = client.presence();
+    let mut teams = client.teams();
     let mut ready = client.ready();
     let mut events = client.events();
+    let mut received = client.received_documents();
     let Some(mut conn) = client.connection_state().await else {
         return;
     };
@@ -1283,6 +1347,7 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
             if !devices.is_empty() {
                 st.devices = devices;
             }
+            st.teams = teams.borrow_and_update().clone();
         }
         this.publish();
     }
@@ -1293,6 +1358,13 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                 let devices = presence.borrow_and_update().clone();
                 let Some(this) = current(&me) else { return };
                 this.lock().devices = devices;
+                this.publish();
+            }
+            changed = teams.changed() => {
+                if changed.is_err() { return; }
+                let snapshot = teams.borrow_and_update().clone();
+                let Some(this) = current(&me) else { return };
+                this.lock().teams = snapshot;
                 this.publish();
             }
             changed = ready.changed() => {
@@ -1322,6 +1394,14 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                     st.stop_reason = stop_view(&state);
                 }
                 this.publish();
+            }
+            notice = received.recv() => {
+                let Some(this) = current(&me) else { return };
+                match notice {
+                    Ok(n) => this.hooks.document_received(&n),
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
             }
             event = events.recv() => {
                 let Some(this) = current(&me) else { return };

@@ -1,0 +1,47 @@
+{
+  "files": {
+    "data/latency.csv": { "content": "day,p50\nMon,120\n", "is_binary": false, "truncated": false }
+  },
+  "images": {
+    "shots/before.png": "data:image/png;base64,iVBORw0KGgo="
+  },
+  "excerpts": [
+    {
+      "path": "src/lib.rs",
+      "commit": "abc1234",
+      "from": 3,
+      "to": 4,
+      "excerpt": {
+        "commit": "abc1234def5678abc1234def5678abc1234def56",
+        "lines": [
+          { "n": 3, "text": "fn main() {" },
+          { "n": 4, "text": "}" }
+        ],
+        "total_lines": 10,
+        "exists_at_commit": true
+      }
+    },
+    {
+      "path": "src/lib.rs",
+      "from": 1,
+      "to": 2,
+      "diff_from": "0123456",
+      "excerpt": {
+        "commit": "abc1234def5678abc1234def5678abc1234def56",
+        "lines": [
+          { "n": 1, "text": "use x;" },
+          { "n": 2, "text": "" }
+        ],
+        "total_lines": 10,
+        "exists_at_commit": true,
+        "diff": {
+          "from": "0123456789012345678901234567890123456789",
+          "lines": [
+            { "kind": "remove", "old_n": 1, "text": "use y;" },
+            { "kind": "add", "new_n": 1, "text": "use x;" }
+          ]
+        }
+      }
+    }
+  ]
+}

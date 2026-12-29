@@ -120,7 +120,7 @@ describe("model and repository", () => {
     renderUi(ui());
     await userEvent.click(await screen.findByRole("button", { name: /Model/ }));
     const list = within(screen.getByRole("dialog")).getByRole("list", { name: "Models" });
-    expect(within(list).getByText("Opus 5.5 · Claude Code")).toBeInTheDocument();
+    expect(within(list).getByText("Opus 5.6 · Claude Code")).toBeInTheDocument();
     await userEvent.click(within(list).getByText("GPT-6.2 Sol · Codex"));
     expect(screen.getByRole("button", { name: /Model/ })).toHaveTextContent("GPT-6.2 Sol · Codex");
     await describe_("Add a picker");
@@ -135,9 +135,9 @@ describe("model and repository", () => {
     await userEvent.click(await screen.findByRole("button", { name: /Model/ }));
     const list = within(screen.getByRole("dialog")).getByRole("list", { name: "Models" });
     expect(within(list).getAllByRole("listitem").slice(1, 5).map((li) => li.textContent)).toEqual([
-      "Opus 5.5 · Claude Code",
-      "Sonnet 5 · Claude Code",
-      "Haiku 4.5 · Claude Code",
+      "Opus 5.6 · Claude Code",
+      "Sonnet 5.6 · Claude Code",
+      "Haiku 5.5 · Claude Code",
       "Fable 5.2 · Claude Code",
     ]);
   });
@@ -149,14 +149,14 @@ describe("model and repository", () => {
     renderUi(ui({ onStarted }));
     await userEvent.click(await screen.findByRole("switch", { name: "Plan first" }));
     await userEvent.click(await screen.findByRole("button", { name: /Model/ }));
-    await userEvent.click(within(screen.getByRole("dialog")).getByText("Haiku 4.5 · Claude Code"));
+    await userEvent.click(within(screen.getByRole("dialog")).getByText("Haiku 5.5 · Claude Code"));
     await describe_("Go");
     await userEvent.click(start());
     await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
     const chatId = String(host.rpcCalls("send_chat_message")[0].params.chat_session_id);
     expect(recallSession(MACHINE.id, chatId)).toEqual({
       plan: true,
-      model: { backend_id: "anthropic", model: "haiku", label: "Haiku 4.5 · Claude Code" },
+      model: { backend_id: "anthropic", model: "haiku", label: "Haiku 5.5 · Claude Code" },
     });
   });
 

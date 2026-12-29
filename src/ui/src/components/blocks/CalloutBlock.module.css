@@ -1,0 +1,43 @@
+/* A callout is one quiet box above the block it frames, not a card: it uses
+   a wash and a hairline, with the kind's glyph tinted and its word beside it. */
+.callout {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+  margin: 12px 0;
+  padding: var(--space-3) 14px;
+  background: var(--surface-raised);
+  border: 1px solid var(--text-separator);
+  border-radius: var(--radius-lg);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.glyph {
+  margin-top: 2px;
+  color: var(--text-muted);
+}
+
+.callout[data-callout="ask"] .glyph {
+  color: var(--accent-warning);
+}
+
+.callout[data-callout="risk"] .glyph {
+  color: var(--accent-error);
+}
+
+.callout[data-callout="note"] .glyph {
+  color: var(--accent-info);
+}
+
+.word {
+  font-weight: var(--type-body-strong-weight);
+}
+
+.by {
+  margin-left: var(--space-2);
+  color: var(--text-muted);
+}

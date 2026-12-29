@@ -9,7 +9,7 @@ import {
   resolveQueuedMentionFiles,
 } from "./queuedMessageEditing";
 import { DocRefCountChip } from "./documents/DocRefPill";
-import { rejoinQueuedContent, splitQueuedContent } from "./documents/queuedDocRefs";
+import { countQueuedChoices, rejoinQueuedContent, splitQueuedContent } from "./documents/queuedDocRefs";
 import styles from "./ChatPanel.module.css";
 
 interface QueuedMessageUpdates {
@@ -171,7 +171,7 @@ export function QueuedMessagesPopover({
                     aria-label={t("edit_queued")}
                     spellCheck={false}
                   />
-                  <DocRefCountChip count={refCount} />
+                  <DocRefCountChip count={refCount} choices={countQueuedChoices(message.content)} />
                   <div className={styles.queuedEditActions}>
                     <button
                       className={styles.queuedEditSave}
@@ -196,7 +196,7 @@ export function QueuedMessagesPopover({
                 <>
                   <span className={styles.queuedContent}>
                     {content || (refCount > 0 ? null : fallback)}
-                    <DocRefCountChip count={refCount} />
+                    <DocRefCountChip count={refCount} choices={countQueuedChoices(message.content)} />
                   </span>
                   <button
                     className={styles.queuedEdit}

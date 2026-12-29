@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Icon, MenuItem, MenuSurface } from "../../ui";
 import { formatTimeAgo } from "../../project/timeAgo";
 import type { DocumentSearchHit } from "../../../types/documents";
+import { StatusChip } from "../status/StatusChip";
 import { DocumentThumbnail } from "../DocumentThumbnail";
 import { SnippetText } from "./SnippetText";
 import { harnessLabel, provenanceLabel } from "./libraryModel";
@@ -103,6 +104,7 @@ export function DocumentCard({
             )}
             {harness && <span className={styles.part}>{harness}</span>}
             <span className={styles.part}>{formatTimeAgo(doc.updated_at)}</span>
+            <StatusChip status={doc.status} />
             {doc.archived && <span className={styles.badge}>{t("library.archived_badge")}</span>}
             <span className={styles.version}>{t("library.version", { n: doc.current_version })}</span>
           </span>

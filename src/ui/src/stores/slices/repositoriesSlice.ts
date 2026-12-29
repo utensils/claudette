@@ -56,6 +56,7 @@ export const createRepositoriesSlice: StateCreator<
       const newDiffSelection = { ...s.diffSelectionByWorkspace };
       const newChatDrafts = { ...s.chatDrafts };
       const newDocRefs = { ...s.composerDocRefs };
+      const newPastedTexts = { ...s.composerPastedTextBySession };
       // Mirror `removeWorkspace`'s SCM cleanup so deleting a repository
       // doesn't leave orphaned PR/CI cache entries pinned in the store.
       const newScmSummary = { ...s.scmSummary };
@@ -68,6 +69,7 @@ export const createRepositoriesSlice: StateCreator<
         for (const session of s.sessionsByWorkspace[wsId] ?? []) {
           delete newChatDrafts[session.id];
           delete newDocRefs[session.id];
+          delete newPastedTexts[session.id];
         }
       }
       return {
@@ -89,6 +91,7 @@ export const createRepositoriesSlice: StateCreator<
         diffSelectionByWorkspace: newDiffSelection,
         chatDrafts: newChatDrafts,
         composerDocRefs: newDocRefs,
+        composerPastedTextBySession: newPastedTexts,
         scmSummary: newScmSummary,
         scmDetails: newScmDetails,
       };

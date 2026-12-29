@@ -26,13 +26,16 @@ const services = vi.hoisted(() => ({
   relaySignOut: vi.fn((): Promise<void> => Promise.resolve()),
   relayRemoveHere: vi.fn(() => Promise.resolve()),
   openUrl: vi.fn(() => Promise.resolve()),
+  getAppSetting: vi.fn((): Promise<string | null> => Promise.resolve(null)),
+  setAppSetting: vi.fn(() => Promise.resolve()),
+  getRelayPathStats: vi.fn(() => Promise.reject(new Error("not in this test"))),
 }));
 vi.mock("../../../services/tauri", () => services);
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => undefined)) }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 vi.mock("qrcode", () => ({ default: { toCanvas: vi.fn(() => Promise.resolve()) } }));
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
 
 import { RelaySettings } from "./RelaySettings";
@@ -45,8 +48,19 @@ const features = {
   teams: false,
   oidc: true,
   invite_codes: true,
+  pages: false,
+  mailbox: false,
 };
-const relay = { version: 1, relay_versions: [1], server_version: "0.1.0", features, oidc_display_name: "Okta" };
+const limits = { page_max_expiry_seconds: 2592000, mailbox_max_expiry_seconds: 2592000 };
+const relay = {
+  version: 1,
+  relay_versions: [1],
+  server_version: "0.1.0",
+  features,
+  limits,
+  oidc_display_name: "Okta",
+  pages_content_origin: null,
+};
 
 async function render(status: RelayStatus) {
   services.getRelayStatus.mockResolvedValue(status);
@@ -84,6 +98,15 @@ describe("RelaySettings", () => {
     const toggle = c.querySelector<HTMLButtonElement>("[role='switch'][aria-label='relay_enabled']");
     await actUi(() => toggle?.click());
     expect(services.setRelayEnabled).toHaveBeenCalledWith(true);
+  });
+
+  it("naming authors for the agent is off by default and saves the relay_ setting", async () => {
+    const c = await render(makeStatus({ enabled: false, phase: "off" }));
+    expect(services.getAppSetting).toHaveBeenCalledWith("relay_name_authors_for_agent");
+    const toggle = c.querySelector<HTMLButtonElement>("[role='switch'][aria-label='relay_name_authors']");
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
+    await actUi(() => toggle?.click());
+    expect(services.setAppSetting).toHaveBeenCalledWith("relay_name_authors_for_agent", "true");
   });
 
   it("starts the client once when opened with the relay on", async () => {

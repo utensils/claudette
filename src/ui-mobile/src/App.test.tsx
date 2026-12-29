@@ -85,6 +85,14 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Pair with Claudette" })).toBeInTheDocument();
   });
 
+  it("shows the machine a push wake reopened", async () => {
+    const { host, renderUi } = await setup({ connect: false });
+    renderUi(<App />);
+    await screen.findByRole("heading", { name: "Pair with Claudette" });
+    act(() => host.emit("relay-woken", { id: "relay:d1", name: "Studio" }));
+    expect(await screen.findByRole("tablist", { name: "Main tabs" })).toBeInTheDocument();
+  });
+
   it("switching machine returns to Pair", async () => {
     const { renderUi } = await setup({ connect: false });
     renderUi(<App />);

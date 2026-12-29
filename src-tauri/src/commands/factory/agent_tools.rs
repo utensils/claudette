@@ -173,7 +173,24 @@ async fn execute<M: ManageHost>(
             link,
             blocked,
             stage,
-        } => task_update(manager, &factory_id, &task_id, patch, link, blocked, stage),
+        } => {
+            let head = match &stage {
+                Some((TaskStage::Done, _)) => {
+                    super::state_machine::task_head(orchestrator, &task_id).await
+                }
+                _ => None,
+            };
+            task_update(
+                manager,
+                &factory_id,
+                &task_id,
+                patch,
+                link,
+                blocked,
+                stage,
+                head.as_deref(),
+            )
+        }
         FactoryCall::TaskRestart {
             factory_id,
             task_id,
@@ -380,6 +397,7 @@ async fn execute<M: ManageHost>(
 /// A move to `done` goes first instead: it is the one part that needs the
 /// owner's approval, checked inside the move's own transaction, and a
 /// refused move must leave nothing of the call behind.
+#[allow(clippy::too_many_arguments)]
 fn task_update<M: ManageHost>(
     manager: &M,
     factory_id: &str,
@@ -388,6 +406,7 @@ fn task_update<M: ManageHost>(
     link: Option<TaskLink>,
     blocked: Option<Option<String>>,
     stage: Option<(TaskStage, Option<String>)>,
+    head: Option<&str>,
 ) -> Result<Value, ToolError> {
     let mut applied: Vec<&str> = Vec::new();
     let mut last = None;
@@ -399,7 +418,14 @@ fn task_update<M: ManageHost>(
         err
     };
     let move_to = |(to, reason): (TaskStage, Option<String>)| {
-        lead_ops::move_task_for_agent_with(manager, factory_id, task_id, to, reason.as_deref())
+        lead_ops::move_task_for_agent_with(
+            manager,
+            factory_id,
+            task_id,
+            to,
+            reason.as_deref(),
+            head,
+        )
     };
     let (finish, stage) = match stage {
         Some((TaskStage::Done, reason)) => (Some((TaskStage::Done, reason)), None),

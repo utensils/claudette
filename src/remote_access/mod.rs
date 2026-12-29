@@ -20,6 +20,7 @@
 
 pub mod confine;
 pub mod events;
+pub mod factory_sessions;
 pub mod methods;
 pub mod scope;
 mod scope_diff;
@@ -131,6 +132,14 @@ pub struct CallerContext {
     /// agents it prompted), not a request the caller sent. Such a call is
     /// never the factory owner's own, whatever the role ([`Self::is_owner_acting`]).
     pub host_cleanup: bool,
+    /// Relayed sessions: the verified fingerprint of the guest's account
+    /// (its pinned device log). What attribution records as the identity.
+    pub account_fingerprint: Option<String>,
+    /// Relayed sessions: the name the relay supplied for the guest's
+    /// account. Unverified: shown next to the fingerprint, never trusted.
+    pub display_name: Option<String>,
+    /// Relayed sessions: the guest is a device of this host's own account.
+    pub own_account: bool,
 }
 
 impl CallerContext {
@@ -148,6 +157,9 @@ impl CallerContext {
             account_id: None,
             scope: Arc::new(scope::Scope::Machine),
             host_cleanup: false,
+            account_fingerprint: None,
+            display_name: None,
+            own_account: false,
         }
     }
 
@@ -175,6 +187,9 @@ impl CallerContext {
             account_id: Some(account_id.into()),
             scope,
             host_cleanup: false,
+            account_fingerprint: None,
+            display_name: None,
+            own_account: false,
         }
     }
 
@@ -184,6 +199,21 @@ impl CallerContext {
     /// never from a param.
     pub fn is_owner_acting(&self) -> bool {
         self.role == Role::Owner && self.scope.is_machine() && !self.host_cleanup
+    }
+
+    /// Add who a relayed caller's account is: its verified fingerprint,
+    /// the relay-supplied (unverified) name, and whether it is this
+    /// host's own account. Used to attribute what the caller does (#1127).
+    pub fn with_account_identity(
+        mut self,
+        account_fingerprint: impl Into<String>,
+        display_name: Option<String>,
+        own_account: bool,
+    ) -> Self {
+        self.account_fingerprint = Some(account_fingerprint.into());
+        self.display_name = display_name.filter(|n| !n.trim().is_empty());
+        self.own_account = own_account;
+        self
     }
 }
 
@@ -260,6 +290,17 @@ pub enum AccessDenied {
     OutsideSharedWorkspace { detail: String },
     /// Outside what the caller's person grant covers (see [`scope`]).
     NotGranted { detail: String },
+    /// Prompting, steering or answering a factory's lead, worker or
+    /// reviewer from a caller that is not the owner acting (see
+    /// [`factory_sessions`]).
+    FactorySession { actual: Role },
+    /// The same, for a chat no factory names: its workspace was created
+    /// while a factory was setting one up in the repository, so it may be
+    /// the factory's (see [`crate::factory::workspace_hold`]).
+    FactorySetup { actual: Role },
+    /// The host could not read whether the chat is a factory's, so a
+    /// caller that is not the owner acting is refused (fail closed).
+    FactoryUnchecked { actual: Role },
 }
 
 impl fmt::Display for AccessDenied {
@@ -284,6 +325,22 @@ impl fmt::Display for AccessDenied {
                 f,
                 "Forbidden: this chat's agent is running without tool approval; \
                  prompting it needs the Approver role, and this device is a {actual}"
+            ),
+            AccessDenied::FactorySession { actual } => write!(
+                f,
+                "Forbidden: this chat belongs to a factory, and only the Owner of this \
+                 machine can prompt a factory's agents; this device is a {actual}"
+            ),
+            AccessDenied::FactorySetup { actual } => write!(
+                f,
+                "Forbidden: a factory is being set up in this repository, and until it \
+                 finishes only the Owner of this machine can prompt a chat in a workspace \
+                 created there; this device is a {actual}. Try again when setup ends"
+            ),
+            AccessDenied::FactoryUnchecked { actual } => write!(
+                f,
+                "Forbidden: this machine could not check whether this chat can be prompted \
+                 from another device right now; this device is a {actual}. Try again"
             ),
             AccessDenied::OutsideSharedWorkspace { detail }
             | AccessDenied::NotGranted { detail } => {
@@ -323,6 +380,19 @@ impl AccessDenied {
             AccessDenied::RunningWithoutApproval { actual } => {
                 data["reason"] = json!("running_without_approval");
                 data["required_role"] = json!(Role::Approver);
+                data["role"] = json!(actual);
+            }
+            AccessDenied::FactorySession { actual } => {
+                data["reason"] = json!("factory_session");
+                data["required_role"] = json!(Role::Owner);
+                data["role"] = json!(actual);
+            }
+            AccessDenied::FactorySetup { actual } => {
+                data["reason"] = json!("factory_setup");
+                data["role"] = json!(actual);
+            }
+            AccessDenied::FactoryUnchecked { actual } => {
+                data["reason"] = json!("factory_unchecked");
                 data["role"] = json!(actual);
             }
         }

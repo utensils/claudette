@@ -36,6 +36,14 @@ describe("navigate", () => {
     expect(navigate({ kind: "relay" }, { type: "pair" })).toEqual({ kind: "pair" });
   });
 
+  it("opens a woken machine from the start screens only", () => {
+    const opened = { kind: "main", machine, tab: "inbox", stack: [] };
+    expect(navigate({ kind: "pair" }, { type: "woken", machine })).toEqual(opened);
+    expect(navigate({ kind: "relay" }, { type: "woken", machine })).toEqual(opened);
+    const inside: Route = { kind: "main", machine: { id: "m2", name: "Other" }, tab: "usage", stack: [chat] };
+    expect(navigate(inside, { type: "woken", machine })).toBe(inside);
+  });
+
   it("ignores a push identical to the screen on top, so a double tap opens one chat", () => {
     const open: Route = { kind: "main", machine: { id: "m", name: "Studio" } as never, tab: "workspaces", stack: [] };
     const once = navigate(open, { type: "push", screen: chat });

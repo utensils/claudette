@@ -36,7 +36,7 @@ The Overview is the page to open first. It reads one summary of the factory from
 
 **Up next.** The backlog in the order the lead will start it, each with why it has not started: a free slot, a dependency, a file another task holds, you, or a block from outside.
 
-**Finished.** Tasks that merged or wait for you, with their cycle time, fix rounds and cost.
+**Finished.** Tasks that merged or wait for your approval, with their cycle time, fix rounds and cost. A task marked **Waiting for you** has an approval request open. Once you approve it, it shows **With the lead** until the lead moves it to Done; after you ask for changes it shows **Your changes in progress**.
 
 ## Task detail
 
@@ -149,7 +149,7 @@ Claudette tells you when work has stopped moving, why, since when, and what you 
 |---|---|---|
 | **Waiting on the owner** | An open owner action is linked to the task (its approval request or any other), or one of its runs is waiting on a question, plan or approval. | **Approve** when the action is the task's approval request, otherwise **answer the owner action**. |
 | **Run silent** | A run that is running has produced no output for at least the silence threshold. | **Nudge** the run, if its session can be steered (see below). Otherwise open its session, or stop the run. The lead's own run is never stopped. |
-| **No run** | The task is in flight or in review and no run is working on it, unless its review round is being merged. It counts from the end of the last run or the task's last stage move. | **Resume** (only when there is an implement or fix run to continue), **reassign** the task, or **restart** it. When the workspace is gone only restart is offered. When the last run failed, timed out or ended without a report, restart is offered next to the other two. |
+| **No run** | The task is in flight or in review and no run is working on it, unless its review round is being merged or the lead is in the middle of a turn (a finished run wakes the lead, and the task waits on the lead's next move). It counts from the end of the last run or the task's last stage move. | **Resume** (only when there is an implement or fix run to continue), **reassign** the task, or **restart** it. When the workspace is gone only restart is offered. When the last run failed, timed out or ended without a report, restart is offered next to the other two. |
 | **Waiting on a lease** | A task in the backlog, ready to start (no unfinished dependencies, not blocked), needs a lease on a hot file or another resource that a run of another task holds. | **Wait** for the lease to be released, or open the session of the run that holds it. |
 
 A paused, completed or archived factory reports only waiting on the owner, because nothing else is expected to move. The lead can stall too: its run is silent only while a turn is in progress, because between wakes it is idle by design.

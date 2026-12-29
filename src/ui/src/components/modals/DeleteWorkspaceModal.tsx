@@ -16,8 +16,6 @@ export function DeleteWorkspaceModal() {
   const { t: tCommon } = useTranslation("common");
   const closeModal = useAppStore((s) => s.closeModal);
   const modalData = useAppStore((s) => s.modalData);
-  const removeWorkspace = useAppStore((s) => s.removeWorkspace);
-  const [loading, setLoading] = useState(false);
 
   const wsId = modalData.wsId as string;
   const wsName = modalData.wsName as string;
@@ -44,15 +42,23 @@ export function DeleteWorkspaceModal() {
     };
   }, [checkLoss, wsId]);
 
-  const handleDelete = async () => {
-    setLoading(true);
-    try {
-      await deleteWorkspace(wsId);
-    } catch (e) {
-      console.error("delete_workspace failed, proceeding with local removal:", e);
-    }
-    removeWorkspace(wsId);
+  // Close immediately so deletion runs in the background without blocking the
+  // user. The backend commits the DB delete up front (milliseconds) and runs
+  // agent/worktree/housekeeping teardown asynchronously; on refusal (e.g.
+  // active factory lead) we leave the row intact and surface a toast.
+  const handleDelete = () => {
     closeModal();
+    void deleteWorkspace(wsId).then(
+      () => {
+        useAppStore.getState().removeWorkspace(wsId);
+      },
+      (e) => {
+        console.error("Failed to delete workspace:", e);
+        useAppStore
+          .getState()
+          .addToast(t("delete_workspace_failed", { error: String(e) }));
+      },
+    );
   };
 
   return (
@@ -75,12 +81,8 @@ export function DeleteWorkspaceModal() {
         <button className={shared.btn} onClick={closeModal}>
           {tCommon("cancel")}
         </button>
-        <button
-          className={shared.btnDanger}
-          onClick={handleDelete}
-          disabled={loading}
-        >
-          {loading ? t("delete_workspace_deleting") : t("delete_workspace_confirm")}
+        <button className={shared.btnDanger} onClick={handleDelete}>
+          {t("delete_workspace_confirm")}
         </button>
       </div>
     </Modal>

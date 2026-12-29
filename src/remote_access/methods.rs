@@ -59,6 +59,10 @@ pub const REMOTE_METHODS: &[(&str, Role)] = &[
     ("factory_portfolio", Role::Viewer),
     ("factory_proposal_get", Role::Viewer),
     ("factory_proposal_list", Role::Viewer),
+    // Workspace presence (#1127): any role may say it is looking. The host
+    // drops "typing" below Collaborator and "in a terminal" below Operator.
+    ("presence.update", Role::Viewer),
+    ("presence.leave", Role::Viewer),
     // Collaborator: prompts and answers.
     ("send_chat_message", Role::Collaborator),
     ("steer_queued_chat_message", Role::Collaborator),
@@ -198,16 +202,75 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "relay_answer_join_request",
     "relay_propose_invite_grant",
     "relay_confirm_invite_grant",
+    "relay_dismiss_invite_proposal",
+    // Relay teams, invites and teammates (#1125).
+    "relay_team_create",
+    "relay_team_rename",
+    "relay_team_leave",
+    "relay_team_remove_member",
+    "relay_team_share_device",
+    "relay_team_invite_link",
+    "relay_team_invite_account",
+    "relay_team_redeem_link",
+    "relay_team_accept_invite",
+    "relay_team_decline_invite",
+    "relay_contact_reverify",
+    "relay_contact_compare_fingerprint",
+    // Path counters (#1130): local totals, never read remotely.
+    "relay_path_stats",
+    // The People UI (#1128, #1256).
+    "relay_team_inspect_link",
+    "relay_contact_forget_binding",
+    "relay_team_invite",
+    "relay_connect_contact",
+    // Public pages and private links (#1283, D79): only the person at the
+    // machine starts one.
+    "relay_page_publish",
+    "relay_page_republish",
+    "relay_page_unpublish",
+    "relay_pages",
+    // Sharing documents through the relay mailbox, and documents received
+    // that way (#1282, D79, D82): only the person at the machine shares or
+    // reads them.
+    "relay_doc_share",
+    "relay_doc_withdraw",
+    "relay_doc_shares",
+    "relay_received_docs",
+    "relay_received_doc_get",
+    "relay_received_doc_delete",
+    // Claude accounts (#1314): sign-ins and which account a repository or
+    // workspace runs as are managed only at the machine.
+    "list_claude_accounts",
+    "create_claude_account",
+    "rename_claude_account",
+    "delete_claude_account",
+    "get_repository_claude_accounts",
+    "set_repository_claude_accounts",
+    "get_workspace_claude_account",
+    "set_workspace_claude_account",
+    // Accepting a document (#1215): only the user, in the app.
+    "documents_accept",
+    // The Decisions view (#1221) and the code excerpts of a document's
+    // blocks (#1220): read by the app's own webview only.
+    "documents_decisions",
+    "read_workspace_code_excerpt",
 ];
 
 /// Local-socket IPC methods only the `claudette` CLI on this machine may
-/// call (documents, D14): they sit in the desktop's `ipc::METHODS` but are
-/// never remote-callable, whatever the caller's role or scope. The desktop
-/// refuses them a second time for paired callers
-/// (`ipc_documents::check_caller`). The coverage tests skip exactly these
+/// call (documents, D14; the relay's path counters, #1130): they sit in
+/// the desktop's `ipc::METHODS` but are never remote-callable, whatever
+/// the caller's role or scope. The desktop refuses them a second time for
+/// paired callers (`ipc_documents::check_caller`,
+/// `ipc_local_cli::check_caller`). The coverage tests skip exactly these
 /// when they require every IPC method to have a row, and fail if one gains
 /// a row.
-pub const LOCAL_CLI_ONLY_METHODS: &[&str] = &["doc.publish", "doc.search"];
+pub const LOCAL_CLI_ONLY_METHODS: &[&str] = &[
+    "doc.publish",
+    "doc.search",
+    "doc.meta",
+    "doc.decisions",
+    "relay.stats",
+];
 
 /// The lowest role that may call `method` remotely, or `None` when no
 /// remote caller may. Mobile area methods declare their role in their area

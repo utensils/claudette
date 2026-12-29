@@ -112,7 +112,7 @@ describe("deriveNewChatAgents", () => {
     expect(rows.map((r) => r.backendId)).toEqual(["anthropic", "codex"]);
     expect(rows[0]).toMatchObject({ isDefault: true, model: null, label: "Claude Code" });
     // With no default_model setting a new chat opens on Opus.
-    expect(rows[0].modelLabel).toBe("Opus 5.5");
+    expect(rows[0].modelLabel).toBe("Opus 5.6");
   });
 
   it("labels the default row with the model a new chat opens on, not the backend's default_model", () => {
@@ -120,7 +120,7 @@ describe("deriveNewChatAgents", () => {
     // default_model setting is what a plain new chat uses.
     const claudeWithOpus = { ...claude, default_model: "opus" };
     const rows = agents([claudeWithOpus], { defaultModel: "sonnet" });
-    expect(rows[0]).toMatchObject({ isDefault: true, model: null, modelLabel: "Sonnet 5" });
+    expect(rows[0]).toMatchObject({ isDefault: true, model: null, modelLabel: "Sonnet 5.6" });
     // The same resolver ComposerToolbar uses for a session with no model.
     expect(resolveNewChatDefaultModel("sonnet", "anthropic")).toEqual({
       model: "sonnet",

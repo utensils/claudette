@@ -358,19 +358,22 @@ impl AgentBackendConfig {
             kind: AgentBackendKind::CodexNative,
             base_url: None,
             enabled: true,
-            // Seeded fallbacks for before the app-server's `model/list` has
-            // been queried (or when it can't be). GPT-6.2 Sol is Codex's
-            // default catalog selection (CLI 0.171.0); GPT-6.2 Astra is the
-            // frontier tier and GPT-6 Luna the high-volume tier. Windows are
-            // Codex's per-session defaults rather than the API maximums (up to
-            // 1M via `model_context_window`): 500K for Sol, 272K for Astra and
-            // Luna. That's what the context meter should reflect.
+            // Fallbacks until app-server `model/list` returns the account's
+            // catalog. Keep GPT-6.2 Sol as the default while access to 6.3
+            // Astra rolls out. Context windows follow the Codex CLI catalog's
+            // per-session defaults (500K for Sol, 272K for Astra and Luna).
             default_model: Some("gpt-6.2-sol".to_string()),
             manual_models: vec![
                 AgentBackendModel {
                     id: "gpt-6.2-sol".to_string(),
                     label: "GPT-6.2 Sol".to_string(),
                     context_window_tokens: 500_000,
+                    discovered: false,
+                },
+                AgentBackendModel {
+                    id: "gpt-6.3-astra".to_string(),
+                    label: "GPT-6.3 Astra".to_string(),
+                    context_window_tokens: 272_000,
                     discovered: false,
                 },
                 AgentBackendModel {
@@ -461,10 +464,17 @@ pub struct AgentBackendRuntime {
     /// Display label for [`AgentBackendRuntimeHarness::Acp`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acp_label: Option<String>,
+    /// `CLAUDE_CONFIG_DIR` of the Claude account the workspace runs as
+    /// (see [`crate::claude_accounts`]). `None` is the system login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_config_dir: Option<std::path::PathBuf>,
 }
 
 impl AgentBackendRuntime {
     pub fn apply_to_command(&self, cmd: &mut tokio::process::Command) {
+        if let Some(dir) = &self.claude_config_dir {
+            crate::claude_accounts::apply_config_dir_to_command(cmd, dir);
+        }
         if self.env.is_empty() {
             return;
         }
@@ -516,6 +526,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 ("gpt-6.2-sol", 500_000),
+                ("gpt-6.3-astra", 272_000),
                 ("gpt-6.2-astra", 272_000),
                 ("gpt-6-luna", 272_000),
             ],

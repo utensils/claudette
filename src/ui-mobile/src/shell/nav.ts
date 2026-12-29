@@ -18,6 +18,8 @@ export type NavAction =
   | { type: "pair" }
   | { type: "relay"; enrolLink?: string }
   | { type: "open"; machine: ActiveConnection }
+  /** A push wake reopened this machine. */
+  | { type: "woken"; machine: ActiveConnection }
   | { type: "tab"; tab: Tab }
   | { type: "push"; screen: Pushed }
   | { type: "pop" };
@@ -35,6 +37,9 @@ export function navigate(route: Route, action: NavAction): Route {
       return { kind: "relay", enrolLink: action.enrolLink };
     case "open":
       return { kind: "main", machine: action.machine, tab: "inbox", stack: [] };
+    case "woken":
+      // Inside a machine, keep what the user is looking at.
+      return route.kind === "main" ? route : navigate(route, { type: "open", machine: action.machine });
     case "tab":
       // Choosing a tab leaves whatever was pushed over the old one.
       return route.kind === "main" ? { ...route, tab: action.tab, stack: [] } : route;

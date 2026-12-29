@@ -85,12 +85,23 @@ pub fn resolve_acp_tool_name_with_mcp(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        if raw_name == "call_mcp_tool"
+            && let Some(mcp_name) = resolve_lazy_mcp_tool_name(update)
+        {
+            return mcp_name;
+        }
         if let Some(mapped) = map_known_antigravity_tool_name(raw_name, update) {
             return mapped.to_string();
         }
         if let Some(mcp_name) = normalize_acp_mcp_tool_name(raw_name, known_mcp_servers) {
             return mcp_name;
         }
+    }
+
+    if previous == Some("call_mcp_tool")
+        && let Some(mcp_name) = resolve_lazy_mcp_tool_name(update)
+    {
+        return mcp_name;
     }
 
     if let Some(prev) = previous.filter(|s| !s.trim().is_empty()) {
@@ -189,6 +200,18 @@ pub fn normalize_acp_tool_input_for_tool(
     let Some(obj) = raw_input.as_object() else {
         return Some(raw_input.clone());
     };
+
+    if (resolved_tool_name.starts_with("mcp__") || resolved_tool_name == "call_mcp_tool")
+        && is_lazy_mcp_envelope(obj)
+    {
+        let unwrapped = obj
+            .get("Arguments")
+            .or_else(|| obj.get("arguments"))
+            .filter(|v| !v.is_null())
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        return Some(unwrapped);
+    }
 
     match resolved_tool_name {
         "TodoWrite" => {
@@ -455,6 +478,18 @@ pub(crate) fn has_complete_tool_input(resolved_tool_name: &str, input: Option<&V
     }
 }
 
+fn resolve_lazy_mcp_tool_name(update: &Value) -> Option<String> {
+    let obj = update.get("rawInput")?.as_object()?;
+    let server = first_string_field(obj, &["ServerName", "server_name", "serverName"])?;
+    let tool = first_string_field(obj, &["ToolName", "tool_name", "toolName"])?;
+    Some(format!("mcp__{server}__{tool}"))
+}
+
+fn is_lazy_mcp_envelope(obj: &serde_json::Map<String, Value>) -> bool {
+    first_string_field(obj, &["ServerName", "server_name", "serverName"]).is_some()
+        && first_string_field(obj, &["ToolName", "tool_name", "toolName"]).is_some()
+}
+
 fn first_string_field(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
     for key in keys {
         if let Some(val) = obj.get(*key).and_then(Value::as_str)
@@ -490,6 +525,43 @@ mod tests {
             Some("mcp__already__canonical")
         );
         assert_eq!(normalize_acp_mcp_tool_name("read_file", &known), None);
+    }
+
+    #[test]
+    fn normalizes_lazy_call_mcp_tool_name_and_unwraps_arguments() {
+        let call = json!({
+            "name": "call_mcp_tool",
+            "kind": "other",
+            "rawInput": {
+                "ServerName": "claudette",
+                "ToolName": "propose_factory",
+                "Arguments": {
+                    "goal": "Ship v2",
+                    "tasks": [{ "title": "Task 1" }],
+                    "reason": "Independent pieces"
+                }
+            }
+        });
+        let name = resolve_acp_tool_name_with_mcp(&call, None, &["claudette".to_string()]);
+        assert_eq!(name, "mcp__claudette__propose_factory");
+        let input = normalize_acp_tool_input_for_tool(&call, &name).unwrap();
+        assert_eq!(input["goal"], "Ship v2");
+        assert!(input.get("ServerName").is_none());
+
+        // Follow-up update that arrives after an initial empty `call_mcp_tool`.
+        let update = json!({
+            "kind": "other",
+            "rawInput": {
+                "ServerName": "claudette",
+                "ToolName": "doc_guide"
+            }
+        });
+        let resolved = resolve_acp_tool_name_with_mcp(&update, Some("call_mcp_tool"), &[]);
+        assert_eq!(resolved, "mcp__claudette__doc_guide");
+        assert_eq!(
+            normalize_acp_tool_input_for_tool(&update, &resolved),
+            Some(json!({}))
+        );
     }
 
     #[test]

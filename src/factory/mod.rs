@@ -40,6 +40,8 @@
 //!   dependencies by position, and the source chat for the first brief.
 //! - [`proposal`]: factories an agent proposed (`propose_factory`) and the
 //!   owner's answer.
+//! - [`review_evidence`]: whether a review of a task's current work passed,
+//!   which is what auto-approval rests on.
 //! - [`estimate`]: the setup sheet's cost and time estimate.
 //! - [`insights`]: spend per run and per hour, the Tracks timeline, and the
 //!   app dashboard's factory overview.
@@ -55,6 +57,7 @@ pub mod command_prompts;
 /// Debug builds only: never compiled into a release build.
 #[cfg(debug_assertions)]
 pub mod dev_seed;
+pub mod done_workers;
 mod error;
 pub mod estimate;
 pub mod insights;
@@ -72,6 +75,7 @@ pub mod prompt_escalation;
 pub mod prompts;
 pub mod proposal;
 pub mod recipe;
+pub mod review_evidence;
 pub mod review_loop;
 pub mod review_merge;
 pub mod review_rounds;
@@ -81,11 +85,13 @@ pub mod session_identity;
 pub mod setup;
 pub mod stall;
 pub mod state;
+pub mod state_machine;
 pub mod status;
 pub mod task_restart;
 pub mod templates;
 pub mod usage;
 pub mod worker_restore;
+pub mod workspace_hold;
 
 pub use error::{FactoryError, FactoryErrorBody, ReportError};
 

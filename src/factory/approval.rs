@@ -303,7 +303,7 @@ mod tests {
 
     /// The agent's move and its refusal, as `(code, approval)`.
     fn agent_done(db: &Database, t: &FactoryTask) -> std::result::Result<(), TaskApproval> {
-        match move_task_for_agent(db, &t.id, TaskStage::Done, None) {
+        match move_task_for_agent(db, &t.id, TaskStage::Done, None, None) {
             Ok(_) => Ok(()),
             Err(e @ FactoryError::ApprovalRequired { .. }) => {
                 assert_eq!(e.code(), APPROVAL_REQUIRED);
@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(agent_done(&db, &t), Ok(()));
         assert_eq!(stage(&db, &t), TaskStage::Done);
         let other = add_task(&db, &f, "other");
-        move_task_for_agent(&db, &other.id, TaskStage::InFlight, None).unwrap();
+        move_task_for_agent(&db, &other.id, TaskStage::InFlight, None, None).unwrap();
 
         // The owner's own move asks nobody (D32).
         let owners = add_task(&db, &f, "owners");
@@ -417,7 +417,7 @@ mod tests {
                 // Other connections still see the round as approved.
                 let seen = task_approval(&agent, &fid, &tid).unwrap();
                 started.send(seen).unwrap();
-                move_task_for_agent(&agent, &tid, TaskStage::Done, None).map(|_| ())
+                move_task_for_agent(&agent, &tid, TaskStage::Done, None, None).map(|_| ())
             })
         };
         assert_eq!(wait.recv().unwrap(), TaskApproval::Approved);
@@ -457,7 +457,7 @@ mod tests {
                 std::thread::spawn(move || {
                     let db = open(&path);
                     barrier.wait();
-                    move_task_for_agent(&db, &tid, TaskStage::Done, None).map(|_| ())
+                    move_task_for_agent(&db, &tid, TaskStage::Done, None, None).map(|_| ())
                 })
             };
             let asker = {
@@ -497,7 +497,7 @@ mod tests {
         agent.set_busy_timeout_for_test(std::time::Duration::from_millis(20));
 
         owner.conn().execute_batch("BEGIN IMMEDIATE").unwrap();
-        let err = move_task_for_agent(&agent, &t.id, TaskStage::Done, None).unwrap_err();
+        let err = move_task_for_agent(&agent, &t.id, TaskStage::Done, None, None).unwrap_err();
         assert_eq!(err.code(), "db", "{err}");
         owner.conn().execute_batch("ROLLBACK").unwrap();
         assert_eq!(stage(&owner, &t), TaskStage::AwaitingApproval);

@@ -32,6 +32,7 @@ use tokio::time::Instant;
 use super::frame::{self, CONTROL, Frame, MAX_MESSAGE, REKEY, Reassembler};
 use super::pipe::PipeEnd;
 use super::{EndReason, SessionError, SessionTimings};
+use crate::relay::path_stats::PathBytes;
 
 /// Inbound messages buffered for the consumer.
 const INBOUND_BUFFER: usize = 256;
@@ -93,6 +94,17 @@ impl SecureChannel {
         transport: TransportState,
         timings: SessionTimings,
     ) -> (Self, mpsc::Receiver<Inbound>) {
+        Self::start_counted(pipe, transport, timings, PathBytes::detached())
+    }
+
+    /// [`Self::start`], counting the ciphertext bytes that cross the pipe
+    /// into `bytes` (#1130).
+    pub fn start_counted(
+        pipe: PipeEnd,
+        transport: TransportState,
+        timings: SessionTimings,
+        bytes: PathBytes,
+    ) -> (Self, mpsc::Receiver<Inbound>) {
         let (out_tx, out_rx) = mpsc::channel(OUTBOUND_BUFFER);
         let (in_tx, in_rx) = mpsc::channel(INBOUND_BUFFER);
         let (ended_tx, ended_rx) = watch::channel(None);
@@ -109,6 +121,7 @@ impl SecureChannel {
             last_heard: now,
             hello_seen: false,
             pending_in: None,
+            bytes,
         };
         tokio::spawn(engine.run(pipe, out_rx, in_tx, ended_tx, abort_rx));
         (
@@ -233,6 +246,8 @@ struct Engine {
     /// A decrypted message the consumer has not taken yet. While it is
     /// held, nothing more is read from the pipe.
     pending_in: Option<Inbound>,
+    /// Ciphertext bytes in and out of the pipe (#1130).
+    bytes: PathBytes,
 }
 
 impl Engine {
@@ -290,6 +305,7 @@ impl Engine {
                 permit = pipe_tx.reserve(), if !self.ready.is_empty() => match permit {
                     Ok(permit) => {
                         if let Some(f) = self.ready.pop_front() {
+                            self.bytes.add_out(f.len());
                             permit.send(f);
                         }
                         Ok(())
@@ -297,7 +313,10 @@ impl Engine {
                     Err(_) => Err(EndReason::PeerClosed),
                 },
                 incoming = pipe_rx.recv(), if self.pending_in.is_none() => match incoming {
-                    Some(ciphertext) => self.receive(&ciphertext),
+                    Some(ciphertext) => {
+                        self.bytes.add_in(ciphertext.len());
+                        self.receive(&ciphertext)
+                    }
                     None => Err(EndReason::PeerClosed),
                 },
                 msg = out_rx.recv(), if closing.is_none() && self.ready.len() < READY_HIGH_WATER => {
@@ -331,6 +350,7 @@ impl Engine {
                     let _ = self.queue_control(&last);
                     let deadline = Instant::now() + CLOSE_DRAIN;
                     while let Some(f) = self.ready.pop_front() {
+                        self.bytes.add_out(f.len());
                         if !matches!(
                             tokio::time::timeout_at(deadline, pipe_tx.send(f)).await,
                             Ok(Ok(()))

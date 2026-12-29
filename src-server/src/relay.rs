@@ -20,6 +20,7 @@ use std::sync::Arc;
 use claudette::db::Database;
 use claudette::model::capabilities;
 use claudette::relay::grants::{GrantsAccess, PersonGrants};
+use claudette::relay::push::{WAKE_MIN_INTERVAL, WakeSink, WakeWatcher, run_wake_watcher};
 use claudette::relay::session::direct::TRANSPORT_MOVED;
 use claudette::relay::session::{
     AcceptorConfig, AcceptorHandle, AttachSignal, Attachment, EventHandoff, Inbound,
@@ -458,6 +459,8 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
                     ) => {
                     match link.try_event(&envelope) {
                         Ok(()) => {}
+                        // Presence heals itself; no resync for it.
+                        Err(TrySendError::Full) if remote_access::events::is_droppable(&envelope) => {}
                         Err(TrySendError::Full) => dropped += 1,
                         Err(TrySendError::Session(_)) => break,
                     }
@@ -467,6 +470,9 @@ pub(crate) async fn serve_link<L: SessionLink, R: RequestSource>(
                 Err(broadcast::error::RecvError::Closed) => break,
             },
         }
+    }
+    if session.is_ended() {
+        host.caller_left(&session.caller());
     }
     link.close().await;
 }
@@ -526,7 +532,7 @@ async fn handle_request<L: SessionLink>(
             return;
         }
     };
-    let result = host.dispatch_rpc(call).await;
+    let result = crate::host::dispatch_attributed(&*host, call).await;
     match (method, &result) {
         ("spawn_pty", Ok(v)) => {
             if let Some(pty_id) = v.get("pty_id").and_then(Value::as_u64) {
@@ -609,6 +615,10 @@ pub fn start_acceptor(
             access,
         },
     );
+    // Which path each session ran on, kept in this database only (#1130).
+    acceptor
+        .registry()
+        .record_paths(claudette::relay::path_stats::PathStatsRecorder::for_database(db_path));
     (acceptor, direct)
 }
 
@@ -623,6 +633,9 @@ pub struct RelayHost {
     direct: Option<Arc<DirectListener>>,
     /// The person grants of this relay origin (#1126).
     grants: PersonGrants,
+    /// Asks the relay to wake this account's phones when an agent needs
+    /// the user (§13.2, #1132). Idle unless the relay offers push.
+    wake: WakeWatcher,
 }
 
 impl RelayHost {
@@ -651,6 +664,7 @@ impl RelayHost {
     /// (`ended_by_host`), stop the acceptor and disconnect from the relay.
     /// Works on a shared handle and more than once.
     pub async fn stop(&self) {
+        self.wake.stop();
         // Not connectable first, so no new offer arrives while sessions
         // end. Bounded: the relay may be unreachable.
         let _ = tokio::time::timeout(
@@ -664,6 +678,13 @@ impl RelayHost {
         self.acceptor.stop().await;
         if let Some(direct) = &self.direct {
             direct.stop().await;
+        }
+        // The ended sessions' path counters, before a quit can drop them.
+        if let Some(recorder) = self.sessions().path_recorder().cloned() {
+            let written = tokio::task::spawn_blocking(move || recorder.write_pending()).await;
+            if let Ok(Err(e)) = written {
+                tracing::warn!(target: "claudette::relay", error = %e, "could not save relay path counters");
+            }
         }
         let _ =
             tokio::time::timeout(std::time::Duration::from_millis(300), self.client.close()).await;
@@ -784,6 +805,11 @@ pub async fn start_relay_host_on(
     let signaling: Arc<dyn Signaling> = Arc::clone(&client) as Arc<dyn Signaling>;
     let grants = PersonGrants::new(db_path.to_path_buf(), client.origin().clone());
     let access: Arc<dyn GuestAccess> = Arc::new(GrantsAccess::new(grants.clone(), approvals));
+    let wake = run_wake_watcher(
+        Arc::clone(&client) as Arc<dyn WakeSink>,
+        host.subscribe(),
+        WAKE_MIN_INTERVAL,
+    );
     let (acceptor, direct) = start_acceptor(
         db_path,
         signaling,
@@ -800,5 +826,6 @@ pub async fn start_relay_host_on(
         acceptor,
         direct,
         grants,
+        wake,
     })
 }

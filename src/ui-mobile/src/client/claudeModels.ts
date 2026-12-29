@@ -12,9 +12,9 @@ import type { ModelList } from "./provisional";
 export const CLAUDE_CODE_BACKEND_ID = "anthropic";
 
 export const CLAUDE_CODE_MODELS: readonly { id: string; label: string }[] = [
-  { id: "opus", label: "Opus 5.5" },
-  { id: "sonnet", label: "Sonnet 5" },
-  { id: "haiku", label: "Haiku 4.5" },
+  { id: "opus", label: "Opus 5.6" },
+  { id: "sonnet", label: "Sonnet 5.6" },
+  { id: "haiku", label: "Haiku 5.5" },
   { id: "claude-fable-5-2", label: "Fable 5.2" },
 ];
 

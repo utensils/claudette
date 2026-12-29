@@ -1,0 +1,124 @@
+{
+  "valid": [
+    {
+      "decided": "Use Redis",
+      "because": "It is already deployed"
+    },
+    {
+      "decided": "Use Redis",
+      "because": "It is already deployed",
+      "rejected": [
+        "Memcached",
+        "In-process LRU"
+      ],
+      "revisit_if": "p95 > 1s",
+      "supersedes": "0b6e4c1e-5f1a-4c1b-9a37-2c1d1f0a7e11"
+    },
+    {
+      "decided": "Use Redis",
+      "because": "It is already deployed",
+      "rejected": []
+    },
+    {
+      "decided": "Use Redis",
+      "because": "It is already deployed",
+      "rejected": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "f"
+      ]
+    },
+    {
+      "decided": "Use Redis",
+      "because": "It is already deployed",
+      "revisit_if": null
+    },
+    {
+      "decided": "Use Redis",
+      "because": "It is already deployed",
+      "supersedes": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    {
+      "decided": "Use Redis",
+      "because": "It is already deployed",
+      "supersedes": "not-a-uuid"
+    }
+  ],
+  "invalid": [
+    {
+      "json": {
+        "because": "It is already deployed"
+      },
+      "field": "decided"
+    },
+    {
+      "json": {
+        "decided": "Use Redis",
+        "because": ""
+      },
+      "field": "because"
+    },
+    {
+      "json": {
+        "decided": "Use Redis",
+        "because": "It is already deployed",
+        "rejected": [
+          "a",
+          "b",
+          "c",
+          "d",
+          "e",
+          "f",
+          "g"
+        ]
+      },
+      "field": "rejected"
+    },
+    {
+      "json": {
+        "decided": "Use Redis",
+        "because": "It is already deployed",
+        "rejected": "Memcached"
+      },
+      "field": "rejected"
+    },
+    {
+      "json": {
+        "decided": "Use Redis",
+        "because": "It is already deployed",
+        "rejected": [
+          "a",
+          2
+        ]
+      },
+      "field": "rejected[1]"
+    },
+    {
+      "json": {
+        "decided": "Use Redis",
+        "because": "It is already deployed",
+        "revisit_if": 5
+      },
+      "field": "revisit_if"
+    },
+    {
+      "json": {
+        "decided": "Use Redis",
+        "because": "It is already deployed",
+        "supersedes": " "
+      },
+      "field": "supersedes"
+    },
+    {
+      "json": {
+        "decided": "Use Redis",
+        "because": "It is already deployed",
+        "supersedes": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "field": "supersedes"
+    }
+  ]
+}

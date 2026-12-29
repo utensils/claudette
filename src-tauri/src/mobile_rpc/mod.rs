@@ -74,10 +74,11 @@ async fn areas(app: &AppHandle, method: &str, params: &Value) -> Option<Result<V
 }
 
 /// The `capabilities` reply a paired device gets: the record without the
-/// `doc.*` methods, which it cannot call (D14).
+/// methods only the local CLI may call (`doc.*`, D14, and `relay.stats`).
 fn remote_capabilities() -> Result<Value, String> {
     let mut reply = serde_json::to_value(capabilities_reply()).map_err(|e| e.to_string())?;
     crate::ipc_documents::hide_from_remote(&mut reply);
+    crate::ipc_local_cli::hide_from_remote(&mut reply);
     Ok(reply)
 }
 
@@ -146,10 +147,11 @@ mod tests {
         assert!(reply.get("role").is_none(), "{reply}");
     }
 
-    /// A paired device is never offered `doc.*` (D14), while the CLI's
-    /// record still lists them.
+    /// A paired device is never offered `doc.*` (D14) or `relay.stats`,
+    /// while the CLI's record still lists them.
     #[test]
-    fn a_paired_devices_reply_hides_the_document_methods() {
+    fn a_paired_devices_reply_hides_the_local_cli_only_methods() {
+        use claudette::remote_access::methods::LOCAL_CLI_ONLY_METHODS;
         let methods = |v: &Value| -> Vec<String> {
             v["methods"]
                 .as_array()
@@ -164,10 +166,12 @@ mod tests {
         let remote = methods(&handshake("capabilities").unwrap().unwrap());
         assert!(!remote.iter().any(|m| m.starts_with("doc.")), "{remote:?}");
         assert!(remote.iter().any(|m| m == "capabilities"), "{remote:?}");
-        assert_eq!(
-            remote.len(),
-            cli.iter().filter(|m| !m.starts_with("doc.")).count()
-        );
+        for m in LOCAL_CLI_ONLY_METHODS {
+            assert!(cli.iter().any(|c| c == m), "{m} missing from the CLI's");
+            assert!(!remote.iter().any(|r| r == m), "{m} offered remotely");
+        }
+        // Nothing else is taken out.
+        assert_eq!(remote.len(), cli.len() - LOCAL_CLI_ONLY_METHODS.len());
     }
 
     /// Only mobile methods are taken from the IPC fall-through.

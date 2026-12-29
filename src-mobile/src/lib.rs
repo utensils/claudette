@@ -19,6 +19,7 @@ pub mod direct;
 pub mod link;
 pub mod relay;
 pub mod relay_commands;
+pub mod relay_push;
 pub mod state;
 pub mod storage;
 #[cfg(test)]
@@ -81,6 +82,9 @@ pub fn run() {
             relay_commands::relay_turn_off,
             relay_commands::relay_turn_on,
             relay_commands::relay_reset,
+            relay_commands::relay_push_enable,
+            relay_commands::relay_push_disable,
+            relay_commands::relay_push_wake,
             relay_commands::disconnect,
         ])
         .run(tauri::generate_context!())

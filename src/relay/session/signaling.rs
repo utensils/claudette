@@ -148,8 +148,9 @@ pub trait Signaling: Send + Sync + 'static {
     /// pin has been refreshed against the relay's current log (so a
     /// revoked or replaced device is not reached), and `host_device_id`
     /// is active in that refreshed log. Clients that cannot yet reach
-    /// other accounts refuse with [`RelayError::Unsupported`]; the real
-    /// relay client does until #1125.
+    /// other accounts refuse with [`RelayError::Unsupported`]. The real
+    /// relay client also requires the device to be shared with a team of
+    /// this account (#1125).
     async fn send_contact_connect_request(
         &self,
         host_account: Uuid,
@@ -223,6 +224,21 @@ impl Signaling for RelayClient {
         resume_session_id: Option<Uuid>,
     ) -> Result<PendingConnect, RelayError> {
         RelayClient::send_connect_request(self, host_device_id, resume_session_id).await
+    }
+
+    async fn send_contact_connect_request(
+        &self,
+        host_account: Uuid,
+        host_device_id: [u8; 32],
+        resume_session_id: Option<Uuid>,
+    ) -> Result<PendingConnect, RelayError> {
+        RelayClient::send_contact_connect_request(
+            self,
+            host_account,
+            host_device_id,
+            resume_session_id,
+        )
+        .await
     }
 
     async fn cancel_connect(&self, pending: &PendingConnect) -> Result<(), RelayError> {

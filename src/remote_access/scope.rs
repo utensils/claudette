@@ -129,6 +129,9 @@ pub const METHOD_SCOPES: &[(&str, MethodScope)] = &[
     ("list_chat_child_processes", MethodScope::Chat),
     ("list_child_runs", MethodScope::Chat),
     ("clear_attention", MethodScope::Chat),
+    // A chat named with it must be in that workspace, or the host drops it.
+    ("presence.update", MethodScope::Workspace),
+    ("presence.leave", MethodScope::NoHostData),
     // `mentioned_files` are confined to the session's worktree by the
     // hosts; inline attachments carry no ids.
     ("send_chat_message", MethodScope::Chat),
@@ -362,6 +365,12 @@ pub const EVENT_SCOPES: &[(&str, EventScope)] = &[
     ),
     (
         crate::ops::inbox::INBOX_CHANGED_EVENT,
+        EventScope::Ids(&[("workspace_id", WS)]),
+    ),
+    // One event per workspace; the chats its participants are in all
+    // belong to that workspace (the host drops any other).
+    (
+        crate::presence::PRESENCE_EVENT,
         EventScope::Ids(&[("workspace_id", WS)]),
     ),
     ("pty-output", EventScope::OwnTerminal),

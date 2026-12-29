@@ -1,0 +1,498 @@
+{
+  "valid": [
+    {
+      "items": [
+        {
+          "name": "lint",
+          "state": "done"
+        },
+        {
+          "name": "test",
+          "state": "Running",
+          "meta": "3m"
+        }
+      ]
+    },
+    [
+      {
+        "name": "lint",
+        "state": "done"
+      },
+      {
+        "name": "test",
+        "state": "Running",
+        "meta": "3m"
+      }
+    ],
+    {
+      "items": [
+        {
+          "name": "lint",
+          "state": "done"
+        },
+        {
+          "name": "test",
+          "state": "Running",
+          "meta": "3m"
+        }
+      ],
+      "caption": "CI"
+    },
+    [
+      {
+        "name": "x",
+        "state": "whatever",
+        "meta": 4
+      }
+    ]
+  ],
+  "invalid": [
+    {
+      "json": {
+        "items": [
+          {
+            "name": "lint"
+          }
+        ]
+      },
+      "field": "items[0].state"
+    },
+    {
+      "json": [],
+      "field": "items"
+    },
+    {
+      "json": {
+        "items": [
+          {
+            "state": "done"
+          }
+        ]
+      },
+      "field": "items[0].name"
+    },
+    {
+      "json": [
+        {
+          "name": "x",
+          "state": "done",
+          "meta": {}
+        }
+      ],
+      "field": "items[0].meta"
+    },
+    {
+      "json": {},
+      "field": "items"
+    },
+    {
+      "json": [
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        },
+        {
+          "name": "x",
+          "state": "done"
+        }
+      ],
+      "field": "items"
+    }
+  ]
+}

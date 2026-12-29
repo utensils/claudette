@@ -6,8 +6,11 @@ import {
   LINK_WINDOW_MS,
   LINKS_PER_WINDOW,
   MESSAGES_PER_SECOND,
+  RECEIVED_FRAME_ACCEPTS,
   createRateLimiter,
   documentFrameSrc,
+  type DocumentNamespace,
+  choiceActivation,
   hasUserActivation,
   isOpenLinkAttempt,
   parseDocumentFrameMessage,
@@ -22,6 +25,19 @@ export interface DocumentSelection {
    * selected: treat it as untrusted input (length-capped, nothing more).
    */
   quote: string;
+  documentId: string;
+  version: number;
+}
+
+/**
+ * Choose clicked in a document's choice block. Every field is written by the
+ * document (validated for type, length and control characters only): show
+ * it as quoted data, never act on it beyond a pill the user sends.
+ */
+export interface DocumentChoice {
+  optionId: string;
+  optionName: string;
+  caption: string;
   documentId: string;
   version: number;
 }
@@ -47,6 +63,13 @@ export interface DocumentFrameProps {
    */
   onOpenLink?: (url: string) => void;
   /**
+   * Called when the user clicks Choose in a choice block, only right after a
+   * gesture while this frame has focus. Without it, Choose in this frame
+   * does nothing (the library's review view, thumbnails). The fields are
+   * attacker-controlled (see `DocumentChoice`).
+   */
+  onChoice?: (choice: DocumentChoice) => void;
+  /**
    * `false` makes the frame a picture of the document: it reports its
    * height, but selection and open-link messages are ignored (no
    * confirmation, no callbacks), and the frame is out of the tab order.
@@ -54,12 +77,21 @@ export interface DocumentFrameProps {
    * sandbox are the same either way.
    */
   interactive?: boolean;
+  /**
+   * `"received"` loads a document received through the relay (D82) from its
+   * own namespace; `documentId` is then the received id. Same sandbox and
+   * message checks, and then only the kinds in `RECEIVED_FRAME_ACCEPTS` are
+   * acted on (D97): the frame reports its height, while selections, Choose
+   * picks and links are dropped, so `onSelection`, `onChoice` and
+   * `onOpenLink` are never called and no link confirmation is shown.
+   */
+  namespace?: DocumentNamespace;
 }
 
 /**
  * The only place an agent-written document is embedded. The document runs in
  * a sandboxed frame (`allow-scripts allow-popups`, opaque origin) served from
- * `claudette-doc://`, and can reach the app only by posting the three
+ * `claudette-doc://`, and can reach the app only by posting the four
  * validated messages in `documentFrameMessages.ts`. The app never posts
  * anything to the frame.
  */
@@ -71,23 +103,27 @@ export function DocumentFrame({
   autoHeight = false,
   onSelection,
   onOpenLink,
+  onChoice,
   interactive = true,
+  namespace = "documents",
 }: DocumentFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number | null>(null);
   const [pendingLink, setPendingLink] = useState<string | null>(null);
   const pendingLinkRef = useRef<string | null>(null);
   const src = useMemo(
-    () => documentFrameSrc(documentId, version, getHotkeyPlatform()),
-    [documentId, version],
+    () => documentFrameSrc(documentId, version, getHotkeyPlatform(), namespace),
+    [documentId, version, namespace],
   );
 
   // Keep the latest callbacks without re-subscribing on every render.
   const onSelectionRef = useRef(onSelection);
   const onOpenLinkRef = useRef(onOpenLink);
+  const onChoiceRef = useRef(onChoice);
   useEffect(() => {
     onSelectionRef.current = onSelection;
     onOpenLinkRef.current = onOpenLink;
+    onChoiceRef.current = onChoice;
   });
 
   useEffect(() => {
@@ -106,6 +142,9 @@ export function DocumentFrame({
       const linkAllowed = isOpenLinkAttempt(event.data) ? links.allow() : false;
       const message = parseDocumentFrameMessage(event, frameWindow, mounted);
       if (message === null) return;
+      // A received document is someone else's content: its frame is heard
+      // only for the kinds on the allowlist (D97), whatever the caller passed.
+      if (namespace === "received" && !RECEIVED_FRAME_ACCEPTS[message.kind]) return;
       switch (message.kind) {
         case "height":
           setHeight(message.height);
@@ -130,12 +169,31 @@ export function DocumentFrame({
           }
           break;
         }
+        case "choice": {
+          if (!interactive) return;
+          // Like a link, for a gesture in this frame just now, except that a
+          // webview without the activation API accepts it (see
+          // choiceActivation).
+          if (choiceActivation(navigator) === "inactive") {
+            console.debug("[documents] dropped a Choose pick: no recent user gesture");
+            return;
+          }
+          if (frameRef.current === null || document.activeElement !== frameRef.current) return;
+          onChoiceRef.current?.({
+            optionId: message.optionId,
+            optionName: message.optionName,
+            caption: message.caption,
+            documentId: message.documentId,
+            version: message.version,
+          });
+          break;
+        }
       }
     };
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [documentId, version, interactive]);
+  }, [documentId, version, interactive, namespace]);
 
   const closeLink = () => {
     pendingLinkRef.current = null;

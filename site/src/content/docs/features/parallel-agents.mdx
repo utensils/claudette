@@ -81,7 +81,7 @@ Click the **+** button next to any repository in the sidebar to create a new wor
 
 ## The Sidebar View Menu
 
-The filter button at the top of the sidebar opens the view menu. It decides which workspaces the sidebar shows and how it lays them out. Every choice is remembered across restarts.
+The filter button beside the sidebar's **Workspaces** heading opens the view menu. It decides which workspaces the sidebar shows and how it lays them out. Every choice is remembered across restarts.
 
 - **Projects**: show every project (**All projects**, the default) or only the ones you tick. Pick several to watch a few projects at once; untick the last one, or tick every project, to go back to all.
 - **Group by**: **Project** (the default) puts workspaces under their project. **PR** groups them by pull request state: merged, in review, draft, in progress, closed and archived. **Agent** groups them by what their agent is doing, with the same groups as the dashboard: needs you, running, to review, failed and idle, with archived workspaces last. **None** shows one flat list.
@@ -114,6 +114,8 @@ If you have a lot of apps installed, **Settings > Apps > Open-in menu** lets you
 The sidebar workspace menu's **Open in Terminal** action uses the detected terminal list too. Configure **Settings > Apps > Default terminal** to pin Ghostty, iTerm2, Alacritty, Warp, or another detected terminal; leave it on **Auto** to use the first detected terminal.
 
 Right-click any workspace in the sidebar for quick actions: rename, sleep, archive, copy the worktree path, open the worktree in your file manager, and so on. **Delete…**, at the bottom of the menu in red, removes the workspace for good: its worktree, branch and chat history. Before you confirm, it lists what would be lost, such as commits that aren't on the base branch and files with uncommitted changes. **Archive** keeps the branch and chat history, so you can restore the workspace later.
+
+Archiving removes the worktree from disk. If the worktree still has uncommitted or untracked files, Claudette keeps the directory so that work isn't lost, deletes only the files git ignores (build output such as `target/` or `node_modules`, and ignored files like `.env`), and reuses the directory when you restore the workspace.
 
 ## Sleeping Workspaces
 

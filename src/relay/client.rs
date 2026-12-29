@@ -43,6 +43,7 @@ use super::signaling::{
     RelayEvent, ReplayCache, VerifiedOffer, build_connect_request, build_connect_response,
     preverify_offer, verify_connect_answer,
 };
+use super::teams::TeamsState;
 use super::tokens::{Clock, TokenManager, TokenVault, token_account};
 use crate::db::Database;
 use crate::device_identity::{
@@ -132,8 +133,11 @@ impl RelaySettings {
 pub struct RelayDeps {
     pub http: Arc<dyn HttpBackend>,
     pub store: Arc<dyn SecretStore>,
-    /// Keychain account of the device identity (see
-    /// [`crate::device_identity::keychain_account`]).
+    /// The instance's base keychain account (see
+    /// [`crate::device_identity::keychain_account`]). The relay tokens are
+    /// filed under an account derived from it ([`token_account`]), and so
+    /// is the device key of each relay origin
+    /// ([`super::identities::identity_account`]): one key per relay.
     pub identity_account: String,
     pub db_path: PathBuf,
     pub app_version: String,
@@ -239,34 +243,39 @@ pub struct CreatedTicket {
     pub expires_in: u64,
 }
 
-struct Inner {
-    origin: RelayOrigin,
-    http: Arc<dyn HttpBackend>,
+// Fields the teams module (`super::teams`) reads are `pub(super)`.
+pub(super) struct Inner {
+    pub(super) origin: RelayOrigin,
+    pub(super) http: Arc<dyn HttpBackend>,
     /// `None` while the relay has been unreachable since start (degraded
     /// mode); filled by the retry task or the first call that needs it.
-    discovery: RwLock<Option<Discovery>>,
-    api: RelayApi,
-    identity: Arc<DeviceIdentity>,
+    pub(super) discovery: RwLock<Option<Discovery>>,
+    pub(super) api: RelayApi,
+    pub(super) identity: Arc<DeviceIdentity>,
     tokens: TokenManager,
-    pins: PinStore,
-    own_account: RwLock<Option<Uuid>>,
+    pub(super) pins: PinStore,
+    pub(super) own_account: RwLock<Option<Uuid>>,
     events: broadcast::Sender<RelayEvent>,
     presence: watch::Sender<Vec<OwnDevice>>,
     /// True while both `device:` and `user:` topics are joined and the last
     /// own-log resync succeeded.
-    ready: watch::Sender<bool>,
+    pub(super) ready: watch::Sender<bool>,
     tracker: std::sync::Mutex<PresenceTracker>,
     connectable: std::sync::Mutex<bool>,
     replay: ReplayCache,
     tickets: std::sync::Mutex<HashMap<Uuid, IssuedTicket>>,
-    app_version: String,
+    pub(super) app_version: String,
     channels_config: ChannelsConfig,
-    clock: Clock,
+    pub(super) clock: Clock,
+    /// Teams, team presence and teammates (`super::teams`, §12).
+    pub(super) teams: Arc<TeamsState>,
+    /// Receiving shared documents (`super::share`, §21).
+    pub(super) mailbox: Arc<super::share::MailboxState>,
 }
 
 /// A client for one relay.
 pub struct RelayClient {
-    inner: Arc<Inner>,
+    pub(super) inner: Arc<Inner>,
     channels: Mutex<Option<Arc<ChannelsClient>>>,
     pump: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -297,8 +306,9 @@ impl RelayClient {
         Self::start(settings, deps()?).await.map(Some)
     }
 
-    /// Discovery, then the device identity (created on first use), stored
-    /// tokens and the own pin. Does not open the control socket; see
+    /// Discovery, then this relay's device identity (created on first use;
+    /// one per relay origin, see [`super::identities`]), stored tokens and
+    /// the own pin. Does not open the control socket; see
     /// [`RelayClient::connect`].
     ///
     /// An unreachable relay does not fail the start: the client starts
@@ -322,7 +332,9 @@ impl RelayClient {
             |d| d.version,
         );
         let store = Arc::clone(&deps.store);
-        let account = deps.identity_account.clone();
+        // This relay's own key (#1176): database only, then the keychain.
+        let account =
+            super::identities::identity_account_at(&deps.db_path, &deps.identity_account, &origin)?;
         let identity = tokio::task::spawn_blocking(move || {
             DeviceIdentity::load_or_create_in(store.as_ref(), &account)
         })
@@ -365,6 +377,8 @@ impl RelayClient {
             app_version: deps.app_version,
             channels_config: deps.channels,
             clock,
+            teams: Arc::new(TeamsState::new()),
+            mailbox: Arc::new(super::share::MailboxState::new()),
         });
         inner.restore_own_account().await?;
         if inner.discovery.read().expect("lock").is_none() {
@@ -422,7 +436,7 @@ impl RelayClient {
         }
     }
 
-    async fn require_feature(
+    pub(super) async fn require_feature(
         &self,
         enabled: impl Fn(&Discovery) -> bool,
         name: &'static str,
@@ -683,6 +697,12 @@ impl RelayClient {
             auth,
         ));
         let rx = channels.subscribe();
+        self.inner
+            .teams
+            .start_worker(Arc::clone(&self.inner), &channels);
+        self.inner
+            .mailbox
+            .start_worker(Arc::clone(&self.inner), &channels);
         let pump = tokio::spawn(pump_events(
             Arc::clone(&self.inner),
             Arc::downgrade(&channels),
@@ -745,7 +765,7 @@ impl RelayClient {
         self.inner.presence.subscribe()
     }
 
-    async fn channels(&self) -> Result<Arc<ChannelsClient>, RelayError> {
+    pub(super) async fn channels(&self) -> Result<Arc<ChannelsClient>, RelayError> {
         self.channels
             .lock()
             .await
@@ -753,7 +773,7 @@ impl RelayClient {
             .ok_or(RelayError::NotConnected)
     }
 
-    async fn push(&self, event: &str, payload: Value) -> Result<Value, RelayError> {
+    pub(super) async fn push(&self, event: &str, payload: Value) -> Result<Value, RelayError> {
         let ch = self.channels().await?;
         ch.push(&self.inner.device_topic(), event, payload).await
     }
@@ -791,7 +811,7 @@ impl RelayClient {
         self.check_account_named(account_id, None).await
     }
 
-    async fn check_account_named(
+    pub(super) async fn check_account_named(
         &self,
         account_id: Uuid,
         display_name: Option<String>,
@@ -816,9 +836,17 @@ impl RelayClient {
         if Some(contact.account_id) == self.own_account() {
             return Err(RelayError::Mismatch("first contact with the own account"));
         }
+        // What a refused invite or a link's fingerprint decided about this
+        // account (§12.3, D71) holds here too.
+        super::teams::may_pin_first(&self.inner, contact.account_id, contact.log())?;
+        let pin =
+            self.inner
+                .pins
+                .pin_first(contact.log(), false, contact.display_name.as_deref())?;
         self.inner
             .pins
-            .pin_first(contact.log(), false, contact.display_name.as_deref())
+            .set_verified_by(contact.account_id, super::pins::VerifiedBy::Compared)?;
+        Ok(pin)
     }
 
     /// After a pinned account reported `identity_changed`: fetch its full
@@ -998,9 +1026,37 @@ impl RelayClient {
             reason,
             (self.inner.clock)(),
         )?;
-        self.push("device_log_append", json!({"entry": entry.to_wire()}))
+        let reply = self
+            .push("device_log_append", json!({"entry": entry.to_wire()}))
             .await?;
+        if device_id == self.inner.identity.public_identity().ed25519_public {
+            return self.pin_own_revoke(&pin, entry, &reply);
+        }
         self.refresh_own_log().await
+    }
+
+    /// After this device revoked itself: advance the own pin from the
+    /// relay's reply instead of a fetch. The relay revokes this device's
+    /// tokens and closes its socket with the append (§6.5), so the log
+    /// that shows the revocation can no longer be fetched. The reply must
+    /// name exactly the entry this device signed, and that entry must
+    /// extend `pin` under §6.3 like a served one. Anything else leaves the
+    /// pin as it was. The reply is the relay's claim that it appended the
+    /// entry, not proof: a relay that lies leaves this device signed out
+    /// while the account still lists it (§6.5, accepted).
+    fn pin_own_revoke(&self, pin: &Pin, entry: LogEntry, reply: &Value) -> Result<Pin, RelayError> {
+        let head: WireHead = serde_json::from_value(reply.get("head").cloned().unwrap_or_default())
+            .map_err(|e| RelayError::Protocol(format!("device_log_append head: {e}")))?;
+        if head.seq != entry.seq || head.hash != b64(&entry.hash()) {
+            return Err(RelayError::Mismatch("device_log_append head"));
+        }
+        // From the pinned head, as a fetch serves it (§6.6).
+        let mut served: Vec<LogEntry> = pin.log().entries().last().cloned().into_iter().collect();
+        served.push(entry);
+        match self.inner.pins.check(pin.account_id(), &served)? {
+            PinCheck::Pinned(pin) => Ok(pin),
+            PinCheck::Unpinned(_) => Err(RelayError::NotEnrolled),
+        }
     }
 
     // ---- Connect signalling (§8) ----
@@ -1117,6 +1173,8 @@ impl RelayClient {
     /// socket and stop the event task. Later calls reconnect only through
     /// [`Self::connect`].
     pub async fn close(&self) {
+        self.inner.teams.stop_worker();
+        self.inner.mailbox.stop_worker();
         if let Some(ch) = self.channels.lock().await.take() {
             match Arc::try_unwrap(ch) {
                 Ok(ch) => ch.shutdown().await,
@@ -1140,7 +1198,7 @@ fn check_head(log: &VerifiedLog, head: &WireHead) -> Result<(), RelayError> {
 
 impl Inner {
     /// The discovery document, fetching it if the client started offline.
-    async fn ensure_discovery(&self) -> Result<Discovery, RelayError> {
+    pub(super) async fn ensure_discovery(&self) -> Result<Discovery, RelayError> {
         if let Some(d) = self.discovery.read().expect("lock").clone() {
             return Ok(d);
         }
@@ -1149,7 +1207,7 @@ impl Inner {
         Ok(d)
     }
 
-    fn device_topic(&self) -> String {
+    pub(super) fn device_topic(&self) -> String {
         format!("device:{}", self.identity.public_identity().device_id())
     }
 
@@ -1194,7 +1252,7 @@ impl Inner {
 
     /// Run `f` with an access token; on a token error, rotate once and
     /// retry.
-    async fn with_token<T, F, Fut>(&self, f: F) -> Result<T, RelayError>
+    pub(super) async fn with_token<T, F, Fut>(&self, f: F) -> Result<T, RelayError>
     where
         F: Fn(Secret) -> Fut,
         Fut: std::future::Future<Output = Result<T, RelayError>>,
@@ -1251,7 +1309,7 @@ impl Inner {
     }
 }
 
-async fn fetch_log_with(
+pub(super) async fn fetch_log_with(
     inner: &Inner,
     ch: &ChannelsClient,
     account_id: Uuid,
@@ -1390,11 +1448,20 @@ async fn pump_events(
                     let _ = refresh_own_log_with(&inner, &ch).await;
                 }
                 let _ = inner.events.send(RelayEvent::Lagged { missed: n });
+                inner.teams.request_sync();
                 continue;
             }
             Err(broadcast::error::RecvError::Closed) => return,
         };
         let Some(ch) = channels.upgrade() else { return };
+        // Team topics and `team_*` pushes (§12); the rest falls through.
+        if inner.teams.observe(&ev, &device_topic, account_id) {
+            continue;
+        }
+        // `mailbox_item` pushes (§21.7); a device join asks for a listing.
+        if inner.mailbox.observe(&ev, &device_topic) {
+            continue;
+        }
         match ev {
             ChannelEvent::Connected | ChannelEvent::Disconnected => {
                 (device_joined, user_joined, log_ok) = (false, false, false);

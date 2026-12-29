@@ -20,6 +20,7 @@ export const PERMISSION_KEYS = [
   "open_prs",
   "mark_ready",
   "merge_after_approval",
+  "auto_approve_tasks",
 ] as const satisfies readonly (keyof FactoryPermissions)[];
 
 export const NO_PERMISSIONS: FactoryPermissions = {
@@ -27,6 +28,7 @@ export const NO_PERMISSIONS: FactoryPermissions = {
   open_prs: false,
   mark_ready: false,
   merge_after_approval: false,
+  auto_approve_tasks: false,
 };
 
 /** One row of the editable plan. `key` is stable across reorders; `after` holds the keys it waits for. */

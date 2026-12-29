@@ -558,9 +558,9 @@ describe("the model list", () => {
       ],
     });
     expect(options).toEqual([
-      { id: "anthropic/opus", backend_id: "anthropic", model: "opus", label: "Opus 5.5 · Claude Code" },
-      { id: "anthropic/sonnet", backend_id: "anthropic", model: "sonnet", label: "Sonnet 5 · Claude Code" },
-      { id: "anthropic/haiku", backend_id: "anthropic", model: "haiku", label: "Haiku 4.5 · Claude Code" },
+      { id: "anthropic/opus", backend_id: "anthropic", model: "opus", label: "Opus 5.6 · Claude Code" },
+      { id: "anthropic/sonnet", backend_id: "anthropic", model: "sonnet", label: "Sonnet 5.6 · Claude Code" },
+      { id: "anthropic/haiku", backend_id: "anthropic", model: "haiku", label: "Haiku 5.5 · Claude Code" },
       { id: "anthropic/claude-fable-5-2", backend_id: "anthropic", model: "claude-fable-5-2", label: "Fable 5.2 · Claude Code" },
       { id: "ollama/llama3", backend_id: "ollama", model: "llama3", label: "Llama 3 · Ollama" },
       { id: "ollama/qwen", backend_id: "ollama", model: "qwen", label: "Qwen · Ollama" },

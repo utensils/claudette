@@ -181,5 +181,16 @@
   "context_rename_factory_lead_disabled": "Renomear não está disponível para o líder de uma fábrica",
   "factory_unread_pill_one": "{{count}} concluído",
   "factory_unread_pill_other": "{{count}} concluídos",
-  "factory_unread_pill_aria": "Abrir o primeiro workspace de {{name}} com um turno concluído não visto"
+  "factory_unread_pill_aria": "Abrir o primeiro workspace de {{name}} com um turno concluído não visto",
+  "nav_aria": "Páginas",
+  "nav_dashboard": "Painel",
+  "nav_documents": "Documentos",
+  "nav_scheduled": "Agendados",
+  "nav_documents_count_one": "{{count}} documento",
+  "nav_documents_count_other": "{{count}} documentos",
+  "nav_scheduled_needs_you_one": "{{count}} precisa de você",
+  "nav_scheduled_needs_you_other": "{{count}} precisam de você",
+  "nav_scheduled_armed_one": "{{count}} ativo",
+  "nav_scheduled_armed_other": "{{count}} ativos",
+  "nav_row_name": "{{label}}, {{status}}"
 }

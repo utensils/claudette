@@ -55,6 +55,8 @@ impl SocketAuth for TestAuth {
                 url: self.relay.origin.http_url("/api/v1/socket/nonce"),
                 bearer: Some(self.token.clone()),
                 body: None,
+                binary: None,
+                limits: Default::default(),
             })
             .await
             .unwrap();

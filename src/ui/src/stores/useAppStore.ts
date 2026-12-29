@@ -8,6 +8,10 @@ import {
   createComposerDocRefsSlice,
   type ComposerDocRefsSlice,
 } from "./slices/composerDocRefsSlice";
+import {
+  createComposerPastedTextSlice,
+  type ComposerPastedTextSlice,
+} from "./slices/composerPastedTextSlice";
 import { create } from "zustand";
 import { setRemoteRoutingResolver } from "../services/tauri/remoteRouting";
 import {
@@ -59,6 +63,11 @@ import {
 } from "./slices/repositoriesSlice";
 import { createRemoteSlice, type RemoteSlice } from "./slices/remoteSlice";
 import { createRelaySlice, type RelaySlice } from "./slices/relaySlice";
+import {
+  createReceivedDocumentsSlice,
+  type ReceivedDocumentsSlice,
+} from "./slices/receivedDocumentsSlice";
+import { createPresenceSlice, type PresenceSlice } from "./slices/presenceSlice";
 import { createScmSlice, type ScmSlice } from "./slices/scmSlice";
 import {
   createPinnedPromptsSlice,
@@ -72,6 +81,10 @@ import {
   createSchedulingSlice,
   type SchedulingSlice,
 } from "./slices/schedulingSlice";
+import {
+  createClaudeAccountsSlice,
+  type ClaudeAccountsSlice,
+} from "./slices/claudeAccountsSlice";
 import {
   createSessionDirsSlice,
   type SessionDirsSlice,
@@ -127,6 +140,7 @@ export type AppState = RepositoriesSlice &
   ChildRunsSlice &
   DocumentsSlice &
   ComposerDocRefsSlice &
+  ComposerPastedTextSlice &
   AgentInteractionSlice &
   CheckpointsSlice &
   NotificationsSlice &
@@ -142,9 +156,12 @@ export type AppState = RepositoriesSlice &
   SchedulingSlice &
   FactorySlice &
   SessionDirsSlice &
+  ClaudeAccountsSlice &
   SettingsSlice &
   RemoteSlice &
   RelaySlice &
+  ReceivedDocumentsSlice &
+  PresenceSlice &
   SystemSlice &
   TabOrderSlice &
   WorkspaceClaudeFlagsSlice;
@@ -161,6 +178,7 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createChildRunsSlice(...a),
   ...createDocumentsSlice(...a),
   ...createComposerDocRefsSlice(...a),
+  ...createComposerPastedTextSlice(...a),
   ...createAgentInteractionSlice(...a),
   ...createCheckpointsSlice(...a),
   ...createNotificationsSlice(...a),
@@ -176,9 +194,12 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createSchedulingSlice(...a),
   ...createFactorySlice(...a),
   ...createSessionDirsSlice(...a),
+  ...createClaudeAccountsSlice(...a),
   ...createSettingsSlice(...a),
   ...createRemoteSlice(...a),
   ...createRelaySlice(...a),
+  ...createReceivedDocumentsSlice(...a),
+  ...createPresenceSlice(...a),
   ...createSystemSlice(...a),
   ...createTabOrderSlice(...a),
   ...createWorkspaceClaudeFlagsSlice(...a),

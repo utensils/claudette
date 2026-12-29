@@ -50,6 +50,9 @@ defmodule ClaudetteRelay.MixProject do
       {:bandit, "~> 1.5"},
       # OIDC relying party (OpenID-certified, Erlang Ecosystem Foundation). JOSE comes with it.
       {:oidcc, "~> 3.9"},
+      # Content-free push wakes over APNs and FCM (PROTOCOL.md 13). Goth (FCM
+      # OAuth) comes with it. Only started when the operator supplies credentials.
+      {:pigeon, "~> 2.1"},
       # Test-only WebSocket client for the control socket and the pipe.
       {:mint_web_socket, "~> 1.0", only: :test}
     ]

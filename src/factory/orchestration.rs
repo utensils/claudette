@@ -480,6 +480,7 @@ pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>
             super::review_merge::REVIEW_GROUP_RESOLVED,
             super::stall::RUN_SILENT,
             super::review_rounds::REVIEW_ROUND_RESOLVED,
+            super::state_machine::TASK_READY_TO_INTEGRATE,
         ],
         WAKE_BATCH_LIMIT,
     )?;
@@ -488,10 +489,14 @@ pub fn pending_wake(db: &Database, factory_id: &str) -> Result<Option<WakeBatch>
     };
     let through_event_id = last.id;
     let attention = attention_lines(db, factory_id, cursor, &events)?;
+    let suppressed = super::state_machine::suppressed_event_ids(db, factory_id)?;
     // Two reads for every group of the factory, not per event.
     let groups = super::review_merge::GroupIndex::load(db, factory_id)?;
     let mut items = Vec::new();
     for event in &events {
+        if suppressed.contains(&event.id) {
+            continue;
+        }
         match note_key(event) {
             Some(RUN_ATTENTION_CLEARED) => continue,
             Some(RUN_NEEDS_ATTENTION) if !attention.contains(&event.id) => continue,
@@ -674,6 +679,9 @@ fn wake_item(
     }
     if note_key(event) == Some(super::review_rounds::REVIEW_ROUND_RESOLVED) {
         return super::review_rounds::resolve::wake_item(db, event);
+    }
+    if note_key(event) == Some(super::state_machine::TASK_READY_TO_INTEGRATE) {
+        return super::state_machine::ready_to_integrate_wake_item(db, event);
     }
     let Some(run_id) = event.run_id.as_deref() else {
         return Ok(None);

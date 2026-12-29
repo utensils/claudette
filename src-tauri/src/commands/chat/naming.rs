@@ -1,12 +1,13 @@
 use tauri::{AppHandle, Emitter};
 
-use claudette::agent;
+use claudette::agent::{self, NamingTarget};
 use claudette::db::Database;
 use claudette::env::WorkspaceEnv;
 use claudette::git;
 
-/// Background task: generate a descriptive branch name via Haiku and rename
-/// the workspace's branch + DB record. All failures are non-fatal.
+/// Background task: generate a descriptive branch name via the active model
+/// group's naming model and rename the workspace's branch + DB record. All
+/// failures are non-fatal.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn try_auto_rename(
     ws_id: &str,
@@ -18,13 +19,15 @@ pub(crate) async fn try_auto_rename(
     db_path: &std::path::Path,
     app: &AppHandle,
     ws_env: &WorkspaceEnv,
+    naming_target: &NamingTarget,
 ) {
-    // Ask Haiku for a branch name slug.
-    let slug = match agent::generate_branch_name(
+    // Ask the active model group's naming model for a branch name slug.
+    let slug = match agent::generate_branch_name_with_target(
         prompt,
         worktree_path,
         branch_rename_preferences,
         Some(ws_env),
+        naming_target,
     )
     .await
     {
@@ -33,6 +36,8 @@ pub(crate) async fn try_auto_rename(
             tracing::warn!(
                 target: "claudette::chat",
                 workspace_id = %ws_id,
+                harness = ?naming_target.runtime.harness,
+                naming_model = naming_target.model.as_deref().unwrap_or("<default>"),
                 error = %e,
                 "auto-rename: generate_branch_name failed",
             );
@@ -135,9 +140,10 @@ pub(crate) async fn try_auto_rename(
     );
 }
 
-/// Background task: ask Haiku for a short session name and persist it. All
-/// failures are non-fatal — if Haiku is unavailable or the user has already
-/// renamed the session, the `New chat` default stays in place.
+/// Background task: ask the active model group's naming model for a short
+/// session name and persist it. All failures are non-fatal — if naming fails
+/// or the user has already renamed the session, the `New chat` default stays
+/// in place.
 pub(crate) async fn try_generate_session_name(
     session_id: &str,
     worktree_path: &str,
@@ -145,10 +151,28 @@ pub(crate) async fn try_generate_session_name(
     db_path: &std::path::Path,
     app: &AppHandle,
     ws_env: &WorkspaceEnv,
+    naming_target: &NamingTarget,
 ) {
-    let name = match agent::generate_session_name(prompt, worktree_path, Some(ws_env)).await {
+    let name = match agent::generate_session_name_with_target(
+        prompt,
+        worktree_path,
+        Some(ws_env),
+        naming_target,
+    )
+    .await
+    {
         Ok(n) => n,
-        Err(_) => return,
+        Err(e) => {
+            tracing::warn!(
+                target: "claudette::chat",
+                session_id = %session_id,
+                harness = ?naming_target.runtime.harness,
+                naming_model = naming_target.model.as_deref().unwrap_or("<default>"),
+                error = %e,
+                "auto-rename: generate_session_name failed",
+            );
+            return;
+        }
     };
 
     let db = match Database::open(db_path) {

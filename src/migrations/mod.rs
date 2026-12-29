@@ -375,6 +375,26 @@ pub const MIGRATIONS: &[Migration] = &[
         legacy_version: None,
     },
     Migration {
+        id: "20261209231521_document_lifecycle",
+        sql: include_str!("20261209231521_document_lifecycle.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210011606_document_decisions",
+        sql: include_str!("20261210011606_document_decisions.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261217020516_claude_accounts",
+        sql: include_str!("20261217020516_claude_accounts.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261218194012_factory_task_roles",
+        sql: include_str!("20261218194012_factory_task_roles.sql"),
+        legacy_version: None,
+    },
+    Migration {
         id: "20261209101027_relay_pins",
         sql: include_str!("20261209101027_relay_pins.sql"),
         legacy_version: None,
@@ -382,6 +402,66 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         id: "20261209184654_relay_person_grants",
         sql: include_str!("20261209184654_relay_person_grants.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261209204519_chat_attributions",
+        sql: include_str!("20261209204519_chat_attributions.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210004041_relay_contact_trust",
+        sql: include_str!("20261210004041_relay_contact_trust.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210023114_relay_path_stats",
+        sql: include_str!("20261210023114_relay_path_stats.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210041000_relay_binding_confirmed",
+        sql: include_str!("20261210041000_relay_binding_confirmed.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210041100_relay_invite_proposal_team",
+        sql: include_str!("20261210041100_relay_invite_proposal_team.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210041200_relay_invite_proposal_members",
+        sql: include_str!("20261210041200_relay_invite_proposal_members.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210041300_relay_known_teams",
+        sql: include_str!("20261210041300_relay_known_teams.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210172517_relay_identity_per_origin",
+        sql: include_str!("20261210172517_relay_identity_per_origin.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210180939_relay_pages",
+        sql: include_str!("20261210180939_relay_pages.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210194627_relay_shares",
+        sql: include_str!("20261210194627_relay_shares.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261210212525_relay_received_sender_root",
+        sql: include_str!("20261210212525_relay_received_sender_root.sql"),
+        legacy_version: None,
+    },
+    Migration {
+        id: "20261222153034_factory_workspace_holds",
+        sql: include_str!("20261222153034_factory_workspace_holds.sql"),
         legacy_version: None,
     },
 ];

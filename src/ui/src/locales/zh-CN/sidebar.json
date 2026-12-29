@@ -181,5 +181,16 @@
   "context_rename_factory_lead_disabled": "工厂负责人不能重命名",
   "factory_unread_pill_one": "{{count}} 个已完成",
   "factory_unread_pill_other": "{{count}} 个已完成",
-  "factory_unread_pill_aria": "打开 {{name}} 中第一个有未查看完成结果的工作区"
+  "factory_unread_pill_aria": "打开 {{name}} 中第一个有未查看完成结果的工作区",
+  "nav_aria": "页面",
+  "nav_dashboard": "仪表盘",
+  "nav_documents": "文档",
+  "nav_scheduled": "已计划",
+  "nav_documents_count_one": "{{count}} 个文档",
+  "nav_documents_count_other": "{{count}} 个文档",
+  "nav_scheduled_needs_you_one": "{{count}} 项需要你处理",
+  "nav_scheduled_needs_you_other": "{{count}} 项需要你处理",
+  "nav_scheduled_armed_one": "{{count}} 项已启用",
+  "nav_scheduled_armed_other": "{{count}} 项已启用",
+  "nav_row_name": "{{label}}，{{status}}"
 }

@@ -9,6 +9,8 @@ import {
 
 describe("subagentModelLabel", () => {
   it("names the current Claude models", () => {
+    expect(subagentModelLabel("claude-opus-5-6")).toBe("Opus 5.6");
+    expect(subagentModelLabel("claude-sonnet-5-6")).toBe("Sonnet 5.6");
     expect(subagentModelLabel("claude-opus-5-5")).toBe("Opus 5.5");
     expect(subagentModelLabel("claude-sonnet-5-5")).toBe("Sonnet 5.5");
     expect(subagentModelLabel("claude-haiku-5-5")).toBe("Haiku 5.5");

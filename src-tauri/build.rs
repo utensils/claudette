@@ -11,11 +11,99 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     generate_bundle_icons();
+    embed_block_kit();
 
     #[cfg(target_os = "macos")]
     compile_platform_speech_swift();
 
     tauri_build::build();
+}
+
+/// Where `bun run build:kit` writes the documents' block kit.
+const KIT_PATH: &str = "../src/ui/dist-kit/blocks.js";
+
+/// Release-profile opt-out from embedding the kit; see [`embed_block_kit`].
+const SKIP_KIT_ENV: &str = "CLAUDETTE_SKIP_BLOCK_KIT";
+
+/// The eleven custom elements the kit must define (rich blocks spec).
+const KIT_TAGS: [&str; 11] = [
+    "cd-callout",
+    "cd-choice",
+    "cd-decision",
+    "cd-plan",
+    "cd-compare",
+    "cd-annotate",
+    "cd-code",
+    "cd-metrics",
+    "cd-chart",
+    "cd-table",
+    "cd-status",
+];
+
+/// Release builds (no `debug_assertions`) embed the block kit that documents
+/// load from `claudette-doc://kit/blocks.js`, and emit `cfg(kit_embedded)`,
+/// the one signal `doc_kit.rs` keys off. A release build without a built kit
+/// fails here rather than shipping documents whose blocks never draw; the
+/// packaging builds run `bun run build:kit` in `beforeBuildCommand`.
+///
+/// Debug builds (`make dev`, `cargo check`, `cargo test`, CI's Rust jobs)
+/// embed nothing and need no frontend build: they read the file at request
+/// time, so a rebuilt kit shows on the next document load.
+///
+/// [`SKIP_KIT_ENV`] is the one opt-out for release-profile builds that never
+/// ship a binary: the Nix flake's deps-only and clippy derivations, which
+/// have no frontend. The packaged app (`nix build`, `cargo tauri build`)
+/// must never set it; a binary built with it serves no kit.
+fn embed_block_kit() {
+    println!("cargo:rustc-check-cfg=cfg(kit_embedded)");
+    // Debug builds track nothing here: a missing kit counts as changed and
+    // would rerun this script (and swiftc) on every build, and `make dev`
+    // rebuilds the kit on each start.
+    if std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some() {
+        return;
+    }
+    println!("cargo:rerun-if-env-changed={SKIP_KIT_ENV}");
+    println!("cargo:rerun-if-changed={KIT_PATH}");
+    if std::env::var_os(SKIP_KIT_ENV).is_some_and(|v| v == "1") {
+        println!(
+            "cargo:warning={SKIP_KIT_ENV}=1: not embedding the documents block kit (deps-only/check builds only)"
+        );
+        return;
+    }
+    let manifest_dir = PathBuf::from(
+        std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set during build"),
+    );
+    let kit_path = manifest_dir.join(KIT_PATH);
+    let kit = std::fs::read_to_string(&kit_path).unwrap_or_else(|e| {
+        panic!(
+            "the documents block kit is missing ({}: {e}). Run `cd src/ui && bun run build:kit` \
+             before a release build.",
+            kit_path.display()
+        )
+    });
+    let missing: Vec<&str> = KIT_TAGS
+        .iter()
+        .copied()
+        // The minifier may quote with `"`, `'` or a backtick.
+        .filter(|tag| {
+            !['"', '\'', '`']
+                .iter()
+                .any(|q| kit.contains(&format!("{q}{tag}{q}")))
+        })
+        .collect();
+    if kit.trim().is_empty() || !missing.is_empty() {
+        panic!(
+            "the documents block kit at {} is empty or does not define {missing:?}. \
+             Rebuild it with `cd src/ui && bun run build:kit`.",
+            kit_path.display()
+        );
+    }
+    if kit.to_ascii_lowercase().contains("</script") {
+        panic!("the documents block kit contains `</script`, so it cannot be inlined on export");
+    }
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR is set during build"));
+    std::fs::write(out.join("blocks.js"), kit).expect("write the block kit to OUT_DIR");
+    println!("cargo:rustc-cfg=kit_embedded");
 }
 
 // Regenerates the platform-specific bundle icons (`32x32.png`, `128x128.png`,

@@ -1,0 +1,444 @@
+{
+  "valid": [
+    {
+      "caption": "Rollout",
+      "unit": "day",
+      "steps": [
+        {
+          "name": "Build",
+          "start": 0,
+          "days": 3
+        },
+        {
+          "name": "Ship",
+          "start": "Thu",
+          "days": 1,
+          "visible": true
+        }
+      ]
+    },
+    {
+      "caption": "Quarter",
+      "unit": "week",
+      "steps": [
+        {
+          "name": "Design",
+          "start": 0,
+          "weeks": 2
+        },
+        {
+          "name": "Build",
+          "start": 2,
+          "weeks": 12
+        }
+      ]
+    },
+    {
+      "caption": "Rollout",
+      "unit": "day",
+      "steps": [
+        {
+          "name": "s0",
+          "start": 0,
+          "days": 14
+        },
+        {
+          "name": "s1",
+          "start": 1,
+          "days": 14
+        },
+        {
+          "name": "s2",
+          "start": 2,
+          "days": 14
+        },
+        {
+          "name": "s3",
+          "start": 3,
+          "days": 14
+        },
+        {
+          "name": "s4",
+          "start": 4,
+          "days": 14
+        },
+        {
+          "name": "s5",
+          "start": 5,
+          "days": 14
+        },
+        {
+          "name": "s6",
+          "start": 6,
+          "days": 14
+        },
+        {
+          "name": "s7",
+          "start": 7,
+          "days": 14
+        },
+        {
+          "name": "s8",
+          "start": 8,
+          "days": 14
+        },
+        {
+          "name": "s9",
+          "start": 9,
+          "days": 14
+        },
+        {
+          "name": "s10",
+          "start": 10,
+          "days": 14
+        },
+        {
+          "name": "s11",
+          "start": 11,
+          "days": 14
+        }
+      ]
+    },
+    {
+      "caption": "Rollout",
+      "unit": "day",
+      "steps": [
+        {
+          "name": "x",
+          "start": 1.0,
+          "days": 2.0
+        }
+      ]
+    },
+    {
+      "caption": "Rollout",
+      "unit": "day",
+      "steps": [
+        {
+          "name": "x",
+          "start": "Sun",
+          "days": 1,
+          "visible": false
+        },
+        {
+          "name": "y",
+          "start": "Mon",
+          "days": 1,
+          "visible": null
+        }
+      ]
+    }
+  ],
+  "invalid": [
+    {
+      "json": {
+        "unit": "day",
+        "steps": [
+          {
+            "name": "Build",
+            "start": 0,
+            "days": 3
+          },
+          {
+            "name": "Ship",
+            "start": "Thu",
+            "days": 1,
+            "visible": true
+          }
+        ]
+      },
+      "field": "caption"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "month",
+        "steps": [
+          {
+            "name": "Build",
+            "start": 0,
+            "days": 3
+          },
+          {
+            "name": "Ship",
+            "start": "Thu",
+            "days": 1,
+            "visible": true
+          }
+        ]
+      },
+      "field": "unit"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "day",
+        "steps": []
+      },
+      "field": "steps"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "day",
+        "steps": [
+          {
+            "name": "s0",
+            "start": 0,
+            "days": 1
+          },
+          {
+            "name": "s1",
+            "start": 1,
+            "days": 1
+          },
+          {
+            "name": "s2",
+            "start": 2,
+            "days": 1
+          },
+          {
+            "name": "s3",
+            "start": 3,
+            "days": 1
+          },
+          {
+            "name": "s4",
+            "start": 4,
+            "days": 1
+          },
+          {
+            "name": "s5",
+            "start": 5,
+            "days": 1
+          },
+          {
+            "name": "s6",
+            "start": 6,
+            "days": 1
+          },
+          {
+            "name": "s7",
+            "start": 7,
+            "days": 1
+          },
+          {
+            "name": "s8",
+            "start": 8,
+            "days": 1
+          },
+          {
+            "name": "s9",
+            "start": 9,
+            "days": 1
+          },
+          {
+            "name": "s10",
+            "start": 10,
+            "days": 1
+          },
+          {
+            "name": "s11",
+            "start": 11,
+            "days": 1
+          },
+          {
+            "name": "s12",
+            "start": 12,
+            "days": 1
+          }
+        ]
+      },
+      "field": "steps"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "day",
+        "steps": [
+          {
+            "name": "x",
+            "start": -1,
+            "days": 1
+          }
+        ]
+      },
+      "field": "steps[0].start"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "day",
+        "steps": [
+          {
+            "name": "x",
+            "start": 1.5,
+            "days": 1
+          }
+        ]
+      },
+      "field": "steps[0].start"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "day",
+        "steps": [
+          {
+            "name": "x",
+            "start": "Monday",
+            "days": 1
+          }
+        ]
+      },
+      "field": "steps[0].start"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "day",
+        "steps": [
+          {
+            "name": "x",
+            "days": 1
+          }
+        ]
+      },
+      "field": "steps[0].start"
+    },
+    {
+      "json": {
+        "caption": "Quarter",
+        "unit": "week",
+        "steps": [
+          {
+            "name": "x",
+            "start": "Mon",
+            "weeks": 1
+          }
+        ]
+      },
+      "field": "steps[0].start"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "day",
+        "steps": [
+          {
+            "name": "x",
+            "start": 0
+          }
+        ]
+      },
+      "field": "steps[0].days"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "day",
+        "steps": [
+          {
+            "name": "x",
+            "start": 0,
+            "days": 15
+          }
+        ]
+      },
+      "field": "steps[0].days"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "day",
+        "steps": [
+          {
+            "name": "x",
+            "start": 0,
+            "days": 0
+          }
+        ]
+      },
+      "field": "steps[0].days"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "day",
+        "steps": [
+          {
+            "name": "x",
+            "start": 0,
+            "days": 2,
+            "weeks": 1
+          }
+        ]
+      },
+      "field": "steps[0].weeks"
+    },
+    {
+      "json": {
+        "caption": "Quarter",
+        "unit": "week",
+        "steps": [
+          {
+            "name": "x",
+            "start": 0,
+            "weeks": 13
+          }
+        ]
+      },
+      "field": "steps[0].weeks"
+    },
+    {
+      "json": {
+        "caption": "Quarter",
+        "unit": "week",
+        "steps": [
+          {
+            "name": "x",
+            "start": 0,
+            "days": 3,
+            "weeks": 1
+          }
+        ]
+      },
+      "field": "steps[0].days"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "day",
+        "steps": [
+          {
+            "name": "x",
+            "start": 0,
+            "days": 1,
+            "visible": true
+          },
+          {
+            "name": "y",
+            "start": 1,
+            "days": 1,
+            "visible": true
+          }
+        ]
+      },
+      "field": "steps[1].visible"
+    },
+    {
+      "json": {
+        "caption": "Rollout",
+        "unit": "day",
+        "steps": [
+          {
+            "name": "",
+            "start": 0,
+            "days": 1
+          }
+        ]
+      },
+      "field": "steps[0].name"
+    }
+  ]
+}

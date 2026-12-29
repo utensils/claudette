@@ -538,8 +538,9 @@ export const MARKDOWN_COMPONENTS: Components = {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   pre: ({ node, children, ...props }) => {
     // Detect ```mermaid fences and route them to MermaidBlock instead of
-    // the syntax-highlighted code path, and ```metrics / ```chart /
-    // ```table / ```status fences to RichBlock. We introspect the `<code>`
+    // the syntax-highlighted code path, and the rich block fences
+    // (metrics, chart, table, status, callout, choice, decision, plan, compare,
+    // annotate, code) to RichBlock. We introspect the `<code>`
     // child's className because by the time we reach `pre`, react-markdown
     // has already produced React elements — the original AST node is opaque.
     const codeChild = React.Children.toArray(children).find(

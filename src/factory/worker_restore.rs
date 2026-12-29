@@ -3,9 +3,9 @@
 //! (D41). Never a fresh workspace from the base branch.
 //!
 //! Archiving removes the worktree without force, so one with untracked or
-//! modified files stays on disk while its row is archived. `git worktree
-//! add` then refuses the path. Such a survivor is adopted when git itself
-//! says it is this repository's worktree on the workspace's branch.
+//! modified files stays on disk (minus its git-ignored files) while its row
+//! is archived. Such a survivor is adopted when git itself says it is this
+//! repository's worktree on the workspace's branch.
 
 use std::path::Path;
 
@@ -89,6 +89,11 @@ pub async fn restore_archived(
             "its workspace is no longer archived (deleted, or being restored)".into(),
         ));
     }
+    // `restore` reuses a worktree the archive kept; ask first so the
+    // result can say the uncommitted work came along.
+    let adopted = git::kept_worktree(&repo_path, &branch, &expected.to_string_lossy())
+        .await
+        .is_some();
     let restore_error = match ops_workspace::restore(
         &mut db,
         hooks,
@@ -102,13 +107,13 @@ pub async fn restore_archived(
                 workspace_id: out.workspace.id,
                 worktree_path: out.worktree_path,
                 branch_name: out.workspace.branch_name,
-                adopted: false,
+                adopted,
             });
         }
         Err(e) => e.to_string(),
     };
-    let why = match surviving_worktree(&repo_path, &expected, &branch).await {
-        Survivor::Ours(path) => {
+    let why = match git::surviving_worktree(&repo_path, &expected, &branch).await {
+        git::Survivor::Ours(path) => {
             match db.update_workspace_status(workspace_id, &WorkspaceStatus::Active, Some(&path)) {
                 Ok(()) => {
                     hooks.workspace_changed(workspace_id, WorkspaceChangeKind::Restored);
@@ -122,8 +127,8 @@ pub async fn restore_archived(
                 Err(e) => e.to_string(),
             }
         }
-        Survivor::None => restore_error,
-        Survivor::NotOurs(why) => format!("{why} ({restore_error})"),
+        git::Survivor::None => restore_error,
+        git::Survivor::NotOurs(why) => format!("{why} ({restore_error})"),
     };
     if let Err(rollback) =
         db.update_workspace_status(workspace_id, &WorkspaceStatus::Archived, None)
@@ -140,82 +145,6 @@ pub async fn restore_archived(
     Err(RestoreError::Failed(format!(
         "its worktree on `{branch}` could not be re-created: {why}"
     )))
-}
-
-/// What is at the path a restore wanted.
-enum Survivor {
-    /// Nothing: the restore failed for another reason.
-    None,
-    /// This repository's worktree on the workspace's branch (its canonical
-    /// path).
-    Ours(String),
-    /// Something that must not be taken over, and why.
-    NotOurs(String),
-}
-
-/// Whether `expected` holds a worktree that survived the archive. The path
-/// alone proves nothing: the repository must list it as one of its
-/// worktrees on `branch`, and git run inside it must agree (the same main
-/// worktree, the same branch).
-async fn surviving_worktree(repo_path: &str, expected: &Path, branch: &str) -> Survivor {
-    if !expected.exists() {
-        return Survivor::None;
-    }
-    let shown = expected.display();
-    let Ok(canonical) = expected.canonicalize() else {
-        return Survivor::NotOurs(format!("{shown} is in the way and cannot be read"));
-    };
-    // `restore` has just pruned, so every entry listed has a live checkout.
-    let listed = match git::list_worktrees(repo_path).await {
-        Ok(list) => list,
-        Err(e) => {
-            return Survivor::NotOurs(format!("the repository's worktrees are unreadable: {e}"));
-        }
-    };
-    let Some(entry) = listed.iter().find(|w| {
-        Path::new(&w.path)
-            .canonicalize()
-            .is_ok_and(|p| p == canonical)
-    }) else {
-        return Survivor::NotOurs(format!(
-            "{shown} is in the way and is not a worktree of this repository"
-        ));
-    };
-    if entry.branch.as_deref() != Some(branch) {
-        return Survivor::NotOurs(format!(
-            "the worktree left at {shown} is on {}, not `{branch}`",
-            entry
-                .branch
-                .as_deref()
-                .map_or("a detached HEAD".to_string(), |b| format!("`{b}`"))
-        ));
-    }
-    let same = |a: &str, b: &Path| Path::new(a).canonicalize().is_ok_and(|p| p == b);
-    let path = crate::path::strip_verbatim_prefix(&canonical.to_string_lossy()).to_string();
-    // Asked from inside the directory. The full ref from the worktree list,
-    // not an abbreviated name: a tag named like the branch changes those.
-    let inside = match git::list_worktrees(&path).await {
-        Ok(list) => list,
-        Err(e) => {
-            return Survivor::NotOurs(format!("the worktree left at {shown} is unreadable: {e}"));
-        }
-    };
-    let same_repository = match (listed.first(), inside.first()) {
-        (Some(ours), Some(theirs)) => Path::new(&ours.path)
-            .canonicalize()
-            .is_ok_and(|main| same(&theirs.path, &main)),
-        _ => false,
-    };
-    let on_branch = inside
-        .iter()
-        .any(|w| same(&w.path, &canonical) && w.branch.as_deref() == Some(branch));
-    if same_repository && on_branch {
-        Survivor::Ours(path)
-    } else {
-        Survivor::NotOurs(format!(
-            "git inside {shown} does not report this repository's worktree on `{branch}`"
-        ))
-    }
 }
 
 #[cfg(test)]

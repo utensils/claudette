@@ -49,7 +49,9 @@ const serviceMocks = vi.hoisted(() => ({
   getAppSetting: vi.fn((_key: string) => Promise.resolve(null as string | null)),
   setAppSetting: vi.fn(() => Promise.resolve()),
   deleteAppSetting: vi.fn(() => Promise.resolve()),
-  listAppSettingsWithPrefix: vi.fn(() => Promise.resolve([])),
+  listAppSettingsWithPrefix: vi.fn((_prefix: string) =>
+    Promise.resolve([] as [string, string][]),
+  ),
   listAgentBackends: vi.fn(() =>
     Promise.resolve({
       backends: [] as AgentBackendConfig[],
@@ -157,6 +159,10 @@ vi.mock("../../../stores/useAppStore", () => {
 });
 
 vi.mock("../../../services/tauri", () => serviceMocks);
+
+vi.mock("../../auth/ClaudeAccountsSetting", () => ({
+  ClaudeAccountsSetting: () => null,
+}));
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, callback: (event: { payload: unknown }) => void) => {
@@ -964,5 +970,91 @@ describe("ModelSettings", () => {
       messageId: "assistant-1",
       error: "Not logged in · Please run /login",
     });
+  });
+
+  it("lets each model group configure its workspace naming model independently", async () => {
+    const anthropic = backend({
+      id: "anthropic",
+      label: "Claude Code",
+      kind: "anthropic",
+      default_model: "opus",
+      model_discovery: false,
+    });
+    const antigravity = backend({
+      id: "antigravity",
+      label: "Antigravity",
+      kind: "antigravity",
+      default_model: "gemini-4-neon",
+      model_discovery: true,
+      discovered_models: [
+        { id: "gemini-4-neon", label: "Gemini 4 Neon", context_window_tokens: 1_048_576, discovered: true },
+        { id: "gemini-4-carbon", label: "Gemini 4 Carbon", context_window_tokens: 1_048_576, discovered: true },
+      ],
+    });
+    appStore.antigravityEnabled = true;
+    appStore.agentBackends = [anthropic, antigravity];
+    serviceMocks.listAgentBackends.mockResolvedValue({
+      backends: [anthropic, antigravity],
+      default_backend_id: "anthropic",
+      warnings: [],
+    });
+    serviceMocks.listAppSettingsWithPrefix.mockImplementation((prefix: string) =>
+      Promise.resolve(
+        prefix === "workspace_naming_model:"
+          ? [["workspace_naming_model:antigravity", "gemini-4-carbon"]]
+          : [],
+      ),
+    );
+
+    const container = await renderModelSettings();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const claudeTrigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-labelledby="anthropic-naming-model-label"]',
+    );
+    const agyTrigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-labelledby="antigravity-naming-model-label"]',
+    );
+    expect(claudeTrigger).not.toBeNull();
+    expect(agyTrigger).not.toBeNull();
+    expect(agyTrigger?.textContent).toContain("Gemini 4 Carbon");
+
+    // Pick Sonnet for Claude Code naming.
+    await act(async () => {
+      claudeTrigger?.click();
+      await Promise.resolve();
+    });
+    const sonnetOption = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(
+      (opt) => opt.textContent?.includes("Sonnet 5.6"),
+    );
+    expect(sonnetOption).not.toBeUndefined();
+    await act(async () => {
+      sonnetOption?.click();
+      await Promise.resolve();
+    });
+    expect(serviceMocks.setAppSetting).toHaveBeenCalledWith(
+      "workspace_naming_model:anthropic",
+      "sonnet",
+    );
+
+    // Reset Antigravity back to Auto -> deletes the setting key.
+    await act(async () => {
+      agyTrigger?.click();
+      await Promise.resolve();
+    });
+    const autoOption = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(
+      (opt) => opt.textContent?.includes("models_backend_naming_model_auto_model"),
+    );
+    expect(autoOption).not.toBeUndefined();
+    await act(async () => {
+      autoOption?.click();
+      await Promise.resolve();
+    });
+    expect(serviceMocks.deleteAppSetting).toHaveBeenCalledWith(
+      "workspace_naming_model:antigravity",
+    );
   });
 });

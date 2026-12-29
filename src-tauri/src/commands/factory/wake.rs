@@ -93,8 +93,12 @@ pub(crate) fn enqueue_with(host: &Host, factory_id: &str) {
         tokio::time::sleep(host.runtime().wake_debounce).await;
         slot.scheduled.store(false, Ordering::SeqCst);
         // Every settle enqueues a wake, so this is where a review group whose
-        // last member just settled resolves (and its merge run starts).
-        super::review::resolve_groups_with(&host, &factory_id).await;
+        // last member just settled resolves (and its merge run starts), then
+        // the deterministic state machine advances any mechanical handoffs
+        // before deciding whether the lead still needs to be woken.
+        if !host.runtime().auto_advance {
+            super::review::resolve_groups_with(&host, &factory_id).await;
+        }
         if let Err(e) = deliver_with(&host, &factory_id).await {
             tracing::warn!(
                 target: "claudette::factory",
@@ -136,61 +140,92 @@ pub(crate) async fn deliver_with(host: &Host, factory_id: &str) -> OrchResult<De
     let slot = host.runtime().wake.slot(factory_id);
     let _delivering = slot.delivering.lock().await;
     let (factory, batch, spec, over_budget) = {
-        let db = open(host)?;
-        let factory = fstate::get_factory(&db, factory_id)?;
-        // Seen on every attempt, also with nothing pending: the owner
-        // action exists as soon as the hold starts.
-        let (over_budget, began) = budget_hold::observe(&db, &factory)?;
-        if began {
-            host.emit_factory_updated(factory_id);
-            if let Some(hold) = &over_budget {
-                host.notify_owner_action(
-                    factory_id,
-                    &format!(
-                        "Budget reached: ${:.2} spent of ${:.2}",
-                        hold.spent_usd, hold.budget_usd
-                    ),
-                    false,
-                );
+        let mut attempt = 0usize;
+        loop {
+            let mut progressed = false;
+            if host.runtime().auto_advance {
+                super::review::resolve_groups_with(host, factory_id).await;
+                progressed = super::state_machine::advance_with(host, factory_id).await;
             }
-        }
-        let Some(batch) = orch::pending_wake(&db, factory_id)? else {
-            return Ok(Delivery::Nothing);
-        };
-        if batch.items.is_empty() {
-            orch::advance_wake(&db, &batch)?;
-            return Ok(Delivery::Nothing);
-        }
-        if !orch::wake_allowed(&factory) {
-            return Ok(Delivery::NotAllowed);
-        }
-        let lead_session_open = factory
-            .lead_session_id
-            .as_deref()
-            .map(|s| db_ok(db.get_chat_session(s)))
-            .transpose()?
-            .flatten()
-            .is_some_and(|s| s.status == SessionStatus::Active);
-        if !lead_session_open {
-            if orch::report_lead_session_missing(&db, &factory)? {
+            let lead_busy = if host.runtime().auto_advance {
+                super::state_machine::is_lead_busy(host, factory_id).await
+            } else {
+                false
+            };
+            let db = open(host)?;
+            let factory = fstate::get_factory(&db, factory_id)?;
+            // Seen on every attempt, also with nothing pending: the owner
+            // action exists as soon as the hold starts.
+            let (over_budget, began) = budget_hold::observe(&db, &factory)?;
+            if began {
                 host.emit_factory_updated(factory_id);
-                host.notify_owner_action(factory_id, "Lead session is missing", false);
+                if let Some(hold) = &over_budget {
+                    host.notify_owner_action(
+                        factory_id,
+                        &format!(
+                            "Budget reached: ${:.2} spent of ${:.2}",
+                            hold.spent_usd, hold.budget_usd
+                        ),
+                        false,
+                    );
+                }
             }
-            return Ok(Delivery::LeadMissing);
+            let Some(batch) = orch::pending_wake(&db, factory_id)? else {
+                return Ok(Delivery::Nothing);
+            };
+            if batch.items.is_empty() {
+                orch::advance_wake(&db, &batch)?;
+                return Ok(Delivery::Nothing);
+            }
+            // Check AFTER reading `pending_wake` on the same connection so any
+            // run that settled between `advance_with` and `pending_wake` is
+            // guaranteed to be seen here and handled deterministically instead
+            // of leaking into a spurious lead wake.
+            if host.runtime().auto_advance
+                && attempt < 5
+                && (attempt == 0 || progressed)
+                && claudette::factory::state_machine::has_pending_automation(
+                    &db,
+                    factory_id,
+                    lead_busy,
+                    super::orchestrator::case_insensitive_paths(),
+                )
+                .unwrap_or(false)
+            {
+                attempt += 1;
+                continue;
+            }
+            if !orch::wake_allowed(&factory) {
+                return Ok(Delivery::NotAllowed);
+            }
+            let lead_session_open = factory
+                .lead_session_id
+                .as_deref()
+                .map(|s| db_ok(db.get_chat_session(s)))
+                .transpose()?
+                .flatten()
+                .is_some_and(|s| s.status == SessionStatus::Active);
+            if !lead_session_open {
+                if orch::report_lead_session_missing(&db, &factory)? {
+                    host.emit_factory_updated(factory_id);
+                    host.notify_owner_action(factory_id, "Lead session is missing", false);
+                }
+                return Ok(Delivery::LeadMissing);
+            }
+            if claudette::factory::lead_hold::wakes_held(&db, factory_id)? {
+                return Ok(Delivery::Held);
+            }
+            // Before the lead's liveness is read, so a held factory costs no
+            // more than this.
+            if let Some(hold) = &over_budget
+                && budget_hold::final_wake_claimed(&db, factory_id, hold)?
+            {
+                return Ok(Delivery::BudgetHeld);
+            }
+            let mut spec = lead_send_spec(&db, &factory)?;
+            spec.quiet_completion = true;
+            break (factory, batch, spec, over_budget);
         }
-        if claudette::factory::lead_hold::wakes_held(&db, factory_id)? {
-            return Ok(Delivery::Held);
-        }
-        // Before the lead's liveness is read, so a held factory costs no
-        // more than this.
-        if let Some(hold) = &over_budget
-            && budget_hold::final_wake_claimed(&db, factory_id, hold)?
-        {
-            return Ok(Delivery::BudgetHeld);
-        }
-        let mut spec = lead_send_spec(&db, &factory)?;
-        spec.quiet_completion = true;
-        (factory, batch, spec, over_budget)
     };
     let lead_session = factory.lead_session_id.clone().unwrap_or_default();
     // Background tasks do not hold the wake back: a lead's watcher may never

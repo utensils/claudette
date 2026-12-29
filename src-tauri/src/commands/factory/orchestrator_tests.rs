@@ -434,6 +434,64 @@ async fn a_mark_running_refusal_settles_the_run_and_surfaces_the_code() {
     );
 }
 
+/// A fresh worker workspace's chat exists (while the setup script runs)
+/// before the run names it. The factory holds the repository's new
+/// workspaces as its own for that time, so a remote prompt from anyone but
+/// the owner is refused (`remote_access::factory_sessions`); afterwards the
+/// run names the chat and the hold is gone.
+#[tokio::test]
+async fn a_worker_workspace_is_held_as_the_factorys_while_it_is_set_up() {
+    let f = fx();
+    let repository_id = f.factory.repository_id.clone();
+    let held = Arc::new(std::sync::Mutex::new(None));
+    let seen = Arc::clone(&held);
+    let repo = repository_id.clone();
+    *f.fake.on_create_workspace.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let (seen, repo) = (Arc::clone(&seen), repo.clone());
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            *seen.lock().unwrap() = Some(db.factory_is_creating_workspace_in(&repo).unwrap());
+        })
+    }));
+    assert!(
+        !f.db()
+            .factory_is_creating_workspace_in(&repository_id)
+            .unwrap()
+    );
+    let (_task, spawned) = f.spawned("t").await;
+    assert_eq!(*held.lock().unwrap(), Some(true), "held during setup");
+    assert!(
+        !f.db()
+            .factory_is_creating_workspace_in(&repository_id)
+            .unwrap(),
+        "released once the run names the chat"
+    );
+    let refused = claudette::remote_access::factory_sessions::check_factory_prompt(
+        &claudette::remote_access::CallerContext::paired_session(
+            "s",
+            "phone",
+            claudette::remote_access::Role::Collaborator,
+        ),
+        f.host.db_path(),
+        "send_chat_message",
+        &serde_json::json!({ "chat_session_id": spawned.chat_session_id }),
+    );
+    assert!(refused.is_err());
+
+    // A failed setup releases the hold too.
+    f.fake.fail.lock().unwrap().insert("create_workspace");
+    let task = f.task("doomed");
+    spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(*held.lock().unwrap(), Some(true));
+    assert!(
+        !f.db()
+            .factory_is_creating_workspace_in(&repository_id)
+            .unwrap()
+    );
+}
+
 #[tokio::test]
 async fn a_run_stopped_during_setup_is_never_sent_its_prompt() {
     let f = fx();
@@ -459,6 +517,66 @@ async fn a_run_stopped_during_setup_is_never_sent_its_prompt() {
         .unwrap()
         .remove(0);
     assert_eq!(run.status, RunStatus::Stopped, "the stop stands");
+}
+
+#[tokio::test]
+async fn a_worker_workspace_is_linked_to_its_task_while_setup_runs() {
+    let f = fx();
+    let task = f.task("t");
+    let task_id = task.id.clone();
+    let seen: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+    let slot = seen.clone();
+    let fake = f.fake.clone();
+    let factory_id = f.factory.id.clone();
+    *f.fake.on_workspace_setup.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let (task_id, slot) = (task_id.clone(), slot.clone());
+        assert!(
+            fake.updated.lock().unwrap().contains(&factory_id),
+            "the board hears of the link before setup"
+        );
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            *slot.lock().unwrap() = fstate::get_task(&db, &task_id).unwrap().workspace_id;
+        })
+    }));
+    let spawned = spawn_run_with(&f.host, f.spawn_input(&task)).await.unwrap();
+    assert_eq!(
+        seen.lock().unwrap().as_deref(),
+        Some(spawned.workspace_id.as_str())
+    );
+    assert_eq!(
+        f.task_now(&task.id).workspace_id.as_deref(),
+        Some(spawned.workspace_id.as_str())
+    );
+}
+
+/// A worktree whose setup was cut short is not the task's: the retry gets a
+/// fresh one.
+#[tokio::test]
+async fn a_run_stopped_during_setup_unlinks_its_workspace() {
+    let f = fx();
+    let task = f.task("t");
+    let task_id = task.id.clone();
+    *f.fake.on_workspace_setup.lock().unwrap() = Some(Arc::new(move |host: Host| {
+        let task_id = task_id.clone();
+        Box::pin(async move {
+            let db = Database::open(host.db_path()).unwrap();
+            let run = runs::list_runs_for_task(&db, &task_id).unwrap().remove(0);
+            drop(db);
+            stop_run_with(&host, &run.id, None).await.unwrap();
+        })
+    }));
+    let err = spawn_run_with(&f.host, f.spawn_input(&task))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "illegal_run_status");
+    assert_eq!(f.task_now(&task.id).workspace_id, None);
+    *f.fake.on_workspace_setup.lock().unwrap() = None;
+    spawn_run_with(&f.host, f.spawn_input(&task)).await.unwrap();
+    assert_eq!(
+        f.fake.count(|c| matches!(c, Call::CreateWorkspace { .. })),
+        2
+    );
 }
 
 /// A stop that lands while the first send is starting the agent waits for

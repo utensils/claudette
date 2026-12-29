@@ -83,11 +83,12 @@ export interface WorkspaceUsageTotals {
 export type MetricKind = "sessions" | "success" | "commits" | "churn" | "cost" | "tokens";
 
 /**
- * How the daily series is split. Sessions, success, commits and churn accept
- * `none` and `repository`; cost and tokens also accept `model`,
+ * How the daily series is split. Every metric accepts `none` and
+ * `repository`. Sessions also accepts `model` and `backend_kind`; commits and
+ * churn also accept `workspace`; cost and tokens also accept `model`,
  * `backend_kind` and `effort`.
  */
-export type MetricSplit = "none" | "repository" | "model" | "backend_kind" | "effort";
+export type MetricSplit = "none" | "repository" | "model" | "backend_kind" | "effort" | "workspace";
 
 /**
  * One local calendar day (`YYYY-MM-DD`). `splits` is keyed by split key (for
@@ -195,11 +196,42 @@ export interface CommitRow {
   filesChanged: number;
 }
 
+/** One agent session's commits in one workspace on one local day. */
+export interface CommitSessionRow {
+  /** The agent backend session that made the commits, when recorded. */
+  agentSessionId: string | null;
+  /** The conversation to open, resolved like `CommitRow.chatSessionId`. */
+  chatSessionId: string | null;
+  workspaceId: string;
+  workspaceName: string | null;
+  workspaceDeleted: boolean;
+  repositoryId: string;
+  repositoryName: string | null;
+  /** Local `YYYY-MM-DD`, bucketed like `daily`. */
+  day: string;
+  commits: number;
+  additions: number;
+  deletions: number;
+  lastCommittedAt: string;
+}
+
+/** A workspace split key's name; `name` is null when none was kept. */
+export interface WorkspaceLabel {
+  workspaceId: string;
+  name: string | null;
+  deleted: boolean;
+}
+
 export interface CommitsDetail {
   total: number;
   daily: DailyPoint<number>[];
   repositories: RepoSplit<number>[];
   commits: RowList<CommitRow>;
+  /** Commits grouped by session and day, newest first. Absent from a
+   *  host older than this field. */
+  sessions?: RowList<CommitSessionRow>;
+  /** Names for the split keys when split by workspace. */
+  workspaces?: WorkspaceLabel[];
 }
 
 export interface ChurnCounts {
@@ -213,6 +245,10 @@ export interface ChurnDetail {
   repositories: RepoSplit<ChurnCounts>[];
   /** Largest first, by additions plus deletions. */
   commits: RowList<CommitRow>;
+  /** Commits grouped by session and day, largest first. */
+  sessions?: RowList<CommitSessionRow>;
+  /** Names for the split keys when split by workspace. */
+  workspaces?: WorkspaceLabel[];
 }
 
 export type CostSource = "reported" | "estimated" | "mixed" | "none";

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   RelayConnectResult,
+  RelayPathStats,
   RelayRevokeReason,
   RelaySignIn,
   RelayStatus,
@@ -95,4 +96,9 @@ export function relayRemoveHere(): Promise<void> {
 /** Open a relayed session to one of the account's devices. */
 export function relayConnectDevice(deviceId: string): Promise<RelayConnectResult> {
   return invoke("relay_connect_device", { deviceId });
+}
+
+/** Which path relayed sessions ran on, counted on this machine only. */
+export function getRelayPathStats(): Promise<RelayPathStats> {
+  return invoke("relay_path_stats");
 }

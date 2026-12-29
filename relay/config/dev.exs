@@ -21,6 +21,9 @@ if System.get_env("RELAY_E2E") == "1" do
     login_ip_hour: {10_000, 3_600}
 end
 
+# Mailbox bodies (PROTOCOL.md 21) under relay/tmp, which is gitignored.
+config :claudette_relay, :mailbox_dir, Path.expand("../tmp/mailbox", __DIR__)
+
 # For development, we disable any cache and enable
 # debugging and code reloading.
 #
@@ -37,6 +40,16 @@ config :claudette_relay, ClaudetteRelayWeb.Endpoint,
   # Not a secret: a fixed dev-only value. Production reads SECRET_KEY_BASE.
   secret_key_base: String.duplicate("dev-only-not-a-secret-", 4),
   watchers: []
+
+# The content host (PROTOCOL.md 22.2) runs as a second origin: by default
+# http://127.0.0.1:4001 next to the relay's http://localhost:4000, a
+# different host, so the relay accepts it. CONTENT_PORT and CONTENT_HOST
+# (config/runtime.exs) change both; RELAY_FEATURE_PAGES=true turns pages on.
+config :claudette_relay, ClaudetteRelayWeb.ContentEndpoint, http: [ip: {127, 0, 0, 1}]
+
+config :claudette_relay, :pages,
+  content_host: "http://127.0.0.1:4001",
+  cdn_hosts: ["cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com"]
 
 # ## SSL Support
 #
@@ -61,8 +74,11 @@ config :claudette_relay, ClaudetteRelayWeb.Endpoint,
 # configured to run both http and https servers on
 # different ports.
 
-# Enable dev routes for dashboard and mailbox
+# Enable dev routes (the push test sender's deliveries, for scripts/relay-e2e.sh)
 config :claudette_relay, dev_routes: true
+
+# The in-memory push sender, used when RELAY_PUSH_ADAPTER=test.
+config :claudette_relay, :push_test_sender, true
 
 # Do not include metadata nor timestamps in development logs
 config :logger, :default_formatter, format: "[$level] $message\n"

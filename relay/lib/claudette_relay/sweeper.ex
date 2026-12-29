@@ -18,6 +18,15 @@ defmodule ClaudetteRelay.Sweeper do
       redeem still gets `invite_expired` rather than `invalid_invite` (12.3).
     * `recent_connects` rows go once both their offer and their acceptance
       are older than the `recent_connect_s` window (6.6).
+    * Push registrations of devices that are no longer active go at once
+      (13.1). Revocation already deletes them; this catches any left over.
+    * Mailbox items go at `expires_at` (21.10), with their bodies. Every
+      mailbox read already treats an expired item as gone. Deliveries to
+      devices that are no longer active, items whose sender is no longer
+      active, and items left with no delivery go too; revocation already
+      deletes them, and this catches any left over.
+    * Pages go, with their reports, at their last signed `expires_at`
+      (22.6). Every lookup already treats an expired page as unknown.
   """
   use GenServer
 
@@ -73,7 +82,12 @@ defmodule ClaudetteRelay.Sweeper do
           where: r.offered_at < ^since and (is_nil(r.accepted_at) or r.accepted_at < ^since)
       )
 
-    Map.new([{"recent_connects", connects} | expired])
+    Map.new([
+      {"recent_connects", connects},
+      {"push_registrations", ClaudetteRelay.Push.sweep_inactive()},
+      {"mailbox_items", ClaudetteRelay.Mailbox.sweep(now)},
+      {"pages", ClaudetteRelay.Pages.sweep(now)} | expired
+    ])
   end
 
   @impl true

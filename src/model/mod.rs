@@ -4,13 +4,17 @@ pub use child_run::{ChildRun, ChildRunStatus};
 mod subagent;
 pub use subagent::{SubagentRun, SubagentRunUpdate};
 mod attachment;
+mod author;
 pub mod capabilities;
 pub mod cesp;
 mod chat_message;
 mod chat_session;
 mod checkpoint;
+mod claude_account;
+pub mod code_excerpt;
 pub mod diff;
 mod document;
+mod document_decision;
 mod end_reason;
 pub mod factory;
 pub mod factory_overview;
@@ -20,6 +24,7 @@ pub mod factory_status;
 mod metric_detail;
 mod metrics;
 mod pinned_prompt;
+mod relay_path_stats;
 mod remote_connection;
 mod repository;
 mod repository_input;
@@ -30,6 +35,7 @@ mod workspace;
 
 pub use agent_conclusion::AgentConclusion;
 pub use attachment::{Attachment, AttachmentOrigin};
+pub use author::Author;
 pub use cesp::{
     CespCategorySounds, CespManifest, CespSound, InstalledPack, InstalledPackMeta, RegistryIndex,
     RegistryPack,
@@ -37,6 +43,7 @@ pub use cesp::{
 pub use chat_message::{ChatMessage, ChatRole};
 pub use chat_session::{AttentionKind, ChatSession, SessionStatus, validate_session_name};
 pub use checkpoint::{CheckpointFile, CompletedTurnData, ConversationCheckpoint, TurnToolActivity};
+pub use claude_account::{ClaudeAccount, RepositoryClaudeAccounts, WorkspaceClaudeAccountChoice};
 pub use document::{
     ClaudeArtifactsMode, ConflictVersion, DiffKind, DiffOp, DiffRow, DiffStats, Document,
     DocumentAuthor, DocumentConflict, DocumentDiff, DocumentEdit, DocumentFacetEntry,
@@ -45,6 +52,8 @@ pub use document::{
     DocumentWriteResult, DocumentsUnavailableReason, GuideBundle, MatchRange, NewDocument,
     SearchScope, SearchSnippet, WarningCode, WriteOrigin, WriteSource,
 };
+pub use document::{DocumentAcceptResult, DocumentLink, DocumentLinkKind, DocumentStatus};
+pub use document_decision::{DecisionFilter, DocumentDecision, DocumentRef};
 pub use end_reason::EndReason;
 pub use factory::{
     BlockingFinding, DeliveryMode, Factory, FactoryEvent, FactoryEventKind, FactoryLease,
@@ -64,16 +73,20 @@ pub use factory_status::{
     PendingSubagentRequest, RunSummary, SpawnBlock, SpawnDecision, StageColumn, TaskSummary,
 };
 pub use metric_detail::{
-    ChurnCounts, ChurnDetail, CommitRow, CommitsDetail, CostDetail, CostSource as MetricCostSource,
-    DailyPoint, EndReasonCount, FailedSessionRow, MetricDetail, MetricKind, MetricSplit, RepoSplit,
-    RowList, SessionRow, SessionsDetail, SuccessCounts, SuccessDetail, TokensDetail,
-    UsageSessionRow,
+    ChurnCounts, ChurnDetail, CommitRow, CommitSessionRow, CommitsDetail, CostDetail,
+    CostSource as MetricCostSource, DailyPoint, EndReasonCount, FailedSessionRow, MetricDetail,
+    MetricKind, MetricSplit, RepoSplit, RowList, SessionRow, SessionsDetail, SuccessCounts,
+    SuccessDetail, TokensDetail, UsageSessionRow, WorkspaceLabel,
 };
 pub use metrics::{
     AgentCommit, AgentSession, AnalyticsMetrics, DashboardMetrics, DeletedWorkspaceSummary,
     HeatmapCell, RepoLeaderRow, SessionDot, WorkspaceMetrics,
 };
 pub use pinned_prompt::{PinnedPrompt, PinnedPromptLaunch};
+pub use relay_path_stats::{
+    RelayPathKind, RelayPathStats, RelayPathTotals, RelaySessionSide, RelayStatsRetention,
+    RelayUpgradeTotals,
+};
 pub use remote_connection::RemoteConnection;
 pub use repository::Repository;
 pub use repository_input::{

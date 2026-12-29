@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { actUi, cleanupUi, renderUi } from "../../ui/test-render";
 import type { DocumentFacets, DocumentRecord, DocumentSearchHit } from "../../../types/documents";
 import "../../../i18n";
+import { DRAFT_LIFECYCLE } from "../lifecycleFixture";
 
 const mocks = vi.hoisted(() => ({
   searchDocuments: vi.fn(),
@@ -55,6 +56,7 @@ function doc(id: string, patch: Partial<DocumentRecord> = {}): DocumentRecord {
     },
     created_at: "2026-12-09T10:00:00.000000Z",
     updated_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+    ...DRAFT_LIFECYCLE,
     ...patch,
   };
 }
@@ -182,6 +184,25 @@ describe("DocumentsLibrary", () => {
     await actUi(() => (chip("Pinned") as HTMLButtonElement).click());
     await actUi(() => (chip("Archived") as HTMLButtonElement).click());
     expect(filters()).toMatchObject({ pinned: true, archived: true });
+  });
+
+  it("filters by status, lists the four statuses, and shows each document's status word", async () => {
+    setStore([hit("a", { status: "accepted" }), hit("b", { status: "superseded" })]);
+    await renderUi(<DocumentsLibrary />);
+    expect(optionLabels(select("Status"))).toEqual([
+      "Any status",
+      "Draft",
+      "In review",
+      "Accepted",
+      "Superseded",
+    ]);
+    const words = [...document.querySelectorAll('[data-testid="document-status"]')].map((n) => n.textContent);
+    expect(words).toEqual(["Accepted", "Superseded"]);
+
+    await change(select("Status"), "in-review");
+    expect(useAppStore.getState().documentsFilters.status).toBe("in-review");
+    await change(select("Status"), "");
+    expect(useAppStore.getState().documentsFilters.status).toBeNull();
   });
 
   it("debounces the search box into the filters", async () => {

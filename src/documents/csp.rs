@@ -23,7 +23,39 @@
 /// the origins ever matched) or `allow-forms`.
 pub const SANDBOX: &str = "allow-scripts allow-popups";
 
+use super::scan::{KIT_BLOCKS_URL, KIT_BLOCKS_URL_WINDOWS};
 use super::settings::is_valid_host;
+
+/// How the webview addresses the `claudette-doc` scheme, which decides the
+/// one `script-src` source that admits the block kit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchemeShape {
+    /// macOS and Linux: `claudette-doc://kit/blocks.js`.
+    Custom,
+    /// Windows (WebView2): `http://claudette-doc.localhost/kit/blocks.js`.
+    WebView2,
+}
+
+impl SchemeShape {
+    /// The shape this build's webview uses.
+    pub fn current() -> Self {
+        if cfg!(windows) {
+            SchemeShape::WebView2
+        } else {
+            SchemeShape::Custom
+        }
+    }
+
+    /// The kit's URL in this shape. As a CSP source it is a host source with
+    /// a full path, so it matches exactly that one URL (CSP3 path matching:
+    /// a path not ending in `/` must equal the request path).
+    pub fn kit_url(self) -> &'static str {
+        match self {
+            SchemeShape::Custom => KIT_BLOCKS_URL,
+            SchemeShape::WebView2 => KIT_BLOCKS_URL_WINDOWS,
+        }
+    }
+}
 
 /// The policy on every response that is not a document (404s, refusals).
 pub const NOT_FOUND_POLICY: &str = "default-src 'none'";
@@ -82,15 +114,14 @@ fn directive(name: &str, sources: &[&str], cdns: &[String], trailing: &[&str]) -
     parts.join(" ")
 }
 
-fn fetch_directives(cdns: &[String]) -> Vec<String> {
+/// The fetch directives. `kit` is the block kit's URL when the policy is
+/// for a served document; an exported file inlines the kit and passes `None`.
+fn fetch_directives(cdns: &[String], kit: Option<&str>) -> Vec<String> {
+    let mut script_sources = vec!["'unsafe-inline'", "'unsafe-eval'"];
+    script_sources.extend(kit);
     vec![
         "default-src 'none'".to_string(),
-        directive(
-            "script-src",
-            &["'unsafe-inline'", "'unsafe-eval'"],
-            cdns,
-            &[],
-        ),
+        directive("script-src", &script_sources, cdns, &[]),
         directive(
             "style-src",
             &["'unsafe-inline'"],
@@ -116,10 +147,12 @@ fn fetch_directives(cdns: &[String]) -> Vec<String> {
 /// `cdn_hosts` is the allowlist; entries failing [`is_valid_host`] are
 /// dropped. `frame_ancestors` are the app origins allowed to frame the
 /// document; malformed entries are dropped, and an empty list becomes
-/// `'none'`.
+/// `'none'`. `shape` picks the one `script-src` source for the block kit
+/// ([`SchemeShape::kit_url`]).
 pub fn header_policy<S: AsRef<str>, O: AsRef<str>>(
     cdn_hosts: &[S],
     frame_ancestors: &[O],
+    shape: SchemeShape,
 ) -> String {
     let cdns = cdn_sources(cdn_hosts);
     let mut ancestors: Vec<&str> = Vec::new();
@@ -132,7 +165,7 @@ pub fn header_policy<S: AsRef<str>, O: AsRef<str>>(
     if ancestors.is_empty() {
         ancestors.push("'none'");
     }
-    let mut directives = fetch_directives(&cdns);
+    let mut directives = fetch_directives(&cdns, Some(shape.kit_url()));
     directives.push(format!("frame-ancestors {}", ancestors.join(" ")));
     directives.push(format!("sandbox {SANDBOX}"));
     directives.join("; ")
@@ -140,9 +173,11 @@ pub fn header_policy<S: AsRef<str>, O: AsRef<str>>(
 
 /// The policy for a `<meta http-equiv="Content-Security-Policy">` tag in an
 /// exported file (D10): the header policy minus `frame-ancestors` and
-/// `sandbox`, which browsers ignore in a meta tag.
+/// `sandbox`, which browsers ignore in a meta tag, and minus the kit's
+/// `script-src` source: an export inlines the kit, and outside the app the
+/// scheme does not resolve.
 pub fn meta_policy<S: AsRef<str>>(cdn_hosts: &[S]) -> String {
-    fetch_directives(&cdn_sources(cdn_hosts)).join("; ")
+    fetch_directives(&cdn_sources(cdn_hosts), None).join("; ")
 }
 
 /// The security headers every `claudette-doc://` response carries, given its
@@ -163,13 +198,87 @@ mod tests {
     use crate::documents::settings::DEFAULT_CDN_ALLOWLIST;
 
     const APP_ORIGINS: [&str; 2] = ["tauri://localhost", "http://tauri.localhost"];
+    const MAC: SchemeShape = SchemeShape::Custom;
+
+    /// The header policy for the default allowlist before the block kit
+    /// (rich blocks, #1219), byte for byte.
+    const BEFORE_KIT: &str = "default-src 'none'; \
+         script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; \
+         style-src 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.googleapis.com; \
+         font-src data: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.gstatic.com; \
+         img-src data: blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; \
+         media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'; \
+         frame-ancestors tauri://localhost http://tauri.localhost; \
+         sandbox allow-scripts allow-popups";
+
+    /// `policy` as (directive name, sources) pairs.
+    fn directives(policy: &str) -> Vec<(String, Vec<String>)> {
+        policy
+            .split("; ")
+            .map(|d| {
+                let mut words = d.split(' ').map(str::to_string);
+                let name = words.next().unwrap();
+                (name, words.collect())
+            })
+            .collect()
+    }
+
+    /// The kit adds exactly one source, to `script-src`, and nothing else
+    /// moves: every other directive, the sandbox flags and the ancestors are
+    /// byte-identical to the policy before the kit. Both URL shapes.
+    #[test]
+    fn the_kit_adds_exactly_one_script_source() {
+        for (shape, token) in [
+            (SchemeShape::Custom, "claudette-doc://kit/blocks.js"),
+            (
+                SchemeShape::WebView2,
+                "http://claudette-doc.localhost/kit/blocks.js",
+            ),
+        ] {
+            let before = directives(BEFORE_KIT);
+            let after = directives(&header_policy(DEFAULT_CDN_ALLOWLIST, &APP_ORIGINS, shape));
+            assert_eq!(before.len(), after.len());
+            for ((bn, bs), (an, a)) in before.iter().zip(&after) {
+                assert_eq!(bn, an);
+                if bn == "script-src" {
+                    let mut without: Vec<String> = a.clone();
+                    let at = without.iter().position(|s| s == token).expect("kit source");
+                    without.remove(at);
+                    assert_eq!(&without, bs, "{shape:?}");
+                    assert_eq!(a.len(), bs.len() + 1);
+                } else {
+                    assert_eq!(a, bs, "{bn} changed for {shape:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn kit_urls_per_shape() {
+        assert_eq!(
+            SchemeShape::Custom.kit_url(),
+            "claudette-doc://kit/blocks.js"
+        );
+        assert_eq!(
+            SchemeShape::WebView2.kit_url(),
+            "http://claudette-doc.localhost/kit/blocks.js"
+        );
+        assert_eq!(
+            SchemeShape::current(),
+            if cfg!(windows) {
+                SchemeShape::WebView2
+            } else {
+                SchemeShape::Custom
+            }
+        );
+    }
 
     #[test]
     fn default_allowlist_policy_is_exact() {
         assert_eq!(
-            header_policy(DEFAULT_CDN_ALLOWLIST, &APP_ORIGINS),
+            header_policy(DEFAULT_CDN_ALLOWLIST, &APP_ORIGINS, MAC),
             "default-src 'none'; \
-             script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; \
+             script-src 'unsafe-inline' 'unsafe-eval' claudette-doc://kit/blocks.js https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; \
              style-src 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.googleapis.com; \
              font-src data: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.gstatic.com; \
              img-src data: blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com; \
@@ -182,9 +291,9 @@ mod tests {
     #[test]
     fn custom_allowlist_policy_is_exact() {
         assert_eq!(
-            header_policy(&["esm.sh"], &["http://localhost:14253"]),
+            header_policy(&["esm.sh"], &["http://localhost:14253"], MAC),
             "default-src 'none'; \
-             script-src 'unsafe-inline' 'unsafe-eval' https://esm.sh; \
+             script-src 'unsafe-inline' 'unsafe-eval' claudette-doc://kit/blocks.js https://esm.sh; \
              style-src 'unsafe-inline' https://esm.sh https://fonts.googleapis.com; \
              font-src data: https://esm.sh https://fonts.gstatic.com; \
              img-src data: blob: https://esm.sh; \
@@ -196,8 +305,12 @@ mod tests {
 
     #[test]
     fn empty_allowlist_leaves_no_stray_spaces() {
-        let policy = header_policy::<&str, &str>(&[], &APP_ORIGINS);
-        assert!(policy.contains("script-src 'unsafe-inline' 'unsafe-eval'; "));
+        let policy = header_policy::<&str, &str>(&[], &APP_ORIGINS, MAC);
+        assert!(
+            policy.contains(
+                "script-src 'unsafe-inline' 'unsafe-eval' claudette-doc://kit/blocks.js; "
+            )
+        );
         assert!(policy.contains("img-src data: blob:; "));
         assert!(!policy.contains("  "));
     }
@@ -226,8 +339,8 @@ mod tests {
             "example.cöm",
             "xn--exmple-cua.com.",
         ];
-        let policy = header_policy(&hostile, &APP_ORIGINS);
-        assert_eq!(policy, header_policy::<&str, &str>(&[], &APP_ORIGINS));
+        let policy = header_policy(&hostile, &APP_ORIGINS, MAC);
+        assert_eq!(policy, header_policy::<&str, &str>(&[], &APP_ORIGINS, MAC));
         for host in hostile {
             assert!(!is_valid_host(host), "{host:?} should be rejected");
         }
@@ -236,7 +349,7 @@ mod tests {
 
     #[test]
     fn duplicate_hosts_appear_once() {
-        let policy = header_policy(&["unpkg.com", "unpkg.com"], &APP_ORIGINS);
+        let policy = header_policy(&["unpkg.com", "unpkg.com"], &APP_ORIGINS, MAC);
         assert_eq!(policy.matches("https://unpkg.com").count(), 4);
     }
 
@@ -245,15 +358,16 @@ mod tests {
         let policy = header_policy(
             DEFAULT_CDN_ALLOWLIST,
             &["*", "tauri://localhost; script-src *", "https:", ""],
+            MAC,
         );
         assert!(policy.contains("frame-ancestors 'none'; "), "{policy}");
-        let none = header_policy::<&str, &str>(&[], &[]);
+        let none = header_policy::<&str, &str>(&[], &[], MAC);
         assert!(none.contains("frame-ancestors 'none'; "));
     }
 
     #[test]
     fn network_and_sandbox_directives_are_always_closed() {
-        let policy = header_policy(DEFAULT_CDN_ALLOWLIST, &APP_ORIGINS);
+        let policy = header_policy(DEFAULT_CDN_ALLOWLIST, &APP_ORIGINS, MAC);
         let directives: Vec<&str> = policy.split("; ").collect();
         assert!(directives.contains(&"default-src 'none'"));
         assert!(directives.contains(&"connect-src 'none'"));
@@ -268,10 +382,17 @@ mod tests {
     #[test]
     fn meta_policy_drops_header_only_directives() {
         let meta = meta_policy(DEFAULT_CDN_ALLOWLIST);
-        let header = header_policy(DEFAULT_CDN_ALLOWLIST, &APP_ORIGINS);
+        let header = header_policy(DEFAULT_CDN_ALLOWLIST, &APP_ORIGINS, MAC);
         assert!(!meta.contains("frame-ancestors"));
         assert!(!meta.contains("sandbox"));
-        assert!(header.starts_with(&meta));
+        // The export inlines the kit, so the meta policy has no kit source;
+        // otherwise it is the header's prefix.
+        assert!(!meta.contains("claudette-doc"));
+        assert!(
+            header
+                .replace(" claudette-doc://kit/blocks.js", "")
+                .starts_with(&meta)
+        );
         assert!(meta.contains("connect-src 'none'"));
     }
 

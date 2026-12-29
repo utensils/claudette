@@ -287,5 +287,14 @@
 
   "files_filter_placeholder": "Filtrar archivos…",
   "files_filter_aria": "Filtrar archivos por nombre o ruta",
-  "files_filter_no_matches": "No hay archivos coincidentes"
+  "files_filter_no_matches": "No hay archivos coincidentes",
+  "pasted_text_token_lines": "[Texto pegado #{{index}} +{{count}} líneas]",
+  "pasted_text_token_chars": "[Texto pegado #{{index}} · {{count}} caracteres]",
+  "claude_account_system_login": "Inicio de sesión del sistema",
+  "claude_account_pill_title": "Cuenta de Claude para este espacio de trabajo",
+  "claude_account_menu_title": "Cuenta de Claude",
+  "claude_account_repo_default": "Predeterminada del repositorio",
+  "claude_account_switch_hint": "Se aplica desde el siguiente mensaje. El chat continúa con la nueva cuenta.",
+  "claude_account_switch_failed": "No se pudo cambiar la cuenta de Claude.",
+  "claude_account_lookup_failed": "No se pudo saber qué cuenta de Claude usa este espacio de trabajo, así que no se inició sesión. Inténtalo de nuevo."
 }

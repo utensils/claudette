@@ -13,11 +13,25 @@
 mod channels;
 mod client;
 mod control;
+mod control_people;
 mod device_log;
 mod enrol;
 mod fake;
+mod fake_mailbox;
+mod fake_pages;
+mod fake_teams;
+mod pages;
+mod per_origin;
 mod pins;
+mod push;
+mod share;
+mod share_identity;
+mod share_reach;
+mod share_send;
+mod sign_out;
 mod signaling;
+mod teams;
+mod teams_invites;
 mod tokens;
 mod vectors;
 

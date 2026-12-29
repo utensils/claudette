@@ -3,6 +3,7 @@
   "delete_workspace_warning": "Tem certeza de que deseja excluir <strong>{{name}}</strong>? A branch e quaisquer commits não mesclados serão excluídos permanentemente.",
   "delete_workspace_deleting": "Excluindo...",
   "delete_workspace_confirm": "Excluir",
+  "delete_workspace_failed": "Não foi possível excluir o workspace: {{error}}",
   "delete_workspace_checking": "Verificando o que seria perdido",
   "delete_workspace_loss_commits_singular": "commit fora do branch base",
   "delete_workspace_loss_commits_plural": "commits fora do branch base",

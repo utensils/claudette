@@ -16,6 +16,9 @@ defmodule ClaudetteRelay.TestDevice do
   @doc "Device B of the test vectors (seed 0x40..0x5f, X25519 secret 0x60..0x7f)."
   def b, do: from_seeds(seq(0x40), seq(0x60), "Pixel", 2)
 
+  @doc "Device C of the phase 3 vectors (seed 0x80..0x9f, X25519 secret 0xa0..0xbf), a desktop."
+  def c, do: from_seeds(seq(0x80), seq(0xA0), "Device C", 1)
+
   @doc "A fresh random device."
   def new(name \\ "Device", kind \\ 1),
     do: from_seeds(:crypto.strong_rand_bytes(32), :crypto.strong_rand_bytes(32), name, kind)

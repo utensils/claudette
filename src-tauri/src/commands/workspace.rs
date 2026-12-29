@@ -105,11 +105,17 @@ pub async fn create_workspace(
         None,
         None,
         false,
+        None,
         &app,
         &state,
     )
     .await
 }
+
+/// Told a new workspace's id once its row exists, before the UI hears of it
+/// and before setup runs. (An alias because `async_trait` would otherwise
+/// name the `&str`'s lifetime.)
+pub(crate) type OnRowCreated<'a> = dyn Fn(&str) + Send + Sync + 'a;
 
 /// Shared implementation of the GUI's `create_workspace` command.
 ///
@@ -129,6 +135,7 @@ pub(crate) async fn create_workspace_inner(
     base_branch_override: Option<&str>,
     branch_name_override: Option<&str>,
     suppress_session_start_sound: bool,
+    on_row_created: Option<&OnRowCreated<'_>>,
     app: &AppHandle,
     state: &AppState,
 ) -> Result<CreateWorkspaceResult, String> {
@@ -203,6 +210,12 @@ pub(crate) async fn create_workspace_inner(
         &state.db_path,
         &out.workspace.id,
     );
+
+    // The caller links the row to whatever owns it (a factory task) before
+    // the emit below first shows it.
+    if let Some(on_row_created) = on_row_created {
+        on_row_created(&out.workspace.id);
+    }
 
     // Emit `workspaces-changed` *before* env-provider + setup-script
     // run so the frontend can hydrate the workspace row (and its
@@ -864,6 +877,7 @@ pub(crate) async fn archive_workspace_inner(
                             cache_read_tokens: None,
                             cache_creation_tokens: None,
                             scheduled_task_id: None,
+                            author: None,
                         };
                         if let Err(err) = db.insert_chat_message(&msg) {
                             tracing::warn!(
@@ -1033,99 +1047,16 @@ pub async fn restore_workspace(
 #[tauri::command]
 #[tracing::instrument(
     target = "claudette::workspace",
-    skip(app, state, supervisor),
+    skip(app, state, _supervisor),
     fields(workspace_id = %id),
 )]
 pub async fn delete_workspace(
     id: String,
     app: AppHandle,
     state: State<'_, AppState>,
-    supervisor: State<'_, Arc<McpSupervisor>>,
+    _supervisor: State<'_, Arc<McpSupervisor>>,
 ) -> Result<(), String> {
-    let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-
-    let workspaces = db.list_workspaces().map_err(|e| e.to_string())?;
-    let Some(ws) = workspaces.iter().find(|w| w.id == id) else {
-        // The row is already gone — delete is idempotent. Still announce
-        // it: a sidebar row can outlive its DB row (a prior delete whose
-        // IPC response WebView2 dropped), and this `workspaces-changed`
-        // event is the backstop that reconciles that ghost away.
-        TauriHooks::new(app.clone()).workspace_changed(&id, WorkspaceChangeKind::Deleted);
-        return Ok(());
-    };
-
-    ops_workspace::check_removable(&db, &id).map_err(|e| e.to_string())?;
-    let repo_id = ws.repository_id.clone();
-
-    let repos = db.list_repositories().map_err(|e| e.to_string())?;
-    let repo = repos.iter().find(|r| r.id == repo_id);
-
-    // Stop any running agents and clear sessions so tray state stays consistent.
-    // Collect PIDs under the lock, then stop processes outside it.
-    let pids_to_stop: Vec<u32> = {
-        let mut agents = state.agents.write().await;
-        let to_remove: Vec<String> = agents
-            .iter()
-            .filter(|(_, s)| s.workspace_id == id)
-            .map(|(k, _)| k.clone())
-            .collect();
-        crate::commands::chat::send::turn_usage::forget(&to_remove);
-        to_remove
-            .into_iter()
-            .filter_map(|key| agents.remove(&key).and_then(|s| s.active_pid))
-            .collect()
-    };
-    for pid in pids_to_stop {
-        let _ = claudette::agent::stop_agent(pid).await;
-    }
-
-    if let Some(repo) = repo {
-        // Remove worktree if active.
-        if let Some(ref wt_path) = ws.worktree_path {
-            let _ = git::remove_worktree(&repo.path, wt_path, true).await;
-        }
-
-        // Best-effort branch delete. Force-deletes even if unmerged commits exist.
-        let _ = git::branch_delete(&repo.path, &ws.branch_name).await;
-    }
-
-    // Drop any env-provider watch + cache entry rooted at this
-    // workspace's worktree. Keeps OS watch count bounded across
-    // workspace churn and prevents invalidation events for a path
-    // Claudette no longer knows about.
-    if let Some(ref wt_path) = ws.worktree_path {
-        if let Some(watcher) = state.env_watcher.read().await.as_ref() {
-            watcher.unregister(Path::new(wt_path), None);
-        }
-        state.env_cache.invalidate(Path::new(wt_path), None);
-    }
-
-    // Cascade deletes chat messages and terminal tabs. Materializes a frozen
-    // summary row into `deleted_workspace_summaries` in the same transaction so
-    // lifetime dashboard stats survive the cascade.
-    db.delete_workspace_with_summary(&id)
-        .map_err(|e| e.to_string())?;
-
-    // If this was the last workspace for the repo, clean up MCP supervisor state
-    // and notify the frontend to clear the stale MCP status indicator.
-    let remaining = db.list_workspaces().unwrap_or_default();
-    if !remaining.iter().any(|w| w.repository_id == repo_id) {
-        supervisor.remove_repo(&repo_id).await;
-        let _ = app.emit("mcp-status-cleared", &repo_id);
-    }
-
-    // Announce the delete through the shared hooks (rebuilds the tray and
-    // emits `workspaces-changed { kind: "deleted" }`). This was previously
-    // a bare `rebuild_tray` call, leaving the frontend's `removeWorkspace`
-    // entirely dependent on the IPC response to this command making it
-    // back — if it was dropped (WebView2 occasionally does this) the
-    // sidebar row became a ghost with no event-based backstop, unlike the
-    // archive path which already routes through `OpsHooks`. The event is
-    // idempotent on the frontend (`removeWorkspace` filters by id), so the
-    // common case where the `.then` handler also fires is harmless.
-    TauriHooks::new(app.clone()).workspace_changed(&id, WorkspaceChangeKind::Deleted);
-
-    Ok(())
+    crate::commands::workspace_delete::delete_workspace_inner(id, app, &state).await
 }
 
 /// Result of [`delete_workspaces_bulk`]. `deleted` lists IDs that were
@@ -2423,6 +2354,7 @@ mod tests {
             cache_read_tokens: None,
             cache_creation_tokens: None,
             scheduled_task_id: None,
+            author: None,
         }
     }
 

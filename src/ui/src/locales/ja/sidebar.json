@@ -181,5 +181,16 @@
   "context_rename_factory_lead_disabled": "ファクトリーのリードは名前を変更できません",
   "factory_unread_pill_one": "{{count}} 件完了",
   "factory_unread_pill_other": "{{count}} 件完了",
-  "factory_unread_pill_aria": "{{name}} 内で未確認の完了がある最初のワークスペースを開く"
+  "factory_unread_pill_aria": "{{name}} 内で未確認の完了がある最初のワークスペースを開く",
+  "nav_aria": "ページ",
+  "nav_dashboard": "ダッシュボード",
+  "nav_documents": "ドキュメント",
+  "nav_scheduled": "スケジュール",
+  "nav_documents_count_one": "{{count}} 件のドキュメント",
+  "nav_documents_count_other": "{{count}} 件のドキュメント",
+  "nav_scheduled_needs_you_one": "{{count}} 件が対応待ち",
+  "nav_scheduled_needs_you_other": "{{count}} 件が対応待ち",
+  "nav_scheduled_armed_one": "{{count}} 件が有効",
+  "nav_scheduled_armed_other": "{{count}} 件が有効",
+  "nav_row_name": "{{label}}、{{status}}"
 }

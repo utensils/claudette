@@ -21,6 +21,17 @@ config :claudette_relay, ClaudetteRelayWeb.Endpoint,
   secret_key_base: String.duplicate("test-only-not-a-secret-", 4),
   server: false
 
+# The content host (22.2) is called directly by tests, never served.
+config :claudette_relay, ClaudetteRelayWeb.ContentEndpoint,
+  http: [ip: {127, 0, 0, 1}, port: 4003],
+  server: false
+
+# Pages are off (the feature flag) until a test switches them on; the
+# content host is a separate origin from the test relay_origin below.
+config :claudette_relay, :pages,
+  content_host: "https://pages.example.net",
+  cdn_hosts: ["cdn.jsdelivr.net", "cdnjs.cloudflare.com", "unpkg.com"]
+
 # Print only warnings and errors during test
 config :logger, level: :warning
 
@@ -31,9 +42,22 @@ config :phoenix, :plug_init_mode, :runtime
 config :phoenix,
   sort_verified_routes_query_params: true
 
+# The in-memory push sender (ClaudetteRelay.Push.TestSender); push itself
+# stays unconfigured until a test configures it.
+config :claudette_relay, :push_test_sender, true
+
+# Compiles the dev-only routes so their tests run (DevPushController).
+config :claudette_relay, dev_routes: true
+
 # Signed structures in tests use the origin of the protocol test vectors.
 config :claudette_relay, :relay_origin, "https://relay.example.com"
 
 # Polling as fast as tests like; the slow_down test sets its own interval.
 # No background sweeper: tests call ClaudetteRelay.Sweeper.sweep/1 directly.
 config :claudette_relay, :timeouts, login_interval_s: 0, sweep_interval_ms: nil
+
+# Mailbox bodies go under relay/tmp (gitignored), one directory per test
+# partition.
+config :claudette_relay,
+       :mailbox_dir,
+       Path.expand("../tmp/mailbox_test#{System.get_env("MIX_TEST_PARTITION")}", __DIR__)

@@ -3,6 +3,7 @@
   "delete_workspace_warning": "Are you sure you want to delete <strong>{{name}}</strong>? The branch and any unmerged commits will be permanently deleted.",
   "delete_workspace_deleting": "Deleting...",
   "delete_workspace_confirm": "Delete",
+  "delete_workspace_failed": "Couldn't delete workspace: {{error}}",
   "delete_workspace_checking": "Checking what would be lost",
   "delete_workspace_loss_commits_singular": "commit not on the base branch",
   "delete_workspace_loss_commits_plural": "commits not on the base branch",

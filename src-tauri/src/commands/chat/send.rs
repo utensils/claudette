@@ -153,6 +153,7 @@ fn route_control_request_session_state(
     tool_name: &str,
     tool_use_id: &str,
     input: &serde_json::Value,
+    child_owned: bool,
 ) -> ControlRequestSessionRoute {
     if matches!(tool_name, "AskUserQuestion" | "ExitPlanMode")
         || is_codex_approval_tool_name(tool_name)
@@ -166,13 +167,19 @@ fn route_control_request_session_state(
         );
         ControlRequestSessionRoute::Interactive { kind }
     } else {
+        let cleaned_input = if child_owned {
+            Some(claudette::agent::strip_subagent_run_id(input))
+        } else {
+            None
+        };
+        let tool_input = cleaned_input.as_ref().unwrap_or(input);
         ControlRequestSessionRoute::PermissionResponse {
             response: build_permission_response(
                 &session.session_allowed_tools,
                 session.session_plan_mode,
                 session.session_exited_plan,
                 tool_name,
-                input,
+                tool_input,
             ),
         }
     }
@@ -196,14 +203,24 @@ pub(super) async fn route_process_control_request(
 ) -> bool {
     let AgentEvent::Stream(StreamEvent::ControlRequest {
         request_id,
-        request:
-            ControlRequestInner::CanUseTool {
-                tool_name,
-                tool_use_id,
-                input,
-            },
+        request,
     }) = event
     else {
+        return false;
+    };
+    let ControlRequestInner::CanUseTool {
+        tool_name,
+        tool_use_id,
+        input,
+        ..
+    } = request
+    else {
+        tracing::warn!(
+            target: "claudette::chat",
+            chat_session_id = %chat_session_id,
+            request_id = %request_id,
+            "ignoring unhandled control_request subtype"
+        );
         return false;
     };
 
@@ -215,6 +232,14 @@ pub(super) async fn route_process_control_request(
             .and_then(|s| s.persistent_session.as_ref())
             .is_none_or(|ps| ps.pid() != owner)
     {
+        tracing::warn!(
+            target: "claudette::chat",
+            chat_session_id = %chat_session_id,
+            request_id = %request_id,
+            tool_name = %tool_name,
+            owner_pid = owner,
+            "dropping control_request from inactive or replaced process"
+        );
         return false;
     }
     let mut permission_response = None;
@@ -225,6 +250,7 @@ pub(super) async fn route_process_control_request(
             tool_name,
             tool_use_id,
             input,
+            owner_pid.is_some(),
         ) {
             ControlRequestSessionRoute::Interactive { kind } => {
                 // Only the process-owned subagent listener supplies owner_pid.
@@ -235,6 +261,15 @@ pub(super) async fn route_process_control_request(
             }
             ControlRequestSessionRoute::PermissionResponse { response } => {
                 permission_response = session.persistent_session.clone().map(|ps| (ps, response));
+                if permission_response.is_none() {
+                    tracing::warn!(
+                        target: "claudette::chat",
+                        chat_session_id = %chat_session_id,
+                        request_id = %request_id,
+                        tool_name = %tool_name,
+                        "cannot respond to control_request: no active persistent session"
+                    );
+                }
                 None
             }
         }
@@ -243,11 +278,19 @@ pub(super) async fn route_process_control_request(
     {
         Some(control_prompt_attention_kind(tool_name))
     } else {
+        tracing::warn!(
+            target: "claudette::chat",
+            chat_session_id = %chat_session_id,
+            request_id = %request_id,
+            tool_name = %tool_name,
+            "cannot respond to control_request: chat session state not found"
+        );
         None
     };
     drop(agents);
 
     if let Some(kind) = kind {
+        crate::tray::rebuild_tray(app);
         let attention_prompt =
             claudette::factory::prompts::build_attention_prompt(tool_use_id, tool_name, input);
         crate::commands::factory::orchestrator::on_attention_prompt(
@@ -374,6 +417,7 @@ fn post_agent_auth_failure_message(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
 
     match Database::open(db_path).and_then(|db| db.insert_chat_message(&message)) {
@@ -669,8 +713,11 @@ pub async fn load_chat_history(
     state: State<'_, AppState>,
 ) -> Result<Vec<ChatMessage>, String> {
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    db.list_chat_messages_for_session(&session_id)
-        .map_err(|e| e.to_string())
+    let mut messages = db
+        .list_chat_messages_for_session(&session_id)
+        .map_err(|e| e.to_string())?;
+    claudette::attribution::attach_authors(&db, &mut messages);
+    Ok(messages)
 }
 
 /// Load a page of chat history starting from the newest messages.
@@ -695,9 +742,10 @@ pub async fn load_chat_history_page(
         .count_chat_messages_for_session(&session_id)
         .map_err(|e| e.to_string())?;
 
-    let messages = db
+    let mut messages = db
         .list_chat_messages_page(&session_id, limit, before_message_id.as_deref())
         .map_err(|e| e.to_string())?;
+    claudette::attribution::attach_authors(&db, &mut messages);
 
     // `has_more` reflects whether older rows exist beyond the cursor — never
     // just `messages.len() == limit`, which over-reports on sessions whose
@@ -846,6 +894,7 @@ fn prepare_user_send(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id,
+        author: None,
     };
 
     let mut att_models: Vec<claudette::model::Attachment> = Vec::new();
@@ -1060,6 +1109,9 @@ pub async fn steer_queued_chat_message(
         mentioned_files.as_deref().unwrap_or(&[]),
     )
     .await;
+    // Name who sent it, when the user asked for that (#1127).
+    let prompt =
+        claudette::attribution::with_agent_context(&db, &prepared_user_send.user_msg.id, prompt);
 
     if let Err(e) = persist_user_send(&db, &prepared_user_send) {
         cleanup_failed_steer_persistence(
@@ -1201,6 +1253,8 @@ pub async fn send_chat_message(
         resolved_model.as_deref(),
     )
     .await?;
+    // Run as the workspace's Claude account (none = the system login).
+    claudette::claude_accounts::apply_workspace_account(&db, &workspace_id, &mut backend_runtime)?;
     // Native `/compact` doesn't take attachments — `start_compact()`
     // ignores them. Reject up-front so attachments never get persisted as
     // orphan rows under the synthesized `/compact` user message (the body
@@ -1555,7 +1609,11 @@ pub async fn send_chat_message(
                     ),
                 },
             ),
-            claudette::agent_mcp::harness_mcp_rules(backend_runtime.harness, interaction_enabled),
+            claudette::agent_mcp::harness_mcp_rules_with_blocks(
+                backend_runtime.harness,
+                interaction_enabled,
+                rich_blocks_enabled,
+            ),
         )
     };
     let custom_instructions = claudette::global_prompt::compose_system_prompt(
@@ -1802,6 +1860,9 @@ pub async fn send_chat_message(
         mentioned_files.as_deref().unwrap_or(&[]),
     )
     .await;
+    // Name who sent it, when the user asked for that (#1127).
+    let expanded_user_content =
+        claudette::attribution::with_agent_context(&db, &user_msg.id, expanded_user_content);
 
     // Cross-harness migration: if `prepare_cross_harness_migration` queued
     // a prelude on this session, prepend the prior-conversation transcript
@@ -2013,6 +2074,7 @@ pub async fn send_chat_message(
                 cache_read_tokens: None,
                 cache_creation_tokens: None,
                 scheduled_task_id: None,
+                author: None,
             };
             if let Err(err) = db.insert_chat_message(&warning) {
                 // Logging-only: a missing warning shouldn't block the turn.
@@ -2773,6 +2835,11 @@ pub async fn send_chat_message(
         &chat_session_id,
         &ws.repository_id,
     );
+    let naming_target = crate::commands::agent_backends::resolve_naming_target(
+        &db,
+        &agent_settings.backend_runtime,
+        agent_settings.model.as_deref(),
+    );
     drop(ws_env); // consumed by rename_ws_env; notification path rebuilds from DB
     tokio::spawn(async move {
         if claimed_rename {
@@ -2785,6 +2852,7 @@ pub async fn send_chat_message(
             let app2 = app.clone();
             let prefs2 = rename_prefs.clone();
             let ws_env2 = rename_ws_env.clone();
+            let naming_target2 = naming_target.clone();
             tokio::spawn(async move {
                 try_auto_rename(
                     &ws_id2,
@@ -2796,6 +2864,7 @@ pub async fn send_chat_message(
                     &db_path2,
                     &app2,
                     &ws_env2,
+                    &naming_target2,
                 )
                 .await;
             });
@@ -2815,9 +2884,18 @@ pub async fn send_chat_message(
             let db_path2 = db_path.clone();
             let app2 = app.clone();
             let ws_env2 = rename_ws_env.clone();
+            let naming_target2 = naming_target.clone();
             tokio::spawn(async move {
-                try_generate_session_name(&sid2, &wt_path2, &prompt2, &db_path2, &app2, &ws_env2)
-                    .await;
+                try_generate_session_name(
+                    &sid2,
+                    &wt_path2,
+                    &prompt2,
+                    &db_path2,
+                    &app2,
+                    &ws_env2,
+                    &naming_target2,
+                )
+                .await;
             });
         }
 
@@ -3081,6 +3159,7 @@ pub async fn send_chat_message(
                     cache_read_tokens: None,
                     cache_creation_tokens: None,
                     scheduled_task_id: None,
+                    author: None,
                 };
                 let _ = db.insert_chat_message(&msg);
             }
@@ -3717,6 +3796,7 @@ mod tests {
             cache_read_tokens: None,
             cache_creation_tokens: None,
             scheduled_task_id: None,
+            author: None,
         }
     }
 
@@ -3834,6 +3914,7 @@ mod tests {
             "AskUserQuestion",
             "tool-3",
             &serde_json::json!({"question": "Ship it?"}),
+            false,
         );
 
         assert_eq!(
@@ -3875,6 +3956,7 @@ mod tests {
                 tool,
                 "tool-r",
                 &input,
+                false,
             );
 
             let ControlRequestSessionRoute::PermissionResponse { response } = route else {
@@ -3901,6 +3983,7 @@ mod tests {
             "Write",
             "tool-4",
             &serde_json::json!({"file_path": "README.md"}),
+            false,
         );
 
         let ControlRequestSessionRoute::PermissionResponse { response } = route else {
@@ -3908,6 +3991,32 @@ mod tests {
         };
         assert_eq!(response["behavior"], "allow");
         assert_eq!(response["updatedInput"]["file_path"], "README.md");
+        assert!(session.pending_permissions.is_empty());
+        assert!(!session.needs_attention);
+    }
+
+    #[test]
+    fn child_owned_non_interactive_tool_strips_subagent_run_id_from_updated_input() {
+        let mut session = test_agent_session_state();
+        session.session_allowed_tools = vec!["*".to_string()];
+
+        let route = route_control_request_session_state(
+            &mut session,
+            "request-child-bash",
+            "Bash",
+            "subagent-approval-1-request-child-bash",
+            &serde_json::json!({"command": "git status", "subagent_run_id": "sub-1"}),
+            true,
+        );
+
+        let ControlRequestSessionRoute::PermissionResponse { response } = route else {
+            panic!("expected permission response");
+        };
+        assert_eq!(response["behavior"], "allow");
+        assert_eq!(
+            response["updatedInput"],
+            serde_json::json!({"command": "git status"})
+        );
         assert!(session.pending_permissions.is_empty());
         assert!(!session.needs_attention);
     }
@@ -3924,6 +4033,7 @@ mod tests {
             "Write",
             "tool-5",
             &serde_json::json!({"file_path": "README.md"}),
+            false,
         );
 
         let ControlRequestSessionRoute::PermissionResponse { response } = route else {

@@ -190,6 +190,7 @@
     "empty": "还没有完成的任务。",
     "awaiting": "在等你",
     "changes_in_progress": "你的修改正在处理",
+    "with_lead": "由负责人处理中",
     "open_pr_aria": "打开 PR {{pr}}",
     "fixes_one": "{{count}} 次修复",
     "fixes_other": "{{count}} 次修复",

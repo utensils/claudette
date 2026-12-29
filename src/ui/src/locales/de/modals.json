@@ -3,6 +3,7 @@
   "delete_workspace_warning": "Willst du <strong>{{name}}</strong> wirklich löschen? Der Branch und nicht-gemergede Commits gehen dauerhaft verloren.",
   "delete_workspace_deleting": "Lösche…",
   "delete_workspace_confirm": "Löschen",
+  "delete_workspace_failed": "Workspace konnte nicht gelöscht werden: {{error}}",
   "delete_workspace_checking": "Prüfe, was verloren ginge",
   "delete_workspace_loss_commits_singular": "Commit nicht im Basis-Branch",
   "delete_workspace_loss_commits_plural": "Commits nicht im Basis-Branch",

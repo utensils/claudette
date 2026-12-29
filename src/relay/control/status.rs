@@ -135,6 +135,9 @@ pub struct RelayStatus {
     pub ready: bool,
     /// Own devices (this one included) with presence.
     pub devices: Vec<OwnDevice>,
+    /// Teams, team presence, pending invites and teammates (#1125). Holds
+    /// no invite secret.
+    pub teams: crate::relay::teams::TeamsSnapshot,
     pub sign_in: Option<SignInView>,
     pub enrolment: Option<EnrolmentView>,
     /// Devices asking to join, each to compare by fingerprint.

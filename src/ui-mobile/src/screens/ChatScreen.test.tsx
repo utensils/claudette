@@ -289,12 +289,12 @@ describe("the composer", () => {
 
   it("shows the plan mode and model the phone started the session with, and keeps sending them", async () => {
     forgetSessions();
-    rememberSession(MACHINE.id, "chat-1", { plan: true, model: { backend_id: "anthropic", model: "haiku", label: "Haiku 4.5 · Claude Code" } });
+    rememberSession(MACHINE.id, "chat-1", { plan: true, model: { backend_id: "anthropic", model: "haiku", label: "Haiku 5.5 · Claude Code" } });
     const { host, renderUi } = await setup();
     renderUi(ui());
     await screen.findByText(FIRST);
     expect(screen.getByRole("button", { name: "Plan on" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Haiku 4.5 · Claude Code" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Haiku 5.5 · Claude Code" })).toBeInTheDocument();
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Next{Enter}");
     await waitFor(() => expect(host.rpcCalls("send_chat_message")).toHaveLength(1));
     expect(host.rpcCalls("send_chat_message")[0].params).toMatchObject({ plan_mode: true, model: "haiku", backend_id: "anthropic" });
@@ -310,9 +310,9 @@ describe("the composer", () => {
     await waitFor(() => expect(within(list).getAllByRole("listitem").length).toBeGreaterThan(4));
     expect(within(list).getAllByRole("listitem")[0]).toHaveTextContent("Default model");
     expect(within(list).getAllByRole("listitem").slice(1, 5).map((li) => li.textContent)).toEqual([
-      "Opus 5.5 · Claude Code",
-      "Sonnet 5 · Claude Code",
-      "Haiku 4.5 · Claude Code",
+      "Opus 5.6 · Claude Code",
+      "Sonnet 5.6 · Claude Code",
+      "Haiku 5.5 · Claude Code",
       "Fable 5.2 · Claude Code",
     ]);
   });

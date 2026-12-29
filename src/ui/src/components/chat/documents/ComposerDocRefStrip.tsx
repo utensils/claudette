@@ -3,15 +3,18 @@ import { useTranslation } from "react-i18next";
 import type { SlashCommand } from "../../../services/tauri";
 import { useAppStore } from "../../../stores/useAppStore";
 import type { ComposerDocRef } from "../../../stores/slices/composerDocRefsSlice";
-import { composeMessageWithDocRefs, parseMessageDocRefs, type DocRef } from "./docRefBlock";
+import { composeMessageWithRefs, isChoiceRef, parseMessageRefs, type MessageRef } from "./composerRefs";
 import { holdsDocRefsBack } from "./docRefSendPolicy";
 import { DocRefPillList } from "./DocRefPill";
 import styles from "./DocRefPill.module.css";
 
 const NONE: ComposerDocRef[] = [];
 
-const plainRefs = (refs: readonly ComposerDocRef[]): DocRef[] =>
-  refs.map(({ documentId, title, version, quote }) => ({ documentId, title, version, quote }));
+const plainRefs = (refs: readonly ComposerDocRef[]): MessageRef[] =>
+  refs.map(({ key, ...ref }) => {
+    void key;
+    return ref;
+  });
 
 /**
  * The session's document pills and what the composer does with them: append
@@ -34,7 +37,7 @@ export function useComposerDocRefs(
   });
   // Prompt history (Shift+Up/Down): a recalled message shows its own pills;
   // the draft's pills come back when the user returns to the draft.
-  const historyStash = useRef<DocRef[] | null>(null);
+  const historyStash = useRef<MessageRef[] | null>(null);
   useEffect(() => {
     historyStash.current = null;
   }, [sessionId]);
@@ -53,7 +56,7 @@ export function useComposerDocRefs(
       }
       setHeldPills(null);
       historyStash.current = null;
-      return composeMessageWithDocRefs(text, store.takeComposerDocRefs(sessionId));
+      return composeMessageWithRefs(text, store.takeComposerDocRefs(sessionId));
     },
     [sessionId],
   );
@@ -63,7 +66,7 @@ export function useComposerDocRefs(
    *  the typed text is returned. */
   const restore = useCallback(
     (content: string) => {
-      const parsed = parseMessageDocRefs(content);
+      const parsed = parseMessageRefs(content);
       if (parsed.refs.length === 0) return content;
       useAppStore.getState().mergeComposerDocRefs(sessionId, parsed.refs);
       return parsed.text;
@@ -77,7 +80,7 @@ export function useComposerDocRefs(
       if (historyStash.current === null) {
         historyStash.current = plainRefs(store.composerDocRefs[sessionId] ?? []);
       }
-      const parsed = parseMessageDocRefs(content);
+      const parsed = parseMessageRefs(content);
       store.setComposerDocRefs(sessionId, parsed.refs);
       return parsed.text;
     },
@@ -117,6 +120,9 @@ export function ComposerDocRefStrip({
   const remove = useAppStore((s) => s.removeComposerDocRef);
   const openDocumentPane = useAppStore((s) => s.openDocumentPane);
   if (refs.length === 0) return null;
+  const openRef = (ref: MessageRef) => {
+    if (ref.documentId !== null) openDocumentPane(ref.documentId, ref.quote === null ? null : ref.version);
+  };
   return (
     <div className={styles.composerStrip}>
       <DocRefPillList
@@ -125,11 +131,11 @@ export function ComposerDocRefStrip({
           const ref = refs[i];
           if (ref) remove(sessionId, ref.key);
         }}
-        onOpen={(ref) => openDocumentPane(ref.documentId, ref.quote === null ? null : ref.version)}
+        onOpen={openRef}
       />
       {heldBack && (
         <p className={styles.heldNote} role="status" data-testid="doc-ref-held-note">
-          {t("ask.held_for_command")}
+          {t(refs.some(isChoiceRef) ? "ask.held_for_command_mixed" : "ask.held_for_command")}
         </p>
       )}
     </div>

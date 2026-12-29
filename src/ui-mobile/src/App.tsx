@@ -13,6 +13,7 @@ import { FactoriesScreen } from "./screens/factories/FactoriesScreen";
 import { NewTaskScreen } from "./screens/newtask/NewTaskScreen";
 import { UsageScreen } from "./screens/usage/UsageScreen";
 import { WorkspacesScreen } from "./screens/workspaces/WorkspacesScreen";
+import { onRelayWoken } from "./services/push";
 import { MachinePill } from "./shell/MachinePill";
 import { navigate, type Route, type Tab } from "./shell/nav";
 import { Screen } from "./shell/Screen";
@@ -27,6 +28,14 @@ const START: Route = { kind: "pair" };
 export function App({ initial = START }: { initial?: Route } = {}) {
   const [route, dispatch] = useReducer(navigate, initial);
   const client = useMobileClient();
+
+  // A push wake reopened a machine (#1132): the start screens show it.
+  useEffect(() => {
+    const unlisten = onRelayWoken(client, (machine) => dispatch({ type: "woken", machine }));
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, [client]);
 
   switch (route.kind) {
     case "pair":

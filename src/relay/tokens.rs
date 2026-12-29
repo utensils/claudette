@@ -308,9 +308,16 @@ impl TokenManager {
                 Err(RelayError::Remote(e)) if e.status == Some(401) => {
                     // refresh_reused, or the family/tokens were revoked:
                     // the pair is dead (§5.1). Discard it.
+                    // A code this client does not know is the relay's free
+                    // text: log the status instead, so nothing the relay
+                    // chose (a page id, D83) reaches the log.
+                    let code = match &e.code {
+                        ErrorCode::Other(_) => format!("http_{}", e.status.unwrap_or(0)),
+                        known => known.as_str().to_string(),
+                    };
                     tracing::warn!(
                         target: "claudette::relay",
-                        code = ?e.code,
+                        %code,
                         "relay refused the refresh token; discarding tokens"
                     );
                 }

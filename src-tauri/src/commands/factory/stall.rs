@@ -123,25 +123,41 @@ impl StallMemory {
             .remove(session);
     }
 
-    fn set_live(&self, live: HashMap<String, SessionLiveness>) {
+    pub(super) fn set_live(&self, live: HashMap<String, SessionLiveness>) {
         *self.live.lock().unwrap_or_else(|e| e.into_inner()) = live;
     }
 
-    /// The snapshot's inputs: `threshold` and the live sessions as of the
-    /// last tick.
+    /// The snapshot's inputs: `threshold`, the live sessions as of the
+    /// last tick, and each factory session's newest observed activity in
+    /// memory (even before the supervisor flushes it to SQLite).
     pub fn inputs(&self, threshold: i64) -> StallInputs {
-        let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
-        let pick = |f: fn(&SessionLiveness) -> bool| {
-            live.iter()
-                .filter(|(_, l)| f(l))
-                .map(|(s, _)| s.clone())
-                .collect::<HashSet<_>>()
+        let (steerable_sessions, busy_sessions, background_sessions) = {
+            let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+            let pick = |f: fn(&SessionLiveness) -> bool| {
+                live.iter()
+                    .filter(|(_, l)| f(l))
+                    .map(|(s, _)| s.clone())
+                    .collect::<HashSet<_>>()
+            };
+            (
+                pick(|l| l.steerable),
+                pick(|l| l.busy),
+                pick(|l| l.background),
+            )
         };
+        let session_activity = self
+            .activity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(s, n)| (s.clone(), n.at))
+            .collect();
         StallInputs {
             silence_threshold_seconds: threshold,
-            steerable_sessions: pick(|l| l.steerable),
-            busy_sessions: pick(|l| l.busy),
-            background_sessions: pick(|l| l.background),
+            steerable_sessions,
+            busy_sessions,
+            background_sessions,
+            session_activity,
             ..Default::default()
         }
     }

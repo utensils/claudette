@@ -3,6 +3,7 @@
   "delete_workspace_warning": "Voulez-vous vraiment supprimer <strong>{{name}}</strong> ? La branche et tous les commits non fusionnés seront définitivement supprimés.",
   "delete_workspace_deleting": "Suppression...",
   "delete_workspace_confirm": "Supprimer",
+  "delete_workspace_failed": "Impossible de supprimer l'espace de travail : {{error}}",
   "delete_workspace_checking": "Vérification de ce qui serait perdu",
   "delete_workspace_loss_commits_singular": "commit absent de la branche de base",
   "delete_workspace_loss_commits_plural": "commits absents de la branche de base",

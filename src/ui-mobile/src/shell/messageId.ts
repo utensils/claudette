@@ -38,9 +38,16 @@ export function settled(state: MessageIdState): void {
 }
 
 /**
- * Whether a plain `send_chat_message` failure only says the first attempt's row is already there. Counts
- * only for a repeat of an attempt whose outcome was unknown, and only for the host's exact key error.
+ * The host's two ways to say a message id is taken: the key error of a host from before messages had
+ * authors, and the refusal of one that records who sent each message (`ClaimError::MessageIdTaken` in
+ * `src/attribution.rs`), which answers before it tries to store the row.
+ */
+const ID_TAKEN = /UNIQUE constraint failed: chat_messages\.id|That message id is already in use/;
+
+/**
+ * Whether a plain `send_chat_message` failure only says the first attempt already reached the host. Counts
+ * only for a repeat of an attempt whose outcome was unknown, and only for the host's exact texts.
  */
 export function alreadyStored(error: unknown, repeat: boolean): boolean {
-  return repeat && /UNIQUE constraint failed: chat_messages\.id/.test(toRpcError(error).message);
+  return repeat && ID_TAKEN.test(toRpcError(error).message);
 }

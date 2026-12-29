@@ -190,6 +190,7 @@
     "empty": "まだ完了したものはありません。",
     "awaiting": "あなたを待っています",
     "changes_in_progress": "あなたの変更依頼を対応中",
+    "with_lead": "リードが対応中",
     "open_pr_aria": "PR {{pr}} を開く",
     "fixes_one": "修正 {{count}} 回",
     "fixes_other": "修正 {{count}} 回",

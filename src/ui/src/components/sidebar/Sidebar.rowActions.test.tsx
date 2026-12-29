@@ -13,7 +13,7 @@ vi.mock("./WorkspaceRow", () => ({
   },
 }));
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
-vi.mock("./SchedulerButton", () => ({ SchedulerButton: () => null }));
+vi.mock("./SidebarNav", () => ({ SidebarNav: () => null }));
 vi.mock("./HelpMenu", () => ({ HelpMenu: () => null }));
 vi.mock("./UsageFooterButton", () => ({ UsageFooterButton: () => null }));
 vi.mock("../layout/UpdateBanner", () => ({ UpdateBanner: () => null }));

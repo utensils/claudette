@@ -175,11 +175,15 @@ export function factoryRollup(
   node: Extract<SidebarNode, { kind: "factory" }>,
   needsAttention: NeedsAttention,
   isUnread: (ws: Workspace) => boolean = () => false,
+  runs?: readonly FactoryRun[],
 ): FactoryRollup {
   // Children first, in display order; the lead is the fallback.
   const members = [...node.children.map((c) => c.workspace), node.lead];
+  const runningChildren = new Set(
+    node.children.filter((c) => childRunIsRunning(runs, c.task.id)).map((c) => c.workspace.id),
+  );
   return {
-    running: members.filter((ws) => isAgentBusy(ws.agent_status)).length,
+    running: members.filter((ws) => isAgentBusy(ws.agent_status) || runningChildren.has(ws.id)).length,
     attention: members.filter((ws) => needsAttention(ws.id)).length,
     total: members.length,
     firstAttention: members.find((ws) => needsAttention(ws.id)) ?? null,
@@ -203,6 +207,13 @@ export function activeRunForTask(
     if (!best || run.created_at > best.created_at) best = run;
   }
   return best;
+}
+
+/** Whether the factory says the task's current run is working right now.
+ *  A worker's turns are sent by the factory, not from its chat panel, so the
+ *  workspace's own `agent_status` can miss them; the run record does not. */
+export function childRunIsRunning(runs: readonly FactoryRun[] | undefined, taskId: string): boolean {
+  return activeRunForTask(runs, taskId)?.status === "running";
 }
 
 /** Urgency of one workspace for status grouping: attention > running > idle > the rest. */

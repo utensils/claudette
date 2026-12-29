@@ -39,7 +39,7 @@ describe("a newer host reports the session's settings", () => {
     const { host, renderUi } = await setup({ configure: (h) => reports(h, () => PLAN_ON_HAIKU) });
     renderUi(chat());
     expect(await screen.findByRole("button", { name: "Plan on" })).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Haiku 4.5 · Claude Code" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Haiku 5.5 · Claude Code" })).toBeInTheDocument();
     expect(await send(host)).toEqual({ ...NEXT, plan_mode: true, model: "haiku", backend_id: "anthropic" });
   });
 
@@ -116,7 +116,7 @@ describe("the review's three cases", () => {
   it("nothing remembered, the host reports Plan off on Haiku: the message keeps Haiku", async () => {
     const { host, renderUi } = await setup({ configure: (h) => reports(h, () => ({ plan_mode: false, model: "haiku", backend_id: "anthropic" })) });
     renderUi(chat());
-    expect(await screen.findByRole("button", { name: "Haiku 4.5 · Claude Code" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Haiku 5.5 · Claude Code" })).toBeInTheDocument();
     expect(await send(host)).toEqual({ ...NEXT, model: "haiku", backend_id: "anthropic" });
   });
 
@@ -173,7 +173,7 @@ describe("a tap is sent once, then the host's report leads again", () => {
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "Go ahead{Enter}");
     await waitFor(() => expect(held).toHaveLength(1), { timeout: 4000 });
     expect(held[0].params).toEqual({ ...NEXT, model: "haiku", backend_id: "anthropic" });
-    await userEvent.click(screen.getByRole("button", { name: "Haiku 4.5 · Claude Code" }));
+    await userEvent.click(screen.getByRole("button", { name: "Haiku 5.5 · Claude Code" }));
     await userEvent.click(await within(screen.getByRole("dialog")).findByText("GPT-6.2 Sol · Codex"));
     host.release("send_chat_message");
     held[0].resolve(null);
@@ -223,7 +223,7 @@ describe("sending", () => {
 
 describe("an older host reports nothing", () => {
   it("behaves as before: the remembered settings are shown and sent", async () => {
-    rememberSession(MACHINE.id, CHAT, { plan: true, model: { backend_id: "anthropic", model: "haiku", label: "Haiku 4.5 · Claude Code" } });
+    rememberSession(MACHINE.id, CHAT, { plan: true, model: { backend_id: "anthropic", model: "haiku", label: "Haiku 5.5 · Claude Code" } });
     const { host, renderUi } = await setup({ configure: (h) => reports(h, () => undefined) });
     renderUi(chat());
     expect(await screen.findByRole("button", { name: "Plan on" })).toBeInTheDocument();

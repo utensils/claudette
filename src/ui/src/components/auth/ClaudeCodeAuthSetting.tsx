@@ -7,9 +7,14 @@ import {
   useClaudeAuthRecovery,
 } from "./claudeAuth";
 import { ClaudeAuthCodeForm } from "./ClaudeAuthCodeForm";
-import { getClaudeAuthStatus, type ClaudeAuthStatus } from "../../services/tauri";
+import {
+  getClaudeAuthStatus,
+  type AgentBackendConfig,
+  type ClaudeAuthStatus,
+} from "../../services/tauri";
 import i18n from "../../i18n";
 import { useAppStore } from "../../stores/useAppStore";
+import { WorkspaceNamingModelField } from "../settings/WorkspaceNamingModelField";
 import styles from "../settings/Settings.module.css";
 import { Icon } from "../ui";
 
@@ -18,7 +23,17 @@ type AuthStatusCheck =
   | { status: "ready"; value: ClaudeAuthStatus }
   | { status: "error"; error: string };
 
-export function ClaudeCodeAuthSetting() {
+interface ClaudeCodeAuthSettingProps {
+  anthropicBackend?: AgentBackendConfig;
+  namingModel?: string;
+  onNamingModelChange?: (model: string) => void;
+}
+
+export function ClaudeCodeAuthSetting({
+  anthropicBackend,
+  namingModel = "",
+  onNamingModelChange,
+}: ClaudeCodeAuthSettingProps = {}) {
   const { t } = useTranslation("settings");
   const settingsFocus = useAppStore((s) => s.settingsFocus);
   const clearSettingsFocus = useAppStore((s) => s.clearSettingsFocus);
@@ -180,6 +195,15 @@ export function ClaudeCodeAuthSetting() {
           {t("auth_setting_desc")}
         </div>
         {renderStatus()}
+        {anthropicBackend && onNamingModelChange && (
+          <div className={styles.backendForm}>
+            <WorkspaceNamingModelField
+              backend={anthropicBackend}
+              value={namingModel}
+              onChange={onNamingModelChange}
+            />
+          </div>
+        )}
       </div>
       <div className={styles.settingControl}>
         {authState.status === "running" ? (

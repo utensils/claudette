@@ -7,9 +7,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use claudette::relay::OwnDevice;
+use claudette::relay::push::PushRegistration;
 use claudette::transport::Transport;
 use serde::Serialize;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tokio::task::JoinHandle;
 
 use crate::commands::spawn_event_forwarder;
@@ -17,6 +18,7 @@ use crate::relay::{
     EnrolInput, EnrolProgress, EnrolStarted, RelayState, RelayStatus, Scanned, SignInProgress,
     SignInStarted, classify, relay_db_path,
 };
+use crate::relay_push;
 use crate::state::{Connection, ConnectionManager, Route};
 
 fn db_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -204,18 +206,88 @@ pub async fn relay_connect(
     device_id: String,
 ) -> Result<ActiveConnection, String> {
     let path = db_path(&app)?;
-    let (transport, device) = relay.open(&path, &device_id, &device_name()).await?;
-    let origin = relay.status(&path)?.relay_url.unwrap_or_default();
+    open_relayed(&app, &relay, &manager, &path, &device_id).await
+}
+
+async fn open_relayed(
+    app: &tauri::AppHandle,
+    relay: &RelayState,
+    manager: &ConnectionManager,
+    path: &std::path::Path,
+    device_id: &str,
+) -> Result<ActiveConnection, String> {
+    let (transport, device) = relay.open(path, device_id, &device_name()).await?;
+    // The machine a push wake reopens (#1132).
+    if let Err(e) = relay_push::remember_host(path, device_id) {
+        tracing::warn!(target: "claudette::mobile", error = %e, "could not remember the relayed machine");
+    }
+    let origin = relay.status(path)?.relay_url.unwrap_or_default();
     let handle = app.clone();
     Ok(register_relayed(
-        &manager,
-        &device_id,
+        manager,
+        device_id,
         origin,
         device.name,
         Arc::new(transport),
         move |id, t| Some(spawn_event_forwarder(handle, id, t)),
     )
     .await)
+}
+
+/// Turn push wake-ups on, after the user asked and the platform granted
+/// notification permission: register the platform token (from the native
+/// layer) with the relay. `platform` is `apns` or `fcm`; `environment`
+/// (`production` or `sandbox`) applies to APNs only.
+#[tauri::command]
+pub async fn relay_push_enable(
+    app: tauri::AppHandle,
+    relay: tauri::State<'_, RelayState>,
+    platform: String,
+    token: String,
+    environment: Option<String>,
+) -> Result<(), String> {
+    let registration = PushRegistration::parse(&platform, &token, environment.as_deref())?;
+    relay.enable_push(&db_path(&app)?, &registration).await
+}
+
+/// Turn push wake-ups off.
+#[tauri::command]
+pub async fn relay_push_disable(
+    app: tauri::AppHandle,
+    relay: tauri::State<'_, RelayState>,
+) -> Result<(), String> {
+    relay.disable_push(&db_path(&app)?).await
+}
+
+/// The event the webview gets after a wake reopened a machine:
+/// `ActiveConnection`, so it can show that machine and fetch.
+pub const RELAY_WOKEN_EVENT: &str = "relay-woken";
+
+/// A push wake arrived (called by the native layer). Connects to the relay
+/// and reopens the machine used last if it is online; the webview then
+/// fetches as on any connect. Nothing happens when wake-ups are off or the
+/// relay is off.
+#[tauri::command]
+pub async fn relay_push_wake(
+    app: tauri::AppHandle,
+    relay: tauri::State<'_, RelayState>,
+    manager: tauri::State<'_, ConnectionManager>,
+) -> Result<Option<ActiveConnection>, String> {
+    let path = db_path(&app)?;
+    let Some(host) = relay.on_wake(&path).await? else {
+        return Ok(None);
+    };
+    let id = relay_connection_id(&host.device_id);
+    let active = if manager.get(&id).await.is_some() {
+        ActiveConnection {
+            id,
+            name: host.name,
+        }
+    } else {
+        open_relayed(&app, &relay, &manager, &path, &host.device_id).await?
+    };
+    let _ = app.emit(RELAY_WOKEN_EVENT, &active);
+    Ok(Some(active))
 }
 
 /// End a live connection without forgetting anything.
@@ -235,8 +307,11 @@ pub async fn relay_turn_off(
     relay: tauri::State<'_, RelayState>,
     manager: tauri::State<'_, ConnectionManager>,
 ) -> Result<(), String> {
+    let path = db_path(&app)?;
+    // Unregister first, while the relay is still reachable (#1132).
+    relay.disable_push(&path).await?;
     close_relayed(&manager).await;
-    relay.turn_off(&db_path(&app)?).await
+    relay.turn_off(&path).await
 }
 
 /// Turn the relay back on for an enrolled phone.
@@ -256,8 +331,11 @@ pub async fn relay_reset(
     relay: tauri::State<'_, RelayState>,
     manager: tauri::State<'_, ConnectionManager>,
 ) -> Result<(), String> {
+    let path = db_path(&app)?;
+    // Unregister first, while this phone's key still exists (#1132).
+    relay.disable_push(&path).await?;
     close_relayed(&manager).await;
-    relay.reset(&db_path(&app)?).await
+    relay.reset(&path).await
 }
 
 #[cfg(test)]

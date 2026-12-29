@@ -6,10 +6,10 @@
 
 .header {
   position: relative;
-  padding: 14px 16px 8px;
+  padding: 14px 8px 4px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: var(--space-3);
 }
 
 /* The traffic lights and the title-bar sidebar toggle share the panel
@@ -18,45 +18,41 @@
   padding-top: var(--workspace-header-h);
 }
 
+/* Dashboard, Documents and Scheduled. They sit in the header, so they stay
+   put while the workspace list scrolls. */
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* The rows tighten their padding near the minimum sidebar width. */
+  container-type: inline-size;
+}
+
+/* "Workspaces" and the filter button. The filter menu anchors to .header,
+   so this row stays its last child. */
+.headingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 0 4px 0 10px;
+}
+
 /* Sentence-case caption, not a tracked uppercase label. */
 .title {
+  margin: 0;
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-lh);
   font-weight: var(--type-caption-weight);
   color: var(--text-muted);
-}
-
-.headerActions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.dashboardBtn {
-  background: none;
-  border: none;
-  color: var(--text-dim);
-  cursor: pointer;
-  padding: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 4px;
-  transition: color var(--transition-fast), background var(--transition-fast);
-}
-
-.dashboardBtn:hover {
-  background: var(--hover-bg);
-  color: var(--text-muted);
-}
-
-.dashboardBtnActive {
-  composes: dashboardBtn;
-  background: var(--selected-bg);
-  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .filterToggle {
+  flex-shrink: 0;
   background: none;
   border: none;
   color: var(--text-dim);

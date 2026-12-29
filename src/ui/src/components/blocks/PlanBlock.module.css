@@ -1,0 +1,118 @@
+.plan {
+  --plan-name: 200px;
+  position: relative;
+  font-size: var(--type-caption-size);
+  line-height: 16px;
+}
+
+@container rich-block (max-width: 480px) {
+  .plan {
+    --plan-name: 88px;
+  }
+}
+
+.row {
+  display: grid;
+  grid-template-columns: var(--plan-name) minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-2);
+  border-bottom: 1px solid var(--data-track);
+}
+
+.axis {
+  display: grid;
+  grid-template-columns: repeat(var(--plan-cols), minmax(0, 1fr));
+  padding-bottom: var(--space-2);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--type-micro-size);
+}
+
+.tick {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.tickShort {
+  display: none;
+}
+
+@container rich-block (max-width: 380px) {
+  .plan {
+    --plan-name: 72px;
+  }
+
+  .plan[data-unit="day"] .tickFull {
+    display: none;
+  }
+
+  .plan[data-unit="day"] .tickShort {
+    display: inline;
+  }
+}
+
+/* Two classes, to beat the transcript's `.body :where(ol)` and
+   `:where(ol > li)` padding whatever the stylesheet order: a padded list
+   shifts the step rows off the axis row the today line is placed against. */
+.plan .steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plan .steps > li {
+  margin: 0;
+  padding: 0;
+}
+
+.steps > li::before {
+  content: none;
+}
+
+.steps .row:last-child {
+  border-bottom: 0;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.track {
+  position: relative;
+  height: 32px;
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0,
+    transparent calc(100% / var(--plan-cols) - 1px),
+    var(--data-track) calc(100% / var(--plan-cols) - 1px),
+    var(--data-track) calc(100% / var(--plan-cols))
+  );
+}
+
+.bar {
+  position: absolute;
+  top: 8px;
+  height: 16px;
+  border-radius: var(--radius-xs);
+  background: var(--data-base);
+}
+
+/* Coral marks the one step users will see, and nothing else here. */
+.bar[data-visible] {
+  background: var(--data-highlight);
+}
+
+.today {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--plan-name) + var(--space-2) + (100% - var(--plan-name) - var(--space-2)) * var(--plan-today));
+  border-left: 1px dashed var(--text-dim);
+  pointer-events: none;
+}

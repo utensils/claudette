@@ -12,6 +12,7 @@ import {
   buildSidebarNodeGroups,
   buildSidebarTree,
   buildStatusNodeBuckets,
+  childRunIsRunning,
   collapsedFactoryChildIds,
   computeStatusVisibleRows,
   dragOrderedWorkspaces,
@@ -189,6 +190,18 @@ describe("factoryRollup", () => {
   it("counts running and attention over the lead and the children", () => {
     const r = factoryRollup(node(), (id) => id === "w3" || id === "lead");
     expect(r).toMatchObject({ running: 2, attention: 2, total: 4 });
+  });
+
+  it("counts a child as running when its factory run is running, whatever its agent_status says", () => {
+    const runs = [
+      makeRun("r3", "f1", "t3", { status: "running" }),
+      makeRun("r1", "f1", "t1", { status: "queued" }),
+    ];
+    // w3 is Idle in the store, but the factory's run for t3 is working.
+    expect(factoryRollup(node(), none, none, runs).running).toBe(3);
+    expect(factoryRollup(node(), none, none, [makeRun("r3", "f1", "t3", { status: "completed" })]).running).toBe(2);
+    expect(childRunIsRunning(runs, "t3")).toBe(true);
+    expect(childRunIsRunning(runs, "t2")).toBe(false);
   });
 
   it("counts unread completions and points at the first one, children first", () => {

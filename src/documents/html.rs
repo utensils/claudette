@@ -108,6 +108,13 @@ pub(crate) enum Token<'a> {
 
 /// Walk `html`, calling `f` per token. Never fails.
 pub(crate) fn tokenize<'a>(html: &'a str, mut f: impl FnMut(Token<'a>)) {
+    tokenize_at(html, |token, _| f(token));
+}
+
+/// [`tokenize`], also passing the byte offset in `html` where each token
+/// starts: the `<` of a start or end tag, the first byte of text or raw
+/// content.
+pub(crate) fn tokenize_at<'a>(html: &'a str, mut f: impl FnMut(Token<'a>, usize)) {
     let bytes = html.as_bytes();
     let mut i = 0;
     let mut text_start = 0;
@@ -117,9 +124,9 @@ pub(crate) fn tokenize<'a>(html: &'a str, mut f: impl FnMut(Token<'a>)) {
             continue;
         }
         let next = bytes.get(i + 1).copied();
-        let flush = |f: &mut dyn FnMut(Token<'a>), end: usize| {
+        let flush = |f: &mut dyn FnMut(Token<'a>, usize), end: usize| {
             if end > text_start {
-                f(Token::Text(&html[text_start..end]));
+                f(Token::Text(&html[text_start..end]), text_start);
             }
         };
         match next {
@@ -144,7 +151,7 @@ pub(crate) fn tokenize<'a>(html: &'a str, mut f: impl FnMut(Token<'a>)) {
                         let name = html[i + 2..name_end].to_ascii_lowercase();
                         let end = skip_past(bytes, name_end, b'>');
                         if end <= bytes.len() && bytes.get(end - 1) == Some(&b'>') {
-                            f(Token::End(name));
+                            f(Token::End(name), i);
                         }
                         i = end;
                     }
@@ -155,6 +162,7 @@ pub(crate) fn tokenize<'a>(html: &'a str, mut f: impl FnMut(Token<'a>)) {
             }
             Some(c) if c.is_ascii_alphabetic() => {
                 flush(&mut f, i);
+                let tag_at = i;
                 let Some((tag, end)) = parse_start_tag(html, i + 1) else {
                     // Cut off by the end of input: dropped.
                     return;
@@ -163,17 +171,20 @@ pub(crate) fn tokenize<'a>(html: &'a str, mut f: impl FnMut(Token<'a>)) {
                 text_start = i;
                 let raw = RAW_TEXT.contains(&tag.name.as_str());
                 let name = tag.name.clone();
-                f(Token::Start(tag));
+                f(Token::Start(tag), tag_at);
                 if raw {
                     let (content_end, after) = find_raw_end(html, i, &name);
                     if content_end > i {
-                        f(Token::Raw {
-                            name: name.clone(),
-                            text: &html[i..content_end],
-                        });
+                        f(
+                            Token::Raw {
+                                name: name.clone(),
+                                text: &html[i..content_end],
+                            },
+                            i,
+                        );
                     }
                     if after.is_some() {
-                        f(Token::End(name));
+                        f(Token::End(name), content_end);
                     }
                     i = after.unwrap_or(bytes.len());
                     text_start = i;
@@ -184,7 +195,7 @@ pub(crate) fn tokenize<'a>(html: &'a str, mut f: impl FnMut(Token<'a>)) {
         }
     }
     if text_start < bytes.len() {
-        f(Token::Text(&html[text_start..]));
+        f(Token::Text(&html[text_start..]), text_start);
     }
 }
 

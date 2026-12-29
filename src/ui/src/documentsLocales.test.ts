@@ -45,10 +45,13 @@ const placeholders = (value: string) => [...value.matchAll(/\{\{\s*(\w+)\s*\}\}/
  *  placeholders are removed (`v{{n}}`, `{{size}} · {{words}}`) needs no entry. */
 const IDENTICAL_IN_FRENCH = new Set([
   "Document",
+  "document",
   "Documents",
   "Versions",
   "CLI",
   "HTML",
+  // The same word in French.
+  "Date",
   "{{count}} document",
   "{{count}} documents",
   "{{count}} version",

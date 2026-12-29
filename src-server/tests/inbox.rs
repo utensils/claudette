@@ -119,6 +119,9 @@ fn agent(workspace_id: &str, running: bool) -> AgentSessionState {
         pending_permissions: HashMap::new(),
         pending_message_queue: VecDeque::new(),
         spawn_signature: String::new(),
+        session_allowed_tools: Vec::new(),
+        session_plan_mode: false,
+        session_exited_plan: false,
     }
 }
 
@@ -206,6 +209,7 @@ async fn ask(
             request_id: format!("req-{tool_use_id}"),
             tool_name: tool.to_string(),
             original_input: input,
+            child_owned: false,
         },
     );
 }
@@ -710,6 +714,7 @@ async fn a_prompt_whose_agent_is_gone_is_left_out() {
             request_id: "req-q".into(),
             tool_name: "AskUserQuestion".into(),
             original_input: json!({}),
+            child_owned: false,
         },
     );
     f.state.agents.write().await.insert(f.chat_in.clone(), dead);

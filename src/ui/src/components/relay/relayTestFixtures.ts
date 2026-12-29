@@ -29,6 +29,7 @@ export function makeStatus(overrides: Partial<RelayStatus> = {}): RelayStatus {
     stop_reason: null,
     ready: true,
     devices: [],
+    teams: { available: false, teams: [], invites: [], contacts: [], error: null },
     sign_in: null,
     enrolment: null,
     requests: [],

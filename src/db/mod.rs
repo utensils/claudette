@@ -129,10 +129,33 @@ mod usage;
 mod relay;
 pub use relay::{RelayPinEntryRow, RelayPinRow};
 
+mod relay_trust;
+// Shared and received documents through the relay mailbox (#1282).
+mod relay_shares;
+pub use relay_trust::{BindOutcome, RelayTrustRow};
+
+// Per-relay device identity and settings (#1176).
+mod relay_identity;
+pub use relay_identity::{RELAY_IDENTITY_LEGACY, RELAY_IDENTITY_ORIGIN};
+
 mod relay_grants;
 pub use relay_grants::{GrantTargetKind, InviteProposalRow, PersonGrantRow, ScopedWorkspaceRow};
 
+// Relay path counters (#1130).
+mod relay_path_stats;
+pub use relay_path_stats::{
+    RELAY_STATS_MAX_SESSIONS, RELAY_STATS_RETENTION_DAYS, RelayPathDelta, RelayPathUsage,
+};
+
+// Outgoing public pages and private links (#1283).
+mod relay_pages;
+pub use relay_pages::{RelayPageRow, RelayPageState};
+
+mod attribution;
 mod documents;
+pub use attribution::{AttributionRow, ClaimMessageError};
+
+mod claude_account;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -1166,6 +1189,94 @@ mod tests {
         assert_eq!(col_type, "TEXT");
         assert_eq!(notnull, 0, "end_reason must be nullable");
         assert_eq!(default, None, "end_reason must have no default");
+    }
+
+    /// Documents written before the lifecycle migration (#1215) read as
+    /// `draft` with empty metadata, through the store's own row reader.
+    #[test]
+    fn test_migrations_document_lifecycle_reads_old_rows_as_draft() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        Database::configure_connection(&mut conn, true).unwrap();
+        let db = Database { conn };
+        let pos = MIGRATIONS
+            .iter()
+            .position(|m| m.id == "20261209231521_document_lifecycle")
+            .expect("document lifecycle migration registered");
+        db.migrate_with(&MIGRATIONS[..pos]).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO documents (id, title, current_version, created_at, updated_at)
+                 VALUES ('d1', 'Old', 1, 't', 't')",
+                [],
+            )
+            .unwrap();
+
+        db.migrate_with(MIGRATIONS).unwrap();
+        let d = crate::documents::rows::load_document(db.conn(), "d1").unwrap();
+        assert_eq!(d.status, crate::model::DocumentStatus::Draft);
+        assert_eq!(d.proposed_status, None);
+        assert!(d.reviewers.is_empty() && d.links.is_empty());
+        assert_eq!(
+            (d.author, d.audience, d.supersedes, d.superseded_by),
+            (None, None, None, None)
+        );
+        assert_eq!((d.accepted_at, d.accepted_version), (None, None));
+    }
+
+    /// Documents written before the decisions index (#1221): the migration
+    /// leaves them unindexed (no rows, NULL `decisions_version`), and the
+    /// store indexes them from their HTML on the first read.
+    #[test]
+    fn test_migrations_document_decisions_index_old_documents_on_first_read() {
+        use sha2::{Digest, Sha256};
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        Database::configure_connection(&mut conn, true).unwrap();
+        let db = Database { conn };
+        let pos = MIGRATIONS
+            .iter()
+            .position(|m| m.id == "20261210011606_document_decisions")
+            .expect("document decisions migration registered");
+        db.migrate_with(&MIGRATIONS[..pos]).unwrap();
+        let html = r##"<script type="application/json" id="d">{"decided":"Keep it","because":"old"}</script><cd-decision src="#d"></cd-decision>"##;
+        let sha = format!("{:x}", Sha256::digest(html.as_bytes()));
+        db.conn()
+            .execute(
+                "INSERT INTO documents (id, title, current_version, harness, created_at, updated_at)
+                 VALUES ('d1', 'Old', 1, 'codex', 't', 't')",
+                [],
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO document_versions (id, document_id, number, source, byte_size,
+                     sha256, created_at)
+                 VALUES ('v1', 'd1', 1, 'mcp', ?1, ?2, '2026-12-01T00:00:00.000000Z')",
+                rusqlite::params![html.len() as i64, sha],
+            )
+            .unwrap();
+        std::fs::create_dir_all(dir.path().join("d1")).unwrap();
+        std::fs::write(dir.path().join("d1").join("1.html"), html).unwrap();
+
+        db.migrate_with(MIGRATIONS).unwrap();
+        let (indexed, rows): (Option<i64>, i64) = db
+            .conn()
+            .query_row(
+                "SELECT decisions_version, (SELECT COUNT(*) FROM document_decisions)
+                 FROM documents WHERE id = 'd1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((indexed, rows), (None, 0));
+
+        let store = crate::documents::store::DocumentStore::new(&db, dir.path().to_path_buf());
+        let found = store.decisions(&Default::default()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].decided.as_str(), found[0].written_by.as_deref()),
+            ("Keep it", Some("codex"))
+        );
     }
 
     #[test]

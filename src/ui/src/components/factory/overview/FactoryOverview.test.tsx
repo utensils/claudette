@@ -342,7 +342,7 @@ describe("FactoryOverview", () => {
             makeNext("d", { kind: "blocked", reason: "tax-table access" }, { title: "Tax lines" }),
           ],
           finished: [
-            makeFinished("w", { title: "Refund reason codes", stage: "awaiting_approval", pr_number: 126, cycle_seconds: 3 * 3600 + 300, fix_rounds: 2, cost_usd: 5.41 }),
+            makeFinished("w", { title: "Refund reason codes", stage: "awaiting_approval", pending_approval_action_id: 41, pr_number: 126, cycle_seconds: 3 * 3600 + 300, fix_rounds: 2, cost_usd: 5.41 }),
             makeFinished("d1", { title: "Checkout copy pass", pr_number: 121, cycle_seconds: 48 * 60, fix_rounds: 0, cost_usd: 0.88 }),
           ],
         }),
@@ -364,13 +364,37 @@ describe("FactoryOverview", () => {
       expect(fin.textContent).toContain("1 merged · 1 waiting");
     });
 
+    it("finished: once you approve, the task waits on the lead, not on you", async () => {
+      await render(
+        makeOverview({
+          delivery_mode: "integration_branch",
+          integration_branch: "feat/release",
+          finished: [
+            // Approved: no open ask, no change request, stage not yet moved.
+            makeFinished("ok", { title: "Approved", stage: "awaiting_approval" }),
+            makeFinished("ch", { title: "Changes", stage: "awaiting_approval", changes_requested: true }),
+            makeFinished("d1", { title: "Done 1" }),
+          ],
+        }),
+      );
+      const fin = panel("Finished");
+      const ok = fin.querySelector("[data-task-id=ok]")!;
+      expect(ok.textContent).toContain("With the lead");
+      expect(ok.textContent).not.toContain("Waiting for you");
+      expect(ok.getAttribute("data-awaiting")).toBeNull();
+      expect(ok.querySelector("[data-state=needs-you]")).toBeNull();
+      expect(fin.querySelector("[data-task-id=ch]")?.textContent).toContain("Your changes in progress");
+      expect(fin.textContent).toContain("1 landed");
+      expect(fin.textContent).not.toContain("waiting");
+    });
+
     it("uses landed count in integration_branch mode for finished items", async () => {
       await render(
         makeOverview({
           delivery_mode: "integration_branch",
           integration_branch: "feat/release",
           finished: [
-            makeFinished("w", { title: "Wait", stage: "awaiting_approval" }),
+            makeFinished("w", { title: "Wait", stage: "awaiting_approval", pending_approval_action_id: 42 }),
             makeFinished("d1", { title: "Done 1" }),
             makeFinished("d2", { title: "Done 2" }),
           ],

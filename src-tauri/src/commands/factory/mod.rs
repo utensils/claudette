@@ -3,6 +3,7 @@
 //! Policy lives in `claudette::factory`.
 
 pub(crate) mod agent_tools;
+mod done_workers;
 mod host;
 #[cfg(test)]
 pub(crate) use host::{Host as TestRunHost, fake::FakeHost};
@@ -21,6 +22,7 @@ pub mod review_loop;
 mod run_identity;
 pub mod stall;
 pub mod start;
+pub(crate) mod state_machine;
 pub(crate) mod subagent_prompts;
 pub mod supervisor;
 pub(crate) mod task_restart;

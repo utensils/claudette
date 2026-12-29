@@ -10,7 +10,37 @@ use uuid::Uuid;
 use super::device_log::{Advance, LogEntry, Pin, TrustError, VerifiedLog};
 use super::encoding::{RelayOrigin, b64};
 use super::error::RelayError;
-use crate::db::{Database, RelayPinEntryRow, RelayPinRow};
+use crate::db::{BindOutcome, Database, RelayPinEntryRow, RelayPinRow, RelayTrustRow};
+
+/// How another account's pin was confirmed (§12.3): an invite link's
+/// fingerprint matched its log, the user compared the fingerprint out of
+/// band, or it was pinned on first use through a team (§6.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifiedBy {
+    Link,
+    Compared,
+    FirstUse,
+}
+
+impl VerifiedBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Link => "link",
+            Self::Compared => "compared",
+            Self::FirstUse => "first_use",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "link" => Some(Self::Link),
+            "compared" => Some(Self::Compared),
+            "first_use" => Some(Self::FirstUse),
+            _ => None,
+        }
+    }
+}
 
 /// How many times [`PinStore::check`] re-reads after losing a race.
 const CAS_ATTEMPTS: usize = 5;
@@ -167,6 +197,15 @@ impl PinStore {
         }
         drop(db);
         match self.check(log.account_id(), log.entries())? {
+            // An own enrolment into an account first pinned as a teammate:
+            // `log` extends that pin (the check passed), so it becomes the
+            // own pin. A teammate's pin never demotes an own one.
+            PinCheck::Pinned(pin) if is_own && !pin.is_own => {
+                self.open()?
+                    .relay_pin_set_own(self.origin.as_str(), &log.account_id().to_string())
+                    .map_err(|e| RelayError::Db(e.to_string()))?;
+                Ok(Pin::new(pin.log().clone(), true))
+            }
             PinCheck::Pinned(pin) => Ok(pin),
             PinCheck::Unpinned(_) => Err(RelayError::Db("pin vanished while pinning".into())),
         }
@@ -236,6 +275,168 @@ impl PinStore {
         db.relay_pin_replace(&pin_row(&self.origin, log, is_own, display_name))
             .map_err(|e| RelayError::Db(e.to_string()))?;
         Ok(Pin::new(log.clone(), is_own))
+    }
+
+    // ---- What else is known about other accounts and teams (§12.3, D71) ----
+
+    fn db<T>(
+        &self,
+        f: impl FnOnce(&Database) -> Result<T, rusqlite::Error>,
+    ) -> Result<T, RelayError> {
+        let db = self.open()?;
+        f(&db).map_err(|e| RelayError::Db(e.to_string()))
+    }
+
+    pub fn trust(&self, account_id: Uuid) -> Result<RelayTrustRow, RelayError> {
+        Ok(self
+            .db(|db| db.relay_trust_load(self.origin.as_str(), &account_id.to_string()))?
+            .unwrap_or_default())
+    }
+
+    /// Bind the account fingerprint an invite link named for `account_id`:
+    /// a later first-use pin of it must have it. The binding is tentative
+    /// until [`Self::confirm_fingerprint`] (a redeem whose checks passed):
+    /// a later link may replace a tentative one, so a made-up link cannot
+    /// lock out the genuine one (#1256). A confirmed binding to another
+    /// fingerprint is never replaced: [`RelayError::FingerprintBound`].
+    pub fn expect_fingerprint(
+        &self,
+        account_id: Uuid,
+        fingerprint: &str,
+    ) -> Result<(), RelayError> {
+        let outcome = self.db(|db| {
+            db.relay_trust_set_expected(self.origin.as_str(), &account_id.to_string(), fingerprint)
+        })?;
+        match outcome {
+            BindOutcome::Bound => Ok(()),
+            BindOutcome::Conflict { bound } => Err(RelayError::FingerprintBound {
+                bound: super::device_log::format_fingerprint(&bound),
+                link: super::device_log::format_fingerprint(fingerprint),
+            }),
+        }
+    }
+
+    /// A redeem whose checks passed confirmed `fingerprint` for
+    /// `account_id`: the binding is no longer replaceable.
+    pub fn confirm_fingerprint(
+        &self,
+        account_id: Uuid,
+        fingerprint: &str,
+    ) -> Result<(), RelayError> {
+        self.db(|db| {
+            db.relay_trust_confirm_expected(
+                self.origin.as_str(),
+                &account_id.to_string(),
+                fingerprint,
+            )
+        })
+        .map(|_| ())
+    }
+
+    /// Drop the fingerprint bound to `account_id`, confirmed or not. A
+    /// refusal, the pin and `verified_by` are kept: only
+    /// [`Self::trust_compared`] lifts a refusal (D74). Returns whether one
+    /// was bound.
+    pub(in crate::relay) fn forget_binding(&self, account_id: Uuid) -> Result<bool, RelayError> {
+        self.db(|db| db.relay_trust_forget_expected(self.origin.as_str(), &account_id.to_string()))
+    }
+
+    /// The user typed `fingerprint`, read out by the person, and it is the
+    /// fingerprint of the log the relay serves for `account_id` now (D74):
+    /// lift a refusal, bind that fingerprint as confirmed in place of any
+    /// other, and record the account as compared.
+    ///
+    /// One transaction (#1298): no other connection ever sees the account
+    /// unbound in between, so a concurrent sync cannot pin it on first use.
+    pub fn trust_compared(&self, account_id: Uuid, fingerprint: &str) -> Result<(), RelayError> {
+        let digits = super::device_log::fingerprint_digits(fingerprint);
+        self.db(|db| {
+            db.relay_trust_compared(
+                self.origin.as_str(),
+                &account_id.to_string(),
+                &digits,
+                VerifiedBy::Compared.as_str(),
+            )
+        })
+    }
+
+    /// Replace the fingerprint a link bound to `account_id`, if one is
+    /// bound, with `fingerprint`, confirmed: the user accepted it after
+    /// comparing it out of band (an accepted identity change, #1268), so
+    /// the old binding must not refuse the person's next genuine link. An
+    /// account no link bound stays unbound. A refusal is never lifted here.
+    pub fn rebind_confirmed(&self, account_id: Uuid, fingerprint: &str) -> Result<(), RelayError> {
+        if self.trust(account_id)?.expected_fingerprint.is_none() {
+            return Ok(());
+        }
+        let digits = super::device_log::fingerprint_digits(fingerprint);
+        self.forget_binding(account_id)?;
+        self.expect_fingerprint(account_id, &digits)?;
+        self.confirm_fingerprint(account_id, &digits)
+    }
+
+    /// Remember teams this account was seen in (#1268).
+    pub fn remember_teams(
+        &self,
+        teams: &std::collections::HashSet<Uuid>,
+    ) -> Result<(), RelayError> {
+        let ids: Vec<String> = teams.iter().map(Uuid::to_string).collect();
+        self.db(|db| db.relay_known_teams_add(self.origin.as_str(), &ids))
+    }
+
+    /// Forget a known team: the user left it.
+    pub fn forget_known_team(&self, team_id: Uuid) -> Result<(), RelayError> {
+        self.db(|db| db.relay_known_team_remove(self.origin.as_str(), &team_id.to_string()))
+    }
+
+    /// The teams this account was seen in, minus those it left or that
+    /// were quarantined.
+    pub fn known_teams(&self) -> Result<std::collections::HashSet<Uuid>, RelayError> {
+        Ok(self
+            .db(|db| db.relay_known_teams_list(self.origin.as_str()))?
+            .iter()
+            .filter_map(|t| Uuid::parse_str(t).ok())
+            .collect())
+    }
+
+    /// Never pin `account_id` on first use, until a link whose fingerprint
+    /// matches its log lifts this.
+    pub fn refuse(&self, account_id: Uuid, reason: &str) -> Result<(), RelayError> {
+        self.db(|db| {
+            db.relay_trust_set_refused(self.origin.as_str(), &account_id.to_string(), Some(reason))
+        })
+    }
+
+    pub fn lift_refusal(&self, account_id: Uuid) -> Result<(), RelayError> {
+        self.db(|db| {
+            db.relay_trust_set_refused(self.origin.as_str(), &account_id.to_string(), None)
+        })
+    }
+
+    pub fn set_verified_by(&self, account_id: Uuid, how: VerifiedBy) -> Result<(), RelayError> {
+        self.db(|db| {
+            db.relay_trust_set_verified_by(
+                self.origin.as_str(),
+                &account_id.to_string(),
+                how.as_str(),
+            )
+        })
+    }
+
+    pub fn quarantine(&self, team_id: Uuid) -> Result<(), RelayError> {
+        self.db(|db| db.relay_quarantine_add(self.origin.as_str(), &team_id.to_string()))
+    }
+
+    pub fn unquarantine(&self, team_id: Uuid) -> Result<(), RelayError> {
+        self.db(|db| db.relay_quarantine_remove(self.origin.as_str(), &team_id.to_string()))
+    }
+
+    pub fn quarantined(&self) -> Result<std::collections::HashSet<Uuid>, RelayError> {
+        Ok(self
+            .db(|db| db.relay_quarantine_list(self.origin.as_str()))?
+            .iter()
+            .filter_map(|t| Uuid::parse_str(t).ok())
+            .collect())
     }
 
     pub fn forget(&self, account_id: Uuid) -> Result<(), RelayError> {
