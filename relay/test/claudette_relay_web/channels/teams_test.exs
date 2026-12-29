@@ -45,6 +45,14 @@ defmodule ClaudetteRelayWeb.TeamsTest do
     code
   end
 
+  # `too_many_invites` covers three caps; its message says which (16).
+  defp too_many_invites!(who, payload) do
+    ref = push(who.ch, "team_invite_create", payload)
+    assert_reply ref, :error, %{code: "too_many_invites"} = error, @timeout
+    assert Map.keys(error) == [:code, :message]
+    error.message
+  end
+
   defp create_team(who, name \\ "Platform"),
     do: ok!(who, "team_create", %{"name" => name}).team_id
 
@@ -485,7 +493,25 @@ defmodule ClaudetteRelayWeb.TeamsTest do
         TestDevice.team_invite(ctx.sean.root, bin(team_id), ctx.sean.account_bin)
 
       payload = %{"team_id" => team_id, "invite" => record, "signature" => sig}
-      assert error!(ctx.sean, "team_invite_create", payload) == "too_many_invites"
+
+      assert too_many_invites!(ctx.sean, payload) ==
+               "Too many open invites for this team"
+    end
+
+    test "void invites hold no slot of the per-team cap: account recovered", ctx do
+      put_keyword(:policy, open_invites_per_team: 1)
+      team_id = create_team(ctx.sean)
+      add_member(ctx.sean, ctx.kim, team_id)
+      link_invite(ctx.sean, team_id)
+
+      {_, _, record, sig} =
+        TestDevice.team_invite(ctx.kim.root, bin(team_id), ctx.kim.account_bin)
+
+      payload = %{"team_id" => team_id, "invite" => record, "signature" => sig}
+      assert error!(ctx.kim, "team_invite_create", payload) == "too_many_invites"
+
+      {:ok, _} = ClaudetteRelay.Accounts.recover(ctx.sean.account_id)
+      ok!(ctx.kim, "team_invite_create", payload)
     end
 
     test "a full team refuses a redeem without using up the invite", ctx do
@@ -533,7 +559,8 @@ defmodule ClaudetteRelayWeb.TeamsTest do
         "signature" => sig
       }
 
-      assert error!(ctx.sean, "team_invite_create", payload) == "too_many_invites"
+      assert too_many_invites!(ctx.sean, payload) ==
+               "The invited account already has an open invite to this team"
 
       put_keyword(:policy, open_invites_per_target: 1)
       other_team = create_team(ctx.sean, "Other")
@@ -544,7 +571,64 @@ defmodule ClaudetteRelayWeb.TeamsTest do
         )
 
       payload = %{payload | "team_id" => other_team, "invite" => record, "signature" => sig}
+
+      assert too_many_invites!(ctx.sean, payload) ==
+               "Too many open invites for the invited account"
+    end
+
+    test "void invites hold no slot of the per-target caps: inviter device revoked", ctx do
+      team_id = create_team(ctx.sean)
+      other_team = create_team(ctx.sean, "Other")
+      phone = TestDevice.new("Sean's Phone", 2)
+      phone_tokens = Fixtures.enrol(ctx.sean.account_id, ctx.sean.root, phone)
+      phone_who = %{ctx.sean | root: phone, ch: join_device(phone, phone_tokens)}
+      targeted_invite(phone_who, team_id, ctx.kim)
+
+      entry = revoke_entry(ctx.sean.account_id, ctx.sean.root, phone)
+      ok!(ctx.sean, "device_log_append", %{"entry" => entry})
+
+      # The cap across teams, then one open invite per (team, target).
+      put_keyword(:policy, open_invites_per_target: 1)
+      targeted_invite(ctx.sean, other_team, ctx.kim)
+      put_keyword(:policy, open_invites_per_target: 2)
+      targeted_invite(ctx.sean, team_id, ctx.kim)
+
+      # The live invites still count.
+      {_, nil, record, sig} =
+        TestDevice.team_invite(ctx.sean.root, bin(team_id), ctx.sean.account_bin,
+          target: ctx.kim.account_bin
+        )
+
+      payload = %{
+        "team_id" => team_id,
+        "target_account_id" => ctx.kim.account_id,
+        "invite" => record,
+        "signature" => sig
+      }
+
       assert error!(ctx.sean, "team_invite_create", payload) == "too_many_invites"
+    end
+
+    test "a void invite is not listed, a live one is, and a re-sent one shows once", ctx do
+      team_id = create_team(ctx.sean)
+      other_team = create_team(ctx.sean, "Other")
+      phone = TestDevice.new("Sean's Phone", 2)
+      phone_tokens = Fixtures.enrol(ctx.sean.account_id, ctx.sean.root, phone)
+      phone_who = %{ctx.sean | root: phone, ch: join_device(phone, phone_tokens)}
+      void = targeted_invite(phone_who, team_id, ctx.kim)
+      live = targeted_invite(ctx.sean, other_team, ctx.kim)
+      assert Enum.map(teams(ctx.kim).invites, & &1.invite_id) == [void, live]
+
+      entry = revoke_entry(ctx.sean.account_id, ctx.sean.root, phone)
+      ok!(ctx.sean, "device_log_append", %{"entry" => entry})
+      assert Enum.map(teams(ctx.kim).invites, & &1.invite_id) == [live]
+
+      resent = targeted_invite(ctx.sean, team_id, ctx.kim)
+
+      assert [
+               %{invite_id: ^live, team_id: ^other_team, name: "Other"},
+               %{invite_id: ^resent, team_id: ^team_id, name: "Platform"}
+             ] = teams(ctx.kim).invites
     end
 
     test "joining by any invite deletes the joiner's other invites to that team", ctx do

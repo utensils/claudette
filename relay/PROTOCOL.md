@@ -1134,7 +1134,7 @@ Host to guest:
  "role": "operator", "features": ["direct_wss"]}
 ```
 
-- `head` is the sender's own account log head (6.6), and it is **required**. A `hello` without a `head` object, or whose `head.account_id` is not the sender's verified account, is a protocol error: the receiver sends `CONTROL {"type": "error", "code": "protocol_error"}` (the host) or fails the connect (the guest), and closes. Each side checks the other's head as described in 6.6 before any request is served; a peer log that fails validation counts as a rollback (6.6; client gap tracked in #1168). A sender MUST NOT send a `null` head: a device with no own-account pin does not start a session. **Client gap, tracked in #1170:** the current code would send `"head": null` if it had no own pin, which the peer rejects.
+- `head` is the sender's own account log head (6.6), and it is **required**. A `hello` without a `head` object, or whose `head.account_id` is not the sender's verified account, is a protocol error: the receiver sends `CONTROL {"type": "error", "code": "protocol_error"}` (the host) or fails the connect (the guest), and closes. Each side checks the other's head as described in 6.6 before any request is served; a peer log that fails validation counts as a rollback (6.6; client gap tracked in #1168). A sender MUST NOT send a `null` head: a device with no own-account pin does not start a session: as a guest it sends no connect request, and as a host it closes the pipe without a `hello`.
 - Each side waits at most **15 s** for the peer's `hello`.
 - Instead of its `hello`, the host may send `session_ended` as the first control message, when the session ended before its transport arrived (for example the guest device was revoked between the answer and the pipe). The guest then fails the connect with that reason.
 - `role` is informational for the guest UI. The host enforces roles on every call (B12).
@@ -1298,7 +1298,7 @@ The relay can see team names, membership, the owner, which devices are shared, i
 
 **Leaving and removal (D51).** One transaction deletes the membership, and with it the member's shared devices and the invites the member created. Unused invites addressed to the member go too. A removal also deletes every unused link invite of the team, since the removed member may hold another member's link. From that commit on, the former member has no team presence, no `team_list` entry, no team-based log reads (6.6) and no team-based reachability (8.2). The relay does **not** cancel pending connect requests or close live pipes between the former member and team devices. The host is the authority (11.5), and the former member may still reach some of those devices through another team.
 
-**Invite life.** A successful redeem deletes the joiner's other unused targeted invites to that team. An invite is void once its inviter device is no longer active in the inviter's current log epoch (revoked, or the account recovered, 5.2). Such invites are not deleted; a redeem refuses them. Expired invites are kept one more day, so a late redeem still gets `invite_expired`, then deleted.
+**Invite life.** A successful redeem deletes the joiner's other unused targeted invites to that team. An invite is void once its inviter device is no longer active in the inviter's current log epoch (revoked, or the account recovered, 5.2). Such invites are not deleted, but a redeem refuses them and they neither count toward the open-invite caps (15) nor appear in `team_list`. Expired invites are kept one more day, so a late redeem still gets `invite_expired`, then deleted.
 
 ### 12.2 Events on `device:<id>`
 
@@ -1314,7 +1314,7 @@ The relay can see team names, membership, the owner, which devices are shared, i
 | `team_share_device` | `{"team_id", "shared": true \| false}` | `{}` | A member's device, for itself. |
 | `team_list` | `{}` | `{"teams": [{"team_id", "name", "owner_account_id", "members": [{"account_id", "display_name", "head"}], "shared_devices": [{"account_id", "device_id"}]}], "invites": [{"invite_id", "team_id", "name", "inviter": {"account_id", "display_name"}}]}` | Any device. |
 
-`team_list` returns only the caller's teams. `shared_devices` lists only devices active in their account's current log epoch. A member's `head` is `null` when that account's log is empty, for example right after a recovery and before the new root is posted. `invites` lists the caller's pending targeted invites: unused, undeclined and unexpired. Pushes are not re-delivered (7.3), so a client re-reads `team_list` on every (re)connect to see invites it missed.
+`team_list` returns only the caller's teams. `shared_devices` lists only devices active in their account's current log epoch. A member's `head` is `null` when that account's log is empty, for example right after a recovery and before the new root is posted. `invites` lists the caller's pending targeted invites: unused, undeclined, unexpired and not void (12.1). Pushes are not re-delivered (7.3), so a client re-reads `team_list` on every (re)connect to see invites it missed.
 
 Relay pushes:
 
@@ -1625,7 +1625,7 @@ All values are defaults, and the operator may change those marked as `limits` in
 |---|---|---|
 | Teams per account | 50, exact (create and redeem lock the account) | `too_many_teams` |
 | Members per team | 100 | `team_full` |
-| Open (unused, undeclined, unexpired) invites per team | 50 | `too_many_invites` |
+| Open (unused, undeclined, unexpired and not void, 12.1) invites per team | 50 | `too_many_invites` |
 | Open targeted invites per (team, target) | 1 | `too_many_invites` |
 | Open targeted invites per target account, across teams (`open_invites_per_target`) | 20, **best effort**: counted without a lock on the target, so concurrent invites from different teams can exceed it slightly | `too_many_invites` |
 
@@ -1654,7 +1654,7 @@ HTTP errors use the status code shown and this body:
 | `invalid_request` | HTTP 400, Channels | Malformed JSON, a bad base64url value, or a wrong length. |
 | `invalid_invite`, `invite_expired` | HTTP 400 / 410 | 5.2 |
 | `invalid_invite`, `invite_expired` | Channels: `team_invite_redeem`; `invalid_invite` also for `team_invite_decline` | 12.2 |
-| `already_member`, `too_many_teams`, `team_full`, `too_many_invites` | Channels | 12.2, 15. `too_many_invites` covers the per-team cap, a second open invite to one target in one team, and the per-target cap; its message MUST name which cap was hit. **Relay gap, tracked in #1170:** the current message always says "for this team". |
+| `already_member`, `too_many_teams`, `team_full`, `too_many_invites` | Channels | 12.2, 15. `too_many_invites` covers the per-team cap, a second open invite to one target in one team, and the per-target cap; its `message` names which one was hit. The code is the same for all three, and clients do not parse the message. |
 | `login_expired`, `slow_down` | HTTP 410 / 429 | 5.3 |
 | `token_invalid`, `token_expired`, `token_revoked` | HTTP 401, socket 403 | 5.1 |
 | `refresh_reused` | HTTP 401 | 5.1 |
@@ -2066,6 +2066,7 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | An invalid peer log at `hello` counts as a rollback (fail closed); client gap tracked in #1168 | 6.6, 10.5 | lead decision on #1167 |
 | Non-token socket refusals stop after N consecutive attempts with the typed stop reason `relay_refused`; client gap tracked in #1169 | 7.2 | lead decision on #1167 |
 | A sender MUST NOT send a `null` hello head; `too_many_invites` must name the cap hit; both tracked in #1170 | 10.5, 16 | lead decision on #1167 |
+| Both as built: a guest with no own pin sends no connect request, a host with none closes the pipe without a `hello`; each `too_many_invites` cap has its own message | 10.5, 16 | #1170 |
 | Team invites may expire up to 7 days plus the 120 s skew allowance, as intended | 12.3, 15 | lead decision on #1167 |
 | Only link invites carry the expected fingerprint; trust in another account is conferred by a host grant, and the grant UI shows the account's fingerprint; leftover prompt wording removed | 6.7, 8.2, 17.2 | review of #1167 |
 | Attribution of prompts, steers, answers and approvals, and workspace presence (`presence.update`, `presence.leave`, `workspace-presence`) | 11.6 | #1127 |
@@ -2086,6 +2087,7 @@ Amendments since the first reviewed draft (#1135), each made to match the code a
 | Receiving, as built (#1282): a recipient that cannot verify the sender's current log (refused, unreachable, invalid, rolled back, or an identity change) holds the item instead of falling back to its pin (D93); the per-item fetch cap answers `429 fetch_limit`, apart from the fetch rate's `rate_limited` | 15, 16, 21.6, 21.9 | #1282, review of #1304 |
 | The relay answers a self-revoking `device_log_append` before the revoke's side effects, so that device receives the reply before its socket closes; that device advances its pin from a reply that names exactly the entry it signed, and from nothing else; the reply is the relay's claim, and a relay that lies leaves a wiped device listed as active (accepted) | 6.5 | #1421 |
 | The relay re-checks that the device is active when a token, an open control socket or a pipe ticket is used, not only when tokens are issued: `401 token_revoked` on bearer routes (the mailbox keeps `403 device_revoked`), `device_revoked` on joins and `device:` events followed by close `4010`, close `4010` on a pipe ticket; a join or event the relay cannot check closes the socket with `1013`; a mailbox post by an inactive device does not count against the account | 5.1, 7.3, 21.6, 22.5 | #1426 |
+| Void invites (inviter device no longer active) do not count toward the per-team, per-(team, target) and per-target open-invite caps, and `team_list` does not list them | 12.1, 12.2, 15 | #1171 |
 
 ## 21. Mailbox (phase 3)
 

@@ -127,8 +127,9 @@ pub trait Signaling: Send + Sync + 'static {
     fn events(&self) -> broadcast::Receiver<RelayEvent>;
     /// This device's identity (its X25519 secret is the Noise static).
     fn identity(&self) -> Arc<DeviceIdentity>;
-    /// The own account's pin, for the `head` in `hello`.
-    fn own_pin(&self) -> Option<Pin>;
+    /// The own account's pin, for the `head` in `hello`. `None` when this
+    /// device is not enrolled; an error when the pin could not be read.
+    fn own_pin(&self) -> Result<Option<Pin>, RelayError>;
     async fn verify_offer(&self, offer: &ConnectOffer) -> Result<VerifiedOffer, RelayError>;
     async fn respond_to_offer(
         &self,
@@ -202,8 +203,8 @@ impl Signaling for RelayClient {
         RelayClient::identity(self)
     }
 
-    fn own_pin(&self) -> Option<Pin> {
-        RelayClient::own_pin(self).ok().flatten()
+    fn own_pin(&self) -> Result<Option<Pin>, RelayError> {
+        RelayClient::own_pin(self)
     }
 
     async fn verify_offer(&self, offer: &ConnectOffer) -> Result<VerifiedOffer, RelayError> {
