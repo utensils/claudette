@@ -334,15 +334,41 @@ describe("tolerance", () => {
 });
 
 describe("relayed connections", () => {
-  it("open() syncs a connection that reports no state, once", async () => {
+  async function started() {
     const host = new MockHost();
     const client = new MobileClient({ transport: host, foreground: host.foreground });
     await client.start();
-    client.open("relay-1");
-    client.open("relay-1");
+    return { host, client };
+  }
+
+  it("connectRelayed() syncs the session it opens, once", async () => {
+    const { host, client } = await started();
+    expect(await client.connectRelayed("d1")).toEqual({ id: "relay:d1", name: "Relayed machine" });
     await settle();
+    expect(client.connections.isConnected("relay:d1")).toBe(true);
     expect(host.rpcCalls("capabilities")).toHaveLength(1);
-    expect(client.session("relay-1").supports(FEATURE.chat)).toBe(true);
+    expect(client.session("relay:d1").supports(FEATURE.chat)).toBe(true);
+  });
+
+  it("a session that ended before connectRelayed() returned is not connected", async () => {
+    const { host, client } = await started();
+    const replies = host.holdCommand("relay_connect");
+    const opening = client.connectRelayed("d1");
+    host.endSession("relay:d1", "access_revoked");
+    replies[0]();
+    await opening;
+    await settle();
+    expect(client.connections.get("relay:d1")).toMatchObject({ state: "ended", reason: "access_revoked" });
+  });
+
+  it("removeRelayed() drops relayed connections only", async () => {
+    const { host, client } = await started();
+    await client.connect(C);
+    await client.connectRelayed("d1");
+    host.endSession("relay:d1");
+    client.removeRelayed();
+    expect(client.connections.get("relay:d1")).toBeUndefined();
+    expect(client.connections.isConnected(C)).toBe(true);
   });
 });
 

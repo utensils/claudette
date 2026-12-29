@@ -1,7 +1,7 @@
 import { useEffect, useReducer } from "react";
 import { useTranslation } from "react-i18next";
 import { NavBar, TabBar, type TabBarItem } from "./design";
-import { FACTORIES_FEATURE, useFeatureGate, useInbox, useMobileClient } from "./client";
+import { FACTORIES_FEATURE, relayDeviceId, useFeatureGate, useInbox, useMobileClient } from "./client";
 import type { ActiveConnection } from "./types";
 import { ChatScreen } from "./screens/ChatScreen";
 import { InboxScreen } from "./screens/InboxScreen";
@@ -18,9 +18,9 @@ import { MachinePill } from "./shell/MachinePill";
 import { navigate, type Route, type Tab } from "./shell/nav";
 import { Screen } from "./shell/Screen";
 
-// Relayed sessions are opened per visit (their ids start with `relay:`), so
-// leaving one closes it; direct pairings keep their connection.
-const isRelayed = (c: ActiveConnection) => c.id.startsWith("relay:");
+// Relayed sessions are opened per visit, so leaving one closes it; direct
+// pairings keep their connection.
+const isRelayed = (c: ActiveConnection) => relayDeviceId(c.id) !== null;
 
 const START: Route = { kind: "pair" };
 
@@ -59,8 +59,10 @@ export function App({ initial = START }: { initial?: Route } = {}) {
           route={route}
           dispatch={dispatch}
           onSwitchMachine={() => {
-            if (isRelayed(route.machine)) void client.command("disconnect", { id: route.machine.id }).catch(() => undefined);
             dispatch({ type: "pair" });
+            if (!isRelayed(route.machine)) return;
+            void client.command("disconnect", { id: route.machine.id }).catch(() => undefined);
+            client.remove(route.machine.id);
           }}
         />
       );

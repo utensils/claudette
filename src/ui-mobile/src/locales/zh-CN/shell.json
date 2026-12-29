@@ -1,1 +1,11 @@
-{}
+{
+  "banner_state_ended": "已断开连接",
+  "banner_connect_again": "重新连接",
+  "ended_device_revoked": "与 {{name}} 的会话已结束：此手机已从你的账户中移除。",
+  "ended_access_revoked": "与 {{name}} 的会话已结束：访问权限已被撤销。",
+  "ended_device_log_rollback": "与 {{name}} 的会话已结束：中继提供的设备列表比 {{name}} 已看到的更旧，因此未信任任何内容。中继可能运行异常。",
+  "ended_device_log_unavailable": "与 {{name}} 的会话已结束：无法获取你的设备列表来验证此手机。请重试。",
+  "ended_ended_by_host": "{{name}} 结束了会话。",
+  "ended_connection_lost": "与 {{name}} 的连接已断开。",
+  "ended_unknown": "与 {{name}} 的会话已结束。"
+}

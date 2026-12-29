@@ -418,10 +418,13 @@ export function ChatScreen({ machine, chatSessionId, workspaceId, title, onBack,
         glyph="sleeping"
         title={t("offline_title")}
         body={t("offline_body", { name: machine.name })}
+        // A relayed session that ended is opened again from the banner.
         actions={
-          <PillRow>
-            <PillButton label={t("offline_retry")} onPress={() => void client.command("resume_connections").catch(() => undefined)} />
-          </PillRow>
+          status?.state === "ended" ? undefined : (
+            <PillRow>
+              <PillButton label={t("offline_retry")} onPress={() => void client.command("resume_connections").catch(() => undefined)} />
+            </PillRow>
+          )
         }
       />
     ) : (

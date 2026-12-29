@@ -1,1 +1,11 @@
-{}
+{
+  "banner_state_ended": "Déconnecté",
+  "banner_connect_again": "Se reconnecter",
+  "ended_device_revoked": "La session avec {{name}} est terminée : ce téléphone a été retiré de votre compte.",
+  "ended_access_revoked": "La session avec {{name}} est terminée : l'accès a été révoqué.",
+  "ended_device_log_rollback": "La session avec {{name}} est terminée : le relais a fourni une liste d'appareils plus ancienne que celle déjà vue par {{name}} ; rien n'a été approuvé. Le relais se comporte peut-être mal.",
+  "ended_device_log_unavailable": "La session avec {{name}} est terminée : impossible de récupérer votre liste d'appareils pour vérifier ce téléphone. Réessayez.",
+  "ended_ended_by_host": "{{name}} a mis fin à la session.",
+  "ended_connection_lost": "La connexion à {{name}} a été perdue.",
+  "ended_unknown": "La session avec {{name}} est terminée."
+}

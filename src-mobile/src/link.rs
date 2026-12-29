@@ -27,14 +27,16 @@ use serde::Serialize;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 
+use crate::relay_link::SessionEnd;
 use crate::state::{Connection, ConnectionManager, Route};
 
-/// Tauri event emitted on every state change of a supervised connection.
+/// Tauri event emitted on every state change of a supervised connection or
+/// a relayed session ([`crate::relay_link`]).
 pub const STATE_EVENT: &str = "connection-state";
 /// Tauri event emitted once per connection after each successful reconnect.
 pub const RESUMED_EVENT: &str = "connection-resumed";
 
-/// Where a supervised connection is.
+/// Where a supervised connection or a relayed session is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum LinkState {
@@ -57,6 +59,12 @@ pub enum LinkState {
     /// The server refused this phone; nothing retries until it pairs again.
     AuthFailed {
         reason: AuthFailure,
+    },
+    /// A relayed session is over; nothing retries until the user opens the
+    /// machine again. `None`: the other side gave a reason this build does
+    /// not know.
+    Ended {
+        reason: Option<SessionEnd>,
     },
 }
 
@@ -337,7 +345,7 @@ impl Supervisor {
                     }
                     self.settle_first(Ok(()));
                     let up_at = tokio::time::Instant::now();
-                    self.wait_until_lost(&transport).await;
+                    until_lost(&transport, &self.kick, self.env.probe_timeout).await;
                     // Stop forwarding before anything else, so the dead
                     // transport can never deliver an event after the next
                     // one is installed.
@@ -425,25 +433,29 @@ impl Supervisor {
         };
         self.manager.install(self.generation, conn).await;
     }
+}
 
-    /// Returns when the link is gone: the socket closed, or a foreground
-    /// resume found it unresponsive.
-    async fn wait_until_lost(&self, transport: &Arc<dyn Transport>) {
-        let mut closed = transport.closed();
-        loop {
-            if *closed.borrow() {
-                return;
-            }
-            tokio::select! {
-                changed = closed.changed() => {
-                    if changed.is_err() {
-                        return;
-                    }
+/// Returns when the link is gone: the socket closed, or a foreground resume
+/// (`kick`) found it unresponsive.
+pub(crate) async fn until_lost(
+    transport: &Arc<dyn Transport>,
+    kick: &Notify,
+    probe_timeout: Duration,
+) {
+    let mut closed = transport.closed();
+    loop {
+        if *closed.borrow() {
+            return;
+        }
+        tokio::select! {
+            changed = closed.changed() => {
+                if changed.is_err() {
+                    return;
                 }
-                _ = self.kick.notified() => {
-                    if !probe(transport.as_ref(), self.env.probe_timeout).await {
-                        return;
-                    }
+            }
+            _ = kick.notified() => {
+                if !probe(transport.as_ref(), probe_timeout).await {
+                    return;
                 }
             }
         }
@@ -513,9 +525,9 @@ pub fn is_connection_closed_reply(reply: &serde_json::Value) -> bool {
         == Some(-3)
 }
 
-/// The supervised forwarder: re-emits each server event and records when
-/// data last arrived.
-fn spawn_forwarder(
+/// The event forwarder of one connection: re-emits each server event and
+/// records when data last arrived.
+pub(crate) fn spawn_forwarder(
     id: String,
     transport: Arc<dyn Transport>,
     sink: Arc<dyn LinkSink>,

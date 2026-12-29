@@ -225,6 +225,12 @@ export class MockHost implements Transport {
   };
   /** What `relay_devices` returns. */
   relayDevices: Json[] = [];
+  /** Why the next `relay_connect` fails; `null` lets it through. */
+  relayConnectError: string | null = null;
+  /** Set to keep `relay_connect` opening until the test calls the entries. */
+  heldOpens: (() => void)[] | null = null;
+  /** How often each relayed connection was left: an open that finishes afterwards is refused. */
+  private readonly left = new Map<string, number>();
   /** What `resume_connections` does; nothing by default. */
   onResume: () => void = () => {};
   /** The desktop's factories; a decision announces `factory-updated` on the caller's connection. */
@@ -336,6 +342,43 @@ export class MockHost implements Transport {
   }
 
   /**
+   * A relayed session is over (`src-mobile/src/relay_link.rs`). `reason` is a
+   * code, or null for one the native side does not know; nothing retries.
+   */
+  endSession(id: string, reason: string | null = "connection_lost"): void {
+    this.setState(id, { state: "ended", reason } as LinkState);
+  }
+
+  /** `relay_push_wake` reopened `machine`: its state, then `relay-woken`. */
+  wake(machine: { id: string; name: string }): void {
+    this.setState(machine.id, { state: "connected" });
+    this.emit("relay-woken", machine);
+  }
+
+  /** The native side forgets relayed sessions without an event: the webview asked for it. */
+  private closeRelayed(): void {
+    for (const d of this.relayDevices) this.leave(`relay:${str(d, "device_id")}`);
+    for (const id of [...this.states.keys()]) if (id.startsWith("relay:")) this.leave(id);
+  }
+
+  private leave(id: string): void {
+    this.left.set(id, (this.left.get(id) ?? 0) + 1);
+    this.states.delete(id);
+  }
+
+  /** The session is up: register it, as `open_relayed` in `src-mobile` does. */
+  private finishOpen(deviceId: string, ticket: number | undefined): Promise<{ id: string; name: string }> {
+    const id = `relay:${deviceId}`;
+    if (this.relayConnectError !== null) return Promise.reject(this.relayConnectError);
+    if (this.left.get(id) !== ticket) return Promise.reject("The machine was closed while it was opening.");
+    const replaced = this.states.get(id)?.state === "connected";
+    this.setState(id, { state: "connected" });
+    if (replaced) this.emit(CONNECTION_RESUMED_EVENT, { connection_id: id });
+    const device = this.relayDevices.find((d) => str(d, "device_id") === deviceId);
+    return Promise.resolve({ id, name: (device && str(device, "name")) ?? "Relayed machine" });
+  }
+
+  /**
    * A relayed session's role changed to `role`: later `capabilities`
    * replies say it, and the host's `relay-role-changed` event is played.
    */
@@ -403,15 +446,20 @@ export class MockHost implements Transport {
         return Promise.resolve(this.relayDevices);
       case "relay_connect": {
         const id = str(args, "deviceId") ?? "";
-        const device = this.relayDevices.find((d) => str(d, "device_id") === id);
-        return Promise.resolve({ id: `relay:${id}`, name: (device && str(device, "name")) ?? "Relayed machine" });
+        const ticket = this.left.get(`relay:${id}`);
+        const held = this.heldOpens;
+        if (!held) return this.finishOpen(id, ticket);
+        return new Promise<void>((resolve) => held.push(resolve)).then(() => this.finishOpen(id, ticket));
       }
       case "relay_cancel":
-      case "relay_turn_off":
       case "relay_turn_on":
+        return Promise.resolve(null);
+      case "relay_turn_off":
       case "relay_reset":
+        this.closeRelayed();
         return Promise.resolve(null);
       case "disconnect":
+        this.leave(str(args, "id") ?? "");
         return Promise.resolve(null);
       case "connect_saved": {
         const id = str(args, "id") ?? "";
@@ -444,7 +492,8 @@ export class MockHost implements Transport {
 
   private rpc(connectionId: string, method: string, params: Json): Promise<unknown> {
     const state = this.states.get(connectionId);
-    if (state && state.state !== "connected") {
+    if (!state) return Promise.reject(`No active connection with id ${connectionId}`);
+    if (state.state !== "connected") {
       return Promise.reject({
         kind: "offline",
         connection_id: connectionId,

@@ -107,7 +107,8 @@ export function screenPhase(args: {
   error: string | null;
 }): Phase {
   const { gate, linkState, hasData, error } = args;
-  if (gate === "checking") return "checking";
+  // A session that ended before the host said what it supports will not say it now.
+  if (gate === "checking") return linkState === "ended" ? "unreachable" : "checking";
   if (gate === "unsupported") return "update";
   if (hasData) return "content";
   if (linkState === "auth_failed") return "auth";

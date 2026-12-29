@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Card, Chip, PillButton, PillRow } from "../design";
-import { useConnectionStatus, useInbox, useMobileClient } from "../client";
+import { errorMessage, relayDeviceId, useConnectionStatus, useInbox, useMobileClient, useStore, type SessionEndReason } from "../client";
 import styles from "./ConnectionBanner.module.css";
 import { longAgo, useNow } from "./time";
 
@@ -14,10 +15,19 @@ export interface ConnectionBannerProps {
   updatedAt?: number | null;
 }
 
+const ENDED = {
+  device_revoked: "ended_device_revoked",
+  access_revoked: "ended_access_revoked",
+  device_log_rollback: "ended_device_log_rollback",
+  device_log_unavailable: "ended_device_log_unavailable",
+  ended_by_host: "ended_ended_by_host",
+  connection_lost: "ended_connection_lost",
+} as const satisfies Record<SessionEndReason, string>;
+
 /**
  * What the link is doing, when it is not simply up: connecting, reconnecting,
- * offline with the time the kept data was last updated, or refused. Renders
- * nothing while connected. A screen shows it above content it keeps.
+ * offline with the time the kept data was last updated, refused, or (a
+ * relayed session) ended and why. Renders nothing while connected. A screen shows it above content it keeps.
  */
 export function ConnectionBanner({ connectionId, name, onPairAgain, updatedAt: screenUpdatedAt }: ConnectionBannerProps) {
   const { t } = useTranslation("shell");
@@ -26,6 +36,9 @@ export function ConnectionBanner({ connectionId, name, onPairAgain, updatedAt: s
   const inboxUpdatedAt = useInbox(connectionId).updatedAt;
   const updatedAt = screenUpdatedAt === undefined ? inboxUpdatedAt : screenUpdatedAt;
   const now = useNow();
+  // Kept by the client: another tab's banner must not offer a second open.
+  const reopening = useStore(client.opening, (all) => connectionId in all);
+  const [failure, setFailure] = useState<string | null>(null);
   // A connection the client has not heard of yet is connecting.
   const state = status?.state ?? "connecting";
   if (state === "connected") return null;
@@ -62,7 +75,23 @@ export function ConnectionBanner({ connectionId, name, onPairAgain, updatedAt: s
               : t("banner_auth_unknown", { name });
       break;
     }
+    case "ended": {
+      chip = "bad";
+      const reason = status?.state === "ended" ? status.reason : null;
+      text = t(reason === null ? "ended_unknown" : ENDED[reason], { name });
+      break;
+    }
   }
+
+  const deviceId = state === "ended" ? relayDeviceId(connectionId) : null;
+  const reopen = async (device: string) => {
+    setFailure(null);
+    try {
+      await client.connectRelayed(device);
+    } catch (e) {
+      setFailure(errorMessage(e));
+    }
+  };
 
   return (
     <Card as="section" className={styles.banner}>
@@ -81,6 +110,17 @@ export function ConnectionBanner({ connectionId, name, onPairAgain, updatedAt: s
         <PillRow>
           <PillButton label={t("banner_retry")} variant="ghost" onPress={() => void client.command("resume_connections").catch(() => undefined)} />
         </PillRow>
+      ) : deviceId !== null ? (
+        <>
+          {failure ? (
+            <p role="alert" className={styles.updated}>
+              {failure}
+            </p>
+          ) : null}
+          <PillRow>
+            <PillButton label={t("banner_connect_again")} disabled={reopening} onPress={() => void reopen(deviceId)} />
+          </PillRow>
+        </>
       ) : null}
     </Card>
   );

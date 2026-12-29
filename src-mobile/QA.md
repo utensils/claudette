@@ -142,6 +142,29 @@ Needs a host with factories. Without one the tab is absent (a headless server or
 
 *Desktop.* Version and capabilities of the host (the Rust log shows the handshake).
 
+## 15. A relayed machine
+
+Needs a relay, a desktop enrolled in it and the phone added to the same account.
+
+*Steps.* On the first screen tap **Your machines over the relay**, then the desktop. Then, opening it again after each:
+- (a) Send a prompt. Go back to the first screen by tapping the machine's name, and open the machine again.
+- (b) Quit Claudette on the desktop while the machine is open on the phone; start it, then tap **Connect again**.
+- (c) Background the app for ten seconds and return; then lock the phone for five minutes and return (**device**).
+- (d) Turn on airplane mode with the machine open (**device**), wait a minute, turn it off, tap **Connect again**.
+- (e) Force-quit the app and open it.
+- (f) On the machines list tap **Turn off the relay on this phone**, then **Turn the relay on**.
+- (g) Last: revoke the phone in the desktop's **Settings → Relay** while the machine is open on the phone.
+
+*Expect.* The name at the top has a green dot (VoiceOver: **Connected**) as soon as the machine opens, never a lasting **Connecting**, and the Inbox and streaming replies arrive.
+- (b) **Disconnected** and **{name} ended the session.** **Connect again** while the desktop is still closed shows an error and stays **Disconnected**; afterwards it connects and refreshes.
+- (c) After a short background it is still connected. After a long one it either still answers, or within about five seconds says **The connection to {name} was lost.** It is never left on **Connected** with nothing loading.
+- (d) Within about a minute: **The connection to {name} was lost.** What was loaded stays.
+- (e) The app starts on the first screen; the machine is not reopened by itself.
+- (f) No relayed machine is shown as connected; the list comes back without adding the phone again.
+- (g) **this phone was removed from your account**. Nothing else changes by itself: the relay is still set up on the phone until you remove it on the Relay screen.
+
+*Desktop.* The session disappears from the desktop when the phone leaves the machine (after up to a minute if the phone only lost the network).
+
 ## Carry-forward checks
 
 Run these in the same session. Each ends in a result.
@@ -153,7 +176,7 @@ Run these in the same session. Each ends in a result.
 | Dynamic Type | Settings, Display & Brightness, Text Size at the largest, or `xcrun simctl ui <udid> content_size accessibility-extra-extra-extra-large`. Every screen: text scales inside the web view, nothing clips, the tab bar and its **Inbox** count badge ("3") stay whole, the Factories lower cards (review loop, lead) stay readable. |
 | Foreground refresh | Background (open another app) and return: the connection state and Inbox refresh without a tap. |
 | VoiceOver | Turn it on; on the question sheet, the reply sheet and the plan screen every control has a spoken name and the sheet is announced as a dialog. |
-| Relay | Add the phone to a relay account and open a machine; send a prompt and confirm events (streaming reply, Inbox items) arrive over the relay. Needs a relay. |
+| Relay | Add the phone to a relay account and open a machine; send a prompt and confirm events (streaming reply, Inbox items) arrive over the relay (flow 15). Needs a relay. |
 | Keychain across relaunch | Force-quit, reopen: the machine is still paired and connects with no prompt. |
 | Keychain across upgrade | Install a newer build over the old one (TestFlight update, or `xcrun simctl install` over the same bundle): still paired. Then delete and reinstall: **not** paired (the Keychain item survives but the app does not use it). |
 | Photo picker | **New task → Add photos**: picker opens, limits hold. |

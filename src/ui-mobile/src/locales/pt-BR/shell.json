@@ -1,1 +1,11 @@
-{}
+{
+  "banner_state_ended": "Desconectado",
+  "banner_connect_again": "Conectar novamente",
+  "ended_device_revoked": "A sessão com {{name}} terminou: este telefone foi removido da sua conta.",
+  "ended_access_revoked": "A sessão com {{name}} terminou: o acesso foi revogado.",
+  "ended_device_log_rollback": "A sessão com {{name}} terminou: o relay forneceu uma lista de dispositivos mais antiga do que a que {{name}} já tinha visto, então nada foi considerado confiável. O relay pode estar com problemas.",
+  "ended_device_log_unavailable": "A sessão com {{name}} terminou: não foi possível obter sua lista de dispositivos para verificar este telefone. Tente novamente.",
+  "ended_ended_by_host": "{{name}} encerrou a sessão.",
+  "ended_connection_lost": "A conexão com {{name}} foi perdida.",
+  "ended_unknown": "A sessão com {{name}} terminou."
+}

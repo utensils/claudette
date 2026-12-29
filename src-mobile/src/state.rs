@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 
 use crate::link::{
     ConnectionStatus, Connector, LinkEnv, LinkSpec, LinkState, SuperviseError, Supervisor,
+    close_within,
 };
 
 /// One live remote connection on the phone — either to a desktop GUI's
@@ -70,10 +71,11 @@ impl Drop for Connection {
     }
 }
 
-/// A supervised connection's bookkeeping.
+/// The bookkeeping of a supervised connection or a relayed session.
 struct Link {
-    /// Which supervisor owns the id now. A supervisor whose generation is no
-    /// longer current (replaced or removed) can change nothing.
+    /// Which task (a supervisor, or a relayed session's watcher) owns the id
+    /// now. One whose generation is no longer current (replaced or removed)
+    /// can change nothing.
     generation: u64,
     status: ConnectionStatus,
     /// Wakes the supervisor: skip a backoff wait, or check a live link.
@@ -94,6 +96,31 @@ pub struct ConnectionManager {
     /// Ids [`Self::forget`] removed. Never supervised again (ids are UUIDs
     /// and never reused). Changed and checked only under the `links` lock.
     forgotten: Arc<Mutex<HashSet<String>>>,
+    /// When relayed sessions were left; see [`OpenTicket`].
+    left: Arc<Mutex<Left>>,
+}
+
+#[derive(Default)]
+struct Left {
+    all: u64,
+    ids: HashMap<String, u64>,
+}
+
+/// Taken when a relayed session starts to open. Opening takes seconds; if
+/// the user leaves the machine or turns the relay off meanwhile, the ticket
+/// is void and the finished session is closed instead of registered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenTicket {
+    all: u64,
+    id: u64,
+}
+
+/// Stop a connection's task and wait until it has stopped.
+async fn stop(task: Option<JoinHandle<()>>) {
+    if let Some(task) = task {
+        task.abort();
+        let _ = task.await;
+    }
 }
 
 impl ConnectionManager {
@@ -110,9 +137,28 @@ impl ConnectionManager {
     /// Remove a connection. A supervised one stops reconnecting first, so a
     /// socket closing after a disconnect or forget never brings it back.
     pub async fn remove(&self, id: &str) -> Option<Connection> {
-        self.stop_link(id).await;
-        let mut map = self.inner.write().await;
-        map.remove(id)
+        let (conn, task) = {
+            let mut map = self.inner.write().await;
+            self.take(&mut map, id)
+        };
+        stop(task).await;
+        conn
+    }
+
+    /// Take the connection and the link of `id` out in one step under both
+    /// locks, so a session registered meanwhile is taken whole or not at
+    /// all. Once its link is gone a task can install or report nothing; it
+    /// is aborted here, and [`stop`] waits for it.
+    fn take(
+        &self,
+        map: &mut HashMap<String, Connection>,
+        id: &str,
+    ) -> (Option<Connection>, Option<JoinHandle<()>>) {
+        let task = self.links().remove(id).and_then(|l| l.task);
+        if let Some(task) = &task {
+            task.abort();
+        }
+        (map.remove(id), task)
     }
 
     /// Forget `id` for good, then [`Self::remove`] it: a `supervise` of
@@ -137,15 +183,6 @@ impl ConnectionManager {
 
     fn links(&self) -> std::sync::MutexGuard<'_, HashMap<String, Link>> {
         self.links.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    /// Stop the supervisor of `id`, if any, and wait until it has stopped.
-    async fn stop_link(&self, id: &str) {
-        let task = self.links().remove(id).and_then(|l| l.task);
-        if let Some(task) = task {
-            task.abort();
-            let _ = task.await;
-        }
     }
 
     /// Supervise connection `spec.id`: replace whatever ran under that id,
@@ -222,6 +259,116 @@ impl ConnectionManager {
                 .link_status(&id_for_status)
                 .ok_or(SuperviseError::Forgotten),
         }
+    }
+
+    fn left(&self) -> std::sync::MutexGuard<'_, Left> {
+        self.left.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// A relayed session `id` starts to open.
+    pub fn open_ticket(&self, id: &str) -> OpenTicket {
+        let left = self.left();
+        OpenTicket {
+            all: left.all,
+            id: left.ids.get(id).copied().unwrap_or_default(),
+        }
+    }
+
+    /// The user leaves `id`: void its open tickets and remove it, in one step.
+    /// An open that finishes before is removed, one that finishes later is
+    /// refused, and one started later is left alone.
+    pub async fn leave(&self, id: &str) -> Option<Connection> {
+        let (conn, task) = {
+            let mut map = self.inner.write().await;
+            *self.left().ids.entry(id.to_string()).or_default() += 1;
+            self.take(&mut map, id)
+        };
+        stop(task).await;
+        conn
+    }
+
+    /// [`Self::leave`] for every connection whose id starts with `prefix`,
+    /// and every one still opening, in one step.
+    pub async fn leave_all(&self, prefix: &str) -> Vec<Connection> {
+        let taken: Vec<_> = {
+            let mut map = self.inner.write().await;
+            self.left().all += 1;
+            // An ended session has a link and no connection.
+            let ids: Vec<String> = self.links().keys().cloned().collect();
+            ids.iter()
+                .filter(|id| id.starts_with(prefix))
+                .map(|id| self.take(&mut map, id))
+                .collect()
+        };
+        let mut conns = Vec::new();
+        for (conn, task) in taken {
+            stop(task).await;
+            conns.extend(conn);
+        }
+        conns
+    }
+
+    /// Register `conn`, a relayed session that is already up, and run
+    /// `watcher` to report its state ([`crate::relay_link`]). Whatever ran
+    /// under that id is stopped and closed first. `watcher` gets its
+    /// generation, the foreground kick, and whether it replaced a session
+    /// that was still registered. `None`: `ticket` is void, and `conn` was
+    /// closed.
+    pub(crate) async fn adopt<F>(
+        &self,
+        ticket: OpenTicket,
+        conn: Connection,
+        watcher: impl FnOnce(u64, Arc<Notify>, bool) -> F,
+    ) -> Option<ConnectionStatus>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let id = conn.id.clone();
+        let status = ConnectionStatus {
+            connection_id: id.clone(),
+            state: LinkState::Connected,
+            last_data_at: None,
+        };
+        // The check, the removal of the old session and the registration are
+        // one step: a refused session touches nothing, and `leave` comes
+        // either before or after all of it.
+        let mut map = self.inner.write().await;
+        if self.open_ticket(&id) != ticket {
+            drop(map);
+            close_within(conn.transport.as_ref()).await;
+            return None;
+        }
+        let (old, old_task) = self.take(&mut map, &id);
+        // In place before the watcher reports `connected`: the webview may
+        // send a request at once.
+        map.insert(id.clone(), conn);
+        let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
+        let kick = Arc::new(Notify::new());
+        let watching = watcher(generation, Arc::clone(&kick), old.is_some());
+        {
+            // Held across the spawn: a watcher that reports before its link
+            // is in place would not be heard.
+            let mut links = self.links();
+            let task = tokio::spawn(async move {
+                // So a state the old one reports never follows this one's.
+                stop(old_task).await;
+                watching.await;
+            });
+            links.insert(
+                id,
+                Link {
+                    generation,
+                    status: status.clone(),
+                    kick,
+                    task: Some(task),
+                },
+            );
+        }
+        drop(map);
+        if let Some(old) = old {
+            close_within(old.transport.as_ref()).await;
+        }
+        Some(status)
     }
 
     /// The status of `id` if it is supervised.
@@ -305,7 +452,8 @@ impl ConnectionManager {
         }
     }
 
-    /// The state of every supervised connection, for a cold UI start.
+    /// The state of every supervised connection and relayed session, for a
+    /// cold UI start.
     pub fn statuses(&self) -> Vec<ConnectionStatus> {
         let mut all: Vec<_> = self.links().values().map(|l| l.status.clone()).collect();
         all.sort_by(|a, b| a.connection_id.cmp(&b.connection_id));

@@ -81,7 +81,17 @@ If your relay offers single sign-on, enter its address and tap **Sign in with si
 
 ### Open a machine
 
-**Your machines** lists the desktops and servers in your account, each marked **online**, **online, not accepting sessions** or **offline**. Tap an online machine to open it; from there the workspace, chat and approval screens work as for a paired server. **Disconnect** ends the relayed session and returns to the list.
+**Your machines** lists the desktops and servers in your account, each marked **online**, **online, not accepting sessions** or **offline**. Tap an online machine to open it; from there the workspace, chat and approval screens work as for a paired server. Tapping the machine's name at the top ends the relayed session and returns to the first screen.
+
+The machine's name at the top shows whether the session is up. Unlike a paired server, a relayed machine is not reconnected on its own. If the session ends, or it no longer answers when you bring the app back to the foreground, the phone shows **Disconnected**, says why when it knows, keeps what it had loaded, and offers **Connect again**:
+
+- **The connection was lost**: the network went away, the machine went to sleep, or iOS suspended the app.
+- **The machine ended the session**: someone ended it there, or Claudette quit.
+- **This phone was removed from your account**, or **access was revoked**.
+- **The relay served an older device list than the machine has already seen**: nothing was trusted, and the relay may be misbehaving.
+- **Your device list couldn't be fetched** to check this phone: try again.
+
+The reason comes from the machine or the relay and is only shown. It never removes the relay from the phone, signs you out or changes what the phone trusts.
 
 The session is end-to-end encrypted between the phone and that machine with their device keys; the relay forwards bytes it cannot read. The machine treats the phone as one of your own devices.
 

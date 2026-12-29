@@ -1,5 +1,6 @@
 import { MobileClient } from "../client";
 import { DESKTOP_FEATURES, MOCK_SAVED } from "../client/mockHost";
+import { CONNECTION_STATE_EVENT, parseConnectionStatus } from "../client/connection";
 import { fixtureHost, optionalQuestionSnapshot } from "./fixtures";
 
 /**
@@ -7,7 +8,7 @@ import { fixtureHost, optionalQuestionSnapshot } from "./fixtures";
  * `mock=desktop|legacy-desktop`, `link=connected|down|connecting|reconnecting|offline|auth_failed`,
  * `empty=1` (nothing waiting), `role=viewer|collaborator|approver|operator|owner`,
  * `fs=<px>` (root font size: 53 is the largest accessibility size), `hold=<method>` (that call never answers: its loading state),
- * `ask=optional` (the chat's question has an optional follow-up), `pr=existing` (create_pull_request returns the pull request already open), `fail=<method>` (that call fails: its error state), `features=a,b` (advertise these too), `relay=devices`. Dev builds only; `main.tsx` imports this dynamically.
+ * `ask=optional` (the chat's question has an optional follow-up), `pr=existing` (create_pull_request returns the pull request already open), `fail=<method>` (that call fails: its error state), `features=a,b` (advertise these too), `relay=devices`, `end=<reason>` (with `relay=devices`: an opened machine's session ends so after 2 seconds). Dev builds only; `main.tsx` imports this dynamically.
  */
 export async function createDevClient(params: URLSearchParams): Promise<MobileClient> {
   const profile = params.get("mock") === "legacy-desktop" ? "legacy-desktop" : "desktop";
@@ -71,6 +72,13 @@ export async function createDevClient(params: URLSearchParams): Promise<MobileCl
       { device_id: "d1", name: "Studio", kind: "desktop", fingerprint: "ab:cd", is_self: false, online: { connectable: true, app_version: "0.31.0" } },
       { device_id: "d2", name: "MacBook", kind: "desktop", fingerprint: "12:34", is_self: false, online: null },
     ];
+    const end = params.get("end");
+    if (end !== null) {
+      void host.listen(CONNECTION_STATE_EVENT, (raw) => {
+        const s = parseConnectionStatus(raw);
+        if (s?.state === "connected" && s.connection_id.startsWith("relay:")) setTimeout(() => host.endSession(s.connection_id, end), 2_000);
+      });
+    }
   }
   host.setSaved([...MOCK_SAVED, { ...MOCK_SAVED[0], id: "saved-2", name: "MacBook", host: "192.168.1.31" }]);
   const client = new MobileClient({ transport: host, foreground: host.foreground });
