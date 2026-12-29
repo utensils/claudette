@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::error::RelayUiError;
 use super::{RelayControl, State};
-use crate::relay::error::ErrorCode;
+use crate::relay::error::{ErrorCode, RemoteError};
 use crate::relay::{RelayClient, RelayError};
 
 impl RelayControl {
@@ -27,6 +27,23 @@ impl RelayControl {
             }
         }
         self.fail(e)
+    }
+
+    /// The same for a refused root post (§6.4), where the relay has one code
+    /// for every entry it does not take, `device_log_invalid`. The client
+    /// checked its entry before sending it, so what is left is rule 7: a log
+    /// of some account already names the key.
+    pub(super) fn root_refused(&self, client: &Arc<RelayClient>, e: RelayError) -> RelayUiError {
+        let e = match e {
+            RelayError::Remote(r) if r.code == ErrorCode::DeviceLogInvalid => {
+                RelayError::Remote(RemoteError {
+                    code: ErrorCode::DeviceKnown,
+                    ..r
+                })
+            }
+            other => other,
+        };
+        self.enrol_refused(client, e)
     }
 }
 

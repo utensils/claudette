@@ -39,8 +39,8 @@ pub(crate) use leave::revoked_in_pin;
 pub use pages::CONFIRMATION_REQUIRED;
 pub use share::{INVALID_TARGET, parse_target};
 pub use status::{
-    AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, SignInView, StopView,
-    TicketView,
+    AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, RemovalOffer, SignInView,
+    StopView, TicketView,
 };
 pub use teams::{InviteView, parse_role};
 
@@ -138,6 +138,8 @@ struct State {
     /// ([`refused_key`]). In memory only: another try after a restart is
     /// refused again.
     key_known: bool,
+    /// What is left of a sign-out or a refused device ([`leave`]).
+    leaving: leave::Leaving,
     error: Option<RelayUiError>,
     log_problem: Option<RelayUiError>,
 }
@@ -206,6 +208,7 @@ impl RelayControl {
                 account_name: None,
                 local_account,
                 key_known: false,
+                leaving: Default::default(),
                 error: None,
                 log_problem: None,
             }),
@@ -319,6 +322,7 @@ impl RelayControl {
         if client.own_account().is_some() {
             self.go_live(client).await;
         } else {
+            self.note_revoked_here(&client);
             self.publish();
         }
         Ok(())
@@ -326,6 +330,8 @@ impl RelayControl {
 
     /// Open the socket, watch it, and start serving sessions.
     async fn go_live(self: &Arc<Self>, client: Arc<RelayClient>) {
+        // Enrolled: nothing of an earlier sign-out is left to finish.
+        self.lock().leaving = Default::default();
         let account_name = client
             .own_account()
             .and_then(|a| pin_display_name(&self.db_path, client.origin(), a));
@@ -359,6 +365,7 @@ impl RelayControl {
         let client = {
             let mut st = self.lock();
             st.generation += 1;
+            st.leaving.client_gone();
             st.flow.abort();
             if let Some(f) = st.forwarder.take() {
                 f.abort();
@@ -464,6 +471,7 @@ impl RelayControl {
                 let mut st = self.lock();
                 st.url = canonical.clone();
                 st.key_known = false;
+                st.leaving = Default::default();
                 st.direct = direct_connections_enabled(&db);
                 st.error = None;
                 true
@@ -637,7 +645,7 @@ impl RelayControl {
             client
                 .enrol_as_root(DeviceKind::Desktop, &self.device_name)
                 .await
-                .map_err(|e| self.fail(e))?;
+                .map_err(|e| self.root_refused(&client, e))?;
             self.go_live(client).await;
             return Ok(());
         }
@@ -1125,6 +1133,7 @@ fn build_status(st: &State) -> RelayStatus {
         url: st.url.clone(),
         direct_connections: st.direct,
         local_account: refused_key::offers_removal(st),
+        removal_offer: leave::removal_offer(st),
         phase,
         relay: client.and_then(|c| c.discovery()),
         device_id: client.map(|c| c.device_id()),

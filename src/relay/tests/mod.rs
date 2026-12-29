@@ -22,6 +22,7 @@ mod fake_pages;
 mod fake_teams;
 mod identity_change;
 mod key_known;
+mod leave_keychain;
 mod pages;
 mod per_origin;
 mod pins;

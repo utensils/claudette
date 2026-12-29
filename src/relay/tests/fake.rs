@@ -124,8 +124,6 @@ pub struct FakeState {
     /// off, so it can still read the log that shows it (a relay whose
     /// clean-up failed).
     pub revokes_without_cut_off: bool,
-    /// A device to cut off once the reply in hand is sent.
-    cut_after_reply: Option<[u8; 32]>,
     pub enrolments: HashMap<String, Enrolment>,
     /// Hold the next answer to a redeemed ticket (computed at once) until
     /// released.
@@ -203,6 +201,33 @@ impl FakeState {
         }
     }
 
+    /// `device_log_updated` with the account's head to every socket of it
+    /// (§6.6, `Devices.announce`). The real relay also tells recent peers
+    /// in other accounts; the fake does not.
+    fn announce_log(&self, account: Uuid) {
+        let Some(head) = self.accounts.get(&account).and_then(|(_, log)| log.last()) else {
+            return;
+        };
+        let push = json!([null, null, format!("user:{account}"), "device_log_updated",
+            {"account_id": account.to_string(),
+             "head": {"seq": head.seq, "hash": b64(&head.hash())}}]);
+        for (device, tx) in &self.sockets {
+            if self.socket_accounts.get(device) == Some(&account) {
+                let _ = tx.send(Message::Text(push.to_string().into()));
+            }
+        }
+    }
+
+    /// The rest of an append after its reply went out ([`AfterReply`]).
+    fn finish_append(&mut self, after: AfterReply) {
+        if let Some(device) = after.cut {
+            self.cut_off(&device);
+        }
+        if let Some(account) = after.announce {
+            self.announce_log(account);
+        }
+    }
+
     /// Whether discovery offers teams (off by default, as before #1166).
     pub fn teams_enabled(&self) -> bool {
         self.discovery["features"]["teams"] == json!(true)
@@ -266,6 +291,14 @@ impl FakeState {
         for a in self.access.values_mut() {
             a.expired = true;
         }
+    }
+
+    /// Whether any account's log ever named `device` (§6.4).
+    fn known_device(&self, device: &[u8; 32]) -> bool {
+        self.accounts
+            .values()
+            .flat_map(|(_, log)| log)
+            .any(|e| DeviceRecord::parse(&e.record).is_ok_and(|r| r.subject == *device))
     }
 
     fn active_in_log(&self, account: Uuid, device: &[u8; 32]) -> bool {
@@ -481,6 +514,10 @@ impl FakeRelay {
                 let Ok(v) = VerifiedLog::verify(rec.account, &entries) else {
                     return err(400, "device_log_invalid");
                 };
+                // A key any account's log ever named, as in `Devices.append`.
+                if st.known_device(&v.root()) {
+                    return err(400, "device_log_invalid");
+                }
                 let acct = st.accounts.get_mut(&rec.account).unwrap();
                 if !acct.1.is_empty() {
                     return err(409, "log_not_empty");
@@ -515,12 +552,7 @@ impl FakeRelay {
                 }
                 // §6.4: a key any account's log ever named, checked before
                 // the ticket is used up.
-                let known = st
-                    .accounts
-                    .values()
-                    .flat_map(|(_, log)| log)
-                    .any(|e| DeviceRecord::parse(&e.record).is_ok_and(|r| r.subject == device));
-                if known {
+                if st.known_device(&device) {
                     return err(409, "device_known");
                 }
                 st.tickets.remove(&ticket_id);
@@ -730,6 +762,16 @@ impl FakePhoenix {
             let _ = tx.send(Message::Close(None));
         }
     }
+}
+
+/// What a push still has to do once its reply is sent. It belongs to the
+/// socket that sent the push, so no other socket's push can run it early.
+#[derive(Default)]
+struct AfterReply {
+    /// The device that revoked itself: cut off after its reply (§6.5).
+    cut: Option<[u8; 32]>,
+    /// The account whose log grew with it, told after the cut.
+    announce: Option<Uuid>,
 }
 
 pub struct Authed {
@@ -942,7 +984,8 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                     .lock()
                     .pushes
                     .push((topic_s.clone(), ev.to_string(), payload.clone()));
-                let response = handle_push(&relay, &me, ev, &payload);
+                let mut after = AfterReply::default();
+                let response = handle_push(&relay, &me, ev, &payload, &mut after);
                 let dropped =
                     ev == "team_invite_redeem" && relay.lock().teams_fake.drop_redeem_reply;
                 // Only a reply that succeeded uses the gate up.
@@ -953,12 +996,13 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                 if let (Some((_, gate)), Ok(v)) = (gate, &response) {
                     // Answered, but the answer is held: the read loop goes
                     // on, so pushes sent meanwhile are answered first.
-                    let tx = tx.clone();
+                    let (tx, relay) = (tx.clone(), relay.clone());
                     let frame = reply("ok", v.clone());
                     tokio::spawn(async move {
                         gate.arrived.notify_one();
                         gate.release.notified().await;
                         let _ = tx.send(Message::Text(frame.to_string().into()));
+                        relay.lock().finish_append(after);
                     });
                     continue;
                 }
@@ -973,10 +1017,7 @@ async fn serve_socket(relay: FakeRelay, tcp: tokio::net::TcpStream) {
                     Ok(v) => send(reply("ok", v)),
                     Err(code) => send(reply("error", json!({"code": code, "message": code}))),
                 }
-                let cut = relay.lock().cut_after_reply.take();
-                if let Some(device) = cut {
-                    relay.lock().cut_off(&device);
-                }
+                relay.lock().finish_append(after);
             }
         }
     }
@@ -1002,6 +1043,7 @@ fn handle_push(
     me: &Authed,
     event: &str,
     payload: &Value,
+    after: &mut AfterReply,
 ) -> Result<Value, &'static str> {
     let mut st = relay.lock();
     if event.starts_with("team_") {
@@ -1103,14 +1145,21 @@ fn handle_push(
                 }
             }
             match own_revoke {
-                Some(SelfRevoke::Unacked) => st.cut_off(&me.device),
-                Some(_) => st.cut_after_reply = Some(me.device),
+                Some(SelfRevoke::Unacked) => {
+                    st.cut_off(&me.device);
+                    st.announce_log(me.account);
+                }
+                Some(how) => {
+                    after.cut = Some(me.device);
+                    after.announce = (how != SelfRevoke::AckedUnappended).then_some(me.account);
+                }
                 // Another device goes before the reply and before anyone
                 // hears of the new log.
                 None => {
                     if let Some(subject) = revoked.filter(|_| !st.revokes_without_cut_off) {
                         st.cut_off(&subject);
                     }
+                    st.announce_log(me.account);
                 }
             }
             if own_revoke == Some(SelfRevoke::WrongHead) {

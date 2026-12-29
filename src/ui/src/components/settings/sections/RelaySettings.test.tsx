@@ -333,6 +333,74 @@ describe("RelaySettings", () => {
     expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["sign_out_unfinished", "relay_remove_here_unfinished"],
+    ["refused", "relay_remove_here_refused"],
+  ] as const)("opens the removal's confirm when the state offers it (%s)", async (reason, text) => {
+    // Signed out, or the client stopped by a failed sign-out: no Account group.
+    for (const status of [
+      { ...enrolledWithOther(), removal_offer: reason },
+      makeStatus({ phase: "signed_out", account: null, devices: [], removal_offer: reason }),
+      makeStatus({ phase: "not_started", account: null, devices: [], removal_offer: reason }),
+    ]) {
+      services.relayRemoveHere.mockClear();
+      const c = await render(status);
+      const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+      expect(c.textContent).toContain(text);
+      expect(row.textContent).toContain("relay_remove_here_confirm");
+      expect(services.relayRemoveHere).not.toHaveBeenCalled();
+      await actUi(() => button(row, "relay_remove_here").click());
+      expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
+      await cleanupUi();
+    }
+  });
+
+  it("opens the confirm when the offer arrives while the pane is open", async () => {
+    const c = await render(enrolledWithOther());
+    const row = () => c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    expect(row().textContent).not.toContain("relay_remove_here_confirm");
+    await actUi(() =>
+      useAppStore.setState({ relayStatus: { ...enrolledWithOther(), removal_offer: "refused" } }),
+    );
+    expect(row().textContent).toContain("relay_remove_here_confirm");
+  });
+
+  it("offers the removal once a Sign out stopped at the keychain", async () => {
+    const c = await render(enrolledWithOther());
+    services.relaySignOut.mockImplementationOnce(() => {
+      // What Rust publishes: the client is stopped, the wipe did not finish.
+      useAppStore.setState({
+        relayStatus: makeStatus({
+          phase: "not_started",
+          account: null,
+          devices: [],
+          removal_offer: "sign_out_unfinished",
+        }),
+      });
+      return Promise.reject({ code: "keychain", message: "refused" });
+    });
+    await confirmIn(c, "relay_sign_out");
+    expect(c.textContent).toContain("relay_error_keychain");
+    expect(c.textContent).toContain("relay_remove_here_unfinished");
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    expect(row.textContent).toContain("relay_remove_here_confirm");
+  });
+
+  it("says that keychain items may remain after a removal", async () => {
+    const c = await render(
+      makeStatus({
+        enabled: false,
+        url: "",
+        phase: "off",
+        account: null,
+        devices: [],
+        local_account: false,
+        error: { code: "keychain_item_left", message: "x" },
+      }),
+    );
+    expect(c.querySelector("[role='alert']")?.textContent).toContain("relay_error_keychain_item_left");
+  });
+
   it("does not offer the local removal when Sign out fails for another reason", async () => {
     services.relaySignOut.mockRejectedValueOnce({ code: "timeout", message: "timed out" });
     const c = await render(enrolledWithOther());

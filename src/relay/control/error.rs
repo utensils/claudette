@@ -82,6 +82,9 @@ pub mod code {
     pub const NOT_ENROLLED: &str = "not_enrolled";
     pub const FIRST_CONTACT: &str = "first_contact";
     pub const KEYCHAIN: &str = "keychain";
+    /// The relay was removed from this device, but the keychain refused to
+    /// delete its key or tokens there (#1417). A notice: the removal is done.
+    pub const KEYCHAIN_ITEM_LEFT: &str = "keychain_item_left";
     pub const DATABASE: &str = "database";
     pub const NOT_CONNECTED: &str = "not_connected";
     pub const TIMEOUT: &str = "timeout";
