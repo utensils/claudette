@@ -93,6 +93,8 @@ pub struct FakeState {
     /// Answer each `device_log_get` only after this delay.
     pub log_reply_delay: Option<std::time::Duration>,
     pub log_get_calls: usize,
+    /// Refuse every `device_log_get` with this code.
+    pub log_get_error: Option<&'static str>,
     /// Serve from seq 0 whatever `since_seq` asks for.
     pub ignore_since: bool,
     /// Tamper with the tokens the refresh and device-key endpoints issue.
@@ -1006,6 +1008,9 @@ fn handle_push(
             let account = Uuid::parse_str(payload["account_id"].as_str().unwrap_or("")).unwrap();
             let since = payload["since_seq"].as_u64().unwrap_or(0) as usize;
             st.log_get_calls += 1;
+            if let Some(code) = st.log_get_error {
+                return Err(code);
+            }
             let log = match st.served_logs.get(&account) {
                 Some(o) => o.clone(),
                 None => st
