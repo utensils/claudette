@@ -27,6 +27,7 @@ pub const REMOTE_EVENTS: &[(&str, Role)] = &[
     ("chat-turn-settings", Role::Viewer),
     ("chat-system-message", Role::Viewer),
     ("chat-session-created", Role::Viewer),
+    ("chat-session-archived", Role::Viewer),
     ("session-renamed", Role::Viewer),
     ("workspace-renamed", Role::Viewer),
     ("workspaces-changed", Role::Viewer),

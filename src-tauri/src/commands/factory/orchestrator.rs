@@ -1162,6 +1162,9 @@ pub(super) async fn settle_and_stop(
                 "could not stop the agent of a settled run"
             );
         }
+        if let Some(session) = result.run.chat_session_id.as_deref() {
+            release_if_settled_review(host, &result.run, session).await;
+        }
         host.emit_factory_updated(&result.run.factory_id);
         wake::enqueue_with(host, &result.run.factory_id);
     }
@@ -1194,9 +1197,16 @@ pub(crate) async fn on_turn_end_with(host: &Host, chat_session_id: &str, end: Tu
 
 async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> OrchResult<()> {
     // The cheap checks first: an ordinary session stops here.
-    if !is_member(host.runtime(), chat_session_id)
-        || runs::run_for_session(&open(host)?, chat_session_id)?.is_none()
-    {
+    if !is_member(host.runtime(), chat_session_id) {
+        return Ok(());
+    }
+    if runs::run_for_session(&open(host)?, chat_session_id)?.is_none() {
+        // A reviewer or merge run that submitted its report mid-turn is already
+        // settled by the time its turn ends. Release its idle persistent
+        // process now, and finish any round-resolve archive that waited for the
+        // turn to wrap up.
+        release_settled_review_session(host, chat_session_id).await?;
+        finish_deferred_round_archive(host, chat_session_id).await;
         return Ok(());
     }
     // Two stream loops can end on one result. Act on one turn end at a time
@@ -1211,6 +1221,8 @@ async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> Or
         (run, plan)
     };
     let Some(run) = run else {
+        release_settled_review_session(host, chat_session_id).await?;
+        finish_deferred_round_archive(host, chat_session_id).await;
         return Ok(());
     };
     match plan.action {
@@ -1252,6 +1264,7 @@ async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> Or
                 error: orch::TURN_ERROR.into(),
             });
             let settled = runs::settle_run(&open(host)?, &run.id, outcome)?;
+            release_if_settled_review(host, &settled.run, chat_session_id).await;
             if settled.newly_settled || plan.clear_attention {
                 host.emit_factory_updated(&run.factory_id);
                 wake::enqueue_with(host, &run.factory_id);
@@ -1259,6 +1272,68 @@ async fn handle_turn_end(host: &Host, chat_session_id: &str, end: TurnEnd) -> Or
             Ok(())
         }
     }
+}
+
+/// Tear down the idle persistent process of a single-shot `review` or
+/// `merge_review` run once it has settled. Tracked per run id so a manual
+/// follow-up chat in the same tab keeps its warm process.
+async fn release_if_settled_review(host: &Host, run: &FactoryRun, chat_session_id: &str) {
+    if !matches!(run.role_kind, RoleKind::Review | RoleKind::MergeReview)
+        || matches!(
+            run.status,
+            RunStatus::Queued | RunStatus::Running | RunStatus::NeedsAttention
+        )
+    {
+        return;
+    }
+    let newly_marked = host
+        .runtime()
+        .released_review_runs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(run.id.clone());
+    if !newly_marked {
+        return;
+    }
+    if let Err(e) = host.release_idle_session(chat_session_id).await {
+        tracing::warn!(
+            target: "claudette::factory",
+            run_id = %run.id,
+            chat_session_id = %chat_session_id,
+            error = %e,
+            "could not release idle agent process for settled review run"
+        );
+    }
+}
+
+/// If `chat_session_id`'s newest run is a settled review / merge-review run,
+/// release its idle persistent process once.
+async fn release_settled_review_session(host: &Host, chat_session_id: &str) -> OrchResult<()> {
+    let newest = {
+        let db = open(host)?;
+        db_ok(db.list_factory_runs_for_session(chat_session_id))?
+            .into_iter()
+            .next()
+    };
+    if let Some(run) = newest {
+        release_if_settled_review(host, &run, chat_session_id).await;
+    }
+    Ok(())
+}
+
+/// Archive a review-round session that was deferred because its turn was still
+/// finishing when the round resolved.
+async fn finish_deferred_round_archive(host: &Host, chat_session_id: &str) {
+    let deferred = host
+        .runtime()
+        .deferred_round_archives
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(chat_session_id);
+    if !deferred {
+        return;
+    }
+    super::review::archive_round_session(host, chat_session_id).await;
 }
 
 /// A turn is in flight in the session right now.

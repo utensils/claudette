@@ -94,3 +94,14 @@ export function archiveChatSession(
     () => invoke("archive_chat_session", { sessionId, autoReplace }),
   );
 }
+
+/**
+ * Tell the Rust backend which chat session tab is currently focused so
+ * background cleanup (such as auto-archiving resolved factory review tabs)
+ * never closes the tab the user is actively viewing.
+ */
+export function setSelectedChatSession(
+  sessionId: string | null,
+): Promise<void> {
+  return invoke("set_selected_chat_session", { sessionId });
+}

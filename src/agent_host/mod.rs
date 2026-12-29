@@ -63,6 +63,13 @@ pub trait AgentHost: Send + Sync + 'static {
     async fn stop_background(&self, chat_session_id: &str) -> Result<(), String>;
     /// Stop the session's agent through the ordinary Stop path.
     async fn stop_agent(&self, chat_session_id: &str) -> Result<(), String>;
+    /// Stop and drop an idle agent process for `chat_session_id` without
+    /// archiving the tab or clearing its persisted resume state. A no-op when
+    /// the session is missing, mid-turn, waiting on a prompt, or running
+    /// background work.
+    async fn release_idle_session(&self, _chat_session_id: &str) -> Result<(), String> {
+        Ok(())
+    }
     /// Archive a session tab (reversible), without opening a replacement.
     async fn archive_session(&self, chat_session_id: &str) -> Result<(), String>;
     /// Every session with a live agent entry.

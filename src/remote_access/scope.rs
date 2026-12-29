@@ -343,6 +343,10 @@ pub const EVENT_SCOPES: &[(&str, EventScope)] = &[
         "chat-session-created",
         EventScope::Ids(&[("id", CHAT), ("workspace_id", WS)]),
     ),
+    (
+        "chat-session-archived",
+        EventScope::Ids(&[("id", CHAT), ("workspace_id", WS)]),
+    ),
     ("session-renamed", EventScope::Ids(&[("session_id", CHAT)])),
     (
         "workspace-renamed",

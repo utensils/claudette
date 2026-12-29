@@ -42,6 +42,9 @@ pub(crate) enum Call {
     Stop {
         session: String,
     },
+    ReleaseIdle {
+        session: String,
+    },
     Archive {
         session: String,
     },
@@ -125,6 +128,8 @@ pub(crate) struct FakeHost {
     /// Pending interactive prompts per chat session, for testing `run_pending_requests` / `run_respond`.
     pub pending_prompts:
         Mutex<HashMap<String, Vec<super::super::subagent_prompts::SessionPendingPrompt>>>,
+    /// Simulated currently focused chat session in the UI.
+    pub focused_session: Mutex<Option<String>>,
 }
 
 impl FakeHost {
@@ -171,6 +176,7 @@ impl FakeHost {
             fail_session_named: Mutex::default(),
             head: Mutex::default(),
             pending_prompts: Mutex::default(),
+            focused_session: Mutex::default(),
         });
         let _ = host.me.set(Arc::downgrade(&host));
         host
@@ -358,11 +364,27 @@ impl AgentHost for FakeHost {
         Ok(())
     }
 
+    async fn release_idle_session(&self, chat_session_id: &str) -> Result<(), String> {
+        let mut live = self.live.lock().unwrap();
+        let idle = live.get(chat_session_id).is_some_and(|l| l.idle());
+        if idle {
+            live.remove(chat_session_id);
+            drop(live);
+            self.calls.lock().unwrap().push(Call::ReleaseIdle {
+                session: chat_session_id.into(),
+            });
+        }
+        Ok(())
+    }
+
     async fn archive_session(&self, chat_session_id: &str) -> Result<(), String> {
         self.calls.lock().unwrap().push(Call::Archive {
             session: chat_session_id.into(),
         });
         self.live.lock().unwrap().remove(chat_session_id);
+        if let Ok(db) = Database::open(&self.db_path) {
+            let _ = db.archive_chat_session_only(chat_session_id);
+        }
         Ok(())
     }
 
@@ -466,6 +488,10 @@ impl FactoryHost for FakeHost {
             hook();
         }
         &self.runtime
+    }
+
+    fn focused_session_id(&self) -> Option<String> {
+        self.focused_session.lock().unwrap().clone()
     }
 
     async fn create_workspace(

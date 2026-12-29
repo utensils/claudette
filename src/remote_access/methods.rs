@@ -277,6 +277,8 @@ pub const LOCAL_ONLY_METHODS: &[&str] = &[
     "list_workflow_runs",
     // The user's answer when a program asks to run untrusted code (#1352).
     "answer_allow_code_request",
+    // Which tab this app's window shows (#1457): cleanup spares that tab.
+    "set_selected_chat_session",
 ];
 
 /// Local-socket IPC methods only the `claudette` CLI on this machine may

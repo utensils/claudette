@@ -117,6 +117,12 @@ pub(crate) trait FactoryHost: AgentHost {
         backend_id: Option<&str>,
         model: Option<&str>,
     ) -> Option<claudette::factory::session_identity::AgentIdentity>;
+    /// The chat session the user currently has focused in the frontend, if
+    /// known. Used so auto-archiving resolved review-round tabs never closes
+    /// a tab the user is actively viewing.
+    fn focused_session_id(&self) -> Option<String> {
+        None
+    }
 }
 
 pub(crate) type Host = Arc<dyn FactoryHost>;
@@ -168,6 +174,13 @@ pub(crate) struct FactoryRuntime {
     /// Held from the choice of a reviewer's fallback agent until its run has
     /// it, so that two reviewers never take the same one.
     pub falling_back: tokio::sync::Mutex<()>,
+    /// Settled review / merge-review run ids whose idle persistent agent
+    /// process has already been released once, so a later manual follow-up
+    /// turn in the same tab keeps its warm process.
+    pub released_review_runs: Mutex<HashSet<String>>,
+    /// Chat session ids from resolved review rounds that were still finishing
+    /// their turn when the round resolved; archived as soon as that turn ends.
+    pub deferred_round_archives: Mutex<HashSet<String>>,
 }
 
 impl FactoryRuntime {
@@ -188,6 +201,8 @@ impl FactoryRuntime {
             recovered: Mutex::default(),
             unwritten: Mutex::default(),
             falling_back: Default::default(),
+            released_review_runs: Mutex::default(),
+            deferred_round_archives: Mutex::default(),
         }
     }
 
@@ -307,6 +322,12 @@ impl AgentHost for TauriHost {
             self.app.state::<AppState>(),
         ))
         .await
+    }
+
+    async fn release_idle_session(&self, chat_session_id: &str) -> Result<(), String> {
+        crate::commands::chat::session::release_idle_session(&self.app, chat_session_id)
+            .await
+            .map(|_| ())
     }
 
     async fn stop_background(&self, chat_session_id: &str) -> Result<(), String> {
@@ -536,6 +557,15 @@ impl FactoryHost for TauriHost {
                 agent.model.as_deref(),
             )
         })
+    }
+
+    fn focused_session_id(&self) -> Option<String> {
+        self.app
+            .state::<AppState>()
+            .selected_chat_session_id
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn agent_identity(

@@ -714,6 +714,10 @@ pub struct AppState {
     /// (`ask_user` / `request_review`), keyed by `tool_use_id`. See
     /// [`McpPendingReply`].
     pub mcp_pending_replies: RwLock<HashMap<String, McpPendingReply>>,
+    /// Currently focused chat session id in the active workspace, synced by
+    /// the frontend so background cleanup (e.g. auto-archiving resolved
+    /// factory review tabs) never closes the tab the user is actively viewing.
+    pub selected_chat_session_id: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -778,6 +782,7 @@ impl AppState {
             workspace_creates_in_flight: Mutex::new(HashSet::new()),
             scheduler_notify: Arc::new(tokio::sync::Notify::new()),
             mcp_pending_replies: RwLock::new(HashMap::new()),
+            selected_chat_session_id: Mutex::new(None),
         }
     }
 

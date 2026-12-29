@@ -396,6 +396,8 @@ The merge starts exactly once, even when the last two reviewers finish together 
 
 Unattended reviewers have limits on some backends. A Codex reviewer has no network access, so it reads the change with git only. Claudette answers a Codex or Antigravity reviewer's approval requests itself, so neither waits for you.
 
+**Review tab and process cleanup.** Once a reviewer or merge run finishes its turn, Claudette tears down its idle agent subprocess while keeping its transcript and resume state in the database. When the round resolves, Claudette archives the round's review and merge tabs automatically (skipping any tab you currently have focused, and waiting for any still-finishing turn to end first). Clicking a past review or merge run from the Overview, Board, Task Drawer or Tracks restores its tab on demand.
+
 ## Approvals
 
 When the lead finishes a task it moves it to **Awaiting approval** and asks you through an owner action linked to that task. The card, and the task's side panel, then show **Awaiting your approval** with two buttons:

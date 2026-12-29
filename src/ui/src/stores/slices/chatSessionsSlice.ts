@@ -5,6 +5,15 @@ import type { ChatSession } from "../../types";
 import type { AppState } from "../useAppStore";
 import { withoutPromptsForSession } from "./pendingChatPromptsSlice";
 
+/** Remove `key` from a record, preserving the original reference when absent
+ *  so unrelated subscribers don't re-render on tab close. */
+function withoutKey<T>(map: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in map)) return map;
+  const next = { ...map };
+  delete next[key];
+  return next;
+}
+
 export interface ChatSessionsSlice {
   sessionsByWorkspace: Record<string, ChatSession[]>;
   selectedSessionIdByWorkspaceId: Record<string, string>;
@@ -163,6 +172,27 @@ export const createChatSessionsSlice: StateCreator<
         queuedMessageEditing: nextQueuedEditing,
         queuedMessageSteering: nextQueuedSteering,
         queuedMessageSteeringContent: nextQueuedSteeringContent,
+        // Evict per-session chat payloads so closing/archiving tabs (such as
+        // resolved factory review rounds) actually frees frontend memory.
+        chatMessages: withoutKey(s.chatMessages, sessionId),
+        chatAttachments: withoutKey(s.chatAttachments, sessionId),
+        chatConclusions: withoutKey(s.chatConclusions, sessionId),
+        factoryProposals: withoutKey(s.factoryProposals, sessionId),
+        chatPagination: withoutKey(s.chatPagination, sessionId),
+        streamingContent: withoutKey(s.streamingContent, sessionId),
+        streamingThinking: withoutKey(s.streamingThinking, sessionId),
+        pendingTypewriter: withoutKey(s.pendingTypewriter, sessionId),
+        showThinkingBlocks: withoutKey(s.showThinkingBlocks, sessionId),
+        toolActivities: withoutKey(s.toolActivities, sessionId),
+        completedTurns: withoutKey(s.completedTurns, sessionId),
+        latestTurnUsage: withoutKey(s.latestTurnUsage, sessionId),
+        compactionEvents: withoutKey(s.compactionEvents, sessionId),
+        runningSetupScripts: withoutKey(s.runningSetupScripts, sessionId),
+        collapsedToolGroupsBySession: withoutKey(
+          s.collapsedToolGroupsBySession,
+          sessionId,
+        ),
+        lastMessages: withoutKey(s.lastMessages, sessionId),
       };
     }),
   selectSession: (workspaceId, sessionId) =>
