@@ -304,7 +304,8 @@ mod tests {
             cost_usd: Some(1.0),
             cost_source: Some(crate::model::CostSource::Reported),
             duration_ms: None,
-            created_at: "2026-01-01 00:00:00".into(),
+            // Cost counts on the day of the turn, so date it like its message.
+            created_at: db.chat_message_created_at("m1").unwrap().unwrap(),
         })
         .unwrap();
 
