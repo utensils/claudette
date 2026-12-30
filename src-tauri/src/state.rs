@@ -668,6 +668,9 @@ pub struct AppState {
     /// (`ask_user` / `request_review`), keyed by `tool_use_id`. See
     /// [`McpPendingReply`].
     pub mcp_pending_replies: RwLock<HashMap<String, McpPendingReply>>,
+    /// Ephemeral in-memory state for Claudette Chat (app-level configuration
+    /// and orchestration assistant). Never persisted to SQLite.
+    pub app_chat: RwLock<crate::commands::app_chat::AppChatState>,
 }
 
 impl AppState {
@@ -732,6 +735,7 @@ impl AppState {
             workspace_creates_in_flight: Mutex::new(HashSet::new()),
             scheduler_notify: Arc::new(tokio::sync::Notify::new()),
             mcp_pending_replies: RwLock::new(HashMap::new()),
+            app_chat: RwLock::new(crate::commands::app_chat::AppChatState::default()),
         }
     }
 
