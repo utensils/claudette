@@ -55,6 +55,9 @@ impl Names {
 pub(super) struct InUse {
     pub(super) bots: Names,
     pub(super) workflows: Names,
+    /// What the bots and workflows of those names are shown as.
+    pub(super) bot_names: Vec<String>,
+    pub(super) workflow_titles: Vec<String>,
     /// The repositories whose names could not all be read, by display name.
     pub(super) unreadable: Vec<String>,
 }
@@ -68,10 +71,13 @@ impl InUse {
     pub(super) fn add_app(&mut self, db: &Database) -> Result<(), BundleError> {
         for entry in bots::store::load(db).map_err(storage)? {
             self.bots.add(handle_key(&entry.handle), NameHolder::App);
+            self.bot_names.extend(entry.bot.map(|bot| bot.name));
         }
         for listed in catalog::list(db, None).map_err(storage)?.workflows {
             if listed.source == WorkflowSource::App {
                 self.workflows.add(id_key(&listed.id), NameHolder::App);
+                let title = listed.definition.and_then(|d| d.title);
+                self.workflow_titles.extend(title);
             }
         }
         Ok(())
@@ -84,10 +90,12 @@ pub(super) fn names_outside_app(db: &Database) -> Result<InUse, BundleError> {
     for bot in bots::builtin::builtin_bots() {
         let key = handle_key(&bot.handle);
         in_use.bots.add(key, NameHolder::Builtin);
+        in_use.bot_names.push(bot.name);
     }
     for workflow in catalog::builtin_workflows() {
         let key = id_key(&workflow.id);
         in_use.workflows.add(key, NameHolder::Builtin);
+        in_use.workflow_titles.extend(workflow.title);
     }
     for repo in db.list_repositories().map_err(storage)? {
         let path = Path::new(&repo.path);
@@ -103,10 +111,14 @@ pub(super) fn names_outside_app(db: &Database) -> Result<InUse, BundleError> {
         };
         for entry in bots {
             in_use.bots.add(handle_key(&entry.handle), holder.clone());
+            in_use.bot_names.extend(entry.bot.map(|bot| bot.name));
         }
-        let (ids, problem) = catalog::repository_workflow_ids(path);
-        for id in ids {
-            in_use.workflows.add(id_key(&id), holder.clone());
+        let (workflows, problem) = catalog::repository_workflow_names(path);
+        for (id, title) in workflows {
+            if !id.is_empty() {
+                in_use.workflows.add(id_key(&id), holder.clone());
+            }
+            in_use.workflow_titles.extend(title);
         }
         if !bots_read || problem.is_some() {
             in_use.unreadable.push(repo.name);

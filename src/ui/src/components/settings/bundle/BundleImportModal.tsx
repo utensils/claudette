@@ -26,8 +26,11 @@ import {
   FullContents,
   Problems,
   RenamedBotNote,
+  RenamedFrom,
   WorkflowCommands,
   hidesOthers,
+  savedBot,
+  savedDefinition,
 } from "./BundlePreviewParts";
 import {
   DefaultRecipeChoice,
@@ -50,7 +53,7 @@ interface BundleImportModalProps {
 }
 
 export function BundleImportModal({ onClose, onImported }: BundleImportModalProps) {
-  const { t } = useTranslation("settings");
+  const { t } = useTranslation(["settings", "workflows"]);
   const [rawJson, setRawJson] = useState("");
   const [conflictResolution, setConflictResolution] = useState<ConflictResolution>("rename");
   const [defaultAnswer, setDefaultAnswer] = useState<DefaultRecipeAnswer | null>(null);
@@ -219,9 +222,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
           <div className={styles.group} data-testid="bundle-import-preview">
             <div className={styles.groupHead}>
               <h3 className={styles.groupTitle}>
-                {t("bundle_preview_heading", "Ready to import ({{count}} items)", {
-                  count: preview.total_items,
-                })}
+                {t("bundle_preview_heading", { count: preview.total_items })}
               </h3>
               {hasConflicts && (
                 <SegmentedControl<ConflictResolution>
@@ -251,12 +252,14 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               </p>
             )}
 
-            {preview.bots.map((bot, idx) => (
+            {preview.bots.map((bot, idx) => {
+              const saved = savedBot(bot, conflictResolution);
+              return (
               <div key={`bot:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
                   <div>
-                    <strong>{revealHidden(bot.name || bot.handle)}</strong>{" "}
-                    <span className={styles.mono}>@{revealHidden(bot.handle)}</span>
+                    <strong>{revealHidden(saved.name || saved.handle)}</strong>{" "}
+                    <span className={styles.mono}>@{revealHidden(saved.handle)}</span>
                   </div>
                   <div className={styles.badges}>
                     <span className={styles.badge}>bot</span>
@@ -273,21 +276,25 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                     <ConflictBadges holders={bot.conflict_with} />
                   </div>
                 </div>
+                <RenamedFrom name={`@${bot.handle}`} renames={bot.saved_as} policy={conflictResolution} />
                 <RenamedBotNote bot={bot} policy={conflictResolution} />
-                <BotContents bot={bot.bot} />
-                <FullContents value={bot.bot} />
+                <BotContents bot={saved} />
+                <FullContents value={saved} />
                 <Problems messages={bot.issues} />
               </div>
-            ))}
+              );
+            })}
 
-            {preview.workflows.map((wf, idx) => (
+            {preview.workflows.map((wf, idx) => {
+              const definition = savedDefinition(wf, conflictResolution);
+              return (
               <div key={`wf:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
                   <div>
                     <strong data-field="workflow.title">
-                      {revealHidden(workflowTitle(wf.definition))}
+                      {revealHidden(workflowTitle(definition))}
                     </strong>{" "}
-                    <span className={styles.mono}>{revealHidden(wf.id)}</span>
+                    <span className={styles.mono}>{revealHidden(definition.id)}</span>
                     {wf.definition.description && (
                       <p className={styles.hint} data-field="workflow.description">
                         {revealHidden(wf.definition.description)}
@@ -296,15 +303,19 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                   </div>
                   <div className={styles.badges}>
                     <span className={styles.badge}>workflow</span>
-                    <span className={styles.badge}>{wf.step_count} steps</span>
+                    <span className={styles.badge} data-field="workflow.steps">
+                      {t("workflows:summary.steps", { count: wf.step_count })}
+                    </span>
                     <ConflictBadges holders={wf.conflict_with} />
                   </div>
                 </div>
-                <WorkflowCommands definition={wf.definition} />
-                <FullContents value={wf.definition} />
+                <RenamedFrom name={wf.id} renames={wf.saved_as} policy={conflictResolution} />
+                <WorkflowCommands definition={definition} />
+                <FullContents value={definition} />
                 <Problems messages={wf.issues} />
               </div>
-            ))}
+              );
+            })}
 
             {preview.recipe_templates.map((tpl, idx) => (
               <div key={`tpl:${idx}`} className={styles.previewItem}>
@@ -312,7 +323,9 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                   <strong>{revealHidden(tpl.name)}</strong>
                   <div className={styles.badges}>
                     <span className={styles.badge}>recipe template</span>
-                    <span className={styles.badge}>{tpl.role_count} roles</span>
+                    <span className={styles.badge} data-field="template.roles">
+                      {t("bundle_roles", { count: tpl.role_count })}
+                    </span>
                     {tpl.has_workflow_lua && <span className={styles.badge}>Lua policy</span>}
                     <ConflictBadges holders={tpl.conflict_with} />
                   </div>
@@ -339,7 +352,9 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                   </div>
                   <div className={styles.badges}>
                     <span className={styles.badge}>factory blueprint</span>
-                    <span className={styles.badge}>{bp.task_count} tasks</span>
+                    <span className={styles.badge} data-field="factory.tasks">
+                      {t("bundle_tasks", { count: bp.task_count })}
+                    </span>
                     {bp.has_workflow_lua && <span className={styles.badge}>Lua policy</span>}
                     {bp.elevated_permissions.length > 0 && (
                       <span className={`${styles.badge} ${styles.badgeWarn}`}>
@@ -388,15 +403,15 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
         {result && (
           <div className={styles.group} data-testid="bundle-import-result">
             <p className={styles.statusOk} role="status">
-              {t(
-                "bundle_import_summary",
-                "Imported {{bots}} bot(s), {{workflows}} workflow(s), {{templates}} recipe template(s).",
-                {
-                  bots: result.imported_bots.length,
-                  workflows: result.imported_workflows.length,
-                  templates: result.imported_recipe_templates.length,
-                },
-              )}
+              {t("bundle_import_summary", {
+                bots: t("bundle_imported_bots", { count: result.imported_bots.length }),
+                workflows: t("bundle_imported_workflows", {
+                  count: result.imported_workflows.length,
+                }),
+                templates: t("bundle_imported_templates", {
+                  count: result.imported_recipe_templates.length,
+                }),
+              })}
             </p>
             <Problems messages={result.warnings} />
             {result.factory_blueprints.map((bp, idx) => (

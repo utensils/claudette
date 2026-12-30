@@ -61,6 +61,7 @@ function botItem(over: Partial<BotImportPreview> = {}): BotImportPreview {
     conflict: false,
     conflict_with: [],
     used_by: [],
+    saved_as: { rename: null, overwrite: null },
     issues: [],
     bot: BOT,
     ...over,
@@ -72,6 +73,7 @@ const WORKFLOW: WorkflowImportPreview = {
   step_count: 2,
   conflict: true,
   conflict_with: [{ source: "repository", repository: "App" }],
+  saved_as: { rename: null, overwrite: null },
   issues: [],
   definition: {
     version: 1,
@@ -321,5 +323,57 @@ describe("the recipe new factories start from", () => {
       conflict_resolution: "overwrite",
       change_default_recipe: true,
     });
+  });
+});
+
+describe("what the preview says is saved", () => {
+  const renamed: WorkflowImportPreview = {
+    ...WORKFLOW,
+    definition: { ...WORKFLOW.definition, title: "Ship it" },
+    saved_as: { rename: { id: "ship-imported", title: "Ship it (imported)" }, overwrite: null },
+  };
+  const bot = botItem({
+    conflict: true,
+    saved_as: { rename: { id: "reviewer-imported", title: "Reviewer (imported)" }, overwrite: null },
+  });
+  const shown = () => document.querySelector('[data-testid="bundle-import-preview"]')!.textContent!;
+
+  it("is the new name under Rename, and the bundle's own otherwise", async () => {
+    await open(makePreview({ workflows: [renamed], bots: [bot] }));
+    expect(texts("workflow.title")).toEqual(["Ship it (imported)"]);
+    for (const text of ["@reviewer-imported", "Reviewer (imported)", '"id": "ship-imported"', '"handle": "reviewer-imported"']) {
+      expect(shown()).toContain(text);
+    }
+    expect(texts("renamed-from")).toEqual(["Renamed from @reviewer", "Renamed from ship"]);
+    for (const policy of ["Overwrite", "Skip"]) {
+      await choose(policy);
+      expect(texts("workflow.title")).toEqual(["Ship it"]);
+      expect(shown()).not.toContain("-imported");
+      expect(texts("renamed-from")).toEqual([]);
+    }
+  });
+
+  it("counts items, steps, roles and tasks in the singular and the plural", async () => {
+    await open(makePreview({ workflows: [{ ...WORKFLOW, step_count: 1 }] }));
+    expect(shown()).toContain("Ready to import (1 item)");
+    expect(texts("workflow.steps")).toEqual(["1 step"]);
+    const two = { ...WORKFLOW, step_count: 10 };
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await open(makePreview({ workflows: [two], recipe_templates: [template("T", {})] }));
+    expect(shown()).toContain("Ready to import (2 items)");
+    expect(texts("workflow.steps")).toEqual(["10 steps"]);
+    expect(texts("template.roles")).toEqual(["1 role"]);
+  });
+
+  it("sums up an import in the singular and the plural", async () => {
+    await open(makePreview({ workflows: [WORKFLOW] }));
+    mocks.applyClaudetteBundleImport.mockResolvedValue(
+      makeResult({ imported_bots: ["a"], imported_workflows: ["b", "c"] }),
+    );
+    await clickField("bundle-import.apply");
+    expect(document.querySelector('[data-testid="bundle-import-result"]')!.textContent).toContain(
+      "Imported 1 bot, 2 workflows, 0 recipe templates.",
+    );
   });
 });
