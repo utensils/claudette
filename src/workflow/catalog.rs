@@ -488,10 +488,18 @@ fn change(
     f: impl FnOnce(&mut Vec<Box<RawValue>>) -> Result<(), WorkflowCatalogError>,
 ) -> Result<(), WorkflowCatalogError> {
     let tx = db.immediate_tx().map_err(settings_error)?;
+    change_in_tx(db, f)?;
+    tx.commit().map_err(settings_error)
+}
+
+/// [`change`] inside a transaction the caller took with `immediate_tx`.
+fn change_in_tx(
+    db: &Database,
+    f: impl FnOnce(&mut Vec<Box<RawValue>>) -> Result<(), WorkflowCatalogError>,
+) -> Result<(), WorkflowCatalogError> {
     let mut raws = load_raw(db)?;
     f(&mut raws)?;
-    save_raw(db, &raws)?;
-    tx.commit().map_err(settings_error)
+    save_raw(db, &raws)
 }
 
 fn raw_id(raw: &RawValue) -> Option<String> {
@@ -911,16 +919,23 @@ pub fn update(
 
 /// Upsert an app workflow definition (create if absent, replace if present).
 pub fn upsert(db: &Database, def: Definition) -> Result<Definition, WorkflowCatalogError> {
-    let raw = checked(&def)?;
-    change(db, |raws| {
-        if let Some(at) = position(raws, &def.id) {
-            raws[at] = raw;
-        } else {
-            raws.push(raw);
+    let tx = db.immediate_tx().map_err(settings_error)?;
+    put_in_tx(db, &def)?;
+    tx.commit().map_err(settings_error)?;
+    Ok(def)
+}
+
+/// [`upsert`] for a caller that saves more in the same `immediate_tx`, which
+/// it must hold.
+pub(crate) fn put_in_tx(db: &Database, def: &Definition) -> Result<(), WorkflowCatalogError> {
+    let raw = checked(def)?;
+    change_in_tx(db, |raws| {
+        match position(raws, &def.id) {
+            Some(at) => raws[at] = raw,
+            None => raws.push(raw),
         }
         Ok(())
-    })?;
-    Ok(def)
+    })
 }
 
 /// Delete an app workflow definition.

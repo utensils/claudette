@@ -49,10 +49,31 @@ fn change(
     change: impl FnOnce(&mut Vec<Box<RawValue>>) -> Result<(), BotError>,
 ) -> Result<(), BotError> {
     let tx = db.immediate_tx().map_err(settings_error)?;
+    change_in_tx(db, change)?;
+    tx.commit().map_err(settings_error)
+}
+
+/// [`change`] inside a transaction the caller took with `immediate_tx`.
+fn change_in_tx(
+    db: &Database,
+    change: impl FnOnce(&mut Vec<Box<RawValue>>) -> Result<(), BotError>,
+) -> Result<(), BotError> {
     let mut raws = load_raw(db)?;
     change(&mut raws)?;
-    save_raw(db, &raws)?;
-    tx.commit().map_err(settings_error)
+    save_raw(db, &raws)
+}
+
+/// Save an app bot, over the one with its handle if there is one. For a caller
+/// that saves more in the same `immediate_tx`, which it must hold.
+pub(crate) fn put_in_tx(db: &Database, bot: &Bot) -> Result<(), BotError> {
+    let raw = checked(bot)?;
+    change_in_tx(db, |raws| {
+        match position(raws, &bot.handle) {
+            Some(at) => raws[at] = raw,
+            None => raws.push(raw),
+        }
+        Ok(())
+    })
 }
 
 fn position(raws: &[Box<RawValue>], handle: &str) -> Option<usize> {

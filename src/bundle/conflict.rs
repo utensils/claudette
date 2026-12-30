@@ -4,7 +4,7 @@
 //! built-in or repository one of the same name. So those names count as taken
 //! too. An import is for the whole app, so every repository's names do.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::Serialize;
@@ -44,30 +44,48 @@ impl Names {
     }
 
     /// Every name in use.
-    pub(super) fn keys(&self) -> impl Iterator<Item = &String> {
-        self.0.keys()
+    pub(super) fn keys(&self) -> HashSet<String> {
+        self.0.keys().cloned().collect()
     }
 }
 
-/// The names of the bots and of the workflows in use.
-pub(super) fn names_in_use(db: &Database) -> Result<(Names, Names), BundleError> {
-    let storage = |e: &dyn std::fmt::Display| BundleError::Storage(e.to_string());
-    let mut bot_names = Names::default();
-    let mut workflow_names = Names::default();
-    for entry in bots::store::load(db).map_err(|e| storage(&e))? {
-        bot_names.add(handle_key(&entry.handle), NameHolder::App);
+#[derive(Debug, Clone, Default)]
+pub(super) struct InUse {
+    pub(super) bots: Names,
+    pub(super) workflows: Names,
+}
+
+fn storage(e: impl std::fmt::Display) -> BundleError {
+    BundleError::Storage(e.to_string())
+}
+
+impl InUse {
+    /// Add the app's own bots and workflows.
+    pub(super) fn add_app(&mut self, db: &Database) -> Result<(), BundleError> {
+        for entry in bots::store::load(db).map_err(storage)? {
+            self.bots.add(handle_key(&entry.handle), NameHolder::App);
+        }
+        for listed in catalog::list(db, None).map_err(storage)?.workflows {
+            if listed.source == WorkflowSource::App {
+                self.workflows.add(id_key(&listed.id), NameHolder::App);
+            }
+        }
+        Ok(())
     }
+}
+
+/// The names of the built-in bots and workflows, and of every repository's.
+pub(super) fn names_outside_app(db: &Database) -> Result<InUse, BundleError> {
+    let mut in_use = InUse::default();
     for bot in bots::builtin::builtin_bots() {
-        bot_names.add(handle_key(&bot.handle), NameHolder::Builtin);
+        let key = handle_key(&bot.handle);
+        in_use.bots.add(key, NameHolder::Builtin);
     }
-    for listed in catalog::list(db, None).map_err(|e| storage(&e))?.workflows {
-        let holder = match listed.source {
-            WorkflowSource::App => NameHolder::App,
-            _ => NameHolder::Builtin,
-        };
-        workflow_names.add(id_key(&listed.id), holder);
+    for workflow in catalog::builtin_workflows() {
+        let key = id_key(&workflow.id);
+        in_use.workflows.add(key, NameHolder::Builtin);
     }
-    for repo in db.list_repositories().map_err(|e| storage(&e))? {
+    for repo in db.list_repositories().map_err(storage)? {
         let path = Path::new(&repo.path);
         let holder = NameHolder::Repository {
             repository: repo.name.clone(),
@@ -75,13 +93,13 @@ pub(super) fn names_in_use(db: &Database) -> Result<(Names, Names), BundleError>
         // A repository that cannot be read has no bots in use either.
         let config = crate::config::load_config(path).ok().flatten();
         for entry in config.unwrap_or_default().bots.entries {
-            bot_names.add(handle_key(&entry.handle), holder.clone());
+            in_use.bots.add(handle_key(&entry.handle), holder.clone());
         }
         for id in catalog::repository_workflow_ids(path) {
-            workflow_names.add(id_key(&id), holder.clone());
+            in_use.workflows.add(id_key(&id), holder.clone());
         }
     }
-    Ok((bot_names, workflow_names))
+    Ok(in_use)
 }
 
 #[cfg(test)]

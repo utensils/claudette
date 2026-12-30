@@ -27,8 +27,11 @@
 //! - Factory Blueprints are never auto-started on import; they are returned to
 //!   the caller so the UI can open `SetupFactorySheet` pre-populated for review.
 
+#[cfg(test)]
+mod atomic_tests;
 mod blueprint;
 mod conflict;
+mod names;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -42,11 +45,13 @@ use crate::db::Database;
 use crate::factory::recipe::{
     RecipeTemplate, load_recipe_templates, save_recipe_templates, validate_recipe,
 };
+use crate::factory::templates;
 use crate::model::{DeliveryMode, FactoryPermissions, Recipe, RecipeAgent, TaskRisk};
 use crate::workflow::catalog::{self as workflow_catalog};
 use crate::workflow::format::Definition as WorkflowDefinition;
 
 pub use conflict::NameHolder;
+use names::{Naming, template_key};
 
 pub const BUNDLE_SCHEMA: &str = "claudette.bundle";
 pub const BUNDLE_VERSION: u32 = 1;
@@ -554,12 +559,13 @@ fn elevated_factory_permissions(perms: &FactoryPermissions) -> Vec<String> {
 pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPreview, BundleError> {
     let bundle = parse_bundle(raw_json)?;
 
-    let (bot_names, workflow_names) = conflict::names_in_use(db)?;
+    let mut in_use = conflict::names_outside_app(db)?;
+    in_use.add_app(db)?;
 
     let existing_template_names: HashSet<String> = load_recipe_templates(db)
         .map_err(|e| BundleError::Storage(e.to_string()))?
         .into_iter()
-        .map(|t| t.name.to_lowercase())
+        .map(|t| template_key(&t.name))
         .collect();
 
     let mut has_errors = false;
@@ -575,7 +581,7 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             if !issues.is_empty() {
                 has_errors = true;
             }
-            let conflict_with = bot_names.holders(&bots::model::handle_key(&bot.handle));
+            let conflict_with = in_use.bots.holders(&bots::model::handle_key(&bot.handle));
             let elevated = bot.permission.edits_files();
             BotImportPreview {
                 handle: bot.handle.clone(),
@@ -601,7 +607,7 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             if !issues.is_empty() {
                 has_errors = true;
             }
-            let conflict_with = workflow_names.holders(&workflow_catalog::id_key(&def.id));
+            let conflict_with = in_use.workflows.holders(&workflow_catalog::id_key(&def.id));
             WorkflowImportPreview {
                 id: def.id.clone(),
                 step_count: def.steps.len(),
@@ -620,6 +626,8 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             let mut issues = Vec::new();
             if tpl.name.trim().is_empty() {
                 issues.push("recipe template name cannot be empty".into());
+            } else if let Err(e) = templates::clean_template_name(&tpl.name) {
+                issues.push(e.to_string());
             }
             for issue in validate_recipe(&tpl.recipe) {
                 if !issue.is_warning() {
@@ -629,7 +637,7 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             if !issues.is_empty() {
                 has_errors = true;
             }
-            let conflict = existing_template_names.contains(&tpl.name.trim().to_lowercase());
+            let conflict = existing_template_names.contains(&template_key(&tpl.name));
             let has_workflow_lua = tpl
                 .recipe
                 .workflow_lua
@@ -702,54 +710,12 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
     })
 }
 
-fn unique_handle(base: &str, taken: &HashSet<String>) -> String {
-    let base_trimmed = base.trim();
-    let candidate = format!("{base_trimmed}-imported");
-    if !taken.contains(&bots::model::handle_key(&candidate)) {
-        return candidate;
-    }
-    for n in 2..=999 {
-        let candidate = format!("{base_trimmed}-imported-{n}");
-        if !taken.contains(&bots::model::handle_key(&candidate)) {
-            return candidate;
-        }
-    }
-    format!("{base_trimmed}-imported-{}", Utc::now().timestamp())
-}
-
-fn unique_workflow_id(base: &str, taken: &HashSet<String>) -> String {
-    let base_trimmed = base.trim();
-    let candidate = format!("{base_trimmed}-imported");
-    if !taken.contains(&workflow_catalog::id_key(&candidate)) {
-        return candidate;
-    }
-    for n in 2..=999 {
-        let candidate = format!("{base_trimmed}-imported-{n}");
-        if !taken.contains(&workflow_catalog::id_key(&candidate)) {
-            return candidate;
-        }
-    }
-    format!("{base_trimmed}-imported-{}", Utc::now().timestamp())
-}
-
-fn unique_template_name(base: &str, taken: &HashSet<String>) -> String {
-    let base_trimmed = base.trim();
-    let candidate = format!("{base_trimmed} (imported)");
-    if !taken.contains(&candidate.to_lowercase()) {
-        return candidate;
-    }
-    for n in 2..=999 {
-        let candidate = format!("{base_trimmed} (imported {n})");
-        if !taken.contains(&candidate.to_lowercase()) {
-            return candidate;
-        }
-    }
-    format!("{base_trimmed} (imported {})", Utc::now().timestamp())
-}
-
 /// Apply an import bundle using the caller's options and conflict resolution.
 /// Factory Blueprints are validated and returned for interactive setup rather
 /// than auto-started.
+///
+/// Invalid items are skipped with a warning. Everything else is saved together:
+/// an error leaves the database as it was.
 pub fn apply_import(
     db: &Database,
     raw_json: &str,
@@ -758,11 +724,17 @@ pub fn apply_import(
 ) -> Result<BundleImportResult, BundleError> {
     let preview = preview_import(db, raw_json)?;
     let mut result = BundleImportResult::default();
-    let (bot_names, workflow_names) = conflict::names_in_use(db)?;
+    let storage = |e: &dyn fmt::Display| BundleError::Storage(e.to_string());
+    let mut in_use = conflict::names_outside_app(db)?;
+    let policy = options.conflict_resolution;
+    // Taken before the write lock, as when a template is saved.
+    let _templates = templates::lock();
+    let tx = db.immediate_tx().map_err(|e| storage(&e))?;
+    in_use.add_app(db)?;
 
     // 1. Import bots
     if options.import_bots {
-        let mut taken_handles: HashSet<String> = bot_names.keys().cloned().collect();
+        let mut naming = Naming::bots(policy, in_use.bots.keys());
 
         for item in preview.bots {
             if let Some(ref filter) = options.selected_bot_handles
@@ -782,41 +754,22 @@ pub fn apply_import(
                 continue;
             }
             let mut bot = item.bot;
-            let key = bots::model::handle_key(&bot.handle);
-            let exists = taken_handles.contains(&key);
-            if exists {
-                match options.conflict_resolution {
-                    ConflictResolution::Skip => {
-                        result.skipped_bots.push(bot.handle);
-                        continue;
-                    }
-                    ConflictResolution::Overwrite => {
-                        let handle = bot.handle.clone();
-                        let saved = if bot_names.holders(&key).contains(&NameHolder::App) {
-                            bots::store::update(db, &handle, bot, lacks_commands)
-                        } else {
-                            bots::store::create(db, bot, lacks_commands)
-                        };
-                        saved.map_err(|e| BundleError::Storage(e.to_string()))?;
-                        result.imported_bots.push(handle);
-                        continue;
-                    }
-                    ConflictResolution::Rename => {
-                        bot.handle = unique_handle(&bot.handle, &taken_handles);
-                    }
-                }
+            let Some(handle) = naming.place(&bot.handle) else {
+                result.skipped_bots.push(bot.handle);
+                continue;
+            };
+            bot.handle = handle.clone();
+            for warning in bots::model::check_command_native(&bot, lacks_commands) {
+                result.warnings.push(format!("Bot {handle:?}: {warning}"));
             }
-            let handle = bot.handle.clone();
-            bots::store::create(db, bot, lacks_commands)
-                .map_err(|e| BundleError::Storage(e.to_string()))?;
-            taken_handles.insert(bots::model::handle_key(&handle));
+            bots::store::put_in_tx(db, &bot).map_err(|e| storage(&e))?;
             result.imported_bots.push(handle);
         }
     }
 
     // 2. Import workflows
     if options.import_workflows {
-        let mut taken_ids: HashSet<String> = workflow_names.keys().cloned().collect();
+        let mut naming = Naming::workflows(policy, in_use.workflows.keys());
 
         for item in preview.workflows {
             if let Some(ref filter) = options.selected_workflow_ids
@@ -836,48 +789,26 @@ pub fn apply_import(
                 continue;
             }
             let mut def = item.definition;
-            let key = workflow_catalog::id_key(&def.id);
-            let exists = taken_ids.contains(&key);
-            if exists {
-                match options.conflict_resolution {
-                    ConflictResolution::Skip => {
-                        result.skipped_workflows.push(def.id);
-                        continue;
-                    }
-                    ConflictResolution::Overwrite => {
-                        let id = def.id.clone();
-                        workflow_catalog::upsert(db, def)
-                            .map_err(|e| BundleError::Storage(e.to_string()))?;
-                        result.imported_workflows.push(id);
-                        continue;
-                    }
-                    ConflictResolution::Rename => {
-                        def.id = unique_workflow_id(&def.id, &taken_ids);
-                    }
-                }
-            }
-            let id = def.id.clone();
-            workflow_catalog::create(db, def).map_err(|e| BundleError::Storage(e.to_string()))?;
-            taken_ids.insert(workflow_catalog::id_key(&id));
+            let Some(id) = naming.place(&def.id) else {
+                result.skipped_workflows.push(def.id);
+                continue;
+            };
+            def.id = id.clone();
+            workflow_catalog::put_in_tx(db, &def).map_err(|e| storage(&e))?;
             result.imported_workflows.push(id);
         }
     }
 
     // 3. Import recipe templates
     if options.import_recipe_templates && !preview.recipe_templates.is_empty() {
-        let mut templates =
-            load_recipe_templates(db).map_err(|e| BundleError::Storage(e.to_string()))?;
-        let mut taken_names: HashSet<String> = templates
-            .iter()
-            .map(|t| t.name.trim().to_lowercase())
-            .collect();
-        let mut changed = false;
+        let mut saved = load_recipe_templates(db).map_err(|e| storage(&e))?;
+        let mut naming = Naming::templates(policy, saved.iter().map(|t| t.name.as_str()));
 
         for item in preview.recipe_templates {
             if let Some(ref filter) = options.selected_recipe_template_names
                 && !filter
                     .iter()
-                    .any(|n| n.trim().eq_ignore_ascii_case(item.name.trim()))
+                    .any(|n| template_key(n) == template_key(&item.name))
             {
                 continue;
             }
@@ -891,43 +822,24 @@ pub fn apply_import(
                 continue;
             }
             let mut tpl = item.template;
-            tpl.name = tpl.name.trim().to_string();
-            let exists = taken_names.contains(&tpl.name.to_lowercase());
-            if exists {
-                match options.conflict_resolution {
-                    ConflictResolution::Skip => {
-                        result.skipped_recipe_templates.push(tpl.name);
-                        continue;
-                    }
-                    ConflictResolution::Overwrite => {
-                        if let Some(slot) = templates
-                            .iter_mut()
-                            .find(|existing| existing.name.trim().eq_ignore_ascii_case(&tpl.name))
-                        {
-                            *slot = tpl.clone();
-                        } else {
-                            templates.push(tpl.clone());
-                        }
-                        result.imported_recipe_templates.push(tpl.name);
-                        changed = true;
-                        continue;
-                    }
-                    ConflictResolution::Rename => {
-                        tpl.name = unique_template_name(&tpl.name, &taken_names);
-                    }
-                }
+            let Some(name) = naming.place(tpl.name.trim()) else {
+                result.skipped_recipe_templates.push(tpl.name);
+                continue;
+            };
+            tpl.name = name.clone();
+            result.imported_recipe_templates.push(name);
+            let key = template_key(&tpl.name);
+            match saved.iter_mut().find(|t| template_key(&t.name) == key) {
+                Some(slot) => *slot = tpl,
+                None => saved.push(tpl),
             }
-            taken_names.insert(tpl.name.to_lowercase());
-            result.imported_recipe_templates.push(tpl.name.clone());
-            templates.push(tpl);
-            changed = true;
         }
 
-        if changed {
-            save_recipe_templates(db, &templates)
-                .map_err(|e| BundleError::Storage(e.to_string()))?;
+        if !result.imported_recipe_templates.is_empty() {
+            save_recipe_templates(db, &saved).map_err(|e| storage(&e))?;
         }
     }
+    tx.commit().map_err(|e| storage(&e))?;
 
     // 4. Return valid factory blueprints for interactive setup (never auto-started)
     if options.import_factories {
