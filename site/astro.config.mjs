@@ -113,6 +113,7 @@ export default defineConfig({
             { slug: 'features/bots' },
             { slug: 'features/decision-plugins' },
             { slug: 'features/workflows' },
+            { slug: 'features/workflow-files' },
             { slug: 'features/agent-scheduling' },
             { slug: 'features/documents' },
             { slug: 'features/rich-blocks' },

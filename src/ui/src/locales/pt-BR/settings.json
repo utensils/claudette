@@ -959,6 +959,8 @@
   "bundle_conflict_overwrite": "Overwrite",
   "bundle_elevated_access": "Edits files",
   "bundle_conflict_badge": "Exists",
+  "bundle_unreadable_heading": "Não podem ser lidos e serão ignorados ({{count}})",
+  "bundle_unreadable_unnamed": "Item {{position}}, sem nome",
   "bundle_untitled_factory": "Factory blueprint",
   "bundle_import_summary": "Imported {{bots}} bot(s), {{workflows}} workflow(s), {{templates}} recipe template(s).",
   "bundle_blueprint_ready": "Open in Factory Setup to pick a repository, review permissions, and create as draft or start.",

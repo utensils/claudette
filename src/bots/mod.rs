@@ -16,7 +16,9 @@
 //! two sources use the same one, the app bot wins, then the built-in, then
 //! the repository's. A repository therefore can never take over a handle the
 //! owner already knows; the owner can replace a built-in by creating an app
-//! bot with its handle.
+//! bot with its handle. The one exception is `implementer`, which came later:
+//! there the repository's bot wins over the built-in, and still runs only once
+//! the owner approved it. Until then neither runs.
 
 pub mod approval;
 pub mod builtin;

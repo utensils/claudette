@@ -5,7 +5,17 @@ description: Mention a bot in a chat to get a second agent's answer without leav
 
 A bot is one agent you set up once, with its own instructions, model and access. Mention it in a chat and it answers in a card, while the chat's own agent carries on.
 
-Claudette comes with four bots: **Reviewer**, **Security reviewer**, **Docs reviewer** and **Planner**. Add your own, or change how one works, in [Settings → Bots](/claudette/features/settings/#bots).
+Claudette comes with five bots. Add your own, or change how one works, in [Settings → Bots](/claudette/features/settings/#bots).
+
+| Bot | What it does | Access |
+|---|---|---|
+| **Reviewer** | Reviews a change for bugs, regressions and missing tests. | Read-only review |
+| **Security reviewer** | Reviews a change for security problems only. | Read-only review |
+| **Docs reviewer** | Reviews a change to documentation. | Read-only review |
+| **Planner** | Plans a change without making it. | Read-only review |
+| **Implementer** | Makes a change, within an hour. It is told to leave everything uncommitted for you to check: no commit, push or pull request. It [takes turns](#bots-that-edit-files) with the other agents in the workspace. | Edit files |
+
+If a repository defines its own `implementer`, that bot is used instead of the built-in one, and it needs your approval like [any repository bot](#which-bots-you-can-mention). Until you approve it, neither can be mentioned there. The other built-in bots are never replaced by a repository's.
 
 ## Create a bot
 

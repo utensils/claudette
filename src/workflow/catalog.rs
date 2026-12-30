@@ -223,6 +223,7 @@ fn plan_to_pr() -> Definition {
     steps.insert(
         "plan".into(),
         Step::Agents(AgentsStep {
+            title: Some("Plan the change".into()),
             stage: TaskStage::InFlight,
             agents: vec!["planner".into()],
             choose: None,
@@ -239,6 +240,7 @@ fn plan_to_pr() -> Definition {
     steps.insert(
         "approve_plan".into(),
         Step::Gate(GateStep {
+            title: Some("Approve the plan".into()),
             stage: TaskStage::InFlight,
             requires: None,
             on: outcomes([("approve", "implement"), ("revise", "plan")]),
@@ -247,6 +249,7 @@ fn plan_to_pr() -> Definition {
     steps.insert(
         "implement".into(),
         Step::Agents(AgentsStep {
+            title: Some("Make the change".into()),
             stage: TaskStage::InFlight,
             agents: vec!["implementer".into()],
             choose: None,
@@ -263,15 +266,18 @@ fn plan_to_pr() -> Definition {
     steps.insert(
         "checks".into(),
         Step::Command(super::format::CommandStep {
+            title: Some("Run the checks".into()),
             stage: TaskStage::InFlight,
             run: vec!["make".into(), "check".into()],
             needs_approval: false,
+            timeout_minutes: None,
             on: outcomes([("passed", "review"), ("failed", "incorporate")]),
         }),
     );
     steps.insert(
         "review".into(),
         Step::Agents(AgentsStep {
+            title: Some("Review the change".into()),
             stage: TaskStage::InReview,
             agents: Vec::new(),
             choose: Some("lua:review-router".into()),
@@ -288,6 +294,7 @@ fn plan_to_pr() -> Definition {
     steps.insert(
         "incorporate".into(),
         Step::Agents(AgentsStep {
+            title: Some("Fix the problems".into()),
             stage: TaskStage::InFlight,
             agents: vec!["implementer".into()],
             choose: None,
@@ -304,6 +311,7 @@ fn plan_to_pr() -> Definition {
     steps.insert(
         "ask_rounds".into(),
         Step::Gate(GateStep {
+            title: Some("Decide how to go on".into()),
             stage: TaskStage::InReview,
             requires: None,
             on: outcomes([
@@ -316,6 +324,7 @@ fn plan_to_pr() -> Definition {
     steps.insert(
         "approve".into(),
         Step::Gate(GateStep {
+            title: Some("Approve the change".into()),
             stage: TaskStage::AwaitingApproval,
             requires: None,
             on: outcomes([("approve", "open_pr"), ("request_changes", "incorporate")]),
@@ -324,6 +333,7 @@ fn plan_to_pr() -> Definition {
     steps.insert(
         "open_pr".into(),
         Step::Scm(ScmStep {
+            title: Some("Open a pull request".into()),
             stage: TaskStage::AwaitingApproval,
             action: "create_pull_request".into(),
             needs_approval: true,
@@ -333,18 +343,25 @@ fn plan_to_pr() -> Definition {
     steps.insert(
         "done".into(),
         Step::End(EndStep {
+            title: Some("Done".into()),
             stage: TaskStage::Done,
         }),
     );
     steps.insert(
         "stopped".into(),
         Step::End(EndStep {
+            title: Some("Stopped".into()),
             stage: TaskStage::Backlog,
         }),
     );
     Definition {
         version: FORMAT_VERSION,
         id: "plan-to-pr".into(),
+        title: Some("Plan to PR".into()),
+        description: Some(
+            "Plans a change for you to approve, makes it, then checks and reviews it, and opens a pull request once you approve the result."
+                .into(),
+        ),
         start: "plan".into(),
         defaults: Defaults {
             failed: FailurePolicy::default(),
@@ -358,6 +375,7 @@ fn review_and_fix() -> Definition {
     steps.insert(
         "review".into(),
         Step::Agents(AgentsStep {
+            title: Some("Review the change".into()),
             stage: TaskStage::InReview,
             agents: vec!["reviewer".into()],
             choose: None,
@@ -374,6 +392,7 @@ fn review_and_fix() -> Definition {
     steps.insert(
         "fix".into(),
         Step::Agents(AgentsStep {
+            title: Some("Fix the findings".into()),
             stage: TaskStage::InFlight,
             agents: vec!["implementer".into()],
             choose: None,
@@ -390,6 +409,7 @@ fn review_and_fix() -> Definition {
     steps.insert(
         "ask_rounds".into(),
         Step::Gate(GateStep {
+            title: Some("Decide how to go on".into()),
             stage: TaskStage::InReview,
             requires: None,
             on: outcomes([
@@ -402,6 +422,7 @@ fn review_and_fix() -> Definition {
     steps.insert(
         "approve".into(),
         Step::Gate(GateStep {
+            title: Some("Approve the change".into()),
             stage: TaskStage::AwaitingApproval,
             requires: None,
             on: outcomes([("approve", "done"), ("request_changes", "fix")]),
@@ -410,18 +431,25 @@ fn review_and_fix() -> Definition {
     steps.insert(
         "done".into(),
         Step::End(EndStep {
+            title: Some("Done".into()),
             stage: TaskStage::Done,
         }),
     );
     steps.insert(
         "stopped".into(),
         Step::End(EndStep {
+            title: Some("Stopped".into()),
             stage: TaskStage::Backlog,
         }),
     );
     Definition {
         version: FORMAT_VERSION,
         id: "review-and-fix".into(),
+        title: Some("Review and fix".into()),
+        description: Some(
+            "Reviews a change and fixes the problems it finds, until the review is clean or you decide."
+                .into(),
+        ),
         start: "review".into(),
         defaults: Defaults::default(),
         steps,
@@ -433,6 +461,7 @@ fn quick_review() -> Definition {
     steps.insert(
         "review".into(),
         Step::Agents(AgentsStep {
+            title: Some("Review the change".into()),
             stage: TaskStage::InReview,
             agents: vec!["reviewer".into()],
             choose: None,
@@ -449,12 +478,17 @@ fn quick_review() -> Definition {
     steps.insert(
         "done".into(),
         Step::End(EndStep {
+            title: Some("Done".into()),
             stage: TaskStage::Done,
         }),
     );
     Definition {
         version: FORMAT_VERSION,
         id: "quick-review".into(),
+        title: Some("Quick review".into()),
+        description: Some(
+            "Reviews a change once and reports what it found. It changes nothing.".into(),
+        ),
         start: "review".into(),
         defaults: Defaults::default(),
         steps,
@@ -1060,5 +1094,66 @@ mod tests {
     fn refuses_reserved_setting_key() {
         assert!(refuse_reserved_setting(APP_WORKFLOWS_SETTING_KEY).is_err());
         assert!(refuse_reserved_setting("theme").is_ok());
+    }
+
+    #[test]
+    fn built_ins_have_a_title_and_description_and_each_step_a_title() {
+        for def in builtin_workflows() {
+            assert!(
+                def.title.is_some() && def.description.is_some(),
+                "{}",
+                def.id
+            );
+            for (name, step) in &def.steps {
+                assert!(step.title().is_some(), "{} {name}", def.id);
+            }
+        }
+    }
+
+    /// Each bot a built-in workflow names comes with the app and may do what
+    /// its step needs.
+    #[test]
+    fn built_ins_name_only_bots_the_app_has() {
+        let db = Database::open_in_memory().unwrap();
+        let bots = crate::bots::effective::list(&db, None).unwrap();
+        for def in builtin_workflows() {
+            for (name, step) in &def.steps {
+                let Step::Agents(agents) = step else { continue };
+                for handle in &agents.agents {
+                    let at = format!("{} {name}: {handle}", def.id);
+                    let bot = bots.find(handle).expect(&at);
+                    let access = bot.access.expect(&at);
+                    assert_eq!(access.edits_files(), step.writes(), "{at}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_new_fields_survive_create_update_and_list() {
+        let db = Database::open_in_memory().unwrap();
+        let mut def = plan_to_pr();
+        def.id = "mine".into();
+        if let Some(Step::Command(checks)) = def.steps.get_mut("checks") {
+            checks.timeout_minutes = Some(45);
+        }
+        create(&db, def.clone()).unwrap();
+        assert_eq!(
+            get(&db, None, "mine").unwrap().definition,
+            Some(def.clone())
+        );
+
+        def.title = Some("Changed".into());
+        def.description = None;
+        update(&db, "mine", def.clone()).unwrap();
+        let listed = get(&db, None, "mine").unwrap();
+        assert_eq!(listed.definition, Some(def.clone()));
+        assert!(!listed.raw_json.unwrap().contains("null"));
+
+        def.title = Some("two\nlines".into());
+        assert!(matches!(
+            update(&db, "mine", def),
+            Err(WorkflowCatalogError::Invalid(_))
+        ));
     }
 }

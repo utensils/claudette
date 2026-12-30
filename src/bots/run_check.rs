@@ -5,6 +5,7 @@ use std::fmt;
 use serde::Serialize;
 
 use super::approval::ApprovalStatus;
+use super::builtin;
 use super::effective::{self, BotSource};
 use super::instructions::InstructionFile;
 use super::model::{self, Bot, BotIssue, BotPermission, DEFAULT_TIMEOUT_MINUTES};
@@ -158,6 +159,12 @@ pub(crate) fn check_run(
             },
         });
     };
+    if listed.source == BotSource::Builtin
+        && builtin::yields_to_repository(handle)
+        && let Some(message) = list.repository_problem
+    {
+        return Err(BotRefusal::Unreadable { message });
+    }
     let handle = listed.entry.handle.clone();
     if listed.source == BotSource::Repository && trust != WorkspaceTrust::Trusted {
         return Err(BotRefusal::WorkspaceNotTrusted { handle, trust });

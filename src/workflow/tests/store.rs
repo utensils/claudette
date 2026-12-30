@@ -153,6 +153,19 @@ fn set(db: &Database, run: &str, column: &str, value: impl rusqlite::ToSql) {
 
 // ----- saving and loading -----
 
+/// A run saved by the version before titles, down to the bytes.
+#[test]
+fn a_run_saved_before_titles_loads_and_goes_on() {
+    let old = include_str!("before_titles.json").trim_end();
+    let disk = Disk::new();
+    let run = disk.create(serde_json::from_str(old).unwrap());
+    let db = disk.open();
+    set(&db, &run, "definition_json", old);
+    let loaded = load(&db, &run).unwrap();
+    assert_eq!(serde_json::to_string(&loaded.workflow).unwrap(), old);
+    assert_eq!(changed(&db, &run, &Event::Start).actions.len(), 1);
+}
+
 /// Close the database after every event; each step must match the run that
 /// was never saved.
 fn matches_unsaved(sim: &Sim) {

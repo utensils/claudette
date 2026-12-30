@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use super::format::{ASK_OWNER, FORMAT_VERSION};
+use super::text::TextProblem;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "code", rename_all = "snake_case")]
@@ -84,6 +85,15 @@ pub enum DefinitionError {
         value: u32,
         min: u32,
         max: u32,
+    },
+    /// A `title` or `description` that is not one line of plain text of at most
+    /// `max` characters. No `step`: the workflow's own.
+    BadText {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        step: Option<String>,
+        field: String,
+        problem: TextProblem,
+        max: usize,
     },
     /// A command step without a program, or an scm step without an action.
     NothingToRun {
@@ -208,6 +218,26 @@ impl std::fmt::Display for DefinitionError {
                 f,
                 "`{step}`: `{field}` must be from {min} to {max}, not {value}"
             ),
+            Self::BadText {
+                step,
+                field,
+                problem,
+                max,
+            } => {
+                match step {
+                    Some(step) => write!(f, "`{step}`: `{field}` ")?,
+                    None => write!(f, "the workflow's `{field}` ")?,
+                }
+                match problem {
+                    TextProblem::Blank => write!(f, "is empty; leave it out instead"),
+                    TextProblem::TooLong => write!(f, "is longer than {max} characters"),
+                    TextProblem::NotPlain => write!(
+                        f,
+                        "must be one line of plain text, without control characters or \
+                         characters that change the text's direction"
+                    ),
+                }
+            }
             Self::NothingToRun { step } => write!(f, "step `{step}` has nothing to run"),
             Self::NoApproveOutcome { step } => {
                 write!(f, "gate `{step}` needs an `approve` outcome")

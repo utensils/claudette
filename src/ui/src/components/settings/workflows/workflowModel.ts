@@ -203,6 +203,12 @@ export function formatWorkflowError(err: WorkflowDefinitionError): string {
       return `${prefix}"exhausted" requires "max_rounds"`;
     case "limit_out_of_range":
       return `${prefix}${err.field ?? "limit"} (${err.value ?? ""}) must be between ${err.min ?? 0} and ${err.max ?? 0}`;
+    case "bad_text": {
+      const field = `${prefix}${err.field ?? "text"}`;
+      if (err.problem === "blank") return `${field} is empty; leave it out instead`;
+      if (err.problem === "too_long") return `${field} is longer than ${err.max ?? 0} characters`;
+      return `${field} must be one line of plain text`;
+    }
     case "nothing_to_run":
       return `${prefix}command or SCM action cannot be empty`;
     case "no_approve_outcome":

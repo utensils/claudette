@@ -41,7 +41,8 @@ pub struct ListedBot {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct BotList {
-    /// In order of precedence: app, built-in, repository.
+    /// In order of precedence: app, built-in, repository, and last a built-in
+    /// that yields to the repository.
     pub bots: Vec<ListedBot>,
     /// Why the repository's bots could not be read. The others still list.
     pub repository_problem: Option<String>,
@@ -81,11 +82,14 @@ fn repository_bots(db: &Database, repository_id: &str) -> Result<(RepoBots, Stri
 /// workspace, so a branch cannot change them.
 pub fn list(db: &Database, repository_id: Option<&str>) -> Result<BotList, BotError> {
     let app = store::load(db)?;
-    let builtin = builtin::builtin_bots().into_iter().map(|bot| BotEntry {
-        handle: bot.handle.clone(),
-        bot: Some(bot),
-        issues: Vec::new(),
-    });
+    let (yielding, builtin): (Vec<_>, Vec<_>) = builtin::builtin_bots()
+        .into_iter()
+        .map(|bot| BotEntry {
+            handle: bot.handle.clone(),
+            bot: Some(bot),
+            issues: Vec::new(),
+        })
+        .partition(|entry| builtin::yields_to_repository(&entry.handle));
     let (repo, repo_path) = match repository_id {
         Some(id) => repository_bots(db, id)?,
         None => Default::default(),
@@ -94,8 +98,9 @@ pub fn list(db: &Database, repository_id: Option<&str>) -> Result<BotList, BotEr
     let sources = app
         .into_iter()
         .map(|e| (BotSource::App, e))
-        .chain(builtin.map(|e| (BotSource::Builtin, e)))
-        .chain(repo.entries.into_iter().map(|e| (BotSource::Repository, e)));
+        .chain(builtin.into_iter().map(|e| (BotSource::Builtin, e)))
+        .chain(repo.entries.into_iter().map(|e| (BotSource::Repository, e)))
+        .chain(yielding.into_iter().map(|e| (BotSource::Builtin, e)));
 
     let mut holders: HashMap<String, BotSource> = HashMap::new();
     let mut bots = Vec::new();
@@ -119,6 +124,12 @@ pub fn list(db: &Database, repository_id: Option<&str>) -> Result<BotList, BotEr
                 (status, access, Some(fingerprint))
             }
             (BotSource::Repository, ..) => (ApprovalStatus::Needed, None, None),
+            // The repository may have its own, which nobody can see now.
+            (BotSource::Builtin, ..)
+                if repo.problem.is_some() && builtin::yields_to_repository(&entry.handle) =>
+            {
+                (ApprovalStatus::NotNeeded, None, None)
+            }
             (_, _, bot) => (ApprovalStatus::NotNeeded, bot.map(|b| b.permission), None),
         };
         bots.push(ListedBot {
