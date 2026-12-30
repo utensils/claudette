@@ -192,5 +192,7 @@
   "nav_scheduled_needs_you_other": "{{count}} 项需要你处理",
   "nav_scheduled_armed_one": "{{count}} 项已启用",
   "nav_scheduled_armed_other": "{{count}} 项已启用",
-  "nav_row_name": "{{label}}，{{status}}"
+  "nav_row_name": "{{label}}，{{status}}",
+  "nav_claudette_chat": "Claudette Chat",
+  "nav_claudette_chat_needs_you": "需要关注"
 }

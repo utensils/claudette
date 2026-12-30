@@ -9,6 +9,7 @@ pub mod insights;
 pub mod ipc;
 mod lead_ceiling;
 pub mod lead_ops;
+pub mod lua_workflow;
 pub mod manage;
 pub(crate) mod notifications;
 pub mod orchestrator;

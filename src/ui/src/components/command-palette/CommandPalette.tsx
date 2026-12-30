@@ -397,6 +397,8 @@ export function CommandPalette() {
             : undefined,
         toggleRightSidebar,
         toggleFuzzyFinder,
+        openClaudetteChat: useAppStore.getState().openClaudetteChat,
+        toggleClaudetteChatDrawer: useAppStore.getState().toggleClaudetteChatDrawer,
         openModal,
         openSettings: useAppStore.getState().openSettings,
         zoomIn: () => adjustUiFontSize(+1),

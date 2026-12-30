@@ -274,6 +274,8 @@ impl Default for RecipeRole {
 pub struct Recipe {
     pub roles: Vec<RecipeRole>,
     pub guidance: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_lua: Option<String>,
 }
 
 /// A row of `factories`.
@@ -675,6 +677,17 @@ mod tests {
     fn recipe_with_only_empty_roles_parses() {
         let recipe: Recipe = serde_json::from_str(r#"{"roles": []}"#).unwrap();
         assert_eq!(recipe, Recipe::default());
+        assert_eq!(recipe.workflow_lua, None);
+        // `workflow_lua: None` is omitted from serialized JSON for backward compatibility.
+        let value = serde_json::to_value(&recipe).unwrap();
+        assert!(value.get("workflow_lua").is_none());
+
+        let with_lua: Recipe =
+            serde_json::from_str(r#"{"roles": [], "workflow_lua": "return {}"}"#).unwrap();
+        assert_eq!(with_lua.workflow_lua.as_deref(), Some("return {}"));
+        let round_trip: Recipe =
+            serde_json::from_str(&serde_json::to_string(&with_lua).unwrap()).unwrap();
+        assert_eq!(round_trip, with_lua);
     }
 
     #[test]

@@ -75,9 +75,11 @@ export default defineConfig({
         {
           label: 'Core features',
           items: [
+            { slug: 'features/claudette-chat' },
             { slug: 'features/parallel-agents' },
             { slug: 'features/factories' },
             { slug: 'features/factory-review-loops' },
+            { slug: 'features/lua-workflows' },
             { slug: 'features/factory-oversight' },
             { slug: 'features/git-worktrees' },
             { slug: 'features/untrusted-code' },

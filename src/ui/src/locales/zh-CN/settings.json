@@ -871,5 +871,6 @@
   "bots_approve": "批准",
   "bots_approve_update": "更新批准",
   "bots_approve_failed": "无法批准机器人：{{message}}",
-  "env_panel_state_code_blocked": "已关闭:分叉代码"
+  "env_panel_state_code_blocked": "已关闭:分叉代码",
+  "keyboard_action_toggle_claudette_chat": "切换 Claudette Chat"
 }

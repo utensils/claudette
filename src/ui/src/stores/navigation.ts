@@ -7,18 +7,20 @@ export type CenterViewState = Pick<
   | "selectedRepositoryId"
   | "schedulerOpen"
   | "documentsOpen"
+  | "claudetteChatOpen"
 >;
 
 /**
  * True on the global dashboard: no workspace, project page, Loops and
- * Schedules or Documents is open. `goToDashboard` and the sidebar's
- * Dashboard row both read this, so they can't disagree.
+ * Schedules, Documents, or Claudette Chat is open. `goToDashboard` and the
+ * sidebar's Dashboard row both read this, so they can't disagree.
  */
 export function isOnGlobalDashboard(s: CenterViewState): boolean {
   return (
     s.selectedWorkspaceId === null &&
     s.selectedRepositoryId === null &&
     !s.schedulerOpen &&
-    !s.documentsOpen
+    !s.documentsOpen &&
+    !s.claudetteChatOpen
   );
 }

@@ -192,5 +192,7 @@
   "nav_scheduled_needs_you_other": "{{count}} precisam de você",
   "nav_scheduled_armed_one": "{{count}} ativo",
   "nav_scheduled_armed_other": "{{count}} ativos",
-  "nav_row_name": "{{label}}, {{status}}"
+  "nav_row_name": "{{label}}, {{status}}",
+  "nav_claudette_chat": "Claudette Chat",
+  "nav_claudette_chat_needs_you": "Precisa de você"
 }

@@ -1,0 +1,63 @@
+---
+title: Claudette Chat
+description: Ephemeral app-level assistant for configuring Claudette, orchestrating workspaces and schedules, authoring Lua workflows, and proposing factories.
+---
+
+**Claudette Chat** is a built-in, app-level assistant for configuring and orchestrating Claudette itself. Unlike a workspace chat tied to a single git worktree, Claudette Chat spans your entire Claudette setup — registered repositories, workspaces, scheduled routines, factories, recipe templates, and application settings.
+
+## Ephemeral lifecycle
+
+Claudette Chat is **ephemeral** by design:
+
+- Conversations live in memory for the current app session and are not saved to SQLite.
+- Clicking **New chat** resets the thread and clears open proposal cards.
+- Restarting Claudette starts a clean conversation.
+- Anything Claudette Chat creates or updates on your behalf (workspaces, scheduled routines, saved recipe templates, factories, and app settings) is persisted normally in Claudette.
+
+## Opening Claudette Chat
+
+You can open Claudette Chat in two layouts and switch between them at any time:
+
+- **Top-level view:** Click **Claudette Chat** in the sidebar navigation, press `⌘/Ctrl + J` (rebindable in **Settings → Keyboard**), or run **Open Claudette Chat** from the command palette (`⌘/Ctrl + Shift + P`).
+- **Companion side drawer:** Run **Toggle Claudette Chat drawer** from the command palette, or click the dock icon in the Claudette Chat header to keep your current workspace visible beside the slide-over drawer. Press `Escape` to dismiss the drawer.
+
+When Claudette Chat is running or waiting for your answer, the sidebar row shows a live status indicator.
+
+## Context and repository visibility
+
+Claudette Chat automatically receives your current UI context — the active repository and workspace, shown as a chip in the header — along with the list of registered repositories.
+
+- **Read-only repository access:** Claudette Chat can inspect files across your registered repositories using read-only tools (`Read`, `Glob`, `Grep`) so it can understand your codebase, review scripts, or craft accurate task specs and Lua glob patterns.
+- **No direct edits or shell commands:** Claudette Chat never modifies repository files directly and cannot run arbitrary shell commands. Code changes happen inside real workspaces or factories that it creates or proposes for you.
+
+## What Claudette Chat can do
+
+Claudette Chat operates through structured `claudette_*` tools:
+
+| Capability | What you can ask |
+|---|---|
+| **Workspaces & prompts** | Spin up a new workspace in a repository and send it an initial prompt. |
+| **Scheduled routines** | Create, pause, resume, run now, or delete recurring cron checks and one-shot wakeups. |
+| **Live app settings** | Inspect and update supported appearance, editor, notification, git, and agent defaults. Changes such as theme mode, UI/terminal font size, language, tool call display, and editor toggles apply immediately across the UI. |
+| **Lua workflow policies** | Author, validate, and dry-run simulate [Pure Lua Workflows](/claudette/features/lua-workflows/) and save reusable recipe templates. |
+| **Factory proposals** | Plan a multi-task factory and present an inline confirmation card. |
+
+### Safety-sensitive settings
+
+Security-sensitive settings — such as shell notification commands, credentials, backend secrets, and internal migration keys — are excluded from Claudette Chat's settings registry and can only be edited directly in **Settings**.
+
+## Inline factory proposal cards
+
+Claudette Chat never starts a factory on its own. When it proposes a factory, an inline **Factory proposal** card appears in the conversation showing:
+
+- Target repository, goal, and rationale
+- The proposed task list (with **Risky** markers where applicable) and suggested worker limit
+- An expandable preview of any attached Lua workflow policy
+
+Nothing is created or spent until you click one of the actions on the card:
+
+- **Create & start factory** creates the factory and sends the lead its initial brief.
+- **Create as draft** creates the factory paused so you can inspect or edit it before starting.
+- **Dismiss** declines the proposal without creating anything.
+
+Once created, the card offers an **Open factory** button to jump straight to the new factory's workspace.

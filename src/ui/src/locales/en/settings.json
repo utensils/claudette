@@ -1274,5 +1274,6 @@
   "bots_approve": "Approve",
   "bots_approve_update": "Update approval",
   "bots_approve_failed": "The bot could not be approved: {{message}}",
-  "env_panel_state_code_blocked": "off: fork code"
+  "env_panel_state_code_blocked": "off: fork code",
+  "keyboard_action_toggle_claudette_chat": "Toggle Claudette Chat"
 }

@@ -871,5 +871,6 @@
   "bots_approve": "承認",
   "bots_approve_update": "承認を更新",
   "bots_approve_failed": "ボットを承認できませんでした: {{message}}",
-  "env_panel_state_code_blocked": "無効: フォークのコード"
+  "env_panel_state_code_blocked": "無効: フォークのコード",
+  "keyboard_action_toggle_claudette_chat": "Claudette Chat の切り替え"
 }

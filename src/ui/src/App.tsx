@@ -21,6 +21,7 @@ import { useMcpStatus } from "./hooks/useMcpStatus";
 import { useChatSessionCreatedEvent } from "./hooks/useChatSessionCreatedEvent";
 import { useWorkspaceScmLinkSync } from "./hooks/useWorkspaceScmLinkSync";
 import { useRemoteConnectionLifecycle } from "./hooks/useRemoteConnectionLifecycle";
+import { useAppSettingSync } from "./hooks/useAppSettingSync";
 import {
   hydratePersistedViewState,
   useViewTogglePersistence,
@@ -131,6 +132,7 @@ function App() {
   useWorkspaceScmLinkSync();
   useRemoteConnectionLifecycle();
   useCiAutoFixSession();
+  useAppSettingSync();
 
   useEffect(() => {
     reportBootStage("react_mounted").catch((err) =>

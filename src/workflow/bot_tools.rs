@@ -57,6 +57,9 @@ fn rule(payload: &BridgePayload) -> Rule {
         | BridgePayload::CronDelete { .. }
         | BridgePayload::Monitor { .. } => SCHEDULES,
         BridgePayload::FactoryTool { .. } | BridgePayload::ProposeFactory { .. } => FACTORIES,
+        // Claudette Chat app-control tools belong exclusively to the ephemeral
+        // Claudette Chat session, never to workspace or bot sessions.
+        BridgePayload::AppChatToolList | BridgePayload::AppChatTool { .. } => Rule::Refused,
     }
 }
 

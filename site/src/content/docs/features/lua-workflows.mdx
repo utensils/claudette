@@ -1,0 +1,125 @@
+---
+title: Lua Workflows
+description: Pure, sandboxed Luau scripts that define factory roles and dynamic worker, review, and post-review routing policies.
+---
+
+**Pure Lua Workflows** let you describe a factory's roles and dynamic routing rules in a single sandboxed Luau script. Instead of wiring static JSON alone, you can inspect task risk, attempt count, changed file paths, diff size, and review findings to decide which worker runs, which reviewers inspect the diff, and what happens after each review round.
+
+## Where workflows live
+
+Claudette resolves a repository's Lua workflow in the following order:
+
+1. **Inline in `.claudette.json`:** `factory.workflow_lua` containing the script source.
+2. **Referenced file in `.claudette.json`:** `factory.workflow` set to a repo-relative path (for example `".claudette/workflow.lua"`). Paths must stay inside the repository root; traversal or escaping symlinks are rejected.
+3. **Default convention:** `.claudette/workflow.lua` at the repository root (loaded automatically when no explicit `factory.recipe` is configured in `.claudette.json`).
+
+A Lua workflow can also be attached directly to a saved recipe template or a factory proposal created via [Claudette Chat](/claudette/features/claudette-chat/).
+
+## Script structure
+
+A workflow script must return a Lua table containing any combination of these five top-level keys (unknown keys are rejected during validation):
+
+| Key | Type | Purpose |
+|---|---|---|
+| `roles` | table (array) | Optional static role definitions (same role kinds as a factory recipe: `lead`, `implement`, `review`, `merge_review`, `fix`). |
+| `guidance` | string | Optional recipe guidance included in the lead's brief. |
+| `select_worker(ctx)` | function | Chooses the role, backend, model, or effort for a worker run. |
+| `select_review(ctx)` | function | Chooses review role(s), reviewer agents, `auto_rounds`, or owner-approval requirement based on task and diff. |
+| `after_review(ctx)` | function | Decides whether to `approve`, `fix`, `ask_owner`, or fall back to `default` after a review round settles. |
+
+A script can define static `roles`, pure policy hooks only (layered on top of an existing base recipe), or both.
+
+## Example workflow
+
+```lua
+return {
+  guidance = "Require extra review depth on authentication and migration files.",
+
+  select_worker = function(ctx)
+    if ctx.task.risk == "risky" or ctx.task.attempt >= 2 then
+      return {
+        model = "opus",
+        effort = "high",
+        reason = "Escalate risky tasks and retries to Opus",
+      }
+    end
+    return { model = "sonnet", effort = "medium" }
+  end,
+
+  select_review = function(ctx)
+    if ctx.diff.matches("src/auth/**") or ctx.diff.matches("**/migrations/**") then
+      return {
+        roles = { "security_review", "code_review" },
+        auto_rounds = 2,
+        require_owner_approval = true,
+        reason = "Sensitive paths require dual review and owner sign-off",
+      }
+    end
+    if ctx.diff.added_lines + ctx.diff.removed_lines > 400 then
+      return { auto_rounds = 2, reason = "Large diff gets a second auto-review round" }
+    end
+    return nil
+  end,
+
+  after_review = function(ctx)
+    if ctx.findings.p0 > 0 then
+      return { action = "ask_owner", reason = "P0 finding requires human review" }
+    end
+    if ctx.verdict == "changes_requested" and ctx.round < ctx.auto_rounds then
+      return { action = "fix", fix_effort = "high" }
+    end
+    return { action = "default" }
+  end,
+}
+```
+
+## Hook contexts and return values
+
+### `select_worker(ctx)`
+
+- **Context:**
+  - `ctx.task`: `{ id, title, spec, risk, hot_files, stage, attempt }`
+  - `ctx.factory`: `{ id, name, goal, delivery_mode }`
+- **Return table** (or `nil` for recipe default):
+  - `role_id`, `backend_id` (alias `backend`), `model`, `effort`, `reason`
+
+### `select_review(ctx)`
+
+- **Context:**
+  - `ctx.task`: `{ id, title, spec, risk, hot_files }`
+  - `ctx.diff`: `{ files, added_lines, removed_lines, matches(glob), touches(path) }`
+  - `ctx.round`: 1-indexed review round number
+  - `ctx.factory`: `{ id, name, goal, delivery_mode }`
+- **Return table** (or `nil` for recipe default):
+  - `role_id`, `roles` (array of role IDs), `agents` (explicit agent specs), `auto_rounds`, `require_owner_approval`, `reason`
+
+### `after_review(ctx)`
+
+- **Context:**
+  - `ctx.task`: `{ id, title, risk }`
+  - `ctx.round`, `ctx.auto_rounds`, `ctx.verdict`
+  - `ctx.findings`: `{ p0, p1, p2, blocking, total }`
+  - `ctx.diff`: `{ orig_lines, fix_lines, files, matches(glob), touches(path) }`
+- **Return table** (or `nil` for `default`):
+  - `action`: `"default"`, `"approve"`, `"fix"`, or `"ask_owner"`
+  - Optional fix overrides: `fix_role_id`, `fix_backend_id` (alias `fix_backend`), `fix_model`, `fix_effort`, `reason`
+
+### Path matching helpers
+
+Both `select_review` and `after_review` attach two helper functions to `ctx.diff`:
+
+- `ctx.diff.matches(glob)` — returns `true` if any changed file matches the glob pattern. Supports `*` (single segment), `**` (zero or more segments), and `?` (single character), evaluated in guaranteed polynomial time with no regex backtracking.
+- `ctx.diff.touches(path)` — returns `true` if the exact normalized repo-relative path was modified.
+
+## Sandbox guarantees
+
+Every workflow evaluation runs in a fresh, pure-computation **Luau** sandbox:
+
+- **Allowed standard libraries:** `table`, `string`, `math`, and `utf8` only.
+- **No I/O or host access:** `os`, `io`, `package`, `require`, `debug`, `coroutine`, `ffi`, `dofile`, `loadfile`, `load`, and `loadstring` are removed and Luau sandbox mode is enforced.
+- **Memory limit:** Hard **8 MiB** cap per evaluation.
+- **Execution budget:** Hard **200,000 VM steps** cap per evaluation so infinite loops abort deterministically in milliseconds.
+
+## Validating and simulating with Claudette Chat
+
+You can ask [Claudette Chat](/claudette/features/claudette-chat/) to write, validate, and dry-run test a Lua workflow against sample scenarios before attaching it to a factory or saving a recipe template. Claudette Chat runs `claudette_validate_workflow` to check syntax, allowed keys, static role definitions, and simulated hook outputs (including warnings for unknown role IDs) without spawning any agents or spending tokens.

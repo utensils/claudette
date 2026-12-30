@@ -95,6 +95,8 @@ export interface CommandContext {
   showClaudetteTerminal?: () => void;
   toggleRightSidebar: () => void;
   toggleFuzzyFinder: () => void;
+  openClaudetteChat?: () => void;
+  toggleClaudetteChatDrawer?: () => void;
   openModal: (name: string, data?: Record<string, unknown>) => void;
   openSettings: (section?: string) => void;
   zoomIn: () => void;
@@ -309,6 +311,18 @@ export function buildCommands(ctx: CommandContext): Command[] {
     keywords: ["diff", "files", "right sidebar"],
     execute: () => { ctx.toggleRightSidebar(); ctx.close(); },
   });
+  if (ctx.toggleClaudetteChatDrawer) {
+    const toggleDrawer = ctx.toggleClaudetteChatDrawer;
+    cmds.push({
+      id: "toggle-claudette-chat-drawer",
+      name: i18n.t("palette_cmd_toggle_claudette_chat_drawer"),
+      description: i18n.t("palette_cmd_toggle_claudette_chat_drawer_desc"),
+      category: "ui",
+      icon: "rail",
+      keywords: ["claudette", "chat", "drawer", "companion", "assistant", "side"],
+      execute: () => { toggleDrawer(); ctx.close(); },
+    });
+  }
   cmds.push({
     id: "zoom-in",
     name: i18n.t("palette_cmd_zoom_in"),
@@ -531,6 +545,19 @@ export function buildCommands(ctx: CommandContext): Command[] {
     keywords: ["find", "search", "fuzzy"],
     execute: () => { ctx.close(); ctx.toggleFuzzyFinder(); },
   });
+  if (ctx.openClaudetteChat) {
+    const openChat = ctx.openClaudetteChat;
+    cmds.push({
+      id: "open-claudette-chat",
+      name: i18n.t("palette_cmd_open_claudette_chat"),
+      description: i18n.t("palette_cmd_open_claudette_chat_desc"),
+      category: "navigation",
+      icon: "chat",
+      shortcut: shortcut("global.toggle-claudette-chat"),
+      keywords: ["claudette", "chat", "assistant", "configure", "settings", "factory", "lua"],
+      execute: () => { openChat(); ctx.close(); },
+    });
+  }
 
   // -- Settings --
   cmds.push({

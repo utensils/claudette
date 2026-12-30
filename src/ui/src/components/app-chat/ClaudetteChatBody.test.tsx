@@ -1,0 +1,272 @@
+// @vitest-environment happy-dom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../../i18n";
+import i18n from "../../i18n";
+import { INITIAL_APP_CHAT_STATE } from "../../stores/slices/appChatSlice";
+import { useAppStore } from "../../stores/useAppStore";
+import { actUi, cleanupUi, renderUi } from "../ui/test-render";
+import type {
+  AppChatFactoryProposal,
+  AppChatMessage,
+  AppChatPendingQuestion,
+} from "../../services/tauri/appChat";
+
+const mocks = vi.hoisted(() => ({
+  appChatSendMessage: vi.fn().mockResolvedValue(undefined),
+  appChatStop: vi.fn().mockResolvedValue(undefined),
+  appChatReset: vi.fn().mockResolvedValue(undefined),
+  appChatSubmitAnswer: vi.fn().mockResolvedValue(undefined),
+  appChatAcceptFactoryProposal: vi.fn().mockResolvedValue({
+    proposal_id: "prop-1",
+    factory_id: "fac-1",
+    lead_workspace_id: "ws-lead",
+    started: true,
+  }),
+  appChatDismissFactoryProposal: vi.fn().mockResolvedValue(undefined),
+  listFactories: vi.fn().mockResolvedValue([]),
+}));
+
+vi.mock("../../services/tauri/appChat", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/tauri/appChat")>();
+  return {
+    ...actual,
+    appChatSendMessage: mocks.appChatSendMessage,
+    appChatStop: mocks.appChatStop,
+    appChatReset: mocks.appChatReset,
+    appChatSubmitAnswer: mocks.appChatSubmitAnswer,
+    appChatAcceptFactoryProposal: mocks.appChatAcceptFactoryProposal,
+    appChatDismissFactoryProposal: mocks.appChatDismissFactoryProposal,
+  };
+});
+
+vi.mock("../../services/tauri/factory", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../services/tauri/factory")>();
+  return {
+    ...actual,
+    listFactories: mocks.listFactories,
+  };
+});
+
+import { ClaudetteChatBody } from "./ClaudetteChatBody";
+
+function makeProposal(
+  overrides: Partial<AppChatFactoryProposal> = {},
+): AppChatFactoryProposal {
+  return {
+    id: "prop-1",
+    repository_id: "repo-1",
+    repository_name: "claudette",
+    name: "Auth hardening",
+    goal: "Harden auth middleware and add regression tests",
+    reason: "Two independent modules with clean boundaries",
+    max_workers: 2,
+    tasks: [
+      {
+        title: "Update token validation",
+        spec: "Reject expired tokens",
+        acceptance: ["Unit tests pass"],
+        risk: "risky",
+        depends_on: [],
+        hot_files: ["src/auth.rs"],
+      },
+      {
+        title: "Add docs",
+        spec: "Document rotation",
+        acceptance: [],
+        risk: "routine",
+        depends_on: [0],
+        hot_files: [],
+      },
+    ],
+    recipe_template: "default",
+    workflow_lua: "return { guidance = 'Be careful' }",
+    status: "open",
+    factory_id: null,
+    created_at: "2026-12-30T00:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("ClaudetteChatBody", () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    vi.clearAllMocks();
+    useAppStore.setState({
+      appChat: { ...INITIAL_APP_CHAT_STATE },
+      repositories: [],
+      workspaces: [],
+      factories: [],
+      loadFactories: vi.fn().mockResolvedValue(undefined),
+      selectedWorkspaceId: null,
+      selectedRepositoryId: null,
+      claudetteChatOpen: true,
+      claudetteChatDrawerOpen: false,
+    });
+  });
+
+  afterEach(async () => {
+    await cleanupUi();
+  });
+
+  it("renders empty state with 4 starter prompt chips and sends when clicked", async () => {
+    const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
+
+    expect(container.querySelector('[data-testid="app-chat-empty-state"]')).not.toBeNull();
+    const starters = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[data-testid="app-chat-empty-state"] button'),
+    );
+    expect(starters).toHaveLength(4);
+
+    await actUi(() => {
+      starters[0].click();
+    });
+
+    expect(mocks.appChatSendMessage).toHaveBeenCalledTimes(1);
+    expect(mocks.appChatSendMessage.mock.calls[0][0].content).toContain("workspace");
+  });
+
+  it("renders messages and expandable tool calls", async () => {
+    const messages: AppChatMessage[] = [
+      {
+        id: "m1",
+        role: "user",
+        content: "Switch to light mode",
+        thinking: null,
+        tool_calls: [],
+        created_at: "2026-12-30T00:00:00Z",
+      },
+      {
+        id: "m2",
+        role: "assistant",
+        content: "Updated **theme_mode** to `light`.",
+        thinking: "Checking registry",
+        tool_calls: [
+          {
+            tool_use_id: "tu-1",
+            name: "claudette_update_setting",
+            input: { key: "theme_mode", value: "light" },
+            output: '{"ok":true}',
+            is_error: false,
+            status: "done",
+          },
+        ],
+        created_at: "2026-12-30T00:00:01Z",
+      },
+    ];
+    useAppStore.setState({
+      appChat: { ...INITIAL_APP_CHAT_STATE, messages },
+    });
+
+    const { container } = await renderUi(<ClaudetteChatBody mode="drawer" />);
+
+    expect(container.textContent).toContain("Switch to light mode");
+    expect(container.textContent).toContain("claudette_update_setting");
+    expect(container.textContent).not.toContain('{"ok":true}');
+
+    const toolToggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="app-chat-tool-chip"] button',
+    )!;
+    await actUi(() => {
+      toolToggle.click();
+    });
+    expect(container.textContent).toContain('{"ok":true}');
+  });
+
+  it("renders inline factory proposal card and wires accept, draft, Lua preview, and dismiss", async () => {
+    useAppStore.setState({
+      appChat: {
+        ...INITIAL_APP_CHAT_STATE,
+        proposals: [makeProposal()],
+      },
+    });
+
+    const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
+    const card = container.querySelector('[data-testid="app-chat-proposal-card"]')!;
+    expect(card).not.toBeNull();
+    expect(card.textContent).toContain("Auth hardening");
+    expect(card.textContent).toContain("Risky");
+    expect(card.textContent).toContain("Update token validation");
+
+    const findBtn = (label: string) =>
+      Array.from(card.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+        b.textContent?.includes(label),
+      )!;
+
+    // Expand Lua workflow preview
+    await actUi(() => {
+      findBtn("Lua workflow policy").click();
+    });
+    expect(card.textContent).toContain("Be careful");
+
+    // Accept & start
+    await actUi(() => {
+      findBtn("Create & start factory").click();
+    });
+    expect(mocks.appChatAcceptFactoryProposal).toHaveBeenCalledWith("prop-1", true);
+
+    // Dismiss
+    await actUi(() => {
+      findBtn("Dismiss").click();
+    });
+    expect(mocks.appChatDismissFactoryProposal).toHaveBeenCalledWith("prop-1");
+  });
+
+  it("renders inline question card and submits selected option", async () => {
+    const pendingQuestion: AppChatPendingQuestion = {
+      tool_use_id: "tu-q1",
+      questions: [
+        {
+          header: "Schedule",
+          question: "Which cadence do you prefer?",
+          options: [
+            { label: "Weekdays 9am", description: "Monday through Friday" },
+            { label: "Daily", description: "Every day" },
+          ],
+        },
+      ],
+    };
+
+    useAppStore.setState({
+      appChat: {
+        ...INITIAL_APP_CHAT_STATE,
+        status: "needs_attention",
+        pending_question: pendingQuestion,
+      },
+    });
+
+    const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
+    const card = container.querySelector('[data-testid="app-chat-question-card"]')!;
+    expect(card).not.toBeNull();
+
+    const optBtn = Array.from(card.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+      b.textContent?.includes("Weekdays 9am"),
+    )!;
+    await actUi(() => {
+      optBtn.click();
+    });
+
+    const submitBtn = Array.from(card.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+      b.textContent?.includes("Submit answer"),
+    )!;
+    await actUi(() => {
+      submitBtn.click();
+    });
+
+    expect(mocks.appChatSubmitAnswer).toHaveBeenCalledWith("tu-q1", {
+      "Which cadence do you prefer?": "Weekdays 9am",
+    });
+  });
+
+  it("switches between full view and drawer modes from header controls", async () => {
+    const { container } = await renderUi(<ClaudetteChatBody mode="view" />);
+    const dockBtn = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Dock as side drawer"]',
+    )!;
+    await actUi(() => {
+      dockBtn.click();
+    });
+    expect(useAppStore.getState().claudetteChatDrawerOpen).toBe(true);
+    expect(useAppStore.getState().claudetteChatOpen).toBe(false);
+  });
+});

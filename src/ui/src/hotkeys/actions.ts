@@ -137,6 +137,16 @@ export const HOTKEY_ACTIONS = [
     suppressUnderOverlay: false,
   },
   {
+    id: "global.toggle-claudette-chat",
+    scope: "global",
+    category: "keyboard_category_navigation",
+    description: "keyboard_action_toggle_claudette_chat",
+    defaultBinding: allPlatforms("mod+j"),
+    match: "key",
+    rebindable: true,
+    suppressUnderOverlay: false,
+  },
+  {
     id: "global.open-chat-search",
     scope: "global",
     category: "keyboard_category_navigation",

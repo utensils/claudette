@@ -181,5 +181,9 @@
   "pr_ws_prompt_repo": "リポジトリのプロンプト（.claudette.json）を使います",
   "pr_ws_prompt_default": "組み込みのプロンプトを使います",
   "pr_ws_start": "レビューを開始",
-  "pr_ws_settings_error": "プロジェクトのレビュー設定を読み込めませんでした：{{error}}"
+  "pr_ws_settings_error": "プロジェクトのレビュー設定を読み込めませんでした：{{error}}",
+  "palette_cmd_open_claudette_chat": "Claudette Chat を開く",
+  "palette_cmd_open_claudette_chat_desc": "一時アシスタントを全画面ビューで開く",
+  "palette_cmd_toggle_claudette_chat_drawer": "Claudette Chat ドロワーを切り替え",
+  "palette_cmd_toggle_claudette_chat_drawer_desc": "ワークスペース横のドロワーを表示または非表示にする"
 }

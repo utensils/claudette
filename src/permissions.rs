@@ -136,6 +136,26 @@ pub fn is_known_level(level: &str) -> bool {
     KNOWN_LEVELS.contains(&level)
 }
 
+/// Tools pre-approved for Claudette Chat (the app-level configuration &
+/// orchestration assistant): read-only codebase inspection plus every
+/// `mcp__claudette__<tool>` exposed for app chat and `mcp__claudette__ask_user`.
+///
+/// Never includes any write or shell tool (`GATED_TOOLS`), so
+/// [`ask_rules_for`] continues to gate every write/shell tool.
+pub fn app_chat_allowed_tools() -> Vec<String> {
+    let mut tools: Vec<String> = vec![
+        "Read".to_string(),
+        "Glob".to_string(),
+        "Grep".to_string(),
+        "AskUserQuestion".to_string(),
+        "mcp__claudette__ask_user".to_string(),
+    ];
+    for name in crate::app_chat::tools::ALL_TOOL_NAMES {
+        tools.push(format!("mcp__claudette__{name}"));
+    }
+    tools
+}
+
 /// Map a permission level name to the tools to pre-approve.
 /// "full" returns the wildcard sentinel `["*"]`, which `build_claude_args`
 /// interprets as `--permission-mode bypassPermissions` (skips all permission
@@ -488,5 +508,44 @@ mod tests {
                 "ExitPlanMode missing at level {level}"
             );
         }
+    }
+
+    #[test]
+    fn app_chat_allowed_tools_grants_readonly_and_mcp_tools_while_gating_writes_and_shell() {
+        let tools = app_chat_allowed_tools();
+        assert!(!is_bypass_tools(&tools));
+
+        // Read-only tools + interaction + every app-chat MCP tool are present.
+        for required in [
+            "Read",
+            "Glob",
+            "Grep",
+            "AskUserQuestion",
+            "mcp__claudette__ask_user",
+        ] {
+            assert!(
+                tools.iter().any(|t| t == required),
+                "missing required app-chat tool {required}"
+            );
+        }
+        for name in crate::app_chat::tools::ALL_TOOL_NAMES {
+            let qualified = format!("mcp__claudette__{name}");
+            assert!(
+                tools.contains(&qualified),
+                "missing app-chat MCP tool {qualified}"
+            );
+        }
+
+        // Every write / shell tool in GATED_TOOLS must stay absent and gated by ask_rules_for.
+        let ask = ask_rules_for(&tools);
+        let expected_gated: Vec<String> = GATED_TOOLS.iter().map(|t| (*t).to_string()).collect();
+        assert_eq!(ask, expected_gated);
+        for forbidden in GATED_TOOLS {
+            assert!(
+                !tools.iter().any(|t| t == forbidden),
+                "app_chat_allowed_tools must not allow {forbidden}"
+            );
+        }
+        assert!(!tools.iter().any(|t| t == "*"));
     }
 }

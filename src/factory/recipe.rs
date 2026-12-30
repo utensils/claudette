@@ -183,6 +183,8 @@ pub enum RecipeIssue {
         reviewer: Option<usize>,
         name: String,
     },
+    /// The recipe's Lua workflow policy (`workflow_lua`) failed validation.
+    InvalidWorkflowLua { message: String },
 }
 
 impl RecipeIssue {
@@ -319,6 +321,7 @@ impl fmt::Display for RecipeIssue {
                      reviewer brief with /{name} as its focus"
                 )
             }
+            Self::InvalidWorkflowLua { message } => write!(f, "invalid workflow_lua: {message}"),
         }
     }
 }
@@ -723,11 +726,14 @@ pub fn default_recipe() -> Recipe {
         guidance: "Pick the implement role by risk, decided from what the change does. Review \
                    every change once, then send blocking findings back as one fix round."
             .into(),
+        workflow_lua: None,
     }
 }
 
-/// Every problem with a recipe. Empty means the recipe is usable.
-pub fn validate_recipe(recipe: &Recipe) -> Vec<RecipeIssue> {
+/// Validate a recipe's roles (without re-validating `workflow_lua`, so
+/// [`crate::factory::lua_workflow::validate_lua_workflow`] can validate
+/// Lua-defined static roles without recursing).
+pub(crate) fn validate_recipe_roles(recipe: &Recipe) -> Vec<RecipeIssue> {
     let mut issues = Vec::new();
 
     let mut seen = BTreeSet::new();
@@ -791,6 +797,25 @@ pub fn validate_recipe(recipe: &Recipe) -> Vec<RecipeIssue> {
             issues.push(RecipeIssue::ZeroTimeout { role: id() });
         }
         crate::factory::review_loop::validate_role(role, &mut issues);
+    }
+
+    issues
+}
+
+/// Every problem with a recipe. Empty means the recipe is usable.
+pub fn validate_recipe(recipe: &Recipe) -> Vec<RecipeIssue> {
+    let mut issues = validate_recipe_roles(recipe);
+
+    if let Some(src) = recipe
+        .workflow_lua
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && let Err(err) = crate::factory::lua_workflow::validate_lua_workflow(src, Some(recipe))
+    {
+        issues.push(RecipeIssue::InvalidWorkflowLua {
+            message: err.to_string(),
+        });
     }
 
     issues
@@ -1329,6 +1354,12 @@ pub fn recipe_for_new_factory(
     if let Some(patch) = repo_config.and_then(|c| c.factory_review.as_ref()) {
         crate::factory::review_loop::apply_patch(&mut recipe, patch);
     }
+    if let Some(workflow_lua) = repo_config
+        .and_then(|c| c.factory.as_ref())
+        .and_then(|f| f.workflow_lua.as_ref())
+    {
+        recipe.workflow_lua = Some(workflow_lua.clone());
+    }
     recipe
 }
 
@@ -1376,6 +1407,7 @@ mod tests {
         Recipe {
             roles: vec![role("lead", RoleKind::Lead)],
             guidance: String::new(),
+            workflow_lua: None,
         }
     }
 
@@ -1515,6 +1547,7 @@ mod tests {
         let recipe = Recipe {
             roles: vec![role("impl", RoleKind::Implement)],
             guidance: String::new(),
+            workflow_lua: None,
         };
         assert_eq!(validate_recipe(&recipe), vec![RecipeIssue::NoLeadRole]);
     }
@@ -2134,6 +2167,7 @@ mod tests {
                 ..role("lead", RoleKind::Lead)
             }],
             guidance: String::new(),
+            workflow_lua: None,
         };
         let resolved = resolve_role(&recipe, "lead").unwrap();
         let text = render_prompt(&resolved, &vars(), &skills(&[]))
@@ -2226,6 +2260,7 @@ mod tests {
                 recipe,
                 max_workers: None,
                 delivery_mode: None,
+                ..Default::default()
             }),
             ..ClaudetteConfig::default()
         }
@@ -2334,6 +2369,7 @@ mod tests {
                 ..role("lead", RoleKind::Lead)
             }],
             guidance: String::new(),
+            workflow_lua: None,
         };
         // One issue per problem: a lead never also gets `UnknownPermission`.
         for bad in ["standard", "readonly", "review", "bypassPermissions"] {
@@ -2472,5 +2508,39 @@ mod tests {
         .text;
         assert!(reviewer_prompt.contains("- Base branch: `feat/release`"));
         assert!(reviewer_prompt.contains("git diff feat/release...HEAD"));
+    }
+
+    #[test]
+    fn validate_checks_workflow_lua_when_present() {
+        let mut ok_recipe = default_recipe();
+        ok_recipe.workflow_lua = Some(
+            "return { select_worker = function(ctx) return { model = 'claude-opus-4-6' } end }"
+                .into(),
+        );
+        assert_eq!(validate_recipe(&ok_recipe), vec![]);
+
+        let mut blank_recipe = default_recipe();
+        blank_recipe.workflow_lua = Some("   \n ".into());
+        assert_eq!(validate_recipe(&blank_recipe), vec![]);
+
+        let mut bad_recipe = default_recipe();
+        bad_recipe.workflow_lua = Some("return { unknown_hook = function() end }".into());
+        let issues = validate_recipe(&bad_recipe);
+        assert_eq!(issues.len(), 1);
+        assert!(!issues[0].is_warning());
+        assert!(matches!(
+            &issues[0],
+            RecipeIssue::InvalidWorkflowLua { message } if message.contains("unknown_hook")
+        ));
+
+        let mut bad_static = default_recipe();
+        bad_static.workflow_lua =
+            Some("return { roles = { impl = { backend = 'anthropic' } } }".into());
+        let issues = validate_recipe(&bad_static);
+        assert_eq!(issues.len(), 1);
+        assert!(matches!(
+            &issues[0],
+            RecipeIssue::InvalidWorkflowLua { message } if message.contains("no role has kind \"lead\"")
+        ));
     }
 }

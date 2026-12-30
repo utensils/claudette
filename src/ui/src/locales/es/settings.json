@@ -871,5 +871,6 @@
   "bots_approve": "Aprobar",
   "bots_approve_update": "Actualizar aprobación",
   "bots_approve_failed": "No se pudo aprobar el bot: {{message}}",
-  "env_panel_state_code_blocked": "desactivado: código de un fork"
+  "env_panel_state_code_blocked": "desactivado: código de un fork",
+  "keyboard_action_toggle_claudette_chat": "Alternar Claudette Chat"
 }

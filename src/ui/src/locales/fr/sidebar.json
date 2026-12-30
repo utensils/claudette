@@ -204,5 +204,7 @@
   "nav_scheduled_needs_you_other": "{{count}} vous attendent",
   "nav_scheduled_armed_one": "{{count}} programmée",
   "nav_scheduled_armed_other": "{{count}} programmées",
-  "nav_row_name": "{{label}}, {{status}}"
+  "nav_row_name": "{{label}}, {{status}}",
+  "nav_claudette_chat": "Claudette Chat",
+  "nav_claudette_chat_needs_you": "Vous attend"
 }

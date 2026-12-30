@@ -1312,6 +1312,8 @@ fn main() {
             commands::factory::manage::create_factory,
             commands::factory::manage::get_recipe_for_new_factory,
             commands::factory::manage::validate_factory_recipe,
+            commands::factory::lua_workflow::validate_lua_workflow,
+            commands::factory::lua_workflow::simulate_lua_workflow,
             commands::factory::manage::get_factory_status,
             commands::factory::manage::get_factory_for_workspace,
             commands::factory::manage::update_factory_settings,
@@ -1553,6 +1555,14 @@ fn main() {
             commands::documents::documents_export_file_name,
             commands::documents::documents_export_html,
             commands::documents::documents_open_in_browser,
+            // Claudette Chat (app-level configuration & orchestration assistant)
+            commands::app_chat::app_chat_get_state,
+            commands::app_chat::app_chat_send_message,
+            commands::app_chat::app_chat_stop,
+            commands::app_chat::app_chat_reset,
+            commands::app_chat::app_chat_submit_answer,
+            commands::app_chat::app_chat_accept_factory_proposal,
+            commands::app_chat::app_chat_dismiss_factory_proposal,
             // Debug (dev builds only — cfg-gated in commands/debug.rs)
             #[cfg(debug_assertions)]
             commands::debug::debug_eval_js,
@@ -1662,6 +1672,14 @@ fn cleanup_subprocesses_on_exit(app_state: &state::AppState) {
         for ag in agents.values() {
             let pids = commands::chat::background_stop::agent_pids(ag);
             roots.extend(pids.into_iter().map(|pid| pid as i32));
+        }
+    }
+
+    if let Ok(app_chat) = app_state.app_chat.try_read() {
+        if let Some(sess) = &app_chat.persistent_session {
+            roots.push(sess.pid() as i32);
+        } else if let Some(pid) = app_chat.active_pid {
+            roots.push(pid as i32);
         }
     }
 

@@ -1,10 +1,11 @@
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
 use crate::model::{DeliveryMode, Recipe};
 
 const CONFIG_FILE_NAME: &str = ".claudette.json";
+const DEFAULT_WORKFLOW_LUA_PATH: &str = ".claudette/workflow.lua";
 
 /// Top-level structure of a `.claudette.json` file.
 ///
@@ -56,6 +57,15 @@ pub struct FactoryConfig {
     /// The default delivery mode for new factories in this repository.
     #[serde(default)]
     pub delivery_mode: Option<DeliveryMode>,
+    /// Inline Lua workflow policy source, or the resolved contents of
+    /// `workflow` / `.claudette/workflow.lua`. Dropped with a warning if
+    /// invalid.
+    #[serde(default)]
+    pub workflow_lua: Option<String>,
+    /// Repo-relative path to a Lua workflow policy file (e.g.
+    /// `.claudette/workflow.lua`). Must stay inside the repository root.
+    #[serde(default)]
+    pub workflow: Option<String>,
 }
 
 /// The second pass over the file: only `factory`, every other key skipped
@@ -68,10 +78,12 @@ struct FactoryProbe {
 }
 
 /// Read the `factory` section from the file's text. A missing or `null`
-/// key is `None` with no warning. A value that cannot be read, or has the
-/// wrong shape, is ignored as a whole; an invalid recipe or a worker limit
-/// below 1 drops just that field. Every problem is pushed to `warnings`.
+/// key is `None` with no warning (unless `.claudette/workflow.lua` exists).
+/// A value that cannot be read, or has the wrong shape, is ignored as a whole;
+/// an invalid recipe, invalid Lua workflow, or a worker limit below 1 drops
+/// just that field. Every problem is pushed to `warnings`.
 fn read_factory(
+    repo_path: &Path,
     contents: &str,
     warnings: &mut Vec<String>,
     review_patch: &mut Option<crate::factory::review_loop::ReviewPatch>,
@@ -79,12 +91,15 @@ fn read_factory(
     let ignore = |e: &dyn std::fmt::Display| {
         format!("Ignoring \"factory\" in {CONFIG_FILE_NAME}: it is not valid: {e}")
     };
-    let mut value = match serde_json::from_str::<FactoryProbe>(contents) {
-        Ok(probe) => probe.factory?,
+    let value = match serde_json::from_str::<FactoryProbe>(contents) {
+        Ok(probe) => probe.factory,
         Err(e) => {
             warnings.push(ignore(&e));
             return None;
         }
+    };
+    let Some(mut value) = value else {
+        return load_default_workflow_file(repo_path, warnings);
     };
     // `review` is read on its own, so a bad one never costs the rest.
     let review = value
@@ -98,6 +113,7 @@ fn read_factory(
             return None;
         }
     };
+    let had_explicit_recipe = factory.recipe.is_some();
     if let Some(review) = review {
         *review_patch = fold_review(&mut factory, review, warnings);
     }
@@ -121,7 +137,167 @@ fn read_factory(
         ));
         factory.max_workers = None;
     }
+
+    resolve_factory_workflow(
+        repo_path,
+        &mut factory,
+        had_explicit_recipe,
+        warnings,
+        review_patch,
+    );
+
     Some(factory)
+}
+
+/// Resolve a repo-relative workflow path, rejecting absolute paths, `..`
+/// traversal components, and symlinks that resolve outside `repo_path`.
+fn resolve_workflow_path(repo_path: &Path, rel_path: &str) -> Result<PathBuf, String> {
+    let trimmed = rel_path.trim();
+    if trimmed.is_empty() {
+        return Err("workflow path cannot be empty".into());
+    }
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return Err(format!("workflow path {trimmed:?} must be repo-relative"));
+    }
+    // Reject traversal regardless of host platform path separator.
+    if trimmed.split(['/', '\\']).any(|seg| seg == "..") {
+        return Err(format!(
+            "workflow path {trimmed:?} cannot contain parent directory traversal (\"..\")"
+        ));
+    }
+    let rel = Path::new(trimmed);
+    if rel.is_absolute() {
+        return Err(format!("workflow path {trimmed:?} must be repo-relative"));
+    }
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(_) | Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("workflow path {trimmed:?} escapes repository root"));
+            }
+        }
+    }
+
+    let joined = repo_path.join(rel);
+    let canon_repo = std::fs::canonicalize(repo_path)
+        .map_err(|e| format!("cannot resolve repository root: {e}"))?;
+    let canon_target = std::fs::canonicalize(&joined)
+        .map_err(|e| format!("cannot read workflow file {trimmed:?}: {e}"))?;
+    if !canon_target.starts_with(&canon_repo) {
+        return Err(format!("workflow path {trimmed:?} escapes repository root"));
+    }
+    if !canon_target.is_file() {
+        return Err(format!("workflow path {trimmed:?} is not a file"));
+    }
+    Ok(canon_target)
+}
+
+/// Load and validate a standalone `.claudette/workflow.lua` when no `factory`
+/// section (or no `.claudette.json`) is present.
+fn load_default_workflow_file(
+    repo_path: &Path,
+    warnings: &mut Vec<String>,
+) -> Option<FactoryConfig> {
+    let candidate = repo_path.join(DEFAULT_WORKFLOW_LUA_PATH);
+    if std::fs::symlink_metadata(&candidate).is_err() {
+        return None;
+    }
+    let mut factory = FactoryConfig::default();
+    let mut unused_patch = None;
+    resolve_factory_workflow(repo_path, &mut factory, false, warnings, &mut unused_patch);
+    if factory.recipe.is_some() || factory.workflow_lua.is_some() {
+        Some(factory)
+    } else {
+        None
+    }
+}
+
+/// Resolve `factory.workflow_lua`, `factory.workflow`, or the fallback
+/// `.claudette/workflow.lua` (when no explicit `factory.recipe` was set).
+fn resolve_factory_workflow(
+    repo_path: &Path,
+    factory: &mut FactoryConfig,
+    had_explicit_recipe: bool,
+    warnings: &mut Vec<String>,
+    review_patch: &mut Option<crate::factory::review_loop::ReviewPatch>,
+) {
+    let inline = factory
+        .workflow_lua
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string);
+    let explicit_path = factory
+        .workflow
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    let (source_label, lua_source) = if let Some(src) = inline {
+        if explicit_path.is_some() {
+            warnings.push(format!(
+                "In {CONFIG_FILE_NAME}: both \"factory.workflow_lua\" and \"factory.workflow\" \
+                 were set; using inline \"factory.workflow_lua\""
+            ));
+        }
+        ("\"factory.workflow_lua\"".to_string(), src)
+    } else if let Some(rel) = explicit_path {
+        match resolve_workflow_path(repo_path, &rel).and_then(|path| {
+            std::fs::read_to_string(&path)
+                .map_err(|e| format!("failed to read workflow file {rel:?}: {e}"))
+        }) {
+            Ok(src) => (format!("\"factory.workflow\" ({rel})"), src),
+            Err(err) => {
+                warnings.push(format!(
+                    "Ignoring \"factory.workflow\" in {CONFIG_FILE_NAME}: {err}"
+                ));
+                factory.workflow = None;
+                factory.workflow_lua = None;
+                return;
+            }
+        }
+    } else if !had_explicit_recipe {
+        let candidate = repo_path.join(DEFAULT_WORKFLOW_LUA_PATH);
+        if std::fs::symlink_metadata(&candidate).is_err() {
+            return;
+        }
+        match resolve_workflow_path(repo_path, DEFAULT_WORKFLOW_LUA_PATH).and_then(|path| {
+            std::fs::read_to_string(&path)
+                .map_err(|e| format!("failed to read {DEFAULT_WORKFLOW_LUA_PATH}: {e}"))
+        }) {
+            Ok(src) => (DEFAULT_WORKFLOW_LUA_PATH.to_string(), src),
+            Err(err) => {
+                warnings.push(format!("Ignoring {DEFAULT_WORKFLOW_LUA_PATH}: {err}"));
+                return;
+            }
+        }
+    } else {
+        return;
+    };
+
+    match crate::factory::lua_workflow::validate_lua_workflow(&lua_source, factory.recipe.as_ref())
+    {
+        Ok(summary) => {
+            factory.workflow_lua = Some(lua_source.clone());
+            if let Some(mut lua_recipe) = summary.recipe {
+                if factory.recipe.is_none() {
+                    if let Some(patch) = review_patch.take() {
+                        crate::factory::review_loop::apply_patch(&mut lua_recipe, &patch);
+                    }
+                    factory.recipe = Some(lua_recipe);
+                } else if let Some(existing) = factory.recipe.as_mut() {
+                    existing.workflow_lua = Some(lua_source);
+                }
+            } else if let Some(existing) = factory.recipe.as_mut() {
+                existing.workflow_lua = Some(lua_source);
+            }
+        }
+        Err(err) => {
+            warnings.push(format!("Ignoring {source_label}: {err}"));
+            factory.workflow_lua = None;
+            factory.workflow = None;
+        }
+    }
 }
 
 /// Read the `factory.review` shorthand. When the file sets a recipe, the
@@ -213,22 +389,42 @@ pub struct Scripts {
     pub archive: Option<String>,
 }
 
-/// Load and parse `.claudette.json` from the given directory.
+/// Load and parse `.claudette.json` (and/or `.claudette/workflow.lua`) from
+/// the given directory.
 ///
-/// Returns `Ok(None)` if the file doesn't exist (not an error).
-/// Returns `Err` with a user-visible message if the file exists but is malformed.
+/// Returns `Ok(None)` if neither file exists (not an error).
+/// Returns `Err` with a user-visible message if `.claudette.json` exists but
+/// is malformed.
 pub fn load_config(repo_path: &Path) -> Result<Option<ClaudetteConfig>, String> {
     let config_path = repo_path.join(CONFIG_FILE_NAME);
 
     let contents = match std::fs::read_to_string(&config_path) {
         Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut config = ClaudetteConfig::default();
+            config.factory = load_default_workflow_file(repo_path, &mut config.warnings);
+            if config.factory.is_none() && config.warnings.is_empty() {
+                return Ok(None);
+            }
+            let workflow_path = repo_path.join(DEFAULT_WORKFLOW_LUA_PATH);
+            for warning in unlogged_warnings(&workflow_path, &config.warnings) {
+                tracing::warn!(target: "claudette::config", path = %workflow_path.display(), "{warning}");
+                #[cfg(test)]
+                tests::LOGGED.with(|l| l.borrow_mut().push(warning.to_string()));
+            }
+            return Ok(Some(config));
+        }
         Err(e) => return Err(format!("Failed to read {CONFIG_FILE_NAME}: {e}")),
     };
 
     let mut config: ClaudetteConfig = serde_json::from_str(&contents)
         .map_err(|e| format!("Failed to parse {CONFIG_FILE_NAME}: {e}"))?;
-    config.factory = read_factory(&contents, &mut config.warnings, &mut config.factory_review);
+    config.factory = read_factory(
+        repo_path,
+        &contents,
+        &mut config.warnings,
+        &mut config.factory_review,
+    );
     config.bots =
         crate::bots::entry::read_repo_bots(&contents, CONFIG_FILE_NAME, &mut config.warnings);
     config.review = crate::pr_review::config::read_review(&contents);
@@ -479,6 +675,8 @@ mod tests {
                 recipe: None,
                 max_workers: Some(2),
                 delivery_mode: None,
+                workflow_lua: None,
+                workflow: None,
             })
         );
         assert_eq!(config.warnings.len(), 1);
@@ -702,5 +900,207 @@ mod tests {
         .unwrap();
         let err = load_config(dir.path()).unwrap_err();
         assert!(err.contains("Failed to parse .claudette.json"));
+    }
+
+    // --- Lua workflow loading ---
+
+    const VALID_HOOK_LUA: &str = r#"
+return {
+  select_worker = function(ctx)
+    if ctx.task.risk == "risky" then
+      return { role_id = "implement-risky" }
+    end
+    return nil
+  end,
+}
+"#;
+
+    const VALID_STATIC_LUA: &str = r#"
+return {
+  guidance = "Lua static recipe",
+  roles = {
+    lead = { backend = "anthropic" },
+    implement = { backend = "anthropic", model = "claude-sonnet-4-6" },
+    review = { backend = "codex" },
+  },
+  select_review = function(ctx)
+    if ctx.diff.matches("src/migrations/**") then
+      return { role_id = "review", require_owner_approval = true }
+    end
+    return nil
+  end,
+}
+"#;
+
+    #[test]
+    fn test_inline_factory_workflow_lua_attaches_to_new_factory_recipe() {
+        let json = serde_json::json!({
+            "factory": {
+                "max_workers": 2,
+                "workflow_lua": VALID_HOOK_LUA,
+            }
+        });
+        let config = load(&json.to_string());
+        assert_eq!(config.warnings, Vec::<String>::new());
+        let factory = config.factory.as_ref().unwrap();
+        assert_eq!(factory.max_workers, Some(2));
+        assert!(factory.recipe.is_none());
+        assert_eq!(factory.workflow_lua.as_deref(), Some(VALID_HOOK_LUA));
+
+        let recipe = crate::factory::recipe::recipe_for_new_factory(Some(&config), &[]);
+        assert_eq!(recipe.workflow_lua.as_deref(), Some(VALID_HOOK_LUA));
+    }
+
+    #[test]
+    fn test_factory_workflow_file_loads_static_recipe_and_hooks() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".claudette")).unwrap();
+        fs::write(dir.path().join(".claudette/custom.lua"), VALID_STATIC_LUA).unwrap();
+        fs::write(
+            dir.path().join(CONFIG_FILE_NAME),
+            r#"{"factory": {"workflow": ".claudette/custom.lua"}}"#,
+        )
+        .unwrap();
+
+        let config = load_config(dir.path()).unwrap().unwrap();
+        assert_eq!(config.warnings, Vec::<String>::new());
+        let factory = config.factory.unwrap();
+        let recipe = factory.recipe.unwrap();
+        assert_eq!(recipe.guidance, "Lua static recipe");
+        assert_eq!(recipe.workflow_lua.as_deref(), Some(VALID_STATIC_LUA));
+        assert_eq!(recipe.roles.len(), 3);
+    }
+
+    #[test]
+    fn test_default_dot_claudette_workflow_lua_loads_without_claudette_json() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".claudette")).unwrap();
+        fs::write(dir.path().join(DEFAULT_WORKFLOW_LUA_PATH), VALID_STATIC_LUA).unwrap();
+
+        let config = load_config(dir.path()).unwrap().unwrap();
+        assert_eq!(config.warnings, Vec::<String>::new());
+        let recipe = config.factory.unwrap().recipe.unwrap();
+        assert_eq!(recipe.guidance, "Lua static recipe");
+        assert_eq!(recipe.workflow_lua.as_deref(), Some(VALID_STATIC_LUA));
+    }
+
+    #[test]
+    fn test_default_dot_claudette_workflow_lua_loads_when_no_explicit_factory_recipe() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".claudette")).unwrap();
+        fs::write(dir.path().join(DEFAULT_WORKFLOW_LUA_PATH), VALID_HOOK_LUA).unwrap();
+        fs::write(
+            dir.path().join(CONFIG_FILE_NAME),
+            r#"{"instructions": "Use Rust", "factory": {"max_workers": 4}}"#,
+        )
+        .unwrap();
+
+        let config = load_config(dir.path()).unwrap().unwrap();
+        assert_eq!(config.warnings, Vec::<String>::new());
+        let factory = config.factory.unwrap();
+        assert_eq!(factory.max_workers, Some(4));
+        assert_eq!(factory.workflow_lua.as_deref(), Some(VALID_HOOK_LUA));
+    }
+
+    #[test]
+    fn test_default_workflow_lua_ignored_when_explicit_factory_recipe_present() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".claudette")).unwrap();
+        fs::write(dir.path().join(DEFAULT_WORKFLOW_LUA_PATH), VALID_STATIC_LUA).unwrap();
+        fs::write(
+            dir.path().join(CONFIG_FILE_NAME),
+            r#"{"factory": {"recipe": {"guidance": "Explicit JSON", "roles": [{"id": "lead", "kind": "lead", "agents": [{}]}]}}}"#,
+        )
+        .unwrap();
+
+        let config = load_config(dir.path()).unwrap().unwrap();
+        assert_eq!(config.warnings, Vec::<String>::new());
+        let recipe = config.factory.unwrap().recipe.unwrap();
+        assert_eq!(recipe.guidance, "Explicit JSON");
+        assert_eq!(recipe.workflow_lua, None);
+    }
+
+    #[test]
+    fn test_workflow_path_traversal_is_rejected_with_warning() {
+        let parent = tempfile::tempdir().unwrap();
+        let repo = parent.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let outside = parent.path().join("outside.lua");
+        fs::write(&outside, VALID_HOOK_LUA).unwrap();
+
+        for bad_path in [
+            "../outside.lua",
+            "..\\outside.lua",
+            "/etc/passwd",
+            ".claudette/../../outside.lua",
+        ] {
+            let json = serde_json::json!({
+                "instructions": "Keep me",
+                "factory": {
+                    "max_workers": 2,
+                    "workflow": bad_path,
+                }
+            });
+            fs::write(repo.join(CONFIG_FILE_NAME), json.to_string()).unwrap();
+
+            let config = load_config(&repo).unwrap().unwrap();
+            assert_eq!(config.instructions.as_deref(), Some("Keep me"));
+            let factory = config.factory.unwrap();
+            assert_eq!(factory.max_workers, Some(2));
+            assert_eq!(factory.workflow_lua, None);
+            assert_eq!(factory.workflow, None);
+            assert_eq!(
+                config.warnings.len(),
+                1,
+                "{bad_path}: {:?}",
+                config.warnings
+            );
+            assert!(
+                config.warnings[0].contains("Ignoring \"factory.workflow\""),
+                "{bad_path}: {}",
+                config.warnings[0]
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            fs::create_dir_all(repo.join(".claudette")).unwrap();
+            let link = repo.join(".claudette/escape.lua");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            fs::write(
+                repo.join(CONFIG_FILE_NAME),
+                r#"{"factory": {"workflow": ".claudette/escape.lua"}}"#,
+            )
+            .unwrap();
+
+            let config = load_config(&repo).unwrap().unwrap();
+            assert_eq!(config.factory.unwrap().workflow_lua, None);
+            assert_eq!(config.warnings.len(), 1);
+            assert!(config.warnings[0].contains("escapes repository root"));
+        }
+    }
+
+    #[test]
+    fn test_invalid_lua_workflow_warns_without_failing_config() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(CONFIG_FILE_NAME),
+            format!(
+                r#"{{{OTHER_KEYS}, "factory": {{"max_workers": 3, "workflow_lua": "return {{ bogus = 1 }}"}}}}"#
+            ),
+        )
+        .unwrap();
+
+        let config = load_config(dir.path()).unwrap().unwrap();
+        assert_other_keys_loaded(&config);
+        let factory = config.factory.unwrap();
+        assert_eq!(factory.max_workers, Some(3));
+        assert_eq!(factory.workflow_lua, None);
+        assert_eq!(config.warnings.len(), 1);
+        assert!(
+            config.warnings[0].contains("bogus"),
+            "{}",
+            config.warnings[0]
+        );
     }
 }

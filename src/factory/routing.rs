@@ -74,6 +74,7 @@ mod tests {
                 },
             ],
             guidance: "g".into(),
+            workflow_lua: None,
         };
         let options = list_role_options(&recipe);
         assert_eq!(

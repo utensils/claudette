@@ -662,6 +662,7 @@ fn validate_recipe_lists_the_issues() {
             ..Default::default()
         }],
         guidance: String::new(),
+        workflow_lua: None,
     });
     assert!(issues.contains(&RecipeIssue::NoLeadRole));
 }

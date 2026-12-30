@@ -22,6 +22,8 @@ import { SettingsPage } from "../settings/SettingsPage";
 import { SchedulerPage } from "../scheduler/SchedulerPage";
 import { DocumentsLibrary } from "../documents/library/DocumentsLibrary";
 import { DocumentPane } from "../documents/pane/DocumentPane";
+import { ClaudetteChatView } from "../app-chat/ClaudetteChatView";
+import { ClaudetteChatDrawer } from "../app-chat/ClaudetteChatDrawer";
 import { renderDocumentSelectionBar } from "../chat/documents/DocumentSelectionBar";
 import { handleDocumentChoice } from "../chat/documents/chooseFromDocument";
 import { ResizeHandle } from "./ResizeHandle";
@@ -39,6 +41,7 @@ import { useWorkspaceEnvironmentPreparation } from "../../hooks/useWorkspaceEnvi
 import { useQueuedMessageAutoDispatch } from "../../hooks/useQueuedMessageAutoDispatch";
 import { useWorkspaceTurns } from "../chat/bots/workspaceTurn";
 import { useDocumentsSync } from "../../hooks/useDocumentsSync";
+import { useAppChatStream } from "../../hooks/useAppChatStream";
 import styles from "./AppLayout.module.css";
 
 export function AppLayout() {
@@ -58,6 +61,8 @@ export function AppLayout() {
   const settingsOpen = useAppStore((s) => s.settingsOpen);
   const schedulerOpen = useAppStore((s) => s.schedulerOpen);
   const documentsOpen = useAppStore((s) => s.documentsOpen);
+  const claudetteChatOpen = useAppStore((s) => s.claudetteChatOpen);
+  const claudetteChatDrawerOpen = useAppStore((s) => s.claudetteChatDrawerOpen);
   const documentPane = useAppStore((s) => s.documentPane);
   const fuzzyFinderOpen = useAppStore((s) => s.fuzzyFinderOpen);
   const commandPaletteOpen = useAppStore((s) => s.commandPaletteOpen);
@@ -74,6 +79,7 @@ export function AppLayout() {
   useWorkspaceTurns();
   useQueuedMessageAutoDispatch();
   useDocumentsSync();
+  useAppChatStream();
 
 
   // Main-pane priority: an explicitly opened file from the Files tree
@@ -86,7 +92,7 @@ export function AppLayout() {
   const showDiff = !showFileViewer && diffSelectedFile !== null;
   const showTerminal =
     !showFileViewer && !showDiff && terminalViewActive && activeTerminalTabId !== null;
-  const terminalVisible = !schedulerOpen && !documentsOpen && selectedWorkspaceId !== null && showTerminal;
+  const terminalVisible = !schedulerOpen && !documentsOpen && !claudetteChatOpen && selectedWorkspaceId !== null && showTerminal;
 
   // Ref for the .main flex container — CSS variables are set here.
   const mainRef = useRef<HTMLDivElement>(null);
@@ -163,6 +169,8 @@ export function AppLayout() {
                 <SchedulerPage />
               ) : documentsOpen ? (
                 <DocumentsLibrary />
+              ) : claudetteChatOpen ? (
+                <ClaudetteChatView />
               ) : selectedWorkspaceId ? (
                 <>
                   <div
@@ -211,21 +219,21 @@ export function AppLayout() {
                 aria-hidden={!terminalVisible}
                 data-testid="terminal-view"
               >
-                <TerminalView workspaceId={schedulerOpen ? null : selectedWorkspaceId} />
+                <TerminalView workspaceId={schedulerOpen || claudetteChatOpen ? null : selectedWorkspaceId} />
               </div>
             </div>
-            {!schedulerOpen && !documentsOpen && selectedWorkspaceId && (
+            {!schedulerOpen && !documentsOpen && !claudetteChatOpen && selectedWorkspaceId && (
               <UntrustedCodeBanner key={selectedWorkspaceId} workspaceId={selectedWorkspaceId} />
             )}
           </div>
-          {!schedulerOpen && !documentsOpen && selectedWorkspaceId && documentPane && (
+          {!schedulerOpen && !documentsOpen && !claudetteChatOpen && selectedWorkspaceId && documentPane && (
             <DocumentPane
               pane={documentPane}
               renderSelectionActions={renderDocumentSelectionBar}
               onChoice={handleDocumentChoice}
             />
           )}
-          {!schedulerOpen && !documentsOpen && selectedWorkspaceId && (
+          {!schedulerOpen && !documentsOpen && !claudetteChatOpen && selectedWorkspaceId && (
             <>
               {rightSidebarVisible && (
                 <ResizeHandle
@@ -252,6 +260,7 @@ export function AppLayout() {
       </div>
       <ModalRouter />
       <AllowCodeRequestDialog />
+      {claudetteChatDrawerOpen && <ClaudetteChatDrawer />}
       {fuzzyFinderOpen && <FuzzyFinder />}
       {commandPaletteOpen && <CommandPalette />}
       <ToastContainer />

@@ -1274,5 +1274,6 @@
   "bots_approve": "Approuver",
   "bots_approve_update": "Mettre à jour l'approbation",
   "bots_approve_failed": "Impossible d'approuver le bot : {{message}}",
-  "env_panel_state_code_blocked": "désactivé : code issu d'un fork"
+  "env_panel_state_code_blocked": "désactivé : code issu d'un fork",
+  "keyboard_action_toggle_claudette_chat": "Afficher ou masquer Claudette Chat"
 }

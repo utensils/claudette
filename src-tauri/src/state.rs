@@ -708,6 +708,9 @@ pub struct AppState {
     /// (`ask_user` / `request_review`), keyed by `tool_use_id`. See
     /// [`McpPendingReply`].
     pub mcp_pending_replies: RwLock<HashMap<String, McpPendingReply>>,
+    /// Ephemeral in-memory state for Claudette Chat (app-level configuration
+    /// and orchestration assistant). Never persisted to SQLite.
+    pub app_chat: RwLock<crate::commands::app_chat::AppChatState>,
     /// Currently focused chat session id in the active workspace, synced by
     /// the frontend so background cleanup (e.g. auto-archiving resolved
     /// factory review tabs) never closes the tab the user is actively viewing.
@@ -776,6 +779,7 @@ impl AppState {
             workspace_creates_in_flight: Mutex::new(HashSet::new()),
             scheduler_notify: Arc::new(tokio::sync::Notify::new()),
             mcp_pending_replies: RwLock::new(HashMap::new()),
+            app_chat: RwLock::new(crate::commands::app_chat::AppChatState::default()),
             selected_chat_session_id: Mutex::new(None),
         }
     }

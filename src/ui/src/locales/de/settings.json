@@ -999,5 +999,6 @@
   "bots_approve": "Freigeben",
   "bots_approve_update": "Freigabe aktualisieren",
   "bots_approve_failed": "Der Bot konnte nicht freigegeben werden: {{message}}",
-  "env_panel_state_code_blocked": "aus: Code aus einem Fork"
+  "env_panel_state_code_blocked": "aus: Code aus einem Fork",
+  "keyboard_action_toggle_claudette_chat": "Claudette Chat umschalten"
 }

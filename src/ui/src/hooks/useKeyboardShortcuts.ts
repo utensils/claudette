@@ -83,6 +83,9 @@ export function useKeyboardShortcuts() {
           }
           settingsState.closeSettings();
           return;
+        } else if (useAppStore.getState().claudetteChatDrawerOpen) {
+          useAppStore.getState().closeClaudetteChatDrawer();
+          return;
         } else if (chatSearchOpen && selectedWorkspaceId) {
           // Close the search bar and put focus back in the composer so
           // Esc lands the user where they were before Cmd+F.
@@ -136,6 +139,7 @@ export function useKeyboardShortcuts() {
       if (
         overlayOpen &&
         action !== "global.open-settings" &&
+        action !== "global.toggle-claudette-chat" &&
         action !== "global.toggle-command-palette" &&
         action !== "global.toggle-fuzzy-finder" &&
         action !== "global.show-keyboard-shortcuts" &&
@@ -243,6 +247,9 @@ export function useKeyboardShortcuts() {
             else store.openSettings();
             return;
           }
+          case "global.toggle-claudette-chat":
+            useAppStore.getState().toggleClaudetteChat();
+            return;
           case "global.show-keyboard-shortcuts":
             // Idempotent when already open: openModal sets the same id.
             // Esc closes it via the global.dismiss-or-stop branch above.

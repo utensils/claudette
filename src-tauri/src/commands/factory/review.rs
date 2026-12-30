@@ -272,6 +272,45 @@ pub(crate) async fn spawn_review_with(
     vars.worktree_path = workspace.worktree_path.clone().unwrap_or_default();
     vars.branch = workspace.branch_name.clone();
     let noted = after_restore(was_restored, &workspace);
+    let role = if factory.recipe.workflow_lua.is_some() {
+        let diff =
+            super::lua_workflow::collect_diff_context(&vars.worktree_path, &vars.base_branch).await;
+        let db = open(host).map_err(&noted)?;
+        let next_round = rounds::task_loop(&db, &factory.recipe, &task, Some(&role.id))
+            .map(|s| s.next_round())
+            .unwrap_or(1);
+        let outcome =
+            super::lua_workflow::apply_select_review_hook(&db, &factory, &task, &diff, next_round);
+        let resolved_role = if outcome.applied {
+            match outcome.resolve_role(&factory, &role.id) {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::warn!(
+                        target: "claudette::factory",
+                        factory_id = %factory.id,
+                        task_id = %task.id,
+                        error = %e,
+                        "could not resolve Lua select_review role; keeping default review role"
+                    );
+                    role
+                }
+            }
+        } else {
+            role
+        };
+        if let Some(auto_rounds) = outcome.auto_rounds {
+            super::lua_workflow::apply_review_auto_rounds_override(
+                &db,
+                &factory,
+                &task,
+                &resolved_role,
+                auto_rounds,
+            );
+        }
+        resolved_role
+    } else {
+        role
+    };
     // The round's commits, read now: a git failure leaves them unknown.
     let (head_sha, base_sha) = host
         .branch_shas(
@@ -874,11 +913,23 @@ pub(crate) async fn resolve_groups_with(host: &Host, factory_id: &str) {
 /// Wakes the lead when a round with a loop resolved. Never fails; errors
 /// are logged and retried on the next trigger.
 pub(crate) async fn resolve_rounds(host: &Host, factory_id: &str) {
+    let lock = super::review_loop::resolve_rounds_lock(factory_id);
+    let _guard = lock.lock().await;
     match rounds::resolve::sweep(host.db_path(), factory_id, chrono::Utc::now()).await {
         Ok(resolved) if !resolved.is_empty() => {
+            let effects =
+                super::review_loop::apply_lua_after_review_with(host, factory_id, &resolved).await;
+            if !effects.suppressed_ask_tasks.is_empty() {
+                // Close any loop-opened ask that Lua `after_review` superseded.
+                let _ =
+                    rounds::resolve::sweep(host.db_path(), factory_id, chrono::Utc::now()).await;
+            }
             archive_resolved_round_sessions(host, &resolved).await;
             host.emit_factory_updated(factory_id);
-            for r in resolved.iter().filter(|r| r.asked) {
+            for r in resolved
+                .iter()
+                .filter(|r| r.asked && !effects.suppressed_ask_tasks.contains(&r.task_id))
+            {
                 let title = open(host)
                     .ok()
                     .and_then(|db| db.get_factory_task(&r.task_id).ok().flatten())
@@ -886,11 +937,23 @@ pub(crate) async fn resolve_rounds(host: &Host, factory_id: &str) {
                     .unwrap_or_else(|| "Review loop needs your call".to_string());
                 host.notify_owner_action(factory_id, &title, false);
             }
-            if resolved.iter().any(|r| r.loop_on) {
+            for (title, is_approval) in effects.owner_notifications {
+                host.notify_owner_action(factory_id, &title, is_approval);
+            }
+            if resolved.iter().any(|r| r.loop_on) || effects.wake_lead {
                 wake::enqueue_with(host, factory_id);
             }
         }
-        Ok(_) => {}
+        Ok(_) => {
+            let notifications =
+                super::review_loop::enforce_pending_owner_approvals_with(host, factory_id);
+            if !notifications.is_empty() {
+                host.emit_factory_updated(factory_id);
+                for (title, is_approval) in notifications {
+                    host.notify_owner_action(factory_id, &title, is_approval);
+                }
+            }
+        }
         Err(e) => tracing::warn!(
             target: "claudette::factory",
             factory_id = %factory_id,

@@ -668,17 +668,62 @@ pub(crate) async fn spawn_run(app: &AppHandle, input: SpawnRunInput) -> OrchResu
 }
 
 pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchResult<SpawnedRun> {
-    let (factory, task, role, repo) = {
+    let (factory, task, role, agent, choice_reason, repo) = {
         let db = open(host)?;
         let factory = fstate::get_factory(&db, &input.factory_id)?;
         let task = task_of(&db, &factory, &input.task_id)?;
-        let role = resolve(&factory, &input.role_id, RoleKind::Implement)?;
-        // While the task's review loop waits on the owner, no implement
-        // run (a fix the loop never allowed): `review_round_cap`.
-        claudette::factory::review_rounds::ensure_no_owner_wait(&db, &factory.recipe, &task)?;
+        let (role, agent, choice_reason) = if factory.recipe.workflow_lua.is_some() {
+            // While the task's review loop waits on the owner, no implement
+            // run (a fix the loop never allowed): `review_round_cap`.
+            claudette::factory::review_rounds::ensure_no_owner_wait(&db, &factory.recipe, &task)?;
+            let requested_role_id =
+                (!input.role_id.trim().is_empty()).then_some(input.role_id.as_str());
+            let attempt = u32::try_from(
+                runs::list_runs_for_task(&db, &task.id)?
+                    .iter()
+                    .filter(|r| r.role_kind == RoleKind::Implement)
+                    .count()
+                    .saturating_add(1),
+            )
+            .unwrap_or(u32::MAX);
+            let worker_hook = super::lua_workflow::apply_select_worker_hook(
+                &db,
+                &factory,
+                &task,
+                requested_role_id,
+                attempt,
+            );
+            let pinned_role = task
+                .implement_role
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let effective_role_id = match (pinned_role, worker_hook.role_id.as_deref()) {
+                (None, Some(lua_role)) => lua_role,
+                _ => input.role_id.as_str(),
+            };
+            let role = resolve(&factory, effective_role_id, RoleKind::Implement)?;
+            let mut agent = role.agents.first().cloned().unwrap_or_default();
+            worker_hook.apply_to_agent(&mut agent);
+            let choice_reason = match (&input.choice_reason, &worker_hook.reason) {
+                (Some(existing), Some(lua_reason)) => {
+                    Some(format!("{existing} (Lua select_worker: {lua_reason})"))
+                }
+                (None, Some(lua_reason)) => Some(format!("Lua select_worker: {lua_reason}")),
+                (existing, None) => existing.clone(),
+            };
+            (role, agent, choice_reason)
+        } else {
+            let role = resolve(&factory, &input.role_id, RoleKind::Implement)?;
+            // While the task's review loop waits on the owner, no implement
+            // run (a fix the loop never allowed): `review_round_cap`.
+            claudette::factory::review_rounds::ensure_no_owner_wait(&db, &factory.recipe, &task)?;
+            let agent = role.agents.first().cloned().unwrap_or_default();
+            (role, agent, input.choice_reason.clone())
+        };
         let repo = db_ok(db.get_repository(&factory.repository_id))?
             .ok_or_else(|| repository_not_found(&factory.repository_id))?;
-        (factory, task, role, repo)
+        (factory, task, role, agent, choice_reason, repo)
     };
     let mut vars = PromptVars::for_task(&factory, &task);
     vars.risks = input.risks.clone();
@@ -720,7 +765,6 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
         Some(note) => note(e),
         None => e,
     };
-    let agent = role.agents.first().cloned().unwrap_or_default();
     let (run, guard) = {
         let db = open(host)?;
         plan_spawning(
@@ -734,7 +778,7 @@ pub(crate) async fn spawn_run_with(host: &Host, input: SpawnRunInput) -> OrchRes
                 agent: agent.clone(),
                 permission: Some(permission_for(&role)),
                 deadline_at: deadline(role.timeout_minutes),
-                choice_reason: input.choice_reason.clone(),
+                choice_reason,
                 parent_run_id: None,
                 case_insensitive_paths: case_insensitive_paths(),
             },
@@ -885,12 +929,29 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
     // round whose reviewers settled is resolved first, so the gate never
     // reads a round the sweep has not reached yet.
     super::review::resolve_rounds(host, &factory.id).await;
-    let fix = claudette::factory::review_rounds::fix_findings(
-        &open(host)?,
-        &factory.recipe,
-        &task,
-        &input.blocking_findings,
-    )?;
+    let (fix, fix_override) = {
+        let db = open(host)?;
+        if super::lua_workflow::has_open_lua_ask(&db, &factory, &task)? {
+            return Err(FactoryError::ReviewRoundCap {
+                task_id: task.id.clone(),
+                why: "Lua workflow after_review asked the owner what to do; wait for their answer"
+                    .into(),
+            }
+            .into());
+        }
+        let fix = claudette::factory::review_rounds::fix_findings(
+            &db,
+            &factory.recipe,
+            &task,
+            &input.blocking_findings,
+        )?;
+        let fix_override = super::lua_workflow::latest_fix_override_for_task(&db, &factory, &task);
+        (fix, fix_override)
+    };
+    let fix_role = match fix_override.as_ref().and_then(|ov| ov.role_id.as_deref()) {
+        Some(override_role_id) => resolve(&factory, override_role_id, RoleKind::Fix)?,
+        None => fix_role,
+    };
     let ws_id = task
         .workspace_id
         .clone()
@@ -918,8 +979,42 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
             .filter(|s| s.status == SessionStatus::Active && s.workspace_id == ws.id)
             .map(|s| s.id),
     };
-    // `fix: fresh`: a fresh session with the resume brief.
-    let parent_session_open = parent_session_open.filter(|_| !fix.fresh);
+    // The fix round continues the parent's work in its session, so it keeps
+    // the parent's backend and model unless a Lua `after_review` hook
+    // escalated/overrode them; the level is the fix role's.
+    let mut agent = RecipeAgent {
+        backend_id: parent.backend_id.clone(),
+        model: parent.model.clone(),
+        effort: parent.effort.clone(),
+        prompt: None,
+    };
+    if let Some(ov) = &fix_override {
+        if ov.role_id.is_some()
+            && let Some(role_agent) = fix_role.agents.first()
+        {
+            if role_agent.backend_id.is_some() {
+                agent.backend_id = role_agent.backend_id.clone();
+            }
+            if role_agent.model.is_some() {
+                agent.model = role_agent.model.clone();
+            }
+            if role_agent.effort.is_some() {
+                agent.effort = role_agent.effort.clone();
+            }
+        }
+        if let Some(b) = &ov.backend_id {
+            agent.backend_id = Some(b.clone());
+        }
+        if let Some(m) = &ov.model {
+            agent.model = Some(m.clone());
+        }
+        if let Some(e) = &ov.effort {
+            agent.effort = Some(e.clone());
+        }
+    }
+    // `fix: fresh`, or a Lua backend switch: a fresh session with the resume brief.
+    let parent_session_open =
+        parent_session_open.filter(|_| !fix.fresh && agent.backend_id == parent.backend_id);
     let reuse = match parent_session_open {
         Some(session) => match host.session(&session).await {
             // No live agent entry (say, after a restart) is idle too.
@@ -980,13 +1075,12 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
     vars.branch = workspace.branch_name.clone();
     drop(restore_lock);
 
-    // The fix round continues the parent's work in its session, so it keeps
-    // the parent's backend and model; the level is the fix role's.
-    let agent = RecipeAgent {
-        backend_id: parent.backend_id.clone(),
-        model: parent.model.clone(),
-        effort: parent.effort.clone(),
-        prompt: None,
+    let choice_reason = match fix_override.as_ref().and_then(|ov| ov.reason.as_deref()) {
+        Some(r) => Some(format!(
+            "fix round for run {} (Lua after_review: {r})",
+            parent.id
+        )),
+        None => Some(format!("fix round for run {}", parent.id)),
     };
     let (run, guard) = {
         let db = open(host)?;
@@ -1001,7 +1095,7 @@ pub(crate) async fn resume_run_with(host: &Host, input: ResumeRunInput) -> OrchR
                 agent: agent.clone(),
                 permission: Some(permission_for(&fix_role)),
                 deadline_at: deadline(fix_role.timeout_minutes),
-                choice_reason: Some(format!("fix round for run {}", parent.id)),
+                choice_reason,
                 parent_run_id: Some(parent.id.clone()),
                 case_insensitive_paths: case_insensitive_paths(),
             },

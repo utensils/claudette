@@ -634,7 +634,8 @@ export const createWorkspacesSlice: StateCreator<
       if (
         id === s.selectedWorkspaceId &&
         !s.schedulerOpen &&
-        !s.documentsOpen
+        !s.documentsOpen &&
+        !s.claudetteChatOpen
       )
         return s;
       notifyBackendSelection(id);
@@ -680,6 +681,7 @@ export const createWorkspacesSlice: StateCreator<
         // same way it leaves the Dashboard.
         schedulerOpen: false,
         documentsOpen: false,
+        claudetteChatOpen: false,
         // Selecting a workspace always wins over a project-scoped view.
         // We only clear when a workspace is being selected so explicit
         // `selectWorkspace(null)` (Back-to-Dashboard) preserves any
@@ -733,7 +735,8 @@ export const createWorkspacesSlice: StateCreator<
         id === s.selectedRepositoryId &&
         (id === null || !s.selectedWorkspaceId) &&
         !s.schedulerOpen &&
-        !s.documentsOpen
+        !s.documentsOpen &&
+        !s.claudetteChatOpen
       ) {
         // No-op when we're already in this exact state — avoids a needless
         // store mutation that would re-render every subscriber.
@@ -746,6 +749,7 @@ export const createWorkspacesSlice: StateCreator<
         selectedRepositoryId: id,
         schedulerOpen: false,
         documentsOpen: false,
+        claudetteChatOpen: false,
         // Picking a project clears any open workspace so the project-scoped
         // view actually surfaces. Clearing the selection (id === null) leaves
         // the workspace alone — that's just "exit project view" semantics.
@@ -761,6 +765,7 @@ export const createWorkspacesSlice: StateCreator<
         selectedRepositoryId: null,
         schedulerOpen: false,
         documentsOpen: false,
+        claudetteChatOpen: false,
       };
     }),
   setWorkspaceEnvironment: (id, status, error) =>

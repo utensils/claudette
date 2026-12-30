@@ -4,6 +4,7 @@ pub mod agent_backends;
 #[path = "agent_backends_disabled.rs"]
 pub mod agent_backends;
 pub mod agent_files;
+pub mod app_chat;
 pub mod apps;
 pub mod auth;
 pub mod boot;
