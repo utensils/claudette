@@ -1379,5 +1379,9 @@
   "bundle_default_becomes_change": "Import templates and use it",
   "bundle_default_replaces": "New factories start from your template \"{{name}}\". Overwriting it changes what they start from.",
   "bundle_default_replaces_keep": "Keep mine, import a copy",
-  "bundle_default_replaces_change": "Overwrite it"
+  "bundle_default_replaces_change": "Overwrite it",
+  "workflows_changed": "This workflow was saved or deleted somewhere else, for example by Claudette Chat, while you were editing. Your changes are still here and not saved.",
+  "workflows_changed_reload": "Discard mine and load the latest",
+  "workflows_changed_overwrite": "Overwrite with mine",
+  "workflows_changed_gone": "The latest version can't be loaded: the workflow was deleted or can't be read. Overwrite to keep yours."
 }

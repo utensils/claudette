@@ -30,6 +30,10 @@ use crate::db::Database;
 use crate::factory::lua_workflow::LuaWorkflowSummary;
 use crate::model::TaskStage;
 
+mod save;
+
+pub use save::{Expected, save};
+
 /// App setting holding user-saved app workflow definitions as a JSON array.
 pub const APP_WORKFLOWS_SETTING_KEY: &str = "app_workflows";
 
@@ -61,6 +65,10 @@ pub struct ListedWorkflow {
     pub issues: Vec<DefinitionError>,
     pub shadowed_by: Option<WorkflowSource>,
     pub origin_path: Option<String>,
+    /// Names the stored version of an app workflow, to pass back when saving
+    /// over it (`save`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 impl ListedWorkflow {
@@ -126,6 +134,8 @@ pub enum WorkflowCatalogError {
     Invalid(Vec<DefinitionError>),
     InvalidId(String),
     IdTaken(String),
+    /// Someone saved or deleted the workflow after it was read.
+    Changed(String),
     NotFound(String),
     BuiltinReadOnly(String),
     RepositoryNotFound(String),
@@ -138,6 +148,7 @@ impl WorkflowCatalogError {
             Self::Invalid(_) => "workflow_invalid",
             Self::InvalidId(_) => "workflow_invalid_id",
             Self::IdTaken(_) => "workflow_id_taken",
+            Self::Changed(_) => "workflow_changed",
             Self::NotFound(_) | Self::RepositoryNotFound(_) => "not_found",
             Self::BuiltinReadOnly(_) => "workflow_builtin",
             Self::Settings(_) => "config_invalid",
@@ -154,6 +165,10 @@ impl fmt::Display for WorkflowCatalogError {
             }
             Self::InvalidId(msg) => write!(f, "invalid workflow id: {msg}"),
             Self::IdTaken(id) => write!(f, "a workflow with id {id:?} already exists"),
+            Self::Changed(id) => write!(
+                f,
+                "workflow {id:?} was saved or deleted by someone else since it was read"
+            ),
             Self::NotFound(id) => write!(f, "no workflow with id {id:?}"),
             Self::BuiltinReadOnly(id) => write!(
                 f,
@@ -566,6 +581,7 @@ fn parse_entry(
                 }],
                 shadowed_by: None,
                 origin_path,
+                revision: None,
             };
         }
     };
@@ -591,6 +607,7 @@ fn parse_entry(
                 issues,
                 shadowed_by: None,
                 origin_path,
+                revision: None,
             }
         }
         Err(mut issues) => {
@@ -611,6 +628,7 @@ fn parse_entry(
                 issues,
                 shadowed_by: None,
                 origin_path,
+                revision: None,
             }
         }
     }
@@ -687,6 +705,7 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
                     }],
                     shadowed_by: None,
                     origin_path: Some(rel),
+                    revision: None,
                 });
                 continue;
             }
@@ -701,6 +720,7 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
                     }],
                     shadowed_by: None,
                     origin_path: Some(rel),
+                    revision: None,
                 });
                 continue;
             }
@@ -721,6 +741,7 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
                 }],
                 shadowed_by: None,
                 origin_path: Some(rel),
+                revision: None,
             });
             continue;
         }
@@ -741,6 +762,7 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
                 }],
                 shadowed_by: None,
                 origin_path: Some(rel),
+                revision: None,
             }),
         }
     }
@@ -774,7 +796,10 @@ pub fn list(
 ) -> Result<WorkflowList, WorkflowCatalogError> {
     let app_entries: Vec<ListedWorkflow> = load_raw(db)?
         .iter()
-        .map(|raw| parse_entry(WorkflowSource::App, raw.get(), None, None))
+        .map(|raw| ListedWorkflow {
+            revision: Some(save::revision(raw)),
+            ..parse_entry(WorkflowSource::App, raw.get(), None, None)
+        })
         .collect();
 
     let builtin_entries: Vec<ListedWorkflow> = builtin_workflows()
@@ -789,6 +814,7 @@ pub fn list(
                 issues: Vec::new(),
                 shadowed_by: None,
                 origin_path: None,
+                revision: None,
             }
         })
         .collect();
@@ -856,7 +882,9 @@ pub fn create(db: &Database, def: Definition) -> Result<Definition, WorkflowCata
     Ok(def)
 }
 
-/// Update an existing app workflow definition (optionally renaming its id).
+/// Update an existing app workflow definition (optionally renaming its id),
+/// whatever version is stored. For an edit of a version someone read, use
+/// [`save`].
 pub fn update(
     db: &Database,
     original_id: &str,

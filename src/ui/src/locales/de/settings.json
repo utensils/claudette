@@ -1104,5 +1104,9 @@
   "bundle_default_becomes_change": "Vorlagen importieren und verwenden",
   "bundle_default_replaces": "Neue Fabriken starten mit Ihrer Vorlage „{{name}}“. Wenn Sie sie überschreiben, ändert sich ihr Ausgangspunkt.",
   "bundle_default_replaces_keep": "Meine behalten, Kopie importieren",
-  "bundle_default_replaces_change": "Überschreiben"
+  "bundle_default_replaces_change": "Überschreiben",
+  "workflows_changed": "Dieser Workflow wurde während Ihrer Bearbeitung an anderer Stelle gespeichert oder gelöscht, zum Beispiel durch Claudette Chat. Ihre Änderungen sind noch hier und nicht gespeichert.",
+  "workflows_changed_reload": "Meine verwerfen und neueste laden",
+  "workflows_changed_overwrite": "Mit meinen überschreiben",
+  "workflows_changed_gone": "Die neueste Version kann nicht geladen werden: Der Workflow wurde gelöscht oder ist nicht lesbar. Überschreiben Sie ihn, um Ihre Version zu behalten."
 }

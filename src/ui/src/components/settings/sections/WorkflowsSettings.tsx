@@ -16,7 +16,7 @@ import { workflowRow } from "../bundle/exportRows";
 import { BundleImportModal } from "../bundle/BundleImportModal";
 import settings from "../Settings.module.css";
 import { WorkflowDetailsDialog } from "../workflows/WorkflowDetailsDialog";
-import { WorkflowEditor, type WorkflowEditing } from "../workflows/WorkflowEditor";
+import { WorkflowEditor, editingOf, type WorkflowEditing } from "../workflows/WorkflowEditor";
 import { cloneWorkflow, starterWorkflow, uniqueWorkflowId } from "../workflows/workflowModel";
 import styles from "../workflows/Workflows.module.css";
 
@@ -76,7 +76,7 @@ export function WorkflowsSettings() {
     copy.id = uniqueWorkflowId(listed.id, allIds);
     setDetails(null);
     setStatus("");
-    setEditing({ originalId: null, definition: copy });
+    setEditing({ originalId: null, revision: null, definition: copy });
   };
 
   const handleDelete = async (wfId: string) => {
@@ -154,7 +154,7 @@ export function WorkflowsSettings() {
               data-field="edit"
               onClick={() => {
                 setStatus("");
-                setEditing({ originalId: w.id, definition: cloneWorkflow(w.definition!) });
+                setEditing(editingOf(w, w.definition!));
               }}
             >
               {t("workflows_edit", "Edit")}
@@ -301,7 +301,11 @@ export function WorkflowsSettings() {
                 data-field="new"
                 onClick={() => {
                   setStatus("");
-                  setEditing({ originalId: null, definition: starterWorkflow(allIds) });
+                  setEditing({
+                    originalId: null,
+                    revision: null,
+                    definition: starterWorkflow(allIds),
+                  });
                 }}
               >
                 {t("workflows_new", "New workflow")}
@@ -448,10 +452,8 @@ export function WorkflowsSettings() {
           onEdit={
             details.source === "app" && details.definition
               ? () => {
-                  const def = cloneWorkflow(details.definition!);
-                  const originalId = details.id;
                   setDetails(null);
-                  setEditing({ originalId, definition: def });
+                  setEditing(editingOf(details, details.definition!));
                 }
               : undefined
           }

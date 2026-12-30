@@ -1379,5 +1379,9 @@
   "bundle_default_becomes_change": "Importer les modèles et l'utiliser",
   "bundle_default_replaces": "Les nouvelles fabriques partent de votre modèle « {{name}} ». Le remplacer change leur point de départ.",
   "bundle_default_replaces_keep": "Garder le mien, importer une copie",
-  "bundle_default_replaces_change": "Le remplacer"
+  "bundle_default_replaces_change": "Le remplacer",
+  "workflows_changed": "Ce workflow a été enregistré ou supprimé ailleurs, par exemple par Claudette Chat, pendant que vous le modifiiez. Vos modifications sont toujours là, non enregistrées.",
+  "workflows_changed_reload": "Abandonner les miennes et charger la dernière version",
+  "workflows_changed_overwrite": "Remplacer par les miennes",
+  "workflows_changed_gone": "Impossible de charger la dernière version : le workflow a été supprimé ou est illisible. Remplacez-le pour garder la vôtre."
 }

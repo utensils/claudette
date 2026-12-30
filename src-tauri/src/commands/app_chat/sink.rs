@@ -36,6 +36,7 @@ use claudette::factory::templates;
 use claudette::model::factory_proposal::ProposalPayload;
 use claudette::model::{FactoryStatus, Recipe, Repository, RepositoryInputField, WorkspaceStatus};
 use claudette::scheduling::{ScheduleTarget, cron_to_human, resume_fire_time};
+use claudette::workflow::catalog::{Expected, WorkflowCatalogError};
 
 use super::{
     AppChatPendingPermission, AppChatPendingQuestion, AppChatState, emit_state_updated, now_rfc3339,
@@ -1304,18 +1305,29 @@ fn tool_save_workflow(db_path: &Path, arguments: Value) -> BridgeResponse {
         return BridgeResponse::err(format!("workflow failed validation: {}", msgs.join("; ")));
     }
     let step_count = def.steps.len();
-    match claudette::workflow::catalog::upsert(&db, def) {
-        Ok(saved) => BridgeResponse::data(
+    let expected = match arguments.get("base_revision").and_then(Value::as_str) {
+        Some(revision) => Expected::Revision(revision),
+        None => Expected::Nothing,
+    };
+    match claudette::workflow::catalog::save(&db, &def.id, expected, &def) {
+        Ok(revision) => BridgeResponse::data(
             format!(
                 "Saved workflow {:?} ({step_count} steps). View or edit it in Settings → Workflows.",
-                saved.id
+                def.id
             ),
             json!({
                 "saved": true,
-                "id": saved.id,
+                "id": def.id,
                 "step_count": step_count,
+                "revision": revision,
             }),
         ),
+        Err(WorkflowCatalogError::Changed(id)) => BridgeResponse::err(format!(
+            "not saved: your workflow {id:?} is not the version base_revision names, or \
+             base_revision is missing. Read it with {}, keep its changes, and save again with its \
+             revision",
+            tools::LIST_WORKFLOWS
+        )),
         Err(err) => BridgeResponse::err(err.to_string()),
     }
 }
@@ -1636,6 +1648,32 @@ return {
                 .iter()
                 .any(|r| r["name"] == "Risk-Aware" && r["has_workflow_lua"] == true)
         );
+    }
+
+    /// Chat replaces a workflow only in the version it read.
+    #[tokio::test]
+    async fn save_workflow_never_replaces_a_version_it_did_not_read() {
+        let (_dir, db_path, app_chat) = setup_fixture();
+        let db = Database::open(&db_path).unwrap();
+        let mut def = claudette::workflow::catalog::builtin_workflows().remove(0);
+        def.id = "mine".into();
+        let save = |retry: u32, base: Option<&Value>| {
+            let mut definition = def.clone();
+            definition.defaults.failed.retry = retry;
+            let args = json!({ "definition": definition, "base_revision": base });
+            dispatch_app_chat_tool(None, &db_path, &app_chat, tools::SAVE_WORKFLOW, args)
+        };
+        let retries = || {
+            let listed = claudette::workflow::catalog::get(&db, None, "mine").unwrap();
+            listed.definition.unwrap().defaults.failed.retry
+        };
+        let first = save(1, None).await.data.unwrap();
+        // Without a revision, and with that of a version replaced since.
+        let refused = save(9, None).await.error.unwrap();
+        assert!(refused.contains("base_revision"), "{refused}");
+        assert!(save(2, Some(&first["revision"])).await.ok);
+        assert!(!save(9, Some(&first["revision"])).await.ok);
+        assert_eq!(retries(), 2);
     }
 
     /// A template keeps the guidance and roles its script sets, or is refused.

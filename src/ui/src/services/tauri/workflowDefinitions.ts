@@ -31,11 +31,16 @@ export function createWorkflowDefinition(
   return invoke("create_workflow_definition", { definition });
 }
 
+/** The version to save over: the `revision` that was read, or whatever is stored by now. */
+export type SaveOver = { baseRevision: string | null } | { overwrite: true };
+
+/** Rejects with the code `workflow_changed` when the stored version is not `baseRevision`. */
 export function updateWorkflowDefinition(
   originalId: string,
   definition: WorkflowDefinition,
+  over: SaveOver,
 ): Promise<WorkflowDefinition> {
-  return invoke("update_workflow_definition", { originalId, definition });
+  return invoke("update_workflow_definition", { originalId, definition, ...over });
 }
 
 export function deleteWorkflowDefinition(id: string): Promise<void> {

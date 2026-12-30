@@ -348,6 +348,10 @@ pub fn tool_definitions() -> Vec<Value> {
                     "definition": {
                         "type": "object",
                         "description": "Workflow definition JSON object with `version: 1`, `id`, `start`, optional `defaults`, and `steps`."
+                    },
+                    "base_revision": {
+                        "type": "string",
+                        "description": "Needed to replace one of the user's own workflows (source `app`): the `revision` listed with the version you changed. If the user saved it since, the save is refused: list it again and redo your change on that version. Leave out for a new workflow."
                     }
                 },
                 "required": ["definition"]
