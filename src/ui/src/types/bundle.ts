@@ -1,8 +1,8 @@
 // Mirrors `src/bundle.rs`.
-import type { Bot, BotPermission } from "./bots";
+import type { Bot, BotPermission, BotSource } from "./bots";
 import type { DeliveryMode, FactoryPermissions, Recipe, TaskRisk } from "./factory";
 import type { RecipeTemplate } from "./factoryRecipe";
-import type { WorkflowDefinition } from "./workflowDefinitions";
+import type { WorkflowDefinition, WorkflowSource } from "./workflowDefinitions";
 
 /** Rust leaves out empty lists and texts, so every optional field may be absent. */
 export interface FactoryBlueprintTask {
@@ -30,9 +30,22 @@ export interface FactoryBlueprint {
   tasks?: FactoryBlueprintTask[];
 }
 
+/** One row of the bot list; `nth` tells apart bots of one source with one handle. */
+export interface BotRow {
+  source: BotSource;
+  handle: string;
+  nth: number;
+}
+
+export interface WorkflowRow {
+  source: WorkflowSource;
+  id: string;
+  nth: number;
+}
+
 export interface ExportSelection {
-  bot_handles?: string[];
-  workflow_ids?: string[];
+  bots?: BotRow[];
+  workflows?: WorkflowRow[];
   recipe_template_names?: string[];
   factory_ids?: string[];
   inline_recipe?: RecipeTemplate | null;

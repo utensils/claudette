@@ -12,6 +12,7 @@ import type {
 import { factoryErrorMessage } from "../../../utils/factoryError";
 import { Button, Icon, LoadingLabel, Surface } from "../../ui";
 import { BundleExportModal } from "../bundle/BundleExportModal";
+import { workflowRow } from "../bundle/exportRows";
 import { BundleImportModal } from "../bundle/BundleImportModal";
 import settings from "../Settings.module.css";
 import { WorkflowDetailsDialog } from "../workflows/WorkflowDetailsDialog";
@@ -176,7 +177,7 @@ export function WorkflowsSettings() {
               data-field="export"
               onClick={() =>
                 setExportInitial({
-                  workflow_ids: [w.id],
+                  workflows: [workflowRow(workflows, w)],
                   repository_id: repositoryId,
                 })
               }
@@ -258,9 +259,9 @@ export function WorkflowsSettings() {
             data-field="workflows.export"
             onClick={() =>
               setExportInitial({
-                workflow_ids: bySource("app")
+                workflows: bySource("app")
                   .filter((w) => w.definition)
-                  .map((w) => w.id),
+                  .map((w) => workflowRow(workflows, w)),
                 repository_id: repositoryId,
               })
             }
@@ -456,9 +457,11 @@ export function WorkflowsSettings() {
           onExport={
             details.definition
               ? () => {
-                  const wfId = details.id;
                   setDetails(null);
-                  setExportInitial({ workflow_ids: [wfId], repository_id: repositoryId });
+                  setExportInitial({
+                    workflows: [workflowRow(workflows, details)],
+                    repository_id: repositoryId,
+                  });
                 }
               : undefined
           }

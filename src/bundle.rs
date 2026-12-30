@@ -33,6 +33,7 @@ mod blueprint;
 mod conflict;
 #[cfg(test)]
 mod default_recipe_tests;
+mod export;
 mod names;
 
 use std::fmt;
@@ -52,6 +53,7 @@ use crate::workflow::catalog::{self as workflow_catalog};
 use crate::workflow::format::Definition as WorkflowDefinition;
 
 pub use conflict::NameHolder;
+pub use export::{BotRow, WorkflowRow};
 use names::{Naming, template_key};
 
 pub const BUNDLE_SCHEMA: &str = "claudette.bundle";
@@ -146,10 +148,17 @@ impl Default for PortableBundle {
 /// Selection of items to include when exporting a bundle.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ExportSelection {
+    /// Exports the bot each handle resolves to. Use `bots` for a listed row,
+    /// which another source may override.
     #[serde(default)]
     pub bot_handles: Vec<String>,
     #[serde(default)]
+    pub bots: Vec<BotRow>,
+    /// Exports the workflow each id resolves to, as `bot_handles` does.
+    #[serde(default)]
     pub workflow_ids: Vec<String>,
+    #[serde(default)]
+    pub workflows: Vec<WorkflowRow>,
     #[serde(default)]
     pub recipe_template_names: Vec<String>,
     #[serde(default)]
@@ -470,38 +479,11 @@ pub fn export_bundle(
     db: &Database,
     selection: &ExportSelection,
 ) -> Result<PortableBundle, BundleError> {
-    let mut bundle = PortableBundle::default();
-    let repo_id = selection.repository_id.as_deref();
-
-    if !selection.bot_handles.is_empty() {
-        let list =
-            bots::effective::list(db, repo_id).map_err(|e| BundleError::Storage(e.to_string()))?;
-        for handle in &selection.bot_handles {
-            let listed = list
-                .find(handle)
-                .ok_or_else(|| BundleError::NotFound(format!("bot {handle:?} not found")))?;
-            let bot = listed.entry.bot.clone().ok_or_else(|| {
-                BundleError::Invalid(format!("bot {handle:?} is unusable and cannot be exported"))
-            })?;
-            bundle.bots.push(bot);
-        }
-    }
-
-    if !selection.workflow_ids.is_empty() {
-        let list =
-            workflow_catalog::list(db, repo_id).map_err(|e| BundleError::Storage(e.to_string()))?;
-        for id in &selection.workflow_ids {
-            let listed = list
-                .find(id)
-                .ok_or_else(|| BundleError::NotFound(format!("workflow {id:?} not found")))?;
-            let def = listed.definition.clone().ok_or_else(|| {
-                BundleError::Invalid(format!(
-                    "workflow {id:?} is unusable and cannot be exported"
-                ))
-            })?;
-            bundle.workflows.push(def);
-        }
-    }
+    let mut bundle = PortableBundle {
+        bots: export::bots(db, selection)?,
+        workflows: export::workflows(db, selection)?,
+        ..PortableBundle::default()
+    };
 
     if !selection.recipe_template_names.is_empty() {
         let templates =
@@ -1049,8 +1031,7 @@ mod tests {
                 workflow_ids: vec!["team-pr-flow".into()],
                 recipe_template_names: vec!["Strict Rust".into()],
                 factory_ids: vec!["f-live-1".into()],
-                inline_recipe: None,
-                repository_id: None,
+                ..ExportSelection::default()
             },
         )
         .unwrap();
