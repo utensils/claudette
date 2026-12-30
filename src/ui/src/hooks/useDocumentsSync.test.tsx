@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   countDocuments: vi.fn(),
   getDocumentsAvailability: vi.fn(),
   getDocumentFacets: vi.fn(),
+  relayListReceivedDocs: vi.fn(),
+  receivedHandlers: [] as Array<(event: { payload: unknown }) => void>,
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
@@ -20,6 +22,11 @@ vi.mock("../services/tauri/documents", async (importOriginal) => ({
   countDocuments: mocks.countDocuments,
   getDocumentsAvailability: mocks.getDocumentsAvailability,
   getDocumentFacets: mocks.getDocumentFacets,
+}));
+
+vi.mock("../services/tauri/relayDocuments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../services/tauri/relayDocuments")>()),
+  relayListReceivedDocs: mocks.relayListReceivedDocs,
 }));
 
 import { DOCUMENTS_REFRESH_DELAY_MS } from "../stores/slices/documentsSlice";
@@ -44,9 +51,12 @@ const changed = {
 describe("useDocumentsSync", () => {
   beforeEach(() => {
     mocks.handlers.length = 0;
+    mocks.receivedHandlers.length = 0;
+    mocks.relayListReceivedDocs.mockReset().mockResolvedValue([]);
     mocks.unlisten.mockReset();
     mocks.listen.mockReset().mockImplementation(async (name: string, handler) => {
       if (name === "document-changed") mocks.handlers.push(handler);
+      if (name === "document-received") mocks.receivedHandlers.push(handler);
       return mocks.unlisten;
     });
     mocks.searchDocuments.mockReset().mockResolvedValue([]);
@@ -84,6 +94,42 @@ describe("useDocumentsSync", () => {
     expect(mocks.searchDocuments).not.toHaveBeenCalled();
   });
 
+  it("refreshes \"Shared with me\" on document-received, apart from the library", async () => {
+    await renderUi(<Probe />);
+    await vi.waitFor(() => expect(mocks.receivedHandlers).toHaveLength(1));
+    await vi.waitFor(() => expect(mocks.relayListReceivedDocs).toHaveBeenCalledTimes(1));
+    const searches = mocks.searchDocuments.mock.calls.length;
+    mocks.relayListReceivedDocs.mockResolvedValue([{ id: "r1" }]);
+    mocks.receivedHandlers[0]({ payload: { id: "r1", version: 1, new: true } });
+    await vi.waitFor(() => expect(mocks.relayListReceivedDocs).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(useAppStore.getState().receivedDocuments).toHaveLength(1));
+    // A received document never refreshes the user's own library.
+    expect(mocks.searchDocuments).toHaveBeenCalledTimes(searches);
+    // A conflicting copy gets its own notice, not "shared with you".
+    useAppStore.setState({ toasts: [] } as unknown as Parameters<typeof useAppStore.setState>[0]);
+    mocks.receivedHandlers[0]({ payload: { id: "r1", version: 1, new: false, conflicting: true } });
+    await vi.waitFor(() =>
+      expect(JSON.stringify(useAppStore.getState().toasts)).toContain(
+        "arrived with content that differs",
+      ),
+    );
+  });
+
+  it("reads \"Shared with me\" again when the contacts change, so trust is never stale", async () => {
+    type SetState = Parameters<typeof useAppStore.setState>[0];
+    const withContacts = (contacts: unknown[]) =>
+      ({ relayStatus: { teams: { contacts } } }) as unknown as SetState;
+    useAppStore.setState(withContacts([{ id: "c1", verified_by: "compared" }]));
+    await renderUi(<Probe />);
+    await vi.waitFor(() => expect(mocks.relayListReceivedDocs).toHaveBeenCalledTimes(1));
+    // An unrelated store change does not read again.
+    useAppStore.setState({ toasts: [] } as unknown as SetState);
+    // A refusal lands: the list (and the open detail) is read again.
+    useAppStore.setState(withContacts([{ id: "c1", verified_by: "compared", refused: true }]));
+    await vi.waitFor(() => expect(mocks.relayListReceivedDocs).toHaveBeenCalledTimes(2));
+    useAppStore.setState({ relayStatus: null } as unknown as SetState);
+  });
+
   it("subscribes once, refreshes the list on a burst of events once, and unsubscribes", async () => {
     await renderUi(<Probe />);
     await vi.waitFor(() => expect(mocks.handlers).toHaveLength(1));
@@ -102,7 +148,8 @@ describe("useDocumentsSync", () => {
     vi.useRealTimers();
 
     await cleanupUi();
-    await vi.waitFor(() => expect(mocks.unlisten).toHaveBeenCalledTimes(1));
-    expect(mocks.listen).toHaveBeenCalledTimes(1);
+    // One subscription each for document-changed and document-received.
+    await vi.waitFor(() => expect(mocks.unlisten).toHaveBeenCalledTimes(2));
+    expect(mocks.listen).toHaveBeenCalledTimes(2);
   });
 });

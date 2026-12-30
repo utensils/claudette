@@ -274,6 +274,37 @@ mod tests {
         assert_eq!(bots[1].used_by, [""; 0]);
     }
 
+    /// A repository's own `implementer` is used instead of the built-in one,
+    /// but not instead of one the app has: overwriting hides both.
+    #[test]
+    fn an_implementer_conflicts_with_the_built_in_and_the_repositorys() {
+        use crate::bots::builtin::IMPLEMENTER;
+        let (dir, db) = db_with_repository();
+        let bots = builtin_bots();
+        let bot = bots.iter().find(|b| b.handle == IMPLEMENTER).unwrap();
+        let config = serde_json::json!({ "bots": [bot] }).to_string();
+        std::fs::write(dir.path().join(".claudette.json"), &config).unwrap();
+        let preview = preview_import(&db, &config).unwrap();
+        let repository = NameHolder::Repository {
+            repository: "App".into(),
+        };
+        assert_eq!(
+            preview.bots[0].conflict_with,
+            [NameHolder::Builtin, repository]
+        );
+        let used = || {
+            let list = bots::effective::list(&db, Some("r1")).unwrap();
+            list.find(IMPLEMENTER).unwrap().source
+        };
+        assert_eq!(used(), bots::BotSource::Repository);
+        let options = BundleImportOptions {
+            conflict_resolution: ConflictResolution::Overwrite,
+            ..BundleImportOptions::default()
+        };
+        apply_import(&db, &config, &options, &|_| false).unwrap();
+        assert_eq!(used(), bots::BotSource::App);
+    }
+
     #[test]
     fn skip_and_rename_leave_built_in_and_repository_items_in_use() {
         let builtin_bot = &builtin_bots()[0].handle;

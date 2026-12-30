@@ -43,6 +43,13 @@ pub mod outcome {
 pub struct Definition {
     pub version: u32,
     pub id: String,
+    /// What people read instead of `id`. For this and every other text, see
+    /// [`text`](super::text).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// What the workflow is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// The first step's name.
     #[serde(default)]
     pub start: String,
@@ -95,6 +102,9 @@ pub enum Step {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentsStep {
+    /// What people read instead of the step's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub stage: TaskStage,
     /// Bot names. Exactly one of `use` and `choose` is set.
     #[serde(rename = "use", default, skip_serializing_if = "Vec::is_empty")]
@@ -129,6 +139,9 @@ pub struct AgentsStep {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GateStep {
+    /// What people read instead of the step's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub stage: TaskStage,
     /// The steps whose results on the current commit [`APPROVE`] rests on.
     /// Left out: every `findings` step, and every command step with
@@ -152,6 +165,9 @@ fn yes() -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandStep {
+    /// What people read instead of the step's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub stage: TaskStage,
     /// Program and arguments.
     pub run: Vec<String>,
@@ -163,6 +179,10 @@ pub struct CommandStep {
     /// forgotten `true` would release code nobody saw.
     #[serde(default = "yes")]
     pub needs_approval: bool,
+    /// How long the command may run. Checked and kept, but nothing uses it
+    /// until command steps can run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_minutes: Option<u32>,
     #[serde(default)]
     pub on: Outcomes,
 }
@@ -171,6 +191,9 @@ pub struct CommandStep {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScmStep {
+    /// What people read instead of the step's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub stage: TaskStage,
     pub action: String,
     /// As for a [`CommandStep`].
@@ -183,6 +206,9 @@ pub struct ScmStep {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EndStep {
+    /// What people read instead of the step's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub stage: TaskStage,
 }
 
@@ -251,6 +277,16 @@ impl AgentsStep {
 }
 
 impl Step {
+    pub fn title(&self) -> Option<&str> {
+        match self {
+            Self::Agents(s) => s.title.as_deref(),
+            Self::Gate(s) => s.title.as_deref(),
+            Self::Command(s) => s.title.as_deref(),
+            Self::Scm(s) => s.title.as_deref(),
+            Self::End(s) => s.title.as_deref(),
+        }
+    }
+
     pub fn stage(&self) -> TaskStage {
         match self {
             Self::Agents(s) => s.stage,

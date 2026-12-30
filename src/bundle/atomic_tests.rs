@@ -39,6 +39,38 @@ fn stored(db: &Database) -> Vec<Option<String>> {
         .collect()
 }
 
+/// An item that cannot be read is skipped by name; the others are still saved
+/// all together or not at all.
+#[test]
+fn an_unreadable_item_does_not_stop_or_split_an_import() {
+    let db = Database::open_in_memory().unwrap();
+    let mut raw: Value = serde_json::from_str(&bundle()).unwrap();
+    raw["workflows"].as_array_mut().unwrap().insert(
+        0,
+        serde_json::json!({ "version": 1, "id": "new", "steps": 1 }),
+    );
+    let raw = raw.to_string();
+    db.execute_batch(&format!(
+        "CREATE TRIGGER refuse BEFORE INSERT ON app_settings
+         WHEN NEW.key = '{}' BEGIN SELECT RAISE(ABORT, 'disk trouble'); END;",
+        SETTINGS[2]
+    ))
+    .unwrap();
+    apply_import(&db, &raw, &options(), &|_| false).unwrap_err();
+    assert_eq!(stored(&db), [None, None, None]);
+
+    db.execute_batch("DROP TRIGGER refuse").unwrap();
+    // It is not saved, so its name is still free for the readable one.
+    let preview = preview_import(&db, &raw).unwrap();
+    assert_eq!(preview.unreadable.len(), 1);
+    assert!(!preview.workflows[0].conflict);
+    let result = apply_import(&db, &raw, &options(), &|_| false).unwrap();
+    assert_eq!(result.imported_bots, ["new"]);
+    assert_eq!(result.imported_workflows, ["new"]);
+    assert_eq!(result.skipped_workflows, ["new"]);
+    assert_eq!(result.warnings.len(), 1);
+}
+
 #[test]
 fn a_write_that_fails_undoes_the_ones_before_it() {
     let db = Database::open_in_memory().unwrap();

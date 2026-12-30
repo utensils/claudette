@@ -12,6 +12,7 @@ import type {
   BundleImportResult,
   FactoryBlueprint,
   RecipeTemplateImportPreview,
+  UnreadableItem,
   WorkflowImportPreview,
 } from "../../../types/bundle";
 import type { WorkflowStep } from "../../../types/workflowDefinitions";
@@ -171,7 +172,9 @@ describe("the import preview", () => {
       issues: [bad],
       bot: { ...BOT, instructions: { ...BOT.instructions, inline: bad, skill: bad } },
     });
-    const flow = { ...WORKFLOW, id: bad, issues: [bad] };
+    const definition = { ...WORKFLOW.definition, title: bad, description: bad };
+    const flow = { ...WORKFLOW, id: bad, issues: [bad], definition };
+    const unreadable: UnreadableItem = { kind: "bot", name: bad, position: 1, issues: [bad] };
     const tpl = template(bad, { default_change: "becomes_default", issues: [bad] });
     const blueprint = { name: bad, goal: bad, tasks: [] } as unknown as FactoryBlueprint;
     const factory = {
@@ -184,7 +187,13 @@ describe("the import preview", () => {
       blueprint,
     };
     await open(
-      makePreview({ bots: [bot], workflows: [flow], recipe_templates: [tpl], factories: [factory] }),
+      makePreview({
+        bots: [bot],
+        workflows: [flow],
+        recipe_templates: [tpl],
+        factories: [factory],
+        unreadable: [unreadable],
+      }),
     );
     const shown = () => document.body.textContent!;
     const raw = /\u202e|\u200b|\u200d|\u{e0041}|\u3164/u;
@@ -229,6 +238,25 @@ describe("the import preview", () => {
     expect(texts("bot.renamed")).toHaveLength(1);
     await choose("Overwrite");
     expect(texts("bot.renamed")).toEqual([]);
+  });
+
+  it("shows a workflow's title and description beside its conflict and what can't be read", async () => {
+    const definition = { ...WORKFLOW.definition, title: "Ship it", description: "Runs make." };
+    const unreadable: UnreadableItem = {
+      kind: "workflow",
+      name: "broken",
+      position: 2,
+      issues: ["missing field `steps`"],
+    };
+    await open(
+      makePreview({ workflows: [{ ...WORKFLOW, definition }], unreadable: [unreadable] }),
+    );
+    expect(texts("workflow.title")).toEqual(["Ship it"]);
+    expect(texts("workflow.description")).toEqual(["Runs make."]);
+    expect(texts("conflict")).toEqual(["Same name in App"]);
+    const group = document.querySelector('[data-testid="bundle-import-unreadable"]')!;
+    expect(group.textContent).toContain("broken");
+    expect(group.textContent).toContain("missing field `steps`");
   });
 
   it("names the repositories whose names it could not check", async () => {

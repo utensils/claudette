@@ -107,11 +107,22 @@ export interface FactoryBlueprintImportPreview {
   blueprint: FactoryBlueprint;
 }
 
+/** An item that could not be read. It is never imported. */
+export interface UnreadableItem {
+  kind: "bot" | "workflow" | "recipe_template" | "factory";
+  name: string | null;
+  /** Its place among the bundle's items of this kind, from 1. */
+  position: number;
+  issues: string[];
+}
+
 export interface BundleImportPreview {
   bots: BotImportPreview[];
   workflows: WorkflowImportPreview[];
   recipe_templates: RecipeTemplateImportPreview[];
   factories: FactoryBlueprintImportPreview[];
+  unreadable: UnreadableItem[];
+  /** Without the unreadable ones. */
   total_items: number;
   has_errors: boolean;
   /** Repositories not read in full, so names they use may not be marked as conflicts. */

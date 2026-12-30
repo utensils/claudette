@@ -50,5 +50,11 @@ describe("workflowModel", () => {
         target: "missing",
       }),
     ).toContain('unknown step "missing"');
+    expect(
+      formatWorkflowError({ code: "bad_text", field: "title", problem: "too_long", max: 80 }),
+    ).toBe("title is longer than 80 characters");
+    expect(
+      formatWorkflowError({ code: "bad_text", step: "plan", field: "title", problem: "blank" }),
+    ).toBe('Step "plan": title is empty; leave it out instead');
   });
 });

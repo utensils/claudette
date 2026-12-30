@@ -46,6 +46,7 @@ const app = (bot: Bot, over: Partial<ListedBot> = {}): ListedBot => ({
   bot,
   issues: [],
   shadowed_by: null,
+  unavailable: null,
   approval: "not_needed",
   access: bot.permission,
   fingerprint: null,
@@ -197,6 +198,34 @@ it("opens the row that was clicked when two bots share a handle", async () => {
   await click(mustField("details", document.querySelectorAll<HTMLElement>('[data-bot="repository:twin"]')[1]));
   expect(document.querySelector('[data-testid="bot-details"]')!.textContent).toContain("Second.");
   expect(field("approve")).toBeNull();
+});
+
+describe("a built-in the repository's own bot stands before", () => {
+  const implementer = (unavailable: ListedBot["unavailable"]): ListedBot => ({
+    ...builtin(makeBot("implementer")),
+    access: null,
+    unavailable,
+  });
+
+  it("offers to withdraw the approval that is left of a bot that is gone", async () => {
+    stored = [implementer("approval_left")];
+    await mount();
+    expect(rowOf("builtin:implementer").textContent).toContain("can't be found now");
+    stored = [builtin(makeBot("implementer"))];
+    await click(mustField("revoke", rowOf("builtin:implementer")));
+    await flush();
+    expect(mocks.revokeRepositoryBotApproval).toHaveBeenCalledWith("r1", "implementer");
+    expect(text()).toContain("Withdrew the approval of IMPLEMENTER.");
+    expect(field("revoke")).toBeNull();
+  });
+
+  it("says it is not available while the repository's bots cannot be read", async () => {
+    stored = [implementer("repository_unreadable")];
+    mocks.listBots.mockResolvedValue({ bots: stored, repository_problem: "bad json" });
+    await mount();
+    expect(rowOf("builtin:implementer").textContent).toContain("its bots can't be read");
+    expect(field("revoke")).toBeNull();
+  });
 });
 
 describe("when the bots cannot be read after an action", () => {

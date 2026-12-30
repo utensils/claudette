@@ -88,7 +88,7 @@ fn exported_workflow(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bots::builtin::builtin_bots;
+    use crate::bots::builtin::{IMPLEMENTER, builtin_bots};
     use crate::bots::store;
     use crate::bundle::export_bundle;
     use crate::workflow::catalog::builtin_workflows;
@@ -118,5 +118,36 @@ mod tests {
         let mine = export("app");
         assert_eq!(mine.bots, [my_bot]);
         assert_eq!(mine.workflows, [my_flow]);
+    }
+
+    /// In a repository with its own `implementer`, the built-in one is not in
+    /// use, and is listed after it.
+    #[test]
+    fn exports_the_built_in_implementer_a_repository_replaces() {
+        let builtin = builtin_bots().into_iter().find(|b| b.handle == IMPLEMENTER);
+        let builtin = builtin.unwrap();
+        let mut theirs = builtin.clone();
+        theirs.name = "Theirs".into();
+        let dir = tempfile::tempdir().unwrap();
+        let config = serde_json::json!({ "bots": [theirs] }).to_string();
+        std::fs::write(dir.path().join(".claudette.json"), config).unwrap();
+        let db = Database::open_in_memory().unwrap();
+        db.insert_repository(&crate::db::test_support::make_repo(
+            "r1",
+            dir.path().to_str().unwrap(),
+            "App",
+        ))
+        .unwrap();
+        let export = |selection: serde_json::Value| {
+            let selection = serde_json::from_value(selection).unwrap();
+            export_bundle(&db, &selection).unwrap().bots
+        };
+        for (source, expected) in [("builtin", &builtin), ("repository", &theirs)] {
+            let row = serde_json::json!({ "source": source, "handle": IMPLEMENTER });
+            let selection = serde_json::json!({ "bots": [row], "repository_id": "r1" });
+            assert_eq!(export(selection), [expected.clone()]);
+        }
+        let effective = serde_json::json!({ "bot_handles": [IMPLEMENTER], "repository_id": "r1" });
+        assert_eq!(export(effective), [theirs]);
     }
 }

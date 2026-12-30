@@ -52,6 +52,7 @@
     "spend_none": "—",
     "spend_estimated": "{{amount}} gesch.",
     "capacity": "Worker",
+    "paused_starter_removed": "Pausiert, weil die Person, die diese Fabrik gestartet hat, keinen Zugriff mehr auf diesen Rechner hat. Setze sie fort, um weiterzumachen.",
     "wakes_held": "Lead von dir gestoppt; Weckrufe angehalten, bis du dem Lead schreibst oder fortsetzt.",
     "budget_held": "Budget erreicht ({{spent}} von {{budget}}). Es startet keine neue Arbeit und der Lead wird nicht mehr geweckt. Zum Fortsetzen das Budget im Terminal erhöhen:",
     "budget_held_clear": "oder aufheben mit",

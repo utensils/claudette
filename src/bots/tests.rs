@@ -249,17 +249,32 @@ fn validation_reports_each_problem() {
 }
 
 #[test]
-fn builtin_bots_are_valid_read_only_and_include_a_reviewer() {
+fn builtin_bots_are_valid_and_only_the_implementer_edits_files() {
     let bots = builtin::builtin_bots();
-    assert!(bots.iter().any(|b| b.handle == "reviewer"));
     let mut handles: Vec<_> = bots.iter().map(|b| model::handle_key(&b.handle)).collect();
     handles.sort();
     handles.dedup();
     assert_eq!(handles.len(), bots.len());
     for bot in &bots {
         assert_eq!(model::validate(bot), [], "{}", bot.handle);
-        assert_eq!(bot.permission, BotPermission::Review, "{}", bot.handle);
     }
+    let access: Vec<_> = bots
+        .iter()
+        .map(|b| (b.handle.as_str(), b.permission))
+        .collect();
+    assert_eq!(
+        access,
+        [
+            ("reviewer", BotPermission::Review),
+            ("security-reviewer", BotPermission::Review),
+            ("docs-reviewer", BotPermission::Review),
+            ("planner", BotPermission::Review),
+            ("implementer", BotPermission::Standard),
+        ]
+    );
+    let text = bots[4].instructions.inline.as_deref().unwrap();
+    assert!(text.contains("Do not commit, push"));
+    assert!(text.contains("could not run under `unverified`"));
 }
 
 #[test]
@@ -547,6 +562,103 @@ fn the_effective_list_marks_each_bot_with_its_source_and_the_winner_of_a_clash()
     assert_eq!(json["handle"], "deploy");
     assert_eq!(json["approval"], "needed");
     assert_eq!(json["access"], Value::Null);
+}
+
+/// A repository could have an `implementer` before the app did.
+#[test]
+fn a_repositorys_implementer_is_not_replaced_by_the_built_in() {
+    let f = fixture();
+    let run = f.check_trusted("implementer").unwrap();
+    assert_eq!(run.source(), BotSource::Builtin);
+    assert_eq!(run.permission(), BotPermission::Standard);
+
+    f.write_bots(json!([repo_bot("Implementer")]));
+    let list = f.list();
+    assert_eq!(
+        list.find("implementer").unwrap().source,
+        BotSource::Repository
+    );
+    let builtin = list
+        .bots
+        .iter()
+        .find(|b| b.source == BotSource::Builtin && b.entry.handle == "implementer")
+        .unwrap();
+    assert_eq!(builtin.shadowed_by, Some(BotSource::Repository));
+
+    // It needs what any repository bot needs, and until then neither runs.
+    assert!(matches!(
+        f.check_trusted("implementer"),
+        Err(BotRefusal::NeedsApproval { .. })
+    ));
+    f.approve("Implementer", BotPermission::Review);
+    let run = f.check_trusted("implementer").unwrap();
+    assert_eq!(run.source(), BotSource::Repository);
+    assert_eq!(run.permission(), BotPermission::Review);
+    assert!(matches!(
+        f.check("implementer", WorkspaceTrust::Untrusted),
+        Err(BotRefusal::WorkspaceNotTrusted { .. })
+    ));
+
+    // The owner's own wins over both.
+    create(&f.db, bot("implementer")).unwrap();
+    let run = f.check_trusted("implementer").unwrap();
+    assert_eq!(run.source(), BotSource::App);
+}
+
+/// The file that cannot be read may define one.
+#[test]
+fn the_built_in_implementer_does_not_run_while_the_repositorys_bots_are_unreadable() {
+    let f = fixture();
+    f.write_config("{nope");
+    let list = f.list();
+    let builtin = list.find("implementer").unwrap();
+    assert_eq!(builtin.access, None);
+    assert_eq!(builtin.unavailable, Some(Unavailable::RepositoryUnreadable));
+    assert!(matches!(
+        f.check_trusted("implementer"),
+        Err(BotRefusal::Unreadable { .. })
+    ));
+}
+
+/// The owner approved a read-only bot; another branch must not turn a call of it
+/// into a call of one that edits files.
+#[test]
+fn the_built_in_implementer_does_not_replace_an_approved_bot_that_is_gone() {
+    let f = fixture();
+    for (gone, bots) in [
+        ("removed", json!([])),
+        (
+            "unreadable handle",
+            json!([{ "handle": 7, "instructions": { "inline": "Look." } }]),
+        ),
+    ] {
+        f.write_bots(json!([repo_bot("Implementer")]));
+        f.approve("Implementer", BotPermission::Review);
+        f.write_bots(bots);
+        let list = f.list();
+        let builtin = list.find("implementer").unwrap();
+        assert_eq!(builtin.source, BotSource::Builtin, "{gone}");
+        assert_eq!(builtin.access, None, "{gone}");
+        assert_eq!(builtin.unavailable, Some(Unavailable::ApprovalLeft));
+        assert_eq!(
+            f.check_trusted("implementer"),
+            Err(BotRefusal::ApprovedBotGone {
+                handle: "implementer".into()
+            }),
+            "{gone}"
+        );
+
+        // Withdrawing it by the built-in's handle is enough.
+        approval::revoke(&f.db, REPO, "implementer").unwrap();
+        assert_eq!(f.list().find("implementer").unwrap().unavailable, None);
+        let run = f.check_trusted("implementer").unwrap();
+        assert_eq!(run.source(), BotSource::Builtin, "{gone}");
+    }
+    // Only for the handle that yields: the others were never the repository's.
+    f.write_bots(json!([repo_bot("reviewer")]));
+    f.approve("reviewer", BotPermission::Review);
+    f.write_bots(json!([]));
+    assert!(f.check_trusted("reviewer").is_ok());
 }
 
 #[test]
@@ -1125,7 +1237,7 @@ fn a_review_workspace_lists_no_bot_that_can_edit_files() {
     assert_eq!(list("plain"), all);
     let mut expected = all;
     expected.retain(|b| {
-        let gone = ["fixer", "root", "patch"].contains(&b.entry.handle.as_str())
+        let gone = ["fixer", "root", "patch", "implementer"].contains(&b.entry.handle.as_str())
             || (b.source == BotSource::App && b.entry.handle == "reviewer");
         !gone
     });

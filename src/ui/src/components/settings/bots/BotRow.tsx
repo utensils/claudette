@@ -78,6 +78,9 @@ export function BotRow({
           )}
         </div>
         {listed.shadowed_by && <p className={styles.rowText}>{t(SHADOW_KEY[listed.shadowed_by])}</p>}
+        {listed.unavailable && !listed.shadowed_by && (
+          <p className={styles.rowText}>{t(`bots_unavailable_${listed.unavailable}`)}</p>
+        )}
         {listed.issues.map((issue, i) => (
           <p key={i} className={styles.fieldError}>
             {botIssueText(issue, t)}
@@ -115,7 +118,7 @@ export function BotRow({
                 {approvable ? t("bots_review") : t("bots_view")}
               </Button>
             )}
-            {approval === "approved" && (
+            {(approval === "approved" || listed.unavailable === "approval_left") && (
               <Button
                 size="sm"
                 data-field="revoke"

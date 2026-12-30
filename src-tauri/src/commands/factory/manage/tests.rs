@@ -20,6 +20,13 @@ use claudette::ops::workspace::{self as ops_workspace, ArchiveParams, CreatePara
 
 use super::*;
 
+mod starters;
+
+/// The person at this machine.
+fn by_owner() -> ResumedBy {
+    ResumedBy::Starter(claudette::factory::starter::Starter::Local)
+}
+
 // ----- fixture -----
 
 struct Fixture {
@@ -41,6 +48,11 @@ impl Fixture {
             worktree_base: self.worktrees.path().to_path_buf(),
             ..TestHost::default()
         }
+    }
+
+    /// A hold for creating a workspace outside a factory's own path.
+    fn hold(&self) -> WorkspaceHold {
+        WorkspaceHold::begin(&self.db_path, &self.repo.id).unwrap()
     }
 
     fn input(&self, name: &str) -> CreateFactoryInput {
@@ -131,6 +143,9 @@ struct TestHost {
     archived: Mutex<Vec<String>>,
     /// Kept only when a test asks for it, like the app's.
     membership: Option<claudette::factory::membership::Membership>,
+    /// At each checkpoint: whether a paired Collaborator's prompt into the
+    /// new lead workspace's chat was refused.
+    remote_prompt_refused: Mutex<Vec<(CreateStep, bool)>>,
 }
 
 impl TestHost {
@@ -146,7 +161,7 @@ impl FactoryHost for TestHost {
 
     async fn create_lead_workspace(
         &self,
-        repository_id: &str,
+        hold: &WorkspaceHold,
         name: &str,
         branch_name_override: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace> {
@@ -156,7 +171,7 @@ impl FactoryHost for TestHost {
             &NoopHooks,
             &self.worktree_base,
             CreateParams {
-                repo_id: repository_id,
+                repo_id: hold.repository_id(),
                 name,
                 branch_prefix: "test/",
                 input_values: None,
@@ -267,6 +282,28 @@ impl FactoryHost for TestHost {
     }
 
     fn checkpoint(&self, step: CreateStep) -> Result<(), String> {
+        if let Some(workspace_id) = self.created().last() {
+            let chat = Database::open(&self.db_path)
+                .unwrap()
+                .list_chat_sessions_for_workspace(workspace_id, false)
+                .unwrap()
+                .remove(0);
+            let refused = claudette::remote_access::factory_sessions::check_factory_prompt(
+                &claudette::remote_access::CallerContext::paired_session(
+                    "s",
+                    "phone",
+                    claudette::remote_access::Role::Collaborator,
+                ),
+                &self.db_path,
+                "send_chat_message",
+                &serde_json::json!({ "chat_session_id": chat.id }),
+            )
+            .is_err();
+            self.remote_prompt_refused
+                .lock()
+                .unwrap()
+                .push((step, refused));
+        }
         if self.fail_at == Some(step) {
             Err(format!("injected failure at {step:?}"))
         } else {
@@ -704,7 +741,9 @@ async fn lifecycle_commands_change_status_and_refuse_what_core_refuses() {
     let db = fx.db();
     let id = &factory.id;
     assert_eq!(
-        resume_factory_with(&host, id).unwrap_err().code,
+        resume_factory_with(&host, id, &by_owner())
+            .unwrap_err()
+            .code,
         "illegal_factory_status"
     );
     assert_eq!(
@@ -716,7 +755,7 @@ async fn lifecycle_commands_change_status_and_refuse_what_core_refuses() {
         "a refused resume wakes nobody"
     );
     assert_eq!(
-        resume_factory_with(&host, id).unwrap().status,
+        resume_factory_with(&host, id, &by_owner()).unwrap().status,
         FactoryStatus::Active
     );
     // Wakes held while paused go out on resume (T6b).
@@ -776,7 +815,7 @@ fn start_worker(db: &Database, factory: &Factory) -> String {
 /// A worker workspace for `task`, created and attached like a spawn would.
 async fn attach_worker(fx: &Fixture, host: &TestHost, task: &FactoryTask, name: &str) -> String {
     let ws = host
-        .create_lead_workspace(&fx.repo.id, name, None)
+        .create_lead_workspace(&fx.hold(), name, None)
         .await
         .unwrap();
     state::attach_workspace(&fx.db(), &task.id, &ws.workspace_id).unwrap();
@@ -1155,7 +1194,7 @@ async fn the_ci_guard_covers_running_factories_only() {
     let task = &state::list_tasks(&db, &factory.id).unwrap()[0];
     let worker = attach_worker(&fx, &host, task, "worker-a").await;
     let plain = host
-        .create_lead_workspace(&fx.repo.id, "plain", None)
+        .create_lead_workspace(&fx.hold(), "plain", None)
         .await
         .unwrap()
         .workspace_id;
@@ -1216,6 +1255,50 @@ async fn an_unreadable_repo_config_is_refused_before_any_workspace_exists() {
     assert!(host.created().is_empty());
 }
 
+/// The lead's chat exists before the factory's rows do (in the app the
+/// setup script runs in between). A non-owner's remote prompt into it is
+/// refused from the moment the workspace exists, and the hold that does it
+/// is gone once the creation ends, whether it worked or not.
+#[tokio::test]
+async fn a_remote_prompt_during_the_lead_workspaces_setup_is_refused() {
+    let fx = fixture().await;
+    let held = |fx: &Fixture| {
+        fx.db()
+            .factory_is_creating_workspace_in(&fx.repo.id)
+            .unwrap()
+    };
+
+    let (host, factory) = created(&fx, "F", &["a"]).await;
+    assert_eq!(
+        *host.remote_prompt_refused.lock().unwrap(),
+        [
+            (CreateStep::WorkspaceCreated, true),
+            (CreateStep::FactoryWritten, true)
+        ]
+    );
+    assert!(!held(&fx));
+    // Still closed afterwards: the lead run names the chat now.
+    let lead = lead_run(&fx.db(), &factory).chat_session_id.unwrap();
+    assert!(
+        claudette::remote_access::factory_sessions::factory_closure(&fx.db(), &lead)
+            .unwrap()
+            .is_some()
+    );
+
+    let failing = TestHost {
+        fail_at: Some(CreateStep::WorkspaceCreated),
+        ..fx.host()
+    };
+    create_factory_with(&failing, fx.input("Doomed"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        *failing.remote_prompt_refused.lock().unwrap(),
+        [(CreateStep::WorkspaceCreated, true)]
+    );
+    assert!(!held(&fx));
+}
+
 #[tokio::test]
 async fn one_creation_at_a_time_per_repository() {
     let fx = fixture().await;
@@ -1273,7 +1356,7 @@ async fn every_mutating_command_announces_its_factory_once() {
     reorder_factory_backlog_with(&host, &id, &ids).unwrap();
     complete_factory_owner_action_with(&host, &id, action.id, None).unwrap();
     pause_factory_with(&host, &id).unwrap();
-    resume_factory_with(&host, &id).unwrap();
+    resume_factory_with(&host, &id, &by_owner()).unwrap();
     complete_factory_with(&host, &id).await.unwrap();
     archive_factory_with(&host, &id, false).await.unwrap();
     expected += 9;
@@ -1604,7 +1687,7 @@ mod start {
     /// An ordinary chat of the fixture's repository, with some history.
     async fn chat_with_history(fx: &Fixture, host: &TestHost) -> String {
         let ws = host
-            .create_lead_workspace(&fx.repo.id, "planning", None)
+            .create_lead_workspace(&fx.hold(), "planning", None)
             .await
             .unwrap();
         let db = fx.db();
@@ -1631,6 +1714,7 @@ mod start {
                 cache_read_tokens: None,
                 cache_creation_tokens: None,
                 scheduled_task_id: None,
+                author: None,
             })
             .unwrap();
         }

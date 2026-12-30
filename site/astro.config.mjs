@@ -113,6 +113,7 @@ export default defineConfig({
             { slug: 'features/bots' },
             { slug: 'features/decision-plugins' },
             { slug: 'features/workflows' },
+            { slug: 'features/workflow-files' },
             { slug: 'features/agent-scheduling' },
             { slug: 'features/documents' },
             { slug: 'features/rich-blocks' },
@@ -140,6 +141,8 @@ export default defineConfig({
             { slug: 'features/remote-workspaces' },
             { slug: 'features/mobile-app' },
             { slug: 'features/cli-client' },
+            { slug: 'features/relay' },
+            { slug: 'features/sharing-documents' },
           ],
         },
         {

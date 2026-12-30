@@ -1,0 +1,53 @@
+.chip {
+  --swatch: var(--model-other);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px 1px 6px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  font-size: calc(11.5rem / 17);
+  font-weight: 500;
+  line-height: calc(18rem / 17);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.inherited {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.chip[data-family="opus"]   { --swatch: var(--model-opus); }
+.chip[data-family="sonnet"] { --swatch: var(--model-sonnet); }
+.chip[data-family="haiku"]  { --swatch: var(--model-haiku); }
+.chip[data-family="fable"]  { --swatch: var(--model-fable); }
+
+.swatch {
+  display: block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+  background: var(--swatch);
+}
+
+.effort {
+  margin-left: 2px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: calc(10.5rem / 17);
+  font-weight: 400;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

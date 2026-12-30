@@ -140,6 +140,33 @@ mod tests {
         assert_eq!(again, Err(WorkflowCatalogError::NotFound("mine".into())));
     }
 
+    /// Text people read is part of a version, like the steps.
+    #[test]
+    fn a_new_title_description_or_time_limit_is_a_new_version() {
+        let db = Database::open_in_memory().unwrap();
+        let mut def = workflow(1);
+        let mut read = save(&db, "mine", Expected::Nothing, &def).unwrap();
+        let edits: [fn(&mut Definition); 3] = [
+            |d| d.title = Some("New title".into()),
+            |d| d.description = Some("New description.".into()),
+            |d| {
+                let command = d.steps.values_mut().find_map(|step| match step {
+                    Step::Command(step) => Some(step),
+                    _ => None,
+                });
+                command.unwrap().timeout_minutes = Some(45);
+            },
+        ];
+        for edit in edits {
+            edit(&mut def);
+            let saved = save(&db, "mine", Expected::Revision(&read), &def).unwrap();
+            assert_ne!(saved, read);
+            assert!(changed(save(&db, "mine", Expected::Revision(&read), &def)));
+            assert_eq!(stored(&db).definition.as_ref(), Some(&def));
+            read = saved;
+        }
+    }
+
     #[test]
     fn a_rename_never_replaces_another_workflow() {
         let db = Database::open_in_memory().unwrap();

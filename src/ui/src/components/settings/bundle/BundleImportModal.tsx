@@ -12,8 +12,10 @@ import type {
   BundleImportResult,
   ConflictResolution,
   FactoryBlueprint,
+  UnreadableItem,
 } from "../../../types/bundle";
 import { factoryErrorMessage } from "../../../utils/factoryError";
+import { workflowTitle } from "../../../utils/readableName";
 import { revealHidden } from "../../../utils/revealInvisible";
 import { Modal } from "../../modals/Modal";
 import { Button, Icon, SegmentedControl } from "../../ui";
@@ -33,6 +35,14 @@ import {
   type DefaultRecipeAnswer,
 } from "./DefaultRecipeChoice";
 import styles from "./BundleModals.module.css";
+
+/** The badges of the readable items, so both groups name a kind alike. */
+const KIND_BADGE = {
+  bot: "bot",
+  workflow: "workflow",
+  recipe_template: "recipe template",
+  factory: "factory blueprint",
+} as const satisfies Record<UnreadableItem["kind"], string>;
 
 interface BundleImportModalProps {
   onClose: () => void;
@@ -268,7 +278,17 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
             {preview.workflows.map((wf, idx) => (
               <div key={`wf:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
-                  <span className={styles.mono}>{revealHidden(wf.id)}</span>
+                  <div>
+                    <strong data-field="workflow.title">
+                      {revealHidden(workflowTitle(wf.definition))}
+                    </strong>{" "}
+                    <span className={styles.mono}>{revealHidden(wf.id)}</span>
+                    {wf.definition.description && (
+                      <p className={styles.hint} data-field="workflow.description">
+                        {revealHidden(wf.definition.description)}
+                      </p>
+                    )}
+                  </div>
                   <div className={styles.badges}>
                     <span className={styles.badge}>workflow</span>
                     <span className={styles.badge}>{wf.step_count} steps</span>
@@ -327,6 +347,30 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                 <Problems messages={bp.issues} />
               </div>
             ))}
+
+            {preview.unreadable.length > 0 && (
+              <div className={styles.group} role="alert" data-testid="bundle-import-unreadable">
+                <h3 className={styles.groupTitle}>
+                  {t("bundle_unreadable_heading", "Can't be read and will be skipped ({{count}})", {
+                    count: preview.unreadable.length,
+                  })}
+                </h3>
+                {preview.unreadable.map((item) => (
+                  <div key={`${item.kind}:${item.position}`} className={styles.previewItem}>
+                    <div className={styles.previewRow}>
+                      <span className={styles.mono}>
+                        {(item.name && revealHidden(item.name)) ??
+                          t("bundle_unreadable_unnamed", "Item {{position}}, without a name", {
+                            position: item.position,
+                          })}
+                      </span>
+                      <span className={styles.badge}>{KIND_BADGE[item.kind]}</span>
+                    </div>
+                    <Problems messages={item.issues} />
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -381,7 +425,13 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
             <Button
               size="sm"
               variant="primary"
-              disabled={!upToDate || importing || Boolean(defaultCandidate && !defaultAnswer)}
+              disabled={
+                !upToDate ||
+                !preview ||
+                preview.total_items === 0 ||
+                importing ||
+                Boolean(defaultCandidate && !defaultAnswer)
+              }
               data-field="bundle-import.apply"
               onClick={() => void handleImport()}
             >

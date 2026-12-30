@@ -57,6 +57,9 @@ async fn apply_app_setting_side_effects(
     app: &AppHandle,
     state: &AppState,
 ) -> Result<(), String> {
+    // A per-chat plan-mode or model choice is now newer than the last turn's.
+    state.turn_settings.setting_changed(&key, Some(&value));
+
     // If updating worktree base dir, also update in-memory state.
     if key == "worktree_base_dir" {
         let mut dir = state.worktree_base_dir.write().await;
@@ -140,7 +143,9 @@ pub async fn delete_app_setting(key: String, state: State<'_, AppState>) -> Resu
     claudette::bots::refuse_reserved_setting(&key)?;
     claudette::workflow::catalog::refuse_reserved_setting(&key)?;
     let db = Database::open(&state.db_path).map_err(|e| e.to_string())?;
-    db.delete_app_setting(&key).map_err(|e| e.to_string())
+    db.delete_app_setting(&key).map_err(|e| e.to_string())?;
+    state.turn_settings.setting_changed(&key, None);
+    Ok(())
 }
 
 #[tauri::command]

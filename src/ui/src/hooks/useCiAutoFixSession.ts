@@ -68,6 +68,9 @@ export function useCiAutoFixSession() {
             undefined,
             disable1mContext || undefined,
             backend_id ?? undefined,
+            undefined,
+            undefined,
+            /* appSent */ true,
           );
 
           if (active) {
@@ -79,7 +82,7 @@ export function useCiAutoFixSession() {
             if (model) store.setSelectedModel(session_id, model, backend_id ?? undefined);
             else if (backend_id) store.setSelectedModelProvider(session_id, backend_id);
             const known = await loadWorkspaceTurn(workspace_id);
-            store.returnQueuedMessage(session_id, { id: crypto.randomUUID(), content: prompt }, !known);
+            store.returnQueuedMessage(session_id, { id: crypto.randomUUID(), content: prompt, appSent: true }, !known);
             return;
           }
           console.error("CI auto-fix session creation failed:", e);

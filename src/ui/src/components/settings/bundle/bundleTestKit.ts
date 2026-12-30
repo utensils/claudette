@@ -8,6 +8,7 @@ export function makePreview(over: Partial<BundleImportPreview> = {}): BundleImpo
     workflows: [],
     recipe_templates: [],
     factories: [],
+    unreadable: [],
     has_errors: false,
     unreadable_repositories: [],
     ...over,

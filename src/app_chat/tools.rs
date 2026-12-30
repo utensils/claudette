@@ -347,7 +347,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "properties": {
                     "definition": {
                         "type": "object",
-                        "description": "Workflow definition JSON object with `version: 1`, `id`, `start`, optional `defaults`, and `steps`."
+                        "description": "Workflow definition JSON object with `version: 1`, `id`, `start`, optional `title` (up to 80 characters), `description` (up to 300) and `defaults`, and `steps`. Give the workflow a title and description, and each step a short `title`, so people can read it."
                     },
                     "base_revision": {
                         "type": "string",

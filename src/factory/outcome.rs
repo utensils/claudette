@@ -14,9 +14,18 @@ use crate::model::{
 pub(crate) enum CreateFactoryOutcome {
     Created(Box<Factory>),
     WorkspaceMissing,
-    WrongRepository { workspace_repository_id: String },
-    AlreadyLead { factory_id: String },
-    AlreadyWorker { factory_id: String, task_id: String },
+    WrongRepository {
+        workspace_repository_id: String,
+    },
+    AlreadyLead {
+        factory_id: String,
+    },
+    AlreadyWorker {
+        factory_id: String,
+        task_id: String,
+    },
+    /// The person creating it has no whole-machine grant any more.
+    StarterWithoutAccess,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +36,9 @@ pub(crate) enum FactoryStatusOutcome {
     /// Refused: this many runs are unsettled; nothing written.
     ActiveRuns(i64),
     NotFound,
+    /// A resume, and the person it would run for has no whole-machine
+    /// grant any more; nothing written.
+    StarterWithoutAccess,
 }
 
 #[derive(Debug, Clone, PartialEq)]

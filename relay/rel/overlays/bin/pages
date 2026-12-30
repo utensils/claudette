@@ -1,0 +1,8 @@
+#!/bin/sh
+# Operator page commands (PROTOCOL.md 22.6):
+#   bin/pages reports             reported pages, counts and stored reports
+#   bin/pages takedown PAGE_ID    take a page down; it answers 410 until it expires
+set -eu
+
+cd -P -- "$(dirname -- "$0")"
+RELAY_PAGES_ARGS="$*" exec ./claudette_relay eval ClaudetteRelay.PagesCli.release_main

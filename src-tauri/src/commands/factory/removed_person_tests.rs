@@ -1,0 +1,109 @@
+//! Stopping the factory runs a removed person started (#1210).
+
+use claudette::factory::lead_hold::wakes_held;
+use claudette::remote_access::{CallerContext, Role, scope::Scope};
+
+use super::*;
+use crate::remote_host::desktop_started_runs;
+
+/// The caller the relay cleans up as after a revoke.
+fn cleanup_caller() -> CallerContext {
+    let machine = Arc::new(Scope::Machine);
+    let mut caller =
+        CallerContext::relay_session("r", "laptop", Role::Owner, machine, "dev", "acct");
+    caller.host_cleanup = true;
+    caller
+}
+
+/// The runs are read out of what the factory calls really return, so a
+/// changed result shape fails here instead of leaving runs untracked.
+#[tokio::test]
+async fn the_started_runs_are_read_from_each_calls_result() {
+    let f = fx();
+    let (task, worker) = f.spawned("Add login").await;
+    let worker_id = worker.run.id.clone();
+    let one = serde_json::to_value(&worker).unwrap();
+    for method in ["factory_run_spawn", "factory_run_resume"] {
+        assert_eq!(
+            desktop_started_runs(method, &one),
+            std::slice::from_ref(&worker_id),
+            "{method}"
+        );
+    }
+    submit_report_with(
+        &f.host,
+        &worker.chat_session_id,
+        worker_report("done", None),
+    )
+    .unwrap();
+    let input = SpawnReviewInput {
+        factory_id: f.factory.id.clone(),
+        task_id: task.id.clone(),
+        ..Default::default()
+    };
+    let reviews = spawn_review_with(&f.host, input).await.unwrap();
+    let ids: Vec<String> = reviews.iter().map(|r| r.run.id.clone()).collect();
+    assert!(!ids.is_empty());
+    let round = serde_json::to_value(&reviews).unwrap();
+    assert_eq!(desktop_started_runs("factory_review_spawn", &round), ids);
+
+    // Reading or stopping a run does not make it the caller's.
+    for method in ["factory_run_stop", "factory_run_report", "factory_runs"] {
+        assert!(desktop_started_runs(method, &one).is_empty(), "{method}");
+        assert!(desktop_started_runs(method, &round).is_empty(), "{method}");
+    }
+}
+
+/// The stop settles only the named run and stops its agent. It is not the
+/// owner's: the lead's wakes are not held.
+#[tokio::test]
+async fn the_cleanup_stops_only_the_named_run_and_does_not_hold_the_lead() {
+    let f = fx();
+    let (_, theirs) = f.spawned("theirs").await;
+    let (_, mine) = f.spawned("mine").await;
+    let stop = stop_run_with(&f.host, &theirs.run.id, Some("no access".into()));
+    let settled = as_remote_caller(&cleanup_caller(), stop).await.unwrap();
+    assert!(settled.newly_settled);
+    assert_eq!(f.run(&theirs.run.id).status, RunStatus::Stopped);
+    assert_eq!(f.run(&mine.run.id).status, RunStatus::Running);
+    assert_eq!(f.run(&f.lead_run.id).status, RunStatus::Running);
+    assert!(!wakes_held(&f.db(), &f.factory.id).unwrap());
+
+    // A run that already ended is left as it is.
+    let stop = stop_run_with(&f.host, &theirs.run.id, Some("again".into()));
+    let again = as_remote_caller(&cleanup_caller(), stop).await.unwrap();
+    assert!(!again.newly_settled);
+    assert_eq!(f.settles(&theirs.run.id), 1);
+}
+
+/// Cleanup stops a person's chats and runs at the same time. When a run's
+/// own chat is stopped first, the run settles once, as stopped, and neither
+/// stop counts as the owner's.
+#[tokio::test]
+async fn a_run_whose_chat_the_cleanup_also_stops_settles_once() {
+    let f = fx();
+    let (_, first) = f.spawned("chat first").await;
+    let (_, both) = f.spawned("at once").await;
+    let caller = cleanup_caller();
+    let stop_run = |id: &str| {
+        let (host, id) = (&f.host, id.to_string());
+        async move { stop_run_with(host, &id, Some("no access".into())).await }
+    };
+
+    let chat = on_user_stop_with(&f.host, &first.chat_session_id);
+    as_remote_caller(&caller, chat).await;
+    assert_eq!(f.run(&first.run.id).status, RunStatus::Stopped);
+    let run = as_remote_caller(&caller, stop_run(&first.run.id)).await;
+    assert!(!run.unwrap().newly_settled);
+
+    let (_, run) = tokio::join!(
+        as_remote_caller(&caller, on_user_stop_with(&f.host, &both.chat_session_id)),
+        as_remote_caller(&caller, stop_run(&both.run.id)),
+    );
+    run.unwrap();
+    for id in [&first.run.id, &both.run.id] {
+        assert_eq!(f.run(id).status, RunStatus::Stopped);
+        assert_eq!(f.settles(id), 1);
+    }
+    assert!(!wakes_held(&f.db(), &f.factory.id).unwrap());
+}

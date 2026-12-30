@@ -1,0 +1,24 @@
+.working {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+}
+
+.failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--type-meta-size);
+  line-height: var(--type-meta-lh);
+  overflow-wrap: anywhere;
+}
+
+.sheetTitle {
+  margin: 0;
+  font-size: var(--type-sheet-size);
+  font-weight: 600;
+  line-height: var(--type-sheet-lh);
+}

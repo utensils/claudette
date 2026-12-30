@@ -74,6 +74,8 @@ it.each([null, "gpt-5"])("keeps the backend of a fix that waits for a bot, with 
   await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
   expect(sends()).toHaveLength(2);
   expect(sends()[1]).toMatchObject({ content: "Fix CI", backendId: "codex", model });
+  // Neither send is the owner's words, also after the wait.
+  expect(sends().map((s) => s?.appSent)).toEqual([true, true]);
 });
 
 it("saves the model before the tab opens, where its toolbar loads it from", async () => {

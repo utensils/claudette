@@ -1,0 +1,50 @@
+/* The group stacks vertically when the container is narrower than 12rem, which
+   (rem following Dynamic Type) is the accessibility text sizes: three words
+   never break mid-word in one row. */
+.wrap {
+  container-type: inline-size;
+}
+
+.group {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+}
+
+.segment {
+  flex: 1 1 0;
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: calc(13rem / 17);
+  font-weight: 500;
+  line-height: calc(18rem / 17);
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.on {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+
+@container (max-width: 12rem) {
+  .group {
+    flex-direction: column;
+  }
+
+  /* In a column \`flex: 1 1 0\` would collapse each segment to its minimum height, so
+     large labels overlap; a column wants each segment as tall as its text. */
+  .segment {
+    flex: 0 0 auto;
+  }
+}
