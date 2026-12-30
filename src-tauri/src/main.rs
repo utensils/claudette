@@ -1332,6 +1332,8 @@ fn main() {
             commands::factory::manage::create_factory,
             commands::factory::manage::get_recipe_for_new_factory,
             commands::factory::manage::validate_factory_recipe,
+            commands::factory::lua_workflow::validate_lua_workflow,
+            commands::factory::lua_workflow::simulate_lua_workflow,
             commands::factory::manage::get_factory_status,
             commands::factory::manage::get_factory_for_workspace,
             commands::factory::manage::update_factory_settings,

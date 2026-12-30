@@ -40,8 +40,6 @@ pub const LUA_WORKFLOW_FALLBACK: &str = "lua_workflow_fallback";
 
 /// Validate a Lua workflow script (and its optional static roles) against an
 /// optional base recipe.
-// Registered in `main.rs` during Wave 2 integration.
-#[allow(dead_code)]
 #[tauri::command]
 pub async fn validate_lua_workflow(
     source: String,
@@ -52,8 +50,6 @@ pub async fn validate_lua_workflow(
 }
 
 /// Dry-run a Lua workflow script across one or more synthetic scenarios.
-// Registered in `main.rs` during Wave 2 integration.
-#[allow(dead_code)]
 #[tauri::command]
 pub async fn simulate_lua_workflow(
     source: String,
