@@ -359,40 +359,90 @@ function M.get_pull_request(args)
     return pr
 end
 
+-- `gh pr create` and `gh pr merge` have no `--json`, so both operations act
+-- first and then read the PR back with `gh pr view`.
+
+-- The URL and number of a newly created PR. gh prints the URL on a line of its
+-- own on stdout. (The URL of a PR that already existed goes to stderr.)
+local function created_pr(stdout)
+    local url, number
+    for line in string.gmatch(stdout or "", "[^\r\n]+") do
+        local digits = string.match(line, "^https?://%S+/pull/(%d+)$")
+        if digits then
+            url, number = line, tonumber(digits)
+        end
+    end
+    return url, number
+end
+
+-- Once the PR exists this returns it, even if it can't be read back: an error
+-- would look like a failure that is safe to retry. The host also replaces any
+-- error that mentions e.g. "auth" or "login", which a branch name can do, so
+-- an error could not reliably say that the PR exists.
 function M.create_pull_request(args)
     local gh_args = {
         "pr", "create",
         "--title", args.title,
         "--body", args.body,
         "--base", args.base,
-        "--json", "number,title,state,url,headRefName,baseRefName",
     }
     if args.draft then
         table.insert(gh_args, "--draft")
     end
-    local data = gh(gh_args)
+    local result = host.exec("gh", gh_args)
+    local url, number = created_pr(result.stdout)
+    -- gh can create the PR, print its URL and still fail on a later step, so
+    -- the URL counts for more than the exit code.
+    if not url then
+        if result.code ~= 0 then
+            error("gh failed: " .. result.stderr)
+        end
+        error("The pull request was created, but gh did not print its URL. "
+            .. "Check GitHub before trying again.")
+    end
+
+    local ok, data = pcall(gh, {
+        "pr", "view", url,
+        "--json", "number,title,url,headRefName,baseRefName",
+    })
+    if not ok or type(data) ~= "table" then
+        host.log("warn", "created " .. url .. " but could not read it back: " .. tostring(data))
+        data = {}
+    end
     return {
-        number = data.number,
-        title = data.title,
+        number = type(data.number) == "number" and data.number or number,
+        title = non_empty_string(data.title) or args.title,
         state = args.draft and "draft" or "open",
-        url = data.url,
+        url = non_empty_string(data.url) or url,
         author = "",
-        branch = data.headRefName,
-        base = data.baseRefName,
+        branch = non_empty_string(data.headRefName) or args.branch or "",
+        base = non_empty_string(data.baseRefName) or args.base,
         draft = args.draft or false,
     }
 end
 
 function M.merge_pull_request(args)
-    local data = gh({
-        "pr", "merge", tostring(args.number),
-        "--merge",
+    local number = tostring(args.number)
+    local result = host.exec("gh", { "pr", "merge", number, "--merge" })
+    if result.code ~= 0 then
+        error("gh failed: " .. result.stderr)
+    end
+
+    local ok, data = pcall(gh, {
+        "pr", "view", number,
         "--json", "number,title,state,url",
     })
+    if not ok or type(data) ~= "table" or type(data.state) ~= "string" then
+        host.log("warn", "gh accepted merging PR " .. number .. " but could not read it back: " .. tostring(data))
+        error("GitHub accepted the merge, but the pull request could not be read back. "
+            .. "Check its state on GitHub.")
+    end
     return {
         number = data.number,
         title = data.title,
-        state = "merged",
+        -- Still "open" when the base branch has a merge queue: gh succeeds
+        -- once the PR is queued.
+        state = string.lower(data.state),
         url = data.url,
         author = "",
         branch = "",

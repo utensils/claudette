@@ -567,6 +567,171 @@ fn gitlab_list_and_ci_arguments() {
     }
 }
 
+/// Run `M.<call>` on the GitHub plugin, answering each `gh` call with the next
+/// `(exit code, stdout, stderr)` reply. Returns the result (or the error text)
+/// and the recorded argument lists.
+fn call_github_scripted(
+    replies: &[(i32, &str, &str)],
+    call: &str,
+) -> (Result<serde_json::Value, String>, Vec<Vec<String>>) {
+    let lua = vm_with_stubbed_exec("scm-github", "gh", "");
+    let replies = lua.to_value(replies).expect("replies -> lua");
+    lua.globals().set("replies", replies).expect("set replies");
+    let script = format!(
+        r#"
+        local calls = {{}}
+        host.exec = function(_cmd, args)
+            table.insert(calls, args)
+            local reply = replies[#calls]
+            return {{ code = reply[1], stdout = reply[2], stderr = reply[3] }}
+        end
+        local M = (function() {GITHUB_SRC} end)()
+        local ok, result = pcall(function() return M.{call} end)
+        if not ok then result = tostring(result) end
+        return ok, result, calls
+        "#
+    );
+    let (ok, result, calls): (bool, mlua::Value, mlua::Value) =
+        lua.load(&script).eval().expect(call);
+    let result: serde_json::Value = lua.from_value(result).expect("lua -> json");
+    let result = if ok {
+        Ok(result)
+    } else {
+        Err(result.as_str().expect("error text").to_string())
+    };
+    (result, lua.from_value(calls).expect("recorded calls"))
+}
+
+const GH_CREATE_CALL: &str = r#"create_pull_request({
+    title = "Fix login", body = "Body", base = "main", branch = "fix-login", draft = false })"#;
+const GH_CREATED: &str = "https://github.com/acme/app/pull/1401\n";
+
+/// `gh pr create` has no `--json`: the PR is read back by the URL it prints.
+#[test]
+fn github_create_pull_request_reads_the_new_pr_back() {
+    let view = r#"{"number":1401,"title":"Fix login (edited)",
+        "url":"https://github.com/acme/app/pull/1401",
+        "headRefName":"fix-login-2","baseRefName":"develop"}"#;
+    for draft in [false, true] {
+        let call = GH_CREATE_CALL.replace("draft = false", &format!("draft = {draft}"));
+        let (result, calls) = call_github_scripted(&[(0, GH_CREATED, ""), (0, view, "")], &call);
+
+        let mut create = vec![
+            "pr",
+            "create",
+            "--title",
+            "Fix login",
+            "--body",
+            "Body",
+            "--base",
+            "main",
+        ];
+        if draft {
+            create.push("--draft");
+        }
+        let view_args = vec![
+            "pr",
+            "view",
+            "https://github.com/acme/app/pull/1401",
+            "--json",
+            "number,title,url,headRefName,baseRefName",
+        ];
+        assert_eq!(calls, [create, view_args]);
+        assert_eq!(
+            result.unwrap(),
+            serde_json::json!({
+                "number": 1401,
+                "title": "Fix login (edited)",
+                "state": if draft { "draft" } else { "open" },
+                "url": "https://github.com/acme/app/pull/1401",
+                "author": "",
+                "branch": "fix-login-2",
+                "base": "develop",
+                "draft": draft,
+            })
+        );
+    }
+}
+
+/// Once the PR exists the caller gets it, whatever happens afterwards. An
+/// error would invite a retry, and a second PR.
+#[test]
+fn github_create_pull_request_returns_a_pr_it_cannot_read_back() {
+    for replies in [
+        [(0, GH_CREATED, ""), (1, "", "HTTP 502")],
+        [(0, GH_CREATED, ""), (0, "not json", "")],
+        // gh prints the URL and then fails on a later step.
+        [
+            (1, GH_CREATED, "pull request update failed"),
+            (1, "", "HTTP 502"),
+        ],
+    ] {
+        let (result, calls) = call_github_scripted(&replies, GH_CREATE_CALL);
+        assert_eq!(calls.len(), 2);
+        let pr: PullRequest = serde_json::from_value(result.unwrap()).expect("PullRequest");
+        assert_eq!(pr.number, 1401);
+        assert_eq!(pr.url, GH_CREATED.trim());
+        assert_eq!(pr.title, "Fix login");
+        assert_eq!(pr.state, PrState::Open);
+        assert_eq!(
+            (pr.branch.as_str(), pr.base.as_str()),
+            ("fix-login", "main")
+        );
+    }
+}
+
+/// Nothing was created: an error, and no read-back. gh names an existing PR on
+/// stderr, which must not be taken for a new one.
+#[test]
+fn github_create_pull_request_fails_when_nothing_was_created() {
+    let stderr = format!("a pull request for branch \"b\" already exists:\n{GH_CREATED}");
+    let (result, calls) = call_github_scripted(&[(1, "", &stderr)], GH_CREATE_CALL);
+    assert!(result.unwrap_err().contains("already exists"));
+    assert_eq!(calls.len(), 1);
+
+    // Success without a URL still has to say that a PR exists.
+    let (result, _) = call_github_scripted(&[(0, "", "")], GH_CREATE_CALL);
+    assert!(result.unwrap_err().contains("pull request was created"));
+}
+
+/// `gh pr merge` has no `--json` either. It also succeeds when it only adds
+/// the PR to a merge queue, so the state comes from the read-back.
+#[test]
+fn github_merge_pull_request_reads_the_state_back() {
+    for (gh_state, state) in [("MERGED", "merged"), ("OPEN", "open")] {
+        let view = format!(r#"{{"number":7,"title":"T","state":"{gh_state}","url":"u"}}"#);
+        let (result, calls) = call_github_scripted(
+            &[(0, "", ""), (0, &view, "")],
+            "merge_pull_request({ number = 7 })",
+        );
+        assert_eq!(
+            calls,
+            [
+                vec!["pr", "merge", "7", "--merge"],
+                vec!["pr", "view", "7", "--json", "number,title,state,url"],
+            ]
+        );
+        assert_eq!(
+            result.unwrap(),
+            serde_json::json!({
+                "number": 7, "title": "T", "state": state, "url": "u",
+                "author": "", "branch": "", "base": "", "draft": false,
+            })
+        );
+    }
+}
+
+#[test]
+fn github_merge_pull_request_tells_a_refusal_from_a_failed_read_back() {
+    let call = "merge_pull_request({ number = 7 })";
+    let (result, calls) = call_github_scripted(&[(1, "", "not mergeable")], call);
+    assert!(result.unwrap_err().contains("not mergeable"));
+    assert_eq!(calls.len(), 1);
+
+    let (result, _) = call_github_scripted(&[(0, "", ""), (1, "", "HTTP 502")], call);
+    assert!(result.unwrap_err().contains("accepted the merge"));
+}
+
 /// `call_operation` refuses an operation the manifest doesn't list.
 #[test]
 fn bundled_manifests_declare_current_user() {
