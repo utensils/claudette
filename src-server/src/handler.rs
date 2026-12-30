@@ -1537,21 +1537,9 @@ impl ApprovalKind {
     fn accepts(&self, tool_name: &str) -> bool {
         match self {
             ApprovalKind::PlanModeOnly => tool_name == "ExitPlanMode",
-            // Match the desktop's `is_user_approval_tool` predicate
-            // (`src-tauri/src/commands/chat/interaction.rs`) — ExitPlanMode
-            // plus the Codex approval tool family. The Codex names are
-            // gated behind the `alternative-backends` feature on the
-            // desktop, but listing them here unconditionally is harmless:
-            // if the WS server never spawns a Codex agent, these strings
-            // simply never appear in `pending_permissions`.
+            // Same predicate as the desktop: everything held but a question.
             ApprovalKind::AnyApprovalTool => {
-                matches!(
-                    tool_name,
-                    "ExitPlanMode"
-                        | "codex_request_approval"
-                        | "codex_request_command_approval"
-                        | "codex_request_patch_approval"
-                )
+                claudette::tool_requests::is_approval_request(tool_name)
             }
         }
     }
@@ -1640,6 +1628,8 @@ pub async fn handle_submit_approval(
             "behavior": "allow",
             "updatedInput": updated_input,
         })
+    } else if pending.tool_name != "ExitPlanMode" {
+        claudette::tool_requests::denied_response(&pending.tool_name, reason.as_deref())
     } else {
         let feedback = reason.unwrap_or_else(|| "Plan denied. Please revise the approach.".into());
         let message = format!(
@@ -1652,6 +1642,14 @@ pub async fn handle_submit_approval(
     };
     ps.send_control_response(&pending.request_id, response)
         .await?;
+    // Another client may show the same card. A child's request reports this by
+    // itself.
+    if !pending.child_owned {
+        state.emit(json!({
+            "event": "subagent-control-resolved",
+            "payload": { "chat_session_id": chat_session_id, "tool_use_id": tool_use_id },
+        }));
+    }
     Ok(json!(null))
 }
 

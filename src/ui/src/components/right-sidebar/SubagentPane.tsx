@@ -23,6 +23,7 @@ import {
   runStatusByToolUse,
   type AgentPaneItem,
 } from "./agentPaneModel";
+import { focusSubagentControl } from "../chat/focusSubagentControl";
 import { groupToolActivitiesForDisplay } from "../chat/toolActivityGroups";
 import { collapsedToolGroupKey } from "../chat/collapsedToolGroupKey";
 import { StopAgentsButton } from "../chat/StopAgentButton";
@@ -58,7 +59,8 @@ function focusChatAgentRow(selector: string, attemptsLeft = 2): void {
  * model, type, how long since it was last heard from (or "quiet 74s"), and
  * what it is doing in plain language. Selecting an item marks it with an
  * inset rule, switches to the chat tab if needed, expands the row (and any
- * collapsed rollup), scrolls it into view, and briefly highlights it.
+ * collapsed rollup), scrolls it into view, and briefly highlights it. An agent
+ * that waits for an answer goes to its card instead.
  */
 export function SubagentPane({
   workspaceId,
@@ -118,7 +120,13 @@ export function SubagentPane({
       store.selectSession(workspaceId, sessionId);
     }
     const toolUseId = item.activity?.toolUseId ?? item.run?.agent?.toolUseId;
-    if (!toolUseId) return;
+    const waitsForAnswer = agentPaneItemHostStatus(item, runStatus) === "needs_approval";
+    const focusCard = () =>
+      waitsForAnswer && focusSubagentControl([item.run?.agent?.nativeId, toolUseId]);
+    if (!toolUseId) {
+      requestAnimationFrame(focusCard);
+      return;
+    }
     if (sessionId) {
       const lanes: readonly (readonly ToolActivity[])[] = [
         liveActivities,
@@ -141,7 +149,9 @@ export function SubagentPane({
       }
     }
     const selector = `[data-agent-tool-use-id="${CSS.escape(toolUseId)}"]`;
-    requestAnimationFrame(() => focusChatAgentRow(selector));
+    requestAnimationFrame(() => {
+      if (!focusCard()) focusChatAgentRow(selector);
+    });
   };
 
   return (

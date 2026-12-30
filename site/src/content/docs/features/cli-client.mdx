@@ -172,7 +172,7 @@ Boolean flags are tri-state — pass `--plan` to force on, `--no-plan` to force 
 
 ## Resolving pending controls
 
-Plan mode and AskUserQuestion produce **pending controls** — the agent pauses and waits for a human (or another script) to respond. Resolve them from the terminal:
+Plan mode, AskUserQuestion and tool requests in a `standard` chat produce **pending controls** — the agent pauses and waits for a human (or another script) to respond. Resolve them from the terminal:
 
 ```sh
 # Answer an AskUserQuestion request
@@ -186,6 +186,8 @@ claudette chat approve-plan <session-id> <tool-use-id>
 claudette chat deny-plan <session-id> <tool-use-id> \
   "Use middleware composition instead of inheritance"
 ```
+
+`approve-plan` and `deny-plan` also settle a control whose `kind` is `approval`, such as a Bash command in a `standard` chat. A script that starts `standard` chats has to answer these, or the agent waits.
 
 `tool_use_id` is in the `pending_controls` field of `chat show` output. See [Plan Mode](/claudette/features/plan-mode/) for the workflow context.
 

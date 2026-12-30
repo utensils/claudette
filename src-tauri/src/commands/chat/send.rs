@@ -17,15 +17,15 @@ use claudette::agent_backend::AgentBackendRuntimeHarness;
 use claudette::base64_decode;
 use claudette::chat::{
     CheckpointArgs, PersistAssistantArgs, RequestedFlags, SessionFlags,
-    assistant_usage_fields_from_result, build_compaction_sentinel, build_permission_response,
-    create_turn_checkpoint, extract_assistant_text, persist_main_chat_assistant,
-    persistent_session_flags_drifted,
+    assistant_usage_fields_from_result, build_compaction_sentinel, create_turn_checkpoint,
+    extract_assistant_text, persist_main_chat_assistant, persistent_session_flags_drifted,
 };
 use claudette::db::Database;
 use claudette::env::WorkspaceEnv;
 use claudette::mcp_supervisor::McpSupervisor;
 use claudette::model::{ChatMessage, ChatRole};
 use claudette::permissions::tools_for_level;
+use claudette::tool_requests::{self, ToolRequestContext, ToolRequestDecision};
 
 use crate::state::{
     AgentSessionState, AppState, ClaudeRemoteControlLifecycle, ClaudeRemoteControlStatus,
@@ -151,6 +151,7 @@ enum ControlRequestSessionRoute {
     PermissionResponse { response: serde_json::Value },
 }
 
+#[allow(clippy::too_many_arguments)]
 fn route_control_request_session_state(
     session: &mut AgentSessionState,
     request_id: &str,
@@ -160,23 +161,22 @@ fn route_control_request_session_state(
     // The URL of the pull request this session may ask the user to post on.
     post_url: Option<&str>,
     child_owned: bool,
+    // Somebody may answer (`tool_requests::can_ask`).
+    can_ask: bool,
 ) -> ControlRequestSessionRoute {
     let post = super::review_posts::judge(&session.session_allowed_tools, post_url, input);
     if matches!(tool_name, "AskUserQuestion" | "ExitPlanMode")
         || is_codex_approval_tool_name(tool_name)
         || (tool_name == "Bash" && post == super::review_posts::Post::Ask)
     {
-        let kind = queue_control_prompt(
+        put_to_user(
             session,
-            request_id.to_string(),
-            tool_name.to_string(),
-            tool_use_id.to_string(),
-            input.clone(),
-        );
-        if child_owned && let Some(ps) = &session.persistent_session {
-            ps.child_request_put_to_user(request_id);
-        }
-        ControlRequestSessionRoute::Interactive { kind }
+            request_id,
+            tool_name,
+            tool_use_id,
+            input,
+            child_owned,
+        )
     } else if tool_name == "Bash" && post == super::review_posts::Post::Malformed {
         ControlRequestSessionRoute::PermissionResponse {
             response: super::review_posts::malformed_response(post_url.unwrap_or_default()),
@@ -188,16 +188,48 @@ fn route_control_request_session_state(
             None
         };
         let tool_input = cleaned_input.as_ref().unwrap_or(input);
-        ControlRequestSessionRoute::PermissionResponse {
-            response: build_permission_response(
-                &session.session_allowed_tools,
-                session.session_plan_mode,
-                session.session_exited_plan,
+        let ctx = ToolRequestContext {
+            allowed_tools: &session.session_allowed_tools,
+            plan_mode: session.session_plan_mode,
+            exited_plan: session.session_exited_plan,
+            can_ask,
+        };
+        match tool_requests::decide(ctx, tool_name, tool_input) {
+            ToolRequestDecision::Answer(response) => {
+                ControlRequestSessionRoute::PermissionResponse { response }
+            }
+            ToolRequestDecision::AskUser => put_to_user(
+                session,
+                request_id,
                 tool_name,
-                tool_input,
+                tool_use_id,
+                input,
+                child_owned,
             ),
         }
     }
+}
+
+/// Hold the request until the user, or the factory lead, answers it.
+fn put_to_user(
+    session: &mut AgentSessionState,
+    request_id: &str,
+    tool_name: &str,
+    tool_use_id: &str,
+    input: &serde_json::Value,
+    child_owned: bool,
+) -> ControlRequestSessionRoute {
+    let kind = queue_control_prompt(
+        session,
+        request_id.to_string(),
+        tool_name.to_string(),
+        tool_use_id.to_string(),
+        input.clone(),
+    );
+    if child_owned && let Some(ps) = &session.persistent_session {
+        ps.child_request_put_to_user(request_id);
+    }
+    ControlRequestSessionRoute::Interactive { kind }
 }
 
 pub(super) async fn route_turn_control_request(
@@ -242,6 +274,7 @@ pub(super) async fn route_process_control_request(
     let app_state = app.state::<AppState>();
     // Read before the lock: no SQLite under the `agents` write lock.
     let post_url = super::review_posts::post_url(&app_state.db_path, chat_session_id, tool_name);
+    let can_ask = tool_requests::can_ask(&app_state.db_path, chat_session_id);
     let mut agents = app_state.agents.write().await;
     if let Some(owner) = owner_pid
         && agents
@@ -269,6 +302,7 @@ pub(super) async fn route_process_control_request(
             input,
             post_url.as_deref(),
             owner_pid.is_some(),
+            can_ask,
         ) {
             ControlRequestSessionRoute::Interactive { kind } => {
                 // Only the process-owned subagent listener supplies owner_pid.
@@ -3908,6 +3942,7 @@ mod tests {
             &serde_json::json!({"question": "Ship it?"}),
             None,
             false,
+            true,
         );
 
         assert_eq!(
@@ -3951,6 +3986,7 @@ mod tests {
                 &input,
                 None,
                 false,
+                true,
             );
 
             let ControlRequestSessionRoute::PermissionResponse { response } = route else {
@@ -4018,6 +4054,7 @@ mod tests {
                 &serde_json::json!({ "command": command }),
                 Some(URL),
                 true,
+                true,
             );
             let shown = match rx.try_recv() {
                 Ok(AgentEvent::SubagentRun(run)) => run.status,
@@ -4045,6 +4082,7 @@ mod tests {
                 &input,
                 post_url,
                 child_owned,
+                true,
             );
             (route, session)
         };
@@ -4110,6 +4148,7 @@ mod tests {
             &serde_json::json!({"file_path": "README.md"}),
             None,
             false,
+            true,
         );
 
         let ControlRequestSessionRoute::PermissionResponse { response } = route else {
@@ -4134,6 +4173,7 @@ mod tests {
             &serde_json::json!({"command": "git status", "subagent_run_id": "sub-1"}),
             None,
             true,
+            true,
         );
 
         let ControlRequestSessionRoute::PermissionResponse { response } = route else {
@@ -4146,6 +4186,39 @@ mod tests {
         );
         assert!(session.pending_permissions.is_empty());
         assert!(!session.needs_attention);
+    }
+
+    /// A `standard` session holds an off-list request until it is answered,
+    /// also for a child agent; with nobody to answer, it is denied at once.
+    #[test]
+    fn control_request_route_asks_in_standard_when_somebody_can_answer() {
+        for child_owned in [false, true] {
+            for (can_ask, held) in [(true, true), (false, false)] {
+                let mut session = test_agent_session_state();
+                session.session_allowed_tools = claudette::permissions::tools_for_level("standard");
+                for id in ["a", "b"] {
+                    let route = route_control_request_session_state(
+                        &mut session,
+                        id,
+                        "Bash",
+                        id,
+                        &serde_json::json!({ "command": "git push" }),
+                        None,
+                        child_owned,
+                        can_ask,
+                    );
+                    assert_eq!(
+                        matches!(route, ControlRequestSessionRoute::Interactive { .. }),
+                        held
+                    );
+                    if let ControlRequestSessionRoute::PermissionResponse { response } = route {
+                        assert_eq!(response["behavior"], "deny");
+                    }
+                }
+                assert_eq!(session.pending_permissions.len(), if held { 2 } else { 0 });
+                assert_eq!(session.needs_attention, held);
+            }
+        }
     }
 
     #[test]
@@ -4162,6 +4235,7 @@ mod tests {
             &serde_json::json!({"file_path": "README.md"}),
             None,
             false,
+            true,
         );
 
         let ControlRequestSessionRoute::PermissionResponse { response } = route else {

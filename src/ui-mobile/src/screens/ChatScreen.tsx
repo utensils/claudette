@@ -4,6 +4,7 @@ import {
   sendChatMessage,
   stopAgent,
   submitAgentAnswer,
+  submitAgentApproval,
   submitPlanApproval,
 } from "../services/rpc";
 import {
@@ -45,6 +46,32 @@ interface StreamingDraft {
 }
 
 const DISMISS_REASON = "User dismissed the prompt without responding.";
+
+/** Answer a plan, or a held tool request such as a Bash command. */
+function submitApproval(
+  connectionId: string,
+  sessionId: string,
+  prompt: PermissionPromptPayload,
+  approved: boolean,
+  reason?: string,
+): Promise<unknown> {
+  const submit =
+    prompt.tool_name === "ExitPlanMode"
+      ? submitPlanApproval
+      : submitAgentApproval;
+  return submit(connectionId, sessionId, prompt.tool_use_id, approved, reason);
+}
+
+/** What the agent wants to run: the command, or else the whole input. */
+function toolRequestText(input: unknown): string {
+  const { subagent_run_id: _runId, ...shown } = (input ?? {}) as Record<
+    string,
+    unknown
+  >;
+  return typeof shown.command === "string"
+    ? shown.command
+    : JSON.stringify(shown, null, 2);
+}
 
 export function ChatScreen({ connection, workspace, session, onBack }: Props) {
   const [messages, setMessages] = useState<ChatMessage[] | null>(null);
@@ -227,10 +254,10 @@ export function ChatScreen({ connection, workspace, session, onBack }: Props) {
   const handleApprovePlan = async (approved: boolean, reason?: string) => {
     if (!pendingPrompt) return;
     const tooId = pendingPrompt.tool_use_id;
-    await submitPlanApproval(
+    await submitApproval(
       connection.id,
       session.id,
-      tooId,
+      pendingPrompt,
       approved,
       reason,
     );
@@ -244,10 +271,10 @@ export function ChatScreen({ connection, workspace, session, onBack }: Props) {
     if (!pendingPrompt) return;
     const tooId = pendingPrompt.tool_use_id;
     try {
-      await submitPlanApproval(
+      await submitApproval(
         connection.id,
         session.id,
-        tooId,
+        pendingPrompt,
         false,
         DISMISS_REASON,
       );
@@ -271,10 +298,10 @@ export function ChatScreen({ connection, workspace, session, onBack }: Props) {
                 __dismissed: DISMISS_REASON,
               });
             } else {
-              await submitPlanApproval(
+              await submitApproval(
                 connection.id,
                 session.id,
-                p.tool_use_id,
+                p,
                 false,
                 DISMISS_REASON,
               );
@@ -327,10 +354,18 @@ export function ChatScreen({ connection, workspace, session, onBack }: Props) {
             <div className="bubble-content">{draft.text || "…"}</div>
           </div>
         )}
-        {isPlanApproval && pendingPrompt && (
+        {pendingPrompt && !isAskQuestion && (
           <PlanApprovalCard
+            key={pendingPrompt.tool_use_id}
             toolUseId={pendingPrompt.tool_use_id}
-            input={(pendingPrompt.input as PlanInput) ?? {}}
+            title={
+              isPlanApproval ? undefined : `Allow ${pendingPrompt.tool_name}?`
+            }
+            input={
+              isPlanApproval
+                ? ((pendingPrompt.input as PlanInput) ?? {})
+                : { plan: toolRequestText(pendingPrompt.input) }
+            }
             onSubmit={handleApprovePlan}
             onDismiss={handleDismissPlan}
           />

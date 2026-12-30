@@ -165,8 +165,6 @@ enum PendingAgentControlKind {
     AskUserQuestion,
     ExitPlanMode,
     Approval,
-    /// Forward-compatible bucket for future tool-control kinds.
-    Unknown,
 }
 
 /// Live IPC server. Drop to tear down the listener and remove the socket
@@ -837,13 +835,9 @@ fn pending_controls_for_session(
                 PendingAgentControlKind::AskUserQuestion
             } else if pending.tool_name == "ExitPlanMode" {
                 PendingAgentControlKind::ExitPlanMode
-            } else if pending.tool_name == "Bash"
-                || claudette::agent::is_codex_approval_tool_name(&pending.tool_name)
-                || claudette::agent::is_antigravity_acp_control_input(&pending.original_input)
-            {
-                PendingAgentControlKind::Approval
             } else {
-                PendingAgentControlKind::Unknown
+                // Codex and ACP approvals, and Claude tool requests.
+                PendingAgentControlKind::Approval
             },
         })
         .collect();

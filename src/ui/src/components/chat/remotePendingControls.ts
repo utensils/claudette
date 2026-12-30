@@ -51,6 +51,11 @@ export function reconcilePendingControls(
   if (current && !controls.some((c) => c.tool_use_id === current)) {
     clearCard(sessionId);
   }
+  // Queued approvals answered elsewhere must not surface later.
+  for (const queued of useAppStore.getState().queuedAgentApprovals[sessionId] ?? []) {
+    if (controls.some((c) => c.tool_use_id === queued.toolUseId)) continue;
+    useAppStore.getState().clearAgentApproval(sessionId, queued.toolUseId);
+  }
   for (const control of controls) {
     if (control.tool_use_id === cardToolUseId(sessionId)) continue;
     applyAgentPermissionPrompt({
