@@ -100,7 +100,7 @@ impl RelayClient {
             return Err(RelayError::TeamCheckPending);
         }
         // Another team being created only makes this one wait.
-        let _creating = self.inner.teams.creating.write().await;
+        let _joining = self.inner.teams.joining.lock().await;
         if self.inner.teams.is_quarantine_pending() {
             // The next sync that reads the list settles it.
             self.inner.teams.request_sync();
@@ -287,7 +287,9 @@ impl RelayClient {
         self.inner
             .pins
             .expect_fingerprint(link.inviter_account_id, &link.inviter_fingerprint)?;
-        let _no_create = self.inner.teams.creating.read().await;
+        // Before the teams are noted, so that they include what a redeem or
+        // a create still under way joins (#1473).
+        let _joining = self.inner.teams.joining.lock().await;
         let _hold = self.inner.teams.begin_redeem();
         let (before, _) = self.teams_before_redeem().await?;
         let r = self
@@ -362,7 +364,9 @@ impl RelayClient {
     pub async fn accept_team_invite(&self, invite_id: Uuid) -> Result<JoinedTeam, RelayError> {
         let own = self.teams_account().await?;
         let shown_for = self.inner.teams.invited_to(invite_id);
-        let _no_create = self.inner.teams.creating.read().await;
+        // Before the teams are noted, so that they include what a redeem or
+        // a create still under way joins (#1473).
+        let _joining = self.inner.teams.joining.lock().await;
         let _hold = self.inner.teams.begin_redeem();
         let (before, listed) = self.teams_before_redeem().await?;
         let listed_for = || {
@@ -405,12 +409,19 @@ impl RelayClient {
     }
 
     /// A redeem passed its checks: its team is no longer quarantined, and
-    /// a pending comparison must not quarantine it.
+    /// a pending comparison must not quarantine it. It is known from now on,
+    /// not from the next sync that lists it: a relay that hides it until
+    /// then could make it look new to a failing redeem (#1473).
     fn after_redeem(&self, j: JoinedTeam) -> Result<JoinedTeam, RelayError> {
         self.inner.pins.unquarantine(j.team_id)?;
         self.inner
             .teams
             .joined_by_redeem(&self.inner.pins, j.team_id);
+        // After the earlier leaves were voided, so none of them deletes it.
+        // Only the table: every sync reads its copy of it anew.
+        if let Err(e) = self.inner.pins.remember_teams(&HashSet::from([j.team_id])) {
+            tracing::warn!(target: "claudette::relay", error = %e, "could not remember a joined team");
+        }
         Ok(j)
     }
 
