@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { actUi, cleanupUi, renderUi } from "../ui/test-render";
 import "../../i18n";
@@ -7,7 +10,7 @@ import "../../i18n";
 const openUrl = vi.fn((_url: string) => Promise.resolve());
 vi.mock("../../services/tauri", () => ({ openUrl: (url: string) => openUrl(url) }));
 
-const { DocumentFrame } = await import("./DocumentFrame");
+const { DocumentFrame, REVEAL_TIMEOUT_MS } = await import("./DocumentFrame");
 const { RECEIVED_FRAME_ACCEPTS } = await import("./documentFrameMessages");
 type DocumentFrameMessage = import("./documentFrameMessages").DocumentFrameMessage;
 
@@ -402,6 +405,74 @@ describe("DocumentFrame", () => {
       }
     });
     expect(onSelection).toHaveBeenCalledTimes(60);
+  });
+
+  describe("sizing", () => {
+    it("gives the caller's layout to the box and the reported height to both", async () => {
+      const { container } = await renderUi(
+        <DocumentFrame documentId={ID} version={2} title="Report" autoHeight className="mine" />,
+      );
+      const box = frameOf(container).parentElement!;
+      expect(box.classList.contains("mine")).toBe(true);
+      expect(frameOf(container).classList.contains("mine")).toBe(false);
+      expect(box.style.height).toBe("");
+
+      await post(frameOf(container).contentWindow, { kind: "height", height: 500 });
+      expect(box.style.height).toBe("500px");
+      expect(frameOf(container).style.height).toBe("500px");
+    });
+
+    // No layout engine here: this pins the rules, the app shows the effect.
+    // Losing any one of them brings back the white strip or the cut-off edge.
+    it("cancels the UI zoom on the frame and scales it back by the same amount", () => {
+      const css = readFileSync(
+        resolve(dirname(fileURLToPath(import.meta.url)), "DocumentFrame.module.css"),
+        "utf8",
+      );
+      const rule = css.match(/^\.frame \{[^}]*\}/m)?.[0] ?? "";
+      expect(rule).toContain("zoom: calc(1 / var(--ui-zoom));");
+      expect(rule).toContain("width: calc(100% / var(--ui-zoom));");
+      expect(rule).toContain("height: calc(100% / var(--ui-zoom));");
+      expect(rule).toContain("transform: scale(var(--ui-zoom));");
+      expect(rule).toContain("transform-origin: 0 0;");
+    });
+  });
+
+  describe("hidden until ready", () => {
+    const revealed = (container: HTMLElement) => frameOf(container).dataset.revealed;
+
+    it("shows the frame when the document reports its height", async () => {
+      const { container } = await renderUi(<DocumentFrame documentId={ID} version={2} title="Report" />);
+      expect(revealed(container)).toBe("false");
+      await post({}, { kind: "height", height: 500 });
+      expect(revealed(container)).toBe("false");
+      await post(frameOf(container).contentWindow, { kind: "height", height: 500 });
+      expect(revealed(container)).toBe("true");
+    });
+
+    it("shows the frame when it loads, and hides the next version until that is ready", async () => {
+      const { container, rerender } = await renderUi(
+        <DocumentFrame documentId={ID} version={2} title="Report" />,
+      );
+      await actUi(() => void frameOf(container).dispatchEvent(new Event("load")));
+      expect(revealed(container)).toBe("true");
+
+      await rerender(<DocumentFrame documentId={ID} version={3} title="Report" />);
+      expect(revealed(container)).toBe("false");
+
+      // Back before v3 was ready: this is a new frame for v2, not the old one.
+      await rerender(<DocumentFrame documentId={ID} version={2} title="Report" />);
+      expect(revealed(container)).toBe("false");
+    });
+
+    it("shows a document that never gets ready after a moment", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      const { container } = await renderUi(<DocumentFrame documentId={ID} version={2} title="Report" />);
+      await actUi(() => void vi.advanceTimersByTime(REVEAL_TIMEOUT_MS - 1));
+      expect(revealed(container)).toBe("false");
+      await actUi(() => void vi.advanceTimersByTime(1));
+      expect(revealed(container)).toBe("true");
+    });
   });
 
   describe("choice", () => {

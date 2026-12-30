@@ -13,6 +13,8 @@ const fakeStyle = {
   getPropertyValue: (name: string) => styleMap.get(name) ?? "",
   setProperty: (name: string, value: string) => { styleMap.set(name, value); },
   removeProperty: (name: string) => { styleMap.delete(name); },
+  get length() { return styleMap.size; },
+  item: (i: number) => [...styleMap.keys()][i] ?? "",
   get fontSize() { return styleMap.get("font-size") ?? ""; },
   set fontSize(v: string) { styleMap.set("font-size", v); },
   get cssText() { return ""; },
@@ -106,6 +108,22 @@ describe("applyUserFonts", () => {
     expect(styleMap.get("--font-sans")).toContain("Avenir Next");
     expect(styleMap.get("--font-mono")).toContain("SF Mono");
     expect(parseFloat(styleMap.get("zoom") ?? "0")).toBeCloseTo(15 / 13, 2);
+  });
+});
+
+describe("switching theme", () => {
+  it("keeps the user's fonts and both forms of the UI zoom, and drops the old theme's tokens", () => {
+    styleMap.clear();
+    applyUserFonts("SF Pro", "Menlo", 16);
+    const kept = ["--font-sans", "--font-mono", "zoom", "--ui-zoom"];
+    const before = kept.map((k) => styleMap.get(k));
+    expect(before.every(Boolean)).toBe(true);
+    styleMap.set("--left-over", "red");
+
+    applyTheme({ id: DEFAULT_THEME_ID, name: "Default", colors: {} });
+
+    expect(kept.map((k) => styleMap.get(k))).toEqual(before);
+    expect(styleMap.has("--left-over")).toBe(false);
   });
 });
 

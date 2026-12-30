@@ -220,7 +220,7 @@ function ensureHexColor(value: string, fallback: string): string {
 
 // Keys the user may have set via applyUserFonts() — preserved across
 // theme switches so font/zoom choices don't reset when picking a theme.
-const PRESERVED_INLINE_PROPS = new Set(["--font-sans", "--font-mono", "zoom"]);
+const PRESERVED_INLINE_PROPS = new Set(["--font-sans", "--font-mono", "zoom", "--ui-zoom"]);
 
 function clearThemeableInlineVars(): void {
   const root = document.documentElement;
