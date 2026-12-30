@@ -27,7 +27,7 @@ use super::format::{
 };
 use super::validate::Workflow;
 use crate::db::Database;
-use crate::factory::lua_workflow::{LuaWorkflowSummary, validate_lua_workflow};
+use crate::factory::lua_workflow::LuaWorkflowSummary;
 use crate::model::TaskStage;
 
 /// App setting holding user-saved app workflow definitions as a JSON array.
@@ -77,13 +77,29 @@ impl ListedWorkflow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RepoLuaWorkflowInfo {
     /// Where the policy came from: `".claudette/workflow.lua"`, `"factory.workflow"`,
-    /// or `"factory.workflow_lua"`.
+    /// or `"factory.workflow_lua"`; `".claudette.json"` when that file is broken.
     pub origin: String,
     /// Repo-relative path when loaded from a file.
     pub path: Option<String>,
+    /// Empty when it could not be read.
     pub source: String,
     pub summary: Option<LuaWorkflowSummary>,
+    /// Why the policy is not in effect.
     pub error: Option<String>,
+}
+
+impl RepoLuaWorkflowInfo {
+    /// `.claudette.json`, or its `factory` section, cannot be read, so
+    /// whatever policy the repository has is not in effect.
+    pub(crate) fn unreadable_config(error: &str) -> Self {
+        Self {
+            origin: ".claudette.json".into(),
+            path: Some(".claudette.json".into()),
+            source: String::new(),
+            summary: None,
+            error: Some(error.to_string()),
+        }
+    }
 }
 
 /// All workflows visible for a repository (or app + built-in when no repository
@@ -740,74 +756,15 @@ pub(crate) fn repository_workflow_ids(repo_path: &Path) -> Vec<String> {
     ids.filter(|id| !id.is_empty()).collect()
 }
 
-/// Inspect a repository's factory Lua workflow policy (`.claudette/workflow.lua`
-/// or `factory.workflow` / `factory.workflow_lua` in `.claudette.json`).
+/// The factory Lua workflow policy the repository chose (`.claudette/workflow.lua`
+/// or `factory.workflow` / `factory.workflow_lua` in `.claudette.json`), as
+/// `config::load_config` resolved it for new factories. One that is broken,
+/// and so not in effect, has an error.
 pub fn inspect_repo_lua_workflow(repo_path: &Path) -> Option<RepoLuaWorkflowInfo> {
-    let config = crate::config::load_config(repo_path).ok().flatten();
-    if let Some(ref cfg) = config
-        && let Some(ref factory) = cfg.factory
-        && let Some(ref source) = factory.workflow_lua
-    {
-        let (origin, path) = match factory.workflow.as_deref() {
-            Some(p) => ("factory.workflow".to_string(), Some(p.to_string())),
-            None => {
-                let default_path = repo_path.join(".claudette/workflow.lua");
-                if default_path.is_file() {
-                    (
-                        ".claudette/workflow.lua".to_string(),
-                        Some(".claudette/workflow.lua".to_string()),
-                    )
-                } else {
-                    ("factory.workflow_lua".to_string(), None)
-                }
-            }
-        };
-        return Some(match validate_lua_workflow(source, None) {
-            Ok(summary) => RepoLuaWorkflowInfo {
-                origin,
-                path,
-                source: source.clone(),
-                summary: Some(summary),
-                error: None,
-            },
-            Err(err) => RepoLuaWorkflowInfo {
-                origin,
-                path,
-                source: source.clone(),
-                summary: None,
-                error: Some(err.message),
-            },
-        });
+    match crate::config::load_config(repo_path) {
+        Ok(config) => config?.workflow_policy,
+        Err(err) => Some(RepoLuaWorkflowInfo::unreadable_config(&err)),
     }
-
-    // Also surface `.claudette/workflow.lua` even if it had syntax errors and
-    // was dropped by lenient config loading.
-    let default_path = repo_path.join(".claudette/workflow.lua");
-    if default_path.is_file()
-        && let Ok(canonical_root) = fs::canonicalize(repo_path)
-        && let Ok(canonical_file) = fs::canonicalize(&default_path)
-        && canonical_file.starts_with(&canonical_root)
-        && let Ok(source) = fs::read_to_string(&canonical_file)
-    {
-        return Some(match validate_lua_workflow(&source, None) {
-            Ok(summary) => RepoLuaWorkflowInfo {
-                origin: ".claudette/workflow.lua".into(),
-                path: Some(".claudette/workflow.lua".into()),
-                source,
-                summary: Some(summary),
-                error: None,
-            },
-            Err(err) => RepoLuaWorkflowInfo {
-                origin: ".claudette/workflow.lua".into(),
-                path: Some(".claudette/workflow.lua".into()),
-                source,
-                summary: None,
-                error: Some(err.message),
-            },
-        });
-    }
-
-    None
 }
 
 /// List all app, built-in, and (optionally) repository workflows.
@@ -946,6 +903,9 @@ pub fn delete(db: &Database, id: &str) -> Result<(), WorkflowCatalogError> {
         Ok(())
     })
 }
+
+#[cfg(test)]
+mod repo_policy_tests;
 
 #[cfg(test)]
 mod tests {

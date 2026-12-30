@@ -400,38 +400,40 @@ export function WorkflowsSettings() {
                     </span>
                   )}
                 </div>
-                <div className={styles.rowActions}>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => setLuaExpanded((v) => !v)}
-                  >
-                    {luaExpanded
-                      ? t("workflows_hide_source", "Hide source")
-                      : t("workflows_view_source", "View source")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      const src = current.repository_lua_workflow?.source ?? "";
-                      void clipboardWriteText(src).catch(() =>
-                        navigator.clipboard?.writeText(src).catch(() => {}),
-                      );
-                      setStatus(t("workflows_copied", "Copied"));
-                    }}
-                  >
-                    <Icon name="copy" size={14} />
-                    <span>{t("workflows_copy_source", "Copy")}</span>
-                  </Button>
-                </div>
+                {current.repository_lua_workflow.source && (
+                  <div className={styles.rowActions}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setLuaExpanded((v) => !v)}
+                    >
+                      {luaExpanded
+                        ? t("workflows_hide_source", "Hide source")
+                        : t("workflows_view_source", "View source")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        const src = current.repository_lua_workflow?.source ?? "";
+                        void clipboardWriteText(src).catch(() =>
+                          navigator.clipboard?.writeText(src).catch(() => {}),
+                        );
+                        setStatus(t("workflows_copied", "Copied"));
+                      }}
+                    >
+                      <Icon name="copy" size={14} />
+                      <span>{t("workflows_copy_source", "Copy")}</span>
+                    </Button>
+                  </div>
+                )}
               </div>
               {current.repository_lua_workflow.error && (
                 <p role="alert" className={styles.fieldError}>
                   {current.repository_lua_workflow.error}
                 </p>
               )}
-              {luaExpanded && (
+              {luaExpanded && current.repository_lua_workflow.source && (
                 <pre className={styles.codePre}>{current.repository_lua_workflow.source}</pre>
               )}
             </Surface>

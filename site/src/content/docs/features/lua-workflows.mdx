@@ -13,6 +13,8 @@ Claudette resolves a repository's Lua workflow in the following order:
 2. **Referenced file in `.claudette.json`:** `factory.workflow` set to a repo-relative path (for example `".claudette/workflow.lua"`). Paths must stay inside the repository root; traversal or escaping symlinks are rejected.
 3. **Default convention:** `.claudette/workflow.lua` at the repository root (loaded automatically when no explicit `factory.recipe` is configured in `.claudette.json`).
 
+A repository's script can be at most 256 KiB. Claudette uses only the first place that is set. If the script there can't be read or isn't valid, new factories get no Lua workflow: the default file doesn't take its place. **Settings → Workflows** shows the script that is in effect, or the error.
+
 A Lua workflow can also be attached directly to a saved recipe template or a factory proposal created via [Claudette Chat](/claudette/features/claudette-chat/).
 
 ## Script structure
