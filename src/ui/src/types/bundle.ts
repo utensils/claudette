@@ -4,12 +4,13 @@ import type { DeliveryMode, FactoryPermissions, Recipe, TaskRisk } from "./facto
 import type { RecipeTemplate } from "./factoryRecipe";
 import type { WorkflowDefinition } from "./workflowDefinitions";
 
+/** Rust leaves out empty lists and texts, so every optional field may be absent. */
 export interface FactoryBlueprintTask {
   title: string;
   spec: string;
   risk: TaskRisk;
-  hot_files: string[];
-  acceptance: string[];
+  hot_files?: string[];
+  acceptance?: string[];
 }
 
 export interface FactoryBlueprint {
@@ -20,7 +21,7 @@ export interface FactoryBlueprint {
   budget_usd?: number | null;
   permissions: FactoryPermissions;
   recipe: Recipe;
-  tasks: FactoryBlueprintTask[];
+  tasks?: FactoryBlueprintTask[];
 }
 
 export interface ExportSelection {

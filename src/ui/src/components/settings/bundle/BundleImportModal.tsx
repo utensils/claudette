@@ -16,6 +16,7 @@ import type {
 import { factoryErrorMessage } from "../../../utils/factoryError";
 import { Modal } from "../../modals/Modal";
 import { Button, Icon, SegmentedControl } from "../../ui";
+import { blueprintSetupData } from "./blueprintSetup";
 import styles from "./BundleModals.module.css";
 
 interface BundleImportModalProps {
@@ -99,22 +100,7 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
     const store = useAppStore.getState();
     onClose();
     store.closeSettings();
-    store.openModal("createFactory", {
-      name: bp.name,
-      goal: bp.goal,
-      maxWorkers: bp.max_workers,
-      budgetUsd: bp.budget_usd ?? null,
-      deliveryMode: bp.delivery_mode,
-      permissions: bp.permissions,
-      recipe: bp.recipe,
-      tasks: bp.tasks.map((task) => ({
-        title: task.title,
-        spec: task.spec,
-        risk: task.risk,
-        hot_files: task.hot_files,
-        acceptance: task.acceptance,
-      })),
-    });
+    store.openModal("createFactory", { ...blueprintSetupData(bp) });
   };
 
   const hasConflicts = Boolean(
