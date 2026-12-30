@@ -359,9 +359,6 @@ function M.get_pull_request(args)
     return pr
 end
 
--- `gh pr create` and `gh pr merge` have no `--json`, so both operations act
--- first and then read the PR back with `gh pr view`.
-
 -- The URL and number of a newly created PR. gh prints the URL on a line of its
 -- own on stdout. (The URL of a PR that already existed goes to stderr.)
 local function created_pr(stdout)
@@ -375,10 +372,9 @@ local function created_pr(stdout)
     return url, number
 end
 
--- Once the PR exists this returns it, even if it can't be read back: an error
--- would look like a failure that is safe to retry. The host also replaces any
--- error that mentions e.g. "auth" or "login", which a branch name can do, so
--- an error could not reliably say that the PR exists.
+-- Makes one network call. `gh pr create` has no `--json`, but everything the
+-- caller gets is known without asking GitHub again: a second call that hung
+-- would use up the operation's time limit, and lose the PR just created.
 function M.create_pull_request(args)
     local gh_args = {
         "pr", "create",
@@ -401,28 +397,25 @@ function M.create_pull_request(args)
             .. "Check GitHub before trying again.")
     end
 
-    local ok, data = pcall(gh, {
-        "pr", "view", url,
-        "--json", "number,title,url,headRefName,baseRefName",
-    })
-    if not ok or type(data) ~= "table" then
-        host.log("warn", "created " .. url .. " but could not read it back: " .. tostring(data))
-        data = {}
-    end
     return {
-        number = type(data.number) == "number" and data.number or number,
-        title = non_empty_string(data.title) or args.title,
+        number = number,
+        title = args.title,
         state = args.draft and "draft" or "open",
-        url = non_empty_string(data.url) or url,
+        url = url,
         author = "",
-        branch = non_empty_string(data.headRefName) or args.branch or "",
-        base = non_empty_string(data.baseRefName) or args.base,
+        branch = non_empty_string(args.branch) or host.workspace().branch,
+        base = args.base,
         draft = args.draft or false,
     }
 end
 
+-- `gh pr merge` has no `--json` either, so the PR is read back afterwards.
 function M.merge_pull_request(args)
     local number = tostring(args.number)
+    -- gh would read anything starting with "-" as a flag, such as --admin.
+    if not string.match(number, "^[1-9]%d*$") then
+        error("The pull request number must be a positive whole number.")
+    end
     local result = host.exec("gh", { "pr", "merge", number, "--merge" })
     if result.code ~= 0 then
         error("gh failed: " .. result.stderr)

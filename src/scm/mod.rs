@@ -15,3 +15,4 @@ pub mod detect;
 mod plugin_tests;
 pub mod repo_list;
 pub mod types;
+pub mod write_error;

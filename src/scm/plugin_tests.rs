@@ -606,16 +606,12 @@ const GH_CREATE_CALL: &str = r#"create_pull_request({
     title = "Fix login", body = "Body", base = "main", branch = "fix-login", draft = false })"#;
 const GH_CREATED: &str = "https://github.com/acme/app/pull/1401\n";
 
-/// `gh pr create` has no `--json`: the PR is read back by the URL it prints.
+/// `gh pr create` has no `--json`. The PR is described from its URL and the
+/// arguments, with no second call that could hang and lose it.
 #[test]
-fn github_create_pull_request_reads_the_new_pr_back() {
-    let view = r#"{"number":1401,"title":"Fix login (edited)",
-        "url":"https://github.com/acme/app/pull/1401",
-        "headRefName":"fix-login-2","baseRefName":"develop"}"#;
+fn github_create_pull_request_makes_one_call() {
     for draft in [false, true] {
         let call = GH_CREATE_CALL.replace("draft = false", &format!("draft = {draft}"));
-        let (result, calls) = call_github_scripted(&[(0, GH_CREATED, ""), (0, view, "")], &call);
-
         let mut create = vec![
             "pr",
             "create",
@@ -629,58 +625,44 @@ fn github_create_pull_request_reads_the_new_pr_back() {
         if draft {
             create.push("--draft");
         }
-        let view_args = vec![
-            "pr",
-            "view",
-            "https://github.com/acme/app/pull/1401",
-            "--json",
-            "number,title,url,headRefName,baseRefName",
-        ];
-        assert_eq!(calls, [create, view_args]);
-        assert_eq!(
-            result.unwrap(),
-            serde_json::json!({
-                "number": 1401,
-                "title": "Fix login (edited)",
-                "state": if draft { "draft" } else { "open" },
-                "url": "https://github.com/acme/app/pull/1401",
-                "author": "",
-                "branch": "fix-login-2",
-                "base": "develop",
-                "draft": draft,
-            })
-        );
-    }
-}
-
-/// Once the PR exists the caller gets it, whatever happens afterwards. An
-/// error would invite a retry, and a second PR.
-#[test]
-fn github_create_pull_request_returns_a_pr_it_cannot_read_back() {
-    for replies in [
-        [(0, GH_CREATED, ""), (1, "", "HTTP 502")],
-        [(0, GH_CREATED, ""), (0, "not json", "")],
-        // gh prints the URL and then fails on a later step.
-        [
+        for reply in [
+            (0, GH_CREATED, ""),
+            // gh prints the URL and then fails on a later step.
             (1, GH_CREATED, "pull request update failed"),
-            (1, "", "HTTP 502"),
-        ],
-    ] {
-        let (result, calls) = call_github_scripted(&replies, GH_CREATE_CALL);
-        assert_eq!(calls.len(), 2);
-        let pr: PullRequest = serde_json::from_value(result.unwrap()).expect("PullRequest");
-        assert_eq!(pr.number, 1401);
-        assert_eq!(pr.url, GH_CREATED.trim());
-        assert_eq!(pr.title, "Fix login");
-        assert_eq!(pr.state, PrState::Open);
-        assert_eq!(
-            (pr.branch.as_str(), pr.base.as_str()),
-            ("fix-login", "main")
-        );
+        ] {
+            let (result, calls) = call_github_scripted(&[reply], &call);
+            assert_eq!(calls, [create.clone()]);
+            let result = result.unwrap();
+            assert_eq!(
+                result,
+                serde_json::json!({
+                    "number": 1401,
+                    "title": "Fix login",
+                    "state": if draft { "draft" } else { "open" },
+                    "url": "https://github.com/acme/app/pull/1401",
+                    "author": "",
+                    "branch": "fix-login",
+                    "base": "main",
+                    "draft": draft,
+                })
+            );
+            serde_json::from_value::<PullRequest>(result).expect("PullRequest");
+        }
     }
 }
 
-/// Nothing was created: an error, and no read-back. gh names an existing PR on
+/// `claudette plugin invoke` callers may leave the branch out.
+#[test]
+fn github_create_pull_request_falls_back_to_the_workspace_branch() {
+    let call = GH_CREATE_CALL.replace("branch = \"fix-login\",", "");
+    let (result, _) = call_github_scripted(&[(0, GH_CREATED, "")], &call);
+    assert_eq!(
+        result.unwrap()["branch"],
+        "doomspork/fix-insights-rendering"
+    );
+}
+
+/// Nothing was created: an error. gh names an existing PR on
 /// stderr, which must not be taken for a new one.
 #[test]
 fn github_create_pull_request_fails_when_nothing_was_created() {
@@ -718,6 +700,17 @@ fn github_merge_pull_request_reads_the_state_back() {
                 "author": "", "branch": "", "base": "", "draft": false,
             })
         );
+    }
+}
+
+/// gh would read `--admin` as a flag and merge past the branch's rules.
+#[test]
+fn github_merge_pull_request_accepts_only_a_positive_whole_number() {
+    for number in [r#""--admin""#, "-7", "0", "1.5", r#""7 --admin""#, "nil"] {
+        let call = format!("merge_pull_request({{ number = {number} }})");
+        let (result, calls) = call_github_scripted(&[], &call);
+        assert!(result.unwrap_err().contains("positive whole number"));
+        assert!(calls.is_empty(), "{number}");
     }
 }
 

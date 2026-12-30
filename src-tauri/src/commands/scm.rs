@@ -368,7 +368,7 @@ pub async fn scm_create_pr(
         .call_operation(&provider, "create_pull_request", args, ws_info)
         .await
         .map_err(|e| {
-            let err = e.to_string();
+            let err = claudette::scm::write_error::describe("create_pull_request", &e);
             crate::missing_cli::handle_err(&app, &err).unwrap_or(err)
         })?;
 
@@ -416,7 +416,7 @@ pub async fn scm_merge_pr(
         .call_operation(&provider, "merge_pull_request", args, ws_info)
         .await
         .map_err(|e| {
-            let err = e.to_string();
+            let err = claudette::scm::write_error::describe("merge_pull_request", &e);
             crate::missing_cli::handle_err(&app, &err).unwrap_or(err)
         })?;
 

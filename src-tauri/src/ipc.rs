@@ -1909,7 +1909,7 @@ async fn handle_plugin_invoke(
     registry
         .call_operation(&plugin_name, &operation, args, ws_info)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| claudette::scm::write_error::describe(&operation, &e))
 }
 
 /// `scm.detect_provider` IPC method — returns the active SCM provider
