@@ -11,6 +11,7 @@ use std::future::Future;
 use serde_json::{Value, json};
 
 use super::types::PullRequest;
+use super::write_error;
 use crate::plugin_runtime::host_api::WorkspaceInfo;
 use crate::plugin_runtime::{PluginError, PluginRegistry};
 
@@ -121,16 +122,17 @@ impl NewPullRequest {
 
 /// Ask `provider` to open `request` from the workspace's branch. One call
 /// to `create_pull_request`; the raw result is returned for the caller to
-/// decode.
+/// decode. An error after which the PR may exist says so (`write_error`).
 pub async fn open_pull_request<O: ScmOperations>(
     ops: &O,
     provider: &str,
     workspace: WorkspaceInfo,
     request: &NewPullRequest,
-) -> Result<Value, PluginError> {
+) -> Result<Value, String> {
     let args = request.provider_args(&workspace.branch);
     ops.call(provider, "create_pull_request", args, workspace)
         .await
+        .map_err(|e| write_error::describe("create_pull_request", &e))
 }
 
 #[cfg(test)]
@@ -306,5 +308,32 @@ mod tests {
                 })
             )]
         );
+    }
+
+    /// Every route to a new pull request (desktop, phone) goes through here.
+    #[tokio::test]
+    async fn a_create_that_times_out_says_the_pull_request_may_exist() {
+        struct TimesOut;
+        impl ScmOperations for TimesOut {
+            async fn call(
+                &self,
+                _provider: &str,
+                _operation: &str,
+                _args: Value,
+                _workspace: WorkspaceInfo,
+            ) -> Result<Value, PluginError> {
+                Err(PluginError::Timeout)
+            }
+        }
+        let request = NewPullRequest {
+            title: "Add thing".into(),
+            body: String::new(),
+            base: "main".into(),
+            draft: false,
+        };
+        let err = open_pull_request(&TimesOut, "github", ws("feat/x"), &request)
+            .await
+            .unwrap_err();
+        assert!(err.contains("may have been created"), "{err}");
     }
 }
