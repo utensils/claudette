@@ -905,6 +905,8 @@ pub(crate) async fn dispatch_prompt_with(
             scheduled_task_id.clone(),
             quiet_completion.then_some(true),
             never_wakes.then_some(true),
+            // The scope around it says so.
+            None,
             app.clone(),
             state,
         ),

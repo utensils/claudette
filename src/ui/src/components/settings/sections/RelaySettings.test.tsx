@@ -137,6 +137,14 @@ describe("RelaySettings", () => {
     expect(c.textContent).toContain("relay_join");
   });
 
+  it("names the document and wake-up features when the relay has them", async () => {
+    const on = { ...features, mailbox: true, pages: true, push: true };
+    const c = await render(makeStatus({ relay: { ...relay, features: on } }));
+    expect(c.textContent).toContain("relay_feature_mailbox");
+    expect(c.textContent).toContain("relay_feature_pages");
+    expect(c.textContent).toContain("relay_feature_push");
+  });
+
   it("shows the browser code while signing in", async () => {
     const c = await render(
       makeStatus({ phase: "signing_in", relay, sign_in: { browser_url: "https://r/x", user_code: "482-913", expires_in: 600 } }),
@@ -211,6 +219,50 @@ describe("RelaySettings", () => {
       devices: [makeDevice({ device_id: "self", name: "This Mac", is_self: true })],
     });
 
+  /** Sign out is only available with another device in the account. */
+  const enrolledWithOther = () => ({
+    ...enrolled(),
+    devices: [
+      makeDevice({ device_id: "self", name: "This Mac", is_self: true }),
+      makeDevice({ device_id: "other", name: "Laptop", is_self: false }),
+    ],
+  });
+
+  it("explains why the only device can't sign out, before any click", async () => {
+    const c = await render(enrolled());
+    expect(c.textContent).toContain("relay_sign_out_only_device");
+    expect(c.textContent).not.toContain("relay_sign_out_desc");
+    // Unavailable but still focusable, so the reason is announced.
+    const signOut = button(c, "relay_sign_out");
+    expect(signOut.getAttribute("aria-disabled")).toBe("true");
+    expect(signOut.disabled).toBe(false);
+    const reasonId = signOut.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(reasonId)?.textContent).toBe("relay_sign_out_only_device");
+    signOut.focus();
+    expect(document.activeElement).toBe(signOut);
+    await actUi(() => button(c, "relay_sign_out").click());
+    expect(c.textContent).not.toContain("relay_sign_out_confirm");
+    expect(services.relaySignOut).not.toHaveBeenCalled();
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    expect(button(row, "relay_remove_here").disabled).toBe(false);
+  });
+
+  it("offers Sign out with another device in the account", async () => {
+    const c = await render(enrolledWithOther());
+    expect(c.textContent).toContain("relay_sign_out_desc");
+    expect(c.textContent).not.toContain("relay_sign_out_only_device");
+    expect(button(c, "relay_sign_out").hasAttribute("aria-disabled")).toBe(false);
+    expect(button(c, "relay_sign_out").hasAttribute("aria-describedby")).toBe(false);
+    await confirmIn(c, "relay_sign_out");
+    expect(services.relaySignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("claims nothing while the device list is empty", async () => {
+    const c = await render({ ...enrolled(), devices: [] });
+    expect(c.textContent).not.toContain("relay_sign_out_only_device");
+    expect(button(c, "relay_sign_out").disabled).toBe(false);
+  });
+
   /** Click `label` inside `root`, then its confirm (the last button with that label). */
   async function confirmIn(root: HTMLElement, label: string) {
     await actUi(() => button(root, label).click());
@@ -238,6 +290,24 @@ describe("RelaySettings", () => {
     expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
   });
 
+  it("offers the removal to a signed-out device whose key the relay already knows", async () => {
+    const c = await render(
+      makeStatus({
+        phase: "signed_out",
+        account: null,
+        devices: [],
+        local_account: true,
+        error: { code: "device_known", message: "This device key is already known" },
+      }),
+    );
+    expect(c.textContent).toContain("relay_error_device_known");
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    await actUi(() => button(row, "relay_remove_here").click());
+    expect(services.relayRemoveHere).not.toHaveBeenCalled();
+    await confirmIn(row, "relay_remove_here");
+    expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
+  });
+
   it("offers no removal when this device holds no account data", async () => {
     const c = await render(makeStatus({ enabled: false, phase: "off", account: null, devices: [], local_account: false }));
     expect(c.querySelector("[data-testid='relay-remove-here']")).toBeNull();
@@ -251,7 +321,7 @@ describe("RelaySettings", () => {
 
   it("offers the local removal, with its confirm, when the relay refuses Sign out", async () => {
     services.relaySignOut.mockRejectedValueOnce({ code: "not_connected", message: "not connected" });
-    const c = await render(enrolled());
+    const c = await render(enrolledWithOther());
     await confirmIn(c, "relay_sign_out");
     expect(services.relaySignOut).toHaveBeenCalledTimes(1);
     const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
@@ -263,9 +333,77 @@ describe("RelaySettings", () => {
     expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["sign_out_unfinished", "relay_remove_here_unfinished"],
+    ["refused", "relay_remove_here_refused"],
+  ] as const)("opens the removal's confirm when the state offers it (%s)", async (reason, text) => {
+    // Signed out, or the client stopped by a failed sign-out: no Account group.
+    for (const status of [
+      { ...enrolledWithOther(), removal_offer: reason },
+      makeStatus({ phase: "signed_out", account: null, devices: [], removal_offer: reason }),
+      makeStatus({ phase: "not_started", account: null, devices: [], removal_offer: reason }),
+    ]) {
+      services.relayRemoveHere.mockClear();
+      const c = await render(status);
+      const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+      expect(c.textContent).toContain(text);
+      expect(row.textContent).toContain("relay_remove_here_confirm");
+      expect(services.relayRemoveHere).not.toHaveBeenCalled();
+      await actUi(() => button(row, "relay_remove_here").click());
+      expect(services.relayRemoveHere).toHaveBeenCalledTimes(1);
+      await cleanupUi();
+    }
+  });
+
+  it("opens the confirm when the offer arrives while the pane is open", async () => {
+    const c = await render(enrolledWithOther());
+    const row = () => c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    expect(row().textContent).not.toContain("relay_remove_here_confirm");
+    await actUi(() =>
+      useAppStore.setState({ relayStatus: { ...enrolledWithOther(), removal_offer: "refused" } }),
+    );
+    expect(row().textContent).toContain("relay_remove_here_confirm");
+  });
+
+  it("offers the removal once a Sign out stopped at the keychain", async () => {
+    const c = await render(enrolledWithOther());
+    services.relaySignOut.mockImplementationOnce(() => {
+      // What Rust publishes: the client is stopped, the wipe did not finish.
+      useAppStore.setState({
+        relayStatus: makeStatus({
+          phase: "not_started",
+          account: null,
+          devices: [],
+          removal_offer: "sign_out_unfinished",
+        }),
+      });
+      return Promise.reject({ code: "keychain", message: "refused" });
+    });
+    await confirmIn(c, "relay_sign_out");
+    expect(c.textContent).toContain("relay_error_keychain");
+    expect(c.textContent).toContain("relay_remove_here_unfinished");
+    const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
+    expect(row.textContent).toContain("relay_remove_here_confirm");
+  });
+
+  it("says that keychain items may remain after a removal", async () => {
+    const c = await render(
+      makeStatus({
+        enabled: false,
+        url: "",
+        phase: "off",
+        account: null,
+        devices: [],
+        local_account: false,
+        error: { code: "keychain_item_left", message: "x" },
+      }),
+    );
+    expect(c.querySelector("[role='alert']")?.textContent).toContain("relay_error_keychain_item_left");
+  });
+
   it("does not offer the local removal when Sign out fails for another reason", async () => {
     services.relaySignOut.mockRejectedValueOnce({ code: "timeout", message: "timed out" });
-    const c = await render(enrolled());
+    const c = await render(enrolledWithOther());
     await confirmIn(c, "relay_sign_out");
     const row = c.querySelector<HTMLElement>("[data-testid='relay-remove-here']")!;
     expect(c.textContent).not.toContain("relay_remove_here_offer");
@@ -307,6 +445,25 @@ describe("RelaySettings", () => {
     expect(c.querySelector("canvas")).toBeNull();
     expect(c.textContent).not.toContain("K7QM-2XPA-9DRT");
     expect(c.querySelector("[data-testid='relay-ticket-expired']")?.textContent).toBe("relay_ticket_expired");
+  });
+
+  it("says what to do when the account's own identity changed", async () => {
+    const c = await render(
+      makeStatus({
+        ready: false,
+        log_problem: {
+          code: "identity_changed",
+          message: "changed",
+          identity: { pinned: "11111 22222", presented: "33333 44444" },
+        },
+      }),
+    );
+    expect(c.textContent).toContain("relay_log_problem_title");
+    expect(c.textContent).toContain("relay_log_problem_identity_changed");
+    expect(c.textContent).not.toContain("relay_error_identity_changed");
+    expect(c.querySelector("[data-testid='relay-identities']")?.textContent).toBe(
+      "relay_identity_pinned11111 22222relay_identity_presented33333 44444",
+    );
   });
 
   it("shows rollback and unavailable logs as localized problems", async () => {

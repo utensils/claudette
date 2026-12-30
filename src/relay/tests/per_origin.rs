@@ -10,10 +10,13 @@ use rusqlite::{Connection, params};
 
 use super::control::{Hooks, channels, wait_for};
 use super::fake::{FakePhoenix, FakeRelay};
+use super::leave_keychain::StubbornStore;
 use crate::db::Database;
-use crate::device_identity::{MemoryStore, SecretStore};
+use crate::device_identity::SecretStore;
 use crate::relay::client::{RelayDeps, SETTING_DIRECT, SETTING_ENABLED, SETTING_URL};
-use crate::relay::control::{DepsFactory, RelayControl, RelayPhase, RelayStatus};
+use crate::relay::control::{
+    DepsFactory, RelayControl, RelayControlHooks, RelayPhase, RelayStatus,
+};
 use crate::relay::grants::SETTING_ASK_BEFORE_JOIN;
 use crate::relay::http::{HttpBackend, HttpRequest, HttpResponse};
 use crate::relay::identities::origin_account;
@@ -39,16 +42,16 @@ impl HttpBackend for Router {
     }
 }
 
-struct Install {
+pub(super) struct Install {
     _dir: tempfile::TempDir,
     db_path: PathBuf,
-    store: Arc<MemoryStore>,
-    base: String,
+    pub(super) store: Arc<StubbornStore>,
+    pub(super) base: String,
     relays: Vec<FakeRelay>,
 }
 
 impl Install {
-    fn new(relays: &[&FakePhoenix], url: &str) -> Self {
+    pub(super) fn new(relays: &[&FakePhoenix], url: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("claudette.db");
         let db = Database::open(&db_path).unwrap();
@@ -57,7 +60,7 @@ impl Install {
         Self {
             _dir: dir,
             db_path,
-            store: Arc::new(MemoryStore::new()),
+            store: Arc::new(StubbornStore::default()),
             base: "relay-device-identity:5eed5eed5eed5eed".into(),
             relays: relays.iter().map(|p| p.relay.clone()).collect(),
         }
@@ -65,6 +68,10 @@ impl Install {
 
     /// The control as the app builds it at launch.
     fn control(&self) -> Arc<RelayControl> {
+        self.control_with(Arc::new(Hooks::default()))
+    }
+
+    pub(super) fn control_with(&self, hooks: Arc<dyn RelayControlHooks>) -> Arc<RelayControl> {
         let relays = self.relays.clone();
         let store = Arc::clone(&self.store);
         let base = self.base.clone();
@@ -80,22 +87,20 @@ impl Install {
                 clock: None,
             })
         });
-        RelayControl::new(
-            self.db_path.clone(),
-            "Studio Mac".into(),
-            deps,
-            Arc::new(Hooks::default()) as _,
-        )
-        .unwrap()
+        RelayControl::new(self.db_path.clone(), "Studio Mac".into(), deps, hooks).unwrap()
     }
 
-    fn db(&self) -> Database {
+    pub(super) fn db(&self) -> Database {
         Database::open(&self.db_path).unwrap()
     }
 }
 
 /// Sign in to the configured relay with a new account and enrol as root.
-async fn enrol(control: &Arc<RelayControl>, phoenix: &FakePhoenix, code: &str) -> RelayStatus {
+pub(super) async fn enrol(
+    control: &Arc<RelayControl>,
+    phoenix: &FakePhoenix,
+    code: &str,
+) -> RelayStatus {
     phoenix.relay.lock().invites.insert(code.into());
     control.start().await.unwrap();
     control.sign_in_with_invite(code, "Sean").await.unwrap();
@@ -120,7 +125,7 @@ fn saw(relay: &FakeRelay, key: &[u8; 32]) -> bool {
 }
 
 /// `joiner` (started on the relay) joins `root`'s account with a ticket.
-async fn join(root: &Arc<RelayControl>, joiner: &Arc<RelayControl>) -> RelayStatus {
+pub(super) async fn join(root: &Arc<RelayControl>, joiner: &Arc<RelayControl>) -> RelayStatus {
     let ticket = root.create_ticket(false).await.unwrap();
     joiner.redeem(&ticket.ticket.code).await.unwrap();
     let s = wait_for(root, "request", |s| !s.requests.is_empty()).await;
@@ -143,7 +148,7 @@ async fn join(root: &Arc<RelayControl>, joiner: &Arc<RelayControl>) -> RelayStat
 }
 
 /// A started client for the configured relay, before any sign-in.
-async fn started(control: &RelayControl) -> RelayStatus {
+pub(super) async fn started(control: &RelayControl) -> RelayStatus {
     wait_for(control, "a started client", |s| s.device_id.is_some()).await
 }
 

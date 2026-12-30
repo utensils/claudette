@@ -67,6 +67,18 @@ impl Database {
         retry_on_busy(|| self.conn.execute("DELETE FROM factory_workspace_holds", []))
     }
 
+    /// Drop the holds older than an hour. For a process that may start while
+    /// another one is taking holds.
+    pub fn clear_abandoned_factory_workspace_holds(&self) -> rusqlite::Result<usize> {
+        retry_on_busy(|| {
+            self.conn.execute(
+                "DELETE FROM factory_workspace_holds
+                  WHERE created_at <= datetime('now', '-1 hour')",
+                [],
+            )
+        })
+    }
+
     /// Record that a factory is about to create a workspace in
     /// `repository_id`; returns the hold's id for
     /// [`Self::delete_factory_workspace_hold`].

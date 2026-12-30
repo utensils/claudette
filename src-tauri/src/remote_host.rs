@@ -384,9 +384,28 @@ impl RpcHost for TauriRpcHost {
         desktop_prompted_chat(method, params)
     }
 
+    fn started_runs(&self, method: &str, result: &Value) -> Vec<String> {
+        desktop_started_runs(method, result)
+    }
+
     fn caller_left(&self, caller: &claudette::remote_access::CallerContext) {
         crate::presence::hub(&self.app).leave(&claudette::presence::participant_key(caller));
     }
+}
+
+/// The runs a factory call started (#1210): one `SpawnedRun` for a spawn or
+/// a resumed run, a list of them for a review round.
+pub(crate) fn desktop_started_runs(method: &str, result: &Value) -> Vec<String> {
+    let spawned = match method {
+        "factory_run_spawn" | "factory_run_resume" => std::slice::from_ref(result),
+        "factory_review_spawn" => result.as_array().map(Vec::as_slice).unwrap_or_default(),
+        _ => return Vec::new(),
+    };
+    spawned
+        .iter()
+        .filter_map(|s| s["run"]["id"].as_str())
+        .map(String::from)
+        .collect()
 }
 
 /// The chat the desktop's IPC handlers act on: `send_chat_message` reads

@@ -21,6 +21,8 @@ use crate::commands::factory::review::{SpawnReviewInput, spawn_review_with};
 use crate::commands::factory::supervisor;
 use crate::commands::factory::wake::{self, Delivery};
 
+#[path = "removed_person_tests.rs"]
+mod removed_person;
 #[path = "waiting_sends_tests.rs"]
 mod waiting_sends;
 

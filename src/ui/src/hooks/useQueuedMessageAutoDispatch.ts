@@ -4,6 +4,7 @@ import { sendTakenBotMessage } from "../components/chat/bots/sendToBots";
 import { editorBlocking } from "../components/chat/bots/workspaceTurn";
 import { dispatchChatMessage } from "../components/chat/chatMessageDispatch";
 import { shouldAutoDispatchQueuedMessage } from "../components/chat/queuedMessageEditing";
+import { clearQueuedSendFailure, handleQueuedSendFailure } from "../components/chat/queuedSendFailure";
 import { useAppStore } from "../stores/useAppStore";
 import type { AppState } from "../stores/useAppStore";
 
@@ -50,18 +51,28 @@ export function useQueuedMessageAutoDispatch() {
         continue;
       }
 
-      const { id, content, mentionedFiles, attachments, answersRun } = nextQueuedMessage;
+      const { id, content, mentionedFiles, attachments, answersRun, appSent } = nextQueuedMessage;
       // A message for bots may go: a bot that has to wait does so by itself.
       if (!isBotMessage(content) && editorBlocking(state, sessionId)) continue;
       autoDispatchQueuedIdsRef.current[sessionId] = id;
       removeQueuedMessage(sessionId, id);
       const forBots = isBotMessage(content);
+      const messageId = crypto.randomUUID();
       queueMicrotask(() => {
         const sending = forBots
           ? sendTakenBotMessage(sessionId, nextQueuedMessage)
-          : dispatchChatMessage({ sessionId, content, mentionedFiles, attachments, answersRun });
-        sending.catch((err) => {
+          : dispatchChatMessage({
+              sessionId,
+              content,
+              mentionedFiles,
+              attachments,
+              messageId,
+              answersRun,
+              appSent,
+            });
+        sending.then(() => clearQueuedSendFailure(sessionId), (err) => {
           console.error("Queued message auto-dispatch failed:", err);
+          handleQueuedSendFailure(sessionId, nextQueuedMessage, messageId, err);
         }).finally(() => {
           const { [sessionId]: _, ...rest } = autoDispatchQueuedIdsRef.current;
           autoDispatchQueuedIdsRef.current = rest;

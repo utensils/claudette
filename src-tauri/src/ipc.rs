@@ -424,7 +424,12 @@ async fn handle_connection(
                 RpcResponse::err(req.request.id.clone(), "unauthorized")
             }
             Ok(req) => match refuse_caller(&app, &req) {
-                Ok(()) => dispatch(&app, req.request).await,
+                // `claudette rpc` names the agent only next to the parameters.
+                Ok(()) => {
+                    let caller = json!({ (factory_ipc::CALLER_PARAM): req.caller_session_id });
+                    let call = dispatch(&app, req.request);
+                    crate::commands::factory::orchestrator::as_ipc_caller(&caller, call).await
+                }
                 Err(why) => RpcResponse::err(req.request.id, why),
             },
         };
@@ -1207,6 +1212,7 @@ async fn handle_send_chat_message(
             None,
             None,
             None,
+            None,
             app.clone(),
             state,
         ),
@@ -1558,13 +1564,17 @@ async fn handle_steer_queued_chat_message(
     let mentioned_files = parse_optional_param(params, &["mentioned_files", "mentionedFiles"])?;
     let attachments = parse_optional_param(params, &["attachments"])?;
     let state = app_state(app)?;
-    let checkpoint = crate::commands::chat::send::steer_queued_chat_message(
-        chat_session_id,
-        message_id,
-        content,
-        mentioned_files,
-        attachments,
-        state,
+    let checkpoint = crate::commands::factory::orchestrator::as_ipc_caller(
+        params,
+        crate::commands::chat::send::steer_queued_chat_message(
+            chat_session_id,
+            message_id,
+            content,
+            mentioned_files,
+            attachments,
+            None,
+            state,
+        ),
     )
     .await?;
     serde_json::to_value(checkpoint).map_err(|e| e.to_string())

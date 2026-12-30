@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../../ui";
 import { SettingGroup, SettingRow } from "../../SettingRow";
@@ -8,7 +8,7 @@ import {
   relayRevokeDevice,
   relaySignOut,
 } from "../../../../services/tauri";
-import { toRelayUiError } from "../../../relay/relayModel";
+import { isOnlyDevice, toRelayUiError } from "../../../relay/relayModel";
 import type { RelayOwnDevice, RelayStatus } from "../../../../types/relay";
 import { ConfirmButton } from "./ConfirmButton";
 import { Fingerprint } from "./Fingerprint";
@@ -32,6 +32,8 @@ const KIND_KEYS = {
 export function RelayAccount({ status, run, busy }: { status: RelayStatus; run: Run; busy: string | null }) {
   const { t } = useTranslation("settings");
   const account = status.account;
+  const onlyDevice = isOnlyDevice(status);
+  const signOutReasonId = useId();
   // Bumped when Sign out is refused, to reopen the local removal's confirm.
   const [offerRemove, setOfferRemove] = useState(0);
 
@@ -111,16 +113,26 @@ export function RelayAccount({ status, run, busy }: { status: RelayStatus; run: 
               <Fingerprint value={status.device_fingerprint} />
             </SettingRow>
           )}
-          <SettingRow label={t("relay_sign_out")} description={t("relay_sign_out_desc")}>
+          <SettingRow
+            label={t("relay_sign_out")}
+            description={
+              onlyDevice ? (
+                <span id={signOutReasonId}>{t("relay_sign_out_only_device")}</span>
+              ) : (
+                t("relay_sign_out_desc")
+              )
+            }
+          >
             <ConfirmButton
               variant="destructive"
               label={t("relay_sign_out")}
               question={t("relay_sign_out_confirm")}
               disabled={busy !== null}
+              blockedReasonId={onlyDevice ? signOutReasonId : undefined}
               onConfirm={signOut}
             />
           </SettingRow>
-<RelayRemoveHere run={run} busy={busy} offer={offerRemove} />
+          <RelayRemoveHere run={run} busy={busy} reason={status.removal_offer} offer={offerRemove} />
         </SettingGroup>
       )}
 

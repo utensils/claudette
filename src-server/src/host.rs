@@ -79,6 +79,14 @@ pub trait RpcHost: Send + Sync + 'static {
         chat_id_preferring(params, "chat_session_id", "session_id")
     }
 
+    /// The factory runs a successful call of `method` started, read from its
+    /// `result`, so they can be stopped if the caller loses access (#1210).
+    /// The default is none: the standalone server runs no factories.
+    fn started_runs(&self, method: &str, result: &serde_json::Value) -> Vec<String> {
+        let _ = (method, result);
+        Vec::new()
+    }
+
     /// `caller` disconnected for good (a paired socket closed, a relayed
     /// session ended): drop what it left behind, such as its presence
     /// (#1127). Must not block.

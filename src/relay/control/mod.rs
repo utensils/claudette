@@ -14,8 +14,11 @@
 
 mod contacts;
 mod error;
+mod joined;
+mod leave;
 mod origin;
 mod pages;
+mod refused_key;
 mod requests;
 mod share;
 mod status;
@@ -31,11 +34,13 @@ use uuid::Uuid;
 
 pub use contacts::LinkPreview;
 pub use error::{RelayUiError, code};
+#[cfg(test)]
+pub(crate) use leave::revoked_in_pin;
 pub use pages::CONFIRMATION_REQUIRED;
 pub use share::{INVALID_TARGET, parse_target};
 pub use status::{
-    AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, SignInView, StopView,
-    TicketView,
+    AccountView, ConnectionView, EnrolmentView, RelayPhase, RelayStatus, RemovalOffer, SignInView,
+    StopView, TicketView,
 };
 pub use teams::{InviteView, parse_role};
 
@@ -129,6 +134,12 @@ struct State {
     /// See [`RelayStatus::local_account`]. Re-read from the database on
     /// every publish.
     local_account: bool,
+    /// The configured relay refused this device's key as `device_known`
+    /// ([`refused_key`]). In memory only: another try after a restart is
+    /// refused again.
+    key_known: bool,
+    /// What is left of a sign-out or a refused device ([`leave`]).
+    leaving: leave::Leaving,
     error: Option<RelayUiError>,
     log_problem: Option<RelayUiError>,
 }
@@ -148,15 +159,6 @@ pub struct RelayControl {
     /// 8 MiB page sent twice (30 s + 1 s per 64 KiB each), plus its
     /// clean-up. The UI (#1284) must show a loading state.
     pages_lock: tokio::sync::Mutex<()>,
-}
-
-/// Whether this device's verified own pin shows it revoked. The relay's
-/// word (a push, a refused token, a close code) is never enough.
-pub(crate) fn revoked_in_pin(client: &RelayClient) -> bool {
-    let Ok(me) = b64_decode_fixed::<32>("device_id", &client.device_id()) else {
-        return false;
-    };
-    matches!(client.own_pin(), Ok(Some(pin)) if pin.log().state().active_device(&me).is_none())
 }
 
 fn is_true(v: Option<String>, default: bool) -> bool {
@@ -205,6 +207,8 @@ impl RelayControl {
                 ticket: None,
                 account_name: None,
                 local_account,
+                key_known: false,
+                leaving: Default::default(),
                 error: None,
                 log_problem: None,
             }),
@@ -318,6 +322,7 @@ impl RelayControl {
         if client.own_account().is_some() {
             self.go_live(client).await;
         } else {
+            self.note_revoked_here(&client);
             self.publish();
         }
         Ok(())
@@ -325,6 +330,8 @@ impl RelayControl {
 
     /// Open the socket, watch it, and start serving sessions.
     async fn go_live(self: &Arc<Self>, client: Arc<RelayClient>) {
+        // Enrolled: nothing of an earlier sign-out is left to finish.
+        self.lock().leaving = Default::default();
         let account_name = client
             .own_account()
             .and_then(|a| pin_display_name(&self.db_path, client.origin(), a));
@@ -358,6 +365,7 @@ impl RelayControl {
         let client = {
             let mut st = self.lock();
             st.generation += 1;
+            st.leaving.client_gone();
             st.flow.abort();
             if let Some(f) = st.forwarder.take() {
                 f.abort();
@@ -462,6 +470,8 @@ impl RelayControl {
                 origin::switch_url(&db, &old, &canonical)?;
                 let mut st = self.lock();
                 st.url = canonical.clone();
+                st.key_known = false;
+                st.leaving = Default::default();
                 st.direct = direct_connections_enabled(&db);
                 st.error = None;
                 true
@@ -622,7 +632,7 @@ impl RelayControl {
         let waiter = client
             .redeem_ticket(&ticket, DeviceKind::Desktop, &self.device_name)
             .await
-            .map_err(|e| self.fail(e))?;
+            .map_err(|e| self.enrol_refused(&client, e))?;
         self.wait_for_approval(client, waiter);
         Ok(())
     }
@@ -635,14 +645,14 @@ impl RelayControl {
             client
                 .enrol_as_root(DeviceKind::Desktop, &self.device_name)
                 .await
-                .map_err(|e| self.fail(e))?;
+                .map_err(|e| self.root_refused(&client, e))?;
             self.go_live(client).await;
             return Ok(());
         }
         let waiter = client
             .begin_sign_in_enrolment(DeviceKind::Desktop, &self.device_name)
             .await
-            .map_err(|e| self.fail(e))?;
+            .map_err(|e| self.enrol_refused(&client, e))?;
         self.wait_for_approval(client, waiter);
         Ok(())
     }
@@ -783,7 +793,7 @@ impl RelayControl {
     /// headless `claudette-server`). Replaces the one shown. It is
     /// forgotten here when it expires.
     pub async fn create_ticket(self: &Arc<Self>, server: bool) -> Result<TicketView, RelayUiError> {
-        let client = self.client()?;
+        let client = self.joined_client().await?;
         let old = self.lock().ticket.take();
         if let Some(old) = old {
             let _ = client.revoke_enrol_ticket(old.ticket.ticket_id).await;
@@ -832,7 +842,7 @@ impl RelayControl {
 
     /// Withdraw the ticket shown.
     pub async fn revoke_ticket(&self) -> Result<(), RelayUiError> {
-        let client = self.client()?;
+        let client = self.joined_client().await?;
         let old = self.lock().ticket.take();
         self.publish();
         if let Some(old) = old {
@@ -859,7 +869,7 @@ impl RelayControl {
         device_id: &str,
         confirmed: UserConfirmed,
     ) -> Result<(), RelayUiError> {
-        let client = self.client()?;
+        let client = self.joined_client().await?;
         let request = self.take_request(enrolment_id, device_id)?;
         self.publish();
         let result = client.approve_enrolment(&request.pending, confirmed).await;
@@ -878,7 +888,7 @@ impl RelayControl {
         enrolment_id: &str,
         device_id: &str,
     ) -> Result<(), RelayUiError> {
-        let client = self.client()?;
+        let client = self.joined_client().await?;
         let request = self.take_request(enrolment_id, device_id)?;
         self.publish();
         if let Some(t) = request.ticket_id {
@@ -899,189 +909,17 @@ impl RelayControl {
     ) -> Result<(), RelayUiError> {
         let client = self.client()?;
         if device_id == client.device_id() {
-            return self.leave_account(reason).await;
+            return self.leave_account(client, reason).await;
         }
         let id = b64_decode_fixed::<32>("device_id", device_id)
             .map_err(|e| self.fail(RelayError::from(e)))?;
+        self.wait_joined(&client).await?;
         client
             .revoke_device(id, reason)
             .await
             .map_err(|e| self.fail(e))?;
         self.refresh_devices(&client);
         Ok(())
-    }
-
-    /// Sign out: revoke this device in the account's log, then forget the
-    /// account here and replace this device's key, so it can enrol again
-    /// (§6.3 rule 7 never re-adds a revoked key). If the relay refuses this
-    /// device (`not_connected`, `closed` or `device_revoked`), nothing is forgotten
-    /// and the error is returned: the UI then offers [`Self::remove_here`].
-    /// The exception is a running client whose pin already shows this
-    /// device revoked (the entry was acknowledged but the wipe never
-    /// began): that finishes here without the relay. A wipe that began and
-    /// failed has already stopped the client, and after a restart the
-    /// client takes no account from such a pin; in both cases
-    /// [`Self::remove_here`] clears what is left.
-    pub async fn sign_out(self: &Arc<Self>) -> Result<(), RelayUiError> {
-        self.leave_account(RevokeReason::Retired).await
-    }
-
-    /// "Remove relay from this device" (D63): user-initiated and local,
-    /// with no relay round trip, so it works offline or after the relay
-    /// refused this device. Stops the host and client, deletes this
-    /// device's key and its tokens for the relay, drops the own pin and
-    /// resets the relay settings. The next enrolment makes a new key under
-    /// the same keychain account. The device stays listed in the account
-    /// until another device removes it. Nothing relay-triggered calls this.
-    pub async fn remove_here(self: &Arc<Self>) -> Result<(), RelayUiError> {
-        self.wipe_here(true).await
-    }
-
-    /// Stop everything, then delete the configured relay's device key and
-    /// tokens and every pin on it (each relay has its own key, #1176; with
-    /// no relay URL saved, every relay's); with `reset_settings`, also the
-    /// relay settings. The keychain goes first: if it fails, nothing else is
-    /// deleted, so a retry finds the same state (keeping the old key would
-    /// leave a device that can never enrol again).
-    async fn wipe_here(self: &Arc<Self>, reset_settings: bool) -> Result<(), RelayUiError> {
-        let restart = {
-            let _guard = self.lifecycle.lock().await;
-            self.teardown().await;
-            let db = open_db(&self.db_path)?;
-            let deps = (self.deps)().map_err(|e| self.fail(e))?;
-            let url = self.lock().url.clone();
-            let departure = origin::departure(&db, &deps.identity_account, &url)?;
-            let store = Arc::clone(&deps.store);
-            let items = departure.keychain_items.clone();
-            tokio::task::spawn_blocking(move || {
-                // Deleting an identity item is otherwise never done: the
-                // client using it was just stopped, and the next start
-                // creates a new key.
-                items.iter().try_for_each(|item| store.delete(item))
-            })
-            .await
-            .map_err(|e| self.fail(RelayUiError::new(code::KEYCHAIN, e.to_string())))?
-            .map_err(|e| self.fail(RelayError::from(e)))?;
-            // Every pin on those relays goes, teammates' too, with what this
-            // device learned about them (expected fingerprints, refusals,
-            // quarantined teams): a teammate pinned as another account
-            // would otherwise block enrolling into that account later.
-            // `relay_pages` rows are kept on purpose: a published page
-            // stays live on the relay until it expires, and its row is how
-            // this device names it for an unpublish once it enrols in that
-            // account again, under its new identity (any device of the
-            // account can unpublish it too).
-            origin::forget(&db, &departure, reset_settings)?;
-            if reset_settings {
-                let keys = [SETTING_URL, SETTING_ENABLED]
-                    .into_iter()
-                    .chain(origin::PER_RELAY_SETTINGS.iter().copied());
-                for key in keys {
-                    db.delete_app_setting(key).map_err(db_error)?;
-                }
-                let mut st = self.lock();
-                st.enabled = false;
-                st.url.clear();
-                st.direct = direct_connections_enabled(&db);
-            }
-            let mut st = self.lock();
-            st.error = None;
-            !reset_settings && st.enabled && !st.url.is_empty()
-        };
-        self.publish();
-        if restart {
-            self.start().await?;
-        }
-        Ok(())
-    }
-
-    async fn leave_account(self: &Arc<Self>, reason: RevokeReason) -> Result<(), RelayUiError> {
-        let client = self.client()?;
-        let account = client.own_account();
-        if account.is_some() {
-            let me = b64_decode_fixed::<32>("device_id", &client.device_id())
-                .map_err(|e| self.fail(RelayError::from(e)))?;
-            // Only the pin decides. It shows this device revoked once the
-            // relay acknowledged the entry this device signed (the client
-            // then extends the pin with it; the acknowledgement is the
-            // relay's claim, §6.5), or once a fetched log did. A pin that
-            // already shows it is a sign-out that stopped before the wipe
-            // began: no round trip, the relay refuses this device by now. A `device_revoked` the pin does not show
-            // (the relay refusing this device's tokens), a closed socket
-            // or any other error is an error, not success.
-            if !revoked_in_pin(&client) {
-                let sent = client.revoke_device(me, reason).await;
-                if !revoked_in_pin(&client) {
-                    let e = sent.err().unwrap_or_else(|| {
-                        RelayError::Protocol("the revocation is not in the device log".into())
-                    });
-                    return Err(self.fail(e));
-                }
-            }
-            return self.wipe_here(false).await;
-        }
-        self.forget_here(&client, account).await;
-        Ok(())
-    }
-
-    /// Drop the own account on this device (after it was revoked, or the
-    /// user left).
-    async fn forget_here(&self, client: &RelayClient, account: Option<Uuid>) {
-        let _guard = self.lifecycle.lock().await;
-        self.forget_locked(client, account).await;
-    }
-
-    /// [`Self::forget_here`] for a caller that holds the lifecycle lock.
-    async fn forget_locked(&self, client: &RelayClient, account: Option<Uuid>) {
-        self.go_offline().await;
-        match account {
-            Some(a) => {
-                if let Err(e) = client.forget_account(a).await {
-                    self.lock().error = Some(e.into());
-                }
-            }
-            // Pre-enrolment tokens of a sign-in that never finished.
-            None => {
-                let _ = client.revoke_tokens().await;
-            }
-        }
-        self.publish();
-    }
-
-    /// The relay pushed `device_revoked` for this device. The push alone
-    /// is not trusted: the pin is forgotten only if the verified own log
-    /// shows this device revoked. Otherwise the device goes offline with
-    /// the error shown and keeps its pin.
-    async fn on_revoked_push(&self, client: &Arc<RelayClient>) {
-        let account = client.own_account();
-        // `DeviceRevoked` also comes from the relay refusing tokens, so
-        // only the verified pin counts.
-        let confirmed = matches!(
-            client.refresh_own_log().await,
-            Err(RelayError::DeviceRevoked)
-        ) && revoked_in_pin(client);
-        let _guard = self.lifecycle.lock().await;
-        // The relay sends this push for a sign-out too. If the sign-out
-        // finished first, `client` is gone and the state belongs to its
-        // successor: nothing here may take that offline or mark it.
-        if !matches!(&self.lock().client, Some(c) if Arc::ptr_eq(c, client)) {
-            return;
-        }
-        self.lock().error = Some(RelayError::DeviceRevoked.into());
-        if confirmed {
-            self.forget_locked(client, account).await;
-            return;
-        }
-        // A pin that shows it without a fetched log to match is this
-        // device's own sign-out, still to finish ([`Self::leave_account`]).
-        if !revoked_in_pin(client) {
-            tracing::warn!(
-                target: "claudette::relay",
-                "the relay says this device was revoked but the verified device log does not; keeping the account"
-            );
-        }
-        self.go_offline().await;
-        self.publish();
     }
 
     fn refresh_devices(&self, client: &RelayClient) {
@@ -1120,6 +958,7 @@ impl RelayControl {
             })?;
         // Read per connection, so the toggle applies to the next one.
         let direct_wss = direct_connections_enabled(&open_db(&self.db_path)?);
+        self.wait_joined(&client).await?;
         let transport = crate::relay::session::connect_with(
             client.as_ref(),
             id,
@@ -1240,6 +1079,7 @@ fn connection_view(s: &ConnectionState) -> ConnectionView {
         ConnectionState::Connecting => ConnectionView::Connecting,
         ConnectionState::Connected => ConnectionView::Connected,
         ConnectionState::Reconnecting { .. } => ConnectionView::Reconnecting,
+        ConnectionState::Refused { .. } => ConnectionView::Refused,
         ConnectionState::Stopped(_) => ConnectionView::Offline,
     }
 }
@@ -1292,7 +1132,8 @@ fn build_status(st: &State) -> RelayStatus {
         enabled: st.enabled,
         url: st.url.clone(),
         direct_connections: st.direct,
-        local_account: st.local_account,
+        local_account: refused_key::offers_removal(st),
+        removal_offer: leave::removal_offer(st),
         phase,
         relay: client.and_then(|c| c.discovery()),
         device_id: client.map(|c| c.device_id()),
@@ -1335,6 +1176,11 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
         me.upgrade()
             .filter(|this| this.lock().generation == generation)
     };
+    // When to look into an own log that does not check out: a moment after
+    // the socket came up or `ready` was lost, whichever is seen last, since
+    // `ready` is false between the joins too.
+    let mut check_log_at: Option<tokio::time::Instant> = None;
+    let soon = || Some(tokio::time::Instant::now() + Duration::from_millis(500));
     // Seed from the current values.
     if let Some(this) = current(&me) {
         {
@@ -1343,6 +1189,9 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
             st.connection = connection_view(&state);
             st.stop_reason = stop_view(&state);
             st.ready = *ready.borrow_and_update();
+            if state == ConnectionState::Connected && !st.ready {
+                check_log_at = soon();
+            }
             let devices = presence.borrow_and_update().clone();
             if !devices.is_empty() {
                 st.devices = devices;
@@ -1381,7 +1230,7 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                 };
                 this.publish();
                 if !is_ready && connected {
-                    diagnose_log(&this, &client).await;
+                    check_log_at = soon();
                 }
             }
             changed = conn.changed() => {
@@ -1394,6 +1243,16 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
                     st.stop_reason = stop_view(&state);
                 }
                 this.publish();
+                if state == ConnectionState::Connected {
+                    check_log_at = soon();
+                }
+            }
+            _ = tokio::time::sleep_until(check_log_at.unwrap_or_else(tokio::time::Instant::now)),
+                if check_log_at.is_some() =>
+            {
+                check_log_at = None;
+                let Some(this) = current(&me) else { return };
+                diagnose_log(&this, &client).await;
             }
             notice = received.recv() => {
                 let Some(this) = current(&me) else { return };
@@ -1450,8 +1309,6 @@ async fn forward(me: std::sync::Weak<RelayControl>, client: Arc<RelayClient>, ge
 
 /// The socket is up but the own log is not trusted: find out why.
 async fn diagnose_log(this: &RelayControl, client: &RelayClient) {
-    // Give the joins a moment; `ready` is false between them too.
-    tokio::time::sleep(Duration::from_millis(500)).await;
     if *client.ready().borrow() {
         return;
     }

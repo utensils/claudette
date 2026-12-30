@@ -7,7 +7,10 @@
 //!
 //! The host's `session_ended` and `role_changed` controls are surfaced as
 //! the events a direct transport carries for them (§11.5), so a client
-//! handles both transports alike.
+//! handles both transports alike. When the relay closed the pipe because
+//! this device was revoked, the host's reason cannot arrive; the transport
+//! then raises the same event itself, with the reason `own_access` derives
+//! (#1148). Every client reads the end reason here and nowhere else.
 //!
 //! **Direct upgrade (§11.2, §11.3).** When the host sends
 //! `direct_candidates` inside Noise and this guest allows direct
@@ -43,6 +46,7 @@ use super::direct::{
     Upgraded, upgrade,
 };
 use super::engine::{Inbound, SecureChannel};
+use super::own_access::OwnAccessWatch;
 use super::{ROLE_CHANGED_EVENT, SESSION_ENDED_EVENT, SessionTimings};
 use crate::device_identity::DeviceIdentity;
 use crate::relay::path_stats::{PathMeter, PathStatsRecorder, RelayPathKind};
@@ -124,6 +128,37 @@ impl Shared {
 
     fn set_ended(&self, reason: &str) {
         *lock(&self.ended_reason) = Some(reason.to_string());
+    }
+
+    /// The session ended for `reason`: keep it and raise the event.
+    fn announce_end(&self, reason: &str) {
+        self.set_ended(reason);
+        let _ = self.event_tx.send(ServerEvent {
+            event: SESSION_ENDED_EVENT.into(),
+            payload: json!({"reason": reason}),
+        });
+    }
+
+    /// No reason yet and not closed on this side.
+    fn end_unexplained(&self) -> bool {
+        !lock(&self.route).closed && lock(&self.ended_reason).is_none()
+    }
+
+    /// The pipe that carried the session is gone. If the host did not say
+    /// why, ask what the relay said about this device's own access.
+    async fn explain_pipe_end(&self, access: &mut OwnAccessWatch) {
+        if !self.end_unexplained() {
+            return;
+        }
+        let Some(pipe) = self.channel.ended().borrow().clone() else {
+            return;
+        };
+        let reason = access.end_reason(&pipe, self.timings.revoked_settle).await;
+        if let Some(reason) = reason
+            && self.end_unexplained()
+        {
+            self.announce_end(reason);
+        }
     }
 
     /// Deliver an event, applying the session notices a direct transport
@@ -241,6 +276,7 @@ impl RelayTransport {
     /// Wrap a session whose hellos were exchanged. `host_hello` is the
     /// host's hello. With `direct`, the transport upgrades when the host
     /// sends candidates.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         channel: SecureChannel,
         inbound: mpsc::Receiver<Inbound>,
@@ -249,6 +285,7 @@ impl RelayTransport {
         timings: SessionTimings,
         direct: Option<GuestDirect>,
         meter: Arc<PathMeter>,
+        access: OwnAccessWatch,
     ) -> Self {
         meter.enter(RelayPathKind::Pipe);
         let (event_tx, _) = broadcast::channel(256);
@@ -285,7 +322,7 @@ impl RelayTransport {
             shared.track(&task);
             tx
         });
-        let reader = tokio::spawn(read_loop(Arc::clone(&shared), inbound, upgrades));
+        let reader = tokio::spawn(read_loop(Arc::clone(&shared), inbound, upgrades, access));
         shared.track(&reader);
         Self {
             shared,
@@ -326,7 +363,15 @@ impl RelayTransport {
         self.role.clone()
     }
 
-    /// The `session_ended` reason, once the host ended the session.
+    /// As if the host's `session_ended` had just been read, with the pipe
+    /// still to close.
+    #[cfg(test)]
+    pub(super) fn host_ended_for_test(&self, reason: &str) {
+        self.shared.announce_end(reason);
+    }
+
+    /// Why the session ended (`end_reason`), once the host said so or the
+    /// relay cut this device off as revoked (its word only: §6.5).
     pub fn ended_reason(&self) -> Option<String> {
         lock(&self.shared.ended_reason).clone()
     }
@@ -360,6 +405,7 @@ async fn read_loop(
     shared: Arc<Shared>,
     mut inbound: mpsc::Receiver<Inbound>,
     upgrades: Option<mpsc::Sender<Value>>,
+    mut access: OwnAccessWatch,
 ) {
     while let Some(msg) = inbound.recv().await {
         match msg {
@@ -392,13 +438,8 @@ async fn read_loop(
                     let reason = c
                         .get("reason")
                         .and_then(Value::as_str)
-                        .unwrap_or("ended_by_host")
-                        .to_string();
-                    shared.set_ended(&reason);
-                    let _ = shared.event_tx.send(ServerEvent {
-                        event: SESSION_ENDED_EVENT.into(),
-                        payload: json!({"reason": reason}),
-                    });
+                        .unwrap_or("ended_by_host");
+                    shared.announce_end(reason);
                     shared.channel.close().await;
                 }
                 Some(DIRECT_CANDIDATES) => {
@@ -451,6 +492,8 @@ async fn read_loop(
         r.direct.is_none()
     };
     if on_pipe {
+        // Before `finish`: a client may stop reading events at `closed`.
+        shared.explain_pipe_end(&mut access).await;
         shared.finish();
     }
 }

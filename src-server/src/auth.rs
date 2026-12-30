@@ -1,5 +1,7 @@
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use claudette::remote_access::{CallerContext, Role};
 use rand::Rng;
@@ -157,11 +159,28 @@ impl SessionEntry {
 }
 
 impl ServerConfig {
+    /// Parse `text`, the contents of `path`. The error names the file and
+    /// line only: the parser's own message quotes the line, and with it the
+    /// tokens this file holds.
+    pub(crate) fn parse(text: &str, path: &Path) -> Result<Self, String> {
+        toml::from_str(text).map_err(|e| {
+            let line = e
+                .span()
+                .and_then(|span| text.as_bytes().get(..span.start))
+                .map(|before| before.iter().filter(|b| **b == b'\n').count() + 1);
+            match line {
+                Some(line) => format!(
+                    "{} is not a valid server config (line {line})",
+                    path.display()
+                ),
+                None => format!("{} is not a valid server config", path.display()),
+            }
+        })
+    }
+
     pub fn load_or_create(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         if path.exists() {
-            let content = std::fs::read_to_string(path)?;
-            let config: Self = toml::from_str(&content)?;
-            Ok(config)
+            Ok(Self::parse(&std::fs::read_to_string(path)?, path)?)
         } else {
             let hostname = gethostname::gethostname().to_string_lossy().to_string();
             let config = Self {
@@ -194,25 +213,52 @@ impl ServerConfig {
         path: &Path,
         edit: impl FnOnce(&mut ServerConfig) -> R,
     ) -> Result<R, Box<dyn std::error::Error>> {
-        let _lock = lock_config(path)?;
+        Self::edit_file_stamped(path, edit).map(|(result, _)| result)
+    }
+
+    /// [`Self::edit_file`], with the stamp of the save ([`ConfigLock`]).
+    pub(crate) fn edit_file_stamped<R>(
+        path: &Path,
+        edit: impl FnOnce(&mut ServerConfig) -> R,
+    ) -> Result<(R, String), Box<dyn std::error::Error>> {
+        let mut lock = lock_config(path, Instant::now() + CONFIG_LOCK_WAIT)?;
         let mut config = Self::load_or_create(path)?;
         let result = edit(&mut config);
-        config.save(path)?;
+        let stamp = lock.save(path, &toml::to_string_pretty(&config)?)?;
+        Ok((result, stamp))
+    }
+
+    /// [`Self::edit_file`] for a change to one device, which only an existing
+    /// config can hold. Fails when there is none: a running server would take
+    /// a new, empty one as every device revoked.
+    pub fn edit_existing_file<R>(
+        path: &Path,
+        edit: impl FnOnce(&mut ServerConfig) -> R,
+    ) -> Result<R, Box<dyn std::error::Error>> {
+        Self::require_file(path)?;
+        let mut lock = lock_config(path, Instant::now() + CONFIG_LOCK_WAIT)?;
+        let mut config = Self::parse(&std::fs::read_to_string(path)?, path)?;
+        let result = edit(&mut config);
+        lock.save(path, &toml::to_string_pretty(&config)?)?;
         Ok(result)
+    }
+
+    fn require_file(path: &Path) -> Result<(), String> {
+        if path.exists() {
+            return Ok(());
+        }
+        Err(format!(
+            "no server config at {} (start claudette-server once to create it)",
+            path.display()
+        ))
     }
 
     /// Read the config at `path` under the cross-process lock, without
     /// creating or changing anything. Fails when there is no config yet.
     pub fn read_file(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        if !path.exists() {
-            return Err(format!(
-                "no server config at {} (start claudette-server once to create it)",
-                path.display()
-            )
-            .into());
-        }
-        let _lock = lock_config(path)?;
-        Ok(toml::from_str(&std::fs::read_to_string(path)?)?)
+        Self::require_file(path)?;
+        let _lock = lock_config(path, Instant::now() + CONFIG_LOCK_WAIT)?;
+        Ok(Self::parse(&std::fs::read_to_string(path)?, path)?)
     }
 
     /// New pairing token; revokes every session.
@@ -398,12 +444,61 @@ pub(crate) fn write_atomically(path: &Path, content: &str) -> std::io::Result<()
     std::fs::rename(&tmp, path)
 }
 
+/// Longest anyone waits for the config lock. A holder only reads and
+/// writes one small file, so past this it is stuck and the caller fails
+/// (nothing is changed) rather than waiting for ever.
+pub(crate) const CONFIG_LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// How often a waiter tries the config lock again.
+const CONFIG_LOCK_POLL: Duration = Duration::from_millis(20);
+
+/// The held config lock. The lock file also holds a stamp, a random value
+/// that every save under the lock replaces. A running server compares it
+/// with the one it last saw to tell whether another process has saved since
+/// (a revocation, say), even when the config itself can no longer be read.
+pub(crate) struct ConfigLock(File);
+
+impl ConfigLock {
+    /// The stamp of the last save. Empty when there was none: a new lock
+    /// file, or one from a release without stamps.
+    pub(crate) fn stamp(&mut self) -> std::io::Result<String> {
+        let mut bytes = Vec::new();
+        self.0.rewind()?;
+        (&mut self.0).take(64).read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    fn set_stamp(&mut self, stamp: &str) -> std::io::Result<()> {
+        self.0.rewind()?;
+        self.0.write_all(stamp.as_bytes())?;
+        self.0.set_len(stamp.len() as u64)
+    }
+
+    /// Replace the config at `path` with `content`; returns the new stamp.
+    /// The stamp goes first: a process that dies in between leaves a server
+    /// refusing to restore, not restoring something old. A save that fails
+    /// changed nothing, so it puts the old stamp back.
+    pub(crate) fn save(&mut self, path: &Path, content: &str) -> std::io::Result<String> {
+        let before = self.stamp()?;
+        let stamp = format!("{:016x}", rand::random::<u64>());
+        self.set_stamp(&stamp)
+            .and_then(|()| write_atomically(path, content))
+            .inspect_err(|_| {
+                let _ = self.set_stamp(&before);
+            })?;
+        Ok(stamp)
+    }
+}
+
 /// Take the cross-process lock that guards `server.toml` (a sibling
 /// `server.toml.lock` file, so the config itself can be replaced by
-/// rename). Released when the returned file is dropped.
-pub(crate) fn lock_config(path: &Path) -> std::io::Result<File> {
+/// rename), waiting until `deadline` at most. Blocks the thread. Released
+/// when the returned file is dropped. The error is ready to show: it names
+/// the file and, for a lock that is held, says what to do.
+pub(crate) fn lock_config(path: &Path, deadline: Instant) -> Result<ConfigLock, String> {
+    let failed = |e: std::io::Error| format!("could not lock {}: {e}", path.display());
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).map_err(failed)?;
     }
     let mut lock_path = path.as_os_str().to_owned();
     lock_path.push(".lock");
@@ -412,9 +507,26 @@ pub(crate) fn lock_config(path: &Path) -> std::io::Result<File> {
         .truncate(false)
         .read(true)
         .write(true)
-        .open(PathBuf::from(lock_path))?;
-    file.lock()?;
-    Ok(file)
+        .open(PathBuf::from(lock_path))
+        .map_err(failed)?;
+    // Polled: the standard library has no lock with a timeout.
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(ConfigLock(file)),
+            Err(TryLockError::Error(e)) => return Err(failed(e)),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(format!(
+                "could not lock {}: another process is still holding it. Nothing was changed. \
+                 Quit any other Claudette app or claudette-server that uses this file, then try \
+                 again.",
+                path.display()
+            ));
+        }
+        std::thread::sleep(left.min(CONFIG_LOCK_POLL));
+    }
 }
 
 fn now_iso() -> String {
@@ -469,6 +581,28 @@ name = "Old phone"
 created_at = "2026-01-01T00:00:00Z"
 last_seen = "2026-01-02T00:00:00Z"
 "#;
+
+    /// The parser's message quotes the bad line; ours must not, since the
+    /// line can hold a token.
+    #[test]
+    fn a_config_that_does_not_parse_is_reported_without_quoting_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.toml");
+        let text = LEGACY_CONFIG.replace("old-session-token\"", "old-session-token");
+        let raw = toml::from_str::<ServerConfig>(&text).unwrap_err();
+        assert!(raw.to_string().contains("old-session-token"), "{raw}");
+        std::fs::write(&path, text).unwrap();
+        for err in [
+            ServerConfig::load_or_create(&path).unwrap_err(),
+            ServerConfig::read_file(&path).unwrap_err(),
+            ServerConfig::edit_file(&path, |_| ()).unwrap_err(),
+        ] {
+            let shown = format!("{err} {err:?}");
+            assert!(!shown.contains("old-session"), "{shown}");
+            assert!(shown.contains("server.toml"), "{shown}");
+            assert!(shown.contains("(line 11)"), "{shown}");
+        }
+    }
 
     #[test]
     fn a_session_saved_before_roles_existed_loads_as_owner() {

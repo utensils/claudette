@@ -4,6 +4,7 @@
 //! A recording host stands in for whatever serves requests, so a test can
 //! assert a refused call never reached it.
 
+use std::io::Write as _;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -483,4 +484,485 @@ async fn regenerate_token_from_the_cli_takes_the_lock_and_sticks() {
             .await
             .is_err()
     );
+}
+
+const LONG_AGO: &str = "2020-01-01T00:00:00Z";
+
+/// Make every device look last seen long ago, so the next authentication
+/// has a `last_seen` to save.
+fn age_last_seen(f: &Fixture) {
+    ServerConfig::edit_file(&f.config_path, |c| {
+        for s in &mut c.sessions {
+            s.last_seen = LONG_AGO.into();
+        }
+    })
+    .unwrap();
+}
+
+/// Hold the config lock the way another process would.
+fn hold_lock(f: &Fixture) -> std::fs::File {
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(f.config_path.with_extension("toml.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    lock
+}
+
+/// Authenticate a returning device and have one request served.
+async fn returns_and_is_served(f: &Fixture, token: &str) -> Result<(), String> {
+    let t = connect(f).await;
+    t.authenticate_session(token).await.map(|_| ())?;
+    let resp = t
+        .send(json!({"method": "list_repositories", "params": {}}))
+        .await?;
+    if resp["result"]["ok"] == true {
+        Ok(())
+    } else {
+        Err(resp.to_string())
+    }
+}
+
+/// A paired device gets in when its `last_seen` can't be saved (#1410).
+/// Pairing and management still fail closed.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_returning_device_gets_in_when_last_seen_cannot_be_saved() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = setup().await;
+    let (_t, token) = pair(&f, "phone").await;
+    age_last_seen(&f);
+    let dir = f.config_path.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let served = returns_and_is_served(&f, &token).await;
+    let unknown = returns_and_is_served(&f, "not-a-session").await;
+    let paired = connect(&f)
+        .await
+        .authenticate_pairing(&f.pairing_token(), "laptop")
+        .await
+        .is_ok();
+    let managed = f.handle.pairing().rotate_pairing_token().await.is_ok();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    served.unwrap();
+    assert!(unknown.is_err(), "an unknown session got in");
+    assert!(!paired, "paired without saving the session");
+    assert!(!managed, "a management call succeeded without saving");
+    assert_eq!(f.on_disk().sessions[0].last_seen, LONG_AGO);
+
+    // Saved again as soon as saving works.
+    returns_and_is_served(&f, &token).await.unwrap();
+    assert_ne!(f.on_disk().sessions[0].last_seen, LONG_AGO);
+}
+
+/// While another process sits on the config lock, a paired device still
+/// gets in, one revoked in the file does not, and everything that has to
+/// save fails within a bound instead of waiting for ever (#1410).
+#[tokio::test]
+async fn a_stuck_config_lock_keeps_no_paired_device_out_and_no_caller_waiting() {
+    let f = setup().await;
+    let (_a, kept) = pair(&f, "phone").await;
+    let (_b, revoked) = pair(&f, "laptop").await;
+    age_last_seen(&f);
+    let lock = hold_lock(&f);
+    let mut edited = f.on_disk();
+    assert!(edited.revoke_session(&revoked));
+    edited.save(&f.config_path).unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), returns_and_is_served(&f, &kept))
+        .await
+        .expect("a returning device waited for the config lock")
+        .unwrap();
+    assert!(
+        returns_and_is_served(&f, &revoked).await.is_err(),
+        "a device revoked in the file got in"
+    );
+
+    let bound = Duration::from_secs(20);
+    let token = f.pairing_token();
+    let t = connect(&f).await;
+    let pairing = f.handle.pairing();
+    let (paired, rotated, listed) = tokio::time::timeout(bound, async {
+        tokio::join!(
+            t.authenticate_pairing(&token, "tablet"),
+            pairing.rotate_pairing_token(),
+            pairing.devices(),
+        )
+    })
+    .await
+    .expect("a caller waited for the config lock without a bound");
+    assert!(paired.is_err(), "paired without the config lock");
+    assert!(rotated.is_err() && listed.is_err());
+    // The `claudette-server` subcommands too.
+    let path = f.config_path.clone();
+    let cli = tokio::task::spawn_blocking(move || {
+        ServerConfig::edit_file(&path, ServerConfig::regenerate_token).map_err(|e| e.to_string())
+    });
+    let err = tokio::time::timeout(bound, cli)
+        .await
+        .expect("a subcommand waited for the config lock without a bound")
+        .unwrap()
+        .unwrap_err();
+    assert!(err.contains("another process is still holding it"), "{err}");
+
+    drop(lock);
+    f.handle.pairing().rotate_pairing_token().await.unwrap();
+    assert_ne!(f.pairing_token(), token);
+}
+
+/// With no readable `server.toml` nothing says a device is still paired, so
+/// a returning device is refused rather than let in from memory.
+#[tokio::test]
+async fn a_returning_device_is_refused_while_the_config_cannot_be_read() {
+    let f = setup().await;
+    let (_t, token) = pair(&f, "phone").await;
+    // The lock stops the running server from writing the file back.
+    let lock = hold_lock(&f);
+    let saved = std::fs::read(&f.config_path).unwrap();
+    std::fs::remove_file(&f.config_path).unwrap();
+    let missing = returns_and_is_served(&f, &token).await.unwrap_err();
+    std::fs::write(&f.config_path, "not toml [").unwrap();
+    let invalid = returns_and_is_served(&f, &token).await.unwrap_err();
+    // Not the answer that makes a client ask to pair again.
+    assert_eq!(missing, claudette_server::ws::SESSION_UNCHECKED);
+    assert_eq!(invalid, claudette_server::ws::SESSION_UNCHECKED);
+    assert!(!missing.contains("Authentication failed"));
+    std::fs::write(&f.config_path, saved).unwrap();
+    drop(lock);
+    returns_and_is_served(&f, &token).await.unwrap();
+}
+
+/// What can happen to `server.toml` under a running server.
+fn damage(f: &Fixture, contents: Option<&[u8]>) {
+    match contents {
+        Some(bytes) => std::fs::write(&f.config_path, bytes).unwrap(),
+        None => std::fs::remove_file(&f.config_path).unwrap(),
+    }
+}
+
+const DAMAGED: [Option<&[u8]>; 4] = [None, Some(b"not toml ["), Some(b""), Some(b"\xff\xfe")];
+
+/// A missing or invalid `server.toml` is saved back from memory, so a
+/// paired device is let in again at once instead of being locked out.
+#[tokio::test]
+async fn a_returning_device_gets_in_after_the_config_was_lost_or_broken() {
+    let f = setup().await;
+    let (_t, token) = pair(&f, "phone").await;
+    for contents in DAMAGED {
+        damage(&f, contents);
+        returns_and_is_served(&f, &token)
+            .await
+            .unwrap_or_else(|e| panic!("{contents:?}: {e}"));
+        assert_eq!(f.on_disk().sessions.len(), 1, "{contents:?}");
+    }
+}
+
+/// The same without any device connecting.
+#[tokio::test]
+async fn a_running_server_repairs_a_broken_config_by_itself() {
+    let f = setup().await;
+    let (_t, _) = pair(&f, "phone").await;
+    let before = f.on_disk().sessions[0].token.clone();
+    for contents in DAMAGED {
+        damage(&f, contents);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let text = std::fs::read_to_string(&f.config_path).unwrap_or_default();
+                if let Ok(config) = toml::from_str::<ServerConfig>(&text) {
+                    assert_eq!(config.sessions[0].token, before);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("never repaired: {contents:?}"));
+    }
+}
+
+/// Saving the config back restores what the server last knew, revocations
+/// and role changes included, whoever made them.
+#[tokio::test]
+async fn repairing_the_config_brings_back_no_revoked_device_or_old_role() {
+    let f = setup().await;
+    let (_a, kept) = pair(&f, "laptop").await;
+    let (_b, revoked_here) = pair(&f, "lost-phone").await;
+    let (c, revoked_by_cli) = pair(&f, "old-tablet").await;
+    let id = f.device_id("lost-phone").await;
+    f.handle.pairing().revoke_device(&id).await.unwrap();
+    let laptop = f.device_id("laptop").await;
+    ServerConfig::edit_file(&f.config_path, |config| {
+        assert!(config.revoke_session(&revoked_by_cli));
+        config.set_device_role(&laptop, Role::Viewer).unwrap();
+    })
+    .unwrap();
+    assert_closes(&c, "a revocation made by the CLI").await;
+
+    for contents in DAMAGED {
+        for token in [&revoked_here, &revoked_by_cli] {
+            damage(&f, contents);
+            let err = returns_and_is_served(&f, token).await.unwrap_err();
+            assert!(err.contains("Authentication failed"), "{contents:?}: {err}");
+        }
+        damage(&f, contents);
+        let back = connect(&f).await;
+        back.authenticate_session(&kept).await.unwrap();
+        let resp = send(&back, "spawn_pty", json!({})).await;
+        assert_eq!(resp["error"]["data"]["role"], "viewer", "{resp}");
+        assert_eq!(f.on_disk().sessions.len(), 1);
+    }
+}
+
+/// `server.toml` without `token`, as someone editing it by hand would
+/// leave it (no lock taken).
+fn text_without(f: &Fixture, token: &str) -> String {
+    let mut config = f.on_disk();
+    assert!(config.revoke_session(token));
+    toml::to_string_pretty(&config).unwrap()
+}
+
+/// A hand edit that also breaks the file never took effect: the last valid
+/// version comes back, with the access it gave. Saved again without the
+/// mistake, the edit holds, and no later repair undoes it.
+#[tokio::test]
+async fn a_hand_edit_with_a_syntax_error_takes_effect_once_it_is_valid() {
+    let f = setup().await;
+    let (_a, kept) = pair(&f, "laptop").await;
+    let (_b, removed) = pair(&f, "phone").await;
+    let laptop = f.device_id("laptop").await;
+    let mut edited = f.on_disk();
+    assert!(edited.revoke_session(&removed));
+    edited.set_device_role(&laptop, Role::Viewer).unwrap();
+    let edited = toml::to_string_pretty(&edited).unwrap();
+
+    std::fs::write(&f.config_path, format!("{edited}\nrole = \"view")).unwrap();
+    returns_and_is_served(&f, &removed).await.unwrap();
+    assert_eq!(f.on_disk().sessions.len(), 2);
+
+    std::fs::write(&f.config_path, &edited).unwrap();
+    f.handle.pairing().sync().await;
+    for contents in DAMAGED {
+        let err = returns_and_is_served(&f, &removed).await.unwrap_err();
+        assert!(err.contains("Authentication failed"), "{contents:?}: {err}");
+        damage(&f, contents);
+        let back = connect(&f).await;
+        back.authenticate_session(&kept).await.unwrap();
+        let resp = send(&back, "spawn_pty", json!({})).await;
+        assert_eq!(resp["error"]["data"]["role"], "viewer", "{resp}");
+    }
+}
+
+/// A file saved in place is empty for a moment. That is not a broken file:
+/// saving the old one back over it would undo the edit.
+#[tokio::test]
+async fn a_file_caught_while_it_is_being_saved_is_not_overwritten() {
+    let f = setup().await;
+    let (_a, _) = pair(&f, "laptop").await;
+    let (_b, removed) = pair(&f, "phone").await;
+    let edited = text_without(&f, &removed);
+    for half in ["", &edited[..edited.len() / 2]] {
+        // One handle throughout, as an editor has it.
+        let mut file = std::fs::File::create(&f.config_path).unwrap();
+        file.write_all(half.as_bytes()).unwrap();
+        let pairing = Arc::clone(f.handle.pairing());
+        let sync = tokio::spawn(async move { pairing.sync().await });
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        file.write_all(&edited.as_bytes()[half.len()..]).unwrap();
+        drop(file);
+        sync.await.unwrap();
+        assert_eq!(f.on_disk().sessions.len(), 1, "{half:?}");
+        assert!(returns_and_is_served(&f, &removed).await.is_err());
+    }
+}
+
+/// A subcommand revokes a device and the file breaks before the server saw
+/// that. What the server remembers is older than the last valid file, so it
+/// must not be saved back: the device would be paired again.
+#[tokio::test]
+async fn a_revocation_the_server_never_saw_is_not_undone_by_a_repair() {
+    for contents in DAMAGED {
+        let f = setup().await;
+        let (_a, kept) = pair(&f, "laptop").await;
+        let (_b, revoked) = pair(&f, "phone").await;
+        ServerConfig::edit_file(&f.config_path, |c| assert!(c.revoke_session(&revoked))).unwrap();
+        let valid = std::fs::read(&f.config_path).unwrap();
+        damage(&f, contents);
+        for _ in 0..2 {
+            assert!(
+                returns_and_is_served(&f, &revoked).await.is_err(),
+                "{contents:?}: a revoked device got in"
+            );
+            f.handle.pairing().sync().await;
+        }
+        // Whoever puts the file right again gets everyone else back.
+        std::fs::write(&f.config_path, valid).unwrap();
+        returns_and_is_served(&f, &kept).await.unwrap();
+        let err = returns_and_is_served(&f, &revoked).await.unwrap_err();
+        assert!(err.contains("Authentication failed"), "{err}");
+    }
+}
+
+/// A repair that can't be written yet is tried again, and works as soon as
+/// the file can be written: a failed save is not another process's change.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_repair_that_could_not_be_saved_works_later() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = setup().await;
+    let (_t, token) = pair(&f, "phone").await;
+    let dir = f.config_path.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    damage(&f, Some(b"not toml ["));
+    let refused = returns_and_is_served(&f, &token).await;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        refused.unwrap_err(),
+        claudette_server::ws::SESSION_UNCHECKED
+    );
+    returns_and_is_served(&f, &token).await.unwrap();
+}
+
+/// A valid hand edit counts even when the server can't save its own form of
+/// the file: a removed device or a lower role ends the connection, and a
+/// repair once saving works again does not bring the old access back.
+#[tokio::test]
+async fn a_removal_by_hand_counts_while_nothing_can_be_saved() {
+    // A directory where the temporary file goes fails every save, for root
+    // and on Windows too; a read-only directory is how it really happens.
+    for read_only in [false, cfg!(unix)] {
+        let f = setup().await;
+        let (a, kept) = pair(&f, "laptop").await;
+        let (b, removed) = pair(&f, "phone").await;
+        let laptop = f.device_id("laptop").await;
+        let mut edited = f.on_disk();
+        assert!(edited.revoke_session(&removed));
+        edited.set_device_role(&laptop, Role::Viewer).unwrap();
+        // Not what the server would write itself.
+        let edited = format!(
+            "# edited by hand\n{}",
+            toml::to_string_pretty(&edited).unwrap()
+        );
+        let block = |on: bool| {
+            let dir = f.config_path.parent().unwrap();
+            if read_only {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = if on { 0o555 } else { 0o755 };
+                    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+                }
+            } else if on {
+                std::fs::create_dir(dir.join("server.toml.tmp")).unwrap();
+            } else {
+                std::fs::remove_dir(dir.join("server.toml.tmp")).unwrap();
+            }
+        };
+        block(true);
+        std::fs::write(&f.config_path, &edited).unwrap();
+        let mut ended = Vec::new();
+        for t in [&a, &b] {
+            let mut closed = t.closed();
+            let wait = closed.wait_for(|c| *c);
+            ended.push(
+                tokio::time::timeout(Duration::from_secs(5), wait)
+                    .await
+                    .is_ok(),
+            );
+        }
+        let not_saved = std::fs::read_to_string(&f.config_path).unwrap() == edited;
+        damage(&f, Some(b"not toml ["));
+        let while_broken = returns_and_is_served(&f, &removed).await;
+        block(false);
+        let after = returns_and_is_served(&f, &removed).await;
+
+        assert_eq!(ended, [true, true], "{read_only}: still connected");
+        assert!(while_broken.is_err() && after.is_err(), "{read_only}");
+        assert!(not_saved || read_only, "the save was meant to fail");
+        assert_eq!(f.on_disk().sessions.len(), 1, "{read_only}");
+        let back = connect(&f).await;
+        back.authenticate_session(&kept).await.unwrap();
+        let resp = send(&back, "spawn_pty", json!({})).await;
+        assert_eq!(resp["error"]["data"]["role"], "viewer", "{resp}");
+    }
+}
+
+/// While the lock is stuck, a removal made by hand still ends the device's
+/// connection, and a repair afterwards does not bring the device back.
+#[tokio::test]
+async fn a_removal_by_hand_counts_while_the_config_lock_is_stuck() {
+    let f = setup().await;
+    let (_a, kept) = pair(&f, "laptop").await;
+    let (b, removed) = pair(&f, "phone").await;
+    let lock = hold_lock(&f);
+    std::fs::write(&f.config_path, text_without(&f, &removed)).unwrap();
+    // Longer than `sync` waits for the lock, twice.
+    let mut closed = b.closed();
+    let ended = tokio::time::timeout(Duration::from_secs(15), closed.wait_for(|c| *c)).await;
+    damage(&f, Some(b"not toml ["));
+    drop(lock);
+    let back = returns_and_is_served(&f, &removed).await;
+    assert!(back.is_err(), "a repair brought the device back");
+    assert!(ended.is_ok(), "the removed device stayed connected");
+    returns_and_is_served(&f, &kept).await.unwrap();
+}
+
+/// With `server.toml` gone, a subcommand about one device must not create
+/// an empty one: a running server would take it as every device revoked.
+#[tokio::test]
+async fn a_subcommand_about_a_device_does_not_create_a_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("server.toml");
+    for args in [&["revoke", "abc"][..], &["set-role", "abc", "viewer"]] {
+        let out = claudette::process::std_command(env!("CARGO_BIN_EXE_claudette-server"))
+            .arg("--config")
+            .arg(&config)
+            .args(args)
+            .env("CLAUDETTE_LOG_DIR", dir.path().join("logs"))
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
+        assert!(!config.exists(), "{args:?} created a config");
+        assert!(err.contains("no server config at"), "{args:?}: {err}");
+    }
+}
+
+/// A subcommand that fails says what file and what to do, in plain words,
+/// and never quotes the file.
+#[tokio::test]
+async fn a_failing_subcommand_explains_itself() {
+    let f = setup().await;
+    let config = f._dir.path().join("other.toml");
+    std::fs::copy(&f.config_path, &config).unwrap();
+    let logs = tempfile::tempdir().unwrap();
+    let run = || {
+        claudette::process::std_command(env!("CARGO_BIN_EXE_claudette-server"))
+            .arg("--config")
+            .arg(&config)
+            .arg("devices")
+            .env("CLAUDETTE_LOG_DIR", logs.path())
+            .output()
+            .unwrap()
+    };
+    let lock = std::fs::File::create(config.with_extension("toml.lock")).unwrap();
+    lock.lock().unwrap();
+    let held = run();
+    drop(lock);
+    std::fs::write(&config, "[auth]\npairing_token = \"s3cret").unwrap();
+    let invalid = run();
+
+    for (out, want) in [
+        (held, "another process is still holding it"),
+        (invalid, "is not a valid server config (line 2)"),
+    ] {
+        assert_eq!(out.status.code(), Some(1));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(want), "{err}");
+        assert!(err.contains("other.toml"), "{err}");
+        assert!(
+            !err.contains("Custom {") && !err.contains("s3cret"),
+            "{err}"
+        );
+    }
 }

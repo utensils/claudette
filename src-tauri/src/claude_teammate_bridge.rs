@@ -56,7 +56,8 @@ pub(crate) async fn run_send_chat_from_args(args: Vec<String>) -> Result<(), Str
     if plan_mode {
         params["plan_mode"] = Value::Bool(true);
     }
-    rpc_call(&info, "send_chat_message", params).await?;
+    let parent = flag_value(&args, "--parent-session-id").ok();
+    rpc_call(&info, "send_chat_message", from_an_agent(params, parent)).await?;
     Ok(())
 }
 
@@ -127,7 +128,8 @@ pub(crate) async fn run_from_args(args: Vec<String>) -> Result<(), String> {
             if let Some(permission) = &launch.permission_mode {
                 params["permission_level"] = Value::String(permission.clone());
             }
-            rpc_call(&info, "send_chat_message", params).await?;
+            let parent = launch.parent_session_id.as_deref();
+            rpc_call(&info, "send_chat_message", from_an_agent(params, parent)).await?;
             message.read = true;
             changed = true;
         }
@@ -150,6 +152,18 @@ pub(crate) async fn run_from_args(args: Vec<String>) -> Result<(), String> {
 
         tokio::time::sleep(POLL_INTERVAL).await;
     }
+}
+
+/// Name the session that started the teammate as the caller of a send, as the
+/// CLI does in an agent's shell, so that the prompt is not saved as the
+/// owner's: an agent wrote it, maybe for another person. The app never looks
+/// this session up for a send; naming one only marks the message and keeps it
+/// from releasing a held lead. So a missing or blank `parent` (an app of an
+/// earlier version starts this one without the flag) still names a caller.
+pub(crate) fn from_an_agent(mut params: Value, parent: Option<&str>) -> Value {
+    let parent = parent.filter(|id| !id.trim().is_empty());
+    params[crate::commands::factory::ipc::CALLER_PARAM] = json!(parent.unwrap_or("agent-team"));
+    params
 }
 
 fn has_flag(args: &[String], flag: &str) -> bool {
@@ -394,6 +408,23 @@ fn name_for(addr: &str) -> Result<Name<'static>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whatever the launch says about its parent, the prompt has a caller, and
+    /// nothing else about the send changes.
+    #[test]
+    fn a_teammates_prompt_always_names_an_agent_as_its_caller() {
+        let send = json!({ "session_id": "tab", "content": "Do it", "permission_level": "full" });
+        for (parent, caller) in [
+            (Some("parent"), "parent"),
+            (Some(" "), "agent-team"),
+            (None, "agent-team"),
+        ] {
+            let mut sent = from_an_agent(send.clone(), parent);
+            let named = sent.as_object_mut().unwrap().remove("caller_session_id");
+            assert_eq!(named, Some(json!(caller)));
+            assert_eq!(sent, send);
+        }
+    }
 
     #[test]
     fn detects_send_chat_launch_args() {

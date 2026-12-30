@@ -538,3 +538,33 @@ fn fingerprint_check_ignores_spacing_but_not_digits() {
     ));
     assert!(check_fingerprint("", fp).is_err());
 }
+
+/// #1149: another subject in entry 0 is an identity change only when the
+/// whole served log verifies under it. What does not verify is an invalid
+/// log, for a pin of one entry as for a longer one.
+#[test]
+fn an_unverified_foreign_root_is_no_identity_change() {
+    let m = device_mallory();
+    let root = add(&m, &m, 0, [0; 32], "Studio Mac").sign(&m);
+    let next = add(&m, &device_b(), 1, root.hash(), "Pixel").sign(&m);
+    let broken = |e: &LogEntry| {
+        let mut e = e.clone();
+        e.signature[0] ^= 1;
+        e
+    };
+    let log = vector_log();
+    let one_entry = Pin::new(verify(&log[..1]).unwrap(), true);
+    for pin in [one_entry, pinned_vector_log()] {
+        for served in [
+            vec![broken(&root)],
+            vec![broken(&root), next.clone()],
+            vec![root.clone(), broken(&next)],
+        ] {
+            let err = pin.advance(&served).unwrap_err();
+            assert!(matches!(err, TrustError::Invalid(_)), "{err:?}");
+            assert_eq!(err.code(), "device_log_invalid");
+        }
+        let err = pin.advance(&[root.clone(), next.clone()]).unwrap_err();
+        assert!(matches!(err, TrustError::IdentityChanged { .. }), "{err:?}");
+    }
+}

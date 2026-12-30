@@ -6,6 +6,7 @@
 //! process, for tests and for anything that wants the session layer
 //! without a relay.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -20,12 +21,29 @@ use crate::relay::http::Secret;
 /// Frames buffered per direction between the session and the pipe task.
 pub const PIPE_BUFFER: usize = 64;
 
+/// The code of the relay's close frame on a pipe (§9.3), if it sent one.
+/// Set before the pipe's channels close, so it is there to read once `rx`
+/// returns `None`. Only the relay's word, like the close itself.
+#[derive(Debug, Clone, Default)]
+pub struct PipeClose(Arc<OnceLock<u16>>);
+
+impl PipeClose {
+    pub fn set(&self, code: u16) {
+        let _ = self.0.set(code);
+    }
+
+    pub fn code(&self) -> Option<u16> {
+        self.0.get().copied()
+    }
+}
+
 /// One end of a pipe. `rx` returns `None` once the other end (or the relay)
 /// closed it.
 #[derive(Debug)]
 pub struct PipeEnd {
     pub tx: mpsc::Sender<Vec<u8>>,
     pub rx: mpsc::Receiver<Vec<u8>>,
+    pub close: PipeClose,
 }
 
 /// Two connected ends.
@@ -33,8 +51,16 @@ pub fn memory_pipe() -> (PipeEnd, PipeEnd) {
     let (a_tx, b_rx) = mpsc::channel(PIPE_BUFFER);
     let (b_tx, a_rx) = mpsc::channel(PIPE_BUFFER);
     (
-        PipeEnd { tx: a_tx, rx: a_rx },
-        PipeEnd { tx: b_tx, rx: b_rx },
+        PipeEnd {
+            tx: a_tx,
+            rx: a_rx,
+            close: PipeClose::default(),
+        },
+        PipeEnd {
+            tx: b_tx,
+            rx: b_rx,
+            close: PipeClose::default(),
+        },
     )
 }
 
@@ -124,6 +150,8 @@ pub async fn open_ws_pipe(
 
     let (to_session, rx) = mpsc::channel(PIPE_BUFFER);
     let (tx, mut from_session) = mpsc::channel::<Vec<u8>>(PIPE_BUFFER);
+    let close = PipeClose::default();
+    let closed = close.clone();
     tokio::spawn(async move {
         let (mut sink, mut stream) = ws.split();
         let mut ping = tokio::time::interval(timings.ping);
@@ -139,7 +167,13 @@ pub async fn open_ws_pipe(
                     // Pings are answered by tungstenite; a text frame after
                     // `paired` is a protocol violation by the relay.
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
-                    Some(Ok(Message::Text(_))) | Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(Message::Close(frame))) => {
+                        if let Some(f) = frame {
+                            closed.set(f.code.into());
+                        }
+                        break;
+                    }
+                    Some(Ok(Message::Text(_))) | None => break,
                     Some(Ok(Message::Frame(_))) => {}
                     Some(Err(tungstenite::Error::ConnectionClosed)) | Some(Err(_)) => break,
                 },
@@ -163,5 +197,5 @@ pub async fn open_ws_pipe(
         }
         let _ = sink.close().await;
     });
-    Ok(PipeEnd { tx, rx })
+    Ok(PipeEnd { tx, rx, close })
 }

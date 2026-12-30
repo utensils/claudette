@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "../../ui";
 import { clearRelayError, startRelay } from "../../../services/tauri";
 import { useRelayStatus } from "../../../hooks/useRelayStatus";
-import { relayErrorText } from "../../relay/relayModel";
+import { relayErrorText, relayLogProblemText } from "../../relay/relayModel";
 import type { RelayUiError } from "../../../types/relay";
 import { SettingGroup } from "../SettingRow";
 import { RelayAccount } from "./relay/RelayAccount";
@@ -62,10 +62,18 @@ export function RelaySettings() {
       )}
       {status.log_problem && (
         <div className={`${styles.banner} ${styles.warning}`} role="status">
-          <span>
+          <div>
             <span className={styles.bannerTitle}>{t("relay_log_problem_title")}</span>{" "}
-            {relayErrorText(t, status.log_problem)}
-          </span>
+            {relayLogProblemText(t, status.log_problem)}
+            {status.log_problem.identity && (
+              <dl className={styles.identities} data-testid="relay-identities">
+                <dt>{t("relay_identity_pinned")}</dt>
+                <dd>{status.log_problem.identity.pinned}</dd>
+                <dt>{t("relay_identity_presented")}</dt>
+                <dd>{status.log_problem.identity.presented}</dd>
+              </dl>
+            )}
+          </div>
         </div>
       )}
 
@@ -81,7 +89,7 @@ export function RelaySettings() {
       {enrolled && <RelayAccount status={status} run={run} busy={busy} />}
       {status.local_account && !accountShown && (
         <SettingGroup title={t("relay_this_device_group")}>
-          <RelayRemoveHere run={run} busy={busy} />
+          <RelayRemoveHere run={run} busy={busy} reason={status.removal_offer} />
         </SettingGroup>
       )}
       <RelayAttributionGroup />

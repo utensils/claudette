@@ -9,6 +9,7 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 
 use claudette::db::Database;
+use claudette::factory::workspace_hold::WorkspaceHold;
 use claudette::model::{AgentStatus, Workspace, WorkspaceStatus};
 use claudette::slash_commands::SlashCommand;
 
@@ -496,11 +497,12 @@ impl FactoryHost for FakeHost {
 
     async fn create_workspace(
         &self,
-        repo_id: &str,
+        hold: &WorkspaceHold,
         name: &str,
         base_branch_override: Option<&str>,
         on_row_created: &OnRowCreated<'_>,
     ) -> Result<CreatedWorkspace, String> {
+        let repo_id = hold.repository_id();
         self.calls.lock().unwrap().push(Call::CreateWorkspace {
             repo_id: repo_id.into(),
             name: name.into(),

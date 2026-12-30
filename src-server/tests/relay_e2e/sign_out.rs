@@ -3,13 +3,14 @@
 //! in-process fakes did not do, so this runs the desktop's own
 //! [`RelayControl`] against the relay from `relay/`.
 
+use claudette::relay::channels::{ConnectionState, StopReason};
 use claudette::relay::control::{RelayControl, RelayControlHooks, RelayPhase, RelayStatus};
 use claudette::relay::http::{HttpBackend, HttpRequest, Method, Secret};
 use claudette::relay::tokens::token_account;
 
 use super::*;
 
-struct NoHost;
+pub(super) struct NoHost;
 
 #[async_trait::async_trait]
 impl RelayControlHooks for NoHost {
@@ -20,7 +21,7 @@ impl RelayControlHooks for NoHost {
     fn status_changed(&self, _status: &RelayStatus) {}
 }
 
-async fn wait_status(
+pub(super) async fn wait_status(
     control: &RelayControl,
     what: &str,
     pred: impl Fn(&RelayStatus) -> bool,
@@ -65,6 +66,40 @@ async fn account_status(env: &Env, token: &Secret) -> u16 {
         .await
         .expect("account request")
         .status
+}
+
+/// The relay closes the socket of a device that revokes itself, after the
+/// reply (§6.5). This client is never shut down here, unlike one that signs
+/// out through [`RelayControl`], so only the relay can end its connection;
+/// it then refuses to open another.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a running relay: make relay-e2e"]
+async fn the_relay_closes_the_socket_of_a_device_that_revokes_itself() {
+    let env = env();
+    let first_device = Device::new("close-first", &env.origin);
+    let first = sign_in_root(&env, &first_device, "E2E Socket Close").await;
+    let second_device = Device::new("close-second", &env.origin);
+    let second = second_device.client().await;
+    enrol(&first, &second, DeviceKind::Desktop, "Second", false).await;
+    second.connect().await.expect("connect");
+    second
+        .wait_ready(WAIT)
+        .await
+        .expect("the second device joins");
+    let mut state = second.connection_state().await.expect("a socket");
+    assert_eq!(*state.borrow_and_update(), ConnectionState::Connected);
+
+    second
+        .revoke_device(device_id_bytes(&second.device_id()), RevokeReason::Retired)
+        .await
+        .expect("the reply comes before the close");
+
+    wait_watch(&mut state, "the relay closed the socket", |s| {
+        *s == ConnectionState::Stopped(StopReason::DeviceRevoked)
+    })
+    .await;
+    second.shutdown().await;
+    first.shutdown().await;
 }
 
 /// A second device signs out. The relay closes its socket on the revoke;

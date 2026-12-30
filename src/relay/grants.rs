@@ -266,16 +266,44 @@ fn db_err(e: impl std::fmt::Display) -> GrantError {
     GrantError::Db(e.to_string())
 }
 
+/// Told which factories a change of access paused.
+type FactoriesPaused = Arc<dyn Fn(&[String]) + Send + Sync>;
+
 /// The grants of one relay origin, in the database at `db_path`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PersonGrants {
     db_path: PathBuf,
     origin: RelayOrigin,
+    factories_paused: Option<FactoriesPaused>,
+}
+
+impl std::fmt::Debug for PersonGrants {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersonGrants")
+            .field("db_path", &self.db_path)
+            .field("origin", &self.origin)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PersonGrants {
     pub fn new(db_path: PathBuf, origin: RelayOrigin) -> Self {
-        Self { db_path, origin }
+        Self {
+            db_path,
+            origin,
+            factories_paused: None,
+        }
+    }
+
+    /// Call `notify` with the ids of the factories a change made through
+    /// this value paused, so the host's UI can refresh them. The pause
+    /// itself never depends on it.
+    pub fn on_factories_paused(
+        mut self,
+        notify: impl Fn(&[String]) + Send + Sync + 'static,
+    ) -> Self {
+        self.factories_paused = Some(Arc::new(notify));
+        self
     }
 
     pub fn origin(&self) -> &RelayOrigin {
@@ -355,7 +383,9 @@ impl PersonGrants {
     /// and apply it to its live sessions in `sessions` at once.
     /// `seen_fingerprint` is the account fingerprint the host user was
     /// shown and compared (spaces optional); it must match the pinned
-    /// account's, or nothing is granted.
+    /// account's, or nothing is granted. A grant narrower than the whole
+    /// machine pauses the factories the person started, as
+    /// [`Self::revoke`] does.
     pub fn grant(
         &self,
         account: Uuid,
@@ -372,19 +402,21 @@ impl PersonGrants {
         let db = self.open()?;
         Self::check_targets(&db, &scope)?;
         let (whole_machine, targets) = scope.rows();
-        db.relay_grant_put(&PersonGrantRow {
-            relay_origin: self.origin.as_str().to_string(),
-            account_id: account.to_string(),
-            account_fingerprint: fingerprint,
-            display_name: display_name.or(pinned_name),
-            role: role.as_str().to_string(),
-            whole_machine,
-            targets,
-            created_at: String::new(),
-            updated_at: String::new(),
-        })
-        .map_err(db_err)?;
+        let paused = db
+            .relay_grant_put(&PersonGrantRow {
+                relay_origin: self.origin.as_str().to_string(),
+                account_id: account.to_string(),
+                account_fingerprint: fingerprint,
+                display_name: display_name.or(pinned_name),
+                role: role.as_str().to_string(),
+                whole_machine,
+                targets,
+                created_at: String::new(),
+                updated_at: String::new(),
+            })
+            .map_err(db_err)?;
         self.apply(sessions, account);
+        self.report_paused(account, &paused);
         self.get(account)?.ok_or(GrantError::NoGrant)
     }
 
@@ -411,17 +443,31 @@ impl PersonGrants {
 
     /// Remove `account`'s grant. Its live sessions end at once
     /// (`access_revoked`, no grace, no resume). Returns whether it had one.
+    /// The factories the person created or last resumed pause in the same
+    /// write (D102), before the sessions end and their runs are stopped,
+    /// so no run is started in a stopped one's place.
     pub fn revoke(
         &self,
         account: Uuid,
         sessions: Option<&SessionRegistry>,
     ) -> Result<bool, GrantError> {
-        let removed = self
+        let (removed, paused) = self
             .open()?
             .relay_grant_delete(self.origin.as_str(), &account.to_string())
             .map_err(db_err)?;
         self.apply(sessions, account);
+        self.report_paused(account, &paused);
         Ok(removed)
+    }
+
+    fn report_paused(&self, account: Uuid, factories: &[String]) {
+        if factories.is_empty() {
+            return;
+        }
+        tracing::info!(target: "claudette::relay", %account, ?factories, "paused the factories a person started: they no longer have the whole machine");
+        if let Some(notify) = &self.factories_paused {
+            notify(factories);
+        }
     }
 
     fn apply(&self, sessions: Option<&SessionRegistry>, account: Uuid) {
@@ -704,6 +750,10 @@ impl GrantsAccess {
 impl GuestAccess for GrantsAccess {
     fn resolve(&self, account: Uuid, account_fingerprint: &str) -> Option<(Role, Scope)> {
         self.grants.resolve(account, account_fingerprint)
+    }
+
+    fn relay_origin(&self) -> Option<String> {
+        Some(self.grants.origin.as_str().to_string())
     }
 
     fn ask_before_join(&self) -> bool {

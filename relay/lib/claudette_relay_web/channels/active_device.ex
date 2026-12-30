@@ -5,7 +5,8 @@ defmodule ClaudetteRelayWeb.ActiveDevice do
   The socket is authenticated once, at connect, and outlives its access
   token; a revoke closes it only as a side effect (`Devices.revoked/2`),
   which may have failed. So every join, and every event of the device
-  channel, asks here first.
+  channel, asks here first, and `UserSocket` asks now and then for a socket
+  that only listens.
 
   A lookup that fails (the database is unreachable) is neither answer. The
   event or join is not served, and the socket is dropped **without** a reply:
@@ -21,7 +22,15 @@ defmodule ClaudetteRelayWeb.ActiveDevice do
 
   @doc "Whether the socket's device is `:active` or `:inactive`, or `:unavailable` if the lookup failed."
   def check(%Phoenix.Socket{assigns: %{account_id: account_id, device_id: device_id}}) do
-    if Devices.active_in_account?(account_id, device_id), do: :active, else: :inactive
+    case lookup(fn -> Devices.active_in_account?(account_id, device_id) end) do
+      {:ok, true} -> :active
+      {:ok, false} -> :inactive
+      :unavailable -> :unavailable
+    end
+  end
+
+  defp lookup(fun) do
+    {:ok, fun.()}
   rescue
     e -> unavailable(inspect(e.__struct__))
   catch
@@ -29,7 +38,7 @@ defmodule ClaudetteRelayWeb.ActiveDevice do
   end
 
   defp unavailable(kind) do
-    Logger.warning("device check failed (#{kind}); dropping the control socket")
+    Logger.warning("a lookup for a control socket failed (#{kind})")
     :unavailable
   end
 
@@ -57,8 +66,21 @@ defmodule ClaudetteRelayWeb.ActiveDevice do
         {:error, error()}
 
       :unavailable ->
-        drop(socket)
-        {:error, %{reason: "unavailable"}}
+        refuse_unavailable(socket)
     end
+  end
+
+  @doc """
+  Another lookup `join/3` depends on: `{:ok, fun.()}`, or if it fails what
+  `check_join/1` does then. An uncaught raise would reach the client as a
+  refused join.
+  """
+  def join_lookup(socket, fun) do
+    with :unavailable <- lookup(fun), do: refuse_unavailable(socket)
+  end
+
+  defp refuse_unavailable(socket) do
+    drop(socket)
+    {:error, %{reason: "unavailable"}}
   end
 end

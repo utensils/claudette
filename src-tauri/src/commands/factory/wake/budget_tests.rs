@@ -37,7 +37,7 @@ impl ManageHost for Owner {
     }
     async fn create_lead_workspace(
         &self,
-        _: &str,
+        _: &claudette::factory::workspace_hold::WorkspaceHold,
         _: &str,
         _: Option<&str>,
     ) -> CmdResult<CreatedLeadWorkspace> {

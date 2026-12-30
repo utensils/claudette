@@ -6,10 +6,12 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::invite::InviteLink;
-use super::wire::{LeaveReason, TeamEvent, TeamList};
+use super::wire::{LeaveReason, TeamEvent, TeamList, team_topic};
 use super::{Proposal, TeamsState, proposed_role};
-use crate::relay::encoding::b64;
-use crate::relay::error::RelayError;
+use crate::relay::channels::ChannelEvent;
+use crate::relay::encoding::{RelayOrigin, b64};
+use crate::relay::error::{ErrorCode, RelayError};
+use crate::relay::pins::PinStore;
 use crate::remote_access::Role;
 
 const FP: &str = "805508403813966578202400048639";
@@ -222,6 +224,55 @@ fn the_own_member_left_push_drops_the_team_at_once() {
     assert!(st.list.teams.is_empty());
     assert!(!st.presence.contains_key(&team));
     assert!(!st.live.contains(&team));
+}
+
+/// The refusal of a rejoin can be observed after a sync already saw the
+/// account out of the team: it is not recorded, or an invite back would
+/// find the join refused (#1374). For a listed team it is, and an own
+/// `team_member_left` ends it.
+#[test]
+fn a_refused_join_is_kept_only_while_the_team_is_listed() {
+    let (own, kim, team) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let refused = ChannelEvent::JoinFailed {
+        topic: team_topic(team),
+        error: crate::relay::error::RemoteError {
+            status: None,
+            code: ErrorCode::UnauthorizedTopic,
+            message: String::new(),
+            retry_after: None,
+        },
+    };
+    let ts = joined_state(own, kim, team);
+    ts.observe(&refused, "device:x", own);
+    assert!(ts.lock().join_refused.contains_key(&team));
+    ts.apply_event(
+        &TeamEvent::MemberLeft {
+            team_id: team,
+            account_id: own,
+            reason: LeaveReason::Removed,
+            owner_account_id: Some(kim),
+        },
+        own,
+    );
+    assert!(ts.lock().join_refused.is_empty());
+    ts.observe(&refused, "device:x", own);
+    assert!(ts.lock().join_refused.is_empty(), "no longer listed");
+}
+
+/// Leaving a team ends a refused join of it, so that an invite straight
+/// back joins the topic.
+#[test]
+fn leaving_a_team_ends_a_refused_join() {
+    let (own, kim, team) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let dir = tempfile::tempdir().unwrap();
+    let origin = RelayOrigin::parse("https://relay.example.com").unwrap();
+    let pins = PinStore::new(dir.path().join("claudette.db"), origin);
+    let ts = joined_state(own, kim, team);
+    let code = "unauthorized_topic".to_string();
+    ts.lock().join_refused.insert(team, code);
+    ts.leave_sent(team);
+    ts.forget_left_team(&pins, team).unwrap();
+    assert!(ts.lock().join_refused.is_empty());
 }
 
 /// A late presence frame for a team that is no longer listed, or whose

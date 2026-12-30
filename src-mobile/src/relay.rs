@@ -598,28 +598,26 @@ impl RelayState {
         Ok(Some(client))
     }
 
-    /// Wait for the control socket. A socket that stops meanwhile ends the
-    /// wait at once: a relay that refuses this device for good (revoked,
-    /// not enrolled, no way to renew tokens) marks the enrolment removed;
-    /// a stop this state caused itself (turn off, remove, switching relay)
-    /// or any other stop does not.
+    /// Wait for the control socket. A socket the relay keeps refusing, or
+    /// one that stops meanwhile, ends the wait at once. A relay that refuses
+    /// this device for good (revoked, not enrolled, no way to renew tokens)
+    /// marks the enrolment removed; a socket still retried slowly, a stop
+    /// this state caused itself (turn off, remove, switching relay) or any
+    /// other stop does not.
     pub(crate) async fn wait_ready(&self, client: &Arc<RelayClient>) -> Result<(), String> {
         let state = client.connection_state().await;
         let stopped = async move {
             let Some(mut rx) = state else {
                 return std::future::pending().await;
             };
-            // The watch guard is not `Send`: take the reason out at once.
-            let reason = rx
-                .wait_for(|s| matches!(s, ConnectionState::Stopped(_)))
+            // The watch guard is not `Send`: take the end out at once.
+            let end = rx
+                .wait_for(|s| wait_end(s).is_some())
                 .await
                 .ok()
-                .map(|s| match &*s {
-                    ConnectionState::Stopped(reason) => reason.clone(),
-                    _ => StopReason::ShutDown,
-                });
-            match reason {
-                Some(reason) => reason,
+                .and_then(|s| wait_end(&s));
+            match end {
+                Some(end) => end,
                 // The socket task is gone without a state: wait for ready.
                 None => std::future::pending().await,
             }
@@ -628,7 +626,10 @@ impl RelayState {
             ready = client.wait_ready(READY_TIMEOUT) => ready.map_err(|e| {
                 format!("Could not reach the relay ({e}). Check your connection and try again.")
             }),
-            reason = stopped => Err(self.on_stop(client, reason).await),
+            end = stopped => Err(match end {
+                WaitEnd::Refused => RELAY_REFUSED.into(),
+                WaitEnd::Stopped(reason) => self.on_stop(client, reason).await,
+            }),
         }
     }
 
@@ -1114,6 +1115,25 @@ impl RelayState {
     }
 }
 
+/// A socket state that waiting any longer will not help.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WaitEnd {
+    /// The relay keeps refusing the socket; the next try is minutes away.
+    Refused,
+    Stopped(StopReason),
+}
+
+/// Whether `state` ends a wait for the control socket.
+pub fn wait_end(state: &ConnectionState) -> Option<WaitEnd> {
+    match state {
+        ConnectionState::Refused { .. } => Some(WaitEnd::Refused),
+        ConnectionState::Stopped(reason) => Some(WaitEnd::Stopped(reason.clone())),
+        ConnectionState::Connecting
+        | ConnectionState::Connected
+        | ConnectionState::Reconnecting { .. } => None,
+    }
+}
+
 /// What a stopped control socket means.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopOutcome {
@@ -1144,6 +1164,11 @@ pub fn stop_outcome(current: bool, reason: &StopReason) -> StopOutcome {
         )),
     }
 }
+
+/// The relay keeps refusing the phone's socket (#1169). The enrolment
+/// stays and the client retries slowly; turning the relay off closes the
+/// client, and on starts a new one that tries at once.
+pub const RELAY_REFUSED: &str = "The relay keeps refusing this phone's connection. The app tries again about every 15 minutes. To retry now, turn the relay off and on again.";
 
 /// The relay speaks a newer protocol than this app.
 pub const UPDATE_APP: &str =

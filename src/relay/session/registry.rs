@@ -68,13 +68,16 @@ pub struct EventHandoff {
 
 /// What a session must no longer hold: terminals it left behind when it
 /// ended or that its narrowed scope no longer covers, and the chats whose
-/// agents it started, when its access was taken away (#1126).
+/// agents it started and the factory runs it started, when its access was
+/// taken away (#1126, #1210).
 #[derive(Debug)]
 pub struct Cleanup {
     pub session: Arc<LogicalSession>,
     pub ptys: Vec<u64>,
     /// Chats whose agents to stop, and whose queued prompts to drop.
     pub chats: Vec<String>,
+    /// Factory runs to stop.
+    pub runs: Vec<String>,
 }
 
 /// What a session gave up when its access changed
@@ -86,6 +89,9 @@ pub struct Released {
     /// Chats the session prompted while it had the whole machine, now that
     /// it does not.
     pub chats: Vec<String>,
+    /// Factory runs the session started while it had the whole machine,
+    /// now that it does not.
+    pub runs: Vec<String>,
 }
 
 /// End reasons that take a person's access away: the agents their session
@@ -165,6 +171,8 @@ pub struct GuestIdentity {
 pub struct LogicalSession {
     pub id: Uuid,
     pub guest: GuestIdentity,
+    /// The relay the session came through ([`SessionRegistry::serve_origin`]).
+    relay_origin: Option<String>,
     pub started_at_ms: u64,
     /// Follows the role, for the transports' `role_changed` notices.
     role: watch::Sender<Role>,
@@ -177,6 +185,9 @@ pub struct LogicalSession {
     /// Chats the session prompted or steered (#1126): their agents are
     /// stopped when its access is revoked or narrowed.
     prompted: Mutex<HashSet<String>>,
+    /// Factory runs the session started (#1210), stopped when its access is
+    /// revoked or narrowed.
+    runs: Mutex<HashSet<String>>,
     /// `Some(reason)` once the session ended. Every transport serving the
     /// session watches it, including a pipe still draining after a move.
     ended: watch::Sender<Option<&'static str>>,
@@ -208,6 +219,13 @@ pub struct SessionSummary {
     /// The transport the session's events travel on (§11.3).
     pub transport: TransportPath,
     pub started_at_ms: u64,
+}
+
+/// Empty `set`, in a stable order.
+fn drain_sorted(set: &Mutex<HashSet<String>>) -> Vec<String> {
+    let mut v: Vec<String> = lock(set).drain().collect();
+    v.sort();
+    v
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -255,6 +273,7 @@ impl LogicalSession {
             self.guest.display_name.clone(),
             self.guest.own_account,
         )
+        .with_relay_origin(self.relay_origin.clone())
     }
 
     pub fn role(&self) -> Role {
@@ -289,8 +308,8 @@ impl LogicalSession {
     /// (§11.5, #1126). Returned, for the caller to release: terminals
     /// opened in workspaces the new scope no longer covers (`in_scope`
     /// says no), and, when the session no longer has the whole machine,
-    /// every chat it prompted (an agent it started may reach anywhere on
-    /// the disk, D67). Both are untracked.
+    /// every chat it prompted and factory run it started (an agent it
+    /// started may reach anywhere on the disk, D67). All are untracked.
     pub fn set_access(
         &self,
         role: Role,
@@ -320,11 +339,10 @@ impl LogicalSession {
             ptys.remove(id);
         }
         drop(ptys);
-        let mut chats: Vec<String> = lock(&self.prompted).drain().collect();
-        chats.sort();
         Released {
             ptys: outside,
-            chats,
+            chats: drain_sorted(&self.prompted),
+            runs: drain_sorted(&self.runs),
         }
     }
 
@@ -359,6 +377,23 @@ impl LogicalSession {
     /// is never tracked: removing it is not taking a person's access
     /// away, and its agents are the host user's own work.
     pub fn track_prompt(&self, chat_session_id: &str, authorized_with: &Scope) -> bool {
+        self.track_started(&self.prompted, chat_session_id, authorized_with)
+    }
+
+    /// Record that the session started factory run `run_id` (#1210), under
+    /// a caller whose scope was `authorized_with`. As
+    /// [`Self::track_prompt`]: `false` means the caller stops the run at
+    /// once, and the host user's own devices are never tracked.
+    pub fn track_run(&self, run_id: &str, authorized_with: &Scope) -> bool {
+        self.track_started(&self.runs, run_id, authorized_with)
+    }
+
+    fn track_started(
+        &self,
+        started: &Mutex<HashSet<String>>,
+        id: &str,
+        authorized_with: &Scope,
+    ) -> bool {
         if self.guest.own_account {
             return true;
         }
@@ -366,11 +401,11 @@ impl LogicalSession {
         if let State::Ended(reason) = inner.state {
             return !revokes_access(reason);
         }
-        let mut prompted = lock(&self.prompted);
+        let mut started = lock(started);
         if authorized_with.is_machine() && !self.scope().is_machine() {
             return false;
         }
-        prompted.insert(chat_session_id.to_string());
+        started.insert(id.to_string());
         true
     }
 
@@ -379,6 +414,19 @@ impl LogicalSession {
     #[cfg(test)]
     pub(crate) fn record_prompt_unchecked(&self, chat_session_id: &str) {
         lock(&self.prompted).insert(chat_session_id.to_string());
+    }
+
+    /// As [`Self::record_prompt_unchecked`], for a factory run.
+    #[cfg(test)]
+    pub(crate) fn record_run_unchecked(&self, run_id: &str) {
+        lock(&self.runs).insert(run_id.to_string());
+    }
+
+    /// Factory runs the session started, for tests.
+    pub fn started_runs(&self) -> Vec<String> {
+        let mut v: Vec<String> = lock(&self.runs).iter().cloned().collect();
+        v.sort();
+        v
     }
 
     /// Chats the session prompted, for the host's session list and tests.
@@ -488,6 +536,8 @@ pub struct SessionRegistry {
     tokens: UpgradeTokens,
     /// Where sessions' path counters go (#1130); unset, nothing is kept.
     recorder: OnceLock<PathStatsRecorder>,
+    /// The relay the sessions come through, as person grants name it.
+    origin: OnceLock<String>,
 }
 
 impl SessionRegistry {
@@ -502,6 +552,7 @@ impl SessionRegistry {
                 cleanup,
                 tokens: UpgradeTokens::default(),
                 recorder: OnceLock::new(),
+                origin: OnceLock::new(),
             }),
             rx,
         )
@@ -520,6 +571,13 @@ impl SessionRegistry {
     /// `recorder` (#1130). Only the first call counts.
     pub fn record_paths(&self, recorder: PathStatsRecorder) {
         let _ = self.recorder.set(recorder);
+    }
+
+    /// Name the relay that sessions created from now on come through, so
+    /// their callers can be matched to their person grants (#1210). Only
+    /// the first call counts.
+    pub fn serve_origin(&self, origin: String) {
+        let _ = self.origin.set(origin);
     }
 
     /// Where sessions' path counters go, once set.
@@ -543,6 +601,7 @@ impl SessionRegistry {
         let session = Arc::new(LogicalSession {
             id,
             guest,
+            relay_origin: self.origin.get().cloned(),
             started_at_ms: crate::relay::encoding::now_ms(),
             role: watch::channel(role).0,
             access: Mutex::new((role, Arc::new(scope))),
@@ -554,6 +613,7 @@ impl SessionRegistry {
             }),
             ptys: Mutex::new(HashMap::new()),
             prompted: Mutex::new(HashSet::new()),
+            runs: Mutex::new(HashSet::new()),
             ended: watch::channel(None).0,
             handoff: Mutex::new(None),
             timings: self.timings,
@@ -791,20 +851,22 @@ impl SessionRegistry {
             );
         }
         let ptys: Vec<u64> = lock(&session.ptys).drain().map(|(id, _)| id).collect();
-        let prompted: Vec<String> = lock(&session.prompted).drain().collect();
+        let prompted = drain_sorted(&session.prompted);
+        let started = drain_sorted(&session.runs);
         // Disconnecting (a grace period running out, the host stopping)
-        // leaves agents running; losing access stops them.
-        // Own devices never stop agents, whatever ended them.
-        let chats =
+        // leaves agents and factory runs going; losing access stops them.
+        // Own devices never stop either, whatever ended them.
+        let (chats, runs) =
             if !session.guest.own_account && session.end_reason().is_some_and(revokes_access) {
-                prompted
+                (prompted, started)
             } else {
-                Vec::new()
+                (Vec::new(), Vec::new())
             };
         let _ = self.cleanup.send(Cleanup {
             session: Arc::clone(session),
             ptys,
             chats,
+            runs,
         });
     }
 
@@ -818,15 +880,16 @@ impl SessionRegistry {
 
     /// Hand what a live session must no longer hold (its access
     /// narrowed) to the cleanup channel, whose owner closes the terminals
-    /// and stops the agents.
+    /// and stops the agents and factory runs.
     pub fn release(&self, session: &Arc<LogicalSession>, released: Released) {
-        if released.ptys.is_empty() && released.chats.is_empty() {
+        if released == Released::default() {
             return;
         }
         let _ = self.cleanup.send(Cleanup {
             session: Arc::clone(session),
             ptys: released.ptys,
             chats: released.chats,
+            runs: released.runs,
         });
     }
 

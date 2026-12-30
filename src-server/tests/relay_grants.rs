@@ -13,6 +13,9 @@ use std::time::Duration;
 
 use claudette::db::Database;
 use claudette::device_identity::{DeviceIdentity, MemoryStore};
+use claudette::factory::lead::{NewLeadRun, create_factory_started_by};
+use claudette::factory::starter::{PersonKey, Starter};
+use claudette::factory::state::NewFactory;
 use claudette::model::Repository;
 use claudette::relay::device_log::{DeviceKind, VerifiedLog};
 use claudette::relay::encoding::RelayOrigin;
@@ -33,7 +36,7 @@ use claudette_server::RpcHost;
 use claudette_server::host::StandaloneHost;
 use claudette_server::relay::start_acceptor;
 use claudette_server::relay_direct::DirectListenerConfig;
-use claudette_server::ws::ServerState;
+use claudette_server::ws::{AgentSessionState, QueuedMessage, ServerState};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use uuid::Uuid;
@@ -44,6 +47,17 @@ const ORIGIN: &str = "https://relay.example.com";
 struct Recording {
     inner: StandaloneHost,
     calls: Mutex<Vec<(String, Value)>>,
+    /// Which factories were active when each `factory_run_stop` arrived.
+    active_at_stop: Mutex<Vec<Vec<String>>>,
+    /// Callers of `factory_run_spawn`.
+    spawn_callers: Mutex<Vec<claudette::remote_access::CallerContext>>,
+    /// Callers of `factory_run_stop`, which must never be the owner.
+    stop_callers: Mutex<Vec<claudette::remote_access::CallerContext>>,
+    /// Held by a test to keep `factory_run_spawn` starting.
+    spawning: tokio::sync::Mutex<()>,
+    /// Held by a test to keep `factory_run_stop` and `stop_agent` waiting,
+    /// as the desktop does for a factory agent that is still starting.
+    stopping: tokio::sync::Mutex<()>,
 }
 
 #[async_trait::async_trait]
@@ -56,6 +70,29 @@ impl RpcHost for Recording {
         // No agent CLI in tests: a prompt is accepted, not run.
         if call.method() == "send_chat_message" {
             return Ok(json!({"ok": true}));
+        }
+        // The standalone host runs no factories: answer as the desktop
+        // does, with the run named after its task.
+        match call.method() {
+            "factory_run_spawn" => {
+                let id = format!("run-{}", call.params()["task_id"].as_str().unwrap());
+                let caller = call.caller().clone();
+                self.spawn_callers.lock().unwrap().push(caller);
+                let _starting = self.spawning.lock().await;
+                return Ok(json!({"run": {"id": id}}));
+            }
+            "factory_run_stop" => {
+                let caller = call.caller().clone();
+                self.stop_callers.lock().unwrap().push(caller);
+                let active = active_factories(&self.inner.db_path().unwrap());
+                self.active_at_stop.lock().unwrap().push(active);
+                let _waiting = self.stopping.lock().await;
+                return Ok(json!({}));
+            }
+            "stop_agent" => {
+                let _waiting = self.stopping.lock().await;
+            }
+            _ => {}
         }
         self.inner.dispatch(call).await
     }
@@ -71,6 +108,24 @@ impl RpcHost for Recording {
     fn db_path(&self) -> Option<PathBuf> {
         self.inner.db_path()
     }
+
+    fn started_runs(&self, method: &str, result: &Value) -> Vec<String> {
+        (method == "factory_run_spawn")
+            .then(|| result["run"]["id"].as_str().map(String::from))
+            .flatten()
+            .into_iter()
+            .collect()
+    }
+}
+
+fn active_factories(db_path: &std::path::Path) -> Vec<String> {
+    use claudette::model::FactoryStatus;
+    let db = Database::open(db_path).unwrap();
+    let all = db.list_factories().unwrap();
+    all.into_iter()
+        .filter(|f| f.status == FactoryStatus::Active)
+        .map(|f| f.id)
+        .collect()
 }
 
 fn identity() -> DeviceIdentity {
@@ -256,6 +311,11 @@ impl World {
                 state: Arc::clone(&state),
             },
             calls: Mutex::new(Vec::new()),
+            active_at_stop: Mutex::new(Vec::new()),
+            spawn_callers: Mutex::new(Vec::new()),
+            stop_callers: Mutex::new(Vec::new()),
+            spawning: tokio::sync::Mutex::new(()),
+            stopping: tokio::sync::Mutex::new(()),
         });
         let grants = PersonGrants::new(db_path.clone(), origin.clone());
         let (acceptor, _) = start_acceptor(
@@ -1219,6 +1279,231 @@ async fn losing_access_stops_the_agents_a_person_started() {
     .await;
 }
 
+async fn spawn_run(t: &RelayTransport, task: &str) {
+    let params = json!({"factory_id": "f", "task_id": task, "role_id": "implement"});
+    let v = call(t, "factory_run_spawn", params).await;
+    assert_eq!(v["result"]["run"]["id"], format!("run-{task}"), "{v}");
+}
+
+/// The runs the host was asked to stop, in order.
+fn stopped_runs(w: &World) -> Vec<String> {
+    w.calls_of("factory_run_stop")
+        .iter()
+        .map(|p| p["run_id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// #1210: removing an Owner, or taking the whole machine away, stops the
+/// factory runs their session started. Runs of another person's session
+/// and the host user's own runs are left alone, and the stop never counts
+/// as the factory owner's.
+#[tokio::test]
+async fn losing_access_stops_the_factory_runs_a_person_started() {
+    let w = World::new().await;
+    w.grant_machine(Role::Owner);
+    let (dev, account) = w.add_person(Role::Viewer);
+    let log = VerifiedLog::verify(account, &w.relay.log(account)).unwrap();
+    w.grants
+        .grant(
+            account,
+            &log.account_fingerprint(),
+            Role::Owner,
+            GrantScope::WholeMachine,
+            None,
+            None,
+        )
+        .unwrap();
+    let other = w.connect_as(&dev).await.unwrap();
+    spawn_run(&other, "other").await;
+
+    let t = w.connect().await.unwrap();
+    spawn_run(&t, "one").await;
+    // Narrowed to A: the run is stopped, the session goes on.
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    wait_until(|| stopped_runs(&w) == ["run-one"]).await;
+
+    // Back to the whole machine, another run, then removal stops it.
+    w.grant_machine(Role::Owner);
+    spawn_run(&t, "two").await;
+    w.grants
+        .revoke(w.kim_account, Some(w.acceptor.registry()))
+        .unwrap();
+    wait_until(|| stopped_runs(&w) == ["run-one", "run-two"]).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(stopped_runs(&w), ["run-one", "run-two"]);
+    for caller in w.host.stop_callers.lock().unwrap().iter() {
+        assert!(caller.host_cleanup, "{caller:?}");
+        assert!(!caller.is_owner_acting(), "{caller:?}");
+    }
+}
+
+/// A factory led from workspace `ws`, started by `starter`.
+fn factory_of(w: &World, ws: &str, starter: &Starter) -> String {
+    let new = NewFactory {
+        repository_id: if ws == "wa" { "ra" } else { "rb" }.into(),
+        lead_workspace_id: ws.into(),
+        lead_session_id: None,
+        name: "F".into(),
+        goal: "G".into(),
+        recipe: claudette::factory::recipe::default_recipe(),
+        permissions: Default::default(),
+        max_workers: 2,
+        budget_usd: None,
+        delivery_mode: None,
+        integration_branch: None,
+    };
+    let lead = NewLeadRun {
+        role_id: "lead".into(),
+        agent: Default::default(),
+        permission: "full".into(),
+        chat_session_id: "lead-s".into(),
+        choice_reason: None,
+    };
+    let db = Database::open(&w.db_path).unwrap();
+    let made = create_factory_started_by(&db, new, Vec::new(), lead, None, starter);
+    made.unwrap().0.id
+}
+
+/// #1210 (D102): the factory a removed person started is paused before
+/// any of their runs is asked to stop, and before `revoke` returns, so a
+/// slow stop delays nothing. The starter is what their session's
+/// authenticated caller says it is.
+#[tokio::test]
+async fn removing_a_person_pauses_their_factory_before_stopping_their_runs() {
+    let w = World::new().await;
+    w.grant_machine(Role::Owner);
+    let t = w.connect().await.unwrap();
+    spawn_run(&t, "one").await;
+    let caller = w.host.spawn_callers.lock().unwrap()[0].clone();
+    let kim = Starter::from_caller(&caller).unwrap();
+    assert_eq!(
+        kim,
+        Starter::Person(PersonKey {
+            relay_origin: w.origin.as_str().into(),
+            account_id: w.kim_account.to_string(),
+            account_fingerprint: w.kim_fingerprint.clone(),
+        })
+    );
+    let theirs = factory_of(&w, "wa", &kim);
+    let mine = factory_of(&w, "wb", &Starter::Local);
+
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let tell = Arc::clone(&told);
+    let grants = w
+        .grants
+        .clone()
+        .on_factories_paused(move |ids| tell.lock().unwrap().extend_from_slice(ids));
+    let stuck = w.host.stopping.lock().await;
+    grants
+        .revoke(w.kim_account, Some(w.acceptor.registry()))
+        .unwrap();
+    assert_eq!(active_factories(&w.db_path), std::slice::from_ref(&mine));
+    assert_eq!(*told.lock().unwrap(), [theirs]);
+    wait_until(|| stopped_runs(&w) == ["run-one"]).await;
+    drop(stuck);
+    assert_eq!(*w.host.active_at_stop.lock().unwrap(), [vec![mine]]);
+}
+
+/// The same for a person narrowed to one workspace, with no session open.
+#[tokio::test]
+async fn narrowing_a_person_with_no_session_pauses_their_factory() {
+    let w = World::new().await;
+    w.grant_machine(Role::Owner);
+    let kim = Starter::Person(PersonKey {
+        relay_origin: w.origin.as_str().into(),
+        account_id: w.kim_account.to_string(),
+        account_fingerprint: w.kim_fingerprint.clone(),
+    });
+    let theirs = factory_of(&w, "wa", &kim);
+    // A lesser role over the whole machine pauses nothing (D102 part 2).
+    w.grants
+        .set_role(w.kim_account, Role::Viewer, Some(w.acceptor.registry()))
+        .unwrap();
+    assert_eq!(active_factories(&w.db_path), [theirs]);
+    assert!(w.acceptor.registry().list().is_empty());
+    w.grant(Role::Viewer, vec![GrantTarget::Workspace("wa".into())]);
+    assert!(active_factories(&w.db_path).is_empty());
+}
+
+/// Stopping a run, or a chat, can wait a long time for a factory agent to
+/// start. Nothing else the removed person left waits for that: their
+/// terminals close, and every other chat and run is asked to stop.
+#[tokio::test]
+async fn a_slow_stop_holds_up_no_other_cleanup() {
+    let w = World::new().await;
+    w.grant_machine(Role::Owner);
+    let t = w.connect().await.unwrap();
+    spawn_run(&t, "one").await;
+    spawn_run(&t, "two").await;
+    for chat in [&w.chat_a, &w.chat_b] {
+        let prompt = json!({"chat_session_id": chat, "content": "hi"});
+        assert!(!refused(&call(&t, "send_chat_message", prompt).await));
+    }
+    let pty = call(&t, "spawn_pty", json!({"workspace_id": "wa"})).await;
+    let pty = pty["result"]["pty_id"].clone();
+    assert!(pty.is_u64(), "{pty}");
+
+    let stuck = w.host.stopping.lock().await;
+    w.grants
+        .revoke(w.kim_account, Some(w.acceptor.registry()))
+        .unwrap();
+    let mut seen = (false, 0, 0);
+    for _ in 0..250 {
+        seen = (
+            w.calls_of("close_pty").iter().any(|p| p["pty_id"] == pty),
+            w.calls_of("stop_agent").len(),
+            stopped_runs(&w).len(),
+        );
+        if seen == (true, 2, 2) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // The terminal has to close before the test can end, pass or fail.
+    drop(stuck);
+    wait_until(|| w.calls_of("close_pty").iter().any(|p| p["pty_id"] == pty)).await;
+    assert_eq!(seen, (true, 2, 2), "terminal, chats, runs");
+}
+
+/// #1210: a run still starting when its person is removed is stopped once
+/// it has started, since the cleanup of the session could not know it.
+#[tokio::test]
+async fn a_factory_run_still_starting_at_removal_is_stopped() {
+    let w = World::new().await;
+    w.grant_machine(Role::Owner);
+    let t = w.connect().await.unwrap();
+    let starting = w.host.spawning.lock().await;
+    let params = json!({"factory_id": "f", "task_id": "late", "role_id": "implement"});
+    let request = tokio::spawn(async move {
+        let _ = t
+            .send(json!({"method": "factory_run_spawn", "params": params}))
+            .await;
+    });
+    wait_until(|| !w.calls_of("factory_run_spawn").is_empty()).await;
+    w.grants
+        .revoke(w.kim_account, Some(w.acceptor.registry()))
+        .unwrap();
+    wait_until(|| w.acceptor.registry().list().is_empty()).await;
+    assert!(stopped_runs(&w).is_empty(), "nothing to stop yet");
+    drop(starting);
+    wait_until(|| stopped_runs(&w) == ["run-late"]).await;
+    let _ = request.await;
+}
+
+/// #1210: a person who only disconnects leaves their factory runs going.
+#[tokio::test]
+async fn disconnecting_leaves_factory_runs_going() {
+    let w = World::new().await;
+    w.grant_machine(Role::Owner);
+    let t = w.connect().await.unwrap();
+    spawn_run(&t, "one").await;
+    drop(t);
+    // Past the grace period: the session is gone.
+    wait_until(|| w.acceptor.registry().list().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(stopped_runs(&w).is_empty(), "{:?}", stopped_runs(&w));
+}
+
 /// C2: a scoped terminal with no cwd starts in its worktree on the
 /// standalone host (which would otherwise use its own directory).
 #[tokio::test]
@@ -1329,6 +1614,76 @@ async fn a_second_spelling_naming_another_chat_is_not_stopped() {
         "{:?}",
         w.calls_of("stop_agent")
     );
+}
+
+/// #1149: the relay is untrusted, so a root it made up ends a teammate's
+/// session but must not kill the work it started. Only a verified
+/// revocation or the host user taking access away does that.
+#[tokio::test]
+async fn a_forged_root_ends_a_teammates_session_but_not_their_agent() {
+    let w = World::new().await;
+    w.grant_machine(Role::Collaborator);
+    let t = w.connect().await.unwrap();
+    let v = call(
+        &t,
+        "send_chat_message",
+        json!({"chat_session_id": w.chat_a, "content": "hi"}),
+    )
+    .await;
+    assert!(!refused(&v), "{v}");
+    assert_eq!(
+        w.acceptor.registry().all()[0].prompted_chats(),
+        vec![w.chat_a.clone()]
+    );
+    // Her turn runs (a stand-in process), with a prompt queued behind it.
+    let mut turn = claudette::process::command("sleep")
+        .arg("60")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    w.state.agents.write().await.insert(
+        w.chat_a.clone(),
+        AgentSessionState {
+            workspace_id: "wa".into(),
+            session_id: "s".into(),
+            turn_count: 1,
+            active_pid: turn.id(),
+            custom_instructions: None,
+            session_resolved_env: Default::default(),
+            persistent_session: None,
+            pending_permissions: Default::default(),
+            pending_message_queue: [QueuedMessage {
+                content: "next".into(),
+                message_id: None,
+                mentioned_files: Vec::new(),
+            }]
+            .into(),
+            queue_ticket: None,
+            spawn_signature: String::new(),
+            session_allowed_tools: Vec::new(),
+            session_plan_mode: false,
+            session_exited_plan: false,
+        },
+    );
+
+    // The relay swaps Kim's log for one under its own key and says so.
+    let m = identity();
+    w.relay.set_log(
+        w.kim_account,
+        vec![root_entry(&m, w.kim_account, DeviceKind::Desktop, "Kim's laptop", 1).unwrap()],
+    );
+    w.relay.announce_log_updated(w.kim_account);
+    assert_eq!(
+        ended_reason(&t).await.as_deref(),
+        Some(end_reason::DEVICE_LOG_ROLLBACK)
+    );
+    assert!(w.acceptor.registry().list().is_empty());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(w.calls_of("stop_agent").is_empty(), "the agent goes on");
+    assert!(turn.try_wait().unwrap().is_none(), "the turn still runs");
+    let agents = w.state.agents.read().await;
+    assert_eq!(agents[&w.chat_a].active_pid, turn.id());
+    assert_eq!(agents[&w.chat_a].pending_message_queue.len(), 1, "queue");
 }
 
 /// A teammate's (cross-account) session counts its path on the guest,

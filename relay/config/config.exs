@@ -84,6 +84,9 @@ config :claudette_relay, :timeouts,
   # expiry so a late redeem still gets invite_expired.
   team_invite_max_ttl_s: 604_800,
   team_invite_grace_s: 86_400,
+  # How often an open control socket re-checks that its device is active, give
+  # or take a fifth; nil never does (5.1).
+  socket_recheck_ms: 300_000,
   # How often expired rows are deleted; nil runs no sweeper.
   sweep_interval_ms: 600_000
 
