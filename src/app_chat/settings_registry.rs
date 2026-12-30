@@ -512,6 +512,24 @@ mod tests {
 
     use super::*;
 
+    /// Claudette Chat never configures the relay or who may reach this
+    /// machine: the settings a remote caller may not write are not its
+    /// to write either (D79).
+    #[test]
+    fn no_spec_is_a_relay_or_remote_access_setting() {
+        for spec in all_specs() {
+            assert!(
+                crate::remote_access::check_remote_setting_write(spec.key).is_ok(),
+                "{}",
+                spec.key
+            );
+        }
+        for key in ["relay_enabled", "relay_url", "Relay_Enabled"] {
+            assert!(find_spec(key).is_none(), "{key}");
+            assert!(validate_setting_value(key, "true").is_err(), "{key}");
+        }
+    }
+
     #[test]
     fn all_specs_have_unique_keys_and_valid_defaults() {
         let mut seen = HashSet::new();

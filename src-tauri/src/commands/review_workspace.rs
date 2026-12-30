@@ -27,6 +27,7 @@ use claudette::ops::{OpsHooks, WorkspaceChangeKind};
 use claudette::plugin_runtime::host_api::WorkspaceInfo;
 use claudette::plugin_runtime::{PluginError, PluginRegistry};
 use claudette::pr_review::settings::{ReviewSettingSource, ReviewSettings};
+use claudette::scm::workspace_pr;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager, State};
@@ -551,7 +552,7 @@ pub(super) async fn fetch_scm_results(
 ) -> Result<(String, PluginResult, PluginResult), String> {
     let Some(number) = review_pr else {
         let (prs, ci) =
-            super::scm::fetch_branch_scm_results(registry, scm_semaphore, provider, branch, info)
+            workspace_pr::fetch_pr_and_checks(registry, scm_semaphore, provider, branch, info)
                 .await?;
         return Ok((branch.to_string(), prs, ci));
     };

@@ -1,0 +1,169 @@
+/* Mobile design tokens: the one place a raw colour may be written.
+   Dark only. Values come from the four "Mobile" boards, whose palette is the
+   desktop's (src/ui/src/styles/theme.css); `theme.drift.test.ts` fails when a
+   shared token drifts. Import this file once, at the app entry (the old
+   screens do not load it, so their `--text-dim` and friends are untouched). */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- Surfaces ---- */
+  --app-bg:         #1c1815;
+  --surface-card:   #26221f; /* cards, grouped lists, nav buttons */
+  --surface-raised: #2f2924; /* pills, chips, options, inputs on a card */
+  --surface-inset:  #211d1a; /* tool-call rows, quiet wells */
+  --surface-active: #3d3832; /* selected segment */
+  --track:          #38312b; /* meter track */
+  --meter-fill:     #8a7f74;
+  --scrim:          color-mix(in srgb, #0a0807 55%, transparent);
+
+  /* ---- Lines ---- */
+  --border-subtle:  #332d28;
+  --divider:        #3d3832;
+  --divider-soft:   #2a2522; /* between list rows */
+  --border-strong:  #4a433c; /* sheet grabber */
+
+  /* ---- Text ---- */
+  --text-primary:   #f0ebe5;
+  --text-muted:     #b8afa5;
+  --text-dim:       #908880;
+  --text-faint:     #686058;
+
+  /* ---- Coral: the primary action and nothing else ----
+     Used by the primary pill, the send button and a switch that is on.
+     `check-coral.test.ts` fails if another stylesheet references it. */
+  --accent-primary: #e07850;
+  --on-accent:      #1c1815;
+
+  /* ---- Status (same values as the desktop pixel glyph) ----
+     --status-running is coral's hex on purpose (a running agent is coral on
+     the boards and the desktop) but is its own token, so the coral check
+     stays strict about --accent-primary. */
+  --status-running: #e07850;
+  --status-stopped: #e85050;
+  --status-idle:    var(--text-dim);
+  --badge-done:     #6ccc80;
+  --badge-plan:     #8cb8e0;
+  --badge-ask:      #f5a0b8;
+  --accent-warning: #f0a050;
+  --diff-added-text:   #6ccc80;
+  --diff-removed-text: #f07070;
+
+  /* ---- Chips ---- */
+  --chip-ok:   var(--badge-done);
+  --chip-warn: var(--accent-warning);
+  --chip-bad:  var(--diff-removed-text);
+  --chip-ask:  var(--badge-ask);
+
+  /* ---- Cards ---- */
+  --ask-card-border: color-mix(in srgb, var(--badge-ask) 40%, transparent);
+  --ask-card-bg:     linear-gradient(#2a2124, var(--surface-card));
+  --shadow-sheet:    0 -20px 50px color-mix(in srgb, #000 50%, transparent);
+  --focus-ring:      #f0956e;
+
+  /* ---- Model swatches (the boards' values) ---- */
+  --model-opus:   #c9b8f0;
+  --model-sonnet: #8cb8e0;
+  --model-haiku:  #9ad0b0;
+  --model-fable:  color-mix(in srgb, var(--accent-warning) 45%, var(--text-muted));
+  --model-other:  var(--text-muted);
+
+  /* ---- Radii ---- */
+  --radius-xs:   4px;
+  --radius-sm:   5px;
+  --radius-md:   10px;
+  --radius-lg:   12px; /* pills, segmented control */
+  --radius-xl:   14px; /* options, small cards */
+  --radius-2xl:  18px; /* cards, grouped lists */
+  --radius-sheet: 28px;
+  --radius-pill: 999px;
+
+  /* ---- Spacing ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* ---- Touch and safe areas ---- */
+  --tap-min: 44px; /* iOS minimum touch target, in pt (1 CSS px = 1 pt) */
+  --safe-top:    env(safe-area-inset-top, 0px);
+  --safe-right:  env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left:   env(safe-area-inset-left, 0px);
+
+  /* ---- Type ----
+     Every size is a rem fraction of the 17pt iOS body size, so it tracks
+     Dynamic Type: the root font (below) follows the user's text size and rem
+     follows the root. No size here is in px. */
+  --font-sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  --type-micro-size:    calc(10.5rem / 17); --type-micro-lh:    calc(14rem / 17);
+  --type-chip-size:     calc(11rem / 17);   --type-chip-lh:     calc(16rem / 17);
+  --type-caption-size:  calc(12rem / 17);   --type-caption-lh:  calc(16rem / 17);
+  --type-meta-size:     calc(12.5rem / 17); --type-meta-lh:     calc(17rem / 17);
+  --type-body-size:     calc(14rem / 17);   --type-body-lh:     calc(20rem / 17);
+  --type-row-size:      calc(15rem / 17);   --type-row-lh:      calc(20rem / 17);
+  --type-title-size:    calc(17rem / 17);   --type-title-lh:    calc(22rem / 17);
+  --type-sheet-size:    calc(19rem / 17);   --type-sheet-lh:    calc(25rem / 17);
+  --type-metric-size:   calc(24rem / 17);   --type-metric-lh:   calc(30rem / 17);
+  --type-display-size:  calc(30rem / 17);   --type-display-lh:  calc(36rem / 17);
+
+  --pulse-step: 140ms;
+  --ease-out-quick: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Dynamic Type. WebKit's `-apple-system-body` font keyword resolves to the
+   user's body text size (17pt at the default setting). Chromium and Firefox
+   ignore it, so the 17px fallback gives the same layout in a desktop browser.
+   Set on the root and size everything in rem; a descendant that overrides
+   font-family keeps the size, because the size comes from the root. */
+:root {
+  font-family: var(--font-sans);
+  font-size: 17px;
+}
+@supports (font: -apple-system-body) {
+  :root {
+    font: -apple-system-body;
+  }
+}
+
+html {
+  background: var(--app-bg);
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+}
+
+body {
+  margin: 0;
+  background: var(--app-bg);
+  color: var(--text-primary);
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-lh);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* Visible focus on every interactive element (keyboard, switch control,
+   external keyboard on iPad); touch taps do not show it. */
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

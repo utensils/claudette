@@ -224,6 +224,8 @@ pub(crate) enum Call {
         factory_id: String,
         task_id: String,
         answer: claudette::factory::review_rounds::LoopAnswer,
+        /// The ask the caller answers; see `review_rounds::answer_ask`.
+        ask_action_id: Option<i64>,
     },
     /// The owner sets (or with `null`, clears) a task's own review loop.
     ReviewLoopOverride {
@@ -518,6 +520,7 @@ pub(crate) fn parse(method: &str, p: &Value) -> Option<CmdResult<Call>> {
                 factory_id: id("factory_id")?,
                 task_id: id("task_id")?,
                 answer: req(p, "answer")?,
+                ask_action_id: opt(p, "ask_action_id")?,
             },
             "factory_review_loop_override" => Call::ReviewLoopOverride {
                 factory_id: id("factory_id")?,
@@ -769,11 +772,13 @@ pub(crate) async fn execute<M: ManageHost>(mh: &M, oh: &Host, call: Call) -> Cmd
             factory_id,
             task_id,
             answer,
+            ask_action_id,
         } => to_json(super::review_loop::answer_review_loop_with(
             mh,
             &factory_id,
             &task_id,
             answer,
+            ask_action_id,
         )),
         Call::ReviewLoopOverride {
             factory_id,

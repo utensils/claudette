@@ -1,0 +1,6 @@
+#!/bin/sh
+# Creates an invite or recovery code: bin/invite [--uses N] [--expires-in 7d] [--recover ACCOUNT_ID]
+set -eu
+
+cd -P -- "$(dirname -- "$0")"
+RELAY_INVITE_ARGS="$*" exec ./claudette_relay eval ClaudetteRelay.InviteCli.release_main

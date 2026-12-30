@@ -6,9 +6,10 @@
 //! that begins meanwhile sends them when it ends. One that is given up on is
 //! named in the chat.
 
+use std::collections::HashSet;
 use std::future::Future;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use claudette::workflow::workspace_turn::{TurnRefused, check_recorded};
@@ -74,6 +75,54 @@ pub(crate) fn turn_ended(session: &mut AgentSessionState) -> Option<Ticket> {
 /// A ticket never outlives its holder, so nothing waits for nobody.
 pub(crate) fn waits(session: &AgentSessionState) -> bool {
     session.queue_ticket.is_some() && !session.pending_message_queue.is_empty()
+}
+
+/// The queued messages that are being sent, by chat and message id: from when
+/// one leaves its queue until it is stored or has failed. In between it is in
+/// neither place. Apart from the sessions, as one may go in the meantime.
+#[derive(Default)]
+pub(crate) struct Sending(Mutex<HashSet<(String, String)>>);
+
+impl Sending {
+    fn ids(&self) -> MutexGuard<'_, HashSet<(String, String)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Keeps a message in [`Sending`] until dropped.
+struct SendingGuard {
+    state: Arc<ServerState>,
+    key: (String, String),
+}
+
+impl SendingGuard {
+    /// Call it under the lock the message is taken from the queue with. `None`
+    /// if the message has no id, so that nobody can send it again.
+    fn new(state: &Arc<ServerState>, chat: &str, message: &QueuedMessage) -> Option<Self> {
+        let key = (chat.to_string(), message.message_id.clone()?);
+        state.sending.ids().insert(key.clone());
+        let state = Arc::clone(state);
+        Some(Self { state, key })
+    }
+}
+
+impl Drop for SendingGuard {
+    fn drop(&mut self) {
+        self.state.sending.ids().remove(&self.key);
+    }
+}
+
+/// Whether the message waits in the chat's queue, with or without a ticket, or
+/// is on its way from there. It will be sent, or named in the chat if not.
+pub(crate) async fn is_accepted(state: &ServerState, chat: &str, message_id: &str) -> bool {
+    let agents = state.agents.read().await;
+    let sessions = agents.get(chat).into_iter();
+    let mut queue = sessions.flat_map(|s| &s.pending_message_queue);
+    queue.any(|m| m.message_id.as_deref() == Some(message_id))
+        || state
+            .sending
+            .ids()
+            .contains(&(chat.to_string(), message_id.to_string()))
 }
 
 /// Name messages that were given up on in the chat.
@@ -196,7 +245,12 @@ impl<C: Chat> Queue<C> {
                     session.queue_ticket = None;
                     session.active_pid = session.persistent_session.as_ref().map(|p| p.pid());
                     session.turn_count += 1;
-                    session.pending_message_queue.pop_front()
+                    let next = session.pending_message_queue.pop_front();
+                    next.map(|message| {
+                        let chat = &self.chat_session_id;
+                        let sending = SendingGuard::new(&self.state, chat, &message);
+                        (message, sending)
+                    })
                 }
                 (Standing::Gone, session) => {
                     if let Some(session) = session
@@ -218,7 +272,8 @@ impl<C: Chat> Queue<C> {
                 (_, None) => return Step::Done,
             }
         };
-        if let Some(message) = next
+        // `_sending` until the message is stored or given up on.
+        if let Some((message, _sending)) = next
             && let Err(e) = self.chat.send(message.clone()).await
         {
             // The process is no use any more, so neither are the rest.

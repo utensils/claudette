@@ -23,8 +23,8 @@ use crate::model::factory_overview::{
     AcceptanceItem, AcceptanceProgress, CostLine, DecisionItem, FINISHED_DONE_LIMIT, FactoryHealth,
     FactoryOverview, FinishedItem, HealthDetail, HealthKind, Lane, LaneRun, LeadLane, LeadState,
     NeedItem, NeedKind, NextItem, NextStep, NextStepKind, OVERVIEW_DECISIONS_LIMIT, Pace,
-    RoundTally, STORY_ENTRY_LIMIT, SpendProjection, StoryEntry, StoryFinding, TaskRef, TaskStory,
-    WaitsOn,
+    RoundTally, STORY_ENTRY_LIMIT, SpendProjection, StageCounts, StoryEntry, StoryFinding, TaskRef,
+    TaskStory, WaitsOn,
 };
 use crate::model::{
     Factory, FactoryEvent, FactoryEventKind, FactoryRun, FactoryStatus, FactoryStatusSnapshot,
@@ -712,6 +712,7 @@ pub(crate) fn build(f: &Facts, since: DateTime<Utc>, now: DateTime<Utc>) -> Fact
         full_seconds: full_at.map(|t| secs(t, now)),
         done,
         total,
+        stage_counts: StageCounts::of(f.tasks.iter().map(|t| t.stage)),
         paused_seconds: paused,
         needs_you: needs,
         lanes,

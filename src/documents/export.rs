@@ -7,7 +7,9 @@
 //! `<script src>` is replaced by the kit itself ([`inline_kit`]); inline
 //! scripts are already allowed, so the meta policy needs no kit source.
 //! The version's block resources sidecar (#1220), if any, is inlined as the
-//! same JSON element the doc scheme injects.
+//! same JSON element the doc scheme injects, except in
+//! [`DocumentStore::export_html_without_resources`], the form that pages
+//! publish (D96).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -163,16 +165,49 @@ impl DocumentStore<'_> {
         number: Option<u32>,
         kit: Option<&str>,
     ) -> Result<ExportedDocument, DocumentError> {
+        self.export(id, number, kit, true)
+    }
+
+    /// [`Self::export_html`] without the version's block resources (#1220):
+    /// the stored HTML behind the meta policy and nothing read from the
+    /// workspace. This is what leaves the machine as a public page or a
+    /// private link (D96); the sidecar is not read at all.
+    pub fn export_html_without_resources(
+        &self,
+        id: &str,
+        number: Option<u32>,
+    ) -> Result<ExportedDocument, DocumentError> {
+        self.export(id, number, None, false)
+    }
+
+    fn export(
+        &self,
+        id: &str,
+        number: Option<u32>,
+        kit: Option<&str>,
+        resources: bool,
+    ) -> Result<ExportedDocument, DocumentError> {
         let doc = self.get(id)?;
         let number = number.unwrap_or(doc.current_version);
         let mut html = self.version_html(id, number)?;
         if let Some(kit) = kit {
             html = inline_kit(&html, kit);
         }
-        // The version's block resources (#1220) go in as the app serves
-        // them, so file-backed blocks draw offline too. A sidecar that cannot
-        // be read degrades as serving does: the export goes out without it
-        // and those blocks show "not available in this document".
+        if resources {
+            html = self.with_resources(id, number, html);
+        }
+        let hosts = settings::cdn_allowlist(self.db);
+        Ok(ExportedDocument {
+            file_name: format!("{}-v{number}.html", file_stem(&doc.title)),
+            html: with_meta_csp(&html, &hosts),
+        })
+    }
+
+    /// `html` with the version's block resources (#1220) inlined as the app
+    /// serves them, so file-backed blocks draw offline too. A sidecar that
+    /// cannot be read degrades as serving does: the export goes out without
+    /// it and those blocks show "not available in this document".
+    fn with_resources(&self, id: &str, number: u32, html: String) -> String {
         let sidecar = self.blobs.read_resources(id, number).unwrap_or_else(|e| {
             tracing::warn!(
                 target: "claudette::documents",
@@ -183,17 +218,13 @@ impl DocumentStore<'_> {
             );
             None
         });
-        if let Some(element) = sidecar
+        match sidecar
             .as_deref()
             .and_then(super::resources::resources_element)
         {
-            html = super::protocol::insert_before_body_close(&html, &element);
+            Some(element) => super::protocol::insert_before_body_close(&html, &element),
+            None => html,
         }
-        let hosts = settings::cdn_allowlist(self.db);
-        Ok(ExportedDocument {
-            file_name: format!("{}-v{number}.html", file_stem(&doc.title)),
-            html: with_meta_csp(&html, &hosts),
-        })
     }
 
     /// Write [`Self::export_html`] to a new private file under `dir` (made if

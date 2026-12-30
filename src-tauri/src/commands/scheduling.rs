@@ -905,6 +905,8 @@ pub(crate) async fn dispatch_prompt_with(
             scheduled_task_id.clone(),
             quiet_completion.then_some(true),
             never_wakes.then_some(true),
+            // The scope around it says so.
+            None,
             app.clone(),
             state,
         ),
@@ -937,6 +939,7 @@ pub(crate) async fn dispatch_prompt_with(
                 cache_read_tokens: None,
                 cache_creation_tokens: None,
                 scheduled_task_id,
+                author: None,
             };
             let _ = app.emit("chat-message", &user_msg);
         }
@@ -982,6 +985,7 @@ fn post_creation_note(
         cache_read_tokens: None,
         cache_creation_tokens: None,
         scheduled_task_id: None,
+        author: None,
     };
     match Database::open(db_path).and_then(|db| db.insert_chat_message(&message)) {
         Ok(()) => {

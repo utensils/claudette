@@ -1,0 +1,7 @@
+{
+  "name": "claudette-mobile-tauri",
+  "private": true,
+  "scripts": {
+    "tauri": "tauri"
+  }
+}

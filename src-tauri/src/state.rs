@@ -401,18 +401,24 @@ pub struct AgentTaskTailHandle {
 
 /// The in-process share server ("Share this machine").
 pub struct LocalServerState {
-    /// `claudette://host:port/token` shown in the Share modal.
-    pub connection_string: String,
+    /// The connection string shown in the Share modal comes from
+    /// `handle.connection_string()`: pairing tokens are single use, so it
+    /// changes after every pairing.
     #[cfg(feature = "server")]
     pub handle: claudette_server::ServerHandle,
     #[cfg(feature = "server")]
     pub host: std::sync::Arc<crate::remote_host::TauriRpcHost>,
+    /// Forwards pairing changes to the webview
+    /// (`commands::share::PAIRING_CHANGED_EVENT`). Aborted on drop.
+    #[cfg(feature = "server")]
+    pub pairing_events: tauri::async_runtime::JoinHandle<()>,
 }
 
 impl Drop for LocalServerState {
     fn drop(&mut self) {
         #[cfg(feature = "server")]
         {
+            self.pairing_events.abort();
             self.handle.stop();
             self.host.detach();
         }
@@ -711,6 +717,9 @@ pub struct AppState {
     /// Ephemeral in-memory state for Claudette Chat (app-level configuration
     /// and orchestration assistant). Never persisted to SQLite.
     pub app_chat: RwLock<crate::commands::app_chat::AppChatState>,
+    /// Each chat's plan mode, model and backend as its last turn ran with
+    /// them, reported to remote callers on `get_chat_snapshot`. In memory.
+    pub turn_settings: claudette::chat_turn_settings::TurnSettingsBook,
     /// Currently focused chat session id in the active workspace, synced by
     /// the frontend so background cleanup (e.g. auto-archiving resolved
     /// factory review tabs) never closes the tab the user is actively viewing.
@@ -780,6 +789,7 @@ impl AppState {
             scheduler_notify: Arc::new(tokio::sync::Notify::new()),
             mcp_pending_replies: RwLock::new(HashMap::new()),
             app_chat: RwLock::new(crate::commands::app_chat::AppChatState::default()),
+            turn_settings: Default::default(),
             selected_chat_session_id: Mutex::new(None),
         }
     }
@@ -832,7 +842,7 @@ impl AppState {
 
     /// Register a blocking MCP interactive request and return the receiver the
     /// bridge handler awaits. The matching answer is delivered by
-    /// [`Self::take_mcp_reply`]; an abandoned request is cleaned up by
+    /// [`Self::take_mcp_reply_for_session`]; an abandoned request is cleaned up by
     /// [`Self::drain_mcp_replies_for_session`].
     pub async fn register_mcp_reply(
         &self,
@@ -860,9 +870,18 @@ impl AppState {
             .contains_key(tool_use_id)
     }
 
-    /// Remove and return the reply sender for `tool_use_id`, if present.
-    pub async fn take_mcp_reply(&self, tool_use_id: &str) -> Option<McpPendingReply> {
-        self.mcp_pending_replies.write().await.remove(tool_use_id)
+    /// Remove and return the reply sender for `tool_use_id` only if it
+    /// belongs to `chat_session_id`; otherwise leave it in place.
+    pub async fn take_mcp_reply_for_session(
+        &self,
+        chat_session_id: &str,
+        tool_use_id: &str,
+    ) -> Option<McpPendingReply> {
+        let mut replies = self.mcp_pending_replies.write().await;
+        if replies.get(tool_use_id)?.chat_session_id != chat_session_id {
+            return None;
+        }
+        replies.remove(tool_use_id)
     }
 
     /// Drop every pending MCP reply sender belonging to a session. Dropping the
@@ -1036,7 +1055,10 @@ mod create_slot_tests {
         assert!(state.is_mcp_pending("tu1").await);
 
         // The submit handler takes the sender and delivers the answer.
-        let pending = state.take_mcp_reply("tu1").await.expect("registered");
+        let pending = state
+            .take_mcp_reply_for_session("sess", "tu1")
+            .await
+            .expect("registered");
         assert_eq!(pending.chat_session_id, "sess");
         pending
             .reply
@@ -1066,7 +1088,10 @@ mod create_slot_tests {
 
         // …while an unrelated session's pending reply is untouched.
         assert!(state.is_mcp_pending("tu_other").await);
-        let pending = state.take_mcp_reply("tu_other").await.unwrap();
+        let pending = state
+            .take_mcp_reply_for_session("other", "tu_other")
+            .await
+            .unwrap();
         pending
             .reply
             .send(serde_json::json!({ "ok": true }))

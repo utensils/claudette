@@ -364,23 +364,29 @@ end
 local function created_pr(stdout)
     local url, number
     for line in string.gmatch(stdout or "", "[^\r\n]+") do
-        local digits = string.match(line, "^https?://%S+/pull/(%d+)$")
-        if digits then
-            url, number = line, tonumber(digits)
+        local found, digits = string.match(line, "^%s*(https?://%S+/pull/(%d+))%s*$")
+        if found then
+            url, number = found, tonumber(digits)
         end
     end
     return url, number
 end
 
--- Makes one network call. `gh pr create` has no `--json`, but everything the
--- caller gets is known without asking GitHub again: a second call that hung
--- would use up the operation's time limit, and lose the PR just created.
+-- Makes one network call. `gh pr create` has no `--json`: it prints the new
+-- PR's URL, and the rest is known without asking GitHub again. A second call
+-- that hung would use up the operation's time limit, and lose the new PR.
 function M.create_pull_request(args)
+    -- The head is always the workspace's branch, named explicitly so gh never
+    -- falls back to whatever the checkout it runs in has checked out.
+    if type(args.branch) ~= "string" or args.branch == "" then
+        error("create_pull_request needs the workspace branch")
+    end
     local gh_args = {
         "pr", "create",
         "--title", args.title,
         "--body", args.body,
         "--base", args.base,
+        "--head", args.branch,
     }
     if args.draft then
         table.insert(gh_args, "--draft")
@@ -403,7 +409,7 @@ function M.create_pull_request(args)
         state = args.draft and "draft" or "open",
         url = url,
         author = "",
-        branch = non_empty_string(args.branch) or host.workspace().branch,
+        branch = args.branch,
         base = args.base,
         draft = args.draft or false,
     }

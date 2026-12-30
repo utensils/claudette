@@ -253,6 +253,75 @@ fn merged_at_from_the_github_plugin_drives_the_auto_archive_gate() {
     );
 }
 
+/// `gh pr create` has no `--json` flag: it prints the new PR's URL, which
+/// the plugin finds among any other lines. The head branch is
+/// always passed explicitly, so gh never uses whatever the checkout it runs
+/// in has checked out.
+#[test]
+fn github_create_pull_request_names_the_head_and_reads_the_url() {
+    let ctx = HostContext {
+        plugin_name: "scm-github".to_string(),
+        kind: PluginKind::Scm,
+        allowed_clis: vec!["gh".to_string()],
+        ..Default::default()
+    };
+    let lua = create_lua_vm(ctx).expect("create vm");
+    lua.load(
+        r#"
+        calls = {}
+        host.exec = function(cmd, args)
+            table.insert(calls, { cmd = cmd, args = args })
+            return { code = 0, stdout = "Warning: 1 uncommitted change\nhttps://github.com/o/r/pull/12\n", stderr = "" }
+        end
+        "#,
+    )
+    .exec()
+    .expect("install host.exec stub");
+    let script = format!(
+        r#"
+        local M = (function() {GITHUB_SRC} end)()
+        local pr = M.create_pull_request({{
+            title = "Add x", body = "Why", base = "main", branch = "feat/x", draft = true,
+        }})
+        return {{ pr = pr, calls = calls }}
+        "#
+    );
+    let value: mlua::Value = lua.load(&script).eval().expect("create_pull_request call");
+    let out: serde_json::Value = lua.from_value(value).expect("lua -> json");
+
+    let pr: PullRequest = serde_json::from_value(out["pr"].clone()).expect("json -> PullRequest");
+    assert_eq!(pr.number, 12);
+    assert_eq!(pr.state, PrState::Draft);
+    assert_eq!(pr.branch, "feat/x");
+    assert_eq!(pr.url, "https://github.com/o/r/pull/12");
+
+    let calls = out["calls"].as_array().expect("calls");
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(
+        calls[0]["args"],
+        serde_json::json!([
+            "pr", "create", "--title", "Add x", "--body", "Why", "--base", "main", "--head",
+            "feat/x", "--draft"
+        ])
+    );
+}
+
+#[test]
+fn github_create_pull_request_refuses_without_a_branch() {
+    let lua = vm_with_stubbed_exec("scm-github", "gh", "https://github.com/o/r/pull/1");
+    let script = format!(
+        r#"
+        local M = (function() {GITHUB_SRC} end)()
+        return M.create_pull_request({{ title = "t", body = "", base = "main", draft = false }})
+        "#
+    );
+    let err = lua
+        .load(&script)
+        .eval::<mlua::Value>()
+        .expect_err("no branch");
+    assert!(err.to_string().contains("workspace branch"), "{err}");
+}
+
 /// Run `M.<op>(<args>)` with a stub that records each CLI call. Returns the
 /// operation's result and the recorded argument lists.
 fn call_recording(
@@ -621,6 +690,8 @@ fn github_create_pull_request_makes_one_call() {
             "Body",
             "--base",
             "main",
+            "--head",
+            "fix-login",
         ];
         if draft {
             create.push("--draft");
@@ -649,17 +720,6 @@ fn github_create_pull_request_makes_one_call() {
             serde_json::from_value::<PullRequest>(result).expect("PullRequest");
         }
     }
-}
-
-/// `claudette plugin invoke` callers may leave the branch out.
-#[test]
-fn github_create_pull_request_falls_back_to_the_workspace_branch() {
-    let call = GH_CREATE_CALL.replace("branch = \"fix-login\",", "");
-    let (result, _) = call_github_scripted(&[(0, GH_CREATED, "")], &call);
-    assert_eq!(
-        result.unwrap()["branch"],
-        "doomspork/fix-insights-rendering"
-    );
 }
 
 /// Nothing was created: an error. gh names an existing PR on

@@ -45,19 +45,47 @@ export type DocumentFrameMessage =
       version: number;
     };
 
+/**
+ * Which message kinds a received document's frame may act on (D97). An
+ * allowlist: a received document is someone else's content, so only its
+ * height report is accepted. A selection or a Choose pick would carry the
+ * sender's text into an agent prompt or the composer, and a link would open
+ * a sender-chosen URL behind a dialog that does not name the sender.
+ * Keyed by every kind, so a new one does not compile until it is decided
+ * here.
+ */
+export const RECEIVED_FRAME_ACCEPTS: Record<DocumentFrameMessage["kind"], boolean> = {
+  height: true,
+  selection: false,
+  "open-link": false,
+  choice: false,
+};
+
 export type DocumentFramePlatform = "mac" | "linux" | "windows";
+
+/** Which documents a frame loads from: the user's own, or those received
+ *  through the relay (D82), which the Rust handler looks up apart. */
+export type DocumentNamespace = "documents" | "received";
 
 /**
  * The URL a frame loads for one document version. WebView2 cannot load a
  * custom scheme directly, so Windows uses Tauri's `http://<scheme>.localhost`
- * form; the Rust handler accepts both.
+ * form; the Rust handler accepts both. A received document is under
+ * `received/` (`claudette-doc://received/<id>/v<n>`, Windows
+ * `http://claudette-doc.localhost/received/<id>/v<n>`).
  */
 export function documentFrameSrc(
   documentId: string,
   version: number,
   platform: DocumentFramePlatform,
+  namespace: DocumentNamespace = "documents",
 ): string {
   const id = encodeURIComponent(documentId);
+  if (namespace === "received") {
+    return platform === "windows"
+      ? `http://claudette-doc.localhost/received/${id}/v${version}`
+      : `claudette-doc://received/${id}/v${version}`;
+  }
   return platform === "windows"
     ? `http://claudette-doc.localhost/${id}/v${version}`
     : `claudette-doc://${id}/v${version}`;

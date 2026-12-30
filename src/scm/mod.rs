@@ -15,4 +15,5 @@ pub mod detect;
 mod plugin_tests;
 pub mod repo_list;
 pub mod types;
+pub mod workspace_pr;
 pub mod write_error;

@@ -330,7 +330,13 @@ pub fn factory_status_with(
         crate::model::FactoryStatus::Active | crate::model::FactoryStatus::Paused
     ) && super::lead_hold::wakes_held(db, &factory.id)?;
     let budget_wakes_held = super::budget_hold::holds(&factory, &spend).is_some();
+    let pause_reason = if factory.status == crate::model::FactoryStatus::Paused {
+        super::starter::pause_reason(db, &factory.id)?
+    } else {
+        None
+    };
     Ok(FactoryStatusSnapshot {
+        pause_reason,
         lead_stall,
         silence_threshold_seconds: inputs.silence_threshold_seconds,
         never_started: factory.status == crate::model::FactoryStatus::Paused
