@@ -2,6 +2,7 @@ pub mod agent;
 pub mod agent_backend;
 pub mod agent_files;
 pub mod agent_mcp;
+pub mod app_chat;
 pub mod audio;
 pub mod cesp;
 pub mod chat;

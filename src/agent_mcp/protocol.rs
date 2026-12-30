@@ -214,6 +214,15 @@ pub enum BridgePayload {
     ProposeFactory {
         arguments: serde_json::Value,
     },
+    /// The Claudette Chat (`claudette_*`) tools for an app-chat session's
+    /// `tools/list`. The parent returns an array of MCP tool definitions in
+    /// `data`.
+    AppChatToolList,
+    /// Call a Claudette Chat (`claudette_*`) tool on the parent.
+    AppChatTool {
+        name: String,
+        arguments: serde_json::Value,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -479,6 +488,33 @@ mod tests {
         match serde_json::from_str::<BridgeRequest>(&s).unwrap().payload {
             BridgePayload::ProposeFactory { arguments } => assert_eq!(arguments["goal"], "g"),
             _ => panic!("expected propose_factory payload"),
+        }
+    }
+
+    #[test]
+    fn bridge_app_chat_payloads_round_trip() {
+        let list = serde_json::to_string(&BridgePayload::AppChatToolList).unwrap();
+        assert_eq!(list, r#"{"kind":"app_chat_tool_list"}"#);
+        assert!(matches!(
+            serde_json::from_str::<BridgePayload>(&list).unwrap(),
+            BridgePayload::AppChatToolList
+        ));
+
+        let req = BridgeRequest {
+            token: "abc".into(),
+            payload: BridgePayload::AppChatTool {
+                name: "claudette_update_setting".into(),
+                arguments: json!({ "key": "theme_mode", "value": "dark" }),
+            },
+        };
+        let s = serde_json::to_string(&req).unwrap();
+        assert!(s.contains("\"kind\":\"app_chat_tool\""), "{s}");
+        match serde_json::from_str::<BridgeRequest>(&s).unwrap().payload {
+            BridgePayload::AppChatTool { name, arguments } => {
+                assert_eq!(name, "claudette_update_setting");
+                assert_eq!(arguments["key"], "theme_mode");
+            }
+            _ => panic!("expected app_chat_tool payload"),
         }
     }
 

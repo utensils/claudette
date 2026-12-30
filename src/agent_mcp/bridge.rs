@@ -478,6 +478,11 @@ mod tests {
                 name: "task_list".into(),
                 arguments: serde_json::json!({}),
             },
+            BridgePayload::AppChatToolList,
+            BridgePayload::AppChatTool {
+                name: "claudette_get_context".into(),
+                arguments: serde_json::json!({}),
+            },
         ];
         for payload in &all {
             match payload {
@@ -502,7 +507,9 @@ mod tests {
                 | BridgePayload::DocUpdateMeta(_)
                 | BridgePayload::FactoryToolList
                 | BridgePayload::ProposeFactory { .. }
-                | BridgePayload::FactoryTool { .. } => {}
+                | BridgePayload::FactoryTool { .. }
+                | BridgePayload::AppChatToolList
+                | BridgePayload::AppChatTool { .. } => {}
             }
         }
         all
@@ -521,7 +528,7 @@ mod tests {
         let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
         let handle = session.handle().clone();
         let payloads = non_hook_payloads();
-        assert_eq!(payloads.len(), 21);
+        assert_eq!(payloads.len(), 23);
 
         for payload in payloads {
             let kind = kind(&payload);

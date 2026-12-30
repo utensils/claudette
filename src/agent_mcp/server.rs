@@ -54,6 +54,11 @@ pub const ENV_DOCUMENTS_ENABLED: &str = "CLAUDETTE_MCP_DOCUMENTS";
 /// the `claudette://rich-blocks` resource only then. Absent / any other value
 /// = off.
 pub const ENV_RICH_BLOCKS_ENABLED: &str = "CLAUDETTE_MCP_RICH_BLOCKS";
+/// Set to `"true"` by the parent when running a Claudette Chat (app-level)
+/// session. In this mode the server advertises and forwards `claudette_*`
+/// configuration/orchestration tools via the parent bridge instead of
+/// workspace tools. Absent / any other value = off.
+pub const ENV_APP_CHAT_MODE: &str = "CLAUDETTE_MCP_APP_CHAT";
 pub const SEND_TO_USER_TOOL_NAME: &str = "send_to_user";
 pub const SCHEDULE_WAKEUP_TOOL_NAME: &str = "ScheduleWakeup";
 pub const CRON_CREATE_TOOL_NAME: &str = "CronCreate";
@@ -74,6 +79,7 @@ pub struct ServerConfig {
     pub interaction_enabled: bool,
     pub documents_enabled: bool,
     pub rich_blocks_enabled: bool,
+    pub app_chat_mode: bool,
 }
 
 impl ServerConfig {
@@ -89,6 +95,7 @@ impl ServerConfig {
             interaction_enabled: on(ENV_INTERACTION_ENABLED),
             documents_enabled: on(ENV_DOCUMENTS_ENABLED),
             rich_blocks_enabled: on(ENV_RICH_BLOCKS_ENABLED),
+            app_chat_mode: on(ENV_APP_CHAT_MODE),
         })
     }
 }
@@ -147,12 +154,21 @@ async fn handle_request(req: JsonRpcRequest, config: &ServerConfig) -> Option<Js
     match req.method.as_str() {
         "initialize" => Some(JsonRpcResponse::success(
             id,
-            initialize_result(config.interaction_enabled, config.rich_blocks_enabled),
+            initialize_result(
+                config.app_chat_mode,
+                config.interaction_enabled,
+                config.rich_blocks_enabled,
+            ),
         )),
         "tools/list" => {
-            let mut result =
-                tools_list_result(config.interaction_enabled, config.documents_enabled);
-            append_factory_tools(&mut result, &config.socket_addr, &config.token).await;
+            let result = if config.app_chat_mode {
+                app_chat_tools_list_result(config).await
+            } else {
+                let mut result =
+                    tools_list_result(config.interaction_enabled, config.documents_enabled);
+                append_factory_tools(&mut result, &config.socket_addr, &config.token).await;
+                result
+            };
             Some(JsonRpcResponse::success(id, result))
         }
         "tools/call" => Some(handle_tools_call(id, req.params, config).await),
@@ -177,13 +193,35 @@ async fn handle_request(req: JsonRpcRequest, config: &ServerConfig) -> Option<Js
     }
 }
 
-fn initialize_result(interaction_enabled: bool, rich_blocks_enabled: bool) -> Value {
-    // The `instructions` field is the spec-blessed channel for telling the
-    // host (and through it, the model) when this server is relevant. It
-    // complements the per-tool description rather than duplicating it: the
-    // tool description covers *how* to call `send_to_user`, this paragraph
-    // covers *when* the whole server is the right tool to reach for.
-    let mut instructions = "The Claudette MCP server lets the agent deliver a \
+fn initialize_result(
+    app_chat_mode: bool,
+    interaction_enabled: bool,
+    rich_blocks_enabled: bool,
+) -> Value {
+    let instructions = if app_chat_mode {
+        let mut s = "The Claudette MCP server exposes Claudette's app-level configuration \
+            and orchestration tools (`claudette_*`) for Claudette Chat. Use these tools to \
+            inspect context, repositories, workspaces, routines, factories, recipe templates, \
+            and settings; create workspaces or send prompts; create and manage scheduled \
+            routines; update safe app settings; validate and simulate Lua factory workflow \
+            policies (`claudette_validate_workflow`); save recipe templates; and propose \
+            factories (`claudette_propose_factory`). Always validate Lua workflows before \
+            saving or proposing them."
+            .to_string();
+        if interaction_enabled {
+            s.push_str(
+                " Use `ask_user` to ask clarifying questions and `request_review` to get the \
+                user's verdict on a consequential plan.",
+            );
+        }
+        s
+    } else {
+        // The `instructions` field is the spec-blessed channel for telling the
+        // host (and through it, the model) when this server is relevant. It
+        // complements the per-tool description rather than duplicating it: the
+        // tool description covers *how* to call `send_to_user`, this paragraph
+        // covers *when* the whole server is the right tool to reach for.
+        let mut instructions = "The Claudette MCP server lets the agent deliver a \
             file inline in the user's chat surface and gives agents native \
             scheduling tools. Use `send_to_user` for deliverable artifacts. \
             Do NOT use it for arbitrary binaries, archives, or oversized \
@@ -191,23 +229,25 @@ fn initialize_result(interaction_enabled: bool, rich_blocks_enabled: bool) -> Va
             Use `ScheduleWakeup` for one-shot delayed re-entry, `CronCreate`, \
             `CronList`, and `CronDelete` for recurring routines, and `Monitor` \
             to subscribe to background task output without polling."
-        .to_string();
-    instructions.push(' ');
-    instructions.push_str(progress::GUIDANCE);
-    // Only advertise the interaction tools when the experimental feature is on
-    // — otherwise they aren't in `tools/list` and steering toward them would
-    // point the model at tools it can't call.
-    if interaction_enabled {
-        instructions.push_str(
-            " For interaction with the user, prefer these Claudette-native tools \
-            over plain chat text (and over harness-specific controls when \
-            present): `ask_user` to ask one or more questions and wait for the \
-            answer, `request_review` to have the user approve / deny / suggest \
-            changes to a plan or decision and wait for their verdict, and \
-            `present_conclusion` to deliver a final summary of completed work \
-            (it is recorded in the transcript).",
-        );
-    }
+            .to_string();
+        instructions.push(' ');
+        instructions.push_str(progress::GUIDANCE);
+        // Only advertise the interaction tools when the experimental feature is on
+        // — otherwise they aren't in `tools/list` and steering toward them would
+        // point the model at tools it can't call.
+        if interaction_enabled {
+            instructions.push_str(
+                " For interaction with the user, prefer these Claudette-native tools \
+                over plain chat text (and over harness-specific controls when \
+                present): `ask_user` to ask one or more questions and wait for the \
+                answer, `request_review` to have the user approve / deny / suggest \
+                changes to a plan or decision and wait for their verdict, and \
+                `present_conclusion` to deliver a final summary of completed work \
+                (it is recorded in the transcript).",
+            );
+        }
+        instructions
+    };
     // `resources` only while rich blocks are on (the one resource is
     // `claudette://rich-blocks`), so a session with them off initializes
     // exactly as before the resource existed.
@@ -224,6 +264,95 @@ fn initialize_result(interaction_enabled: bool, rich_blocks_enabled: bool) -> Va
         },
         "instructions": instructions,
     })
+}
+
+fn ask_user_tool_definition() -> Value {
+    json!({
+        "name": ASK_USER_TOOL_NAME,
+        "description": "REQUIRED way to ask the user a question in Claudette. Ask one or more \
+                       questions and BLOCK until they answer. Use this instead of asking in \
+                       plain chat text, and instead of any native/built-in question tool \
+                       (e.g. AskUserQuestion) — `mcp__claudette__ask_user` is the correct \
+                       tool here. Renders as interactive option buttons in the Claudette \
+                       chat surface (the user can also type a freeform answer). Returns the \
+                       user's answers keyed by question text.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "questions": {
+                    "type": "array",
+                    "description": "1–4 questions to ask.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "question": { "type": "string", "description": "The full question text." },
+                            "header": { "type": "string", "description": "Short label/chip for the question (optional)." },
+                            "multiSelect": { "type": "boolean", "description": "Allow selecting multiple options (optional)." },
+                            "options": {
+                                "type": "array",
+                                "description": "Up to 8 choices (optional). An 'Other'/freeform path always exists.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": { "type": "string", "description": "The choice the user sees." },
+                                        "description": { "type": "string", "description": "Optional explanation of the choice." }
+                                    },
+                                    "required": ["label"]
+                                }
+                            }
+                        },
+                        "required": ["question"]
+                    }
+                }
+            },
+            "required": ["questions"]
+        }
+    })
+}
+
+fn request_review_tool_definition() -> Value {
+    json!({
+        "name": REQUEST_REVIEW_TOOL_NAME,
+        "description": "REQUIRED way to get the user's sign-off on a plan or decision in \
+                       Claudette. Ask the user to review and BLOCK until they respond with a \
+                       verdict: approve, deny, or suggest changes (with an optional note). \
+                       Call `mcp__claudette__request_review` (not plain chat) before acting \
+                       on a plan or any consequential, hard-to-reverse decision. Returns the \
+                       verdict and any note the user left.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "summary": { "type": "string", "description": "The plan or decision to review, as concise markdown." },
+                "detail": { "type": "string", "description": "Optional additional detail / rationale shown below the summary." }
+            },
+            "required": ["summary"]
+        }
+    })
+}
+
+async fn app_chat_tools_list_result(config: &ServerConfig) -> Value {
+    let req = BridgeRequest {
+        token: config.token.clone(),
+        payload: BridgePayload::AppChatToolList,
+    };
+    let mut tools = match tokio::time::timeout(
+        FACTORY_LIST_TIMEOUT,
+        send_to_bridge(&config.socket_addr, &req),
+    )
+    .await
+    {
+        Ok(Ok(BridgeResponse {
+            ok: true,
+            data: Some(Value::Array(list)),
+            ..
+        })) => list,
+        _ => Vec::new(),
+    };
+    if config.interaction_enabled {
+        tools.push(ask_user_tool_definition());
+        tools.push(request_review_tool_definition());
+    }
+    json!({ "tools": tools })
 }
 
 fn tools_list_result(interaction_enabled: bool, documents_enabled: bool) -> Value {
@@ -324,63 +453,7 @@ fn tools_list_result(interaction_enabled: bool, documents_enabled: bool) -> Valu
                 },
                 "required": ["task_id"]
             }
-        }, progress::definition(), {
-            "name": ASK_USER_TOOL_NAME,
-            "description": "REQUIRED way to ask the user a question in Claudette. Ask one or more \
-                           questions and BLOCK until they answer. Use this instead of asking in \
-                           plain chat text, and instead of any native/built-in question tool \
-                           (e.g. AskUserQuestion) — `mcp__claudette__ask_user` is the correct \
-                           tool here. Renders as interactive option buttons in the Claudette \
-                           chat surface (the user can also type a freeform answer). Returns the \
-                           user's answers keyed by question text.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "questions": {
-                        "type": "array",
-                        "description": "1–4 questions to ask.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "question": { "type": "string", "description": "The full question text." },
-                                "header": { "type": "string", "description": "Short label/chip for the question (optional)." },
-                                "multiSelect": { "type": "boolean", "description": "Allow selecting multiple options (optional)." },
-                                "options": {
-                                    "type": "array",
-                                    "description": "Up to 8 choices (optional). An 'Other'/freeform path always exists.",
-                                    "items": {
-                                        "type": "object",
-                                        "properties": {
-                                            "label": { "type": "string", "description": "The choice the user sees." },
-                                            "description": { "type": "string", "description": "Optional explanation of the choice." }
-                                        },
-                                        "required": ["label"]
-                                    }
-                                }
-                            },
-                            "required": ["question"]
-                        }
-                    }
-                },
-                "required": ["questions"]
-            }
-        }, {
-            "name": REQUEST_REVIEW_TOOL_NAME,
-            "description": "REQUIRED way to get the user's sign-off on a plan or decision in \
-                           Claudette. Ask the user to review and BLOCK until they respond with a \
-                           verdict: approve, deny, or suggest changes (with an optional note). \
-                           Call `mcp__claudette__request_review` (not plain chat) before acting \
-                           on a plan or any consequential, hard-to-reverse decision. Returns the \
-                           verdict and any note the user left.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "summary": { "type": "string", "description": "The plan or decision to review, as concise markdown." },
-                    "detail": { "type": "string", "description": "Optional additional detail / rationale shown below the summary." }
-                },
-                "required": ["summary"]
-            }
-        }, {
+        }, progress::definition(), ask_user_tool_definition(), request_review_tool_definition(), {
             "name": PRESENT_CONCLUSION_TOOL_NAME,
             "description": "Call `mcp__claudette__present_conclusion` when you finish a unit of \
                            work to present a final summary. Recorded in the transcript and \
@@ -442,6 +515,33 @@ async fn handle_tools_call(
 
     let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+    if config.app_chat_mode {
+        match name {
+            ASK_USER_TOOL_NAME if config.interaction_enabled => {
+                return handle_ask_user_tool(id, args, socket_addr, token).await;
+            }
+            REQUEST_REVIEW_TOOL_NAME if config.interaction_enabled => {
+                return handle_request_review_tool(id, args, socket_addr, token).await;
+            }
+            ASK_USER_TOOL_NAME | REQUEST_REVIEW_TOOL_NAME | PRESENT_CONCLUSION_TOOL_NAME => {
+                return JsonRpcResponse::error(
+                    id,
+                    error_codes::METHOD_NOT_FOUND,
+                    format!("no tool named {name:?}"),
+                );
+            }
+            _ if crate::app_chat::tools::is_app_chat_tool(name) || !name.is_empty() => {
+                return handle_app_chat_tool(id, name, args, socket_addr, token).await;
+            }
+            _ => {
+                return JsonRpcResponse::error(
+                    id,
+                    error_codes::METHOD_NOT_FOUND,
+                    format!("no tool named {name:?}"),
+                );
+            }
+        }
+    }
     // Defense in depth: the interaction tools aren't advertised when the
     // experimental feature is off, but a stale/cached agent could still call
     // one. Reject with method-not-found so it's treated as a non-existent tool.
@@ -800,6 +900,55 @@ async fn append_factory_tools(result: &mut Value, socket_addr: &str, token: &str
     }
 }
 
+/// Forward a Claudette Chat (`claudette_*`) tool call to the parent bridge.
+async fn handle_app_chat_tool(
+    id: Value,
+    name: &str,
+    args: Value,
+    socket_addr: &str,
+    token: &str,
+) -> JsonRpcResponse {
+    let bridge_req = BridgeRequest {
+        token: token.to_string(),
+        payload: BridgePayload::AppChatTool {
+            name: name.to_string(),
+            arguments: args,
+        },
+    };
+    match send_to_bridge(socket_addr, &bridge_req).await {
+        Ok(BridgeResponse {
+            ok: true,
+            message,
+            data,
+            ..
+        }) => {
+            let text = match (message.filter(|m| !m.is_empty()), data) {
+                (Some(msg), Some(val)) => format!(
+                    "{msg}\n{}",
+                    serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string())
+                ),
+                (Some(msg), None) => msg,
+                (None, Some(val)) => {
+                    serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string())
+                }
+                (None, None) => "ok".to_string(),
+            };
+            JsonRpcResponse::success(
+                id,
+                json!({
+                    "content": [{ "type": "text", "text": text }],
+                    "isError": false,
+                }),
+            )
+        }
+        Ok(BridgeResponse {
+            error: Some(msg), ..
+        }) => generic_tool_error_result(id, &msg),
+        Ok(_) => generic_tool_error_result(id, "bridge returned malformed response"),
+        Err(e) => generic_tool_error_result(id, &format!("bridge IPC failed: {e}")),
+    }
+}
+
 /// Forward a factory tool call to the parent. The result is compact JSON
 /// text; an error is the JSON text `{"code", "message"}`.
 async fn handle_factory_tool(
@@ -1017,6 +1166,7 @@ mod tests {
             interaction_enabled,
             documents_enabled: false,
             rich_blocks_enabled: true,
+            app_chat_mode: false,
         };
         drive_serve_with(input, config).await
     }
@@ -1658,5 +1808,152 @@ mod tests {
         let text = r["result"]["content"][0]["text"].as_str().unwrap();
         assert!(text.contains("unauthorized"), "got: {text}");
         assert_eq!(sink.count.load(Ordering::SeqCst), 0);
+    }
+
+    // --- app_chat_mode tests ---
+
+    struct AppChatSink {
+        tools: Vec<Value>,
+        reply: BridgeResponse,
+        calls: tokio::sync::Mutex<Vec<(String, Value)>>,
+    }
+
+    impl Sink for AppChatSink {
+        fn handle(
+            &self,
+            payload: BridgePayload,
+        ) -> Pin<Box<dyn Future<Output = BridgeResponse> + Send + '_>> {
+            Box::pin(async move {
+                match payload {
+                    BridgePayload::AppChatToolList => {
+                        BridgeResponse::data("tools", Value::Array(self.tools.clone()))
+                    }
+                    BridgePayload::AppChatTool { name, arguments } => {
+                        self.calls.lock().await.push((name, arguments));
+                        self.reply.clone()
+                    }
+                    BridgePayload::AskUser { .. } => {
+                        BridgeResponse::data("answered", json!({ "q": "yes" }))
+                    }
+                    _ => BridgeResponse::err("unexpected payload"),
+                }
+            })
+        }
+    }
+
+    fn app_chat_config(socket_addr: &str, token: &str, interaction_enabled: bool) -> ServerConfig {
+        ServerConfig {
+            socket_addr: socket_addr.to_string(),
+            token: token.to_string(),
+            interaction_enabled,
+            documents_enabled: true,
+            rich_blocks_enabled: false,
+            app_chat_mode: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn app_chat_mode_initialize_returns_tailored_instructions() {
+        let req = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} });
+        let input = format!("{req}\n");
+
+        let without_interaction =
+            drive_serve_with(&input, app_chat_config("ignored", "ignored", false)).await;
+        let instr = without_interaction[0]["result"]["instructions"]
+            .as_str()
+            .unwrap();
+        assert!(instr.contains("claudette_*"), "{instr}");
+        assert!(instr.contains("claudette_validate_workflow"), "{instr}");
+        assert!(instr.contains("claudette_propose_factory"), "{instr}");
+        assert!(!instr.contains("send_to_user"), "{instr}");
+        assert!(!instr.contains("ask_user"), "{instr}");
+
+        let with_interaction =
+            drive_serve_with(&input, app_chat_config("ignored", "ignored", true)).await;
+        let instr_i = with_interaction[0]["result"]["instructions"]
+            .as_str()
+            .unwrap();
+        assert!(instr_i.contains("ask_user"), "{instr_i}");
+        assert!(instr_i.contains("request_review"), "{instr_i}");
+    }
+
+    #[tokio::test]
+    async fn app_chat_mode_tools_list_queries_bridge_and_omits_workspace_tools() {
+        let sink = Arc::new(AppChatSink {
+            tools: crate::app_chat::tools::tool_definitions(),
+            reply: BridgeResponse::message("unused"),
+            calls: Default::default(),
+        });
+        let session = McpBridgeSession::start(sink).await.unwrap();
+        let h = session.handle();
+        let list = format!(
+            "{}\n",
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })
+        );
+
+        // Without interaction: only the bridge-provided app-chat tools.
+        let resps = drive_serve_with(&list, app_chat_config(&h.socket_addr, &h.token, false)).await;
+        let names = listed(&resps);
+        assert_eq!(names.len(), crate::app_chat::tools::ALL_TOOL_NAMES.len());
+        for expected in crate::app_chat::tools::ALL_TOOL_NAMES {
+            assert!(
+                names.contains(&(*expected).to_string()),
+                "missing {expected}"
+            );
+        }
+        assert!(!names.contains(&SEND_TO_USER_TOOL_NAME.to_string()));
+        assert!(!names.contains(&SCHEDULE_WAKEUP_TOOL_NAME.to_string()));
+        assert!(!names.contains(&ASK_USER_TOOL_NAME.to_string()));
+
+        // With interaction: also includes ask_user and request_review, never present_conclusion.
+        let resps_i =
+            drive_serve_with(&list, app_chat_config(&h.socket_addr, &h.token, true)).await;
+        let names_i = listed(&resps_i);
+        assert!(names_i.contains(&ASK_USER_TOOL_NAME.to_string()));
+        assert!(names_i.contains(&REQUEST_REVIEW_TOOL_NAME.to_string()));
+        assert!(!names_i.contains(&PRESENT_CONCLUSION_TOOL_NAME.to_string()));
+    }
+
+    #[tokio::test]
+    async fn app_chat_mode_forwards_tool_calls_and_normal_mode_rejects_them() {
+        let sink = Arc::new(AppChatSink {
+            tools: crate::app_chat::tools::tool_definitions(),
+            reply: BridgeResponse::data(
+                "Updated theme_mode",
+                json!({ "key": "theme_mode", "value": "light" }),
+            ),
+            calls: Default::default(),
+        });
+        let session = McpBridgeSession::start(Arc::clone(&sink)).await.unwrap();
+        let h = session.handle();
+        let call = format!(
+            "{}\n",
+            json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": crate::app_chat::tools::UPDATE_SETTING,
+                    "arguments": { "key": "theme_mode", "value": "light" }
+                }
+            })
+        );
+
+        let resps = drive_serve_with(&call, app_chat_config(&h.socket_addr, &h.token, false)).await;
+        assert_eq!(resps[0]["result"]["isError"], false);
+        let text = resps[0]["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("Updated theme_mode"), "{text}");
+        assert!(text.contains("\"light\""), "{text}");
+        assert_eq!(
+            *sink.calls.lock().await,
+            vec![(
+                crate::app_chat::tools::UPDATE_SETTING.to_string(),
+                json!({ "key": "theme_mode", "value": "light" })
+            )]
+        );
+
+        // Normal mode (app_chat_mode = false) must NOT accept app-chat tools.
+        let normal = drive_serve(&call, &h.socket_addr, &h.token, true).await;
+        assert_eq!(normal[0]["error"]["code"], error_codes::METHOD_NOT_FOUND);
     }
 }
