@@ -15,12 +15,14 @@ use crate::workflow::catalog::{self, WorkflowSource, id_key};
 
 use super::BundleError;
 
-/// Something an imported item would replace.
+/// Something that has an imported item's name already.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum NameHolder {
     App,
     Builtin,
+    /// An earlier item of the same bundle. This one is never saved over it.
+    Bundle,
     /// The repository's display name.
     Repository {
         repository: String,
@@ -32,7 +34,7 @@ pub enum NameHolder {
 pub(super) struct Names(HashMap<String, Vec<NameHolder>>);
 
 impl Names {
-    fn add(&mut self, key: String, holder: NameHolder) {
+    pub(super) fn add(&mut self, key: String, holder: NameHolder) {
         let holders = self.0.entry(key).or_default();
         if !holders.contains(&holder) {
             holders.push(holder);
@@ -53,6 +55,8 @@ impl Names {
 pub(super) struct InUse {
     pub(super) bots: Names,
     pub(super) workflows: Names,
+    /// The repositories whose names could not all be read, by display name.
+    pub(super) unreadable: Vec<String>,
 }
 
 fn storage(e: impl std::fmt::Display) -> BundleError {
@@ -90,13 +94,22 @@ pub(super) fn names_outside_app(db: &Database) -> Result<InUse, BundleError> {
         let holder = NameHolder::Repository {
             repository: repo.name.clone(),
         };
-        // A repository that cannot be read has no bots in use either.
-        let config = crate::config::load_config(path).ok().flatten();
-        for entry in config.unwrap_or_default().bots.entries {
+        let (bots, bots_read) = match crate::config::load_config(path) {
+            Ok(config) => {
+                let bots = config.unwrap_or_default().bots;
+                (bots.entries, bots.problem.is_none())
+            }
+            Err(_) => (Vec::new(), false),
+        };
+        for entry in bots {
             in_use.bots.add(handle_key(&entry.handle), holder.clone());
         }
-        for id in catalog::repository_workflow_ids(path) {
+        let (ids, problem) = catalog::repository_workflow_ids(path);
+        for id in ids {
             in_use.workflows.add(id_key(&id), holder.clone());
+        }
+        if !bots_read || problem.is_some() {
+            in_use.unreadable.push(repo.name);
         }
     }
     Ok(in_use)
@@ -168,6 +181,97 @@ mod tests {
         let workflows = preview.workflows.into_iter().map(|w| w.conflict_with);
         assert_eq!(bots, expected);
         assert_eq!(workflows.collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn a_repository_whose_names_cannot_be_read_is_named() {
+        let (dir, db) = db_with_repository();
+        let unreadable = || {
+            let preview = preview_import(&db, &bundle()).unwrap();
+            preview.unreadable_repositories
+        };
+        assert_eq!(unreadable(), [""; 0]);
+        let config = dir.path().join(".claudette.json");
+        for broken in ["{ not json", r#"{ "bots": 5 }"#] {
+            std::fs::write(&config, broken).unwrap();
+            assert_eq!(unreadable(), ["App"], "{broken}");
+        }
+        std::fs::remove_file(&config).unwrap();
+        assert_eq!(unreadable(), [""; 0]);
+        let workflows = dir.path().join(catalog::REPO_WORKFLOWS_DIR);
+        std::fs::remove_dir_all(&workflows).unwrap();
+        std::fs::write(&workflows, "").unwrap();
+        assert_eq!(unreadable(), ["App"]);
+    }
+
+    /// The preview marks the second of two items with one name, and the
+    /// import then saves both or skips the second.
+    #[test]
+    fn the_second_item_of_a_name_in_one_bundle_is_a_conflict() {
+        let mut bot = builtin_bots().remove(0);
+        bot.handle = "twin".into();
+        let mut upper = bot.clone();
+        upper.handle = "TWIN".into();
+        let mut invalid = bot.clone();
+        invalid.instructions = Default::default();
+        let mut workflow = builtin_workflows().remove(0);
+        workflow.id = "twin".into();
+        let template = RecipeTemplate {
+            name: "Twin".into(),
+            recipe: crate::factory::recipe::default_recipe(),
+        };
+        let raw = serde_json::json!({
+            "bots": [invalid, bot, upper],
+            "workflows": [workflow, workflow],
+            "recipe_templates": [template, template],
+        })
+        .to_string();
+        let db = Database::open_in_memory().unwrap();
+        let preview = preview_import(&db, &raw).unwrap();
+        let second = vec![NameHolder::Bundle];
+        // An invalid item is not saved, so it takes no name.
+        let bots: Vec<_> = preview.bots.iter().map(|b| &b.conflict_with).collect();
+        assert_eq!(bots, [&vec![], &vec![], &second]);
+        let flows = preview.workflows.iter().map(|w| &w.conflict_with);
+        assert_eq!(flows.collect::<Vec<_>>(), [&vec![], &second]);
+        let templates = preview.recipe_templates.iter().map(|t| &t.conflict_with);
+        assert_eq!(templates.collect::<Vec<_>>(), [&vec![], &second]);
+
+        let import = |conflict_resolution| {
+            let options = BundleImportOptions {
+                conflict_resolution,
+                change_default_recipe: true,
+                ..BundleImportOptions::default()
+            };
+            let db = Database::open_in_memory().unwrap();
+            apply_import(&db, &raw, &options, &|_| false).unwrap()
+        };
+        let skipped = import(ConflictResolution::Skip);
+        assert_eq!(skipped.imported_bots, ["twin"]);
+        assert_eq!(skipped.skipped_workflows, ["twin"]);
+        let both = import(ConflictResolution::Overwrite);
+        assert_eq!(both.imported_bots, ["twin", "TWIN-imported"]);
+        assert_eq!(both.imported_workflows, ["twin", "twin-imported"]);
+    }
+
+    #[test]
+    fn a_bot_lists_the_workflows_of_its_bundle_that_name_it() {
+        let mut bot = builtin_bots().remove(0);
+        bot.handle = "Helper".into();
+        let mut other = bot.clone();
+        other.handle = "other".into();
+        let mut workflow = serde_json::to_value(&builtin_workflows()[0]).unwrap();
+        workflow["id"] = "uses-it".into();
+        for step in workflow["steps"].as_object_mut().unwrap().values_mut() {
+            if step["type"] == "agents" {
+                step["use"] = serde_json::json!(["helper"]);
+            }
+        }
+        let raw = serde_json::json!({ "bots": [bot, other], "workflows": [workflow] });
+        let db = Database::open_in_memory().unwrap();
+        let bots = preview_import(&db, &raw.to_string()).unwrap().bots;
+        assert_eq!(bots[0].used_by, ["uses-it"]);
+        assert_eq!(bots[1].used_by, [""; 0]);
     }
 
     #[test]

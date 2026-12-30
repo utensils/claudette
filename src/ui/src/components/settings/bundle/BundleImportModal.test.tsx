@@ -59,6 +59,7 @@ function botItem(over: Partial<BotImportPreview> = {}): BotImportPreview {
     elevated_permission: true,
     conflict: false,
     conflict_with: [],
+    used_by: [],
     issues: [],
     bot: BOT,
     ...over,
@@ -89,6 +90,7 @@ function template(name: string, over: Partial<RecipeTemplateImportPreview>) {
     role_count: 1,
     has_workflow_lua: false,
     conflict: false,
+    conflict_with: [],
     default_change: null,
     issues: [],
     template: { name, recipe: {} as Recipe },
@@ -199,6 +201,39 @@ describe("the import preview", () => {
     await previewBundle("{ }");
     expect(texts("bundle-import.error")).toHaveLength(1);
     expect(shown()).not.toMatch(raw);
+  });
+
+  it("marks a second item of one name, and says whose bot the bundle's workflows use", async () => {
+    const first = botItem({ used_by: ["ship"] });
+    const second = botItem({
+      used_by: ["ship"],
+      conflict: true,
+      conflict_with: [{ source: "bundle" }],
+    });
+    await open(makePreview({ bots: [first, second] }));
+    expect(texts("conflict")).toEqual(["Same name as an earlier item in this bundle"]);
+    const note = () => texts("bot.renamed");
+    expect(note()).toHaveLength(1);
+    expect(note()[0]).toContain("use @reviewer (ship)");
+    await choose("Overwrite");
+    expect(note()).toHaveLength(1);
+    // Only a built-in or repository item can be hidden.
+    expect(document.body.textContent).not.toContain("With Overwrite");
+    await choose("Skip");
+    expect(note()).toEqual([]);
+  });
+
+  it("says nothing about a bot that keeps its name", async () => {
+    const bot = botItem({ used_by: ["ship"], conflict: true, conflict_with: [{ source: "app" }] });
+    await open(makePreview({ bots: [bot] }));
+    expect(texts("bot.renamed")).toHaveLength(1);
+    await choose("Overwrite");
+    expect(texts("bot.renamed")).toEqual([]);
+  });
+
+  it("names the repositories whose names it could not check", async () => {
+    await open(makePreview({ bots: [botItem()], unreadable_repositories: ["App", "Site"] }));
+    expect(texts("bundle-import.unreadable")[0]).toContain("App, Site");
   });
 
   it("names the built-in or repository item an import would stand in for", async () => {

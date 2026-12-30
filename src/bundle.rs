@@ -36,6 +36,7 @@ mod default_recipe_tests;
 mod export;
 mod names;
 
+use std::collections::HashSet;
 use std::fmt;
 
 use chrono::Utc;
@@ -50,7 +51,7 @@ use crate::factory::recipe::{
 use crate::factory::templates;
 use crate::model::{DeliveryMode, FactoryPermissions, Recipe, RecipeAgent, TaskRisk};
 use crate::workflow::catalog::{self as workflow_catalog};
-use crate::workflow::format::Definition as WorkflowDefinition;
+use crate::workflow::format::{Definition as WorkflowDefinition, Step};
 
 pub use conflict::NameHolder;
 pub use export::{BotRow, WorkflowRow};
@@ -186,8 +187,11 @@ pub struct BotImportPreview {
     pub permission: BotPermission,
     pub elevated_permission: bool,
     pub conflict: bool,
-    /// What the item would replace.
+    /// What has its name already.
     pub conflict_with: Vec<NameHolder>,
+    /// The ids of this bundle's workflows that name it. Under another name,
+    /// it is not the bot they use.
+    pub used_by: Vec<String>,
     pub issues: Vec<String>,
     pub bot: Bot,
 }
@@ -197,7 +201,7 @@ pub struct WorkflowImportPreview {
     pub id: String,
     pub step_count: usize,
     pub conflict: bool,
-    /// What the item would replace.
+    /// What has its name already.
     pub conflict_with: Vec<NameHolder>,
     pub issues: Vec<String>,
     pub definition: WorkflowDefinition,
@@ -220,6 +224,8 @@ pub struct RecipeTemplateImportPreview {
     pub role_count: usize,
     pub has_workflow_lua: bool,
     pub conflict: bool,
+    /// What has its name already.
+    pub conflict_with: Vec<NameHolder>,
     pub default_change: Option<DefaultRecipeChange>,
     pub issues: Vec<String>,
     pub template: RecipeTemplate,
@@ -244,6 +250,9 @@ pub struct BundleImportPreview {
     pub factories: Vec<FactoryBlueprintImportPreview>,
     pub total_items: usize,
     pub has_errors: bool,
+    /// Repositories whose bots or workflows could not all be read, so an item
+    /// with one of their names is not marked as a conflict.
+    pub unreadable_repositories: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -568,10 +577,24 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
         .iter()
         .map(|t| template_key(&t.name))
         .collect();
+    let mut templates_seen = HashSet::new();
     let mut new_default_seen = false;
 
     let mut has_errors = false;
 
+    let workflows = &bundle.workflows;
+    let used_by = |key: &str| -> Vec<String> {
+        let using = workflows.iter().filter(|w| {
+            w.steps.values().any(|step| match step {
+                Step::Agents(step) => step
+                    .agents
+                    .iter()
+                    .any(|a| bots::model::handle_key(a) == key),
+                _ => false,
+            })
+        });
+        using.map(|w| w.id.clone()).collect()
+    };
     let bots_preview: Vec<BotImportPreview> = bundle
         .bots
         .into_iter()
@@ -583,7 +606,12 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             if !issues.is_empty() {
                 has_errors = true;
             }
-            let conflict_with = in_use.bots.holders(&bots::model::handle_key(&bot.handle));
+            let key = bots::model::handle_key(&bot.handle);
+            let conflict_with = in_use.bots.holders(&key);
+            let used_by = used_by(&key);
+            if issues.is_empty() {
+                in_use.bots.add(key, NameHolder::Bundle);
+            }
             let elevated = bot.permission.edits_files();
             BotImportPreview {
                 handle: bot.handle.clone(),
@@ -592,6 +620,7 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
                 elevated_permission: elevated,
                 conflict: !conflict_with.is_empty(),
                 conflict_with,
+                used_by,
                 issues,
                 bot,
             }
@@ -609,7 +638,11 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
             if !issues.is_empty() {
                 has_errors = true;
             }
-            let conflict_with = in_use.workflows.holders(&workflow_catalog::id_key(&def.id));
+            let key = workflow_catalog::id_key(&def.id);
+            let conflict_with = in_use.workflows.holders(&key);
+            if issues.is_empty() {
+                in_use.workflows.add(key, NameHolder::Bundle);
+            }
             WorkflowImportPreview {
                 id: def.id.clone(),
                 step_count: def.steps.len(),
@@ -640,7 +673,16 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
                 has_errors = true;
             }
             let key = template_key(&tpl.name);
-            let conflict = saved_templates.contains(&key);
+            let mut conflict_with = Vec::new();
+            if saved_templates.contains(&key) {
+                conflict_with.push(NameHolder::App);
+            }
+            if templates_seen.contains(&key) {
+                conflict_with.push(NameHolder::Bundle);
+            }
+            if issues.is_empty() {
+                templates_seen.insert(key.clone());
+            }
             let becomes_default =
                 saved_templates.is_empty() && issues.is_empty() && !new_default_seen;
             new_default_seen |= becomes_default;
@@ -660,7 +702,8 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
                 name: tpl.name.clone(),
                 role_count: tpl.recipe.roles.len(),
                 has_workflow_lua,
-                conflict,
+                conflict: !conflict_with.is_empty(),
+                conflict_with,
                 default_change,
                 issues,
                 template: tpl,
@@ -721,6 +764,7 @@ pub fn preview_import(db: &Database, raw_json: &str) -> Result<BundleImportPrevi
         factories: factories_preview,
         total_items,
         has_errors,
+        unreadable_repositories: in_use.unreadable,
     })
 }
 

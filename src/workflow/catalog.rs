@@ -771,11 +771,11 @@ fn load_repo_workflows(repo_path: &Path) -> (Vec<ListedWorkflow>, Option<String>
 }
 
 /// The ids of the workflow files in the repository at `repo_path`, usable or
-/// not.
-pub(crate) fn repository_workflow_ids(repo_path: &Path) -> Vec<String> {
-    let (workflows, _) = load_repo_workflows(repo_path);
+/// not, and why its folder could not be read.
+pub(crate) fn repository_workflow_ids(repo_path: &Path) -> (Vec<String>, Option<String>) {
+    let (workflows, problem) = load_repo_workflows(repo_path);
     let ids = workflows.into_iter().map(|w| w.id);
-    ids.filter(|id| !id.is_empty()).collect()
+    (ids.filter(|id| !id.is_empty()).collect(), problem)
 }
 
 /// The factory Lua workflow policy the repository chose (`.claudette/workflow.lua`

@@ -981,5 +981,8 @@
   "workflows_changed_reload": "自分の変更を破棄して最新版を読み込む",
   "workflows_changed_overwrite": "自分の変更で上書き",
   "workflows_changed_gone": "最新版を読み込めません。ワークフローが削除されたか、読み取れません。自分の版を残すには上書きしてください。",
-  "workflows_delete_changed": "{{id}} は削除されませんでした。この一覧を読み込んだ後に、Claudette Chat などの別の場所で保存されています。一覧には最新版が表示されています。"
+  "workflows_delete_changed": "{{id}} は削除されませんでした。この一覧を読み込んだ後に、Claudette Chat などの別の場所で保存されています。一覧には最新版が表示されています。",
+  "bundle_conflict_badge_bundle": "このバンドル内の前の項目と同じ名前",
+  "bundle_bot_renamed": "このボットには新しい名前が付きます。このバンドル内で @{{handle}} を使うワークフロー（{{workflows}}）は、このボットではなく、すでにその名前を持つボットを使います。",
+  "bundle_unreadable_repositories": "次のリポジトリのボットまたはワークフローを読み取れなかったため、同じ名前の項目に印が付いていない場合があります: {{repositories}}"
 }

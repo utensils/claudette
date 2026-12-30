@@ -23,6 +23,7 @@ import {
   ConflictBadges,
   FullContents,
   Problems,
+  RenamedBotNote,
   WorkflowCommands,
   hidesOthers,
 } from "./BundlePreviewParts";
@@ -227,8 +228,16 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               </p>
             )}
 
-            {preview.bots.map((bot) => (
-              <div key={`bot:${bot.handle}`} className={styles.previewItem}>
+            {preview.unreadable_repositories.length > 0 && (
+              <p className={styles.hint} role="status" data-field="bundle-import.unreadable">
+                {t("bundle_unreadable_repositories", {
+                  repositories: revealHidden(preview.unreadable_repositories.join(", ")),
+                })}
+              </p>
+            )}
+
+            {preview.bots.map((bot, idx) => (
+              <div key={`bot:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
                   <div>
                     <strong>{revealHidden(bot.name || bot.handle)}</strong>{" "}
@@ -249,14 +258,15 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
                     <ConflictBadges holders={bot.conflict_with} />
                   </div>
                 </div>
+                <RenamedBotNote bot={bot} policy={conflictResolution} />
                 <BotContents bot={bot.bot} />
                 <FullContents value={bot.bot} />
                 <Problems messages={bot.issues} />
               </div>
             ))}
 
-            {preview.workflows.map((wf) => (
-              <div key={`wf:${wf.id}`} className={styles.previewItem}>
+            {preview.workflows.map((wf, idx) => (
+              <div key={`wf:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
                   <span className={styles.mono}>{revealHidden(wf.id)}</span>
                   <div className={styles.badges}>
@@ -271,19 +281,15 @@ export function BundleImportModal({ onClose, onImported }: BundleImportModalProp
               </div>
             ))}
 
-            {preview.recipe_templates.map((tpl) => (
-              <div key={`tpl:${tpl.name}`} className={styles.previewItem}>
+            {preview.recipe_templates.map((tpl, idx) => (
+              <div key={`tpl:${idx}`} className={styles.previewItem}>
                 <div className={styles.previewRow}>
                   <strong>{revealHidden(tpl.name)}</strong>
                   <div className={styles.badges}>
                     <span className={styles.badge}>recipe template</span>
                     <span className={styles.badge}>{tpl.role_count} roles</span>
                     {tpl.has_workflow_lua && <span className={styles.badge}>Lua policy</span>}
-                    {tpl.conflict && (
-                      <span className={`${styles.badge} ${styles.badgeWarn}`}>
-                        {t("bundle_conflict_badge", "Exists")}
-                      </span>
-                    )}
+                    <ConflictBadges holders={tpl.conflict_with} />
                   </div>
                 </div>
                 <FullContents value={tpl.template} />

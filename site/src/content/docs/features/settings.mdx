@@ -129,7 +129,8 @@ If a workflow was saved or deleted somewhere else while you were editing it, for
 
 The import dialog in Bots, Workflows and Factories takes any bundle. Check the preview first: it shows each bot's instructions and access, the commands a workflow runs, and the full contents of every item. Each argument of a command is in quotes. Characters that don't show, or that change the order text is shown in, appear as codes such as ⟨U+202E⟩. Only the text you previewed is imported, and it is saved all together or not at all.
 
-- **Same name:** an item is marked when you already have one with its name, and also when a built-in one or one in any of your repositories has it. **Rename** imports it under a new name, **Skip** leaves it out, and **Overwrite** replaces yours. With **Overwrite**, an imported bot or workflow is used instead of the built-in or repository one with its name; those are not changed.
+- **Same name:** an item is marked when you already have one with its name, and also when a built-in one or one in any of your repositories has it. **Rename** imports it under a new name, **Skip** leaves it out, and **Overwrite** replaces yours. With **Overwrite**, an imported bot or workflow is used instead of the built-in or repository one with its name; those are not changed. The second of two items with one name in the same bundle is marked too, and never replaces the first. The dialog names each repository it couldn't read, because names used there may not be marked.
+- **Renamed bots:** workflows are imported as they are. If a bot gets a new name, the bundle's workflows still use the bot that already has the old one, and the preview says so.
 - **Recipe for new factories:** new factories start from your first recipe template. When an import would change that, the dialog says so and asks whether to keep your current one.
 
 ### Claude CLI flags

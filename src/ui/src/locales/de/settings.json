@@ -1109,5 +1109,8 @@
   "workflows_changed_reload": "Meine verwerfen und neueste laden",
   "workflows_changed_overwrite": "Mit meinen überschreiben",
   "workflows_changed_gone": "Die neueste Version kann nicht geladen werden: Der Workflow wurde gelöscht oder ist nicht lesbar. Überschreiben Sie ihn, um Ihre Version zu behalten.",
-  "workflows_delete_changed": "{{id}} wurde nicht gelöscht: Der Workflow wurde an anderer Stelle gespeichert, zum Beispiel durch Claudette Chat, seit diese Liste geladen wurde. Die Liste zeigt jetzt die neueste Version."
+  "workflows_delete_changed": "{{id}} wurde nicht gelöscht: Der Workflow wurde an anderer Stelle gespeichert, zum Beispiel durch Claudette Chat, seit diese Liste geladen wurde. Die Liste zeigt jetzt die neueste Version.",
+  "bundle_conflict_badge_bundle": "Gleicher Name wie ein früheres Element in diesem Paket",
+  "bundle_bot_renamed": "Dieser Bot erhält einen neuen Namen. Workflows in diesem Paket, die @{{handle}} verwenden ({{workflows}}), nutzen den Bot, der diesen Namen bereits hat, nicht diesen.",
+  "bundle_unreadable_repositories": "Bots oder Workflows in diesen Repositorys konnten nicht gelesen werden. Elemente mit demselben Namen sind daher möglicherweise nicht markiert: {{repositories}}."
 }

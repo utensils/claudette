@@ -981,5 +981,8 @@
   "workflows_changed_reload": "Descartar as minhas e carregar a mais recente",
   "workflows_changed_overwrite": "Sobrescrever com as minhas",
   "workflows_changed_gone": "Não foi possível carregar a versão mais recente: o fluxo de trabalho foi excluído ou não pode ser lido. Sobrescreva para manter a sua.",
-  "workflows_delete_changed": "{{id}} não foi excluído: ele foi salvo em outro lugar, por exemplo pelo Claudette Chat, depois que esta lista foi carregada. A lista agora mostra a versão mais recente."
+  "workflows_delete_changed": "{{id}} não foi excluído: ele foi salvo em outro lugar, por exemplo pelo Claudette Chat, depois que esta lista foi carregada. A lista agora mostra a versão mais recente.",
+  "bundle_conflict_badge_bundle": "Mesmo nome de um item anterior deste pacote",
+  "bundle_bot_renamed": "Este bot recebe um novo nome. Os fluxos de trabalho deste pacote que usam @{{handle}} ({{workflows}}) usarão o bot que já tem esse nome, não este.",
+  "bundle_unreadable_repositories": "Não foi possível ler os bots ou fluxos de trabalho destes repositórios, então itens com o mesmo nome podem não estar marcados: {{repositories}}."
 }

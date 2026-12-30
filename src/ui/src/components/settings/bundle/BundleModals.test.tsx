@@ -87,6 +87,7 @@ describe("BundleImportModal", () => {
       ],
       total_items: 1,
       has_errors: false,
+      unreadable_repositories: [],
     });
     mocks.applyClaudetteBundleImport.mockResolvedValue({
       imported_bots: [],

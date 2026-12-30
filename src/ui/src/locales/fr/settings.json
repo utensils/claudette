@@ -1384,5 +1384,8 @@
   "workflows_changed_reload": "Abandonner les miennes et charger la dernière version",
   "workflows_changed_overwrite": "Remplacer par les miennes",
   "workflows_changed_gone": "Impossible de charger la dernière version : le workflow a été supprimé ou est illisible. Remplacez-le pour garder la vôtre.",
-  "workflows_delete_changed": "{{id}} n'a pas été supprimé : il a été enregistré ailleurs, par exemple par Claudette Chat, depuis le chargement de cette liste. La liste affiche maintenant la dernière version."
+  "workflows_delete_changed": "{{id}} n'a pas été supprimé : il a été enregistré ailleurs, par exemple par Claudette Chat, depuis le chargement de cette liste. La liste affiche maintenant la dernière version.",
+  "bundle_conflict_badge_bundle": "Même nom qu'un élément précédent de ce lot",
+  "bundle_bot_renamed": "Ce bot reçoit un nouveau nom. Les workflows de ce lot qui utilisent @{{handle}} ({{workflows}}) utiliseront le bot qui porte déjà ce nom, pas celui-ci.",
+  "bundle_unreadable_repositories": "Les bots ou workflows de ces dépôts n'ont pas pu être lus. Les éléments portant le même nom peuvent donc ne pas être signalés : {{repositories}}."
 }

@@ -9,6 +9,7 @@ export function makePreview(over: Partial<BundleImportPreview> = {}): BundleImpo
     recipe_templates: [],
     factories: [],
     has_errors: false,
+    unreadable_repositories: [],
     ...over,
   };
   const { bots, workflows, recipe_templates, factories } = preview;

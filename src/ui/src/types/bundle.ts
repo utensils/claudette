@@ -54,10 +54,11 @@ export interface ExportSelection {
 
 export type ConflictResolution = "skip" | "overwrite" | "rename";
 
-/** Something an imported item would replace. */
+/** Something that has an imported item's name already. `bundle`: an earlier item of the same bundle. */
 export type NameHolder =
   | { source: "app" }
   | { source: "builtin" }
+  | { source: "bundle" }
   | { source: "repository"; repository: string };
 
 export interface BotImportPreview {
@@ -67,6 +68,8 @@ export interface BotImportPreview {
   elevated_permission: boolean;
   conflict: boolean;
   conflict_with: NameHolder[];
+  /** Ids of the bundle's workflows that name this bot. */
+  used_by: string[];
   issues: string[];
   bot: Bot;
 }
@@ -88,6 +91,7 @@ export interface RecipeTemplateImportPreview {
   role_count: number;
   has_workflow_lua: boolean;
   conflict: boolean;
+  conflict_with: NameHolder[];
   default_change: DefaultRecipeChange | null;
   issues: string[];
   template: RecipeTemplate;
@@ -110,6 +114,8 @@ export interface BundleImportPreview {
   factories: FactoryBlueprintImportPreview[];
   total_items: number;
   has_errors: boolean;
+  /** Repositories not read in full, so names they use may not be marked as conflicts. */
+  unreadable_repositories: string[];
 }
 
 export interface BundleImportOptions {
